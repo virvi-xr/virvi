@@ -70,6 +70,21 @@ virvi.onStorageChange(({ action, type, id }) => {
 
 ## Editing
 
-The dashboard and the REST API edit custom-rendered elements as usual, and every change reaches your callbacks. The [In-World HUD](/docs/dashboard/in-world-hud/) can't select what it didn't draw, so pick custom-rendered items from its panels, not by clicking them in the world.
+The dashboard and the REST API edit custom-rendered elements as usual, and every change reaches your callbacks.
+
+So that hosts can also click and move your copies with the [In-World HUD](/docs/dashboard/in-world-hud/), tell Virvi which entity draws each one:
+
+```typescript
+virvi.onElementCreate((type, element, instance) => {
+  if (!instance) return
+  const e = drawIt(element, instance)
+  virvi.attachEntity(instance.sk, e) // the HUD can now select it, and a drag moves this entity
+})
+virvi.onElementDelete((type, element, instance) => {
+  if (instance) virvi.detachEntity(instance.sk)
+})
+```
+
+While a host drags, Virvi moves your entity to preview, and puts it back if they cancel. Saving the move reaches you as an `onElementUpdate` with the new transform. Without `attachEntity`, the HUD can't select what it didn't draw: pick those items from its panels instead.
 
 Scenes on 2.23.0 or older ignore `customRendering`, and Virvi draws everything. The Hyperfy app and AR Spaces have no scene code to hand things to, so they ignore it too and draw as usual.

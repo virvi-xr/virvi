@@ -166,7 +166,9 @@ export class SceneManager {
       const hit = this.managers[element].listInstances().find((i) => i.entity === entity)
       if (hit) return { element, sk: hit.sk, name: hit.name, transform: hit.transform }
     }
-    return null
+    // A copy scene code draws itself, with the entity it attached (LIV-158)
+    const own = this.custom.listAttached().find((i) => i.entity === entity)
+    return own ? { element: own.element, sk: own.sk, name: own.name, transform: own.transform } : null
   }
 
   /** Every instance of the editable element types that has a live entity (visible ones). */
@@ -178,14 +180,23 @@ export class SceneManager {
         out.push({ element, sk: i.sk, name: i.name, transform: i.transform, entity: i.entity })
       }
     }
+    for (const i of this.custom.listAttached()) if (this.adapter.entityExists(i.entity)) out.push(i)
     return out
   }
 
   previewTransform(element: Selected['element'], sk: string, t: TransformData): void {
+    const own = this.custom.attachedEntity(sk)
+    if (own !== undefined) { this.adapter.setTransform(own, t); return }
     this.managers[element]?.previewTransform(sk, t)
   }
 
   restoreTransform(element: Selected['element'], sk: string): void {
+    const own = this.custom.attachedEntity(sk)
+    if (own !== undefined) {
+      const stored = this.custom.storedTransform(sk)
+      if (stored) this.adapter.setTransform(own, stored)
+      return
+    }
     this.managers[element]?.restoreTransform(sk)
   }
 

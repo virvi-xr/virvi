@@ -116,3 +116,22 @@ describe('custom rendering through Virvi', () => {
     expect(adapter.createEntity).not.toHaveBeenCalled()
   })
 })
+
+describe('attachEntity: the HUD can select and drag what scene code draws (LIV-158)', () => {
+  it('finds the copy by its entity, lists it, previews a drag on it and puts it back', () => {
+    const { sm, adapter } = setup()
+    sm.handlePresetUpdate({ action: 'init', scenePreset: { images: [image('mine', { customRendering: true, name: 'Poster' })] } })
+    expect(sm.custom.attach('nope', 77)).toBe(false)
+    expect(sm.custom.attach('mine-i1', 77)).toBe(true)
+    expect(sm.findByEntity(77)).toMatchObject({ element: 'image', sk: 'mine-i1', name: 'Poster', transform: { position: { x: 1, y: 1, z: 1 } } })
+    expect(sm.listEditable().map((i) => i.sk)).toEqual(['mine-i1'])
+    const t = { position: { x: 4, y: 1, z: 1 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }
+    sm.previewTransform('image', 'mine-i1', t)
+    expect(adapter.setTransform).toHaveBeenLastCalledWith(77, t)
+    sm.restoreTransform('image', 'mine-i1')
+    expect(adapter.setTransform.mock.calls.at(-1)[1]).toMatchObject({ position: { x: 1, y: 1, z: 1 } })
+    // Deleted: forgotten
+    sm.handlePresetUpdate({ action: 'delete', element: 'image', id: 'mine' })
+    expect(sm.findByEntity(77)).toBeNull()
+  })
+})

@@ -1,4 +1,4 @@
-import type { PublicDraw, PublicRaffle, SceneLibraryChangeData, TransformData, TransformDraftData, VirviPlatformAdapter, VirviInitConfig, VirviStorage as VirviStorageType, HUDRenderer, BudgetLimits, Scene } from '@virvixr/shared'
+import type { EntityHandle, PublicDraw, PublicRaffle, SceneLibraryChangeData, TransformData, TransformDraftData, VirviPlatformAdapter, VirviInitConfig, VirviStorage as VirviStorageType, HUDRenderer, BudgetLimits, Scene } from '@virvixr/shared'
 import { SceneState } from './state/SceneState.js'
 import { WidgetManager, type WidgetState } from './managers/WidgetManager.js'
 import { BEAT_CONSENT_VERSION, GIVEAWAY_CONSENT_VERSION, type AvailableBeat, type AvailableGiveaway, HUD_PROTOCOL_HEADER, HUD_VERSION_HEADER, RAFFLE_CONSENT_VERSION } from '@virvixr/shared'
@@ -712,6 +712,19 @@ export class Virvi {
   onElementUpdate(listener: ElementListener): () => void { return this.onCustom('element_update', listener) }
   /** A custom-rendered element or copy is gone (deleted, hidden, or Virvi draws it again). Returns an unsubscribe. */
   onElementDelete(listener: ElementListener): () => void { return this.onCustom('element_delete', listener) }
+
+  /**
+   * Tells Virvi which entity draws a custom-rendered copy (`instance.sk` from onElementCreate), so hosts can select it
+   * and move it with the in-world HUD like Virvi's own items; a drag previews on this entity. False when the copy isn't
+   * one scene code draws. Call detachEntity when you remove the entity (a deleted copy is forgotten anyway).
+   */
+  attachEntity(instanceSk: string, entity: EntityHandle): boolean {
+    return this.sceneManager.custom.attach(instanceSk, entity)
+  }
+
+  detachEntity(instanceSk: string): void {
+    this.sceneManager.custom.detach(instanceSk)
+  }
 
   /** Something in `storage` changed: any element, drawn by Virvi or not. Returns an unsubscribe. */
   onStorageChange(listener: (change: StorageChange) => void): () => void {

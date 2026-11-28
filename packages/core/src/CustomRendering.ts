@@ -1,4 +1,4 @@
-import type { VirviStorage } from '@virvixr/shared'
+import type { EntityHandle, TransformData, VirviStorage } from '@virvixr/shared'
 import type { EventBus } from './events/EventBus.js'
 
 /**
@@ -15,6 +15,8 @@ const BUCKET: Record<DrawnType, keyof VirviStorage> = { image: 'images', video: 
 
 type Data = Record<string, any>
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const v3 = (v: any, d: number) => ({ x: Number(v?.x ?? d), y: Number(v?.y ?? d), z: Number(v?.z ?? d) })
+const transformOf = (i: Data): TransformData => ({ position: v3(i.position, 0), rotation: v3(i.rotation, 0), scale: v3(i.scale, 1) })
 const isDrawn = (t: string): t is DrawnType => (DRAWN_TYPES as readonly string[]).includes(t)
 
 export class CustomRenderer {
@@ -24,7 +26,52 @@ export class CustomRenderer {
   /** Single instances handed over inside a Virvi-drawn element, by instance sk. */
   private instances = new Map<string, { type: DrawnType; element: Data; data: Data }>()
 
+  /** Entities scene code drew copies with (attachEntity), by instance sk: the HUD can select and drag them. */
+  private attached = new Map<string, EntityHandle>()
+
   constructor(private storage: VirviStorage, private events: EventBus) {}
+
+  /** The copy `sk` of a handed-over element or a handed-over copy, with its element: or null. */
+  private copy(sk: string): { type: DrawnType; element: Data; data: Data } | null {
+    for (const e of this.elements.values()) {
+      const inst = (e.data.instances ?? []).find((i: Data) => i.sk === sk)
+      if (inst) return { type: e.type, element: e.data, data: inst }
+    }
+    const single = this.instances.get(sk)
+    return single ? { type: single.type, element: single.element, data: single.data } : null
+  }
+
+  /** Scene code says `entity` draws copy `sk`; false when Virvi hands no such copy to scene code. */
+  attach(sk: string, entity: EntityHandle): boolean {
+    if (!this.copy(sk)) return false
+    this.attached.set(sk, entity)
+    return true
+  }
+
+  detach(sk: string): void {
+    this.attached.delete(sk)
+  }
+
+  attachedEntity(sk: string): EntityHandle | undefined {
+    return this.attached.get(sk)
+  }
+
+  /** The attached copies, as the HUD's editor lists items. */
+  listAttached(): { element: DrawnType; sk: string; name: string; transform: TransformData; entity: EntityHandle }[] {
+    const out: { element: DrawnType; sk: string; name: string; transform: TransformData; entity: EntityHandle }[] = []
+    for (const [sk, entity] of [...this.attached]) {
+      const c = this.copy(sk)
+      if (!c || c.data.enabled === false) { this.attached.delete(sk); continue }
+      out.push({ element: c.type, sk, name: typeof c.element.name === 'string' ? c.element.name : '', transform: transformOf(c.data), entity })
+    }
+    return out
+  }
+
+  /** A copy's stored transform, to put back after a cancelled drag. */
+  storedTransform(sk: string): TransformData | null {
+    const c = this.copy(sk)
+    return c ? transformOf(c.data) : null
+  }
 
   setAll(on: boolean): void { this.all = on }
   get everything(): boolean { return this.all }
