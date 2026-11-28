@@ -1977,14 +1977,14 @@ export default function SceneEditorPage() {
         ? <LockedSection tab="schedules" label="Preset schedules" detail="Make a preset go live on its own at set times. This needs a free account." />
         : <PresetSchedules api={api} sceneId={sceneId} presets={scene.presets.map(p => ({ id: p.id, name: p.name }))} />}
 
-      {/* Tabs */}
-      <div className="flex gap-1 border-b border-gray-800 pb-px">
+      {/* Tabs: they wrap onto a second row rather than push the page wider than the screen */}
+      <div className="flex flex-wrap gap-1 border-b border-gray-800 pb-px">
         {TABS.map(tab => {
           const count = PANEL_TABS.has(tab.key) ? 0 : elements.filter(el => el.type === tab.key).length
           if (sceneTabLocked(tab.key, trial)) {
             return (
               <button key={tab.key} type="button" onClick={() => askSceneSignUp(tab.key, tab.label)}
-                className="flex items-center gap-1.5 rounded-t-lg px-4 py-2 text-sm font-medium text-gray-500 transition-colors hover:bg-gray-800/50 hover:text-gray-400">
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-t-lg px-4 py-2 text-sm font-medium text-gray-500 transition-colors hover:bg-gray-800/50 hover:text-gray-400">
                 {tab.label} <LockIcon size={13} />
                 <span className="sr-only">(needs a free account)</span>
               </button>
@@ -1992,7 +1992,7 @@ export default function SceneEditorPage() {
           }
           return (
             <button key={tab.key} onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
+              className={`whitespace-nowrap px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
                 activeTab === tab.key
                   ? 'bg-gray-800 text-white border-b-2 border-blue-500'
                   : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/50'
