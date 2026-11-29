@@ -15,3 +15,6 @@ export function uniqueViolation(e: unknown): string | null {
   if ((err?.code ?? err?.cause?.code) !== '23505') return null
   return err?.constraint_name ?? err?.cause?.constraint_name ?? ''
 }
+
+/** This BEAT can't be claimed this way (LIV-181's allowed list). */
+export const notAllowedHere = () => new BeatError(403, 'platform_not_allowed', "This BEAT can't be claimed here. The host chose where it can be claimed.")

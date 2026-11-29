@@ -3138,6 +3138,8 @@ export const beats = pgTable('beats', {
   tradeable: boolean('tradeable').notNull().default(false),
   /** LIV-198: a claim needs a wallet (no "Waiting for a wallet" claims from the app). New BEATs default to `tradeable`. */
   walletRequired: boolean('wallet_required').notNull().default(false),
+  /** LIV-181: where it can be claimed (BeatClaimWay); null for anywhere. Fixed once the BEAT starts. */
+  allowedClaims: text('allowed_claims').array(),
   status: text('status').$type<BeatStatus>().notNull().default('draft'),
   frozenAt: timestamp('frozen_at', { withTimezone: true }),
   createdOnChainTx: text('created_on_chain_tx'),

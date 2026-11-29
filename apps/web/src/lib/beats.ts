@@ -8,6 +8,7 @@ import { keccak_256 } from '@noble/hashes/sha3'
 import { formatCredit } from './studio'
 import { shortWallet } from './studio-people'
 import { pinBody } from './venue-pin'
+import { BEAT_CLAIM_WAYS, BEAT_CLAIM_WAY_LABELS, type BeatClaimWay } from '@virvixr/shared'
 
 export { shortWallet }
 export type { BeatKind, BeatCollection, CollectedBeat, WalletBeats }
@@ -121,6 +122,8 @@ export interface BeatInput {
   tradeable: boolean
   /** LIV-198: a claim needs a wallet. Follows Tradeable on a new BEAT until the host sets it. */
   walletRequired: boolean
+  /** LIV-181: where it can be claimed; every way ticked means anywhere. */
+  allowedClaims: BeatClaimWay[]
   /** Host review: claims wait for the host's Send. */
   holdMints: boolean
   /** Auto-claim (LIV-180): agreeing to tracking also claims, once the visitor meets the rules. */
@@ -214,7 +217,7 @@ export function blankBeat(now: Date, sceneId?: string | null): BeatInput {
   const end = new Date(start.getTime() + 2 * 3_600_000)
   return {
     name: '', description: '', imageMediaId: null, imageUrl: null, startsAt: toLocalInput(start.toISOString()), endsAt: toLocalInput(end.toISOString()),
-    sceneIds: sceneId ? [sceneId] : [], minPresentMinutes: BEAT_MIN_PRESENT_DEFAULT_MINUTES, supplyCap: BEAT_SUPPLY_CAP_DEFAULT, tradeable: false, walletRequired: false,
+    sceneIds: sceneId ? [sceneId] : [], minPresentMinutes: BEAT_MIN_PRESENT_DEFAULT_MINUTES, supplyCap: BEAT_SUPPLY_CAP_DEFAULT, tradeable: false, walletRequired: false, allowedClaims: [...BEAT_CLAIM_WAYS],
     holdMints: false, autoClaim: true, location: blankLocation(),
   }
 }
@@ -223,7 +226,7 @@ export function blankBeat(now: Date, sceneId?: string | null): BeatInput {
 export function beatToInput(b: PublicBeat): BeatInput {
   return {
     name: b.name, description: b.description, imageMediaId: null, imageUrl: b.imageUrl || null, startsAt: toLocalInput(b.startsAt), endsAt: toLocalInput(b.endsAt),
-    sceneIds: [...b.sceneIds], minPresentMinutes: Math.round(b.minPresentSeconds / 60), supplyCap: b.supplyCap, tradeable: b.tradeable, walletRequired: b.walletRequired,
+    sceneIds: [...b.sceneIds], minPresentMinutes: Math.round(b.minPresentSeconds / 60), supplyCap: b.supplyCap, tradeable: b.tradeable, walletRequired: b.walletRequired, allowedClaims: b.allowedClaims ? [...b.allowedClaims] : [...BEAT_CLAIM_WAYS],
     holdMints: b.holdMints, autoClaim: b.autoClaim, location: locationToInput(b.location),
   }
 }
@@ -261,7 +264,7 @@ export const FIELD_IDS: Record<Exclude<BeatField, 'pay' | 'form'>, string> = {
 export function beatBody(f: BeatInput) {
   return {
     name: f.name.trim(), description: f.description.trim(), imageMediaId: f.imageMediaId, startsAt: fromLocalInput(f.startsAt), endsAt: fromLocalInput(f.endsAt),
-    sceneIds: f.sceneIds, minPresentMinutes: f.minPresentMinutes, supplyCap: f.supplyCap, tradeable: f.tradeable, walletRequired: f.walletRequired, holdMints: f.holdMints,
+    sceneIds: f.sceneIds, minPresentMinutes: f.minPresentMinutes, supplyCap: f.supplyCap, tradeable: f.tradeable, walletRequired: f.walletRequired, allowedClaims: f.allowedClaims, holdMints: f.holdMints,
     autoClaim: f.autoClaim, location: locationBody(f.location),
   }
 }
@@ -614,4 +617,10 @@ export const medalDate = (iso: string) => new Date(iso).toLocaleDateString('en-U
 export function walletLookupHref(input: string): string | null {
   const a = input.trim()
   return /^0x[0-9a-fA-F]{40}$/.test(a) ? walletPageHref(a) : null
+}
+
+/** Where it can be claimed, as the BEAT's page says it (LIV-181). */
+export function allowedClaimsLabel(allowed: readonly BeatClaimWay[] | null): string {
+  if (!allowed?.length) return 'Anywhere'
+  return allowed.map((w) => BEAT_CLAIM_WAY_LABELS[w]).join('; ')
 }

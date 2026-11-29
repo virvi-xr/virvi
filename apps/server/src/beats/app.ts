@@ -16,6 +16,8 @@ import { beatImageUrl } from './metadata.js'
 import { walletsOf } from './collection.js'
 import { platformCheck } from './platform-checks.js'
 import { VISIBLE, chargeClaimNetwork, checkNewWallet, claimUntil, hidden, inWindowSeconds, myClaimRow, profileRequired, sceneBeats, takenCount } from './visitor.js'
+import { claimAllowed } from '@virvixr/shared'
+import { notAllowedHere } from './errors.js'
 
 /**
  * BEATs in the Virvi app (iPhone, and a signed-in Quest): the card for an AR space, tracking, check-ins, claiming with a
@@ -167,6 +169,7 @@ async function cardFor(beatId: string, userId: string): Promise<AppBeatCard> {
 export async function appSpaceBeat(spaceId: string, userId: string | null, mayBuild?: MayBuild, now = new Date()): Promise<AppBeatCard | null> {
   const sceneId = await spaceSceneFor(spaceId, mayBuild)
   for (const b of await sceneBeats(sceneId, now, VISIBLE, BEAT_CLAIM_GRACE_MS)) {
+    if (!claimAllowed(b.allowedClaims, 'app')) continue
     const claim = userId ? await myClaimRow(db, b.id, userId) : null
     const over = now.getTime() > b.endsAt.getTime() || b.status === 'ended'
     if (over && !claim) continue
@@ -214,6 +217,7 @@ export async function appTrack(beatId: string, t: AppTrack, now = new Date()): P
     if (isQuestKey(t.installKeyId)) throw phoneOnly()
     await requireBeatArc(b, t.via.arcCode)
   }
+  if (!claimAllowed(b.allowedClaims, 'app')) throw notAllowedHere()
   if (t.consentVersion !== BEAT_APP_CONSENT_VERSION) throw new BeatError(400, 'bad_consent', 'Update the Virvi app to earn this BEAT.')
   const [u] = await db.select({ displayName: users.displayName, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, t.userId))
   if (!u) throw notFound()
@@ -321,6 +325,7 @@ export interface AppClaim {
  */
 export async function appClaim(beatId: string, c: AppClaim, now = new Date()): Promise<AppBeatCard> {
   const seen = await visibleBeat(beatId)
+  if (!claimAllowed(seen.allowedClaims, 'app')) throw notAllowedHere()
   const pre = await myClaimRow(db, seen.id, c.userId)
   if (!pre) throw notTracking()
   let wallet: string | null = null

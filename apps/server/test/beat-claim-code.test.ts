@@ -110,4 +110,20 @@ describe('claiming with the door code', () => {
     const t3 = (await open((await doorCode(later.id)).code)).json().ticket
     expect((await claim(await createUser({ wallet: randomWallet() }), t3)).json().error).toBe('not_started')
   })
+
+  it('a BEAT that leaves codes out has no door code and refuses old tickets (LIV-181 allowed list)', async () => {
+    const b = await seed()
+    const ticket = (await open((await doorCode(b.id)).code)).json().ticket
+    await db.update(beats).set({ allowedClaims: ['scan'] }).where(eq(beats.id, b.id))
+    expect((await app.inject({ method: 'GET', url: `/api/beats/${b.id}/claim-code`, headers: as(host) })).json().error).toBe('platform_not_allowed')
+    expect((await claim(await createUser({ wallet: randomWallet() }), ticket)).json().error).toBe('platform_not_allowed')
+  })
+
+  it("the in-world announcement skips a BEAT Decentraland can't claim", async () => {
+    const { availableBeat } = await import('../src/beats/visitor.js')
+    const b = await seed()
+    expect((await availableBeat(sceneA))?.name).toBe('Gig')
+    await db.update(beats).set({ allowedClaims: ['scan', 'code'] }).where(eq(beats.id, b.id))
+    expect(await availableBeat(sceneA)).toBeNull()
+  })
 })

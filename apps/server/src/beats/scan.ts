@@ -5,7 +5,8 @@ import { isWalletBlocked } from '../auth/wallet-blocks.js'
 import { BeatError } from './errors.js'
 import { assertBeatHost, type BeatCaller } from './service.js'
 import { claimUntil, hidden, takenCount, VISIBLE } from './visitor.js'
-import { uniqueViolation } from './errors.js'
+import { notAllowedHere, uniqueViolation } from './errors.js'
+import { claimAllowed } from '@virvixr/shared'
 
 /**
  * "Scan attendees" (LIV-181, method 1): at an in-person event the host, or anyone who can run events on the BEAT's
@@ -35,6 +36,7 @@ export async function scanClaim(c: BeatCaller, beatId: string, code: unknown, no
     await db.transaction(async (tx) => {
       const [b] = await tx.select().from(beats).where(eq(beats.id, beatId)).for('update')
       if (!b || !VISIBLE.includes(b.status) || hidden(b)) throw new BeatError(409, 'not_available', "This BEAT isn't open for claims.")
+      if (!claimAllowed(b.allowedClaims, 'scan')) throw notAllowedHere()
       if (now.getTime() < b.startsAt.getTime()) throw new BeatError(409, 'not_started', "This event hasn't started yet.")
       if (now.getTime() > claimUntil(b).getTime()) throw new BeatError(409, 'too_late', 'The time to claim this BEAT is over.')
       const [has] = await tx.select({ id: beatClaims.id, status: beatClaims.status }).from(beatClaims).where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.wallet, wallet)))

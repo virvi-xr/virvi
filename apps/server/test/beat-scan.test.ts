@@ -78,4 +78,9 @@ describe('POST /api/beats/:beatId/scan', () => {
     const stranger = await createUser()
     expect([403, 404]).toContain((await scan(later.id, randomWallet(), stranger)).statusCode)
   })
+
+  it('refuses a BEAT whose host left scanning out (LIV-181 allowed list)', async () => {
+    const b = await seed({ allowedClaims: ['code'] })
+    expect((await scan(b.id, randomWallet())).json().error).toBe('platform_not_allowed')
+  })
 })

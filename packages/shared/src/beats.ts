@@ -32,6 +32,20 @@ export const BEAT_CONSENT_VERSION = 3
 export const BEAT_CONSENT_VERSIONS_ACCEPTED: readonly number[] = [2, 3]
 /** The app's consent text's version, stored with each app claim. Bump it whenever beatAppConsentText changes. */
 export const BEAT_APP_CONSENT_VERSION = 1
+/**
+ * Where a BEAT can be claimed (LIV-181): in a Decentraland scene, in the Virvi app (AR spaces and a printed ARC),
+ * scanned at the door, or with the door's code. None chosen (null or empty) means anywhere.
+ */
+export type BeatClaimWay = 'decentraland' | 'app' | 'scan' | 'code'
+export const BEAT_CLAIM_WAYS: readonly BeatClaimWay[] = ['decentraland', 'app', 'scan', 'code']
+export const BEAT_CLAIM_WAY_LABELS: Record<BeatClaimWay, string> = {
+  decentraland: 'In its Decentraland scenes',
+  app: 'In the Virvi app (AR spaces and a printed ARC)',
+  scan: 'Scanned at the door',
+  code: 'With a code shown at the door',
+}
+export const claimAllowed = (allowed: readonly string[] | null | undefined, way: BeatClaimWay): boolean => !allowed?.length || allowed.includes(way)
+
 /** The claim page's consent (LIV-181, a code shown at the door), stored with each code claim. Bump it with beatCodeConsentText. */
 export const BEAT_CODE_CONSENT_VERSION = 1
 /** What someone agrees to on virvi.io/claim before claiming with the door's code. */
@@ -162,6 +176,8 @@ export interface PublicBeat {
   tradeable: boolean
   /** A claim needs a wallet: visitors without one can't claim and wait (LIV-198). */
   walletRequired: boolean
+  /** Where it can be claimed (LIV-181); null for anywhere. */
+  allowedClaims: BeatClaimWay[] | null
   status: BeatStatus
   sceneIds: string[]
   counts: { claimed: number; minting: number; minted: number; failed: number }

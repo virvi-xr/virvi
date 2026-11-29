@@ -92,6 +92,15 @@ describe('BEAT host API (LIV-11)', () => {
       expect(res.json().imageUrl).toMatch(/^https:\/\/cdn\.example\//)
     })
 
+    it('where it can be claimed: a list, saved sorted; everything or nothing means anywhere; nonsense refused (LIV-181)', async () => {
+      const r = await create({ sceneIds: [sceneA], allowedClaims: ['scan', 'code', 'scan'] })
+      expect(r.json(), r.body).toMatchObject({ allowedClaims: ['code', 'scan'] })
+      const all = await create({ sceneIds: [sceneB], allowedClaims: ['decentraland', 'app', 'scan', 'code'], startsAt: new Date(Date.now() + 40 * 86_400_000).toISOString(), endsAt: new Date(Date.now() + 41 * 86_400_000).toISOString() })
+      expect(all.json().allowedClaims).toBeNull()
+      expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: ['hyperfy'] })).json().error).toBe('bad_allowed_claims')
+      expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: [] })).json().allowedClaims).toBeNull()
+    })
+
     it('wallet required defaults to tradeable, and the host can set it (LIV-198)', async () => {
       expect((await create({ sceneIds: [sceneA] })).json().walletRequired).toBe(false)
       const sold = await create({ sceneIds: [sceneB], tradeable: true, startsAt: new Date(Date.now() + 40 * 86_400_000).toISOString(), endsAt: new Date(Date.now() + 41 * 86_400_000).toISOString() })

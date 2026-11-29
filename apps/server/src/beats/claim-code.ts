@@ -1,11 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
-import { BEAT_CODE_CONSENT_VERSION } from '@virvixr/shared'
+import { BEAT_CODE_CONSENT_VERSION, claimAllowed } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beats, userAuthMethods, users } from '../db/schema.js'
 import { isWalletBlocked } from '../auth/wallet-blocks.js'
-import { BeatError, uniqueViolation } from './errors.js'
+import { BeatError, notAllowedHere, uniqueViolation } from './errors.js'
 import { assertBeatHost, type BeatCaller } from './service.js'
 import { claimUntil, hidden, takenCount, VISIBLE } from './visitor.js'
 
@@ -60,6 +60,8 @@ const expired = () => new BeatError(410, 'code_expired', 'This code has expired.
 /** The host's door screen: the current code, its claim link, and the link as an SVG QR code. */
 export async function claimCodeFor(c: BeatCaller, beatId: string, now = Date.now()): Promise<{ code: string; url: string; svg: string; refreshInMs: number }> {
   await assertBeatHost(c, beatId)
+  const row = await db.query.beats.findFirst({ where: eq(beats.id, beatId), columns: { allowedClaims: true } })
+  if (!claimAllowed(row?.allowedClaims, 'code')) throw new BeatError(409, 'platform_not_allowed', "This BEAT can't be claimed with a code. Change where it can be claimed on its page (before it starts).")
   const code = codeFor(beatId, now)
   const url = `${config.webAppUrl.replace(/\/+$/, '')}/claim/?c=${encodeURIComponent(code)}`
   const QRCode = (await import('qrcode')).default
@@ -73,6 +75,7 @@ export async function openClaimCode(code: unknown, now = Date.now()): Promise<{ 
   if (!beatId) throw expired()
   const b = await db.query.beats.findFirst({ where: eq(beats.id, beatId) })
   if (!b || !VISIBLE.includes(b.status) || hidden(b)) throw new BeatError(404, 'not_found', 'BEAT not found.')
+  if (!claimAllowed(b.allowedClaims, 'code')) throw notAllowedHere()
   return { ticket: ticketFor(beatId, now), beat: { name: b.name, description: b.description, imageUrl: b.imageUrl, walletRequired: b.walletRequired } }
 }
 
@@ -119,6 +122,7 @@ export async function claimWithTicket(
     await db.transaction(async (tx) => {
       const [b] = await tx.select().from(beats).where(eq(beats.id, beatId)).for('update')
       if (!b || !VISIBLE.includes(b.status) || hidden(b)) throw new BeatError(404, 'not_found', 'BEAT not found.')
+      if (!claimAllowed(b.allowedClaims, 'code')) throw notAllowedHere()
       if (now.getTime() < b.startsAt.getTime()) throw new BeatError(409, 'not_started', "This event hasn't started yet.")
       if (now.getTime() > claimUntil(b).getTime()) throw new BeatError(409, 'too_late', 'The time to claim this BEAT is over.')
       if (!wallet && b.walletRequired) throw new BeatError(403, 'wallet_required', 'This BEAT needs a wallet: link one to your Virvi account, then claim.')

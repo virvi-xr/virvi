@@ -21,6 +21,8 @@ import { BeatReview } from '@/components/beats/BeatReview'
 import { Claimants } from '@/components/beats/Claimants'
 import { saveBlob } from '../../studio/[designId]/PaidRevisions'
 import { ARC_PRINT_COPY, ARC_STYLES, arcAvailable, type ArcStyle } from '@/lib/venue-pin'
+import { claimAllowed } from '@virvixr/shared'
+import { allowedClaimsLabel } from '@/lib/beats'
 
 const SLOW_POLL_MS = 30_000
 const ALERT = 'rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300'
@@ -208,13 +210,11 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
         ) : undefined} />
 
       <p className="-mt-3 text-sm text-gray-400">{STATUS_HELP[beat.status]}</p>
-      {(beat.status === 'paid' || beat.status === 'live') && mode.kind === 'view' && (
+      {(beat.status === 'paid' || beat.status === 'live') && mode.kind === 'view' && (claimAllowed(beat.allowedClaims, 'scan') || claimAllowed(beat.allowedClaims, 'code')) && (
         <p className="text-sm text-gray-300">
           At an in-person event?{' '}
-          <Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">Scan attendees at the door</Link>
-          {' '}(you scan their wallet), or{' '}
-          <Link href={`/beats/code/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">show a claim code</Link>
-          {' '}(they scan yours).
+          {claimAllowed(beat.allowedClaims, 'scan') && <><Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">Scan attendees at the door</Link>{' '}(you scan their wallet){claimAllowed(beat.allowedClaims, 'code') ? ', or ' : '.'}</>}
+          {claimAllowed(beat.allowedClaims, 'code') && <><Link href={`/beats/code/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">show a claim code</Link>{' '}(they scan yours).</>}
         </p>
       )}
       {note && <div role="status" className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2 text-sm text-gray-200">{note.text}</div>}
@@ -266,6 +266,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
               </dd>
               <dt className="text-gray-400">Tradeable</dt><dd className="text-gray-200">{beat.tradeable ? 'Yes' : 'No'}</dd>
               <dt className="text-gray-400">Wallet required to claim</dt><dd className="text-gray-200">{beat.walletRequired ? 'Yes' : 'No'}</dd>
+              <dt className="text-gray-400">Where it can be claimed</dt><dd className="text-gray-200">{allowedClaimsLabel(beat.allowedClaims)}</dd>
               <dt className="text-gray-400">Check claims first</dt><dd className="text-gray-200">{beat.holdMints ? 'Yes' : 'No'}</dd>
               <dt className="text-gray-400">Claim automatically</dt><dd className="text-gray-200">{beat.autoClaim ? 'Yes' : 'No'}</dd>
             </dl>

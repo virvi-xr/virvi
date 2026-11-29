@@ -15,6 +15,7 @@ import { readImageSize } from './image.js'
 import { lockBeat } from './lock.js'
 import { beatRetired } from './contract.js'
 import { beatQuote, copyBeatImage, refuseBelowCardMinimum, createBeatCheckout, createCapTopup, refundBeat, type BeatCheckoutResult, type BeatPayMethod, type BeatQuote } from './payments.js'
+import { BEAT_CLAIM_WAYS, type BeatClaimWay } from '@virvixr/shared'
 
 /**
  * BEATs (LIV-11), the host side: create, list, read, edit, claimants, cancel and end early. No Fastify here; the routes
@@ -135,6 +136,7 @@ async function toPublic(rows: BeatRow[]): Promise<PublicBeat[]> {
       supplyCap: r.supplyCap,
       tradeable: r.tradeable,
       walletRequired: r.walletRequired,
+      allowedClaims: (r.allowedClaims as BeatClaimWay[] | null) ?? null,
       status: r.status,
       sceneIds: sceneRows.filter((s) => s.beatId === r.id).map((s) => s.sceneId).sort(),
       counts,
@@ -306,6 +308,16 @@ function parseCap(v: unknown): number {
     throw new BeatError(400, 'bad_cap', `Supply must be 1 to ${BEAT_SUPPLY_CAP_MAX}.`)
   }
   return v
+}
+
+/** Where it can be claimed (LIV-181): a list of BeatClaimWay, or null/empty for anywhere. */
+function parseAllowedClaims(v: unknown): string[] | null {
+  if (v === undefined || v === null) return null
+  if (!Array.isArray(v) || v.some((w) => typeof w !== 'string' || !(BEAT_CLAIM_WAYS as readonly string[]).includes(w))) {
+    throw new BeatError(400, 'bad_allowed_claims', `Where it can be claimed is a list of: ${BEAT_CLAIM_WAYS.join(', ')}.`)
+  }
+  const list = [...new Set(v as string[])].sort()
+  return list.length === 0 || list.length === BEAT_CLAIM_WAYS.length ? null : list
 }
 
 /** Wallet required to claim (LIV-198): left out, a new BEAT takes its tradeable value (valuable ones need a wallet). */
@@ -492,6 +504,7 @@ export async function createBeat(c: BeatCaller, body: Body, now = new Date()): P
   const supplyCap = has(body, 'supplyCap') ? parseCap(body.supplyCap) : BEAT_SUPPLY_CAP_DEFAULT
   const tradeable = parseTradeable(body.tradeable)
   const walletRequired = parseWalletRequired(body.walletRequired, tradeable)
+  const allowedClaims = parseAllowedClaims(body.allowedClaims)
   const holdMints = parseHold(body.holdMints)
   const autoClaim = parseAutoClaim(body.autoClaim)
   const location = parseLocation(body.location)
@@ -501,7 +514,7 @@ export async function createBeat(c: BeatCaller, body: Body, now = new Date()): P
     await lockScenes(tx, sceneIds)
     await checkOverlap(tx, sceneIds, startsAt, endsAt)
     const [created] = await tx.insert(beats).values({
-      chain, ownerUserId: c.userId, name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: minutes * 60, supplyCap, tradeable, walletRequired, holdMints, autoClaim,
+      chain, ownerUserId: c.userId, name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: minutes * 60, supplyCap, tradeable, walletRequired, allowedClaims, holdMints, autoClaim,
       ...location, locationLabel: await locationLabel(tx, location, sceneIds),
     }).returning()
     await tx.insert(beatScenes).values(sceneIds.map((sceneId) => ({ beatId: created.id, sceneId })))
@@ -575,6 +588,7 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
       const iso = (d: Date) => d.toISOString()
       const same: Record<string, (v: unknown) => boolean> = {
         name: (v) => v === row.name, description: (v) => (v ?? '') === row.description, tradeable: (v) => v === row.tradeable, walletRequired: (v) => v === row.walletRequired,
+        allowedClaims: (v) => { try { return JSON.stringify(parseAllowedClaims(v)) === JSON.stringify(row.allowedClaims ?? null) } catch { return false } },
         holdMints: (v) => v === row.holdMints, autoClaim: (v) => v === row.autoClaim, supplyCap: (v) => v === row.supplyCap, minPresentMinutes: (v) => v === row.minPresentSeconds / 60,
         startsAt: (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)) && iso(new Date(v)) === iso(row.startsAt),
         endsAt: (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)) && iso(new Date(v)) === iso(row.endsAt),
@@ -604,6 +618,7 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
     const supplyCap = has(body, 'supplyCap') ? parseCap(body.supplyCap) : row.supplyCap
     const tradeable = has(body, 'tradeable') ? parseTradeable(body.tradeable) : row.tradeable
     const walletRequired = has(body, 'walletRequired') ? parseWalletRequired(body.walletRequired, row.walletRequired) : row.walletRequired
+    const allowedClaims = has(body, 'allowedClaims') ? parseAllowedClaims(body.allowedClaims) : row.allowedClaims
     const holdMints = has(body, 'holdMints') ? parseHold(body.holdMints) : row.holdMints
     const autoClaim = has(body, 'autoClaim') ? parseAutoClaim(body.autoClaim) : row.autoClaim
     const location: LocationFields = has(body, 'location') ? parseLocation(body.location) : {
@@ -618,7 +633,7 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
     await lockScenes(tx, sceneIds)
     await checkOverlap(tx, sceneIds, startsAt, endsAt, row.id)
     const [updated] = await tx.update(beats).set({
-      name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: Math.round(minutes * 60), supplyCap, tradeable, walletRequired, holdMints, autoClaim, updatedAt: t,
+      name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: Math.round(minutes * 60), supplyCap, tradeable, walletRequired, allowedClaims, holdMints, autoClaim, updatedAt: t,
       ...location, locationLabel: await locationLabel(tx, location, sceneIds),
       // A stale copy (of the old image) never stands for the new one; it is frozen again right after the commit
       ...(imageChanged ? { imageUrl: null, artFailedAt: null, artAttempts: 0, artNextAttemptAt: null } : {}),

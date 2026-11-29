@@ -13,6 +13,7 @@ import {
 } from '@/lib/beats'
 import { MediaPicker } from '@/components/MediaPicker'
 import { PIN_COPY, clampRadius, shouldAutoSuggest, type LatLng } from '@/lib/venue-pin'
+import { BEAT_CLAIM_WAYS, BEAT_CLAIM_WAY_LABELS } from '@virvixr/shared'
 
 // Leaflet reads `window`, so the map is client-only (the site is a static export)
 const VenuePin = dynamic(() => import('./VenuePin'), { ssr: false, loading: () => <div className="h-64 w-full rounded-md border border-gray-800 bg-gray-950" /> })
@@ -319,6 +320,20 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
           </label>
           <p id="beat-wallet-hint" className={HINT}>{WALLET_REQUIRED_HINT}</p>
         </div>
+        <fieldset aria-describedby="beat-ways-hint">
+          <legend className="text-sm text-gray-200">Where can people claim it?</legend>
+          {BEAT_CLAIM_WAYS.map((w) => (
+            <label key={w} className="mt-1 flex items-center gap-2 text-sm text-gray-300">
+              <input type="checkbox" checked={f.allowedClaims.includes(w)}
+                onChange={(e) => {
+                  const next = e.target.checked ? [...f.allowedClaims, w] : f.allowedClaims.filter((x) => x !== w)
+                  if (next.length) set({ allowedClaims: BEAT_CLAIM_WAYS.filter((x) => next.includes(x)) })
+                }} />
+              {BEAT_CLAIM_WAY_LABELS[w]}
+            </label>
+          ))}
+          <p id="beat-ways-hint" className={HINT}>Leave at least one. Claims any other way are refused. You can&apos;t change this once the BEAT starts.</p>
+        </fieldset>
         <div>
           <label className="inline-flex items-center gap-2 text-sm text-gray-200">
             <input type="checkbox" checked={f.holdMints} aria-describedby="beat-hold-hint" onChange={(e) => set({ holdMints: e.target.checked })} />

@@ -17,6 +17,8 @@ import { claimHeld } from './service.js'
 import { platformCheck, type BeatPlatform } from './platform-checks.js'
 import { isNewWallet, takeNewWallet } from './new-wallet-limit.js'
 import { isWalletBlocked } from '../auth/wallet-blocks.js'
+import { claimAllowed } from '@virvixr/shared'
+import { notAllowedHere } from './errors.js'
 
 /**
  * BEATs (LIV-11), the visitor side: the scene's current BEAT, opting in, check-ins, claiming and stopping. No Fastify
@@ -182,6 +184,7 @@ export async function sceneBeats(sceneId: string, now: Date, statuses: BeatStatu
 export async function currentBeat(sceneId: string, userId: string, now = new Date()): Promise<{ beat: VisitorBeat | null }> {
   if (!UUID.test(sceneId)) throw notFound()
   for (const b of await sceneBeats(sceneId, now, VISIBLE, BEAT_CLAIM_GRACE_MS)) {
+    if (!claimAllowed(b.allowedClaims, 'decentraland')) continue
     const claim = await myClaimRow(db, b.id, userId)
     const over = now.getTime() > b.endsAt.getTime() || b.status === 'ended'
     if (over && !claim) continue
@@ -196,7 +199,7 @@ export async function currentBeat(sceneId: string, userId: string, now = new Dat
  */
 export async function availableBeat(sceneId: string, now = new Date()): Promise<AvailableBeat | null> {
   if (!UUID.test(sceneId)) return null
-  const b = await sceneBeat(sceneId, now, ['paid', 'live'], 0)
+  const b = (await sceneBeats(sceneId, now, ['paid', 'live'], 0)).find((x) => claimAllowed(x.allowedClaims, 'decentraland'))
   return b ? { name: b.name, test: b.chain === 'polygon-amoy' } : null
 }
 
@@ -208,6 +211,7 @@ export async function availableBeat(sceneId: string, now = new Date()): Promise<
  */
 export async function trackBeat(sceneId: string, beatId: string, c: VisitorCaller, consentVersion: unknown, now = new Date()): Promise<{ beat: VisitorBeat }> {
   const b = await beatOnScene(sceneId, beatId)
+  if (!claimAllowed(b.allowedClaims, 'decentraland')) throw notAllowedHere()
   if (typeof consentVersion !== 'number' || !BEAT_CONSENT_VERSIONS_ACCEPTED.includes(consentVersion)) {
     throw new BeatError(400, 'bad_consent', 'This scene needs an update before visitors can claim BEATs. Ask the host to update it.')
   }
@@ -328,6 +332,7 @@ export async function claimBeat(
 ): Promise<{ beat: VisitorBeat }> {
   const userId = c.userId
   const seen = await beatOnScene(sceneId, beatId)
+  if (!claimAllowed(seen.allowedClaims, 'decentraland')) throw notAllowedHere()
   const pre = await myClaimRow(db, seen.id, userId)
   if (pre?.status === 'present') {
     // An app-started claim claimed here goes to the pass's wallet (checked like any other; set under the lock below).
