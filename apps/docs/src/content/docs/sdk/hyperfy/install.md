@@ -33,7 +33,7 @@ Moving or scaling the Virvi app in Hyperfy moves or scales the whole scene in th
 
 ### Keeping the app up to date
 
-The app reports its release each time it checks for scene changes. On the **Sync** page, each connected world shows the release it runs, such as "Virvi app 1.0.0". When Virvi has a newer app, the world's card says so and links to the download. Drag the new `virvi.hyp` into the world in place of the old one. The world key stays the same, so you don't need to paste it again.
+The app reports its release each time it checks for scene changes. On the **Sync** page, each connected world shows the release it runs, such as "Virvi app 1.0.0". When Virvi has a newer app, the world's card says so, lists what's new, and links to the download and the [changelog](/docs/sdk/hyperfy/changelog/). Drag the new `virvi.hyp` into the world in place of the old one. The world key stays the same, so you don't need to paste it again.
 
 An app downloaded before 2026-11-27 doesn't report a release, so its world shows as running an older app until you replace it. Hosted worlds show no warning.
 

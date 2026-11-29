@@ -13,6 +13,7 @@ import { AdoptWorldCard, WorldDestinationCard } from '@/components/dcl/WorldDest
 import { ParcelDestinationCard } from '@/components/dcl/ParcelDestinationCard'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { canDisconnectScene } from '@/lib/world-disconnect'
+import { appMissingNote, HYPERFY_CHANGELOG_URL } from '@/lib/hyperfy-changelog'
 
 export default function DeployPage() {
   return (
@@ -316,7 +317,10 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
                 {appVersionNote(w.app).behind && (
                   <p className="mt-1 text-xs text-amber-300">
                     {appVersionNote(w.app).behind}{' '}
+                    {appMissingNote(w.app) && <>{appMissingNote(w.app)}{' '}</>}
                     <a href={`${API_URL}/api/hyperfy/app.hyp`} className="text-blue-400 underline hover:text-blue-300">Download Virvi app (.hyp)</a>
+                    {' · '}
+                    <a href={HYPERFY_CHANGELOG_URL} target="_blank" rel="noreferrer" className="text-blue-400 underline hover:text-blue-300">See what changed</a>
                   </p>
                 )}
               </div>
