@@ -29,18 +29,15 @@ export const COMMUNITY_CONSENT_TEXT =
 /** Why an outside stream link can't be used, or null when it looks like a playable HLS playlist. */
 export function outsideStreamProblem(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return 'Paste the stream\'s link.'
-  let url: URL
-  try {
-    url = new URL(raw.trim())
-  } catch {
-    return 'That isn\'t a link. It should start with https://.'
-  }
-  if (url.protocol !== 'https:') return 'The link must start with https://.'
-  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  // No URL class here: this also runs in scene sandboxes that have none
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s:]+)(?::\d+)?([^?#\s]*)(?:[?#]\S*)?$/i.exec(raw.trim())
+  if (!m) return 'That isn\'t a link. It should start with https://.'
+  if (m[1].toLowerCase() !== 'https') return 'The link must start with https://.'
+  const host = m[2].toLowerCase().replace(/^www\./, '')
   if (/(^|\.)(twitch\.tv|youtube\.com|youtu\.be|kick\.com|facebook\.com|tiktok\.com)$/.test(host)) {
     return "Decentraland can't play a Twitch, YouTube, Kick, Facebook or TikTok page. Use the stream's HLS link (ending in .m3u8), or restream to Virvi from the Streaming page and share that stream instead."
   }
-  if (!/\.m3u8$/i.test(url.pathname)) return 'Use the stream\'s HLS link: it ends in .m3u8.'
+  if (!/\.m3u8$/i.test(m[3])) return 'Use the stream\'s HLS link: it ends in .m3u8.'
   return null
 }
 
