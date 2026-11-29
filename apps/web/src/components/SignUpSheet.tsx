@@ -6,6 +6,7 @@ import { blockedCopy, signUpButtons, dismissSignUp, resolveSignUp, signUpAutoDis
 import { TERMS_VERSION } from '@virvixr/shared'
 import { TermsCheckbox } from '@/components/TermsCheckbox'
 import { useDialog } from '@/lib/use-dialog'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 const BUTTON_STYLE = {
   wallet: 'bg-orange-700 text-white hover:bg-orange-800',
@@ -104,9 +105,9 @@ export function SignUpSheet() {
         </div>
         <p className="mt-1 text-sm text-gray-400">{tab === 'signin' ? SIGN_IN_UNLOCKS : copy.unlocks}</p>
 
-        <div className="mt-4 flex gap-2 text-sm" role="tablist">
-          {([['create', 'Create account'], ['signin', 'Sign in']] as const).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setError('') }}
+        <div className="mt-4 flex gap-2 text-sm" role="tablist" aria-label="Account" onKeyDown={rovingKeys}>
+          {([['create', 'Create account'], ['signin', 'Sign in']] as const).map(([id, label], i) => (
+            <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={rovingTabIndex(tab === id, i, true)} onClick={() => { setTab(id); setError('') }}
               className={`rounded-lg px-3 py-1 ${tab === id ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>{label}</button>
           ))}
         </div>

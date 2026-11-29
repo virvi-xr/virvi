@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { FRAME_STYLE_HINTS, FRAME_THICKNESS, type FrameSettings } from '@virvixr/shared'
 import { ColorSwatches } from './ColorSwatches'
 import { FRAME_CHOICES, frameChoiceOf, frameFormOf, frameSaved, frameSummary, pickFrameChoice, thicknessFrom } from '@/lib/frames'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 const BTN = 'rounded-md border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-500 hover:text-white disabled:opacity-50'
 
@@ -51,9 +52,9 @@ export function FrameField({ properties, onSave }: {
   return (
     <div className="space-y-3 rounded-md border border-gray-800 bg-gray-950 p-3 text-sm text-gray-300">
       <div className="space-y-1">
-        <div role="radiogroup" aria-label="Frame style" className="flex flex-wrap gap-1">
-          {FRAME_CHOICES.map((c) => (
-            <button key={c.choice} type="button" role="radio" aria-checked={choice === c.choice}
+        <div role="radiogroup" aria-label="Frame style" onKeyDown={rovingKeys} className="flex flex-wrap gap-1">
+          {FRAME_CHOICES.map((c, i) => (
+            <button key={c.choice} type="button" role="radio" aria-checked={choice === c.choice} tabIndex={rovingTabIndex(choice === c.choice, i, FRAME_CHOICES.some((x) => x.choice === choice))}
               onClick={() => setForm((f) => pickFrameChoice(f, c.choice))}
               className={`rounded-md border px-3 py-1 text-xs ${choice === c.choice ? 'border-blue-500 bg-blue-600/20 text-white' : 'border-gray-700 text-gray-300 hover:border-gray-500'}`}>
               {c.label}

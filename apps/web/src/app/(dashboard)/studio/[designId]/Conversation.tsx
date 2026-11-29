@@ -25,6 +25,7 @@ import Markdown from '@/components/Markdown'
 import Uploads from './Uploads'
 import WaitSteps from './WaitSteps'
 import { createWarmer, waitSteps } from '@/lib/studio-wait'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 
 /** The longest help request (the server's studio/help.ts HELP_MAX). */
@@ -197,7 +198,8 @@ export default function Conversation({ designId, detail, usage, events, onChange
         </div>
       )}
 
-      <div ref={listRef} className="flex max-h-[60vh] min-h-64 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      {/* A log: new messages are read out; focusable so the keyboard can scroll it (LIV-42) */}
+      <div ref={listRef} role="log" aria-label="Messages" tabIndex={0} className="flex max-h-[60vh] min-h-64 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {detail.messages.length === 0 && !active && (
           <p className="m-auto max-w-sm text-center text-sm text-gray-500">
             {detail.design.kind === 'emote'
@@ -239,9 +241,9 @@ export default function Conversation({ designId, detail, usage, events, onChange
       <div className="border-t border-gray-800 p-3">
         <Uploads designId={designId} kind={detail.design.kind} uploads={detail.uploads ?? []} disabled={composer.mode === 'archived' || composer.mode === 'paused'} dropped={dropped} onChanged={onChanged} readOnly={!controls.uploads} onAttach={warm} />
         {detail.support && (
-          <div role="radiogroup" aria-label="Send to" className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
-            {(['agent', 'people'] as const).map((t) => (
-              <button key={t} type="button" role="radio" aria-checked={to === t} onClick={() => setTo(t)}
+          <div role="radiogroup" aria-label="Send to" onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
+            {(['agent', 'people'] as const).map((t, i) => (
+              <button key={t} type="button" role="radio" aria-checked={to === t} tabIndex={rovingTabIndex(to === t, i, true)} onClick={() => setTo(t)}
                 className={`rounded px-3 py-1 ${to === t ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
                 {supportTargets(detail.support!)[t]}
               </button>

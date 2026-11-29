@@ -12,6 +12,7 @@ import Steps from './Steps'
 import InspectStage from './InspectStage'
 import EmotesStep, { NONE_TICKED, type EmoteTarget } from './EmotesStep'
 import TourStep from './TourStep'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 const SHAPES = [['male', 'Male'], ['female', 'Female']] as const
 const OUTFITS = [['default', 'Default'], ['outfit-2', 'Outfit 2'], ['outfit-3', 'Outfit 3']] as const
@@ -124,12 +125,12 @@ export default function Preview({ designId, detail, category, onSelect, onChange
       <div className="rounded-lg border border-gray-800 bg-gray-900">
         <Steps steps={stepsFor(kind, categories, viewOnly)} current={step} onPick={pickStep} />
         {pieceTabs && (
-          <div role="tablist" aria-label="Pieces" className="flex flex-wrap gap-1 border-b border-gray-800 p-2">
-            {tabs.map((p) => {
+          <div role="tablist" aria-label="Pieces" onKeyDown={rovingKeys} className="flex flex-wrap gap-1 border-b border-gray-800 p-2">
+            {tabs.map((p, i) => {
               const b = tabBadge(p, detail)
               const selected = p.category === piece?.category
               return (
-                <button key={p.id} role="tab" aria-selected={selected} type="button" onClick={() => onSelect(p.category)}
+                <button key={p.id} role="tab" aria-selected={selected} tabIndex={rovingTabIndex(selected, i, tabs.some((t) => t.category === piece?.category))} type="button" onClick={() => onSelect(p.category)}
                   className={`flex items-center gap-2 rounded px-3 py-1.5 text-sm ${selected ? 'bg-white/[0.06] text-white' : 'text-gray-400 hover:text-white'}`}>
                   <span className="capitalize">{kind === 'emote' ? p.name : kind === 'scene' ? pieceLabel(p.category) : categoryLabel(p.category)}</span>
                   {b && <Badge tone={b.tone}>{b.label}</Badge>}

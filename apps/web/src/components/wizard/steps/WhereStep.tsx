@@ -177,12 +177,12 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
           <p className="text-sm text-gray-400">Your linked wallets don&apos;t own a Decentraland NAME yet. Use an ENS name or another World below, or skip Decentraland and pick Hyperfy or Virvi AR.</p>
         )}
         {listed.length > 0 && (
-          <ul className="space-y-2" role="radiogroup" aria-label="Your Worlds">
+          <ul className="space-y-2" aria-label="Your Worlds">
             {listed.map((n) => {
               const chosen = dcl?.world === n.world
               return (
                 <li key={n.world}>
-                  <button type="button" role="radio" aria-checked={chosen} onClick={() => (chosen ? dispatch({ type: 'setDcl', dcl: null }) : pick(n, n.wallet))}
+                  <button type="button" aria-pressed={chosen} onClick={() => (chosen ? dispatch({ type: 'setDcl', dcl: null }) : pick(n, n.wallet))}
                     className={`flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left text-sm ${chosen ? 'border-blue-400 bg-blue-400/10' : 'border-gray-800 bg-gray-950 hover:border-gray-700'}`}>
                     <span className="min-w-0">
                       <span className="block truncate font-medium text-white">{n.world}</span>
@@ -300,7 +300,7 @@ function RoomScanPicker({ scans, chosen, dispatch, trial }: { scans: RoomScanSum
         <p className="text-sm text-gray-400">Scanning a room needs the Virvi AR app on a personal Quest.</p>
       ))}
       {scans !== 'error' && scans.length > 0 && (
-        <ul className="space-y-2" role="radiogroup" aria-label="Your room scans">
+        <ul className="space-y-2" aria-label="Your room scans">
           {scans.map((scan) => {
             const on = chosen === scan.id
             const plot = scan.plot
@@ -308,7 +308,7 @@ function RoomScanPicker({ scans, chosen, dispatch, trial }: { scans: RoomScanSum
             const rooms = `${scan.roomCount} ${scan.roomCount === 1 ? 'room' : 'rooms'}`
             return (
               <li key={scan.id}>
-                <button type="button" role="radio" aria-checked={on} disabled={!plot}
+                <button type="button" aria-pressed={on} disabled={!plot}
                   onClick={() => (on ? dispatch({ type: 'clearRoomSet' }) : plot && dispatch({ type: 'setRoomSet', scanId: scan.id, plot }))}
                   className={`flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2.5 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-blue-400 bg-blue-400/10' : 'border-gray-800 bg-gray-950 hover:border-gray-700'}`}>
                   <span className="min-w-0">

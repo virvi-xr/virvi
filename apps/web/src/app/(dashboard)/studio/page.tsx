@@ -18,6 +18,7 @@ import {
   filterDesigns, giftRedeemMessage, giftRedeemSuccess, refusalMessage, relativeTime, usageLine,
   type DesignChoice, type DesignTab, type Refusal, type StudioDesign, type StudioKind, type StudioUsage,
 } from '@/lib/studio'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 // A design page is /studio/<id>: the static export has one page for every design, which the server serves for any id,
 // so these links load it in full rather than through the client router.
@@ -99,9 +100,9 @@ function StudioContent() {
 
       {account && <Invites />}
 
-      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Which designs">
-        {([['Open', false], ['Archived', true]] as const).map(([label, value]) => (
-          <button key={label} role="tab" aria-selected={archived === value} onClick={() => setArchived(value)}
+      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Which designs" onKeyDown={rovingKeys}>
+        {([['Open', false], ['Archived', true]] as const).map(([label, value], i) => (
+          <button key={label} type="button" role="tab" aria-selected={archived === value} tabIndex={rovingTabIndex(archived === value, i, true)} onClick={() => setArchived(value)}
             className={`rounded px-3 py-1.5 ${archived === value ? 'bg-white/[0.06] text-white' : 'text-gray-400 hover:text-white'}`}>
             {label}
           </button>

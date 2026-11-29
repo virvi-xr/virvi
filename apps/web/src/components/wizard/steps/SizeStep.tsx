@@ -3,6 +3,7 @@ import { useState, type Dispatch } from 'react'
 import { dclBudget, plotParcels, type Plot } from '@virvixr/shared'
 import { clampSide, MAX_PLOT_SIDE, plotLabel, PLOT_CHOICES, storageLine } from '@/lib/wizard/helpers'
 import { GUIDE_PLOT, goesToDcl, stateBudget, type WizardAction, type WizardState } from '@/lib/wizard/state'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 const n = (v: number) => v.toLocaleString('en-US')
 const plotOf = (width: number, depth: number): Plot => ({ width, depth, base: { x: 0, y: 0 } })
@@ -14,6 +15,8 @@ export function SizeStep({ state, dispatch }: { state: WizardState; dispatch: Di
   const current = state.plot ?? (toDcl ? null : GUIDE_PLOT)
   const isPreset = (p: Plot | null) => !!p && p.width === p.depth && (PLOT_CHOICES as readonly number[]).includes(p.width)
   const [custom, setCustom] = useState(() => !!current && !isPreset(current))
+  /** One plot choice is in the Tab order: the chosen one, or the first (LIV-42). */
+  const anySize = custom || PLOT_CHOICES.some((s) => current?.width === s && current?.depth === s)
   const [w, setW] = useState(current?.width ?? 4)
   const [d, setD] = useState(current?.depth ?? 4)
 
@@ -40,18 +43,18 @@ export function SizeStep({ state, dispatch }: { state: WizardState; dispatch: Di
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Plot size">
-            {PLOT_CHOICES.map((s) => {
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Plot size" onKeyDown={rovingKeys}>
+            {PLOT_CHOICES.map((s, i) => {
               const chosen = !custom && current?.width === s && current?.depth === s
               return (
-                <button key={s} type="button" role="radio" aria-checked={chosen} className={`${choice} ${chosen ? on : off}`}
+                <button key={s} type="button" role="radio" aria-checked={chosen} tabIndex={rovingTabIndex(chosen, i, anySize)} className={`${choice} ${chosen ? on : off}`}
                   onClick={() => { setCustom(false); dispatch({ type: 'setPlot', plot: plotOf(s, s) }) }}>
                   <span className="block font-medium">{s}×{s}</span>
                   <span className="block text-xs text-gray-500">{s * 16} m</span>
                 </button>
               )
             })}
-            <button type="button" role="radio" aria-checked={custom} className={`${choice} ${custom ? on : off}`}
+            <button type="button" role="radio" aria-checked={custom} tabIndex={custom ? 0 : -1} className={`${choice} ${custom ? on : off}`}
               onClick={() => { setCustom(true); setCustomSize(w, d) }}>
               <span className="block font-medium">Custom</span>
               <span className="block text-xs text-gray-500">up to {MAX_PLOT_SIDE}×{MAX_PLOT_SIDE}</span>

@@ -1,3 +1,4 @@
+import { rovingTabIndex, rovingTarget } from './lib/roving'
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -163,5 +164,46 @@ describe('public pages have a main landmark', () => {
   it('inline links are underlined, not told apart by color alone', () => {
     const offenders = tsxFiles(SRC).filter((f) => /text-blue-[34]00[^'"`]*hover:underline/.test(readFileSync(f, 'utf8'))).map((f) => relative(SRC, f))
     expect(offenders).toEqual([])
+  })
+})
+
+describe('keyboard (LIV-42)', () => {
+  const files = tsxFiles(SRC)
+  const rel = (f: string) => f.slice(SRC.length)
+
+  it('every tab list and radio group moves with the arrow keys and has one Tab stop', () => {
+    const missing = files.filter((f) => {
+      const s = readFileSync(f, 'utf8')
+      if (!/role="(tab|radio)"/.test(s)) return false
+      return !(/onKeyDown=\{rovingKeys\}/.test(s) && /tabIndex=\{/.test(s)) && !/Arrow(Left|Right)/.test(s)
+    }).map(rel)
+    expect(missing).toEqual([])
+  })
+
+  it('the arrow keys wrap, and Home and End go to the ends', () => {
+    expect(rovingTarget('ArrowRight', 2, 3)).toBe(0)
+    expect(rovingTarget('ArrowLeft', 0, 3)).toBe(2)
+    expect(rovingTarget('ArrowDown', 0, 3)).toBe(1)
+    expect(rovingTarget('Home', 2, 3)).toBe(0)
+    expect(rovingTarget('End', 0, 3)).toBe(2)
+    expect(rovingTarget('a', 0, 3)).toBeNull()
+    expect(rovingTabIndex(false, 0, false)).toBe(0)
+    expect(rovingTabIndex(false, 1, false)).toBe(-1)
+    expect(rovingTabIndex(true, 2, true)).toBe(0)
+  })
+
+  it('a visually hidden input shows its focus on the label around it', () => {
+    expect(readFileSync(join(SRC, 'styles/globals.css'), 'utf8')).toMatch(/label:has\(> input\.sr-only:focus-visible\)/)
+    // Each one sits directly inside a label (text may come before it), so the rule above can reach it
+    const loose = files.filter((f) => {
+      const s = readFileSync(f, 'utf8')
+      return [...s.matchAll(/<input[^>]*className="sr-only"/g)].some((m) => !/<label[^>]*>[^<]*$/.test(s.slice(Math.max(0, m.index! - 400), m.index)))
+    })
+    expect(loose.map(rel)).toEqual([])
+  })
+
+  it('the Studio conversation is a log new replies are read from, and the keyboard can scroll it', () => {
+    const s = readFileSync(join(SRC, 'app/(dashboard)/studio/[designId]/Conversation.tsx'), 'utf8')
+    expect(s).toMatch(/role="log" aria-label="Messages" tabIndex=\{0\}/)
   })
 })

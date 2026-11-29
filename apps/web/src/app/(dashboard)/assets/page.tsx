@@ -16,6 +16,7 @@ import { shareLicense } from '@virvixr/shared'
 import { assetListScope, assetViewHref, readAssetView, visibilityLabel, type AssetView, type MineKind } from '@/lib/asset-views'
 import { Badge, ConfirmAction, EmptyState, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, useStoredView, ViewToggle, Skeleton } from '@/components/ui'
 import { TakedownNotice } from '@/components/TakedownNotice'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 const VIEW_KEY = 'virvi.assets.view'
 const fieldClass = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm outline-none focus:border-blue-400'
@@ -692,9 +693,9 @@ export default function AssetsPage() {
       {listError && <p className="mb-4 text-sm text-red-400" role="alert">{listError}</p>}
       {showUpload && <UploadForm onUploaded={handleUploaded} onClose={() => setShowUpload(false)} />}
 
-      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Which models">
-        {([['All Models', 'all'], ['Community', 'community'], ['My Models', 'mine']] as const).map(([label, value]) => (
-          <button key={value} type="button" role="tab" aria-selected={libraryView === value} onClick={() => showView(value)}
+      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Which models" onKeyDown={rovingKeys}>
+        {([['All Models', 'all'], ['Community', 'community'], ['My Models', 'mine']] as const).map(([label, value], i) => (
+          <button key={value} type="button" role="tab" aria-selected={libraryView === value} tabIndex={rovingTabIndex(libraryView === value, i, true)} onClick={() => showView(value)}
             className={`rounded px-3 py-1.5 ${libraryView === value ? 'bg-white/[0.06] text-white' : 'text-gray-400 hover:text-white'}`}>
             {label}
           </button>

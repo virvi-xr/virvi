@@ -6,6 +6,7 @@ import {
   describeSchedule, formatRunTime, formToBody, localDate, runLabel, timezoneOptions, viewerTimezone, weekGrid, WEEKDAYS,
   type PresetSchedule, type ScheduleForm, type ScheduleRun, type WeekOccurrence,
 } from '@/lib/preset-schedules'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 type Api = ReturnType<typeof useApi>
 
@@ -83,9 +84,9 @@ export function PresetSchedules({ api, sceneId, presets }: { api: Api; sceneId: 
           )}
 
           {schedules && schedules.length > 0 && (
-            <div className="flex gap-1 text-xs" role="tablist" aria-label="Schedule view">
-              {(['list', 'week'] as const).map((v) => (
-                <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
+            <div className="flex gap-1 text-xs" role="tablist" aria-label="Schedule view" onKeyDown={rovingKeys}>
+              {(['list', 'week'] as const).map((v, i) => (
+                <button key={v} type="button" role="tab" aria-selected={view === v} tabIndex={rovingTabIndex(view === v, i, true)} onClick={() => setView(v)}
                   className={`rounded-md px-2.5 py-1 ${view === v ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-white'}`}>{v === 'list' ? 'List' : 'Week'}</button>
               ))}
             </div>
