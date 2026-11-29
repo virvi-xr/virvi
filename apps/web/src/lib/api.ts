@@ -522,7 +522,8 @@ function useRealApi() {
     openBeatClaimCode: (code: string) => apiFetch<{ ticket: string; beat: { name: string; description: string; imageUrl: string | null; walletRequired: boolean } }>('/api/beats/claim-code/open', { method: 'POST', body: JSON.stringify({ code }) }),
     claimBeatWithTicket: (ticket: string, consentVersion: number, wallet?: string) =>
       apiFetch<{ status: 'claimed' | 'waiting'; wallet: string | null }>('/api/beats/claim-code/claim', { method: 'POST', body: JSON.stringify({ ticket, consentVersion, ...(wallet ? { wallet } : {}) }) }),
-    scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
+    getBeatPass: () => apiFetch<{ svg: string; refreshInMs: number }>('/api/beats/pass'),
+    scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string | null; waiting?: boolean }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
     cancelBeat: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'cancel'), { method: 'POST', userAction: true }),
     endBeatEarly: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'end-early'), { method: 'POST', userAction: true }),
     getBeatQuote: (beatId: string, cap?: number, method?: 'credit') =>

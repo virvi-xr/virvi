@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { claimCodeFor, claimWithTicket, openClaimCode } from './claim-code.js'
 import { scanClaim } from './scan.js'
+import { passQr } from './pass.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
@@ -182,6 +183,15 @@ export default async function beatRoutes(app: FastifyInstance) {
   app.post<{ Body: { ticket?: unknown; wallet?: unknown; consentVersion?: unknown } }>('/api/beats/claim-code/claim', async (request, reply) => {
     try {
       return reply.send(await claimWithTicket({ id: request.user.id, verified: actorFromClaims(request.user).verified }, request.body ?? {}))
+    } catch (e) {
+      return fail(reply, e)
+    }
+  })
+
+  // Your BEAT pass (LIV-181): the signed-in person's QR code for the door, for when they have no wallet to show
+  app.get('/api/beats/pass', async (request, reply) => {
+    try {
+      return reply.send(await passQr(request.user.id))
     } catch (e) {
       return fail(reply, e)
     }

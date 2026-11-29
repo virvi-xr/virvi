@@ -83,4 +83,35 @@ describe('POST /api/beats/:beatId/scan', () => {
     const b = await seed({ allowedClaims: ['code'] })
     expect((await scan(b.id, randomWallet())).json().error).toBe('platform_not_allowed')
   })
+
+  it('a BEAT pass claims for the account: to its first wallet, or waiting; old passes and unconfirmed accounts are refused', async () => {
+    const { passFor, PASS_SLOT_MS } = await import('../src/beats/pass.js')
+    const { users } = await import('../src/db/schema.js')
+    const b = await seed({ supplyCap: 10 })
+    const wallet = randomWallet()
+    const withWallet = await createUser({ wallet })
+    const r1 = await scan(b.id, passFor(withWallet.id))
+    expect(r1.json(), r1.body).toMatchObject({ result: 'claimed', waiting: false })
+    const [c1] = await db.select().from(beatClaims).where(eq(beatClaims.userId, withWallet.id))
+    expect(c1).toMatchObject({ wallet: wallet.toLowerCase(), status: 'claimed', source: 'scan' })
+    expect((await scan(b.id, passFor(withWallet.id))).json().error).toBe('already_claimed')
+
+    const noWallet = await createUser()
+    await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, noWallet.id))
+    expect((await scan(b.id, passFor(noWallet.id))).json()).toMatchObject({ result: 'claimed', waiting: true, wallet: null })
+    expect((await db.select().from(beatClaims).where(eq(beatClaims.userId, noWallet.id)))[0].status).toBe('waiting')
+
+    const unconfirmed = await createUser()
+    await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, unconfirmed.id))
+    expect((await scan(b.id, passFor(unconfirmed.id))).json().error).toBe('verify_email')
+    expect((await scan(b.id, passFor(noWallet.id, Date.now() - 3 * PASS_SLOT_MS))).json().error).toBe('pass_expired')
+    expect((await scan(b.id, passFor(noWallet.id).replace(/.$/, (ch) => (ch === 'A' ? 'B' : 'A')))).json().error).toBe('pass_expired')
+  })
+
+  it('GET /api/beats/pass gives the signed-in person their pass as a QR', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/beats/pass', headers: { authorization: `Bearer ${tokenFor(host)}` } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().svg).toMatch(/^<svg/)
+    expect(res.json().refreshInMs).toBeLessThanOrEqual(60_000)
+  })
 })

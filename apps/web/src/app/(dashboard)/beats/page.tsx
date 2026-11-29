@@ -54,7 +54,8 @@ function BeatsContent() {
       <div id={`beats-panel-${tab}`} role="tabpanel" aria-labelledby={`beats-tab-${tab}`}>
         {tab === 'collected' ? (
           <>
-            <PageHeader crumbs={['Workspace', 'BEATs']} title="Collected" subtitle="The BEATs your wallets hold." />
+            <PageHeader crumbs={['Workspace', 'BEATs']} title="Collected" subtitle="The BEATs your wallets hold."
+              actions={<Link href="/beats/pass" className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700">Show my BEAT pass</Link>} />
             <BeatsGate>{() => <CollectedBeats />}</BeatsGate>
           </>
         ) : (

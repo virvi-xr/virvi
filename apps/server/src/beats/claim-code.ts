@@ -22,8 +22,8 @@ export const CODE_GRACE_SLOTS = 2
 export const TICKET_MS = 15 * 60_000
 
 const key = () => createHmac('sha256', config.jwtSecret).update('virvi-beat-claim-code').digest()
-const sign = (msg: string) => createHmac('sha256', key()).update(msg).digest('base64url').slice(0, 22)
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+export const sign = (msg: string) => createHmac('sha256', key()).update(msg).digest('base64url').slice(0, 22)
+export const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export function codeFor(beatId: string, now = Date.now()): string {
@@ -80,14 +80,15 @@ export async function openClaimCode(code: unknown, now = Date.now()): Promise<{ 
 }
 
 /** The signed-in account's verified wallets (lowercase). */
-async function walletsOf(userId: string): Promise<string[]> {
+export async function walletsOf(userId: string): Promise<string[]> {
+  // Oldest link first: a scanned pass sends to the first wallet linked
   const rows = await db.select({ identifier: userAuthMethods.identifier, metadata: userAuthMethods.metadata }).from(userAuthMethods)
-    .where(and(eq(userAuthMethods.userId, userId), eq(userAuthMethods.type, 'wallet')))
+    .where(and(eq(userAuthMethods.userId, userId), eq(userAuthMethods.type, 'wallet'))).orderBy(userAuthMethods.createdAt)
   return rows.filter((r) => (r.metadata as { verified?: boolean } | null)?.verified === true).map((r) => r.identifier.toLowerCase())
 }
 
 /** Accounts that may claim (LIV-198's rule): a verified wallet, a verified email, or a Google or Discord sign-in. */
-async function realAccount(userId: string, wallets: string[]): Promise<boolean> {
+export async function realAccount(userId: string, wallets: string[]): Promise<boolean> {
   if (wallets.length) return true
   const u = await db.query.users.findFirst({ where: eq(users.id, userId), columns: { emailVerifiedAt: true } })
   if (u?.emailVerifiedAt) return true

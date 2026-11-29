@@ -46,6 +46,9 @@ export const BEAT_CLAIM_WAY_LABELS: Record<BeatClaimWay, string> = {
 }
 export const claimAllowed = (allowed: readonly string[] | null | undefined, way: BeatClaimWay): boolean => !allowed?.length || allowed.includes(way)
 
+/** What a BEAT pass QR code starts with (LIV-181): scanning one at the door claims for that account. */
+export const BEAT_PASS_PREFIX = 'virvi-beat-pass:'
+
 /** The claim page's consent (LIV-181, a code shown at the door), stored with each code claim. Bump it with beatCodeConsentText. */
 export const BEAT_CODE_CONSENT_VERSION = 1
 /** What someone agrees to on virvi.io/claim before claiming with the door's code. */

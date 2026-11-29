@@ -7,6 +7,8 @@ describe('scan attendees wording (LIV-181)', () => {
     expect(scanOutcome(null, { code: 'already_claimed' }).tone).toBe('warn')
     expect(scanOutcome(null, { code: 'all_claimed' }).title).toBe('Sold out')
     expect(scanOutcome(null, { code: 'lost' }).title).toBe('No connection')
+    expect(scanOutcome({ result: 'claimed', wallet: null, waiting: true }, null).detail).toMatch(/until they link a wallet/)
+    expect(scanOutcome(null, { code: 'pass_expired' }).tone).toBe('warn')
     expect(scanOutcome(null, { code: 'weird', message: 'Server says no' }).detail).toBe('Server says no')
   })
 })

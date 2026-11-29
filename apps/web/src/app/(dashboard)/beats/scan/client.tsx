@@ -109,7 +109,7 @@ export default function ScanAttendees() {
         <h1 className="mt-2 text-xl font-semibold text-white">Scan attendees</h1>
         <p className="text-sm text-gray-400">{beat ? beat.name : loadError ?? 'Loading…'}</p>
       </div>
-      <p className="text-sm text-gray-300">Ask each attendee to show their wallet address as a QR code (in their wallet app, under Receive). Each scan claims their BEAT, and it&apos;s sent like any other.</p>
+      <p className="text-sm text-gray-300">Ask each attendee to show their wallet address as a QR code (in their wallet app, under Receive), or, without a wallet, their BEAT pass from virvi.io. Each scan claims their BEAT, and it&apos;s sent like any other.</p>
 
       {result && (
         <div role="status" aria-live="assertive" className={`rounded-xl border-2 p-5 ${TONE[result.tone]}`}>

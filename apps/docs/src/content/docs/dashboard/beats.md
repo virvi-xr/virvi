@@ -190,7 +190,7 @@ For an in-person event, your team can hand out the BEAT at the door by scanning 
 
 1. On the BEAT's page (once it's paid), choose **Scan attendees at the door**. It works best on a phone.
 2. Choose **Start the camera** and allow the camera.
-3. Ask each attendee to show their wallet's QR code: most wallet apps show it under **Receive**. Hold it in front of the camera.
+3. Ask each attendee to show their wallet's QR code (most wallet apps show it under **Receive**), or, if they have no wallet, their **BEAT pass**: on virvi.io, **BEATs → Show my BEAT pass**. Hold it in front of the camera. A pass claims for their Virvi account: the BEAT goes to their first linked wallet, or waits until they link one (unless the BEAT requires a wallet). A pass changes every minute, so an old screenshot shows **Pass expired**.
 4. The page shows **Claimed** in green, or why not: **Already claimed**, **Sold out**, **Not open yet** or **Claims are closed**. With no camera, type the address in the box below it.
 
 - **Who can scan:** you, and anyone who can run events in the BEAT's scenes (a co-host or an editor), so several people can scan at once. Each claim records who scanned it, and the attendee list shows "Scanned at the door by …".
