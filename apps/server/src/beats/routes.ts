@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { claimCodeFor, claimWithTicket, openClaimCode } from './claim-code.js'
 import { scanClaim } from './scan.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
@@ -37,6 +38,9 @@ const GEOCODE_LIMIT = { capacity: 10, refillPerSec: 10 / 60 }
  * Visitor routes (`/api/scenes/:sceneId/beat/...`) take a Decentraland scene pass bound to `:sceneId`, for a BEAT on that
  * scene (404 otherwise). The token metadata (metadata.ts) is public and skips `authenticate`.
  */
+/** The one claim-code route that takes no sign-in. */
+export const CLAIM_CODE_OPEN_ROUTE = '/api/beats/claim-code/open'
+
 export default async function beatRoutes(app: FastifyInstance) {
   const geocodeLimiter = new TokenBucketLimiter()
   // Dark launch: before authenticate, so a signed-out caller can't tell the routes exist either
@@ -50,8 +54,21 @@ export default async function beatRoutes(app: FastifyInstance) {
   // The public page of one wallet's BEATs (LIV-185): no bearer, and outside /api/beats, so it checks BEAT_ENABLED itself
   await app.register(walletBeatsRoutes)
   app.addHook('preHandler', async (request, reply) => {
-    if (request.routeOptions.url === BEAT_METADATA_ROUTE || request.routeOptions.url === WALLET_BEATS_ROUTE) return
+    if (request.routeOptions.url === BEAT_METADATA_ROUTE || request.routeOptions.url === WALLET_BEATS_ROUTE || request.routeOptions.url === CLAIM_CODE_OPEN_ROUTE) return
     await authenticate(request, reply)
+  })
+
+  // The claim page swaps a fresh door code for a 15-minute ticket (LIV-181): public, since the fresh code is the
+  // permission; limited per address so codes can't be guessed at speed (they're signed anyway)
+  const openLimiter = new TokenBucketLimiter()
+  app.post<{ Body: { code?: unknown } }>(CLAIM_CODE_OPEN_ROUTE, async (request, reply) => {
+    const limit = openLimiter.take(`ip:${request.ip}`, 1, 30, 0.5)
+    if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', message: 'Too many tries. Wait a moment.' })
+    try {
+      return reply.send(await openClaimCode(request.body?.code))
+    } catch (e) {
+      return fail(reply, e)
+    }
   })
 
   // Only the read routes take a scene pass. `boundScene` lets a Decentraland pass through; the service then holds it to
@@ -147,6 +164,24 @@ export default async function beatRoutes(app: FastifyInstance) {
   app.post<{ Params: { beatId: string } }>('/api/beats/:beatId/end-early', async (request, reply) => {
     try {
       return reply.send(await endBeatEarly(await caller(request), request.params.beatId))
+    } catch (e) {
+      return fail(reply, e)
+    }
+  })
+
+  // Show a claim code (LIV-181, method 2): the host's door screen asks for the current code every 30 seconds
+  app.get<{ Params: { beatId: string } }>('/api/beats/:beatId/claim-code', async (request, reply) => {
+    try {
+      return reply.send(await claimCodeFor(await caller(request), request.params.beatId))
+    } catch (e) {
+      return fail(reply, e)
+    }
+  })
+
+  // The attendee's claim, with the ticket the claim page got for a fresh door code
+  app.post<{ Body: { ticket?: unknown; wallet?: unknown; consentVersion?: unknown } }>('/api/beats/claim-code/claim', async (request, reply) => {
+    try {
+      return reply.send(await claimWithTicket({ id: request.user.id, verified: actorFromClaims(request.user).verified }, request.body ?? {}))
     } catch (e) {
       return fail(reply, e)
     }

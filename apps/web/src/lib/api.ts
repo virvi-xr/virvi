@@ -517,6 +517,11 @@ function useRealApi() {
     },
     getBeatClaimants: (beatId: string) => apiFetch<BeatClaimant[]>(beatApiPath(beatId, 'claimants')),
     /** Scan attendees (LIV-181): claim this BEAT for the wallet in a scanned QR code. */
+    /** Show a claim code (LIV-181): the door's current code, its link and its QR as SVG. */
+    getBeatClaimCode: (beatId: string) => apiFetch<{ code: string; url: string; svg: string; refreshInMs: number }>(beatApiPath(beatId, 'claim-code')),
+    openBeatClaimCode: (code: string) => apiFetch<{ ticket: string; beat: { name: string; description: string; imageUrl: string | null; walletRequired: boolean } }>('/api/beats/claim-code/open', { method: 'POST', body: JSON.stringify({ code }) }),
+    claimBeatWithTicket: (ticket: string, consentVersion: number, wallet?: string) =>
+      apiFetch<{ status: 'claimed' | 'waiting'; wallet: string | null }>('/api/beats/claim-code/claim', { method: 'POST', body: JSON.stringify({ ticket, consentVersion, ...(wallet ? { wallet } : {}) }) }),
     scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
     cancelBeat: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'cancel'), { method: 'POST', userAction: true }),
     endBeatEarly: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'end-early'), { method: 'POST', userAction: true }),

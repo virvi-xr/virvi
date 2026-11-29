@@ -212,7 +212,9 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
         <p className="text-sm text-gray-300">
           At an in-person event?{' '}
           <Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">Scan attendees at the door</Link>
-          : each scan of a wallet QR code claims their BEAT.
+          {' '}(you scan their wallet), or{' '}
+          <Link href={`/beats/code/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">show a claim code</Link>
+          {' '}(they scan yours).
         </p>
       )}
       {note && <div role="status" className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2 text-sm text-gray-200">{note.text}</div>}

@@ -16,7 +16,7 @@ export type BeatStatus = 'draft' | 'paid' | 'live' | 'ended' | 'cancelled'
 export type BeatClaimStatus = 'present' | 'claimed' | 'minting' | 'minted' | 'failed' | 'removed' | 'waiting'
 /** Where a claim was started: the Decentraland scene, or the Virvi app (in an AR space, or at an event's ARC). */
 /** `scan`: the host's staff scanned the attendee's wallet at an in-person event (LIV-181). */
-export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event' | 'scan'
+export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event' | 'scan' | 'code'
 /** How an event BEAT's ARC is shown: printed on paper, or rotating on a screen. */
 export type BeatArcKind = 'printed' | 'rotating'
 
@@ -32,6 +32,12 @@ export const BEAT_CONSENT_VERSION = 3
 export const BEAT_CONSENT_VERSIONS_ACCEPTED: readonly number[] = [2, 3]
 /** The app's consent text's version, stored with each app claim. Bump it whenever beatAppConsentText changes. */
 export const BEAT_APP_CONSENT_VERSION = 1
+/** The claim page's consent (LIV-181, a code shown at the door), stored with each code claim. Bump it with beatCodeConsentText. */
+export const BEAT_CODE_CONSENT_VERSION = 1
+/** What someone agrees to on virvi.io/claim before claiming with the door's code. */
+export function beatCodeConsentText(name: string): string {
+  return `To claim the ${name} BEAT, Virvi stores your account and, if you have one, the wallet it goes to. The hosts of this event will see your name and that wallet. Your wallet, this BEAT and the time it was sent are recorded on Polygon, a public blockchain: anyone can see that record, and nobody can delete it. With no wallet yet, it waits for the first wallet you link.`
+}
 /** A venue pin's radius in metres: the default, and the range a host may set. */
 export const BEAT_PIN_RADIUS = { defaultM: 150, minM: 50, maxM: 1000 } as const
 export const BEAT_NAME_MAX = 60

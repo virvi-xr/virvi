@@ -72,6 +72,14 @@ At an in-person event, the host's staff can scan your wallet's QR code (the addr
 - **Who sees it:** the event's hosts see your wallet, your display name if your account has one, and who scanned you. Virvi staff can also see them, to fix problems.
 - **On the blockchain, retention and deleting your data:** as for any BEAT above. Once it's sent, your wallet, the BEAT and when it was sent are recorded on Polygon for good; deleting your data removes the link to your account and who scanned you.
 
+## BEATs claimed with a code at the door
+At an in-person event you can scan the host's claim code, which opens virvi.io/claim. You sign in, agree to this text, and claim:
+
+> To claim the {name} BEAT, Virvi stores your account and, if you have one, the wallet it goes to. The hosts of this event will see your name and that wallet. Your wallet, this BEAT and the time it was sent are recorded on Polygon, a public blockchain: anyone can see that record, and nobody can delete it. With no wallet yet, it waits for the first wallet you link.
+
+- **What's stored:** your account, your display name, the wallet the BEAT goes to (or that it's waiting for one) and when you agreed. Your browser keeps the code's ticket for up to 15 minutes while you sign in. No location, device or network details are stored.
+- **Who sees it, on the blockchain, retention and deleting your data:** as for any BEAT above. A BEAT waiting for a wallet is kept as described under BEATs in the Virvi app.
+
 ## Virvi Spaces on Quest
 Virvi Spaces is the Meta Quest app that shows a Virvi space in your room. It talks to virvi.io. Pictures, videos and 3D models in a space load from wherever its owner hosts them, which may be outside virvi.io; those hosts see the headset's network address like any website would.
 - **Every visitor sends:** the code of the ARC you look at, to find its space; a request for the space's contents (the space feed); and anonymous visit events: when you arrive and leave, and where your head is (every few seconds), in the space's own coordinates rather than your room's. Each visit uses a fresh random id that is never stored, so visits can't be linked to you or to each other.

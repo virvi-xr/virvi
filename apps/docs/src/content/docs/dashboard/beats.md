@@ -197,5 +197,14 @@ For an in-person event, your team can hand out the BEAT at the door by scanning 
 - **Weak signal:** if a scan can't reach Virvi, the page says **No connection** and keeps the code: choose **Retry** when you have signal. Nothing is claimed until it shows **Claimed**.
 - **Privacy:** see [BEATs scanned at the door](/docs/privacy/#beats-scanned-at-the-door).
 
-Attendees scanning a rotating code you show at the door is planned next.
+## Showing a claim code at the door
+
+The other way round: attendees scan a code you show, on a phone or a screen at the door.
+
+1. On the BEAT's page, choose **show a claim code**. Leave it open on a screen people can reach.
+2. Each attendee points their phone's camera at it. It opens virvi.io/claim, where they sign in with a wallet or a Virvi account, agree, and choose **Claim**.
+
+- **The code changes every 30 seconds**, and an old one stops working about a minute later, so a photo shared online is no use. Someone who scanned in time gets 15 minutes to sign in and claim.
+- **No wallet?** An attendee with a Virvi account (a confirmed email, or Google or Discord) can still claim. Their BEAT waits for the first wallet they link, unless you turned on **Wallet required to claim**.
+- **The rules:** as for scanning: no minimum time or profile check, while the claim window, the supply and one BEAT per person and per wallet apply.
 

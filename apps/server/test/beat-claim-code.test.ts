@@ -1,0 +1,113 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { BEAT_CODE_CONSENT_VERSION } from '@virvixr/shared'
+import { config } from '../src/config.js'
+import { db } from '../src/db/connection.js'
+import { beatClaims, beats, beatScenes, mediaAssets, users } from '../src/db/schema.js'
+import { CODE_SLOT_MS, codeFor, readCode, readTicket, TICKET_MS, ticketFor } from '../src/beats/claim-code.js'
+import { resetDb } from './helpers/db.js'
+import { createScene, createUser, randomWallet, testApp, tokenFor, type TestUser } from './helpers/factories.js'
+
+/** LIV-181 method 2: a code at the door that changes every 30 s; the claim page swaps it for a 15-minute ticket. */
+const H = 3_600_000
+const at = (ms: number) => new Date(Date.now() + ms)
+const ID = '0d2b496b-760b-4d41-b912-9938fefd58f8'
+
+describe('door codes and tickets', () => {
+  it('a code is fresh for the grace, then expires; tampering fails', () => {
+    const t = 1_800_000_000_000
+    const code = codeFor(ID, t)
+    expect(readCode(code, t)).toBe(ID)
+    expect(readCode(code, t + 2 * CODE_SLOT_MS)).toBe(ID)
+    expect(readCode(code, t + 4 * CODE_SLOT_MS)).toBeNull()
+    expect(readCode(code.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), t)).toBeNull()
+    expect(readCode(code.replace(ID, '11111111-1111-1111-1111-111111111111'), t)).toBeNull()
+    const ticket = ticketFor(ID, t)
+    expect(readTicket(ticket, t + TICKET_MS - 1)).toBe(ID)
+    expect(readTicket(ticket, t + TICKET_MS + 1)).toBeNull()
+  })
+})
+
+describe('claiming with the door code', () => {
+  const prev = config.beats
+  let app: Awaited<ReturnType<typeof testApp>>
+  let host: TestUser, sceneA: string, imageId: string
+  beforeEach(async () => {
+    await resetDb()
+    ;(config as any).beats = { ...config.beats, enabled: true, chain: 'polygon' }
+    app = await testApp()
+    host = await createUser({ wallet: randomWallet() })
+    sceneA = (await createScene(host, 'A')).scene.id
+    const [m] = await db.insert(mediaAssets).values({ ownerId: host.id, filename: 'b.png', contentType: 'image/png', sizeBytes: 1, storageKey: 'k', publicUrl: 'https://cdn.example/b.png' }).returning()
+    imageId = m.id
+  })
+  afterEach(async () => { ;(config as any).beats = prev; await app.close() })
+  let seq = 900
+  async function seed(over: Partial<typeof beats.$inferInsert> = {}) {
+    const [b] = await db.insert(beats).values({
+      chain: 'polygon', ownerUserId: host.id, name: 'Gig', description: 'Thanks', imageMediaId: imageId, imageUrl: 'https://cdn.example/f.png',
+      tokenId: seq++, status: 'live', minPresentSeconds: 3600, supplyCap: 5, startsAt: at(-H), endsAt: at(H), ...over,
+    }).returning()
+    await db.insert(beatScenes).values({ beatId: b.id, sceneId: sceneA })
+    return b
+  }
+  const as = (u: TestUser) => ({ authorization: `Bearer ${tokenFor(u)}` })
+  const doorCode = async (beatId: string) => (await app.inject({ method: 'GET', url: `/api/beats/${beatId}/claim-code`, headers: as(host) })).json()
+  const open = (code: string) => app.inject({ method: 'POST', url: '/api/beats/claim-code/open', payload: { code } })
+  const claim = (u: TestUser, ticket: string, extra: Record<string, unknown> = {}) =>
+    app.inject({ method: 'POST', url: '/api/beats/claim-code/claim', headers: as(u), payload: { ticket, consentVersion: BEAT_CODE_CONSENT_VERSION, ...extra } })
+
+  it('the host gets a code, its link and a QR; strangers do not', async () => {
+    const b = await seed()
+    const d = await doorCode(b.id)
+    expect(d.url).toContain('/claim/?c=')
+    expect(d.svg).toMatch(/^<svg/)
+    expect(d.refreshInMs).toBeLessThanOrEqual(CODE_SLOT_MS)
+    expect((await app.inject({ method: 'GET', url: `/api/beats/${b.id}/claim-code`, headers: as(await createUser()) })).statusCode).toBeGreaterThanOrEqual(403)
+  })
+
+  it('opening the code needs no sign-in and gives a ticket; claiming sends to the one wallet, once', async () => {
+    const b = await seed()
+    const opened = await open((await doorCode(b.id)).code)
+    expect(opened.statusCode).toBe(200)
+    expect(opened.json().beat).toMatchObject({ name: 'Gig', walletRequired: false })
+    const wallet = randomWallet()
+    const guest = await createUser({ wallet })
+    const res = await claim(guest, opened.json().ticket)
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toEqual({ status: 'claimed', wallet: wallet.toLowerCase() })
+    const [row] = await db.select().from(beatClaims).where(eq(beatClaims.beatId, b.id))
+    expect(row).toMatchObject({ source: 'code', status: 'claimed', userId: guest.id, consentVersion: BEAT_CODE_CONSENT_VERSION })
+    expect((await claim(guest, opened.json().ticket)).json().error).toBe('already_claimed')
+  })
+
+  it('no wallet: a confirmed account waits for one, unless the BEAT needs a wallet; an unconfirmed one is refused', async () => {
+    const b = await seed()
+    const { ticket } = (await open((await doorCode(b.id)).code)).json()
+    const noWallet = await createUser({ emailVerified: true })
+    await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, noWallet.id))
+    expect((await claim(noWallet, ticket)).json()).toEqual({ status: 'waiting', wallet: null })
+    const unconfirmed = await createUser()
+    await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, unconfirmed.id))
+    expect((await claim(unconfirmed, ticket)).json().error).toBe('verify_email')
+    const needs = await seed({ walletRequired: true })
+    const t2 = (await open((await doorCode(needs.id)).code)).json().ticket
+    const other = await createUser()
+    await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, other.id))
+    expect((await claim(other, t2)).json().error).toBe('wallet_required')
+  })
+
+  it('refuses a stale code, a bad ticket, no consent, the cap and the window', async () => {
+    const b = await seed({ supplyCap: 1 })
+    expect((await open(codeFor(b.id, Date.now() - 5 * CODE_SLOT_MS))).json().error).toBe('code_expired')
+    const { ticket } = (await open((await doorCode(b.id)).code)).json()
+    const u1 = await createUser({ wallet: randomWallet() })
+    expect((await claim(u1, ticket, { consentVersion: 0 })).json().error).toBe('bad_consent')
+    expect((await claim(u1, 'nope')).json().error).toBe('code_expired')
+    expect((await claim(u1, ticket)).statusCode).toBe(200)
+    expect((await claim(await createUser({ wallet: randomWallet() }), ticket)).json().error).toBe('all_claimed')
+    const later = await seed({ startsAt: at(H), endsAt: at(2 * H) })
+    const t3 = (await open((await doorCode(later.id)).code)).json().ticket
+    expect((await claim(await createUser({ wallet: randomWallet() }), t3)).json().error).toBe('not_started')
+  })
+})
