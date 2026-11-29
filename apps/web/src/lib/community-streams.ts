@@ -17,6 +17,8 @@ export interface MyCommunityStream {
   live: boolean
   /** Scenes whose screens list it (approved streams only). */
   shownIn?: string[]
+  /** Roughly how many people are watching it now, and in how many venues (those playing it right now). */
+  watching?: { venues: number; people: number }
 }
 
 export interface QueuedCommunityStream extends MyCommunityStream {
@@ -73,4 +75,12 @@ export function shownInLine(s: Pick<MyCommunityStream, 'status' | 'shownIn'>): s
   const more = names.length - shown.length
   const list = more ? `${shown.join(', ')} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0]
   return `Listed by screens in ${list}.`
+}
+
+/** "About 12 people watching now, in 2 venues." while it plays somewhere; null otherwise. */
+export function watchingLine(s: Pick<MyCommunityStream, 'watching'>): string | null {
+  const w = s.watching
+  if (!w || !w.venues) return null
+  const people = w.people === 1 ? 'About 1 person' : `About ${w.people} people`
+  return `${people} watching now, in ${w.venues === 1 ? '1 venue' : `${w.venues} venues`}. Visitors who turned analytics off aren't counted.`
 }

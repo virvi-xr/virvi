@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { COMMUNITY_CONSENT_VERSION } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { communityStreams, hyperfyPairings, hyperfyWorlds } from '../src/db/schema.js'
+import { analyticsScenes, analyticsSessions, communityStreams, hyperfyPairings, hyperfyWorlds, locationSetups } from '../src/db/schema.js'
 import { issueHyperfyPass } from '../src/auth/scene-pass.js'
 import { checkOutside, readPlaylist, setPlaylistFetch, sweepOutsideStreams, UNREACHABLE_DAYS } from '../src/streaming/community-live.js'
 import { setHlsProbe } from '../src/streaming/community.js'
@@ -124,5 +124,22 @@ describe('outside streams, rating limits and where streams are shown', () => {
     expect((await app.inject({ method: 'GET', url: '/api/community-streams', headers: hy })).json().streams.map((s: any) => s.name)).toEqual(['Teen'])
     // Writes still refuse a pass
     expect((await app.inject({ method: 'POST', url: '/api/community-streams', headers: hud, payload: {} })).statusCode).toBe(403)
+  })
+
+  it('a creator sees roughly how many people are watching their stream, in the venues playing it now', async () => {
+    const creator = await createUser()
+    const host = await createUser()
+    const playing = await outside(creator.id, { name: 'Late', outsideLive: true, outsideLiveSince: new Date(Date.now() - 600_000) })
+    const { scene, preset } = await createScene(host)
+    await createElement(preset.id, { type: 'video', name: 'Screen', properties: { enableLiveStream: true, liveSrc: '', offType: 1, fallbackStreams: [playing.id] } })
+    const [loc] = await db.insert(analyticsScenes).values({ kind: 'world', locationKey: `w:${scene.id}`, realm: 'main', salt: 'a'.repeat(64) }).returning()
+    await db.insert(locationSetups).values({ analyticsSceneId: loc.id, virviSceneId: scene.id })
+    const session = (seenAgo: number) => ({ id: crypto.randomUUID(), sceneId: loc.id, visitorHash: crypto.randomUUID(), startedAt: new Date(Date.now() - 3_600_000), lastSeenAt: new Date(Date.now() - seenAgo) })
+    await db.insert(analyticsSessions).values([session(5_000), session(20_000), session(600_000)])
+    const mine = async () => (await app.inject({ method: 'GET', url: '/api/community-streams/mine', headers: { authorization: `Bearer ${tokenFor(creator)}` } })).json().streams[0]
+    expect((await mine()).watching).toEqual({ venues: 1, people: 2 })
+    // Off air: nobody is watching it anywhere
+    await db.update(communityStreams).set({ outsideLive: false, outsideDownSince: new Date(Date.now() - 600_000) })
+    expect((await mine()).watching).toEqual({ venues: 0, people: 0 })
   })
 })

@@ -35,3 +35,13 @@ describe('where a creator\'s stream is listed (LIV-163)', () => {
     expect(shownInLine({ status: 'approved', shownIn: ['A', 'B', 'C', 'D'] })).toBe('Listed by screens in A, B, C and 1 more.')
   })
 })
+
+describe('who is watching (LIV-163)', () => {
+  it('says how many, roughly, while it plays somewhere', async () => {
+    const { watchingLine } = await import('./community-streams')
+    expect(watchingLine({ watching: { venues: 0, people: 0 } })).toBeNull()
+    expect(watchingLine({})).toBeNull()
+    expect(watchingLine({ watching: { venues: 2, people: 12 } })).toMatch(/^About 12 people watching now, in 2 venues\./)
+    expect(watchingLine({ watching: { venues: 1, people: 1 } })).toMatch(/^About 1 person watching now, in 1 venue\./)
+  })
+})

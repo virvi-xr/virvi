@@ -33,6 +33,8 @@ You hear the result in the notification bell, and by email if your email is conf
 
 **Where it's shown:** once approved, your stream's card says which venues list it on their screens: "Listed by screens in Moonlight Club and The Docks." or "No venue lists it yet."
 
+While it's playing somewhere, it also says roughly how many people are watching: "About 12 people watching now, in 2 venues." That's the visitors seen in the last minute in each venue whose screen is playing your stream right now. Visitors who turned analytics off aren't counted, and you only ever see a number, never who.
+
 **Outside links:** Virvi checks an approved outside link every minute. It counts as live while the playlist answers, isn't marked as ended, and keeps getting new segments; a playlist that stops moving counts as off. If it doesn't answer for 30 days, Virvi support is told so they can look at it.
 
 ## Browsing

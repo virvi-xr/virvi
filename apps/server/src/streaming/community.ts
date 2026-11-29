@@ -1,11 +1,14 @@
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { fetch as undiciFetch } from 'undici'
 import {
   COMMUNITY_CONSENT_VERSION, COMMUNITY_LIMITS, isCommunityRating, outsideStreamProblem, ratingAllowed,
   type CommunityRating, type CommunityStreamListing,
 } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { communityStreams, sceneElements, scenes, streamingServers, users } from '../db/schema.js'
+import { analyticsSessions, communityStreams, locationSetups, sceneElements, scenes, streamingServers, users } from '../db/schema.js'
+import { resolveScreenStreams } from './fallback.js'
+import { withLiveStatus } from './live-status.js'
+import { serializeSingleElement } from '../services/scene-serializer.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent } from '../net/public-agent.js'
 import { config } from '../config.js'
@@ -171,11 +174,13 @@ export async function withdrawCommunityStream(caller: Caller, id: string, now = 
  * The caller's own submissions, newest first, with the review note, any edit waiting, and where venues list it
  * (scene names, for the creator; not who watches).
  */
-export async function myCommunityStreams(caller: Caller): Promise<Array<Row & { live: boolean; shownIn: string[] }>> {
+export async function myCommunityStreams(caller: Caller): Promise<Array<Row & { live: boolean; shownIn: string[]; watching: { venues: number; people: number } }>> {
   const rows = await db.select().from(communityStreams).where(eq(communityStreams.ownerId, caller.id)).orderBy(desc(communityStreams.createdAt))
   const live = await liveIds(rows)
-  const shown = await shownIn(rows.filter((r) => r.status === 'approved').map((r) => r.id))
-  return rows.map((r) => ({ ...r, live: live.has(r.id), shownIn: shown.get(r.id) ?? [] }))
+  const approved = rows.filter((r) => r.status === 'approved').map((r) => r.id)
+  const shown = await shownIn(approved)
+  const watching = await watchingNow(approved.filter((id) => live.has(id)))
+  return rows.map((r) => ({ ...r, live: live.has(r.id), shownIn: shown.get(r.id) ?? [], watching: watching.get(r.id) ?? { venues: 0, people: 0 } }))
 }
 
 // ── Venues ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -203,6 +208,43 @@ async function shownIn(ids: string[]): Promise<Map<string, string[]>> {
       out.set(id, names)
     }
   }
+  return out
+}
+
+/**
+ * Roughly how many people are watching each of these streams now: for every venue whose screen is playing it right
+ * now, the visitors seen there in the last minute. Visitors who declined analytics aren't counted, so it's a floor.
+ */
+export async function watchingNow(ids: string[], now = Date.now()): Promise<Map<string, { venues: number; people: number }>> {
+  const out = new Map<string, { venues: number; people: number }>()
+  if (!ids.length) return out
+  const rows = await db.select({ sceneId: scenes.id, maxRating: scenes.communityMaxRating, element: sceneElements }).from(sceneElements)
+    .innerJoin(scenes, eq(scenes.activePresetId, sceneElements.presetId))
+    .where(and(eq(sceneElements.type, 'video'), isNull(scenes.deletedAt), sql`(${sceneElements.properties}->>'enableLiveStream') = 'true'`,
+      sql`(${sceneElements.properties}->'fallbackStreams') ?| ARRAY[${sql.join(ids.map((i) => sql`${i}`), sql`, `)}]::text[]`))
+  // Which venues play which stream now, worked out as the scene would be sent
+  const playing = new Map<string, Set<string>>()
+  const bySceneRows = new Map<string, typeof rows>()
+  for (const r of rows) bySceneRows.set(r.sceneId, [...(bySceneRows.get(r.sceneId) ?? []), r])
+  for (const [sceneId, list] of bySceneRows) {
+    const videos = (await withLiveStatus({ videos: list.map((r) => serializeSingleElement(r.element)) })).videos
+    const resolved = await resolveScreenStreams(videos, now, list[0].maxRating)
+    for (const s of resolved.values()) {
+      if (s?.kind !== 'community' || !ids.includes(s.id)) continue
+      playing.set(s.id, new Set([...(playing.get(s.id) ?? []), sceneId]))
+    }
+  }
+  const venues = [...new Set([...playing.values()].flatMap((v) => [...v]))]
+  const counts = new Map<string, number>()
+  if (venues.length) {
+    // A Virvi scene's visitors are counted at the locations it's set up on now (location_setups)
+    const live = await db.select({ sceneId: locationSetups.virviSceneId, n: sql<number>`count(*)::int` }).from(analyticsSessions)
+      .innerJoin(locationSetups, and(eq(locationSetups.analyticsSceneId, analyticsSessions.sceneId), isNull(locationSetups.endedAt)))
+      .where(and(inArray(locationSetups.virviSceneId, venues), gte(analyticsSessions.lastSeenAt, new Date(now - 60_000))))
+      .groupBy(locationSetups.virviSceneId)
+    for (const l of live) counts.set(l.sceneId, Number(l.n))
+  }
+  for (const [id, set] of playing) out.set(id, { venues: set.size, people: [...set].reduce((n, sid) => n + (counts.get(sid) ?? 0), 0) })
   return out
 }
 
