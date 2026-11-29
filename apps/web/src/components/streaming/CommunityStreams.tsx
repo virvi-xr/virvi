@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { COMMUNITY_CONSENT_TEXT, COMMUNITY_CONSENT_VERSION, COMMUNITY_LIMITS, COMMUNITY_RATINGS, outsideStreamProblem, type CommunityRating, type CommunityStreamListing } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
-import { communityStatusLine, pendingFields, ratingLabel, type MyCommunityStream } from '@/lib/community-streams'
+import { communityStatusLine, pendingFields, ratingLabel, shownInLine, type MyCommunityStream } from '@/lib/community-streams'
 import { Badge } from '@/components/ui'
 
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -60,6 +60,7 @@ export function CommunityStreams({ servers }: { servers: Array<{ id: string; nam
                 </div>
                 <p className="mt-1 text-gray-300">{communityStatusLine(s)}</p>
                 {s.pendingChanges && <p className="mt-1 text-xs text-gray-400">Waiting: {pendingFields(s.pendingChanges)}</p>}
+                {shownInLine(s) && <p className="mt-1 text-xs text-gray-400">{shownInLine(s)}</p>}
                 {s.status !== 'withdrawn' && s.status !== 'suspended' && (
                   <div className="mt-2 flex gap-2">
                     <EditButton stream={s} onDone={load} />

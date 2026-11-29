@@ -429,7 +429,7 @@ function VideoElementEditor({ element, sceneId, screens, onUpdateElement, onUpda
         onSave={(clickEvent) => onUpdateElement(element.id, { clickEvent }, { rethrow: true })} />
 
       <LiveStreamField value={props.liveSrc} onChange={v => updateProp('liveSrc', v)} api={api} sceneId={sceneId} />
-      {!sceneTabLocked('streams', trial) && <FallbackStreamsField value={Array.isArray(props.fallbackStreams) ? props.fallbackStreams : []} onChange={ids => updateProp('fallbackStreams', ids)} liveOn={props.enableLiveStream === true} />}
+      {!sceneTabLocked('streams', trial) && <FallbackStreamsField value={Array.isArray(props.fallbackStreams) ? props.fallbackStreams : []} onChange={ids => updateProp('fallbackStreams', ids)} liveOn={props.enableLiveStream === true} sceneId={sceneId} />}
 
       <div className="flex flex-wrap items-center gap-4">
         {/* Live streaming on (LIV-163): what the HUDs' Turn live on/off sets; the stream and the fallback list play only while it's on */}

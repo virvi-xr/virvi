@@ -7,7 +7,7 @@ import { scenes, scenePresets } from '../db/schema.js'
 import { serializePreset } from '../services/scene-serializer.js'
 import { withLiveStatus } from '../streaming/live-status.js'
 import { withCaptions } from '../media/captions.js'
-import { withStreamFallbacks } from '../streaming/fallback.js'
+import { sceneMaxRating, withStreamFallbacks } from '../streaming/fallback.js'
 
 /** Row order shifts when Postgres rewrites a row, so order by id to keep the hash a function of content. */
 function stable<T>(value: T): T {
@@ -37,6 +37,6 @@ export async function sceneSnapshot(sceneId: string): Promise<{ version: string;
       })
     : null
   // Click-rule marks (LIV-196) are part of it, so a rule change is news to the feed
-  const serialized = preset ? stable((await withRuleClicks(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)))))) as unknown as SerializedScene) : null
+  const serialized = preset ? stable((await withRuleClicks(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)), await sceneMaxRating(sceneId))))) as unknown as SerializedScene) : null
   return { version: createHash('sha256').update(JSON.stringify(serialized)).digest('hex'), scene: serialized }
 }

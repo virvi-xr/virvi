@@ -1,11 +1,11 @@
-import { and, desc, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { fetch as undiciFetch } from 'undici'
 import {
-  COMMUNITY_CONSENT_VERSION, COMMUNITY_LIMITS, isCommunityRating, outsideStreamProblem,
+  COMMUNITY_CONSENT_VERSION, COMMUNITY_LIMITS, isCommunityRating, outsideStreamProblem, ratingAllowed,
   type CommunityRating, type CommunityStreamListing,
 } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { communityStreams, streamingServers, users } from '../db/schema.js'
+import { communityStreams, sceneElements, scenes, streamingServers, users } from '../db/schema.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent } from '../net/public-agent.js'
 import { config } from '../config.js'
@@ -32,8 +32,11 @@ type Fields = Partial<Pick<Row, (typeof EDITABLE)[number]>>
 // ── Checking an outside stream once (and, in phase 3, for liveness) ────────────────────────────────────────────────
 const agent = guardedAgent()
 export type HlsProbe = (url: string) => Promise<boolean>
-/** Whether the link answers with an HLS playlist (#EXTM3U), fetched only from a public address, no redirects. */
-export const probeHls: HlsProbe = async (url) => {
+/**
+ * The start of a playlist (up to `max` bytes), fetched only from a public address with no redirects and a 5 s limit;
+ * null when it doesn't answer, or answers with something other than an HLS playlist (#EXTM3U).
+ */
+export async function fetchPlaylist(url: string, max = 64_000): Promise<string | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 5000)
   try {
@@ -41,23 +44,26 @@ export const probeHls: HlsProbe = async (url) => {
     const res = await undiciFetch(url, { signal: controller.signal, redirect: 'manual', dispatcher: agent, headers: { accept: 'application/vnd.apple.mpegurl, */*' } })
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => {})
-      return false
+      return null
     }
     const reader = res.body.getReader()
     let text = ''
-    while (text.length < 64) {
+    while (text.length < max) {
       const { value, done } = await reader.read()
       if (done) break
       text += Buffer.from(value).toString('utf8')
     }
     await reader.cancel().catch(() => {})
-    return text.replace(/^﻿/, '').trimStart().startsWith('#EXTM3U')
+    text = text.replace(/^\uFEFF/, '')
+    return text.trimStart().startsWith('#EXTM3U') ? text : null
   } catch {
-    return false
+    return null
   } finally {
     clearTimeout(timer)
   }
 }
+/** Whether the link answers with an HLS playlist. */
+export const probeHls: HlsProbe = async (url) => (await fetchPlaylist(url, 64)) !== null
 let probe: HlsProbe = probeHls
 /** Test hook. */
 export function setHlsProbe(p: HlsProbe | null): void {
@@ -161,28 +167,51 @@ export async function withdrawCommunityStream(caller: Caller, id: string, now = 
   return row
 }
 
-/** The caller's own submissions, newest first, with the review note and any edit waiting. */
-export async function myCommunityStreams(caller: Caller): Promise<Array<Row & { live: boolean }>> {
+/**
+ * The caller's own submissions, newest first, with the review note, any edit waiting, and where venues list it
+ * (scene names, for the creator; not who watches).
+ */
+export async function myCommunityStreams(caller: Caller): Promise<Array<Row & { live: boolean; shownIn: string[] }>> {
   const rows = await db.select().from(communityStreams).where(eq(communityStreams.ownerId, caller.id)).orderBy(desc(communityStreams.createdAt))
   const live = await liveIds(rows)
-  return rows.map((r) => ({ ...r, live: live.has(r.id) }))
+  const shown = await shownIn(rows.filter((r) => r.status === 'approved').map((r) => r.id))
+  return rows.map((r) => ({ ...r, live: live.has(r.id), shownIn: shown.get(r.id) ?? [] }))
 }
 
 // ── Venues ────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** Which of these streams are live now. Virvi streams from the stream server; outside ones are checked in phase 3. */
+/** Which of these streams are live now: Virvi streams from the stream server, outside ones from the minute check. */
 async function liveIds(rows: Row[]): Promise<Set<string>> {
   const ids = rows.map((r) => r.streamingServerId).filter((x): x is string => !!x)
-  if (!ids.length) return new Set()
-  const live = await db.select({ id: streamingServers.id }).from(streamingServers).where(and(inArray(streamingServers.id, ids), eq(streamingServers.status, 'live')))
+  const live = ids.length ? await db.select({ id: streamingServers.id }).from(streamingServers).where(and(inArray(streamingServers.id, ids), eq(streamingServers.status, 'live'))) : []
   const on = new Set(live.map((l) => l.id))
-  return new Set(rows.filter((r) => r.streamingServerId && on.has(r.streamingServerId)).map((r) => r.id))
+  return new Set(rows.filter((r) => (r.kind === 'outside' ? r.outsideLive : !!r.streamingServerId && on.has(r.streamingServerId))).map((r) => r.id))
 }
 
-/** Approved streams venues can pick, live ones first. */
-export async function listCommunityStreams(): Promise<CommunityStreamListing[]> {
-  const rows = await db.select({ s: communityStreams, creator: users.displayName }).from(communityStreams)
+/** Where each of these streams is listed: scenes whose live preset has a screen listing it (live streaming on). */
+async function shownIn(ids: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  if (!ids.length) return out
+  const rows = await db.select({ name: scenes.name, list: sql<unknown>`${sceneElements.properties}->'fallbackStreams'` }).from(sceneElements)
+    .innerJoin(scenes, eq(scenes.activePresetId, sceneElements.presetId))
+    .where(and(eq(sceneElements.type, 'video'), isNull(scenes.deletedAt), sql`(${sceneElements.properties}->>'enableLiveStream') = 'true'`,
+      sql`(${sceneElements.properties}->'fallbackStreams') ?| ARRAY[${sql.join(ids.map((i) => sql`${i}`), sql`, `)}]::text[]`))
+  for (const r of rows) {
+    for (const id of Array.isArray(r.list) ? r.list : []) {
+      if (typeof id !== 'string' || !ids.includes(id)) continue
+      const names = out.get(id) ?? []
+      if (!names.includes(r.name)) names.push(r.name)
+      out.set(id, names)
+    }
+  }
+  return out
+}
+
+/** Approved streams venues can pick (up to `maxRating`, when given), live ones first. */
+export async function listCommunityStreams(maxRating?: CommunityRating): Promise<CommunityStreamListing[]> {
+  const rows = (await db.select({ s: communityStreams, creator: users.displayName }).from(communityStreams)
     .leftJoin(users, eq(users.id, communityStreams.ownerId))
-    .where(eq(communityStreams.status, 'approved')).orderBy(communityStreams.name)
+    .where(eq(communityStreams.status, 'approved')).orderBy(communityStreams.name))
+    .filter((r) => !maxRating || ratingAllowed(r.s.rating, maxRating))
   const live = await liveIds(rows.map((r) => r.s))
   return rows
     .map(({ s, creator }) => ({ id: s.id, name: s.name, description: s.description, thumbnailUrl: s.thumbnailUrl, rating: s.rating, schedule: s.schedule, live: live.has(s.id), creator: creator ?? null }))

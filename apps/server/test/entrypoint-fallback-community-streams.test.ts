@@ -25,6 +25,8 @@ describe('entrypoint fallback: community_streams (LIV-163)', () => {
       expect(await q(S)).toEqual(await q('public'))
       const idx = (schema: string) => db.execute(sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${schema} AND tablename = 'community_streams' ORDER BY indexname`)
       expect(await idx(S)).toEqual(await idx('public'))
+      // The scene's rating limit is a column on scenes, as schema.ts has it
+      expect(fallbackSql()).toContain("ALTER TABLE scenes ADD COLUMN IF NOT EXISTS community_max_rating TEXT NOT NULL DEFAULT 'all'")
     } finally {
       await db.execute(sql.raw(`SET search_path TO public; DROP SCHEMA IF EXISTS ${S} CASCADE`))
     }

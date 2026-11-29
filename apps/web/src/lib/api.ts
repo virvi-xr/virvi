@@ -596,7 +596,7 @@ function useRealApi() {
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
     /** Community streams (LIV-163). */
-    listCommunityStreams: () => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>('/api/community-streams'),
+    listCommunityStreams: (maxRating?: string) => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>(`/api/community-streams${maxRating ? `?maxRating=${encodeURIComponent(maxRating)}` : ''}`),
     myCommunityStreams: () => apiFetch<{ streams: import('./community-streams').MyCommunityStream[] }>('/api/community-streams/mine'),
     submitCommunityStream: (body: Record<string, unknown>) =>
       apiFetch<{ stream: import('./community-streams').MyCommunityStream }>('/api/community-streams', { method: 'POST', userAction: true, body: JSON.stringify(body) }),

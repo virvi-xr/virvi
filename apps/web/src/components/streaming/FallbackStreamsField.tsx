@@ -1,18 +1,33 @@
 'use client'
 // A video screen's fallback list (LIV-163): community streams to show, in order, while its own stream is off.
 import { useEffect, useState } from 'react'
-import type { CommunityStreamListing } from '@virvixr/shared'
+import { COMMUNITY_RATINGS, type CommunityRating, type CommunityStreamListing } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { fallbackRows, moveItem, ratingLabel } from '@/lib/community-streams'
 
-export function FallbackStreamsField({ value, onChange, liveOn }: { value: string[]; onChange: (ids: string[]) => void; liveOn: boolean }) {
+export function FallbackStreamsField({ value, onChange, liveOn, sceneId }: { value: string[]; onChange: (ids: string[]) => void; liveOn: boolean; sceneId: string }) {
   const api = useApi()
   const [all, setAll] = useState<CommunityStreamListing[] | null>(null)
+  // The scene's rating limit (LIV-163): the list offers, and screens play, nothing rated above it
+  const [maxRating, setMaxRating] = useState<CommunityRating | null>(null)
+  const [ratingError, setRatingError] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    api.listCommunityStreams().then((r) => { if (live) setAll(r.streams) }).catch(() => { if (live) setAll([]) })
+    api.getScene(sceneId).then((r: any) => { if (live) setMaxRating((r?.scene ?? r)?.communityMaxRating ?? 'all') }).catch(() => { if (live) setMaxRating('all') })
     return () => { live = false }
-  }, [api])
+  }, [api, sceneId])
+  useEffect(() => {
+    if (!maxRating) return
+    let live = true
+    api.listCommunityStreams(maxRating).then((r) => { if (live) setAll(r.streams) }).catch(() => { if (live) setAll([]) })
+    return () => { live = false }
+  }, [api, maxRating])
+  const chooseRating = async (r: CommunityRating) => {
+    setRatingError(null)
+    const prev = maxRating
+    setMaxRating(r)
+    try { await api.updateScene(sceneId, { communityMaxRating: r }) } catch { setMaxRating(prev); setRatingError("Couldn't save the rating. Try again.") }
+  }
   const rows = fallbackRows(value, all)
   const addable = (all ?? []).filter((s) => !value.includes(s.id))
 
@@ -23,6 +38,14 @@ export function FallbackStreamsField({ value, onChange, liveOn }: { value: strin
         Community streams to show instead, first live one first. After them the screen shows its off-air content below.
         {!liveOn && ' They play only while live streaming is on for this screen.'}
       </p>
+      <label className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+        Highest rating this scene shows (every screen)
+        <select value={maxRating ?? 'all'} disabled={!maxRating} onChange={(e) => chooseRating(e.target.value as CommunityRating)}
+          className="rounded border border-gray-800 bg-gray-950 px-2 py-1 text-xs text-white outline-none focus:border-blue-400">
+          {COMMUNITY_RATINGS.map((r) => <option key={r} value={r}>{ratingLabel(r)}</option>)}
+        </select>
+      </label>
+      {ratingError && <p role="alert" className="text-xs text-red-300">{ratingError}</p>}
       {rows.length > 0 && (
         <ol className="space-y-1">
           {rows.map((r, i) => (

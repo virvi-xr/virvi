@@ -235,6 +235,8 @@ export const scenes = pgTable('scenes', {
    */
   /** LIV-158: who may write the scene's state (scene_state): 'staff' (editors) or 'everyone' (any visitor's scene code). */
   stateWrites: text('state_writes').$type<'staff' | 'everyone'>().notNull().default('staff'),
+  /** LIV-163: the highest content rating of community stream its screens may show. */
+  communityMaxRating: text('community_max_rating').$type<'all' | 'teen' | 'mature'>().notNull().default('all'),
   dclHudVersion: text('dcl_hud_version'),
   dclHudSeenAt: timestamp('dcl_hud_seen_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1154,6 +1156,15 @@ export const communityStreams = pgTable('community_streams', {
   reviewNote: text('review_note'),
   reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  // Outside streams' liveness (LIV-163), checked every minute: live while the playlist keeps getting new segments
+  outsideLive: boolean('outside_live').notNull().default(false),
+  outsideLiveSince: timestamp('outside_live_since', { withTimezone: true }),
+  outsideDownSince: timestamp('outside_down_since', { withTimezone: true }),
+  outsideCheckedAt: timestamp('outside_checked_at', { withTimezone: true }),
+  outsideLastOkAt: timestamp('outside_last_ok_at', { withTimezone: true }),
+  outsideSeq: text('outside_seq'),
+  /** Support was told it has been unreachable for 30 days; cleared when it answers again. */
+  unreachableReportedAt: timestamp('unreachable_reported_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { authenticate } from '../middleware/auth.js'
 import { requireAdmin } from '../auth/admin.js'
+import { isCommunityRating } from '@virvixr/shared'
 import {
   CommunityError, editCommunityStream, listCommunityStreams, myCommunityStreams, reviewCommunityStream, reviewQueue,
   submitCommunityStream, withdrawCommunityStream,
@@ -15,7 +16,11 @@ const fail = (reply: FastifyReply, e: unknown) => {
 export default async function communityStreamRoutes(app: FastifyInstance) {
   app.register(async (r) => {
     r.addHook('preHandler', authenticate)
-    r.get('/api/community-streams', async () => ({ streams: await listCommunityStreams() }))
+    // ?maxRating= narrows it to what a scene allows (LIV-163)
+    r.get<{ Querystring: { maxRating?: string } }>('/api/community-streams', async (request) => {
+      const max = request.query.maxRating
+      return { streams: await listCommunityStreams(isCommunityRating(max) ? max : undefined) }
+    })
     r.get('/api/community-streams/mine', async (request) => ({ streams: await myCommunityStreams(request.user) }))
     r.post<{ Body: Record<string, unknown> }>('/api/community-streams', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
       try {

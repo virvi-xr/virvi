@@ -1,4 +1,4 @@
-import { checkClickEvent, checkFrame, checkKioskProperties, FRAMEABLE_TYPES, KIOSK_ITEMS_KEY, kioskSettings } from '@virvixr/shared'
+import { checkClickEvent, checkFrame, checkKioskProperties, FRAMEABLE_TYPES, isCommunityRating, KIOSK_ITEMS_KEY, kioskSettings } from '@virvixr/shared'
 import { runWidgetRules } from '../rules/rules.js'
 import { dclHudStatus, virviDeploysDcl } from '../scenes/hud-version.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -480,6 +480,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { sceneId } = request.params
       const { name, description, activePresetId } = request.body
+      const communityMaxRating = (request.body as { communityMaxRating?: unknown }).communityMaxRating
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
@@ -496,6 +497,11 @@ export default async function sceneRoutes(app: FastifyInstance) {
         updates.name = trimmed
       }
       if (description !== undefined) updates.description = description
+      // LIV-163: the highest community stream rating this scene's screens may show
+      if (communityMaxRating !== undefined) {
+        if (!isCommunityRating(communityMaxRating)) return reply.status(400).send({ error: 'bad_rating', message: 'Choose Everyone, Teen or Mature.' })
+        updates.communityMaxRating = communityMaxRating
+      }
       if (activePresetId !== undefined) {
         // The live preset must be one of this scene's own (rooms and setup load it by id).
         if (activePresetId !== null) {
@@ -517,6 +523,10 @@ export default async function sceneRoutes(app: FastifyInstance) {
       }
       if (activePresetId) await publishVenueEvent({ type: 'preset_changed', sceneId, presetId: activePresetId }).catch((err) => console.error('[scenes] preset_changed publish failed:', err))
       else if (activePresetId !== undefined) await publishSceneTouched(sceneId)
+      // A new rating limit changes what fallback screens may play: the live preset goes out again
+      if ('communityMaxRating' in updates && updates.communityMaxRating !== scene.communityMaxRating && !activePresetId && updated.activePresetId) {
+        await publishVenueEvent({ type: 'preset_changed', sceneId, presetId: updated.activePresetId }).catch((err) => console.error('[scenes] preset_changed publish failed:', err))
+      }
       return reply.send({ scene: updated })
     },
   )

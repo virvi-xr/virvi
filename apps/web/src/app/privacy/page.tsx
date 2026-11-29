@@ -214,7 +214,7 @@ export default function PrivacyPage() {
 
         <h2>Community streams</h2>
         <p>
-          If you share a stream as a community stream, Virvi stores what you send (the stream, its name, description, thumbnail link, rating and usual schedule), your agreement to the sharing text and when you agreed, and Virvi&apos;s review decisions and notes. Venues browsing community streams see the stream&apos;s name, details and your display name, never your stream key or an outside stream&apos;s link. Virvi tries an outside link once when you send it, to check it plays. Withdrawing a stream takes it off the list; deleting your account deletes it.
+          If you share a stream as a community stream, Virvi stores what you send (the stream, its name, description, thumbnail link, rating and usual schedule), your agreement to the sharing text and when you agreed, and Virvi&apos;s review decisions and notes. Venues browsing community streams see the stream&apos;s name, details and your display name, never your stream key or an outside stream&apos;s link. Virvi tries an outside link when you send it, and every minute once it&apos;s approved, to check it plays; those checks come from Virvi&apos;s server and carry nothing about any visitor. Your stream&apos;s card shows you the names of the venues that list it. Withdrawing a stream takes it off the list; deleting your account deletes it.
         </p>
 
         <h2>Virvi Spaces on Quest</h2>

@@ -15,6 +15,8 @@ export interface MyCommunityStream {
   pendingChanges: Record<string, unknown> | null
   reviewNote: string | null
   live: boolean
+  /** Scenes whose screens list it (approved streams only). */
+  shownIn?: string[]
 }
 
 export interface QueuedCommunityStream extends MyCommunityStream {
@@ -49,7 +51,7 @@ export function fallbackRows(ids: string[], all: Array<{ id: string; name: strin
     const s = all?.find((x) => x.id === id)
     if (s) return { id, name: s.name, live: s.live, note: s.live ? 'live now' : null }
     // Not in the approved list: withdrawn, suspended, or an edit under review that replaced it
-    return { id, name: all ? 'A stream no longer shared' : 'Loading…', live: false, note: all ? 'skipped' : null }
+    return { id, name: all ? 'Not shown here' : 'Loading…', live: false, note: all ? 'no longer shared, or rated above this scene\'s limit: skipped' : null }
   })
 }
 
@@ -60,4 +62,15 @@ export function moveItem<T>(list: T[], i: number, by: -1 | 1): T[] {
   const next = [...list]
   ;[next[i], next[j]] = [next[j], next[i]]
   return next
+}
+
+/** "Listed by screens in A and B" for a creator's approved stream; null when it isn't approved. */
+export function shownInLine(s: Pick<MyCommunityStream, 'status' | 'shownIn'>): string | null {
+  if (s.status !== 'approved') return null
+  const names = s.shownIn ?? []
+  if (!names.length) return 'No venue lists it yet.'
+  const shown = names.slice(0, 3)
+  const more = names.length - shown.length
+  const list = more ? `${shown.join(', ')} and ${more} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0]
+  return `Listed by screens in ${list}.`
 }

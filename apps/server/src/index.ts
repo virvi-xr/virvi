@@ -30,6 +30,7 @@ import { BEAT_JOB_EVERY_MS } from '@virvixr/shared'
 import { startStatusJobs } from './status/checks.js'
 import { startHudNoticeJobs } from './scenes/hud-notices.js'
 import { startWebhookJobs } from './webhooks/webhooks.js'
+import { startOutsideStreamSweep } from './streaming/community-live.js'
 
 async function main() {
   // LIV-66: an exception nothing caught is recorded before the process exits, as it always has
@@ -129,6 +130,8 @@ async function main() {
   console.log(`[virvi-server] Deleted scene purge (after ${PURGE_AFTER_DAYS} days) 10 min after boot, then every ${PURGE_SWEEP_MS}ms`)
   startTimedRuleSweep()
   console.log('[virvi-server] Timed scene rules sweep every 20s')
+  startOutsideStreamSweep()
+  console.log('[virvi-server] Outside community streams checked every minute')
   startDurationBackfill()
   console.log('[virvi-server] Video length backfill 2 min after boot')
   startAnalyticsJobs()

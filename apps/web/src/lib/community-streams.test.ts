@@ -19,9 +19,19 @@ describe('fallback list (LIV-163)', () => {
     expect(fallbackRows(['b', 'a', 'gone'], all)).toEqual([
       { id: 'b', name: 'B', live: false, note: null },
       { id: 'a', name: 'A', live: true, note: 'live now' },
-      { id: 'gone', name: 'A stream no longer shared', live: false, note: 'skipped' },
+      { id: 'gone', name: 'Not shown here', live: false, note: "no longer shared, or rated above this scene's limit: skipped" },
     ])
     expect(moveItem(['a', 'b', 'c'], 1, -1)).toEqual(['b', 'a', 'c'])
     expect(moveItem(['a', 'b', 'c'], 2, 1)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('where a creator\'s stream is listed (LIV-163)', () => {
+  it('names the scenes', async () => {
+    const { shownInLine } = await import('./community-streams')
+    expect(shownInLine({ status: 'pending', shownIn: [] })).toBeNull()
+    expect(shownInLine({ status: 'approved', shownIn: [] })).toBe('No venue lists it yet.')
+    expect(shownInLine({ status: 'approved', shownIn: ['A', 'B'] })).toBe('Listed by screens in A and B.')
+    expect(shownInLine({ status: 'approved', shownIn: ['A', 'B', 'C', 'D'] })).toBe('Listed by screens in A, B, C and 1 more.')
   })
 })

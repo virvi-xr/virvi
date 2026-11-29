@@ -31,6 +31,10 @@ You hear the result in the notification bell, and by email if your email is conf
 
 **Withdraw** takes your stream off the list straight away.
 
+**Where it's shown:** once approved, your stream's card says which venues list it on their screens: "Listed by screens in Moonlight Club and The Docks." or "No venue lists it yet."
+
+**Outside links:** Virvi checks an approved outside link every minute. It counts as live while the playlist answers, isn't marked as ended, and keeps getting new segments; a playlist that stops moving counts as off. If it doesn't answer for 30 days, Virvi support is told so they can look at it.
+
 ## Browsing
 
 **Browse** lists the approved streams, live ones first, with the creator's display name, rating, usual schedule and description. Venues never see a stream key, or an outside stream's link.
@@ -41,6 +45,7 @@ Give a video screen a list of community streams to show while its own stream is 
 
 1. In the scene editor, open the video screen. Under **When my stream is off**, choose **Add a community stream…** and pick one. Add as many as you like.
 2. Put them in order with the arrows. **Remove** takes one off.
+   - **Highest rating this scene shows** applies to every screen in the scene: **Everyone** (the default), **Teen (13+)** or **Mature (18+)**. The list only offers streams up to it, and screens skip any listed stream rated above it.
 3. Tick **Show live streams on this screen** (or **Turn live on** in the in-world HUD): the list only plays while it's on.
 
 The screen then plays:
@@ -54,4 +59,4 @@ It switches on its own as streams start and stop, in Decentraland, Hyperfy and t
 - a community stream has to be live for about 30 seconds before the screen switches up to it;
 - when the stream that's playing drops, the screen waits about 15 seconds for it to come back before moving down the list.
 
-A stream that's withdrawn, suspended or no longer shared shows in the list as "A stream no longer shared" and is skipped. Changing the order from the in-world HUD isn't possible yet; use the dashboard.
+A stream that's withdrawn, suspended or rated above the scene's limit shows in the list as "Not shown here" and is skipped. Changing the order from the in-world HUD isn't possible yet; use the dashboard.

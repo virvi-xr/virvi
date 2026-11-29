@@ -4,6 +4,7 @@ import { communityStreams, sceneElements, scenes, streamingServers, streamingSes
 import { config } from '../config.js'
 import { publishSceneTouched } from '../realtime/bus.js'
 import { normalizeUrl } from './live-status.js'
+import { ratingAllowed, type CommunityRating } from '@virvixr/shared'
 
 /**
  * A screen's fallback list (LIV-163). A video screen with live streaming on can list community streams to show while its
@@ -44,14 +45,21 @@ async function serverStates(serverIds: string[]): Promise<Map<string, StreamNow 
 const upFor = (s: StreamNow, now: number) => s.live && (!s.startedAt || now - s.startedAt.getTime() >= config.communityStreamUpS * 1000)
 const heldFor = (s: StreamNow, now: number) => !s.live && !!s.endedAt && now - s.endedAt.getTime() < config.communityStreamHoldS * 1000
 
-/** What each screen (by `sk`) with a fallback list plays now. Screens without one are left out. */
-export async function resolveScreenStreams(videos: Video[], now = Date.now()): Promise<Map<string, ScreenStream>> {
+/**
+ * What each screen (by `sk`) with a fallback list plays now. Screens without one are left out. Community streams rated
+ * above the scene's `maxRating` are skipped.
+ */
+export async function resolveScreenStreams(videos: Video[], now = Date.now(), maxRating: CommunityRating = 'all'): Promise<Map<string, ScreenStream>> {
   const want = videos.filter(wantsFallback)
   const out = new Map<string, ScreenStream>()
   if (!want.length) return out
   const ids = [...new Set(want.flatMap(fallbackIds))]
-  const rows = await db.select({ id: communityStreams.id, name: communityStreams.name, serverId: communityStreams.streamingServerId })
-    .from(communityStreams).where(and(inArray(communityStreams.id, ids), eq(communityStreams.status, 'approved')))
+  const rows = (await db.select({
+    id: communityStreams.id, name: communityStreams.name, serverId: communityStreams.streamingServerId, rating: communityStreams.rating,
+    kind: communityStreams.kind, url: communityStreams.url, outsideLive: communityStreams.outsideLive,
+    outsideLiveSince: communityStreams.outsideLiveSince, outsideDownSince: communityStreams.outsideDownSince,
+  }).from(communityStreams).where(and(inArray(communityStreams.id, ids), eq(communityStreams.status, 'approved'))))
+    .filter((r) => ratingAllowed(r.rating, maxRating))
   const community = new Map(rows.map((r) => [r.id, r]))
   // The screens' own Virvi streams, by playback URL, to hold one that just dropped
   const ownUrls = [...new Set(want.map((v) => normalizeUrl(v.liveSrc)).filter(Boolean))]
@@ -69,8 +77,12 @@ export async function resolveScreenStreams(videos: Video[], now = Date.now()): P
     let pick: ScreenStream = null
     for (const id of fallbackIds(v)) {
       const c = community.get(id)
-      const s = c?.serverId ? states.get(c.serverId) : undefined
-      if (c && s?.url && (upFor(s, now) || heldFor(s, now))) {
+      if (!c) continue
+      // Outside streams: their liveness from the minute-by-minute check (community-live.ts)
+      const s = c.kind === 'outside'
+        ? (c.url ? { url: c.url, live: c.outsideLive, startedAt: c.outsideLiveSince, endedAt: c.outsideDownSince } : undefined)
+        : c.serverId ? states.get(c.serverId) : undefined
+      if (s?.url && (upFor(s, now) || heldFor(s, now))) {
         pick = { kind: 'community', url: s.url, id, name: c.name }
         break
       }
@@ -87,30 +99,36 @@ export function applyScreenStream<E extends Video>(v: E, s: ScreenStream): E {
   return { ...v, isLive: false }
 }
 
+/** A scene's rating limit for community streams. */
+export async function sceneMaxRating(sceneId: string | null | undefined): Promise<CommunityRating> {
+  if (!sceneId) return 'all'
+  const s = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { communityMaxRating: true } })
+  return s?.communityMaxRating ?? 'all'
+}
+
 /** A serialized preset with each fallback-listing screen's stream worked out. Run after withLiveStatus. */
-export async function withStreamFallbacks<P extends { videos: Video[] }>(preset: P): Promise<P> {
-  const resolved = await resolveScreenStreams(preset.videos)
+export async function withStreamFallbacks<P extends { videos: Video[] }>(preset: P, maxRating: CommunityRating = 'all'): Promise<P> {
+  const resolved = await resolveScreenStreams(preset.videos, Date.now(), maxRating)
   if (!resolved.size) return preset
   return { ...preset, videos: preset.videos.map((v) => (resolved.has(String(v.sk)) ? applyScreenStream(v, resolved.get(String(v.sk))!) : v)) }
 }
 
 /** Same for one serialized video element. */
-export async function withStreamFallbackVideo<E extends Video>(element: E): Promise<E> {
-  const resolved = await resolveScreenStreams([element])
+export async function withStreamFallbackVideo<E extends Video>(element: E, maxRating: CommunityRating = 'all'): Promise<E> {
+  const resolved = await resolveScreenStreams([element], Date.now(), maxRating)
   return resolved.has(String(element.sk)) ? applyScreenStream(element, resolved.get(String(element.sk))!) : element
 }
 
 /**
- * A Virvi stream went live or offline: scenes whose live screens list it as a community stream hear about it now, and
- * again once the grace times have passed (Hyperfy's feed and any other snapshot reader follow these touches).
+ * Community streams went live or offline: scenes whose screens list them hear about it now, and again once the grace
+ * times have passed (Hyperfy's feed and any other snapshot reader follow these touches).
  */
-export async function touchScenesWithFallback(serverId: string): Promise<string[]> {
+export async function touchScenesListing(communityIds: string[]): Promise<string[]> {
   try {
-    const ids = (await db.select({ id: communityStreams.id }).from(communityStreams).where(eq(communityStreams.streamingServerId, serverId))).map((r) => r.id)
-    if (!ids.length) return []
+    if (!communityIds.length) return []
     const rows = await db.select({ sceneId: scenes.id }).from(sceneElements)
       .innerJoin(scenes, eq(scenes.activePresetId, sceneElements.presetId))
-      .where(and(eq(sceneElements.type, 'video'), sql`(${sceneElements.properties}->'fallbackStreams') ?| ARRAY[${sql.join(ids.map((i) => sql`${i}`), sql`, `)}]::text[]`))
+      .where(and(eq(sceneElements.type, 'video'), sql`(${sceneElements.properties}->'fallbackStreams') ?| ARRAY[${sql.join(communityIds.map((i) => sql`${i}`), sql`, `)}]::text[]`))
     const sceneIds = [...new Set(rows.map((r) => r.sceneId))]
     const touch = () => { for (const id of sceneIds) void publishSceneTouched(id) }
     touch()
@@ -120,4 +138,10 @@ export async function touchScenesWithFallback(serverId: string): Promise<string[
     console.error('[fallback] scene touch failed:', err)
     return []
   }
+}
+
+/** A Virvi stream went live or offline: the scenes listing it as a community stream hear about it. */
+export async function touchScenesWithFallback(serverId: string): Promise<string[]> {
+  const ids = (await db.select({ id: communityStreams.id }).from(communityStreams).where(eq(communityStreams.streamingServerId, serverId))).map((r) => r.id)
+  return touchScenesListing(ids)
 }
