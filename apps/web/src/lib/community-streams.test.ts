@@ -11,3 +11,17 @@ describe('community streams wording (LIV-163)', () => {
     expect(ratingLabel('mature')).toBe('Mature (18+)')
   })
 })
+
+describe('fallback list (LIV-163)', () => {
+  it('rows, missing streams and moving', async () => {
+    const { fallbackRows, moveItem } = await import('./community-streams')
+    const all = [{ id: 'a', name: 'A', live: true }, { id: 'b', name: 'B', live: false }]
+    expect(fallbackRows(['b', 'a', 'gone'], all)).toEqual([
+      { id: 'b', name: 'B', live: false, note: null },
+      { id: 'a', name: 'A', live: true, note: 'live now' },
+      { id: 'gone', name: 'A stream no longer shared', live: false, note: 'skipped' },
+    ])
+    expect(moveItem(['a', 'b', 'c'], 1, -1)).toEqual(['b', 'a', 'c'])
+    expect(moveItem(['a', 'b', 'c'], 2, 1)).toEqual(['a', 'b', 'c'])
+  })
+})

@@ -652,6 +652,10 @@ export const config = {
   // ── Limits ──────────────────────────────────────────────────────────────
   maxRoomsPerServer: parseInt(env('MAX_ROOMS') || (mode === 'single' ? '50' : '500')),
   maxUploadSize: parseInt(env('MAX_UPLOAD_MB') || '100') * 1024 * 1024,
+  // Community stream fallbacks on screens (LIV-163): how long a community stream must be live before a screen switches
+  // up to it, and how long a screen keeps a stream that dropped in case it comes back. Seconds.
+  communityStreamUpS: intEnv('COMMUNITY_STREAM_UP_S', 30),
+  communityStreamHoldS: intEnv('COMMUNITY_STREAM_HOLD_S', 15),
 
   // How often the venue booking lifecycle sweep runs (0 disables, used in tests)
   lifecycleSweepMs: parseInt(env('LIFECYCLE_SWEEP_MS') || '5000'),

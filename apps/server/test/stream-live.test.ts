@@ -1,7 +1,8 @@
 // apps/server/test/stream-live.test.ts
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { db } from '../src/db/connection.js'
-import { scenePresets, streamingServers } from '../src/db/schema.js'
+import { communityStreams, scenePresets, streamingServers } from '../src/db/schema.js'
+import { config } from '../src/config.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, createScene, createElement, tokenFor, testApp } from './helpers/factories.js'
 import { startGameServer, joinScene } from './helpers/game-server.js'
@@ -88,5 +89,28 @@ describe('stream live status in scene rooms', () => {
     await app.inject({ method: 'PUT', url: `/api/elements/${a.id}`, headers: { authorization: `Bearer ${tokenFor(host)}` }, payload: { name: 'Renamed' } })
     const msg = await c.waitFor('scene_preset_update')
     expect(msg).toMatchObject({ action: 'upsert', element: 'video', elementData: { sk: a.id, name: 'Renamed', isLive: true } })
+  })
+
+  it('a screen listing a community stream plays it when it goes live, and drops it when it ends (LIV-163)', async () => {
+    const prev = { up: config.communityStreamUpS, hold: config.communityStreamHoldS }
+    ;(config as any).communityStreamUpS = 0
+    ;(config as any).communityStreamHoldS = 0
+    try {
+      const host = await createUser()
+      const creator = await createUser()
+      await provision(creator.id, 'ka', URL_A)
+      const [srv] = await db.select().from(streamingServers)
+      const [cs] = await db.insert(communityStreams).values({ ownerId: creator.id, kind: 'virvi', streamingServerId: srv.id, name: 'Late show', rating: 'all', status: 'approved', consentVersion: 1, consentedAt: new Date() }).returning()
+      const s = await createScene(host)
+      const screen = await createElement(s.preset.id, { type: 'video', name: 'Screen', properties: { liveSrc: '', enableLiveStream: true, offType: 1, offImageSrc: 'https://x/off.png', playlist: [], fallbackStreams: [cs.id] } })
+      const c = await joinScene(gs.url, s.scene.id, tokenFor(host))
+      await webhook('ka', 'live')
+      expect(await c.waitFor('scene_video_status')).toEqual({ elementId: screen.id, status: 'live', url: URL_A })
+      await webhook('ka', 'offline')
+      expect(await c.waitFor('scene_video_status')).toEqual({ elementId: screen.id, status: 'offline' })
+    } finally {
+      ;(config as any).communityStreamUpS = prev.up
+      ;(config as any).communityStreamHoldS = prev.hold
+    }
   })
 })

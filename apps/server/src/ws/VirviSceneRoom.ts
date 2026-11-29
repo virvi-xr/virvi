@@ -6,7 +6,7 @@ import { activeRaffle, publicRaffle } from '../raffles/service.js'
 import { availableBeat } from '../beats/visitor.js'
 import { availableGiveaway } from '../giveaways/visitor.js'
 import { beatLiveTiming, clearBeatLive, markBeatLive } from '../beats/live.js'
-import { eq, and, sql } from 'drizzle-orm'
+import { eq, and, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import {
   scenes,
@@ -37,6 +37,7 @@ import { getSceneLibraryItem } from '../library/scene-library.js'
 import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type StreamStatusEvent } from '../realtime/bus.js'
 import { normalizeUrl, withLiveStatus, withLiveVideo } from '../streaming/live-status.js'
 import { withCaptions, withCaptionsVideo } from '../media/captions.js'
+import { applyScreenStream, fallbackIds, resolveScreenStreams, withStreamFallbackVideo, withStreamFallbacks } from '../streaming/fallback.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
 import { FRAMEABLE_TYPES, KIOSK_ITEMS_KEY, VideoSourceType, checkFrame, type VenueAccessMessage } from '@virvixr/shared'
 import { screenShowingsMessages, SHOWINGS_REFRESH_MS } from '../scenes/showings.js'
@@ -380,7 +381,7 @@ export class VirviSceneRoom extends Room {
           noteSceneActivity(this.sceneId, roomActor(client.auth as Actor), 'preset.activated', { type: 'preset', id: presetId, name: preset?.name ?? null })
 
           if (preset) {
-            const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset)))))
+            const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset))))))
             this.broadcast('scene_change_preset', {
               scenePreset: serialized,
               user: this.getClientMeta(client),
@@ -831,7 +832,7 @@ export class VirviSceneRoom extends Room {
           with: { elements: { with: { instances: true } } },
         })
         if (preset) {
-          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset))))), user: null })
+          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)))))), user: null })
           await this.sendShowings()
         }
         return
@@ -879,7 +880,7 @@ export class VirviSceneRoom extends Room {
     this.broadcast('scene_preset_update', {
       action: 'upsert',
       element: element.type,
-      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withCaptionsVideo(await withLiveVideo(serializeSingleElement(element))) : await withKioskElement(element.type, serializeSingleElement(element))),
+      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withCaptionsVideo(await withStreamFallbackVideo(await withLiveVideo(serializeSingleElement(element)))) : await withKioskElement(element.type, serializeSingleElement(element))),
     })
   }
 
@@ -894,13 +895,51 @@ export class VirviSceneRoom extends Room {
         .select()
         .from(sceneElements)
         .where(and(eq(sceneElements.presetId, presetId), eq(sceneElements.type, 'video')))
+      const fallback: typeof videos = []
       for (const v of videos) {
-        if (normalizeUrl(serializeSingleElement(v).liveSrc) !== url) continue
+        const el = serializeSingleElement(v)
+        // A screen with community stream fallbacks (LIV-163) is worked out as a whole, below
+        if (el.enableLiveStream === true && fallbackIds(el).length) { fallback.push(v); continue }
+        if (normalizeUrl(el.liveSrc) !== url) continue
         this.broadcast('scene_video_status', { elementId: v.id, status: e.live ? 'live' : 'offline', url: e.playlistUrl })
       }
+      if (fallback.length) this.checkFallbackScreens(fallback.map((v) => v.id))
     } catch (err) {
       console.error('[VirviSceneRoom] stream event failed:', err)
     }
+  }
+
+  /** What each fallback screen (LIV-163) last told clients it plays, so only a change is sent. */
+  private fallbackSent = new Map<string, string>()
+
+  /**
+   * Re-works out the given fallback screens now, and again once the grace times have passed (a stream must stay live
+   * a while before a screen switches up to it; one that dropped is kept a while), telling clients of each change.
+   */
+  private checkFallbackScreens(elementIds: string[]) {
+    const check = async () => {
+      try {
+        const presetId = await this.getActivePresetId()
+        if (!presetId) return
+        const rows = await db.select().from(sceneElements).where(and(eq(sceneElements.presetId, presetId), inArray(sceneElements.id, elementIds)))
+        const videos = await withLiveStatus({ videos: rows.map((r) => serializeSingleElement(r)) })
+        const resolved = await resolveScreenStreams(videos.videos)
+        for (const v of videos.videos) {
+          const s = resolved.get(String(v.sk))
+          if (s === undefined) continue
+          const shown = applyScreenStream(v, s)
+          const status = shown.isLive ? 'live' : 'offline'
+          const key = `${status}:${shown.liveSrc ?? ''}`
+          if (this.fallbackSent.get(String(v.sk)) === key) continue
+          this.fallbackSent.set(String(v.sk), key)
+          this.broadcast('scene_video_status', { elementId: v.sk, status, ...(shown.isLive && typeof shown.liveSrc === 'string' ? { url: shown.liveSrc } : {}) })
+        }
+      } catch (err) {
+        console.error('[VirviSceneRoom] fallback screens failed:', err)
+      }
+    }
+    void check()
+    for (const s of [config.communityStreamUpS, config.communityStreamHoldS]) this.clock.setTimeout(() => void check(), (s + 1) * 1000)
   }
 
   private getClientMeta(client: Client): ClientMeta | undefined {
@@ -964,7 +1003,7 @@ export class VirviSceneRoom extends Room {
         return
       }
 
-      const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset)))))
+      const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset))))))
 
       client.send('scene_preset_update', {
         action: 'init',

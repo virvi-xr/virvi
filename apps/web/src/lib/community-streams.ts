@@ -42,3 +42,22 @@ export function pendingFields(changes: Record<string, unknown> | null): string {
   const names: Record<string, string> = { name: 'name', description: 'description', thumbnailUrl: 'thumbnail', rating: 'rating', schedule: 'schedule', url: 'link', streamingServerId: 'stream' }
   return Object.keys(changes ?? {}).map((k) => names[k] ?? k).join(', ')
 }
+
+/** The fallback list's rows in order: each listed stream's name and whether it's live, or why it can't play. */
+export function fallbackRows(ids: string[], all: Array<{ id: string; name: string; live: boolean }> | null): Array<{ id: string; name: string; live: boolean; note: string | null }> {
+  return ids.map((id) => {
+    const s = all?.find((x) => x.id === id)
+    if (s) return { id, name: s.name, live: s.live, note: s.live ? 'live now' : null }
+    // Not in the approved list: withdrawn, suspended, or an edit under review that replaced it
+    return { id, name: all ? 'A stream no longer shared' : 'Loading…', live: false, note: all ? 'skipped' : null }
+  })
+}
+
+/** `list` with the item at `i` moved by `by` (-1 up, 1 down), unchanged at the ends. */
+export function moveItem<T>(list: T[], i: number, by: -1 | 1): T[] {
+  const j = i + by
+  if (i < 0 || i >= list.length || j < 0 || j >= list.length) return list
+  const next = [...list]
+  ;[next[i], next[j]] = [next[j], next[i]]
+  return next
+}

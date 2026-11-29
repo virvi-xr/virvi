@@ -47,6 +47,7 @@ import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
 import { LockIcon } from '@/components/icons'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
+import { FallbackStreamsField } from '@/components/streaming/FallbackStreamsField'
 
 
 // ---------------------------------------------------------------------------
@@ -428,8 +429,14 @@ function VideoElementEditor({ element, sceneId, screens, onUpdateElement, onUpda
         onSave={(clickEvent) => onUpdateElement(element.id, { clickEvent }, { rethrow: true })} />
 
       <LiveStreamField value={props.liveSrc} onChange={v => updateProp('liveSrc', v)} api={api} sceneId={sceneId} />
+      {!sceneTabLocked('streams', trial) && <FallbackStreamsField value={Array.isArray(props.fallbackStreams) ? props.fallbackStreams : []} onChange={ids => updateProp('fallbackStreams', ids)} liveOn={props.enableLiveStream === true} />}
 
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
+        {/* Live streaming on (LIV-163): what the HUDs' Turn live on/off sets; the stream and the fallback list play only while it's on */}
+        <label className="flex items-center gap-2 text-sm text-gray-300">
+          <input type="checkbox" checked={props.enableLiveStream === true} onChange={e => updateProp('enableLiveStream', e.target.checked)} />
+          Show live streams on this screen
+        </label>
         <div className="flex items-center gap-2 text-sm">
           <span className={`inline-block h-2 w-2 rounded-full ${props.isLive ? 'bg-green-400' : 'bg-gray-600'}`} />
           <span className="text-gray-400">{props.isLive ? 'Live' : 'Offline'}</span>

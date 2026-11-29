@@ -35,4 +35,23 @@ You hear the result in the notification bell, and by email if your email is conf
 
 **Browse** lists the approved streams, live ones first, with the creator's display name, rating, usual schedule and description. Venues never see a stream key, or an outside stream's link.
 
-Coming next: adding community streams to a screen's off-air list, so the screen plays the first one that's live.
+## Showing community streams on your screens
+
+Give a video screen a list of community streams to show while its own stream is off.
+
+1. In the scene editor, open the video screen. Under **When my stream is off**, choose **Add a community stream…** and pick one. Add as many as you like.
+2. Put them in order with the arrows. **Remove** takes one off.
+3. Tick **Show live streams on this screen** (or **Turn live on** in the in-world HUD): the list only plays while it's on.
+
+The screen then plays:
+
+1. **Its own stream**, while that's live.
+2. Otherwise **the first stream in the list that's live**.
+3. Otherwise **its off-air content**, as set under **Off Type** (an image, the playlist or scheduled showings).
+
+It switches on its own as streams start and stop, in Decentraland, Hyperfy and the Virvi apps, with no reload. So that a stream that keeps dropping doesn't make the screen flicker:
+
+- a community stream has to be live for about 30 seconds before the screen switches up to it;
+- when the stream that's playing drops, the screen waits about 15 seconds for it to come back before moving down the list.
+
+A stream that's withdrawn, suspended or no longer shared shows in the list as "A stream no longer shared" and is skipped. Changing the order from the in-world HUD isn't possible yet; use the dashboard.
