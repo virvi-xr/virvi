@@ -35,6 +35,8 @@ export interface BeatClaimant {
   /** Sent again to `wallet` in place of a compromised wallet (an admin's reissue). */
   reissued: boolean
   reissueTxUrl: string | null
+  /** Scanned at the door (LIV-181): by whom, when they have a name. */
+  scanned?: { by: string | null } | null
 }
 
 // ── Copy ─────────────────────────────────────────────────────────────────────

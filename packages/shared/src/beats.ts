@@ -15,7 +15,8 @@ export type BeatStatus = 'draft' | 'paid' | 'live' | 'ended' | 'cancelled'
  */
 export type BeatClaimStatus = 'present' | 'claimed' | 'minting' | 'minted' | 'failed' | 'removed' | 'waiting'
 /** Where a claim was started: the Decentraland scene, or the Virvi app (in an AR space, or at an event's ARC). */
-export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event'
+/** `scan`: the host's staff scanned the attendee's wallet at an in-person event (LIV-181). */
+export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event' | 'scan'
 /** How an event BEAT's ARC is shown: printed on paper, or rotating on a screen. */
 export type BeatArcKind = 'printed' | 'rotating'
 

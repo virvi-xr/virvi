@@ -62,7 +62,10 @@ export function Claimants({ claimants, beat, error, busy, onRetry, onRemove }: {
                     {r.short}
                     {r.reissued && <span title={REISSUED_TITLE} className="ml-2 rounded bg-amber-900/40 px-1.5 py-0.5 font-sans text-[11px] text-amber-200">Reissued</span>}
                   </td>
-                  <td className={`px-4 py-2 ${r.name ? 'text-gray-100' : 'italic text-gray-400'}`}>{r.name ?? 'No name'}</td>
+                  <td className={`px-4 py-2 ${r.name ? 'text-gray-100' : 'italic text-gray-400'}`}>
+                    {r.name ?? 'No name'}
+                    {c.scanned && <span className="block text-xs not-italic text-gray-400">Scanned at the door{c.scanned.by ? ` by ${c.scanned.by}` : ''}</span>}
+                  </td>
                   <td className="px-4 py-2 text-gray-300">{r.status}</td>
                   <td className="px-4 py-2">
                     {r.txUrl ? <a href={r.txUrl} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">View</a>

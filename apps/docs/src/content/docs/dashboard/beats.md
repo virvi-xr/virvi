@@ -182,3 +182,20 @@ A visitor whose wallet was lost or stolen can ask Virvi to move their BEATs to a
 A visitor who deletes their Virvi data, or their account, loses everything stored for BEATs they haven't been sent yet. A BEAT that has already been sent stays in their wallet: the blockchain is public and can't be changed, so the token and its wallet stay visible to anyone. Virvi removes the link to their Virvi account, their display name and how long they were there. Their wallet address stays in your list and on Polygon, because it's on the public blockchain.
 
 Data of visitors who tracked but never claimed is deleted 30 days after the BEAT ends. See [Privacy](/docs/privacy/).
+
+## Scanning attendees at the door
+
+For an in-person event, your team can hand out the BEAT at the door by scanning each attendee's wallet.
+
+1. On the BEAT's page (once it's paid), choose **Scan attendees at the door**. It works best on a phone.
+2. Choose **Start the camera** and allow the camera.
+3. Ask each attendee to show their wallet's QR code: most wallet apps show it under **Receive**. Hold it in front of the camera.
+4. The page shows **Claimed** in green, or why not: **Already claimed**, **Sold out**, **Not open yet** or **Claims are closed**. With no camera, type the address in the box below it.
+
+- **Who can scan:** you, and anyone who can run events in the BEAT's scenes (a co-host or an editor), so several people can scan at once. Each claim records who scanned it, and the attendee list shows "Scanned at the door by …".
+- **The rules:** the scan is the proof that someone was there, so there's no minimum time and no Decentraland profile check. The claim window, the supply and one BEAT per wallet still apply, and claims you've chosen to check before sending wait for you as usual.
+- **Weak signal:** if a scan can't reach Virvi, the page says **No connection** and keeps the code: choose **Retry** when you have signal. Nothing is claimed until it shows **Claimed**.
+- **Privacy:** see [BEATs scanned at the door](/docs/privacy/#beats-scanned-at-the-door).
+
+Attendees scanning a rotating code you show at the door is planned next.
+

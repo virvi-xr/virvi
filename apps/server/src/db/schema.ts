@@ -3277,6 +3277,8 @@ export const beatClaims = pgTable('beat_claims', {
   appConsentVersion: integer('app_consent_version'),
   appConsentedAt: timestamp('app_consented_at', { withTimezone: true }),
   deleteRequested: boolean('delete_requested').notNull().default(false),
+  // A scanned claim (LIV-181): who scanned the attendee's wallet at the door
+  scannedBy: uuid('scanned_by').references(() => users.id, { onDelete: 'set null' }),
   batchId: uuid('batch_id').references(() => beatMintBatches.id, { onDelete: 'set null' }),
   mintTx: text('mint_tx'),
   failReason: text('fail_reason'),

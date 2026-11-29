@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { scanClaim } from './scan.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
@@ -146,6 +147,15 @@ export default async function beatRoutes(app: FastifyInstance) {
   app.post<{ Params: { beatId: string } }>('/api/beats/:beatId/end-early', async (request, reply) => {
     try {
       return reply.send(await endBeatEarly(await caller(request), request.params.beatId))
+    } catch (e) {
+      return fail(reply, e)
+    }
+  })
+
+  // Scan attendees (LIV-181): the host's staff scan an attendee's wallet QR code at the door
+  app.post<{ Params: { beatId: string }; Body: { code?: unknown } }>('/api/beats/:beatId/scan', async (request, reply) => {
+    try {
+      return reply.send(await scanClaim(await caller(request), request.params.beatId, request.body?.code))
     } catch (e) {
       return fail(reply, e)
     }

@@ -516,6 +516,8 @@ function useRealApi() {
       return { blob: await res.blob(), filename: m?.[1] ?? `virvi-arc-beat-${beatId}.pdf` }
     },
     getBeatClaimants: (beatId: string) => apiFetch<BeatClaimant[]>(beatApiPath(beatId, 'claimants')),
+    /** Scan attendees (LIV-181): claim this BEAT for the wallet in a scanned QR code. */
+    scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
     cancelBeat: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'cancel'), { method: 'POST', userAction: true }),
     endBeatEarly: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'end-early'), { method: 'POST', userAction: true }),
     getBeatQuote: (beatId: string, cap?: number, method?: 'credit') =>

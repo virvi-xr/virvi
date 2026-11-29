@@ -208,6 +208,13 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
         ) : undefined} />
 
       <p className="-mt-3 text-sm text-gray-400">{STATUS_HELP[beat.status]}</p>
+      {(beat.status === 'paid' || beat.status === 'live') && mode.kind === 'view' && (
+        <p className="text-sm text-gray-300">
+          At an in-person event?{' '}
+          <Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">Scan attendees at the door</Link>
+          : each scan of a wallet QR code claims their BEAT.
+        </p>
+      )}
       {note && <div role="status" className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2 text-sm text-gray-200">{note.text}</div>}
       {notice && <div role="status" className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2 text-sm text-gray-200">{notice}</div>}
       {error && (

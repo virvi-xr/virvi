@@ -65,6 +65,13 @@ In the Virvi app (iPhone) you can earn a BEAT in an AR space, by time present wh
 - **Quest headsets:** you sign a headset in by entering its code at virvi.io/pair or in the Virvi app on your phone. On a Quest you can earn BEATs in AR spaces; in-person BEATs are phone-only. The headset's sign-in tokens are stored encrypted on the headset.
 - **Stopping and deleting:** you can stop tracking before you claim, which deletes what was stored. Who sees your data and what goes on the blockchain are as described under BEATs above. Deleting your data or account deletes your BEAT data that hasn't been sent, as described there, but not the install key described above.
 
+## BEATs scanned at the door
+At an in-person event, the host's staff can scan your wallet's QR code (the address your wallet app shows under Receive) to claim the event's BEAT for you. Showing them the code is how you ask for it: nothing is tracked beforehand, and nothing else about you is read.
+
+- **What's stored:** the wallet address in the code, the time it was scanned and who on the host's team scanned it. If that wallet signs in to a Virvi account, the claim is linked to the account, so you get the usual notice when your BEAT arrives. No location, device or network details are stored.
+- **Who sees it:** the event's hosts see your wallet, your display name if your account has one, and who scanned you. Virvi staff can also see them, to fix problems.
+- **On the blockchain, retention and deleting your data:** as for any BEAT above. Once it's sent, your wallet, the BEAT and when it was sent are recorded on Polygon for good; deleting your data removes the link to your account and who scanned you.
+
 ## Virvi Spaces on Quest
 Virvi Spaces is the Meta Quest app that shows a Virvi space in your room. It talks to virvi.io. Pictures, videos and 3D models in a space load from wherever its owner hosts them, which may be outside virvi.io; those hosts see the headset's network address like any website would.
 - **Every visitor sends:** the code of the ARC you look at, to find its space; a request for the space's contents (the space feed); and anonymous visit events: when you arrive and leave, and where your head is (every few seconds), in the space's own coordinates rather than your room's. Each visit uses a fresh random id that is never stored, so visits can't be linked to you or to each other.

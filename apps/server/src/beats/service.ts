@@ -236,6 +236,8 @@ export interface Claimant {
   /** Sent again to `wallet` in place of a compromised wallet (reissue.ts). */
   reissued: boolean
   reissueTxUrl: string | null
+  /** A claim scanned at the door (LIV-181): who scanned it, by name (or null when they have none). */
+  scanned: { by: string | null } | null
 }
 
 export async function listClaimants(c: BeatCaller, beatId: string): Promise<Claimant[]> {
@@ -247,6 +249,9 @@ export async function listClaimants(c: BeatCaller, beatId: string): Promise<Clai
     sql`not (${beatClaims.status} = 'removed' and ${beatClaims.userId} is null)`,
   ))
     .orderBy(desc(beatClaims.createdAt))
+  const scannerIds = [...new Set(claims.map((k) => k.scannedBy).filter((v): v is string => !!v))]
+  const scanners = scannerIds.length ? await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, scannerIds)) : []
+  const scannerName = new Map(scanners.map((u) => [u.id, u.name]))
   return claims.map((k) => ({
     id: k.id,
     wallet: k.wallet,
@@ -257,6 +262,7 @@ export async function listClaimants(c: BeatCaller, beatId: string): Promise<Clai
     txUrl: k.mintTx ? beatTxUrl(row.chain, k.mintTx) : null,
     reissued: k.reissuedAt !== null,
     reissueTxUrl: k.reissueTx ? beatTxUrl(row.chain, k.reissueTx) : null,
+    scanned: k.source === 'scan' || k.scannedBy ? { by: (k.scannedBy && scannerName.get(k.scannedBy)) || null } : null,
   }))
 }
 
