@@ -7,6 +7,7 @@ import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { recordSceneActivity, requestActor } from '../scenes/activity.js'
 import { checkRule, clickItemsOf, countRules, rulesOf, RULES_PER_PRESET } from '../rules/rules.js'
+import { describeRule } from '../rules/describe.js'
 import { publishElementChanged } from '../realtime/bus.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -19,7 +20,18 @@ async function resendClickItems(sceneId: string, presetId: string, ...triggers: 
   for (const el of els) await publishElementChanged({ sceneId, presetId, elementId: el.id, elementType: el.type, deleted: false })
 }
 
-const view = (r: typeof sceneRules.$inferSelect) => ({ id: r.id, presetId: r.presetId, name: r.name, enabled: r.enabled, trigger: r.trigger, actions: r.actions, createdAt: r.createdAt, updatedAt: r.updatedAt })
+/** The names a rule's description needs: the preset's items, and the scene's presets. */
+async function namesFor(presetId: string, sceneId: string) {
+  const els = await db.select({ id: sceneElements.id, name: sceneElements.name }).from(sceneElements).where(eq(sceneElements.presetId, presetId))
+  const ps = await db.select({ id: scenePresets.id, name: scenePresets.name }).from(scenePresets).where(eq(scenePresets.sceneId, sceneId))
+  return { elements: new Map(els.map((e) => [e.id, e.name])), presets: new Map(ps.map((p) => [p.id, p.name])) }
+}
+
+/** A rule as the API returns it, with `description`: the rule in plain words (LIV-195). */
+const view = (r: typeof sceneRules.$inferSelect, names: Awaited<ReturnType<typeof namesFor>>) => ({
+  id: r.id, presetId: r.presetId, name: r.name, enabled: r.enabled, trigger: r.trigger, actions: r.actions,
+  description: describeRule(r, names.elements, names.presets), createdAt: r.createdAt, updatedAt: r.updatedAt,
+})
 
 /** Scene rules (LIV-196): a preset's "when this widget does this, do that" list. Editors only. */
 export default async function sceneRuleRoutes(app: FastifyInstance) {
@@ -45,7 +57,8 @@ export default async function sceneRuleRoutes(app: FastifyInstance) {
   app.get<{ Params: { presetId: string } }>('/api/presets/:presetId/rules', async (request, reply) => {
     const p = await presetFor(request.params.presetId, request)
     if ('status' in p) return reply.status(p.status!).send({ error: p.error })
-    return { rules: (await rulesOf([p.preset.id])).map(view), limit: RULES_PER_PRESET }
+    const names = await namesFor(p.preset.id, p.preset.sceneId)
+    return { rules: (await rulesOf([p.preset.id])).map((r) => view(r, names)), limit: RULES_PER_PRESET }
   })
 
   app.post<{ Params: { presetId: string }; Body: Record<string, unknown> }>('/api/presets/:presetId/rules', async (request, reply) => {
@@ -57,7 +70,7 @@ export default async function sceneRuleRoutes(app: FastifyInstance) {
     const [rule] = await db.insert(sceneRules).values({ presetId: p.preset.id, name: clean.name ?? '', enabled: clean.enabled ?? true, trigger: clean.trigger!, actions: clean.actions! }).returning()
     await recordSceneActivity(p.preset.sceneId, requestActor(request.user), 'rule.created', { type: 'rule', id: rule.id, name: rule.name || null })
     await resendClickItems(p.preset.sceneId, p.preset.id, rule.trigger)
-    return reply.status(201).send({ rule: view(rule) })
+    return reply.status(201).send({ rule: view(rule, await namesFor(p.preset.id, p.preset.sceneId)) })
   })
 
   app.patch<{ Params: { ruleId: string }; Body: Record<string, unknown> }>('/api/rules/:ruleId', async (request, reply) => {
@@ -74,7 +87,7 @@ export default async function sceneRuleRoutes(app: FastifyInstance) {
     const [rule] = await db.update(sceneRules).set({ ...clean, updatedAt: new Date() }).where(eq(sceneRules.id, r.rule.id)).returning()
     await recordSceneActivity(r.preset.sceneId, requestActor(request.user), 'rule.updated', { type: 'rule', id: rule.id, name: rule.name || null })
     await resendClickItems(r.preset.sceneId, r.preset.id, r.rule.trigger, rule.trigger)
-    return { rule: view(rule) }
+    return { rule: view(rule, await namesFor(r.preset.id, r.preset.sceneId)) }
   })
 
   app.delete<{ Params: { ruleId: string } }>('/api/rules/:ruleId', async (request, reply) => {

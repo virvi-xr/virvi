@@ -35,6 +35,7 @@ Replies are formatted, with headings, lists, tables and code where they help. Li
 - Presets: create one, rename one, or switch the active one.
 - Elements: add them, edit them (including what a video screen plays), show or hide them, and turn a video screen's live stream on or off.
 - Element positions in a scene.
+- Controls and rules: ask for a control in plain words, such as "a toggle that turns the stage lights on and off" or "a time picker for when the doors open". It adds the widget and the [rules](/docs/custom-features/widgets/#rules-make-a-widget-do-something-no-code) behind it, reads each rule back in plain words, and tells you where to press the control. It can switch a rule off, change it, or undo it. When you ask for something rules can't do, such as animating a door, it says so.
 - Preset schedules: create and edit them.
 - Library items: add them and rename them.
 - Scheduled showings: create them.

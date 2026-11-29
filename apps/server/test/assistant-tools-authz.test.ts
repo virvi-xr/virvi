@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { db } from '../src/db/connection.js'
-import { dclWorldDestinations, sceneDeployments, assistantShows, beats, beatScenes, events, eventSceneLinks, mediaAssets, raffles, sceneLibrary, scenePresetSchedules, screenShowings } from '../src/db/schema.js'
+import { dclWorldDestinations, sceneDeployments, assistantShows, beats, beatScenes, events, eventSceneLinks, mediaAssets, raffles, sceneLibrary, scenePresetSchedules, screenShowings, sceneRules } from '../src/db/schema.js'
 import { TOOLS } from '../src/assistant/tools/index.js'
 import { runTool } from '../src/assistant/tools/run.js'
 import type { ToolCtx } from '../src/assistant/tools/types.js'
@@ -45,7 +45,8 @@ async function fixtures() {
   const [aShow] = await db.insert(assistantShows).values({ userId: a.id, title: 'A show', items: [{ id: crypto.randomUUID(), kind: 'raffle', label: 'Raffle', ref: {} }] }).returning()
   const [deployment] = await db.insert(sceneDeployments).values({ sceneId: scene.id, platform: 'decentraland', status: 'failed', deploymentType: 'world', target: {}, errorMessage: 'x' }).returning()
   const [destination] = await db.insert(dclWorldDestinations).values({ sceneId: scene.id, ownerUserId: b.id, ownerWallet: '0xb', worldName: 'b-world.dcl.eth', base: '0,0', parcels: ['0,0'], mode: 'virvi' }).returning()
-  return { deployment, destination, a, b, aScene, scene, preset, element, instance, schedule, media, libraryItem, showing, event, location, design, raffle, beat, show, aShow }
+  const [rule] = await db.insert(sceneRules).values({ presetId: preset.id, trigger: { type: 'widget', widgetId: element.id, when: 'change' }, actions: [{ type: 'hide', elementId: element.id }] }).returning()
+  return { deployment, destination, a, b, aScene, scene, preset, element, instance, schedule, media, libraryItem, showing, event, location, design, raffle, beat, show, aShow, rule }
 }
 
 const when = { recurrence: 'daily' as const, startDate: '2031-01-01', startTime: '10:00', timezone: 'UTC' }
@@ -68,6 +69,9 @@ const SAMPLE: Record<string, (f: Fixtures) => unknown> = {
   create_element: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, type: 'image', name: 'A image' }),
   update_element: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, name: 'Taken', properties: { liveSrc: 'https://evil.example/live.m3u8' } }),
   set_element_live: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, enabled: true }),
+  list_rules: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id }),
+  create_rule: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, trigger: { type: 'click', elementId: f.element.id }, actions: [{ type: 'hide', elementId: f.element.id }] }),
+  update_rule: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, ruleId: f.rule.id, enabled: false }),
   add_instance: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, position: { x: 2, y: 0, z: 2 } }),
   update_instance: (f) => ({ sceneId: f.scene.id, instanceId: f.instance.id, position: { x: 9, y: 9, z: 9 } }),
   create_preset_schedule: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, ...when, durationMinutes: 30 }),
