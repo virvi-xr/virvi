@@ -10,6 +10,8 @@ import type { AdHost } from '../ads/host.js'
 import { itemName } from './naming.js'
 import { add, eulerDegreesToQuat, rotateVector } from '../transform/math.js'
 import { ItemFrame } from './frame.js'
+import { checkCaptionTracks, ScreenCaptions } from './captions.js'
+import type { CaptionTrack } from '@virvixr/shared'
 
 // Internal tracking of element config
 interface VideoConfig {
@@ -30,6 +32,8 @@ interface VideoConfig {
   clickEvent?: unknown
   /** The frame every copy of the screen has (LIV-129), or null for none. */
   frame: FrameSettings | null
+  /** Its videos' caption tracks (LIV-42), as the server lists them. */
+  captions: CaptionTrack[]
 }
 
 // Internal tracking of element instance -> entity mapping
@@ -93,12 +97,14 @@ export class VideoManager {
   /** Per element: its showings and the server's clock minus ours (ms). Kept across upserts; may come before the screen. */
   private showings: Map<string, { showings: ShowingInstance[]; offsetMs: number }> = new Map()
   private now: () => number
+  private captions: ScreenCaptions
 
   constructor(adapter: VirviPlatformAdapter, storage: VirviStorage, host: AdHost | null = null, now: () => number = () => Date.now()) {
     this.adapter = adapter
     this.storage = storage
     this.host = host
     this.now = now
+    this.captions = new ScreenCaptions(adapter, now)
   }
 
   /** New showings for a scheduled screen: applied at once, unless what's on screen stays the same. */
@@ -126,6 +132,7 @@ export class VideoManager {
   }
 
   private stopShowingClock(instance: VideoInstance): void {
+    this.captions.detach(instance.sk)
     if (instance.showingTick) this.adapter.unregisterSystem(instance.showingTick)
     instance.showingTick = undefined
     instance.showingKey = undefined
@@ -260,6 +267,7 @@ export class VideoManager {
       emission: data.emission ?? 0.6,
       clickEvent: data.clickEvent,
       frame: frameOf(data.frame),
+      captions: checkCaptionTracks(data.captions),
       ...carry,
     }
     this.configs.set(config.sk, config)
@@ -415,6 +423,14 @@ export class VideoManager {
       loop: n === 1 && !withAds,
       volume: config.volume,
     })
+    // Captions (LIV-42): for the playlist video playing now, none while an ad plays
+    // Attached once per media state: the next playlist video keeps it (stopShowingClock detaches on any change)
+    if (!this.captions.has(instance.sk)) this.captions.attach(instance.sk, {
+      entity: () => instance.entity,
+      place: { position: instance.position, rotation: instance.rotation, scale: instance.scale },
+      tracks: () => config.captions,
+      video: () => (instance.mediaToken !== token || instance.slot?.playing ? null : config.playlist[instance.playlistIndex % n] ?? null),
+    })
     this.adapter.onVideoEnded?.(instance.entity, () => {
       if (instance.mediaToken !== token || instance.slot?.playing) return
       instance.playlistIndex = (instance.playlistIndex + 1) % n
@@ -503,6 +519,7 @@ export class VideoManager {
     if (elementData.volume !== undefined) config.volume = normalizeVolume(elementData.volume)
     if (elementData.emission !== undefined) config.emission = elementData.emission
     if (elementData.clickEvent !== undefined) config.clickEvent = elementData.clickEvent
+    if (elementData.captions !== undefined) config.captions = checkCaptionTracks(elementData.captions)
     if (elementData.enabled !== undefined) config.enabled = elementData.enabled
     if (elementData.frame !== undefined) {
       config.frame = frameOf(elementData.frame)

@@ -728,6 +728,13 @@ export class DclAdapter implements VirviPlatformAdapter {
     AvatarShape.createOrReplace(entity as Entity, mannequinShape(`virvi-kiosk-${entity}`, avatar, visitor))
   }
 
+  /** A caption file (LIV-42): the scene's own fetch, which Decentraland allows for https URLs. */
+  async fetchText(url: string): Promise<string> {
+    const res = await fetch(url)
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return await res.text()
+  }
+
   setText(entity: EntityHandle, text: string, opts: { fontSize: number }): void {
     TextShape.createOrReplace(entity as Entity, {
       text,

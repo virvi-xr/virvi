@@ -30,7 +30,7 @@ Each language has one file: adding another file in the same language replaces it
 Captions follow the video, not the screen: every screen that plays it in its playlist offers them. They don't show while a screen plays a live stream or a scheduled showing.
 
 - **In Hyperfy** (Virvi app 1.5.0 or later): a **CC** button sits under the screen's bottom-right corner. Each press goes from **CC off** to each language, then back to off, for every screen in the world. The line shows along the screen's bottom edge.
-- **In Decentraland:** coming with the next `@virvixr/dcl` release.
+- **In Decentraland** (`@virvixr/dcl` 2.24.0 or later, not yet released): the same **CC** button under the screen and the line along its bottom edge.
 
 ## 3D Models
 

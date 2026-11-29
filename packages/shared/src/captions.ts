@@ -125,6 +125,13 @@ export function captionAt(cues: CaptionCue[], ms: number): string {
   return on.join('\n')
 }
 
+/** The caption tracks a scene gave a video element, checked (anything malformed is left out). */
+export function checkCaptionTracks(raw: unknown): CaptionTrack[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((t): t is CaptionTrack => !!t && typeof t === 'object' &&
+    ['video', 'lang', 'label', 'src'].every((k) => typeof (t as Record<string, unknown>)[k] === 'string'))
+}
+
 /** The tracks for `video` among a screen's tracks, in the order they were listed. */
 export const tracksFor = (tracks: readonly CaptionTrack[] | undefined, video: string): CaptionTrack[] => (tracks ?? []).filter((t) => t.video === video)
 

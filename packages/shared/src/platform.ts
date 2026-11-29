@@ -73,6 +73,11 @@ export interface VirviPlatformAdapter {
    * over the limit are left off; without either, frames are always drawn.
    */
   entityCount?(): number;
+  /**
+   * Optional: read a text file over HTTPS (video captions, LIV-42). Rejects on any failure. Without it, screens show no
+   * captions.
+   */
+  fetchText?(url: string): Promise<string>;
   /** Optional: show text on the entity (the "Ad" label). Without it, ads show no label. */
   setText?(entity: EntityHandle, text: string, opts: { fontSize: number }): void;
   /**
