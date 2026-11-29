@@ -63,6 +63,11 @@ export interface VideoProperties {
   adShape?: AdShape; // defaults to '16:9'
   /** A frame around the screen (LIV-129); none when absent. */
   frame?: FrameSettings;
+  /**
+   * Captions (LIV-42): the caption tracks of the videos this screen plays, added by the server when it sends the scene
+   * (from the media library), never saved on the element.
+   */
+  captions?: Array<{ video: string; lang: string; label: string; src: string }>;
 }
 
 export interface ImageProperties {

@@ -36,6 +36,7 @@ import { authorizeSceneMessage, propertiesOf, type GuardResult, type GuardTarget
 import { getSceneLibraryItem } from '../library/scene-library.js'
 import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type StreamStatusEvent } from '../realtime/bus.js'
 import { normalizeUrl, withLiveStatus, withLiveVideo } from '../streaming/live-status.js'
+import { withCaptions, withCaptionsVideo } from '../media/captions.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
 import { FRAMEABLE_TYPES, KIOSK_ITEMS_KEY, VideoSourceType, checkFrame, type VenueAccessMessage } from '@virvixr/shared'
 import { screenShowingsMessages, SHOWINGS_REFRESH_MS } from '../scenes/showings.js'
@@ -379,7 +380,7 @@ export class VirviSceneRoom extends Room {
           noteSceneActivity(this.sceneId, roomActor(client.auth as Actor), 'preset.activated', { type: 'preset', id: presetId, name: preset?.name ?? null })
 
           if (preset) {
-            const serialized = await withRuleClicks(await withKioskPreset(await withLiveStatus(serializePreset(preset))))
+            const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset)))))
             this.broadcast('scene_change_preset', {
               scenePreset: serialized,
               user: this.getClientMeta(client),
@@ -830,7 +831,7 @@ export class VirviSceneRoom extends Room {
           with: { elements: { with: { instances: true } } },
         })
         if (preset) {
-          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withLiveStatus(serializePreset(preset)))), user: null })
+          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset))))), user: null })
           await this.sendShowings()
         }
         return
@@ -878,7 +879,7 @@ export class VirviSceneRoom extends Room {
     this.broadcast('scene_preset_update', {
       action: 'upsert',
       element: element.type,
-      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withLiveVideo(serializeSingleElement(element)) : await withKioskElement(element.type, serializeSingleElement(element))),
+      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withCaptionsVideo(await withLiveVideo(serializeSingleElement(element))) : await withKioskElement(element.type, serializeSingleElement(element))),
     })
   }
 
@@ -963,7 +964,7 @@ export class VirviSceneRoom extends Room {
         return
       }
 
-      const serialized = await withRuleClicks(await withKioskPreset(await withLiveStatus(serializePreset(preset))))
+      const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withLiveStatus(serializePreset(preset)))))
 
       client.send('scene_preset_update', {
         action: 'init',

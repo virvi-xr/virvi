@@ -1,4 +1,5 @@
-import { checkClickEvent, type SerializedScene, type SerializedSceneElement, type Vec3 } from '@virvixr/shared'
+import { checkClickEvent, type CaptionTrack, type SerializedScene, type SerializedSceneElement, type Vec3 } from '@virvixr/shared'
+import { captionTracksOf } from './captions.js'
 import { toHyperfyTransform } from './transform.js'
 
 export type RenderItem = {
@@ -34,6 +35,8 @@ export type RenderItem = {
    * none) between them. `src` is then the holding image.
    */
   schedule?: { holdingImage: string }
+  /** Video only (LIV-42): the caption tracks of the screen's videos, each naming the video it's for. */
+  captions: CaptionTrack[]
 }
 
 export type HyperfyClick =
@@ -164,6 +167,7 @@ function planElements(
         ruleElement: ruleElementOf(el),
         click: hyperfyClick(clickOf(inst, el)),
         ...(media.schedule ? { schedule: media.schedule } : {}),
+        captions: media.kind === 'video' && media.playlist ? captionTracksOf(el.captions) : [],
       })
     }
   }

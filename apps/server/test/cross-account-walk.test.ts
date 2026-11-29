@@ -12,7 +12,7 @@ import {
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
-  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules } from '../src/db/schema.js'
+  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -71,6 +71,8 @@ async function fixtures() {
   await db.insert(eventGiveawayLinks).values({ eventId: event.id, giveawayId: giveaway.id })
   const [asset] = await db.insert(assetLibraryItems).values({ name: 'B private', storageKey: 'assets/b/x.glb', isPublic: false, uploadedBy: b.id }).returning()
   const [media] = await db.insert(mediaAssets).values({ ownerId: b.id, filename: 'b.png', contentType: 'image/png', sizeBytes: 1, storageKey: 'media/b/b.png', publicUrl: 'https://cdn.example/b.png' }).returning()
+  const [bVideo] = await db.insert(mediaAssets).values({ ownerId: b.id, filename: 'b.mp4', contentType: 'video/mp4', sizeBytes: 1, storageKey: 'media/b/b.mp4', publicUrl: 'https://cdn.example/b.mp4' }).returning()
+  const [bCaption] = await db.insert(mediaCaptions).values({ mediaId: bVideo.id, lang: 'en', label: 'English', storageKey: 'media/b/captions/en.vtt', url: 'https://cdn.example/en.vtt', cueCount: 1 }).returning()
   const [libraryItem] = await db.insert(sceneLibrary).values({ sceneId: scene.id, mediaAssetId: media.id, addedBy: b.id }).returning()
   const [org] = await db.insert(organizations).values({ name: 'B org', slug: `b-org-${b.id.slice(0, 8)}`, billingOwnerId: b.id }).returning()
   await db.insert(orgMembers).values({ orgId: org.id, userId: b.id, role: 'owner' })
@@ -238,7 +240,7 @@ async function fixtures() {
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -538,6 +540,8 @@ const CASES: Case[] = [
   { route: 'POST /api/admin/assets/:id/takedown', url: (f) => `/api/admin/assets/${f.asset.id}/takedown`, body: () => ({ reason: 'x' }) },
   { route: 'POST /api/admin/asset-reports/:id/dismiss', url: (f) => `/api/admin/asset-reports/${f.asset.id}/dismiss` },
   { route: 'DELETE /api/media/:assetId', url: (f) => `/api/media/${f.media.id}` },
+  { route: 'POST /api/media/:assetId/captions', url: (f) => `/api/media/${f.bVideo.id}/captions`, body: () => ({ lang: 'en', label: 'English', text: 'WEBVTT\n\n00:00.000 --> 00:01.000\nHi\n' }) },
+  { route: 'DELETE /api/media/:assetId/captions/:captionId', url: (f) => `/api/media/${f.bVideo.id}/captions/${f.bCaption.id}` },
   { route: 'DELETE /api/hooks/:hookId', url: (f) => `/api/hooks/${f.hook.id}` },
   { route: 'DELETE /api/keys/:keyId', url: (f) => `/api/keys/${f.bKey.id}` },
   { route: 'DELETE /api/webhooks/:webhookId', url: (f) => `/api/webhooks/${f.bWebhook.id}` },
@@ -662,7 +666,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
 
 // Every table holding B's fixtures; a refused request must leave all of them as they were.
 const TABLES = [
-  users, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
+  users, mediaCaptions, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
   uploadTokens, platformCallbacks, analyticsScenes, locationSetups, hyperfyWorlds, hyperfyPairings, arSpaces, arFloors, arMarkers, arAdjustments, arDevices, roomScans, roomSets,

@@ -791,6 +791,20 @@ export const mediaAssets = pgTable('media_assets', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+/** Captions for a video in the media library (LIV-42): one WebVTT file per language, served from storage. */
+export const mediaCaptions = pgTable('media_captions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  mediaId: uuid('media_id').notNull().references(() => mediaAssets.id, { onDelete: 'cascade' }),
+  lang: text('lang').notNull(), // a BCP 47 tag
+  label: text('label').notNull(),
+  storageKey: text('storage_key').notNull(),
+  url: text('url').notNull(),
+  cueCount: integer('cue_count').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  mediaLangIdx: uniqueIndex('media_captions_media_lang_idx').on(t.mediaId, t.lang),
+}))
+
 export const mediaAssetsRelations = relations(mediaAssets, ({ one }) => ({
   owner: one(users, {
     fields: [mediaAssets.ownerId],

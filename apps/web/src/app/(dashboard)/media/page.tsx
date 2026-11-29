@@ -7,6 +7,7 @@ import { useEffect, useState, useRef } from 'react'
 import { CheckIcon, CopyIcon, CubeIcon, GridIcon, ListIcon, MediaIcon, PlusIcon, TrashIcon } from '@/components/icons'
 import { EmptyState, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, useStoredView, ViewToggle } from '@/components/ui'
 import { countLabel, formatBytes, formatDuration, plural } from '@/lib/format'
+import { CaptionsPanel } from '@/components/media/CaptionsPanel'
 
 type Kind = 'image' | 'model' | 'video' | 'other'
 const VIEW_KEY = 'virvi.media.view'
@@ -67,6 +68,8 @@ export default function MediaPage() {
       if (fileInputRef.current) fileInputRef.current.value = ''
     }
   }
+
+  const setCaptions = (assetId: string, captions: any[]) => setAssets(prev => prev.map(a => (a.id === assetId ? { ...a, captions } : a)))
 
   const handleDelete = async (assetId: string) => {
     setError(null)
@@ -139,11 +142,11 @@ export default function MediaPage() {
         <p className="py-12 text-center text-gray-500">No files match.</p>
       ) : view === 'grid' ? (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {shown.map(asset => <MediaCard key={asset.id} asset={asset} onDelete={() => handleDelete(asset.id)} />)}
+          {shown.map(asset => <MediaCard key={asset.id} asset={asset} onDelete={() => handleDelete(asset.id)} onCaptions={(c) => setCaptions(asset.id, c)} />)}
         </div>
       ) : (
         <div className="rounded-lg border border-gray-800 bg-gray-900">
-          {shown.map((asset, i) => <MediaRow key={asset.id} asset={asset} first={i === 0} onDelete={() => handleDelete(asset.id)} />)}
+          {shown.map((asset, i) => <MediaRow key={asset.id} asset={asset} first={i === 0} onDelete={() => handleDelete(asset.id)} onCaptions={(c) => setCaptions(asset.id, c)} />)}
         </div>
       )}
     </div>
@@ -199,9 +202,17 @@ function assetDetails(asset: any): string {
   return [formatBytes(asset.sizeBytes), asset.contentType, length].filter(Boolean).join(' · ')
 }
 
-function MediaCard({ asset, onDelete }: { asset: any; onDelete: () => void }) {
+/** A video's Captions toggle (LIV-42): "Captions" with how many it has. */
+function captionsLabel(asset: any): string {
+  const n = (asset.captions ?? []).length
+  return n ? `Captions (${n})` : 'Captions'
+}
+
+function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void }) {
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [armed, del] = useArmed(onDelete)
+  const [captionsOpen, setCaptionsOpen] = useState(false)
+  const video = mediaKind(asset) === 'video'
   return (
     <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
       <div className="relative">
@@ -211,7 +222,12 @@ function MediaCard({ asset, onDelete }: { asset: any; onDelete: () => void }) {
       <div className="flex-1 px-4 pt-4 pb-3">
         <p className="truncate font-semibold" title={asset.filename}>{asset.filename}</p>
         <p className="mt-1 text-sm text-gray-400">{assetDetails(asset)}</p>
+        {video && (
+          <button type="button" onClick={() => setCaptionsOpen(o => !o)} aria-expanded={captionsOpen}
+            className="mt-2 text-sm text-blue-300 underline underline-offset-2">{captionsLabel(asset)}</button>
+        )}
       </div>
+      {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
       <footer className="flex items-center gap-2 border-t border-gray-800 p-4">
         <button onClick={copy} disabled={!asset.publicUrl}
           className="flex flex-1 items-center justify-center gap-2 rounded-md bg-gray-800/70 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800 disabled:opacity-50">
@@ -226,10 +242,13 @@ function MediaCard({ asset, onDelete }: { asset: any; onDelete: () => void }) {
   )
 }
 
-function MediaRow({ asset, first, onDelete }: { asset: any; first: boolean; onDelete: () => void }) {
+function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void }) {
   const [copied, copy] = useCopyUrl(asset.publicUrl)
+  const [captionsOpen, setCaptionsOpen] = useState(false)
+  const video = mediaKind(asset) === 'video'
   return (
-    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'}`}>
+    <div className={first ? '' : 'border-t border-gray-800'}>
+    <div className="flex items-center gap-4 px-4 py-3">
       <div className="shrink-0 overflow-hidden rounded"><MediaPreview asset={asset} className="h-12 w-20" compact /></div>
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium" title={asset.filename}>{asset.filename}</p>
@@ -242,8 +261,11 @@ function MediaRow({ asset, first, onDelete }: { asset: any; first: boolean; onDe
       </button>
       <RowMenu label={`Actions for ${asset.filename}`} items={[
         { label: 'Copy URL', onSelect: copy },
+        ...(video ? [{ label: captionsOpen ? 'Hide captions' : captionsLabel(asset), onSelect: () => setCaptionsOpen(o => !o) }] : []),
         { label: 'Delete file', onSelect: onDelete, danger: true, confirm: 'Click again to delete' },
       ]} />
+    </div>
+    {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
     </div>
   )
 }

@@ -180,6 +180,12 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS oauth_client_id TEXT\`;
         console.log('[virvi-server] oauth tables ensured');
       } catch(e) { console.log('[virvi-server] oauth tables:', e.message); }
+      // Video captions (LIV-42); matches mediaCaptions in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS media_captions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), media_id UUID NOT NULL CONSTRAINT media_captions_media_id_media_assets_id_fk REFERENCES media_assets(id) ON DELETE CASCADE, lang TEXT NOT NULL, label TEXT NOT NULL, storage_key TEXT NOT NULL, url TEXT NOT NULL, cue_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE UNIQUE INDEX IF NOT EXISTS media_captions_media_lang_idx ON media_captions (media_id, lang)\`;
+        console.log('[virvi-server] media captions ensured');
+      } catch(e) { console.log('[virvi-server] media captions:', e.message); }
       // MCP call log (LIV-170); matches mcpCalls in src/db/schema.ts
       try {
         await sql\`CREATE TABLE IF NOT EXISTS mcp_calls (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), api_key_id UUID NOT NULL CONSTRAINT mcp_calls_api_key_id_api_keys_id_fk REFERENCES api_keys(id) ON DELETE CASCADE, user_id UUID NOT NULL CONSTRAINT mcp_calls_user_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, tool TEXT NOT NULL, scene_id UUID, ok BOOLEAN NOT NULL, error TEXT, at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;

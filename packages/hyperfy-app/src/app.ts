@@ -22,6 +22,7 @@ import type { AppProps, ClientEditHooks, HApp, HNode, HWorld, Matrix4Ctor, Scrip
 import { MODEL_TURN, toHyperfyTransform, toVirviPosition, worldToLocal, type HyperfyTransform } from './transform.js'
 import type { VirviTransform } from './virvi-api.js'
 import { VisitRecorder } from './visits.js'
+import { CaptionChoice, CaptionFiles, captionLayout, captionLine, ccLayout, ccText } from './captions.js'
 import { BEAT_CARD, BeatPoller, BeatPresence, type BeatCard } from './beats.js'
 import { BeatCardView } from './beat-card-view.js'
 import type { UiNode } from './hud/view.js'
@@ -172,6 +173,8 @@ function runClient(): ClientEditHooks {
     seek?: SeekState
     /** Schedule mode: the countdown / now-showing sign over the screen, and what it says. */
     sign?: { node: HNode; label: HNode; value: string }
+    /** Captions (LIV-42): the caption box and CC button over the screen, and the line showing. */
+    cc?: { node: HNode; line: HNode; button: HNode; value: string }
   }
   let plan: RenderItem[] = []
   const shown = new Map<string, Shown>()
@@ -299,6 +302,7 @@ function runClient(): ClientEditHooks {
     app.add(node)
     node.play?.()
     if (item.playlist.length > 1) watchScreens()
+    if (item.kind === 'video' && item.captions.length) addCaptions(entry)
   }
 
   const remove = (key: string) => {
@@ -307,6 +311,67 @@ function runClient(): ClientEditHooks {
     shown.delete(key)
     if (entry.node) app.remove(entry.node)
     if (entry.sign) app.remove(entry.sign.node)
+    if (entry.cc) app.remove(entry.cc.node)
+  }
+
+  /** Captions (LIV-42): one choice for every screen, files read once, the line kept to the video's time. */
+  const captionFiles = new CaptionFiles(fetch, () => Date.now())
+  const captionChoice = new CaptionChoice()
+  captionChoice.onChange(() => {
+    for (const e of shown.values()) if (e.cc) e.cc.button.value = ccText(captionChoice.lang, e.item.captions)
+    showCaptions()
+  })
+  const addCaptions = (entry: Shown) => {
+    const t = shownTransform(entry.item)
+    const lay = captionLayout(t.scale[0], t.scale[1])
+    const cc = ccLayout(t.scale[0], t.scale[1])
+    const group = app.create('group')
+    place(group, entry.item, t)
+    const box = app.create('ui', {
+      space: 'world', width: lay.width, height: lay.height, pivot: 'bottom-center', backgroundColor: null,
+      padding: 8, justifyContent: 'flex-end', alignItems: 'center', pointerEvents: false,
+    })
+    box.position.fromArray(lay.position)
+    const line = app.create('uitext', { value: '', color: '#ffffff', fontSize: lay.fontSize, textAlign: 'center', backgroundColor: null, padding: 6, borderRadius: 4 })
+    box.add(line)
+    const btn = app.create('ui', {
+      space: 'world', width: cc.width, height: cc.height, pivot: 'top-right', backgroundColor: 'rgba(15, 17, 26, 0.85)',
+      borderRadius: 6, justifyContent: 'center', alignItems: 'center',
+    })
+    btn.position.fromArray(cc.position)
+    const label = app.create('uitext', { value: ccText(captionChoice.lang, entry.item.captions), color: '#ffffff', fontSize: cc.fontSize, fontWeight: 'bold' })
+    btn.add(label)
+    btn.onPointerDown = () => captionChoice.cycle(entry.item.captions)
+    group.add(box)
+    group.add(btn)
+    app.add(group)
+    entry.cc = { node: group, line, button: label, value: '' }
+    watchCaptions()
+  }
+  let captionsWatched = false
+  const showCaptions = () => {
+    let any = false
+    for (const e of shown.values()) {
+      if (!e.cc) continue
+      any = true
+      const video = e.item.playlist[e.track] ?? e.item.src
+      const text = captionLine(captionFiles, e.item.captions, video, captionChoice.lang, typeof e.node?.time === 'number' ? e.node.time : 0)
+      if (text === e.cc.value) continue
+      e.cc.value = text
+      e.cc.line.value = text
+      // No box behind an empty line
+      e.cc.line.backgroundColor = text ? 'rgba(0, 0, 0, 0.75)' : null
+    }
+    return any
+  }
+  const watchCaptions = () => {
+    if (captionsWatched) return
+    captionsWatched = true
+    const tick = () => {
+      captionsWatched = showCaptions()
+      if (captionsWatched) setTimeout(tick, 250)
+    }
+    setTimeout(tick, 250)
   }
 
   /** Writes a scheduled screen's sign (as Decentraland's), making it on first use and taking it down when it has nothing to say. */

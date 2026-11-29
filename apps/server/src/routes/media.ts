@@ -6,6 +6,7 @@ import { authenticate } from '../middleware/auth.js'
 import { createStorage } from '../storage/index.js'
 import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.js'
 import { isModelFile } from '../storage/upload-policy.js'
+import { addCaption, CaptionError, captionsOf, deleteCaption, deleteCaptionFiles } from '../media/captions.js'
 
 export { USE_ASSET_LIBRARY }
 
@@ -45,8 +46,36 @@ export default async function mediaRoutes(app: FastifyInstance) {
       where: and(eq(mediaAssets.ownerId, request.user.id), eq(mediaAssets.status, 'ready')),
       orderBy: (mediaAssets, { desc }) => [desc(mediaAssets.createdAt)],
     })
-    return reply.send({ assets })
+    // Videos list their captions (LIV-42)
+    const captions = await captionsOf(assets.filter((a) => a.contentType.startsWith('video/')).map((a) => a.id))
+    return reply.send({ assets: assets.map((a) => (a.contentType.startsWith('video/') ? { ...a, captions: captions.get(a.id) ?? [] } : a)) })
   })
+
+  // Captions for a video (LIV-42): one WebVTT or SRT file per language, sent as text
+  app.post<{ Params: { assetId: string }; Body: { lang?: unknown; label?: unknown; text?: unknown } }>(
+    '/api/media/:assetId/captions',
+    async (request, reply) => {
+      try {
+        return reply.status(201).send({ caption: await addCaption(request.user, request.params.assetId, request.body ?? {}) })
+      } catch (e) {
+        if (e instanceof CaptionError) return reply.status(e.status).send({ error: e.code, message: e.message })
+        throw e
+      }
+    },
+  )
+
+  app.delete<{ Params: { assetId: string; captionId: string } }>(
+    '/api/media/:assetId/captions/:captionId',
+    async (request, reply) => {
+      try {
+        await deleteCaption(request.user, request.params.assetId, request.params.captionId)
+        return reply.status(204).send()
+      } catch (e) {
+        if (e instanceof CaptionError) return reply.status(e.status).send({ error: e.code, message: e.message })
+        throw e
+      }
+    },
+  )
 
   // DELETE /api/media/:assetId — Delete a media asset
   app.delete<{ Params: { assetId: string } }>(
@@ -70,6 +99,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
       }
 
       if (asset.storageKey) await storage.delete(asset.storageKey)
+      await deleteCaptionFiles(assetId)
       await db.delete(mediaAssets).where(eq(mediaAssets.id, assetId))
       return reply.status(204).send()
     },

@@ -595,6 +595,11 @@ function useRealApi() {
       apiFetch<{ asset: any }>('/api/media/upload', { method: 'POST', userAction: true, body: JSON.stringify({ filename, contentType, data }) }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
+    /** Captions for a video (LIV-42): one WebVTT or SRT file per language, sent as text. */
+    addCaption: (assetId: string, body: { lang: string; label: string; text: string }) =>
+      apiFetch<{ caption: import('./captions').CaptionTrackRow }>(`/api/media/${assetId}/captions`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    deleteCaption: (assetId: string, captionId: string) =>
+      apiFetch(`/api/media/${assetId}/captions/${captionId}`, { method: 'DELETE' }),
     /** Scheduled showings on a video screen (LIV-87). */
     getShowings: (elementId: string) => apiFetch<{ showings: import('./showings').Showing[]; events?: import('./showings').ShowingEvent[] }>(`/api/elements/${elementId}/showings`),
     createShowing: (elementId: string, body: Record<string, unknown>) =>

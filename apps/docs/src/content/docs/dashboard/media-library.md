@@ -17,6 +17,21 @@ Upload images and video on the **Images & Video** page, or from a scene's image,
 
 Images & Video doesn't take 3D models: a GLB or glTF file is refused with a pointer to 3D Models. GLBs uploaded here before the two libraries split have moved to your 3D Models, private to you. Their files and links didn't change, so every scene that uses them keeps working.
 
+### Captions
+
+Give a video captions or subtitles, in as many languages as you like, and visitors can turn them on wherever it plays.
+
+1. On the **Images & Video** page, choose **Captions** under the video (in the list view, it's in the row's menu).
+2. Pick the **Language**, or **Another language…** and type its code (like `it` or `zh-Hant`). **Name visitors see** fills in with the language's own name; change it if you like, for example "English (SDH)".
+3. Choose a WebVTT (`.vtt`) or SubRip (`.srt`) file, up to 1 MB, and choose **Add captions**.
+
+Each language has one file: adding another file in the same language replaces it (the button says **Replace … captions**). **Remove** takes a language off. Virvi stores the file as WebVTT, without styling or positions. Hyperfy screens playing the video get the change straight away.
+
+Captions follow the video, not the screen: every screen that plays it in its playlist offers them. They don't show while a screen plays a live stream or a scheduled showing.
+
+- **In Hyperfy** (Virvi app 1.5.0 or later): a **CC** button sits under the screen's bottom-right corner. Each press goes from **CC off** to each language, then back to off, for every screen in the world. The line shows along the screen's bottom edge.
+- **In Decentraland:** coming with the next `@virvixr/dcl` release.
+
 ## 3D Models
 
 The **3D Models** page has three views:

@@ -42,3 +42,4 @@ export * from './edit-areas.js'
 export * from './notification-groups.js'
 export * from './volume.js';
 export * from './selector.js';
+export * from './captions.js';
