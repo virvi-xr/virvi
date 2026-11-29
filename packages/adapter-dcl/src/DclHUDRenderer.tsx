@@ -16,7 +16,7 @@ import { CLICK_KIND_LABELS, CLICKABLE_TYPES, clickDraftOf, clickFromDraft, click
 import { FRAMEABLE, FRAME_CHOICES, frameDraftOf, frameFromDraft, frameLabel, stepThickness, withDraftStyle } from './frames.js'
 import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings } from '@virvixr/shared'
 import { DELAY_STEP_MINUTES, NO_SHOWINGS, SHOWINGS_LOADING, showingRow, type HUDShowing, type ShowControl } from './showings.js'
-import { offImageLabel, screenSourceLabel, streamOptionLabel, type HUDImage, type HUDScreen, type HUDStream } from './streams.js'
+import { fallbackLabel, offImageLabel, screenSourceLabel, streamOptionLabel, type HUDCommunityStream, type HUDImage, type HUDScreen, type HUDStream } from './streams.js'
 import { Color4 } from '@dcl/sdk/math'
 import { engine } from '@dcl/sdk/ecs'
 import type {
@@ -135,6 +135,9 @@ interface HUDState {
   streamPicking: string | null
   /** The screen whose off image list is open (LIV-54). */
   offImagePicking: string | null
+  /** LIV-163: the community streams the scene may show, and the screen whose fallback list is open. */
+  communityStreams: HUDCommunityStream[]
+  fallbackEditing: string | null
   streamImages: HUDImage[]
   streamBusy: boolean
   // Widgets panel (LIV-158)
@@ -234,6 +237,8 @@ const state: HUDState = {
   streamsError: null,
   streamPicking: null,
   offImagePicking: null,
+  communityStreams: [],
+  fallbackEditing: null,
   streamImages: [],
   streamBusy: false,
   widgets: [],
@@ -1538,6 +1543,32 @@ function ShowingsList() {
 // ============================================================================
 // ---------------------------------------------------------------------------
 
+/** A screen's fallback list (LIV-163): reorder or remove what's listed, add from the scene's allowed community streams. */
+function FallbackList({ screen, busy }: { screen: HUDScreen; busy: boolean }) {
+  const listed = screen.fallbacks.map((id) => ({ id, stream: state.communityStreams.find((c) => c.id === id) }))
+  const addable = state.communityStreams.filter((c) => !screen.fallbacks.includes(c.id)).slice(0, 6)
+  const send = (op: Record<string, string>) => { if (!busy) onSceneAction?.('streams_fallbacks', { elementId: screen.id, ...op }) }
+  return (
+    <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: 4 } }}>
+      <Label value={screen.liveOn ? 'Played in order while this screen\'s own stream is off' : 'Turn live on for these to play'} fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
+      {listed.map(({ id, stream }, i) => (
+        <UiEntity key={id} uiTransform={{ flexDirection: 'row', alignItems: 'center', height: 26 }}>
+          <Label value={`${i + 1}. ${stream ? `${stream.name}${stream.live ? ' (live)' : ''}` : 'Not shown here'}`} fontSize={10} color={stream ? C.text : C.textMuted} textAlign="middle-left" uiTransform={{ width: 150, height: 24 }} />
+          <Button label="Up" width={30} height={22} fontSize={10} onPress={() => send({ up: id })} />
+          <Button label="Dn" width={30} height={22} fontSize={10} onPress={() => send({ down: id })} />
+          <Button label="X" color={C.danger} width={26} height={22} fontSize={10} onPress={() => send({ remove: id })} />
+        </UiEntity>
+      ))}
+      {addable.map((c) => (
+        <Button key={c.id} label={`+ ${c.name}${c.live ? ' (live)' : ''}`} width={240} height={24} fontSize={10} onPress={() => send({ add: c.id })} />
+      ))}
+      {state.communityStreams.length === 0 && (
+        <Label value="No community streams this scene can show: browse them on the Streaming page at virvi.io" fontSize={10} color={C.textDim} textAlign="top-left" textWrap="wrap" uiTransform={{ width: 240, height: 30 }} />
+      )}
+    </UiEntity>
+  )
+}
+
 function StreamControlPanel() {
   const busy = state.streamBusy
   return (
@@ -1605,6 +1636,13 @@ function StreamControlPanel() {
                     )}
                   </UiEntity>
                 )}
+                {/* LIV-163: community streams to show, in order, while its own stream is off */}
+                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { top: 4 } }}>
+                  <Label value={fallbackLabel(screen, state.communityStreams)} fontSize={10} color={C.textDim} textAlign="middle-left" uiTransform={{ width: 160, height: 24 }} />
+                  <Button label={state.fallbackEditing === screen.id ? 'Close list' : 'Fallbacks'} width={70} height={24} fontSize={10}
+                    onPress={() => { state.streamPicking = null; state.offImagePicking = null; state.fallbackEditing = state.fallbackEditing === screen.id ? null : screen.id }} />
+                </UiEntity>
+                {state.fallbackEditing === screen.id && <FallbackList screen={screen} busy={busy} />}
                 {screen.scheduled && (
                   <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { top: 4 } }}>
                     <Label value="Schedule mode" fontSize={10} color={C.textDim} textAlign="middle-left" uiTransform={{ width: 160, height: 24 }} />
@@ -2145,10 +2183,12 @@ export class DclHUDRenderer implements HUDRenderer {
 
   // --- Stream panel (called by the createVirvi flow; LIV-53) ---
 
-  setStreams(screens: HUDScreen[], streams: HUDStream[], images: HUDImage[] = []): void {
+  setStreams(screens: HUDScreen[], streams: HUDStream[], images: HUDImage[] = [], community: HUDCommunityStream[] = []): void {
     state.streamScreens = screens
     state.streams = streams
     state.streamImages = images
+    state.communityStreams = community
+    if (state.fallbackEditing && !screens.some((x) => x.id === state.fallbackEditing)) state.fallbackEditing = null
     state.streamsLoaded = true
     state.streamsError = null
     if (state.streamPicking && !screens.some((x) => x.id === state.streamPicking)) state.streamPicking = null

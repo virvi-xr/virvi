@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { authenticate } from '../middleware/auth.js'
 import { requireAdmin } from '../auth/admin.js'
 import { isCommunityRating } from '@virvixr/shared'
+import { boundScene, isScenePass } from '../auth/scene-from.js'
+import { sceneMaxRating } from '../streaming/fallback.js'
 import {
   CommunityError, editCommunityStream, listCommunityStreams, myCommunityStreams, reviewCommunityStream, reviewQueue,
   submitCommunityStream, withdrawCommunityStream,
@@ -17,7 +19,9 @@ export default async function communityStreamRoutes(app: FastifyInstance) {
   app.register(async (r) => {
     r.addHook('preHandler', authenticate)
     // ?maxRating= narrows it to what a scene allows (LIV-163)
-    r.get<{ Querystring: { maxRating?: string } }>('/api/community-streams', async (request) => {
+    // The in-world HUD reads it with its scene pass (LIV-163), limited to that scene's rating; read-only either way
+    r.get<{ Querystring: { maxRating?: string } }>('/api/community-streams', { config: { scenePass: { sceneFrom: boundScene } } }, async (request) => {
+      if (isScenePass(request.user)) return { streams: await listCommunityStreams(await sceneMaxRating(request.user.sceneId)) }
       const max = request.query.maxRating
       return { streams: await listCommunityStreams(isCommunityRating(max) ? max : undefined) }
     })

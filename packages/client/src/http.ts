@@ -513,6 +513,11 @@ export class VirviHttpClient {
     return this._fetch(`/api/scenes/${sceneId}/streams`)
   }
 
+  /** Community streams a screen can fall back to (LIV-163), up to this scene's rating limit. */
+  async listCommunityStreams(): Promise<{ streams: { id: string; name: string; rating: string; live: boolean }[] }> {
+    return this._fetch('/api/community-streams')
+  }
+
   /** Turn a video screen's live stream on or off. */
   async setElementLive(elementId: string, enabled: boolean): Promise<{ element: any }> {
     return this._fetch(`/api/elements/${elementId}/live`, { method: 'POST', body: JSON.stringify({ enabled }) })

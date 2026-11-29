@@ -16,8 +16,8 @@ describe('screensFromPreset', () => {
       ],
     }
     expect(screensFromPreset(preset)).toEqual([
-      { id: 'v1', name: 'Big screen', liveSrc: 'https://live/main.m3u8', liveOn: true, offImageSrc: '', scheduled: false },
-      { id: 'v2', name: 'Video screen', liveSrc: '', liveOn: false, offImageSrc: '', scheduled: false },
+      { id: 'v1', name: 'Big screen', liveSrc: 'https://live/main.m3u8', liveOn: true, offImageSrc: '', scheduled: false, fallbacks: [] },
+      { id: 'v2', name: 'Video screen', liveSrc: '', liveOn: false, offImageSrc: '', scheduled: false, fallbacks: [] },
     ])
     expect(screensFromPreset(null)).toEqual([])
   })
@@ -77,5 +77,23 @@ describe('off image (LIV-54)', () => {
     expect(withOffImage({ liveSrc: 'x', offType: 1 }, 'https://cdn/poster.png')).toEqual({ liveSrc: 'x', offType: 1, offImageSrc: 'https://cdn/poster.png' })
     // Cleared to '' rather than dropped: the in-world update only applies keys that are present
     expect(withOffImage({ offImageSrc: 'https://cdn/poster.png' }, '')).toEqual({ offImageSrc: '' })
+  })
+})
+
+describe('fallback lists in the HUD (LIV-163)', async () => {
+  const { editFallbacks, fallbackLabel, screensFromPreset, withFallbacks } = await import('../src/streams.js')
+  it('reads, labels and edits a screen\'s list', () => {
+    const [screen] = screensFromPreset({ elements: [{ id: 'v', type: 'video', name: 'S', properties: { fallbackStreams: ['a', 'b', 7] } }] })
+    expect(screen.fallbacks).toEqual(['a', 'b'])
+    const community = [{ id: 'a', name: 'Late Show', live: true }, { id: 'c', name: 'Other', live: false }]
+    expect(fallbackLabel(screen, community)).toBe('When off: Late Show')
+    expect(fallbackLabel({ fallbacks: [] }, community)).toBe('When off: no community streams')
+    expect(editFallbacks(['a', 'b'], { add: 'c' })).toEqual(['a', 'b', 'c'])
+    expect(editFallbacks(['a', 'b'], { add: 'a' })).toEqual(['a', 'b'])
+    expect(editFallbacks(['a', 'b', 'c'], { up: 'c' })).toEqual(['a', 'c', 'b'])
+    expect(editFallbacks(['a', 'b'], { up: 'a' })).toEqual(['a', 'b'])
+    expect(editFallbacks(['a', 'b'], { down: 'a' })).toEqual(['b', 'a'])
+    expect(editFallbacks(['a', 'b'], { remove: 'a' })).toEqual(['b'])
+    expect(withFallbacks({ liveSrc: 'x' }, ['b'])).toEqual({ liveSrc: 'x', fallbackStreams: ['b'] })
   })
 })

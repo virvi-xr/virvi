@@ -101,4 +101,20 @@ describe('outside streams, rating limits and where streams are shown', () => {
     expect(mine.find((s: any) => s.name === 'Teen').shownIn).toEqual([scene.name])
     expect(mine.find((s: any) => s.name === 'Teen').live).toBe(true)
   })
+
+  it("the in-world HUD's scene pass lists the community streams its scene allows (LIV-163)", async () => {
+    const creator = await createUser()
+    const host = await createUser()
+    await outside(creator.id, { name: 'Late', rating: 'mature' })
+    await outside(creator.id, { name: 'Teen', rating: 'teen', url: 'https://cdn.example/teen.m3u8' })
+    const { scene } = await createScene(host)
+    const hud = { authorization: `Bearer ${tokenFor(host, { kind: 'scene', sceneId: scene.id, locationId: null, orgId: null })}` }
+    const list = async () => (await app.inject({ method: 'GET', url: '/api/community-streams?maxRating=mature', headers: hud })).json().streams.map((s: any) => s.name)
+    // A pass gets its scene's limit, whatever it asks for
+    expect(await list()).toEqual([])
+    await app.inject({ method: 'PUT', url: `/api/scenes/${scene.id}`, headers: { authorization: `Bearer ${tokenFor(host)}` }, payload: { communityMaxRating: 'teen' } })
+    expect(await list()).toEqual(['Teen'])
+    // Writes still refuse a pass
+    expect((await app.inject({ method: 'POST', url: '/api/community-streams', headers: hud, payload: {} })).statusCode).toBe(403)
+  })
 })

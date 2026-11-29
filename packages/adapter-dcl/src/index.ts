@@ -11,7 +11,10 @@ import { DclEditMode } from './transform/edit-mode.js'
 import { friendlyEditError, friendlyRenameError, editBlockedMessage, createReconnector, DISCONNECTED } from './edit-errors.js'
 import { applyPresetsChange, friendlyPresetError, nextSwitchFrom, presetsFromScene, type HUDPreset } from './presets.js'
 import { DELAY_STEP_MINUTES, showControlError, showControlNote, showingsFromApi, type ShowControl } from './showings.js'
-import { offImageChoices, screensFromPreset, withLiveSource, withOffImage, type HUDStream } from './streams.js'
+import { editFallbacks, offImageChoices, screensFromPreset, withFallbacks, withLiveSource, withOffImage, type HUDStream } from './streams.js'
+
+/** A non-empty string from a HUD action's data, or undefined. */
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 import type { HUDMediaItem } from './DclHUDRenderer.js'
 import { toLayoutItem, withCopies, clearedMessage, type HUDLayoutItem } from './layout.js'
 import { withFrame } from './frames.js'
@@ -440,9 +443,13 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
       let streams: HUDStream[] = []
       const refreshStreams = async () => {
         // The scene library's images are the off image choices (LIV-54); without them the stream controls still work
-        const [preset, got, library] = await Promise.all([activePreset(), virvi.httpClient.getSceneStreams(sceneId), virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] }))])
+        // Community streams (LIV-163) too: without them the fallback lists just show nothing to add
+        const [preset, got, library, community] = await Promise.all([
+          activePreset(), virvi.httpClient.getSceneStreams(sceneId), virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] })),
+          virvi.httpClient.listCommunityStreams().catch(() => ({ streams: [] })),
+        ])
         streams = got.streams
-        renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items))
+        renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items), community.streams.map((c) => ({ id: c.id, name: c.name, live: c.live })))
         return preset
       }
       const refreshLayout = async () => {
@@ -753,6 +760,14 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
               if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
               await virvi.httpClient.updateElement(elementId, { properties: withOffImage(element.properties, url) })
               renderer?.streamChosen()
+            }
+            if (action === 'streams_fallbacks') {
+              const preset = await activePreset()
+              const element = preset?.elements?.find((el: any) => el.id === elementId)
+              if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
+              const current = Array.isArray(element.properties?.fallbackStreams) ? element.properties.fallbackStreams.filter((x: unknown): x is string => typeof x === 'string') : []
+              const op = { add: str(data?.add), remove: str(data?.remove), up: str(data?.up), down: str(data?.down) }
+              await virvi.httpClient.updateElement(elementId, { properties: withFallbacks(element.properties, editFallbacks(current, op)) })
             }
             if (action === 'streams_live') await virvi.httpClient.setElementLive(elementId, data?.enabled === true)
             await refreshStreams()
