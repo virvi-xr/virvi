@@ -3,7 +3,7 @@ export const TICKET_KEY = 'virvi-beat-claim-ticket'
 
 export function claimCodeMessage(code: string | null | undefined, message?: string): string {
   switch (code) {
-    case 'code_expired': return 'This code has expired. Scan the code at the door again.'
+    case 'code_expired': return 'This code has expired. Scan the current code and try again.'
     case 'already_claimed': return "You've already claimed this BEAT."
     case 'wallet_has_it': return 'That wallet already has this BEAT.'
     case 'all_claimed': return 'All of these BEATs have been claimed.'

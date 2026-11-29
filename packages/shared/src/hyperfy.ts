@@ -10,7 +10,7 @@ import type { Vec3 } from './types/math.js'
  * both whenever the built app changes. The server serves this release, so it is also the latest. Apps before 1.0.0 send
  * none (they send only the feed protocol, as X-Virvi-App-Version).
  */
-export const HYPERFY_APP_VERSION = '1.3.0'
+export const HYPERFY_APP_VERSION = '1.4.0'
 
 export const HYPERFY_FEED = {
   version: 1,
@@ -56,6 +56,25 @@ export interface SerializedScene {
   models: SerializedSceneElement[]
   sounds: SerializedSceneElement[]
   [key: string]: unknown
+}
+
+/**
+ * GET /api/hyperfy/beat (LIV-193): the world's scene's running BEAT that can be claimed in Hyperfy, or null. `code`
+ * changes every 30 s (`refreshInMs` until the next one); `claimUrl` opens it on virvi.io, and `qrUrl` is its QR image.
+ */
+export interface HyperfyBeat {
+  id: string
+  name: string
+  imageUrl: string | null
+  minPresentSeconds: number
+  endsAt: string
+  code: string
+  claimUrl: string
+  qrUrl: string
+  refreshInMs: number
+}
+export interface HyperfyBeatResponse {
+  beat: HyperfyBeat | null
 }
 
 export interface HyperfyFeedResponse {

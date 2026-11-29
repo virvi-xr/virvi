@@ -20,7 +20,9 @@ export const PUBLIC_EXACT = [
   'GET /api/setup/models', // public: model list for a set-up location
   'GET /api/hyperfy/feed', // world-key auth
   'POST /api/hyperfy/analytics', // world-key auth
+  'GET /api/hyperfy/beat', // world-key auth; the world's scene's BEAT and code (LIV-193)
   'POST /api/beats/claim-code/open', // public: a fresh, signed door code is the permission (LIV-181)
+  'GET /api/hyperfy/beat-qr.png', // public: the QR of a fresh, signed Hyperfy code shown in-world (LIV-193)
   'POST /api/hyperfy/rule-click', // world-key auth; the world's app passes on a visitor's click (LIV-196)
   'POST /api/hyperfy/pair', // world-key auth; the HUD starts a pairing
   'GET /api/hyperfy/pair/:code/qr.png', // public: the code is the auth (QR of its approve link)

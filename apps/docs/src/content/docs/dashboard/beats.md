@@ -38,7 +38,7 @@ If your BEAT gives people something valuable (a whitelist place, a prize), check
    - **Supply cap:** from 1 to 5,000, 100 by default. "The most BEATs that can be claimed. You pay for this many up front. You can raise it later, never lower it."
    - **Tradeable:** "Holders can send it to other wallets. You can't change this once the BEAT starts."
    - **Wallet required to claim:** visitors need a wallet to claim. Without it, someone using the Virvi app with only a Virvi account can claim, and the BEAT waits until they link a wallet ("Waiting for a wallet"); it then goes to the first wallet they link. It's on by default for a tradeable BEAT, so throwaway accounts can't collect ones with resale value, and you can change it until the event starts.
-   - **Where can people claim it?** In its Decentraland scenes, in the Virvi app (AR spaces and a printed ARC), scanned at the door, or with a code shown at the door. All are ticked to start with; untick the ways you don't want, keeping at least one. A claim any other way is refused ("This BEAT can't be claimed here"), and the BEAT doesn't appear in places it can't be claimed. You can't change this once the BEAT starts.
+   - **Where can people claim it?** In its Decentraland scenes, in Hyperfy worlds showing its scenes, in the Virvi app (AR spaces and a printed ARC), scanned at the door, or with a code shown at the door. All are ticked to start with; untick the ways you don't want, keeping at least one. A claim any other way is refused ("This BEAT can't be claimed here"), and the BEAT doesn't appear in places it can't be claimed. You can't change this once the BEAT starts.
    - **Check claims before they are sent:** "Claims wait for you to press Send on this page, so you can remove any you don't recognise first. If you don't, they're sent anyway 24 hours after the end."
    - **Claim automatically:** on by default. "Visitors who agree to tracking get the BEAT sent once they've been here long enough. Turn off to make them press Claim." You can change it until the BEAT starts.
 3. Choose **Review**. The review step sums up what is fixed once the BEAT starts (for example "Supply cap 500 · Tradeable: No · 3 scenes · Starts …"), then shows the price. Pay with **Pay with card**, or **Use credit** if your Virvi credit covers it. When it doesn't, the page says how much credit you have. A test BEAT has **Create test BEAT** instead.
@@ -208,4 +208,16 @@ The other way round: attendees scan a code you show, on a phone or a screen at t
 - **The code changes every 30 seconds**, and an old one stops working about a minute later, so a photo shared online is no use. Someone who scanned in time gets 15 minutes to sign in and claim.
 - **No wallet?** An attendee with a Virvi account (a confirmed email, or Google or Discord) can still claim. Their BEAT waits for the first wallet they link, unless you turned on **Wallet required to claim**.
 - **The rules:** as for scanning: no minimum time or profile check, while the claim window, the supply and one BEAT per person and per wallet apply.
+
+## In Hyperfy
+
+A Hyperfy world that shows one of the BEAT's scenes with the Virvi app (1.4.0 or later) hands out the BEAT too, while the event runs and **In Hyperfy worlds showing its scenes** is ticked. Nothing to set up: Virvi-hosted worlds get the new app when you redeploy them, and for your own world, download the app again from **Connect your own Hyperfy world**.
+
+1. Each visitor sees a card at the bottom left: "Earn the {name} BEAT", and "Stay about N more minutes to earn it." for your **Minimum minutes present**.
+2. Once they've been in the world that long, the card shows a code that changes every 30 seconds: "Scan the code with your phone, or claim it on virvi.io." **Claim on virvi.io** opens the claim page in a new tab.
+3. They sign in with a wallet or a Virvi account, agree, and choose **Claim**, as with a code at the door.
+
+- **Why a code:** a Hyperfy world runs on its owner's server, so Virvi can't check who was in it. The world's app counts each visitor's time and shows them the code; the visitor proves who they are by signing in on virvi.io. As with a door code, an old code stops working about a minute after it changes. Time in a Hyperfy world doesn't add to time in Decentraland.
+- **Hide** puts the card away until another BEAT comes.
+- **No wallet?** As for a code at the door: it waits for the first wallet they link, unless you turned on **Wallet required to claim**.
 

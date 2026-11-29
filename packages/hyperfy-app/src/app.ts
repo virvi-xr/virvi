@@ -22,6 +22,10 @@ import type { AppProps, ClientEditHooks, HApp, HNode, HWorld, Matrix4Ctor, Scrip
 import { MODEL_TURN, toHyperfyTransform, toVirviPosition, worldToLocal, type HyperfyTransform } from './transform.js'
 import type { VirviTransform } from './virvi-api.js'
 import { VisitRecorder } from './visits.js'
+import { BEAT_CARD, BeatPoller, BeatPresence, type BeatCard } from './beats.js'
+import { BeatCardView } from './beat-card-view.js'
+import type { UiNode } from './hud/view.js'
+import type { HyperfyBeat } from '@virvixr/shared'
 
 declare const world: HWorld
 declare const app: HApp
@@ -89,8 +93,29 @@ function runServer(): void {
     },
   }).start()
 
+  // BEATs in Hyperfy (LIV-193): each visitor gets their own card, with the code once they've stayed long enough
+  const presence = new BeatPresence()
+  for (const p of world.getPlayers()) presence.enter(p.id, Date.now())
+  let beat: HyperfyBeat | null = null
+  const sendCard = (playerId: string) => app.sendTo(playerId, BEAT_CARD, presence.cardFor(playerId, beat, Date.now()))
+  new BeatPoller({
+    feedUrl,
+    worldKey,
+    fetch,
+    setTimeout,
+    onBeat: (b) => {
+      beat = b
+      for (const id of presence.players()) sendCard(id)
+    },
+  }).start()
+  world.on('enter', (e) => presence.enter(e.playerId, Date.now()))
+  world.on('leave', (e) => presence.leave(e.playerId))
+
   app.on(HELLO, (_data, playerId) => {
-    if (latest && playerId) app.sendTo(playerId, SCENE, latest)
+    if (!playerId) return
+    if (latest) app.sendTo(playerId, SCENE, latest)
+    presence.enter(playerId, Date.now())
+    sendCard(playerId)
   })
 
   // Click rules (LIV-196): the world key stays here; each visitor may send a few clicks a second
@@ -397,6 +422,12 @@ function runClient(): ClientEditHooks {
     plan = next
     for (const cb of planListeners) cb(prev, next, r?.scene ?? null)
   })
+
+  const beatCard = new BeatCardView(
+    { create: (type, data) => app.create(type, data) as unknown as UiNode, add: (n) => app.add(n), remove: (n) => app.remove(n) },
+    (url) => world.open(url, true),
+  )
+  app.on(BEAT_CARD, (data) => beatCard.render((data as BeatCard | null) ?? null))
 
   app.send(HELLO, null)
 

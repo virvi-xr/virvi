@@ -26,36 +26,61 @@ export const sign = (msg: string) => createHmac('sha256', key()).update(msg).dig
 export const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export function codeFor(beatId: string, now = Date.now()): string {
+/**
+ * Which claim way a code is for: 'code' (shown at the door) or 'hyperfy' (shown in a Hyperfy world running the Virvi
+ * app, LIV-193). A Hyperfy code ends in `.h` and is signed under its own label, so the BEAT's allowed list decides each.
+ */
+export type CodeWay = 'code' | 'hyperfy'
+const label = (way: CodeWay) => (way === 'hyperfy' ? 'hyperfy' : 'code')
+const suffix = (way: CodeWay) => (way === 'hyperfy' ? '.h' : '')
+const wayOf = (rest: string[]): CodeWay | null => (rest.length === 0 ? 'code' : rest.length === 1 && rest[0] === 'h' ? 'hyperfy' : null)
+
+export function codeFor(beatId: string, now = Date.now(), way: CodeWay = 'code'): string {
   const slot = Math.floor(now / CODE_SLOT_MS)
-  return `${beatId}.${slot}.${sign(`code:${beatId}:${slot}`)}`
+  return `${beatId}.${slot}.${sign(`${label(way)}:${beatId}:${slot}`)}${suffix(way)}`
 }
 
-/** The BEAT a fresh door code is for, or null (tampered, or older than the grace). */
-export function readCode(code: unknown, now = Date.now()): string | null {
+/** The BEAT and way a fresh code is for, or null (tampered, or older than the grace). */
+export function readCodeWay(code: unknown, now = Date.now()): { beatId: string; way: CodeWay } | null {
   if (typeof code !== 'string') return null
-  const [beatId, slotText, sig] = code.split('.')
+  const [beatId, slotText, sig, ...rest] = code.split('.')
+  const way = wayOf(rest)
   const slot = Number(slotText)
-  if (!UUID.test(beatId ?? '') || !Number.isInteger(slot) || !sig) return null
+  if (!way || !UUID.test(beatId ?? '') || !Number.isInteger(slot) || !sig) return null
   const current = Math.floor(now / CODE_SLOT_MS)
   if (slot > current || current - slot > CODE_GRACE_SLOTS) return null
-  return same(sig, sign(`code:${beatId}:${slot}`)) ? beatId : null
+  return same(sig, sign(`${label(way)}:${beatId}:${slot}`)) ? { beatId, way } : null
 }
 
-export function ticketFor(beatId: string, now = Date.now()): string {
+/** The BEAT a fresh door code is for, or null. */
+export function readCode(code: unknown, now = Date.now()): string | null {
+  const r = readCodeWay(code, now)
+  return r?.way === 'code' ? r.beatId : null
+}
+
+export function ticketFor(beatId: string, now = Date.now(), way: CodeWay = 'code'): string {
   const until = now + TICKET_MS
-  return `${beatId}.${until}.${sign(`ticket:${beatId}:${until}`)}`
+  return `${beatId}.${until}.${sign(`ticket:${way === 'hyperfy' ? 'hyperfy:' : ''}${beatId}:${until}`)}${suffix(way)}`
+}
+
+export function readTicketWay(ticket: unknown, now = Date.now()): { beatId: string; way: CodeWay } | null {
+  if (typeof ticket !== 'string') return null
+  const [beatId, untilText, sig, ...rest] = ticket.split('.')
+  const way = wayOf(rest)
+  const until = Number(untilText)
+  if (!way || !UUID.test(beatId ?? '') || !Number.isFinite(until) || !sig || now > until) return null
+  return same(sig, sign(`ticket:${way === 'hyperfy' ? 'hyperfy:' : ''}${beatId}:${until}`)) ? { beatId, way } : null
 }
 
 export function readTicket(ticket: unknown, now = Date.now()): string | null {
-  if (typeof ticket !== 'string') return null
-  const [beatId, untilText, sig] = ticket.split('.')
-  const until = Number(untilText)
-  if (!UUID.test(beatId ?? '') || !Number.isFinite(until) || !sig || now > until) return null
-  return same(sig, sign(`ticket:${beatId}:${until}`)) ? beatId : null
+  const r = readTicketWay(ticket, now)
+  return r?.way === 'code' ? r.beatId : null
 }
 
-const expired = () => new BeatError(410, 'code_expired', 'This code has expired. Scan the code at the door again.')
+/** The claim page link for a code. */
+export const claimUrlFor = (code: string) => `${config.webAppUrl.replace(/\/+$/, '')}/claim/?c=${encodeURIComponent(code)}`
+
+const expired = () => new BeatError(410, 'code_expired', 'This code has expired. Scan the current code and try again.')
 
 /** The host's door screen: the current code, its claim link, and the link as an SVG QR code. */
 export async function claimCodeFor(c: BeatCaller, beatId: string, now = Date.now()): Promise<{ code: string; url: string; svg: string; refreshInMs: number }> {
@@ -63,7 +88,7 @@ export async function claimCodeFor(c: BeatCaller, beatId: string, now = Date.now
   const row = await db.query.beats.findFirst({ where: eq(beats.id, beatId), columns: { allowedClaims: true } })
   if (!claimAllowed(row?.allowedClaims, 'code')) throw new BeatError(409, 'platform_not_allowed', "This BEAT can't be claimed with a code. Change where it can be claimed on its page (before it starts).")
   const code = codeFor(beatId, now)
-  const url = `${config.webAppUrl.replace(/\/+$/, '')}/claim/?c=${encodeURIComponent(code)}`
+  const url = claimUrlFor(code)
   const QRCode = (await import('qrcode')).default
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
   return { code, url, svg, refreshInMs: CODE_SLOT_MS - (now % CODE_SLOT_MS) }
@@ -71,12 +96,13 @@ export async function claimCodeFor(c: BeatCaller, beatId: string, now = Date.now
 
 /** What the claim page shows, and its ticket. Public: the fresh code is the permission. */
 export async function openClaimCode(code: unknown, now = Date.now()): Promise<{ ticket: string; beat: { name: string; description: string; imageUrl: string | null; walletRequired: boolean } }> {
-  const beatId = readCode(code, now)
-  if (!beatId) throw expired()
+  const read = readCodeWay(code, now)
+  if (!read) throw expired()
+  const { beatId, way } = read
   const b = await db.query.beats.findFirst({ where: eq(beats.id, beatId) })
   if (!b || !VISIBLE.includes(b.status) || hidden(b)) throw new BeatError(404, 'not_found', 'BEAT not found.')
-  if (!claimAllowed(b.allowedClaims, 'code')) throw notAllowedHere()
-  return { ticket: ticketFor(beatId, now), beat: { name: b.name, description: b.description, imageUrl: b.imageUrl, walletRequired: b.walletRequired } }
+  if (!claimAllowed(b.allowedClaims, way)) throw notAllowedHere()
+  return { ticket: ticketFor(beatId, now, way), beat: { name: b.name, description: b.description, imageUrl: b.imageUrl, walletRequired: b.walletRequired } }
 }
 
 /** The signed-in account's verified wallets (lowercase). */
@@ -102,8 +128,9 @@ export async function claimWithTicket(
   body: { ticket?: unknown; wallet?: unknown; consentVersion?: unknown },
   now = new Date(),
 ): Promise<{ status: 'claimed' | 'waiting'; wallet: string | null }> {
-  const beatId = readTicket(body.ticket, now.getTime())
-  if (!beatId) throw expired()
+  const read = readTicketWay(body.ticket, now.getTime())
+  if (!read) throw expired()
+  const { beatId, way } = read
   if (body.consentVersion !== BEAT_CODE_CONSENT_VERSION) throw new BeatError(400, 'bad_consent', 'Agree to the text on the page to claim.')
   if (!user.verified) throw new BeatError(403, 'sign_in_required', 'Sign in to claim.')
   const wallets = await walletsOf(user.id)
@@ -123,7 +150,7 @@ export async function claimWithTicket(
     await db.transaction(async (tx) => {
       const [b] = await tx.select().from(beats).where(eq(beats.id, beatId)).for('update')
       if (!b || !VISIBLE.includes(b.status) || hidden(b)) throw new BeatError(404, 'not_found', 'BEAT not found.')
-      if (!claimAllowed(b.allowedClaims, 'code')) throw notAllowedHere()
+      if (!claimAllowed(b.allowedClaims, way)) throw notAllowedHere()
       if (now.getTime() < b.startsAt.getTime()) throw new BeatError(409, 'not_started', "This event hasn't started yet.")
       if (now.getTime() > claimUntil(b).getTime()) throw new BeatError(409, 'too_late', 'The time to claim this BEAT is over.')
       if (!wallet && b.walletRequired) throw new BeatError(403, 'wallet_required', 'This BEAT needs a wallet: link one to your Virvi account, then claim.')
@@ -139,7 +166,7 @@ export async function claimWithTicket(
         consentVersion: BEAT_CODE_CONSENT_VERSION, consentedAt: now, displayName: me?.displayName ?? null,
       }
       if (mine) await tx.update(beatClaims).set(fields).where(eq(beatClaims.id, mine.id))
-      else await tx.insert(beatClaims).values({ beatId: b.id, userId: user.id, source: 'code', secondsPresent: 0, ...fields })
+      else await tx.insert(beatClaims).values({ beatId: b.id, userId: user.id, source: way, secondsPresent: 0, ...fields })
     })
   } catch (e) {
     if (uniqueViolation(e)) throw new BeatError(409, 'already_claimed', "You've already claimed this BEAT.")

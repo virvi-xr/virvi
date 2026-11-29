@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { HUD_VERSION_HEADER, HYPERFY_FEED, checkHyperfyAnalyticsBatch, type HyperfyFeedResponse } from '@virvixr/shared'
+import { HUD_VERSION_HEADER, HYPERFY_FEED, checkHyperfyAnalyticsBatch, type HyperfyBeatResponse, type HyperfyFeedResponse } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { hyperfyWorlds, sceneElements, scenes } from '../db/schema.js'
 import { runClickRules } from '../rules/rules.js'
@@ -12,6 +12,7 @@ import { sceneSnapshot } from '../hyperfy/snapshot.js'
 import { feedShowings } from '../hyperfy/showings.js'
 import { longPoll } from '../http/long-poll.js'
 import { TokenBucketLimiter } from '../analytics/limiter.js'
+import { worldBeat, worldBeatQr } from '../beats/hyperfy.js'
 
 let holdMs: number = HYPERFY_FEED.holdMs
 
@@ -72,6 +73,24 @@ export default async function hyperfyFeedRoutes(app: FastifyInstance) {
       return reply.send({ ran })
     },
   )
+
+  // BEATs in Hyperfy (LIV-193): the world's server half asks for its scene's BEAT and current code every ~30 s
+  app.get('/api/hyperfy/beat', { logLevel: 'warn', config: { rateLimit: false } }, async (request, reply) => {
+    const limit = limiter.take(`ip:${request.ip}`, 1, FEED_LIMIT.capacity, FEED_LIMIT.refillPerSec)
+    if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
+    const auth = request.headers.authorization
+    const world = auth?.startsWith('Bearer ') ? await findWorldByKey(auth.slice(7)) : null
+    if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
+    const body: HyperfyBeatResponse = { beat: await worldBeat(world.sceneId) }
+    return reply.header('Cache-Control', 'no-store').send(body)
+  })
+
+  // The code's QR image for the in-world card: public, since a fresh signed code is the permission (and it's on screen)
+  app.get<{ Querystring: { c?: string } }>('/api/hyperfy/beat-qr.png', { logLevel: 'warn' }, async (request, reply) => {
+    const png = await worldBeatQr(request.query.c)
+    if (!png) return reply.status(404).send({ error: 'not_found' })
+    return reply.header('Cache-Control', 'private, max-age=60').type('image/png').send(png)
+  })
 
   app.get<{ Querystring: { since?: string } }>(
     '/api/hyperfy/feed',

@@ -80,6 +80,9 @@ At an in-person event you can scan the host's claim code, which opens virvi.io/c
 - **What's stored:** your account, your display name, the wallet the BEAT goes to (or that it's waiting for one) and when you agreed. Your browser keeps the code's ticket for up to 15 minutes while you sign in. No location, device or network details are stored.
 - **Who sees it, on the blockchain, retention and deleting your data:** as for any BEAT above. A BEAT waiting for a wallet is kept as described under BEATs in the Virvi app.
 
+## BEATs in Hyperfy worlds
+In a Hyperfy world running the Virvi app, the app shows you the BEAT's code once you've been in the world for the time the host asks. The world's server counts that time itself, and Virvi isn't told who's in the world. You claim on virvi.io with the code, under the same text and rules as a code at the door, above, and the claim records that it came from Hyperfy.
+
 ## Virvi Spaces on Quest
 Virvi Spaces is the Meta Quest app that shows a Virvi space in your room. It talks to virvi.io. Pictures, videos and 3D models in a space load from wherever its owner hosts them, which may be outside virvi.io; those hosts see the headset's network address like any website would.
 - **Every visitor sends:** the code of the ARC you look at, to find its space; a request for the space's contents (the space feed); and anonymous visit events: when you arrive and leave, and where your head is (every few seconds), in the space's own coordinates rather than your room's. Each visit uses a fresh random id that is never stored, so visits can't be linked to you or to each other.
