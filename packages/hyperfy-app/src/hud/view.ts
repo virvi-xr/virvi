@@ -172,9 +172,14 @@ export class HudView {
     this.fill(this.panel, panelRows)
     this.fill(
       this.alerts,
-      vm.alerts.map((a) =>
-        this.row([this.label(a.text, a.kind === 'error' ? C.error : C.info, 15, true)]),
-      ),
+      vm.alerts.map((a) => {
+        // Each alert on its own dark backing, as the panels: the stack has none, and the world behind it could be any colour
+        const r = this.row([this.label(a.text, a.kind === 'error' ? C.error : C.info, 15, true)])
+        r.backgroundColor = C.bg
+        r.borderRadius = 6
+        r.padding = [0, 10, 0, 10]
+        return r
+      }),
     )
     this.attach(this.bar, true)
     this.attach(this.panel, panelRows.length > 0)

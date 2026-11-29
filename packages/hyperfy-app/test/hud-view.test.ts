@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { planScene } from '../src/plan.js'
 import { hudModel } from '../src/hud/model.js'
 import { HudView, linkDotColor, type HudActions, type UiNode } from '../src/hud/view.js'
@@ -283,5 +284,45 @@ describe('HudView layout panel: click actions (LIV-126)', () => {
     expect(t.all).not.toContain('Save')
     expect(t.all).toContain('In chat, type /virvi and paste the link')
     expect(t.all).toContain('A link must start with https:// or http://.')
+  })
+})
+
+describe('HUD contrast (LIV-42)', () => {
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const lum = ([r, g, b]: number[]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+  const ratio = (a: number[], b: number[]) => {
+    const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p)
+    return (x + 0.05) / (y + 0.05)
+  }
+  /** A CSS colour from view.ts's palette over `under` (alpha blended). */
+  const color = (css: string, under = [0, 0, 0]): number[] => {
+    const hex = /^#([0-9a-f]{6})$/i.exec(css)
+    if (hex) return [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16) / 255)
+    const m = /rgba\(([^)]+)\)/.exec(css)!
+    const [r, g, b, a] = m[1].split(',').map(Number)
+    return [r, g, b].map((v, i) => (v / 255) * a + under[i] * (1 - a))
+  }
+  const src = readFileSync(new URL('../src/hud/view.ts', import.meta.url), 'utf8')
+  const C = Object.fromEntries([...src.slice(src.indexOf('const C = {'), src.indexOf('\n}', src.indexOf('const C = {'))).matchAll(/(\w+): '([^']+)'/g)].map((m) => [m[1], m[2]]))
+
+  it('text on the panels and on buttons, and white on the selected button, pass AA', () => {
+    const bg = color(C.bg)
+    const button = color(C.button, bg)
+    const fails: string[] = []
+    for (const t of ['text', 'dim', 'error', 'info', 'warning', 'virvi']) {
+      const fg = color(C[t], bg)
+      if (ratio(fg, bg) < 4.5) fails.push(`${t} on bg ${ratio(fg, bg).toFixed(2)}`)
+    }
+    for (const t of ['text', 'dim']) if (ratio(color(C[t], button), button) < 4.5) fails.push(`${t} on button`)
+    if (ratio([1, 1, 1], color(C.on)) < 4.5) fails.push('text on selected')
+    expect(fails).toEqual([])
+  })
+
+  it('alerts sit on the panel colour, not straight on the world', () => {
+    const h = host()
+    const view = new HudView(h, noop)
+    view.render({ ...vm(1), alerts: [{ id: 'a', kind: 'error', text: 'Could not save' }] } as any)
+    const row = h.created.find((n) => n.type === 'uiview' && texts(n).includes('Could not save'))!
+    expect(row.backgroundColor).toBe(C.bg)
   })
 })

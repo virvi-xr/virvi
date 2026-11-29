@@ -19,7 +19,8 @@ const C = {
   accent: Color4.create(0.35, 0.38, 0.92, 1),
   text: Color4.create(1, 1, 1, 1),
   success: Color4.create(0.18, 0.75, 0.38, 1),
-  danger: Color4.create(0.88, 0.28, 0.28, 1),
+  // Red text (notes) on the dark card: passes WCAG AA (LIV-42; test/hud-contrast.test.ts)
+  danger: Color4.create(1, 0.5, 0.5, 1),
   test: Color4.create(0.95, 0.65, 0.15, 1),
   virvi: Color4.create(8 / 255, 221 / 255, 235 / 255, 1),
 }

@@ -275,15 +275,20 @@ const C = {
   bgCard: Color4.create(0.09, 0.09, 0.14, 1),
   border: Color4.create(0.18, 0.18, 0.26, 1),
   text: Color4.create(1, 1, 1, 1),
-  textDim: Color4.create(0.55, 0.55, 0.6, 1),
-  textMuted: Color4.create(0.4, 0.4, 0.45, 1),
+  // Text colours pass WCAG AA (4.5:1) on every panel background (LIV-42; test/hud-contrast.test.ts)
+  textDim: Color4.create(0.66, 0.66, 0.72, 1),
+  textMuted: Color4.create(0.58, 0.58, 0.63, 1),
   accent: Color4.create(0.35, 0.38, 0.92, 1),
+  /** The accent as text on the dark panels (the accent itself is a fill under white text). */
+  accentText: Color4.create(0.62, 0.66, 1, 1),
   accentHover: Color4.create(0.25, 0.28, 0.82, 1),
   accentSoft: Color4.create(0.35, 0.38, 0.92, 0.15),
   success: Color4.create(0.18, 0.75, 0.38, 1),
   successSoft: Color4.create(0.18, 0.75, 0.38, 0.15),
   warning: Color4.create(0.88, 0.68, 0.08, 1),
-  danger: Color4.create(0.88, 0.28, 0.28, 1),
+  /** A fill under white text; red text uses dangerText. */
+  danger: Color4.create(0.78, 0.2, 0.2, 1),
+  dangerText: Color4.create(1, 0.5, 0.5, 1),
   /** Virvi cyan #08DDEB, the launcher dot when connected */
   virvi: Color4.create(8 / 255, 221 / 255, 235 / 255, 1),
   transparent: Color4.create(0, 0, 0, 0),
@@ -353,7 +358,7 @@ function PanelHeader({ title, onClose, subtitle }: { title: string; onClose: () 
     >
       <UiEntity uiTransform={{ flexDirection: 'column' }}>
         <Label value={title} fontSize={14} color={C.text} />
-        {subtitle && <Label value={subtitle} fontSize={9} color={C.textDim} />}
+        {subtitle && <Label value={subtitle} fontSize={10} color={C.textDim} />}
       </UiEntity>
       <UiEntity
         uiTransform={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
@@ -440,7 +445,7 @@ function ConnectingScreen() {
 
         {/* Progress dots animation */}
         {state.connectionState !== 'error' && state.connectionState !== 'connected' && (
-          <Label value="..." fontSize={18} color={C.accent}
+          <Label value="..." fontSize={18} color={C.accentText}
             uiTransform={{ margin: { top: 8 } }} />
         )}
 
@@ -448,7 +453,7 @@ function ConnectingScreen() {
         {state.connectionState === 'error' && state.errorMessage && (
           <UiEntity uiTransform={{ width: '100%', margin: { top: 8 }, padding: 8 }}
             uiBackground={{ color: Color4.create(0.88, 0.28, 0.28, 0.15) }}>
-            <Label value={state.errorMessage} fontSize={10} color={C.danger} />
+            <Label value={state.errorMessage} fontSize={10} color={C.dangerText} />
           </UiEntity>
         )}
 
@@ -522,9 +527,9 @@ function SceneSetupScreen() {
               >
                 <UiEntity uiTransform={{ flexDirection: 'column' }}>
                   <Label value={scene.name || 'Untitled'} fontSize={11} color={C.text} />
-                  <Label value={scene.id.slice(0, 8) + '...'} fontSize={8} color={C.textMuted} />
+                  <Label value={scene.id.slice(0, 8) + '...'} fontSize={10} color={C.textMuted} />
                 </UiEntity>
-                <Label value="Connect >" fontSize={10} color={C.accent} />
+                <Label value="Connect >" fontSize={10} color={C.accentText} />
               </UiEntity>
             ))}
           </UiEntity>
@@ -566,7 +571,7 @@ function SceneSetupScreen() {
         <UiEntity uiTransform={{ margin: { top: 12 } }}>
           <Label
             value="Your Decentraland wallet is automatically linked to your Virvi account."
-            fontSize={9}
+            fontSize={10}
             color={C.textMuted}
           />
         </UiEntity>
@@ -629,7 +634,7 @@ function RolesPanel() {
         onClose={() => { state.activePanel = null; state.confirmTransfer = null }} />
       <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 8 }}>
         {state.rolesError && (
-          <Label value={state.rolesError} fontSize={10} color={C.danger} textAlign="top-left"
+          <Label value={state.rolesError} fontSize={10} color={C.dangerText} textAlign="top-left"
             uiTransform={{ width: '100%', height: 28 }} />
         )}
 
@@ -837,7 +842,7 @@ function EditMessage() {
   const { action } = state.editMessage
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
-      <Label value={state.editMessage.text} fontSize={10} color={state.editMessage.error ? C.danger : C.success}
+      <Label value={state.editMessage.text} fontSize={10} color={state.editMessage.error ? C.dangerText : C.success}
         textAlign="top-left" uiTransform={{ width: '100%', height: 24 }} />
       {action && (
         <UiEntity uiTransform={{ width: '100%', margin: { bottom: 6 } }}>
@@ -895,15 +900,15 @@ function SceneLayoutPanel() {
               uiBackground={{ color: C.bgCard }}
             >
               <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', width: editable ? rowNameWidth(el.type) : 260 }}>
-                <Label value={el.type.toUpperCase().slice(0, 3)} fontSize={8} color={C.textMuted}
+                <Label value={el.type.toUpperCase().slice(0, 3)} fontSize={10} color={C.textMuted}
                   uiTransform={{ margin: { right: 6 } }} />
                 <Label value={el.name || 'Unnamed'} fontSize={11} color={el.enabled ? C.text : C.textDim} textAlign="middle-left" />
                 {el.copies > 1 && (
-                  <Label value={`×${el.copies}`} fontSize={9} color={C.textMuted} uiTransform={{ margin: { left: 4 } }} />
+                  <Label value={`×${el.copies}`} fontSize={10} color={C.textMuted} uiTransform={{ margin: { left: 4 } }} />
                 )}
               </UiEntity>
               {!editable ? (
-                <Label value={el.enabled ? 'ON' : 'OFF'} fontSize={9} color={el.enabled ? C.success : C.textDim} />
+                <Label value={el.enabled ? 'ON' : 'OFF'} fontSize={10} color={el.enabled ? C.success : C.textDim} />
               ) : state.confirmDelete === el.id ? (
                 <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
                   <Button label="Delete" color={C.danger}
@@ -943,7 +948,7 @@ function SceneLayoutPanel() {
                         state.framing = null
                         state.clicking = state.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) }
                       }}
-                      width={ROW_BUTTON.click} height={24} fontSize={9} />
+                      width={ROW_BUTTON.click} height={24} fontSize={10} />
                   )}
                   {FRAMEABLE.has(el.type) && <UiEntity uiTransform={{ width: 4 }} />}
                   {FRAMEABLE.has(el.type) && (
@@ -955,7 +960,7 @@ function SceneLayoutPanel() {
                         state.frameError = null
                         state.framing = state.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) }
                       }}
-                      width={ROW_BUTTON.frame} height={24} fontSize={9} />
+                      width={ROW_BUTTON.frame} height={24} fontSize={10} />
                   )}
                 </UiEntity>
               )}
@@ -1017,13 +1022,13 @@ function FrameEditor() {
         {FRAME_CHOICES.map(([choice, label]) => (
           <UiEntity key={choice} uiTransform={{ margin: { right: 3 } }}>
             <Button label={label} color={(choice === 'off' ? !d.enabled : d.enabled && d.style === choice) ? C.accent : undefined}
-              onPress={() => set(withDraftStyle(state.framing!.draft, choice))} width={60} height={22} fontSize={9} />
+              onPress={() => set(withDraftStyle(state.framing!.draft, choice))} width={60} height={22} fontSize={10} />
           </UiEntity>
         ))}
       </UiEntity>
       {d.enabled && (
         <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
-          <Label value={FRAME_STYLE_HINTS[d.style]} fontSize={9} color={C.textMuted} textAlign="middle-left" uiTransform={{ height: 16 }} />
+          <Label value={FRAME_STYLE_HINTS[d.style]} fontSize={10} color={C.textMuted} textAlign="middle-left" uiTransform={{ height: 16 }} />
           <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { top: 2, bottom: 4 } }}>
             <Label value="Colour" fontSize={10} color={C.textDim} uiTransform={{ width: 44 }} />
             {FRAME_SWATCHES.map((s) => {
@@ -1038,7 +1043,7 @@ function FrameEditor() {
             })}
           </UiEntity>
           {!FRAME_SWATCHES.some((s) => s.color === d.color) && (
-            <Label value={`Colour ${d.color} (set on the dashboard)`} fontSize={9} color={C.textMuted} textAlign="middle-left" uiTransform={{ height: 16 }} />
+            <Label value={`Colour ${d.color} (set on the dashboard)`} fontSize={10} color={C.textMuted} textAlign="middle-left" uiTransform={{ height: 16 }} />
           )}
           <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
             <Label value="Thickness" fontSize={10} color={C.textDim} uiTransform={{ width: 60 }} />
@@ -1048,7 +1053,7 @@ function FrameEditor() {
           </UiEntity>
         </UiEntity>
       )}
-      {state.frameError && <Label value={state.frameError} fontSize={10} color={C.danger} textAlign="top-left" uiTransform={{ width: '100%', height: 20 }} />}
+      {state.frameError && <Label value={state.frameError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 20 }} />}
       <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 4 } }}>
         <Button label="Save" color={C.accent} onPress={save} width={56} height={24} fontSize={10} />
         <UiEntity uiTransform={{ width: 4 }} />
@@ -1085,7 +1090,7 @@ function ClickEditor() {
       <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 2, bottom: 4 } }}>
         {CLICK_KIND_LABELS.map(([kind, label]) => (
           <UiEntity key={kind} uiTransform={{ margin: { right: 3 } }}>
-            <Button label={label} color={d.kind === kind ? C.accent : undefined} onPress={() => set({ kind })} width={54} height={22} fontSize={9} />
+            <Button label={label} color={d.kind === kind ? C.accent : undefined} onPress={() => set({ kind })} width={54} height={22} fontSize={10} />
           </UiEntity>
         ))}
       </UiEntity>
@@ -1108,7 +1113,7 @@ function ClickEditor() {
           <ClickInput value={d.hoverText} placeholder="Hover text" width={200} set={(v) => set({ hoverText: v.slice(0, 60) })} />
         </UiEntity>
       )}
-      {state.clickError && <Label value={state.clickError} fontSize={10} color={C.danger} textAlign="top-left" uiTransform={{ width: '100%', height: 20 }} />}
+      {state.clickError && <Label value={state.clickError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 20 }} />}
       <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 4 } }}>
         <Button label="Save" color={C.accent} onPress={save} width={56} height={24} fontSize={10} />
         <UiEntity uiTransform={{ width: 4 }} />
@@ -1128,7 +1133,7 @@ const MEDIA_BADGE: Record<HUDMediaStatus, { text: string; color: ReturnType<type
   processing: { text: '• Processing', color: C.textMuted },
   available: { text: '✓ Available', color: C.success },
   needs_sync: { text: '⟳ Needs sync', color: C.warning },
-  failed: { text: '✕ Failed', color: C.danger },
+  failed: { text: '✕ Failed', color: C.dangerText },
 }
 
 const closeUploadView = () => onSceneAction?.('media_upload_back')
@@ -1179,13 +1184,13 @@ function MediaRow({ asset }: { asset: HUDMediaItem; key?: string }) {
     >
       <UiEntity uiTransform={{ flexDirection: 'column', width: 190 }}>
         <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', width: 190 }}>
-          <Label value={asset.kind === 'model' ? 'GLB' : 'IMG'} fontSize={8}
+          <Label value={asset.kind === 'model' ? 'GLB' : 'IMG'} fontSize={10}
             color={asset.kind === 'model' ? C.warning : C.textMuted} uiTransform={{ margin: { right: 6 } }} />
           <Label value={asset.name} fontSize={11} color={C.text} textAlign="middle-left" uiTransform={{ maxWidth: 100 }} />
-          <Label value={badge.text} fontSize={9} color={badge.color} textAlign="middle-left" uiTransform={{ margin: { left: 6 } }} />
+          <Label value={badge.text} fontSize={10} color={badge.color} textAlign="middle-left" uiTransform={{ margin: { left: 6 } }} />
         </UiEntity>
         {asset.error && (
-          <Label value={asset.error} fontSize={9} color={C.danger} textAlign="middle-left" uiTransform={{ width: 190, height: 12 }} />
+          <Label value={asset.error} fontSize={10} color={C.dangerText} textAlign="middle-left" uiTransform={{ width: 190, height: 14 }} />
         )}
       </UiEntity>
       {placeable && (
@@ -1216,7 +1221,7 @@ function UploadView() {
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center', padding: 8 }}>
       <Label value="Upload models or images" fontSize={13} color={C.text} uiTransform={{ height: 22 }} />
       {loading && <Label value="Making a link…" fontSize={11} color={C.textDim} uiTransform={{ height: 24 }} />}
-      {error && <Label value={error} fontSize={11} color={C.danger} uiTransform={{ height: 24 }} />}
+      {error && <Label value={error} fontSize={11} color={C.dangerText} uiTransform={{ height: 24 }} />}
       {token && (
         <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', alignItems: 'center' }}>
           <Button label="Open on this computer" color={C.accent}
@@ -1228,7 +1233,7 @@ function UploadView() {
           <Label value="Scan to upload from your phone" fontSize={11} color={C.text} uiTransform={{ height: 18 }} />
           <Label value={token.uploadUrl} fontSize={10} color={C.textDim} uiTransform={{ height: 16 }} />
           <Label value={`Code: ${token.code}`} fontSize={12} color={C.text} uiTransform={{ height: 20 }} />
-          <Label value={`Link expires ${hhmm} · ${token.maxUploads} uploads`} fontSize={9} color={C.textMuted} uiTransform={{ height: 16 }} />
+          <Label value={`Link expires ${hhmm} · ${token.maxUploads} uploads`} fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
         </UiEntity>
       )}
       <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 8 } }}>
@@ -1329,11 +1334,11 @@ function BudgetMeter({ usage, limits }: { usage: BudgetUsage; limits: BudgetLimi
       <UiEntity uiTransform={{ width: '100%', height: 6, margin: { top: 4 } }} uiBackground={{ color: C.bgLight }}>
         <UiEntity uiTransform={{ width: `${triPct}%` as any, height: 6 }} uiBackground={{ color: barColor(triPct) }} />
       </UiEntity>
-      <Label value={`Triangles: ${usage.triangleCount} / ${limits.maxTriangleCount}`} fontSize={9} color={C.textMuted} />
+      <Label value={`Triangles: ${usage.triangleCount} / ${limits.maxTriangleCount}`} fontSize={10} color={C.textMuted} />
       <UiEntity uiTransform={{ width: '100%', height: 6, margin: { top: 4 } }} uiBackground={{ color: C.bgLight }}>
         <UiEntity uiTransform={{ width: `${entPct}%` as any, height: 6 }} uiBackground={{ color: barColor(entPct) }} />
       </UiEntity>
-      <Label value={`Entities: ${usage.entityCount} / ${limits.maxEntityCount}`} fontSize={9} color={C.textMuted} />
+      <Label value={`Entities: ${usage.entityCount} / ${limits.maxEntityCount}`} fontSize={10} color={C.textMuted} />
     </UiEntity>
   )
 }
@@ -1368,7 +1373,7 @@ function EventControlPanel() {
               uiBackground={{ color: C.bgCard }}
             >
               <Label value={evt.name} fontSize={11} color={C.text} />
-              <Label value={`Visitors: ${evt.visitorCount || 0}`} fontSize={9} color={C.textDim} />
+              <Label value={`Visitors: ${evt.visitorCount || 0}`} fontSize={10} color={C.textDim} />
             </UiEntity>
           ))
         )}
@@ -1397,7 +1402,7 @@ function PresetsSection() {
       <Divider />
       <Label value="Presets" fontSize={11} color={C.textDim} textAlign="middle-left" uiTransform={{ width: '100%', height: 20 }} />
       {state.presetsError && (
-        <Label value={state.presetsError} fontSize={10} color={C.danger} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
+        <Label value={state.presetsError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
       )}
       {!state.presetsLoaded && !state.presetsError && <Label value="Loading…" fontSize={10} color={C.textMuted} uiTransform={{ height: 20 }} />}
       {state.presets.slice(0, 8).map((p) => {
@@ -1505,7 +1510,7 @@ function ShowingsList() {
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: 4 } }}>
       {state.showingsNote && (
-        <Label value={state.showingsNote.text} fontSize={10} color={state.showingsNote.error ? C.danger : C.success} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
+        <Label value={state.showingsNote.text} fontSize={10} color={state.showingsNote.error ? C.dangerText : C.success} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
       )}
       {state.showings === null && <Label value={SHOWINGS_LOADING} fontSize={10} color={C.textMuted} uiTransform={{ height: 20 }} />}
       {state.showings !== null && state.showings.length === 0 && <Label value={NO_SHOWINGS} fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />}
@@ -1544,7 +1549,7 @@ function StreamControlPanel() {
         ) : (
           <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
             {state.streamsError && (
-              <Label value={state.streamsError} fontSize={10} color={C.danger} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
+              <Label value={state.streamsError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
             )}
             {!state.streamsLoaded && !state.streamsError && <Label value="Loading…" fontSize={10} color={C.textMuted} uiTransform={{ height: 20 }} />}
             {state.streamsLoaded && state.streamScreens.length === 0 && (
@@ -1582,7 +1587,7 @@ function StreamControlPanel() {
                 </UiEntity>
                 {state.offImagePicking === screen.id && (
                   <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: 4 } }}>
-                    <Label value="Shown when the screen has nothing to play" fontSize={9} color={C.textMuted} uiTransform={{ height: 16 }} />
+                    <Label value="Shown when the screen has nothing to play" fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
                     {state.streamImages.length === 0 && (
                       <Label value="No images yet: upload one from the Assets panel" fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />
                     )}
@@ -1592,7 +1597,7 @@ function StreamControlPanel() {
                         onPress={() => { if (!busy) onSceneAction?.('streams_off_image', { elementId: screen.id, url: img.url }) }} />
                     ))}
                     {state.streamImages.length > 8 && (
-                      <Label value={`+${state.streamImages.length - 8} more: choose them on the dashboard`} fontSize={9} color={C.textMuted} uiTransform={{ height: 16 }} />
+                      <Label value={`+${state.streamImages.length - 8} more: choose them on the dashboard`} fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
                     )}
                     {screen.offImageSrc !== '' && (
                       <Button label="No off image" width={240} height={24} fontSize={10}
@@ -1680,7 +1685,7 @@ function WidgetControl({ w }: { w: HUDWidget }) {
               onPress={() => { if (w.value !== o) setWidget(w, o) }} />
           ))}
           {w.options.length > HUD_SELECTOR_BUTTONS && (
-            <Label value={`+${w.options.length - HUD_SELECTOR_BUTTONS} more: choose them on the dashboard`} fontSize={9} color={C.textMuted} uiTransform={{ height: 16 }} />
+            <Label value={`+${w.options.length - HUD_SELECTOR_BUTTONS} more: choose them on the dashboard`} fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
           )}
         </UiEntity>
       )
@@ -1695,14 +1700,14 @@ function WidgetsPanel() {
       <PanelHeader title="Widgets" subtitle="The scene's controls: changes reach everyone straight away" onClose={() => { state.activePanel = null }} />
       <UiEntity uiTransform={{ padding: 8, flexDirection: 'column' }}>
         {state.widgetsError && (
-          <Label value={state.widgetsError} fontSize={10} color={C.danger} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
+          <Label value={state.widgetsError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
         )}
         {state.widgets.length === 0 && <Label value="No widgets in this scene" fontSize={11} color={C.textDim} uiTransform={{ height: 24 }} />}
         {state.widgets.map((w) => (
           <UiEntity key={w.id} uiTransform={{ width: '100%', flexDirection: 'column', padding: 8, margin: { bottom: 2 } }} uiBackground={{ color: C.bgCard }}>
             <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', height: 20 }}>
               <Label value={w.name} fontSize={11} color={C.text} />
-              <Label value={TYPE_LABEL[w.type]} fontSize={9} color={C.textMuted} uiTransform={{ margin: { left: 8 } }} />
+              <Label value={TYPE_LABEL[w.type]} fontSize={10} color={C.textMuted} uiTransform={{ margin: { left: 8 } }} />
             </UiEntity>
             <Label value={widgetValueLabel(w)} fontSize={10} color={C.textDim} textAlign="middle-left" uiTransform={{ width: '100%', height: 18 }} />
             <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 4 } }}>
@@ -1745,7 +1750,7 @@ function WorldStatusPanel() {
                 <Label value={(world as any).sceneName || (world as any).platform || 'World'} fontSize={11} color={C.text} />
                 <Label value={`${(world as any).visitorCount || 0} visitors`} fontSize={10} color={C.textDim} />
               </UiEntity>
-              <Label value={(world as any).deploymentStatus || 'unknown'} fontSize={9}
+              <Label value={(world as any).deploymentStatus || 'unknown'} fontSize={10}
                 color={(world as any).deploymentStatus === 'deployed' ? C.success : C.textDim} />
             </UiEntity>
           ))

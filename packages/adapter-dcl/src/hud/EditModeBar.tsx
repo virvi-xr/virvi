@@ -26,10 +26,11 @@ const BG = Color4.create(0.06, 0.06, 0.1, 0.96)
 const BTN = Color4.create(0.14, 0.14, 0.2, 1)
 const BTN_OFF = Color4.create(0.09, 0.09, 0.14, 1)
 const ACCENT = Color4.create(0.35, 0.38, 0.92, 1)
-const DANGER = Color4.create(0.88, 0.28, 0.28, 1)
+// Fills under white text and text colours pass WCAG AA (LIV-42; test/hud-contrast.test.ts)
+const DANGER = Color4.create(0.78, 0.2, 0.2, 1)
 const WARN = Color4.create(0.88, 0.68, 0.08, 1)
 const WHITE = Color4.create(1, 1, 1, 1)
-const DIM = Color4.create(0.4, 0.4, 0.45, 1)
+const DIM = Color4.create(0.58, 0.58, 0.63, 1)
 const LOCK_COLORS: Record<string, Color4> = {
   free: Color4.create(0.75, 0.75, 0.8, 1),
   x: Color4.create(0.92, 0.3, 0.3, 1),
