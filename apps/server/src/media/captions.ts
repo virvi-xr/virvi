@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { CAPTION_LABEL_MAX, CAPTION_MAX_BYTES, captionLang, parseCaptions, toVtt, type CaptionTrack } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { mediaAssets, mediaCaptions, sceneElements, scenes } from '../db/schema.js'
+import { mediaAssets, mediaCaptions, sceneElements, scenes, screenShowings } from '../db/schema.js'
 import { createStorage } from '../storage/index.js'
 import { publishSceneTouched } from '../realtime/bus.js'
 import { flatProperties } from '../services/scene-serializer.js'
@@ -98,7 +98,7 @@ const playlistOf = (v: Record<string, unknown>): string[] =>
   Array.isArray(v.playlist) ? v.playlist.map(normalizeUrl).filter(Boolean) : []
 
 /** Caption tracks for these video URLs (media library videos only), by URL. */
-async function tracksByUrl(urls: string[]): Promise<Map<string, CaptionTrack[]>> {
+export async function tracksByUrl(urls: string[]): Promise<Map<string, CaptionTrack[]>> {
   const out = new Map<string, CaptionTrack[]>()
   if (!urls.length) return out
   const rows = await db.select({ video: mediaAssets.publicUrl, lang: mediaCaptions.lang, label: mediaCaptions.label, src: mediaCaptions.url })
@@ -141,6 +141,10 @@ async function touchScenesPlaying(videoUrl: string | null): Promise<void> {
       .where(eq(sceneElements.type, 'video'))
     const hit = new Set<string>()
     for (const r of rows) if (playlistOf(flatProperties(r.properties)).includes(url)) hit.add(r.sceneId)
+    // Scheduled showings that play it (LIV-87)
+    const shows = await db.select({ sceneId: screenShowings.sceneId }).from(screenShowings)
+      .where(sql`${screenShowings.items} @> ${JSON.stringify([{ url }])}::jsonb`)
+    for (const r of shows) hit.add(r.sceneId)
     for (const id of hit) await publishSceneTouched(id)
   } catch (err) {
     console.error('[captions] scene touch failed:', err)

@@ -1,5 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { programmeLength, type ProgrammeItem, type ShowingInstance } from '@virvixr/shared'
+import { programmeLength, type CaptionTrack, type ProgrammeItem, type ShowingInstance } from '@virvixr/shared'
+import { tracksByUrl } from '../media/captions.js'
+import { normalizeUrl } from '../streaming/live-status.js'
 import { db } from '../db/connection.js'
 import { liveSceneIds } from './live.js'
 import { events, eventSceneLinks, mediaAssets, sceneElements, screenShowings } from '../db/schema.js'
@@ -408,6 +410,8 @@ export interface ScreenShowingsMessage {
   serverTime: number
   /** Running now or starting within SHOWINGS_WINDOW_MS, in start order. */
   showings: ShowingInstance[]
+  /** Caption tracks (LIV-42) of the videos those showings play; left out when there are none. */
+  captions?: CaptionTrack[]
 }
 
 /** The `screen_showings` message for each video element given, from its enabled showings. */
@@ -416,9 +420,16 @@ export async function screenShowingsMessages(elementIds: string[], now = new Dat
   const rows = await db.select().from(screenShowings)
     .where(and(inArray(screenShowings.elementId, elementIds), eq(screenShowings.enabled, true)))
   const to = new Date(now.getTime() + SHOWINGS_WINDOW_MS)
-  return elementIds.map((elementId) => ({
+  const msgs = elementIds.map((elementId) => ({
     elementId,
     serverTime: now.getTime(),
     showings: showingInstancesBetween(rows.filter((r) => r.elementId === elementId).map(specOfShowing), now, to),
   }))
+  // The feature films' captions, from the media library (ads have none)
+  const urlsOf = (m: { showings: ShowingInstance[] }) => [...new Set(m.showings.flatMap((s) => s.items.filter((i) => i.kind !== 'ad').map((i) => normalizeUrl(i.url))).filter(Boolean))]
+  const byUrl = await tracksByUrl([...new Set(msgs.flatMap(urlsOf))])
+  return msgs.map((m) => {
+    const captions = urlsOf(m).flatMap((u) => byUrl.get(u) ?? [])
+    return captions.length ? { ...m, captions } : m
+  })
 }

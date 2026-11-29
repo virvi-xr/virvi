@@ -2,6 +2,7 @@
 
 import type { Adjustment } from './ar.js'
 import type { ShowingInstance } from './showings.js'
+import type { CaptionTrack } from './captions.js'
 import type { Vec3 } from './types/math.js'
 
 /**
@@ -10,7 +11,7 @@ import type { Vec3 } from './types/math.js'
  * both whenever the built app changes. The server serves this release, so it is also the latest. Apps before 1.0.0 send
  * none (they send only the feed protocol, as X-Virvi-App-Version).
  */
-export const HYPERFY_APP_VERSION = '1.6.0'
+export const HYPERFY_APP_VERSION = '1.7.0'
 
 export const HYPERFY_FEED = {
   version: 1,
@@ -87,7 +88,7 @@ export interface HyperfyFeedResponse {
    * Scheduled showings (LIV-87) for each enabled video screen in Schedule mode, by element id (the element's `sk`),
    * running now or starting within about a day and a half. Refreshed hourly and on every edit.
    */
-  showings?: Array<{ elementId: string; showings: ShowingInstance[] }>
+  showings?: Array<{ elementId: string; showings: ShowingInstance[]; /** LIV-42: the films' caption tracks, if any. */ captions?: CaptionTrack[] }>
   /** Virvi's clock (UTC ms) when this answer was sent, for `screenStateAt`. Not part of `version`. */
   serverTime?: number
 }

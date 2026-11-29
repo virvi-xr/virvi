@@ -27,9 +27,9 @@ Give a video captions or subtitles, in as many languages as you like, and visito
 
 Each language has one file: adding another file in the same language replaces it (the button says **Replace … captions**). **Remove** takes a language off. Virvi stores the file as WebVTT, without styling or positions. Hyperfy screens playing the video get the change straight away.
 
-Captions follow the video, not the screen: every screen that plays it in its playlist offers them. They don't show while a screen plays a live stream or a scheduled showing.
+Captions follow the video, not the screen: every screen that plays it, in its playlist or in a [scheduled showing](/docs/dashboard/scheduled-showings/), offers them. On a scheduled screen they keep to the show's clock, and they wait while the countdown or "Now showing" sign is up and while an ad plays. They don't show while a screen plays a live stream.
 
-- **In Hyperfy** (Virvi app 1.5.0 or later): a **CC** button sits under the screen's bottom-right corner. Each press goes from **CC off** to each language, then back to off, for every screen in the world. The line shows along the screen's bottom edge.
+- **In Hyperfy** (Virvi app 1.5.0 or later; 1.7.0 for scheduled showings): a **CC** button sits under the screen's bottom-right corner. Each press goes from **CC off** to each language, then back to off, for every screen in the world. The line shows along the screen's bottom edge.
 - **In Decentraland** (`@virvixr/dcl` 2.24.0 or later, not yet released): the same **CC** button under the screen and the line along its bottom edge.
 
 ## 3D Models

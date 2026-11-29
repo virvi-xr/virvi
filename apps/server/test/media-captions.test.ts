@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { captionAt, nextCaptionLang, parseCaptions, toVtt, captionLangs, tracksFor } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { mediaAssets, mediaCaptions } from '../src/db/schema.js'
+import { mediaAssets, mediaCaptions, screenShowings } from '../src/db/schema.js'
+import { screenShowingsMessages } from '../src/scenes/showings.js'
 import { sceneSnapshot } from '../src/hyperfy/snapshot.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
@@ -123,5 +124,20 @@ describe('captions on media library videos', () => {
     // The stored file is clean WebVTT
     const [row] = await db.select().from(mediaCaptions).where(eq(mediaCaptions.id, en.id))
     expect(row.cueCount).toBe(2)
+  })
+
+  it('scheduled showings carry their films\' captions, not the ads\'', async () => {
+    const { owner, video, add } = await setup()
+    const { scene, preset } = await createScene(owner)
+    const screen = await createElement(preset.id, { type: 'video', name: 'Cinema', properties: { offType: 6 } })
+    const [ad] = await db.insert(mediaAssets).values({ ownerId: owner.id, filename: 'ad.mp4', contentType: 'video/mp4', sizeBytes: 1, storageKey: 'k/ad.mp4', publicUrl: 'https://cdn.example/ad.mp4' }).returning()
+    await db.insert(screenShowings).values({ sceneId: scene.id, elementId: screen.id, title: 'Film', recurrence: 'daily', startDate: '2020-01-01', startTime: '00:00', timezone: 'UTC',
+      items: [{ url: ad.publicUrl!, duration: 30, kind: 'ad' }, { url: video.publicUrl!, duration: 5400, kind: 'video' }] })
+    expect((await screenShowingsMessages([screen.id]))[0].captions).toBeUndefined()
+    const en = (await add(video.id, { lang: 'en', label: 'English', text: SRT })).json().caption
+    await add(ad.id, { lang: 'en', label: 'English', text: SRT })
+    const [msg] = await screenShowingsMessages([screen.id])
+    expect(msg.showings.length).toBeGreaterThan(0)
+    expect(msg.captions).toEqual([{ video: video.publicUrl, lang: 'en', label: 'English', src: en.url }])
   })
 })

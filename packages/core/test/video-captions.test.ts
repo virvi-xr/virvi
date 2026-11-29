@@ -94,3 +94,59 @@ describe('captions on screens (LIV-42)', () => {
     expect(adapter.destroyEntity).toHaveBeenCalled()
   })
 })
+
+describe('captions on scheduled screens (LIV-42)', () => {
+  const T0 = Date.UTC(2026, 10, 6, 0, 0)
+  const FILM_VTT = 'WEBVTT\n\n00:05:00.000 --> 00:05:10.000\nFive minutes in\n'
+  function scheduled() {
+    let next = 1
+    const clock = { now: T0 }
+    const systems = new Set<(dt: number) => void>()
+    const clicks = new Map<number, () => void>()
+    const texts = new Map<number, string>()
+    const adapter: any = {
+      capabilities: { video: true, platformName: 'test' },
+      createEntity: vi.fn(() => next++), destroyEntity: vi.fn(), setTransform: vi.fn(), setPlaneRenderer: vi.fn(),
+      setMaterial: vi.fn(), setCollider: vi.fn(), removeCollider: vi.fn(), createVideoPlayer: vi.fn(),
+      onPointerDown: vi.fn((e: number, _o: unknown, cb: () => void) => clicks.set(e, cb)),
+      removePointerEvents: vi.fn((e: number) => clicks.delete(e)),
+      setText: vi.fn((e: number, t: string) => texts.set(e, t)),
+      getVideoPosition: vi.fn(() => null), // never used for a scheduled screen: the show's clock is
+      fetchText: vi.fn(async () => FILM_VTT),
+      registerSystem: vi.fn((f: any) => systems.add(f)), unregisterSystem: vi.fn((f: any) => systems.delete(f)),
+    }
+    const sm = new SceneManager(adapter, VirviStorageImpl.create(), new EventBus(), null, () => clock.now)
+    const tick = (ms: number) => { clock.now += ms; for (const f of [...systems]) f(ms / 1000) }
+    return { adapter, sm, clock, tick, clicks, texts }
+  }
+  const film = { video: 'https://cdn/film.mp4', lang: 'en', label: 'English', src: 'https://cdn/film.en.vtt' }
+  const show = { showingId: 's1', startsAt: T0, title: 'Film', items: [{ url: 'https://cdn/reel.mp4', duration: 60, kind: 'ad' as const }, { url: 'https://cdn/film.mp4', duration: 5400 }] }
+  const screen = { sk: 'v1', name: 'Screen', enabled: true, offType: 6, playlist: [], instances: [inst] }
+
+  it('shows the film line by the show clock; nothing during the ad or the sign', async () => {
+    const { sm, clicks, texts, tick } = scheduled()
+    sm.handlePresetUpdate({ action: 'init', scenePreset: { videos: [screen] } })
+    sm.handleScreenShowings({ elementId: 'v1', serverTime: T0, showings: [show], captions: [film] })
+    expect(clicks.size).toBe(1)
+    ;[...clicks.values()][0]() // English
+    await settle()
+    tick(300)
+    expect([...texts.values()]).not.toContain('Five minutes in') // the ad
+    tick((60 + 300 + 2) * 1000 - 300) // 5 min 2 s into the film, past the "Now showing" sign
+    tick(300) // the next check, once the sign has come down: the film's file starts loading
+    await settle()
+    tick(300)
+    expect([...texts.values()]).toContain('Five minutes in')
+  })
+
+  it('films that gain captions later get the button without restarting the screen', () => {
+    const { sm, clicks, adapter } = scheduled()
+    sm.handlePresetUpdate({ action: 'init', scenePreset: { videos: [screen] } })
+    sm.handleScreenShowings({ elementId: 'v1', serverTime: T0, showings: [show] })
+    expect(clicks.size).toBe(0)
+    const players = adapter.createVideoPlayer.mock.calls.length
+    sm.handleScreenShowings({ elementId: 'v1', serverTime: T0, showings: [show], captions: [film] })
+    expect(clicks.size).toBe(1)
+    expect(adapter.createVideoPlayer.mock.calls.length).toBe(players)
+  })
+})

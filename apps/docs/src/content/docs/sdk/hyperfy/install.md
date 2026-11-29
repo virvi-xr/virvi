@@ -47,7 +47,7 @@ An app downloaded before 2026-11-27 doesn't report a release, so its world shows
 
 Media Hyperfy can't play, such as gifs and webm videos, is skipped and the rest of the scene still shows.
 
-**Captions** (app 1.5.0 or later): a screen playing videos with captions gets a **CC** button (see [Captions](/docs/dashboard/media-library/#captions)).
+**Captions** (app 1.5.0 or later; scheduled showings from 1.7.0): a screen playing videos with captions gets a **CC** button (see [Captions](/docs/dashboard/media-library/#captions)).
 
 **BEATs** (app 1.4.0 or later): while a BEAT for the scene is running, visitors get a card to earn it, then a code to claim it on virvi.io (see [BEATs: In Hyperfy](/docs/dashboard/beats/#in-hyperfy)).
 

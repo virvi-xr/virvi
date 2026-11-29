@@ -9,7 +9,7 @@
  *   Hosted worlds link through the server half, which asks the image to vouch for its players (`app.virviVouch`,
  *   server only; the world secret stays in Node); self-run worlds pair from the browser with a code.
  */
-import type { HyperfyFeedResponse, SerializedScene, ShowingInstance } from '@virvixr/shared'
+import type { CaptionTrack, HyperfyFeedResponse, SerializedScene, ShowingInstance } from '@virvixr/shared'
 import { widgetEvents, WIDGET_CLICK_EVENT, WIDGET_EVENT, type WidgetEvent } from './widget-events.js'
 import { RuleClickLimiter } from './rule-clicks.js'
 import { clickHandler, renderedItem } from './edit/controller.js'
@@ -22,7 +22,7 @@ import type { AppProps, ClientEditHooks, HApp, HNode, HWorld, Matrix4Ctor, Scrip
 import { MODEL_TURN, toHyperfyTransform, toVirviPosition, worldToLocal, type HyperfyTransform } from './transform.js'
 import type { VirviTransform } from './virvi-api.js'
 import { VisitRecorder } from './visits.js'
-import { CaptionChoice, CaptionFiles, captionLayout, captionLine, ccLayout, ccText } from './captions.js'
+import { CaptionChoice, CaptionFiles, captionLayout, captionLine, captionTracksOf, ccLayout, ccText } from './captions.js'
 import { BEAT_CARD, BeatPoller, BeatPresence, type BeatCard } from './beats.js'
 import { BeatCardView } from './beat-card-view.js'
 import type { UiNode } from './hud/view.js'
@@ -180,6 +180,8 @@ function runClient(): ClientEditHooks {
   const shown = new Map<string, Shown>()
   /** Scheduled screens' showings by element id, and Virvi's clock minus the world's (from the latest snapshot). */
   let showings = new Map<string, ShowingInstance[]>()
+  /** Scheduled screens' films' caption tracks (LIV-42), by element id. */
+  let showingCaptions = new Map<string, CaptionTrack[]>()
   let clockOffsetMs: number | null = null
   const virviNow = () => (clockOffsetMs === null ? Date.now() : world.getTime() * 1000 + clockOffsetMs)
   const elementOf = (key: string) => key.slice(0, key.indexOf(':'))
@@ -302,7 +304,7 @@ function runClient(): ClientEditHooks {
     app.add(node)
     node.play?.()
     if (item.playlist.length > 1) watchScreens()
-    if (item.kind === 'video' && item.captions.length) addCaptions(entry)
+    if (item.kind === 'video' && tracksOf(entry).length) addCaptions(entry)
   }
 
   const remove = (key: string) => {
@@ -318,9 +320,11 @@ function runClient(): ClientEditHooks {
   const captionFiles = new CaptionFiles(fetch, () => Date.now())
   const captionChoice = new CaptionChoice()
   captionChoice.onChange(() => {
-    for (const e of shown.values()) if (e.cc) e.cc.button.value = ccText(captionChoice.lang, e.item.captions)
+    for (const e of shown.values()) if (e.cc) e.cc.button.value = ccText(captionChoice.lang, tracksOf(e))
     showCaptions()
   })
+  /** A screen's caption tracks: its playlist's, or for a scheduled screen, its showings' films'. */
+  const tracksOf = (e: Shown): CaptionTrack[] => (e.item.schedule ? showingCaptions.get(elementOf(e.item.key)) ?? [] : e.item.captions)
   const addCaptions = (entry: Shown) => {
     const t = shownTransform(entry.item)
     const lay = captionLayout(t.scale[0], t.scale[1])
@@ -339,9 +343,9 @@ function runClient(): ClientEditHooks {
       borderRadius: 6, justifyContent: 'center', alignItems: 'center',
     })
     btn.position.fromArray(cc.position)
-    const label = app.create('uitext', { value: ccText(captionChoice.lang, entry.item.captions), color: '#ffffff', fontSize: cc.fontSize, fontWeight: 'bold' })
+    const label = app.create('uitext', { value: ccText(captionChoice.lang, tracksOf(entry)), color: '#ffffff', fontSize: cc.fontSize, fontWeight: 'bold' })
     btn.add(label)
-    btn.onPointerDown = () => captionChoice.cycle(entry.item.captions)
+    btn.onPointerDown = () => captionChoice.cycle(tracksOf(entry))
     group.add(box)
     group.add(btn)
     app.add(group)
@@ -354,8 +358,15 @@ function runClient(): ClientEditHooks {
     for (const e of shown.values()) {
       if (!e.cc) continue
       any = true
-      const video = e.item.playlist[e.track] ?? e.item.src
-      const text = captionLine(captionFiles, e.item.captions, video, captionChoice.lang, typeof e.node?.time === 'number' ? e.node.time : 0)
+      let video = e.item.playlist[e.track] ?? e.item.src
+      let seconds = typeof e.node?.time === 'number' ? e.node.time : 0
+      if (e.item.schedule) {
+        // The film on the show's clock; nothing during an ad or while the sign (where the line goes) is up
+        const view = viewOf(e.item)
+        video = view.type === 'video' && !e.sign ? view.src : ''
+        seconds = view.type === 'video' ? view.offset : 0
+      }
+      const text = captionLine(captionFiles, tracksOf(e), video, captionChoice.lang, seconds)
       if (text === e.cc.value) continue
       e.cc.value = text
       e.cc.line.value = text
@@ -461,6 +472,7 @@ function runClient(): ClientEditHooks {
     const r = data as SceneMessage
     clientWidgets = announceWidgets(clientWidgets, r?.scene as { widgets?: unknown[] } | null)
     showings = new Map((r?.showings ?? []).map((s) => [s.elementId, s.showings]))
+    showingCaptions = new Map((r?.showings ?? []).map((s) => [s.elementId, captionTracksOf(s.captions)]))
     if (typeof r?.clockOffsetMs === 'number') clockOffsetMs = r.clockOffsetMs
     let next: RenderItem[]
     try {
@@ -478,6 +490,16 @@ function runClient(): ClientEditHooks {
       add(item, track)
     }
     for (const item of d.add) add(item)
+    // Scheduled screens whose films gained or lost captions (the picture itself didn't change)
+    for (const e of shown.values()) {
+      if (!e.item.schedule || !e.node) continue
+      const has = tracksOf(e).length > 0
+      if (has && !e.cc) addCaptions(e)
+      else if (!has && e.cc) {
+        app.remove(e.cc.node)
+        e.cc = undefined
+      }
+    }
     // A preview ends with its item, or once the feed carries it (a save came back).
     for (const [key, t] of [...previews]) {
       const entry = shown.get(key)

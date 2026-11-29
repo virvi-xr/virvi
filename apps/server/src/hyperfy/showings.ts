@@ -17,5 +17,5 @@ export function scheduledScreenIds(scene: SerializedScene | null): string[] {
 export async function feedShowings(scene: SerializedScene | null, now = Date.now()): Promise<FeedShowings> {
   const anchor = new Date(Math.floor(now / SHOWINGS_REFRESH_MS) * SHOWINGS_REFRESH_MS)
   const msgs = await screenShowingsMessages(scheduledScreenIds(scene), anchor)
-  return msgs.map(({ elementId, showings }) => ({ elementId, showings }))
+  return msgs.map(({ elementId, showings, captions }) => (captions ? { elementId, showings, captions } : { elementId, showings }))
 }

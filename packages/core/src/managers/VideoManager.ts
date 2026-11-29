@@ -76,6 +76,8 @@ export interface ScreenShowingsMessage {
   elementId: string
   serverTime: number
   showings: ShowingInstance[]
+  /** LIV-42: caption tracks of the films those showings play. */
+  captions?: CaptionTrack[]
 }
 
 /** How often a scheduled screen checks whether it's time for the next item or showing. */
@@ -95,7 +97,7 @@ export class VideoManager {
   private configs: Map<string, VideoConfig> = new Map()
   private instances: Map<string, VideoInstance> = new Map()
   /** Per element: its showings and the server's clock minus ours (ms). Kept across upserts; may come before the screen. */
-  private showings: Map<string, { showings: ShowingInstance[]; offsetMs: number }> = new Map()
+  private showings: Map<string, { showings: ShowingInstance[]; offsetMs: number; captions: CaptionTrack[] }> = new Map()
   private now: () => number
   private captions: ScreenCaptions
 
@@ -110,7 +112,7 @@ export class VideoManager {
   /** New showings for a scheduled screen: applied at once, unless what's on screen stays the same. */
   setShowings(msg: ScreenShowingsMessage): void {
     if (!msg?.elementId || !Array.isArray(msg.showings) || typeof msg.serverTime !== 'number') return
-    this.showings.set(msg.elementId, { showings: msg.showings, offsetMs: msg.serverTime - this.now() })
+    this.showings.set(msg.elementId, { showings: msg.showings, offsetMs: msg.serverTime - this.now(), captions: checkCaptionTracks(msg.captions) })
     const config = this.configs.get(msg.elementId)
     if (!config || !config.enabled || config.offType !== VideoSourceType.SCHEDULED || (config.isLive && config.enableLiveStream && config.liveSrc)) return
     for (const instance of this.instances.values()) {
@@ -118,6 +120,7 @@ export class VideoManager {
       const { state, key } = this.showingState(msg.elementId)
       if (instance.showingTick && key === instance.showingKey) {
         this.updateSign(instance, state) // same picture, but the next showing may have changed
+        this.attachShowingCaptions(instance, config) // its films may have gained captions
         continue
       }
       this.applyMediaState(instance, config)
@@ -141,9 +144,34 @@ export class VideoManager {
     instance.showingSignText = undefined
   }
 
+  /**
+   * Captions on a scheduled screen (LIV-42): the film playing now, never an ad, and nothing while the sign is up
+   * (it sits where the line goes).
+   */
+  private attachShowingCaptions(instance: VideoInstance, config: VideoConfig): void {
+    if (this.captions.has(instance.sk) || !this.showings.get(config.sk)?.captions.length) return
+    const token = instance.mediaToken
+    this.captions.attach(instance.sk, {
+      entity: () => instance.entity,
+      place: { position: instance.position, rotation: instance.rotation, scale: instance.scale },
+      tracks: () => this.showings.get(config.sk)?.captions ?? [],
+      video: () => {
+        if (instance.mediaToken !== token || instance.showingSignText) return null
+        const { state } = this.showingState(config.sk)
+        return state.mode === 'playing' && state.item.kind !== 'ad' ? state.item.url : null
+      },
+      // The show's own clock, which the player is kept to
+      seconds: () => {
+        const { state } = this.showingState(config.sk)
+        return state.mode === 'playing' ? state.offset : null
+      },
+    })
+  }
+
   /** Schedule mode: show what's on now, then check a few times a second for the next item or showing. */
   private playScheduled(instance: VideoInstance, config: VideoConfig, token: number): void {
     this.renderShowing(instance, config)
+    this.attachShowingCaptions(instance, config)
     let since = 0
     const tick = (dt: number) => {
       if (instance.mediaToken !== token) return

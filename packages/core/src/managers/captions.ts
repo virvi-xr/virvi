@@ -22,6 +22,8 @@ export interface CaptionScreen {
   tracks: () => CaptionTrack[]
   /** The video playing now, or null (an ad, or nothing). */
   video: () => string | null
+  /** Seconds into it, when the screen knows (a scheduled showing's clock); else the player is asked. */
+  seconds?: () => number | null
 }
 
 type Shown = CaptionScreen & { line: EntityHandle; plate: EntityHandle; label: EntityHandle; text: string }
@@ -127,7 +129,7 @@ export class ScreenCaptions {
     const track = video ? s.tracks().find((t) => t.video === video && t.lang === this.lang) : undefined
     if (!track) return ''
     const cues = this.cuesOf(track.src)
-    const seconds = this.adapter.getVideoPosition!(s.entity())
+    const seconds = s.seconds ? s.seconds() : this.adapter.getVideoPosition!(s.entity())
     return cues && seconds !== null ? captionAt(cues, seconds * 1000) : ''
   }
 

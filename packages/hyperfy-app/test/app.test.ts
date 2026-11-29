@@ -376,6 +376,40 @@ describe('the Virvi app script', () => {
     expect(signs()).toHaveLength(0)
   })
 
+  it('client: a scheduled screen shows its film\'s captions on the show clock, not over the ad or the sign (LIV-42)', async () => {
+    const vtt = 'WEBVTT\n\n00:00:58.000 --> 00:01:05.000\nMid film\n'
+    const c = run({ isServer: false, route: (url) => (url.endsWith('.vtt') ? ({ ok: true, status: 200, json: async () => ({}), text: async () => vtt } as any) : undefined) })
+    const T = Date.UTC(2026, 10, 5, 19, 0)
+    const items = [
+      { url: 'https://x/trailer.mp4', duration: 60, kind: 'ad' as const },
+      { url: 'https://x/film.mp4', duration: 600, kind: 'video' as const },
+    ]
+    const at = (secondsIntoShow: number) => { c.clock.worldTime = 1000 + secondsIntoShow }
+    const snap = {
+      v: 1, version: 'a', clockOffsetMs: T - 1000_000,
+      scene: { videos: [{ sk: 'tv', offType: 6, offImageSrc: 'https://x/poster.png', instances: [{ sk: 'i1', scale: { x: 4, y: 2, z: 1 } }] }], images: [], models: [], sounds: [] },
+      showings: [{ elementId: 'tv', showings: [{ showingId: 's1', startsAt: T, title: 'Film', items }], captions: [{ video: 'https://x/film.mp4', lang: 'en', label: 'English', src: 'https://x/film.en.vtt' }] }],
+    }
+    at(30) // the trailer
+    c.handlers.get('virvi:scene')!(snap)
+    const cc = () => c.created.find((n) => n.type === 'ui' && typeof n.onPointerDown === 'function' && texts(n).some((t) => t.startsWith('CC ')))
+    expect(texts(cc()!)).toEqual(['CC off'])
+    cc()!.onPointerDown()
+    const line = () => c.created.find((n) => n.type === 'uitext' && n.value === 'Mid film')
+    await c.tick()
+    expect(line()).toBeUndefined()
+    at(65) // the film, under its "Now showing" sign
+    await c.tick()
+    await c.tick()
+    expect(line()).toBeUndefined()
+    at(120) // 60 s into the film
+    await c.tick()
+    await c.tick()
+    await c.tick()
+    expect(line()).toBeDefined()
+    expect(c.requests.some((r) => r.url === 'https://x/film.en.vtt')).toBe(true)
+  })
+
   it('client: clicking plays an item\'s sound there, or moves the visitor to its spot in the world (LIV-126)', async () => {
     const teleports: Array<{ position: number[]; rotationY?: number }> = []
     const me = { id: 'me', position: new Vector3(), teleport: (p: any, r?: number) => teleports.push({ position: p.toArray(), rotationY: r }) }
