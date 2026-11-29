@@ -6,6 +6,7 @@ import { useEffect, useState, Suspense } from 'react'
 import { Badge, PageHeader, PrimaryButton, Skeleton, StatusDot, tableHead, TableScroll } from '@/components/ui'
 import { PlusIcon } from '@/components/icons'
 import { countLabel } from '@/lib/format'
+import { CommunityStreams } from '@/components/streaming/CommunityStreams'
 
 export default function StreamingPage() {
   return (
@@ -239,6 +240,7 @@ function StreamingContent() {
           ))}
         </div>
       )}
+      {!loading && <CommunityStreams servers={servers} />}
     </div>
   )
 }

@@ -1130,6 +1130,37 @@ export const streamingServers = pgTable('streaming_servers', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+/**
+ * Community streams (LIV-163): a creator shares a stream (one of their Virvi streams, or an outside HLS link) for other
+ * venues to show when their own screen is off air. Support reviews each one, and each later edit (`pending_changes`,
+ * while the approved version stays in place), before venues can pick it.
+ */
+export const communityStreams = pgTable('community_streams', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'virvi' | 'outside'>().notNull(),
+  streamingServerId: uuid('streaming_server_id').references(() => streamingServers.id, { onDelete: 'set null' }),
+  url: text('url'), // outside streams only: the HLS playlist
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  thumbnailUrl: text('thumbnail_url'),
+  rating: text('rating').$type<'all' | 'teen' | 'mature'>().notNull(),
+  schedule: text('schedule').notNull().default(''),
+  status: text('status').$type<'pending' | 'approved' | 'rejected' | 'changes_requested' | 'suspended' | 'withdrawn'>().notNull().default('pending'),
+  consentVersion: integer('consent_version').notNull(),
+  consentedAt: timestamp('consented_at', { withTimezone: true }).notNull(),
+  /** An approved stream's edit waiting for review: the fields it changes. */
+  pendingChanges: jsonb('pending_changes').$type<Record<string, unknown>>(),
+  reviewNote: text('review_note'),
+  reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  statusIdx: index('community_streams_status_idx').on(t.status),
+  ownerIdx: index('community_streams_owner_idx').on(t.ownerId),
+}))
+
 export const streamingServersRelations = relations(streamingServers, ({ one, many }) => ({
   owner: one(users, {
     fields: [streamingServers.ownerId],

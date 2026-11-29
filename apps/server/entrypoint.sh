@@ -180,6 +180,13 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS oauth_client_id TEXT\`;
         console.log('[virvi-server] oauth tables ensured');
       } catch(e) { console.log('[virvi-server] oauth tables:', e.message); }
+      // Community streams (LIV-163); matches communityStreams in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS community_streams (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_id UUID NOT NULL CONSTRAINT community_streams_owner_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, streaming_server_id UUID CONSTRAINT community_streams_streaming_server_id_streaming_servers_id_fk REFERENCES streaming_servers(id) ON DELETE SET NULL, url TEXT, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', thumbnail_url TEXT, rating TEXT NOT NULL, schedule TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', consent_version INTEGER NOT NULL, consented_at TIMESTAMPTZ NOT NULL, pending_changes JSONB, review_note TEXT, reviewed_by UUID CONSTRAINT community_streams_reviewed_by_users_id_fk REFERENCES users(id) ON DELETE SET NULL, reviewed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE INDEX IF NOT EXISTS community_streams_status_idx ON community_streams (status)\`;
+        await sql\`CREATE INDEX IF NOT EXISTS community_streams_owner_idx ON community_streams (owner_id)\`;
+        console.log('[virvi-server] community streams ensured');
+      } catch(e) { console.log('[virvi-server] community streams:', e.message); }
       // Video captions (LIV-42); matches mediaCaptions in src/db/schema.ts
       try {
         await sql\`CREATE TABLE IF NOT EXISTS media_captions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), media_id UUID NOT NULL CONSTRAINT media_captions_media_id_media_assets_id_fk REFERENCES media_assets(id) ON DELETE CASCADE, lang TEXT NOT NULL, label TEXT NOT NULL, storage_key TEXT NOT NULL, url TEXT NOT NULL, cue_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;

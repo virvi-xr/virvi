@@ -15,6 +15,8 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'scene_update' | 'model_taken_down' | 'model_appeal'
   // LIV-30 / LIV-11: a visitor's BEAT or giveaway item reached their wallet
   | 'beat_minted' | 'giveaway_sent'
+  // LIV-163: support reviewed a community stream (or an edit to one)
+  | 'community_stream'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
@@ -246,6 +248,11 @@ export async function notifySceneUpdate(s: { ownerId: string; sceneId: string; s
 export async function notifyTakedown(ownerId: string | null, asset: { id: string; name: string }, reason: string): Promise<void> {
   if (!ownerId) return
   await quietly('takedown', () => notify(ownerId, 'model_taken_down', { assetId: asset.id, assetName: asset.name, reason }))
+}
+
+/** A creator hears how the review of their community stream (or an edit to it) went (LIV-163). Never throws. */
+export async function notifyCommunityStreamReviewed(ownerId: string, s: { id: string; name: string; action: 'approve' | 'reject' | 'changes' | 'suspend'; edit: boolean; note: string | null }): Promise<void> {
+  await quietly('community stream', () => notify(ownerId, 'community_stream', { streamId: s.id, streamName: s.name, action: s.action, edit: s.edit, note: s.note }))
 }
 
 /** The owner hears how their appeal went (LIV-34). Never throws. */

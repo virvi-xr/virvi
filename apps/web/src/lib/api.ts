@@ -595,6 +595,18 @@ function useRealApi() {
       apiFetch<{ asset: any }>('/api/media/upload', { method: 'POST', userAction: true, body: JSON.stringify({ filename, contentType, data }) }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
+    /** Community streams (LIV-163). */
+    listCommunityStreams: () => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>('/api/community-streams'),
+    myCommunityStreams: () => apiFetch<{ streams: import('./community-streams').MyCommunityStream[] }>('/api/community-streams/mine'),
+    submitCommunityStream: (body: Record<string, unknown>) =>
+      apiFetch<{ stream: import('./community-streams').MyCommunityStream }>('/api/community-streams', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    editCommunityStream: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ stream: import('./community-streams').MyCommunityStream }>(`/api/community-streams/${id}`, { method: 'PATCH', userAction: true, body: JSON.stringify(body) }),
+    withdrawCommunityStream: (id: string) =>
+      apiFetch<{ stream: import('./community-streams').MyCommunityStream }>(`/api/community-streams/${id}/withdraw`, { method: 'POST', userAction: true }),
+    getCommunityQueue: () => apiFetch<{ queue: import('./community-streams').QueuedCommunityStream[] }>('/api/admin/community-streams'),
+    reviewCommunityStream: (id: string, action: 'approve' | 'reject' | 'changes' | 'suspend', note: string) =>
+      apiFetch<{ stream: import('./community-streams').MyCommunityStream }>(`/api/admin/community-streams/${id}/review`, { method: 'POST', userAction: true, body: JSON.stringify({ action, note }) }),
     /** Captions for a video (LIV-42): one WebVTT or SRT file per language, sent as text. */
     addCaption: (assetId: string, body: { lang: string; label: string; text: string }) =>
       apiFetch<{ caption: import('./captions').CaptionTrackRow }>(`/api/media/${assetId}/captions`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),

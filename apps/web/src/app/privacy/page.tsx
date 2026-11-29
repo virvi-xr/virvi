@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { BEAT_AUTO_CLAIM_CONSENT, beatAppConsentText, beatClaimsPerNetworkText, beatConsentText } from '@virvixr/shared'
+import { BEAT_AUTO_CLAIM_CONSENT, beatAppConsentText, beatClaimsPerNetworkText, beatCodeConsentText, beatConsentText } from '@virvixr/shared'
 
 export const metadata: Metadata = {
   title: 'Privacy',
@@ -188,6 +188,34 @@ export default function PrivacyPage() {
             <strong>Stopping and deleting:</strong> you can stop tracking before you claim, which deletes what was stored. Who sees your data and what goes on the blockchain are as described under BEATs above. Deleting your data or account deletes your BEAT data that hasn't been sent, as described there, but not the install key described above.
           </li>
         </ul>
+
+        <h2>BEATs scanned at the door</h2>
+        <p>
+          At an in-person event, the host&apos;s staff can scan your wallet&apos;s QR code (the address your wallet app shows under Receive), or your BEAT pass (a QR code on your virvi.io BEATs page that names your account and changes every minute), to claim the event&apos;s BEAT for you. Showing them the code is how you ask for it: nothing is tracked beforehand, and nothing else about you is read.
+        </p>
+        <ul>
+          <li><strong>What&apos;s stored:</strong> the wallet address in the code (or, for a pass, your account and the first wallet linked to it, if any), the time it was scanned and who on the host&apos;s team scanned it. If that wallet signs in to a Virvi account, the claim is linked to the account, so you get the usual notice when your BEAT arrives. No location, device or network details are stored.</li>
+          <li><strong>Who sees it:</strong> the event&apos;s hosts see your wallet, your display name if your account has one, and who scanned you. Virvi staff can also see them, to fix problems.</li>
+          <li><strong>On the blockchain, retention and deleting your data:</strong> as for any BEAT above. Once it&apos;s sent, your wallet, the BEAT and when it was sent are recorded on Polygon for good; deleting your data removes the link to your account and who scanned you.</li>
+        </ul>
+
+        <h2>BEATs claimed with a code at the door</h2>
+        <p>At an in-person event you can scan the host&apos;s claim code, which opens virvi.io/claim. You sign in, agree to this text, and claim:</p>
+        <blockquote>{beatCodeConsentText('{name}')}</blockquote>
+        <ul>
+          <li><strong>What&apos;s stored:</strong> your account, your display name, the wallet the BEAT goes to (or that it&apos;s waiting for one) and when you agreed. Your browser keeps the code&apos;s ticket for up to 15 minutes while you sign in. No location, device or network details are stored.</li>
+          <li><strong>Who sees it, on the blockchain, retention and deleting your data:</strong> as for any BEAT above. A BEAT waiting for a wallet is kept as described under BEATs in the Virvi app.</li>
+        </ul>
+
+        <h2>BEATs in Hyperfy worlds</h2>
+        <p>
+          In a Hyperfy world running the Virvi app, the app shows you the BEAT&apos;s code once you&apos;ve been in the world for the time the host asks. The world&apos;s server counts that time itself, and Virvi isn&apos;t told who&apos;s in the world. You claim on virvi.io with the code, under the same text and rules as a code at the door, above, and the claim records that it came from Hyperfy.
+        </p>
+
+        <h2>Community streams</h2>
+        <p>
+          If you share a stream as a community stream, Virvi stores what you send (the stream, its name, description, thumbnail link, rating and usual schedule), your agreement to the sharing text and when you agreed, and Virvi&apos;s review decisions and notes. Venues browsing community streams see the stream&apos;s name, details and your display name, never your stream key or an outside stream&apos;s link. Virvi tries an outside link once when you send it, to check it plays. Withdrawing a stream takes it off the list; deleting your account deletes it.
+        </p>
 
         <h2>Virvi Spaces on Quest</h2>
         <p>

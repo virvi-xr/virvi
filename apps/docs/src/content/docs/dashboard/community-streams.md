@@ -1,0 +1,38 @@
+---
+title: Community Streams
+description: Share your stream for other venues to show when their screen is off air, and see what Virvi's review means.
+---
+
+Some creators stream often and are happy for other venues to show their streams. **Community streams** is the list of those streams. Virvi reviews each one before any venue can pick it.
+
+## Sharing your stream
+
+1. On the **Streaming** page, under **Community streams**, choose **Share a stream**.
+2. Choose **One of my Virvi streams**, or **An outside link (HLS, .m3u8)**.
+   - A Virvi stream shows as live the moment you go live, and stops when you stop.
+   - An outside link must be an HLS playlist that starts with `https://` and ends in `.m3u8`. Virvi tries it once when you send it, and refuses one that doesn't load: "Virvi couldn't load that link as a stream." A Twitch, YouTube, Kick, Facebook or TikTok page link can't be played in Decentraland, so it's refused with a suggestion to restream to Virvi from the Streaming page and share that stream instead.
+3. Give it a **Name venues see**, a **Content rating** (**Everyone**, **Teen (13+)** or **Mature (18+)**), **When you usually stream**, an optional **Thumbnail link** and a **Short description**.
+4. Agree to the text: "I run this stream or have the right to share it, and I agree that Virvi venues may show it on their screens while it is live. I can withdraw it at any time."
+5. Choose **Send for review**.
+
+## Review
+
+Your stream shows under **Your shared streams**, with where it stands:
+
+- **Waiting for Virvi to review it.**
+- **Approved: venues can show it.**
+- **Virvi asked for changes**, with Virvi's note. **Edit** it to send it back.
+- **Not approved**, with Virvi's note.
+- **Suspended by Virvi**, with Virvi's note. A suspended stream can't be edited.
+
+You hear the result in the notification bell, and by email if your email is confirmed.
+
+**Editing an approved stream** sends the edit for review. Venues keep seeing the approved version until the edit is approved. If it's turned down, the approved version stays.
+
+**Withdraw** takes your stream off the list straight away.
+
+## Browsing
+
+**Browse** lists the approved streams, live ones first, with the creator's display name, rating, usual schedule and description. Venues never see a stream key, or an outside stream's link.
+
+Coming next: adding community streams to a screen's off-air list, so the screen plays the first one that's live.
