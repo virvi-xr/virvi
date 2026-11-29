@@ -238,6 +238,7 @@ describe('scene pass guard', () => {
   describe('Hyperfy passes (refused unless the route opts in)', () => {
     // The HUD's routes (packages/hyperfy-app/src/virvi-api.ts); nothing else accepts a Hyperfy pass.
     const HUD_ROUTES = [
+      'GET /api/community-streams',
       'GET /api/scenes/:sceneId',
       'PUT /api/scenes/:sceneId',
       'POST /api/presets/:presetId/elements',

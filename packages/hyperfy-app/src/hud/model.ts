@@ -215,6 +215,41 @@ export function clickDraftWithLink(d: ClickDraft, url: string): ClickDraft {
 }
 
 export const STREAMS_LOADING = 'Loading streams…'
+export const COMMUNITY_LOADING = 'Loading community streams…'
+export const NO_COMMUNITY = 'No community streams this scene can show: browse them on the Streaming page at virvi.io'
+
+/** A community stream the scene may show (LIV-163). */
+export interface HudCommunityStream { id: string; name: string; live: boolean }
+
+/** A screen's fallback list, from the snapshot. */
+export const fallbacksOf = (v: Record<string, unknown>): string[] =>
+  Array.isArray(v.fallbackStreams) ? v.fallbackStreams.filter((x): x is string => typeof x === 'string') : []
+
+/** "When off: Late Show, Morning Show"; streams no longer offered (withdrawn, or above the scene's rating) are left out. */
+export function fallbackLabel(ids: string[], community: HudCommunityStream[] | null): string {
+  const names = ids.map((id) => community?.find((c) => c.id === id)?.name).filter((n): n is string => !!n)
+  if (names.length) return `When off: ${names.join(', ')}`
+  return ids.length ? `When off: ${ids.length === 1 ? '1 stream' : `${ids.length} streams`}` : 'When off: no community streams'
+}
+
+/** "Community: Late Show" when the server swapped a community stream in (LIV-163), else null. */
+export function communitySourceLabel(v: Record<string, unknown>): string | null {
+  const s = v.streamSource as { kind?: unknown; name?: unknown } | undefined
+  return s && s.kind === 'community' && typeof s.name === 'string' ? `Community: ${s.name}` : null
+}
+
+/** The fallback list after an edit: add an id at the end, remove one, or move one up or down. */
+export function editFallbacks(ids: string[], op: { add?: string; remove?: string; up?: string; down?: string }): string[] {
+  if (op.add) return ids.includes(op.add) ? ids : [...ids, op.add]
+  if (op.remove) return ids.filter((x) => x !== op.remove)
+  const id = op.up ?? op.down
+  const i = id ? ids.indexOf(id) : -1
+  const j = op.up ? i - 1 : i + 1
+  if (i < 0 || j < 0 || j >= ids.length) return ids
+  const next = [...ids]
+  ;[next[i], next[j]] = [next[j], next[i]]
+  return next
+}
 export const NO_STREAMS = 'No streams yet: set one up on the Streaming page at virvi.io'
 
 export interface AssetEntry {
@@ -247,6 +282,9 @@ export interface HudUi {
   imageList: HudImage[] | null
   /** The screen whose off image list is open. */
   imagePicking: string | null
+  /** LIV-163: the community streams the scene may show (null while loading), and the screen whose fallback list is open. */
+  communityList: HudCommunityStream[] | null
+  fallbackFor: string | null
   /** The Schedule-mode screen whose showings are open, and its showings (null while loading). */
   showingsFor: string | null
   showingList: HudShowing[] | null
@@ -278,6 +316,8 @@ export const initialUi = (): HudUi => ({
   streamPicking: null,
   imageList: null,
   imagePicking: null,
+  communityList: null,
+  fallbackFor: null,
   showingsFor: null,
   showingList: null,
   clearing: null,
@@ -368,7 +408,14 @@ export interface HudViewModel {
     /** In Schedule mode: has a Showings list (LIV-87). */
     scheduled: boolean
     showingsOpen: boolean
+    /** LIV-163: "When off: Late Show" and whether its fallback list is open. */
+    fallbacks: string
+    fallbackOpen: boolean
   }>
+  /** The open fallback list's streams in order, and what can be added; or a note while loading. */
+  fallbackRows: Array<{ id: string; label: string }>
+  fallbackAdd: Array<{ id: string; label: string }>
+  fallbackNote: string | null
   /** The open screen's showings, each with its line and controls. */
   showingRows: Array<ReturnType<typeof showingRow>>
   /** Shown in place of the rows: still loading, or none. */
@@ -510,13 +557,24 @@ export function hudModel(state: HudState): HudViewModel {
       name: nameOf(v, 'Screen'),
       enableLiveStream: !!v.enableLiveStream,
       isLive: !!v.isLive,
-      source: streamSourceLabel(liveSrcOf(v), ui.streamList),
+      // A screen playing a community stream (LIV-163) says so, rather than "Custom link"
+      source: communitySourceLabel(v) ?? streamSourceLabel(liveSrcOf(v), ui.streamList),
       picking: ui.streamPicking === v.sk,
       offImage: offImageLabel(offImageOf(v), ui.imageList),
       imagePicking: ui.imagePicking === v.sk,
       scheduled: v.offType === SCHEDULED,
       showingsOpen: v.offType === SCHEDULED && ui.showingsFor === v.sk,
+      fallbacks: fallbackLabel(fallbacksOf(v), ui.communityList),
+      fallbackOpen: ui.fallbackFor === v.sk,
     }))
+  const fbVideo = (scene?.videos ?? []).find((v) => typeof v.sk === 'string' && v.sk === ui.fallbackFor)
+  const fbIds = fbVideo ? fallbacksOf(fbVideo) : []
+  const fallbackRows = fbVideo ? fbIds.map((id, i) => {
+    const c = (ui.communityList ?? []).find((x) => x.id === id)
+    return { id, label: `${i + 1}. ${c ? `${c.name}${c.live ? ' (live)' : ''}` : 'Not shown here'}` }
+  }) : []
+  const fallbackAdd = fbVideo ? (ui.communityList ?? []).filter((c) => !fbIds.includes(c.id)).slice(0, 6).map((c) => ({ id: c.id, label: `+ ${c.name}${c.live ? ' (live)' : ''}` })) : []
+  const fallbackNote = !fbVideo ? null : ui.communityList === null ? COMMUNITY_LOADING : ui.communityList.length === 0 && !fbIds.length ? NO_COMMUNITY : null
   const showingsOpen = streams.some((s) => s.showingsOpen)
   const showingRows = showingsOpen ? (ui.showingList ?? []).map((sh) => showingRow(sh, state.now ?? 0)) : []
   const showingsNote = !showingsOpen ? null : ui.showingList === null ? SHOWINGS_LOADING : ui.showingList.length === 0 ? NO_SHOWINGS : null
@@ -565,6 +623,9 @@ export function hudModel(state: HudState): HudViewModel {
     streams,
     streamOptions,
     streamsNote,
+    fallbackRows,
+    fallbackAdd,
+    fallbackNote,
     imageOptions,
     imagesNote,
     showingRows,

@@ -11,6 +11,10 @@ When a world is behind, its card on the **Sync** page says which release it runs
 
 No release so far has needed changes to a world's other apps, so none is marked as breaking.
 
+## 1.8.0 — 2026-11-29
+
+- **Fallback streams in the HUD:** the Streams panel's **Fallbacks** button, on each screen, lists the community streams it shows while its own stream is off: add them, move them up and down, or remove them. A screen playing a community stream says which. See [Community Streams](/docs/dashboard/community-streams/).
+
 ## 1.7.0 — 2026-11-29
 
 - **Captions on scheduled showings:** a screen playing scheduled showings shows its films' captions, kept to the show's clock, and not over an ad or the countdown and "Now showing" sign. See [Captions](/docs/dashboard/media-library/#captions).

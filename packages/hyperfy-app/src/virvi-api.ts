@@ -127,6 +127,17 @@ export class VirviApi {
     return this.setProperties(sceneId, elementId, { liveSrc: url })
   }
 
+  /** GET /api/community-streams: the community streams this scene may show (LIV-163), within its rating limit. */
+  async listCommunityStreams(): Promise<ApiResult<Array<{ id: string; name: string; live: boolean }>>> {
+    const r = await this.call<{ streams?: Array<{ id: string; name: string; live: boolean }> }>('GET', '/api/community-streams')
+    return r.ok ? { ok: true, value: (r.value.streams ?? []).map((s) => ({ id: s.id, name: s.name, live: !!s.live })) } : r
+  }
+
+  /** Sets a screen's fallback list (LIV-163): community stream ids, in order. */
+  setFallbacks(sceneId: string, elementId: string, ids: string[]): Promise<ApiResult<unknown>> {
+    return this.setProperties(sceneId, elementId, { fallbackStreams: ids })
+  }
+
   /** Sets (or with '' clears) a screen's off image (LIV-54); '' rather than dropped, so the change reaches the world. */
   setOffImage(sceneId: string, elementId: string, url: string): Promise<ApiResult<unknown>> {
     return this.setProperties(sceneId, elementId, { offImageSrc: url })

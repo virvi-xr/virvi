@@ -55,6 +55,9 @@ export interface HudActions {
   chooseImage(elementId: string, imageId: string): void
   /** Open (or close) a Schedule-mode screen's showings (LIV-87). */
   openShowings(elementId: string): void
+  /** Open (or close) a screen's fallback list (LIV-163), and edit it. */
+  openFallbacks(elementId: string): void
+  editFallbacks(elementId: string, op: { add?: string; remove?: string; up?: string; down?: string }): void
   controlShowing(showingId: string, control: ShowControl): void
   setTab(tab: AssetTab): void
   choose(id: string): void
@@ -348,6 +351,22 @@ export class HudView {
                 ? [
                     ...(vm.imagesNote ? [this.row([this.label(vm.imagesNote, C.dim, 12)])] : []),
                     ...vm.imageOptions.map((o) => this.row([this.button(o.label, () => a.chooseImage(s.elementId, o.id), o.current)])),
+                  ]
+                : []),
+              this.row([
+                this.label(s.fallbacks, C.dim, 12),
+                this.button(s.fallbackOpen ? 'Close list' : 'Fallbacks', () => a.openFallbacks(s.elementId), s.fallbackOpen),
+              ]),
+              ...(s.fallbackOpen
+                ? [
+                    ...(vm.fallbackNote ? [this.row([this.label(vm.fallbackNote, C.dim, 12)])] : []),
+                    ...vm.fallbackRows.map((r) => this.row([
+                      this.label(r.label, C.text, 12),
+                      this.button('Up', () => a.editFallbacks(s.elementId, { up: r.id })),
+                      this.button('Down', () => a.editFallbacks(s.elementId, { down: r.id })),
+                      this.button('Remove', () => a.editFallbacks(s.elementId, { remove: r.id })),
+                    ])),
+                    ...vm.fallbackAdd.map((o) => this.row([this.button(o.label, () => a.editFallbacks(s.elementId, { add: o.id }))])),
                   ]
                 : []),
               ...(s.scheduled

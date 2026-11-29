@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { COMMUNITY_CONSENT_VERSION } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { communityStreams } from '../src/db/schema.js'
+import { communityStreams, hyperfyPairings, hyperfyWorlds } from '../src/db/schema.js'
+import { issueHyperfyPass } from '../src/auth/scene-pass.js'
 import { checkOutside, readPlaylist, setPlaylistFetch, sweepOutsideStreams, UNREACHABLE_DAYS } from '../src/streaming/community-live.js'
 import { setHlsProbe } from '../src/streaming/community.js'
 import { sceneSnapshot } from '../src/hyperfy/snapshot.js'
@@ -114,6 +115,13 @@ describe('outside streams, rating limits and where streams are shown', () => {
     expect(await list()).toEqual([])
     await app.inject({ method: 'PUT', url: `/api/scenes/${scene.id}`, headers: { authorization: `Bearer ${tokenFor(host)}` }, payload: { communityMaxRating: 'teen' } })
     expect(await list()).toEqual(['Teen'])
+    // A Hyperfy world's HUD pass gets the same
+    const [world] = await db.insert(hyperfyWorlds).values({ sceneId: scene.id, ownerId: host.id, name: 'W', keyHash: 'cs-world-hash', keyPrefix: 'virviw_c' }).returning()
+    const [pairing] = await db.insert(hyperfyPairings).values({
+      worldId: world.id, userId: host.id, secretHash: 'cs-secret-hash', status: 'claimed', codeExpiresAt: new Date(Date.now() + 3600_000), expiresAt: new Date(Date.now() + 3600_000),
+    }).returning()
+    const hy = { authorization: `Bearer ${issueHyperfyPass(app, host, null, { id: pairing.id, worldId: world.id, sceneId: scene.id }).pass}` }
+    expect((await app.inject({ method: 'GET', url: '/api/community-streams', headers: hy })).json().streams.map((s: any) => s.name)).toEqual(['Teen'])
     // Writes still refuse a pass
     expect((await app.inject({ method: 'POST', url: '/api/community-streams', headers: hud, payload: {} })).statusCode).toBe(403)
   })

@@ -59,4 +59,4 @@ It switches on its own as streams start and stop, in Decentraland, Hyperfy and t
 - a community stream has to be live for about 30 seconds before the screen switches up to it;
 - when the stream that's playing drops, the screen waits about 15 seconds for it to come back before moving down the list.
 
-A stream that's withdrawn, suspended or rated above the scene's limit shows in the list as "Not shown here" and is skipped. In Decentraland the HUD's **Stream** panel has a **Fallbacks** button on each screen to add, reorder and remove them in-world (`@virvixr/dcl` 2.24.0 or later, not yet released). The Hyperfy HUD doesn't have it yet; use the dashboard.
+A stream that's withdrawn, suspended or rated above the scene's limit shows in the list as "Not shown here" and is skipped. In Decentraland the HUD's **Stream** panel has a **Fallbacks** button on each screen to add, reorder and remove them in-world (`@virvixr/dcl` 2.24.0 or later, not yet released). In Hyperfy the HUD's **Streams** panel has the same **Fallbacks** button (Virvi app 1.8.0 or later).

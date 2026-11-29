@@ -215,8 +215,8 @@ describe('hudModel', () => {
     })
     const vm = hudModel(state({ scene: sc, ui: { panel: 'streams' } }))
     expect(vm.streams).toEqual([
-      { elementId: 'v1', name: 'Main screen', enableLiveStream: true, isLive: true, source: 'No stream', picking: false, offImage: 'No off image', imagePicking: false, scheduled: false, showingsOpen: false },
-      { elementId: 'v2', name: 'Screen', enableLiveStream: false, isLive: false, source: 'No stream', picking: false, offImage: 'No off image', imagePicking: false, scheduled: false, showingsOpen: false },
+      { elementId: 'v1', name: 'Main screen', enableLiveStream: true, isLive: true, source: 'No stream', picking: false, offImage: 'No off image', imagePicking: false, scheduled: false, showingsOpen: false, fallbacks: 'When off: no community streams', fallbackOpen: false },
+      { elementId: 'v2', name: 'Screen', enableLiveStream: false, isLive: false, source: 'No stream', picking: false, offImage: 'No off image', imagePicking: false, scheduled: false, showingsOpen: false, fallbacks: 'When off: no community streams', fallbackOpen: false },
     ])
     expect(vm.streamOptions).toEqual([])
   })
@@ -763,5 +763,20 @@ describe('click actions in the Layout panel (LIV-126)', () => {
   it('a saved action reads as an alert', () => {
     expect(alertClickSaved('Poster', { type: 1, externalLink: 'https://tickets.example', showFeedback: false })).toEqual({ kind: 'info', text: 'Poster: on click, opens tickets.example' })
     expect(alertClickSaved('Poster', null).text).toBe('Poster: on click, nothing')
+  })
+})
+
+describe('fallback lists (LIV-163)', async () => {
+  const { communitySourceLabel, editFallbacks, fallbackLabel } = await import('../src/hud/model.js')
+  it('labels and edits a screen\'s list, and names a community stream that is playing', () => {
+    const community = [{ id: 'a', name: 'Late Show', live: true }, { id: 'b', name: 'Morning', live: false }]
+    expect(fallbackLabel(['a', 'b'], community)).toBe('When off: Late Show, Morning')
+    expect(fallbackLabel(['a'], null)).toBe('When off: 1 stream')
+    expect(fallbackLabel([], community)).toBe('When off: no community streams')
+    expect(editFallbacks(['a', 'b'], { up: 'b' })).toEqual(['b', 'a'])
+    expect(editFallbacks(['a'], { add: 'b' })).toEqual(['a', 'b'])
+    expect(editFallbacks(['a', 'b'], { remove: 'a' })).toEqual(['b'])
+    expect(communitySourceLabel({ streamSource: { kind: 'community', name: 'Late Show' } })).toBe('Community: Late Show')
+    expect(communitySourceLabel({})).toBeNull()
   })
 })

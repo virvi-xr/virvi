@@ -6,6 +6,7 @@ import { compareHudVersions } from '@virvixr/shared'
  * behind is missing.
  */
 export const HYPERFY_CHANGELOG: readonly { version: string; highlights: readonly string[] }[] = [
+  { version: '1.8.0', highlights: ['Fallback streams in the HUD'] },
   { version: '1.7.0', highlights: ['Captions on scheduled showings'] },
   { version: '1.6.0', highlights: ['Readable alerts'] },
   { version: '1.5.0', highlights: ['Captions'] },

@@ -22,6 +22,8 @@ import { toHyperfyTransform } from '../transform.js'
 import { VirviApi, type ApiResult } from '../virvi-api.js'
 import {
   DELAY_STEP_MINUTES,
+  editFallbacks,
+  fallbacksOf,
   showControlAlert,
   type ShowControl,
   alertsFromSnapshot,
@@ -188,6 +190,12 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
           }
         },
         controlShowing: (showingId, c) => void controlShowing(showingId, c),
+        openFallbacks: (id) => {
+          const open = ui.fallbackFor !== id
+          setUi({ fallbackFor: open ? id : null, streamPicking: null, imagePicking: null, showingsFor: null })
+          if (open) void loadCommunity()
+        },
+        editFallbacks: (id, op) => void saveFallbacks(id, op),
         chooseImage: (id, imageId) => void chooseImage(id, imageId),
         chooseStream: (id, streamId) => void chooseStream(id, streamId),
         setTab: (tab) => {
@@ -449,6 +457,25 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
       setUi({ imageList: [], imagePicking: null })
       pushAlert(loadFailureAlert(r.reason))
     }
+  }
+
+  /** The community streams this scene may show, for the fallback lists (LIV-163). */
+  async function loadCommunity(): Promise<void> {
+    setUi({ communityList: null })
+    const r = await api.listCommunityStreams()
+    if (r.ok) setUi({ communityList: r.value })
+    else {
+      setUi({ communityList: [] })
+      pushAlert(loadFailureAlert(r.reason))
+    }
+  }
+
+  /** Saves a screen's fallback list after one edit; the new list arrives with the next snapshot. */
+  async function saveFallbacks(elementId: string, op: { add?: string; remove?: string; up?: string; down?: string }): Promise<void> {
+    const id = sceneId()
+    const v = (scene?.videos ?? []).find((x) => x.sk === elementId)
+    if (!id || !v) return
+    await request(api.setFallbacks(id, elementId, editFallbacks(fallbacksOf(v as Record<string, unknown>), op)))
   }
 
   /** The screen shows the chosen image when nothing plays ('' clears it); the change arrives with the next snapshot. */
