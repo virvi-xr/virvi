@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import { and, asc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm'
+import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -26,12 +27,17 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     const { platform, q, live } = request.query
     const from = request.query.from ? new Date(request.query.from) : null
     const to = request.query.to ? new Date(request.query.to) : null
-    const visible = or(eq(externalEvents.sourceKey, 'decentraland'), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, request.user.id))
+    const visible = or(inArray(externalEvents.sourceKey, [...BUILT_IN_SOURCES]), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, request.user.id))
+    const upcoming = sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt} + interval '2 hours') >= ${now.toISOString()}::timestamptz`
+    // Which platforms have anything coming up, whatever the filters: the page offers only those
+    const counts = await db.select({ platform: externalEvents.platform, n: sql<number>`count(*)::int` }).from(externalEvents)
+      .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
+      .where(and(visible, eq(externalEvents.status, 'active'), upcoming)).groupBy(externalEvents.platform)
     const rows = await db.select({ e: externalEvents, feedName: eventFeeds.name }).from(externalEvents)
       .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
       .where(and(
         visible, eq(externalEvents.status, 'active'),
-        sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt} + interval '2 hours') >= ${now.toISOString()}::timestamptz`,
+        upcoming,
         ...(platform && (PLATFORMS as readonly string[]).includes(platform) ? [eq(externalEvents.platform, platform)] : []),
         ...(q && q.trim() ? [or(ilike(externalEvents.title, `%${q.trim().slice(0, 80)}%`), ilike(externalEvents.organiser, `%${q.trim().slice(0, 80)}%`))] : []),
         ...(live === 'true' ? [lte(externalEvents.startsAt, now)] : []),
@@ -40,10 +46,11 @@ export default async function externalEventRoutes(app: FastifyInstance) {
       ))
       .orderBy(asc(externalEvents.startsAt)).limit(200)
     return {
+      platforms: Object.fromEntries(counts.map((c) => [c.platform, Number(c.n)])),
       events: rows.map(({ e, feedName }) => ({
         id: e.id, platform: e.platform, title: e.title, description: e.description, startsAt: e.startsAt, endsAt: e.endsAt,
         imageUrl: e.imageUrl, location: e.location, url: e.url, organiser: e.organiser, categories: e.categories, attendees: e.attendees,
-        live: e.startsAt.getTime() <= now.getTime(), source: e.sourceKey === 'decentraland' ? 'Decentraland events' : (feedName ?? 'A feed'),
+        live: e.startsAt.getTime() <= now.getTime(), source: BUILT_IN_LABELS[e.sourceKey] ?? feedName ?? 'A feed',
       })),
     }
   })

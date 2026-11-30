@@ -4,8 +4,8 @@ import { guardedAgent } from '../net/public-agent.js'
 import { isTimeZone, zonedToUtc } from '../scenes/schedule-time.js'
 
 /**
- * Event sources for Discover (LIV-90): each lists upcoming events, normalised. Decentraland's public events API, and any
- * iCal (.ics) feed. Pure parsing is exported for tests; fetching goes through hooks the tests replace.
+ * Event sources for Discover (LIV-90): each lists upcoming events, normalised. Decentraland's public events API, Second
+ * Life's public events list, and any iCal (.ics) feed. Pure parsing is exported for tests; fetching goes through hooks the tests replace.
  */
 export interface NormalEvent {
   externalId: string
@@ -29,6 +29,10 @@ const dateOrNull = (s: unknown): Date | null => {
   const d = new Date(s)
   return Number.isNaN(d.getTime()) ? null : d
 }
+
+/** Sources Virvi reads itself, shown to everyone. */
+export const BUILT_IN_SOURCES = ['decentraland', 'secondlife'] as const
+export const BUILT_IN_LABELS: Record<string, string> = { decentraland: 'Decentraland events', secondlife: 'Second Life events' }
 
 // ── Decentraland ────────────────────────────────────────────────────────────────────────────────────────────────────
 export const DCL_EVENTS_URL = 'https://events.decentraland.org/api/events'
@@ -63,6 +67,67 @@ export function normaliseDecentraland(body: unknown): NormalEvent[] {
     })
   }
   return out
+}
+
+// ── Second Life ─────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The public list secondlife.com/events loads, one day at a time (no sign-in). Times are SL time (US Pacific). */
+export const SL_EVENTS_URL = 'https://secondlife.com/events/upcoming.php?lang=en-US&per_page=200&date='
+export const SL_DAYS = 3
+/** The list gives no lengths, and asking for each event is a request per event: each counts as an hour. */
+const SL_LENGTH_MS = 3_600_000
+const SL_CATEGORIES: Record<string, string> = {
+  '18': 'Discussion', '19': 'Sports', '20': 'Live Music', '22': 'Commercial', '23': 'Nightlife/Entertainment', '24': 'Games/Contests',
+  '25': 'Pageants', '26': 'Education', '27': 'Arts and Culture', '28': 'Charity/Support Groups', '29': 'Miscellaneous', '30': 'Live DJ', '31': 'Spirituality',
+}
+const entities = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&#0*39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+
+/** A region link (secondlife:///app/region/Name/x/y/z) as the https SLurl that opens it in the viewer. */
+export function slurlOf(href: string): string | null {
+  const m = /^secondlife:\/\/\/app\/region\/([^/"]+)\/(\d+)\/(\d+)\/(\d+)/.exec(href)
+  return m ? `https://maps.secondlife.com/secondlife/${m[1]}/${m[2]}/${m[3]}/${m[4]}` : null
+}
+
+/** One day's list. `day` (YYYY-MM-DD, SL time) gives the year the rows leave out. */
+export function parseSecondLife(html: string, day: string): NormalEvent[] {
+  const [year, month, dayOfMonth] = day.split('-').map(Number)
+  const out: NormalEvent[] = []
+  const rows = html.split(/<tr\s+data-event-id=/).slice(1)
+  for (const row of rows) {
+    const id = /^"(\d+)"/.exec(row)?.[1]
+    const when = /class="event_date">\s*(\d{2})\/(\d{2}) (\d{2}):(\d{2}) ([AP]M)/.exec(row)
+    const title = /class="event-link"[^>]*>([\s\S]*?)<\/(?:a|td)>/.exec(row)?.[1]
+    if (!id || !when || !title) continue
+    const [, mm, dd, hh, min, ap] = when
+    let h = Number(hh) % 12
+    if (ap === 'PM') h += 12
+    // The rows leave out the year: the one that puts the row nearest the day asked for (a December list's January rows)
+    const at = (y: number) => zonedToUtc(`${y}-${mm}-${dd}`, `${String(h).padStart(2, '0')}:${min}`, 'America/Los_Angeles')
+    const asked = Date.UTC(year, month - 1, dayOfMonth)
+    const startsAt = [year - 1, year, year + 1].map(at).reduce((a, b) => (Math.abs(b.getTime() - asked) < Math.abs(a.getTime() - asked) ? b : a))
+    if (Number.isNaN(startsAt.getTime())) continue
+    const place = /<a href="(secondlife:[^"]+)">([\s\S]*?)<\/a>/.exec(row)
+    const category = SL_CATEGORIES[/data-category-id="(\d+)"/.exec(row)?.[1] ?? '']
+    out.push({
+      externalId: id,
+      title: clip(entities(title), MAX_TEXT.title) || 'Untitled event',
+      description: '',
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + SL_LENGTH_MS),
+      imageUrl: null,
+      location: place ? clip(entities(place[2]), MAX_TEXT.other) || null : null,
+      url: (place && slurlOf(place[1])) ?? `https://secondlife.com/my/community/events/event.php?id=${id}`,
+      organiser: null,
+      categories: category ? [category] : [],
+      attendees: null,
+    })
+  }
+  return out
+}
+
+/** The SL-time dates from today: Second Life's clock is US Pacific. */
+export function slDays(now: Date, n = SL_DAYS): string[] {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' })
+  return Array.from({ length: n }, (_, i) => fmt.format(new Date(now.getTime() + i * 86_400_000)))
 }
 
 // ── iCal ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -166,6 +231,16 @@ export function setEventFetch(f: TextFetch | null): void {
 
 export async function listDecentraland(): Promise<NormalEvent[]> {
   return normaliseDecentraland(JSON.parse(await fetchText(DCL_EVENTS_URL)))
+}
+
+export async function listSecondLife(now = new Date()): Promise<NormalEvent[]> {
+  const seen = new Map<string, NormalEvent>()
+  for (const day of slDays(now)) {
+    const html = await fetchText(SL_EVENTS_URL + day)
+    if (!/event_date|event-results/.test(html)) throw new Error('not the events list')
+    for (const e of parseSecondLife(html, day)) seen.set(e.externalId, e)
+  }
+  return [...seen.values()]
 }
 
 export async function listIcal(url: string): Promise<NormalEvent[]> {

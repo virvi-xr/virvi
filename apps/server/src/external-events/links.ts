@@ -1,4 +1,5 @@
-import { and, eq, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, or, sql } from 'drizzle-orm'
+import { BUILT_IN_SOURCES } from './sources.js'
 import { db } from '../db/connection.js'
 import { eventExternalLinks, eventFeeds, events, externalEvents } from '../db/schema.js'
 import { syncEventSchedules } from '../scenes/preset-schedules.js'
@@ -24,7 +25,7 @@ const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 async function visibleListing(user: User, where: ReturnType<typeof eq>): Promise<Listing | null> {
   const [row] = await db.select({ e: externalEvents }).from(externalEvents)
     .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
-    .where(and(where, or(eq(externalEvents.sourceKey, 'decentraland'), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, user.id))))
+    .where(and(where, or(inArray(externalEvents.sourceKey, [...BUILT_IN_SOURCES]), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, user.id))))
     .limit(1)
   return row?.e ?? null
 }

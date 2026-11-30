@@ -596,7 +596,7 @@ function useRealApi() {
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
     /** Discover (LIV-90): events on other platforms, and the calendars behind them. */
-    getExternalEvents: (query = '') => apiFetch<{ events: import('./discover').DiscoverEvent[] }>(`/api/external-events${query}`),
+    getExternalEvents: (query = '') => apiFetch<{ events: import('./discover').DiscoverEvent[]; platforms?: Record<string, number> }>(`/api/external-events${query}`),
     getEventFeeds: () => apiFetch<{ feeds: import('./discover').EventFeed[] }>('/api/event-feeds'),
     addEventFeed: (body: { name: string; url: string; platform: string }) =>
       apiFetch<{ feed: import('./discover').EventFeed; events: number }>('/api/event-feeds', { method: 'POST', userAction: true, body: JSON.stringify(body) }),

@@ -1,6 +1,6 @@
 ---
 title: Discover Events
-description: See what's on in other metaverse worlds, from Decentraland's events calendar and any public calendar you add.
+description: See what's on in other metaverse worlds, from Decentraland's and Second Life's events calendars and any public calendar you add.
 ---
 
 **Discover**, on the **Events** page, lists upcoming events in other worlds, so you can see what's on around your own.
@@ -8,13 +8,14 @@ description: See what's on in other metaverse worlds, from Decentraland's events
 ## Where the events come from
 
 - **Decentraland's events calendar**, always on: every approved event, with its next time for a repeating one.
-- **Calendars you add:** any public iCal (`.ics`) link, such as a VRChat group's calendar, Second Life's events calendar, or a community calendar. A calendar you add shows only for you. Virvi can share one with everyone.
+- **Second Life's events calendar**, always on: the next three days of Second Life's public events list (times are Second Life time, US Pacific, shown in yours). The list doesn't give lengths, so each event counts as an hour. **Go there** opens the region in the Second Life viewer.
+- **Calendars you add:** any public iCal (`.ics`) link, such as a VRChat group's calendar or a community calendar. VRChat has no public calendar of its own, so its events come only from group calendars added here. A calendar you add shows only for you. Virvi can share one with everyone.
 
 Virvi checks them every 15 minutes and lists the next 30 days. An event taken down at its source drops off the list. A calendar Virvi can't read keeps its last events and shows "Last sync failed" with the reason.
 
 ## Browsing
 
-- **Search** finds events by name or organiser. **Platform** narrows it to Decentraland, VRChat, Second Life or Other, and **Live now** to what's on right now.
+- **Search** finds events by name or organiser. **Platform** narrows it to one platform (only platforms with something coming up are offered), and **Live now** to what's on right now.
 - Each event shows its platform, when it is in your time zone, its organiser, place and how many are going (where the platform says), and the calendar it came from.
 - **Go there** opens it: the Decentraland parcel or world, or the event's own link.
 

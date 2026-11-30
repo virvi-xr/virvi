@@ -23,6 +23,23 @@ export interface EventFeed { id: string; name: string; platform: string; public:
 export const PLATFORM_LABELS: Record<string, string> = { decentraland: 'Decentraland', vrchat: 'VRChat', secondlife: 'Second Life', other: 'Other' }
 export const platformLabel = (p: string) => PLATFORM_LABELS[p] ?? 'Other'
 
+const PLATFORM_ORDER = ['decentraland', 'secondlife', 'vrchat', 'other']
+
+/** The platforms to offer: those with something coming up, plus the one chosen (so it can be cleared). */
+export function platformOptions(counts: Record<string, number> | undefined, chosen: string): Array<{ value: string; label: string }> {
+  return PLATFORM_ORDER.filter((p) => (counts?.[p] ?? 0) > 0 || p === chosen).map((p) => ({ value: p, label: platformLabel(p) }))
+}
+
+/** What an empty list says: how to see more, not just that there's nothing. */
+export function discoverEmpty(f: { q: string; platform: string; live: boolean }): { title: string; body: string } {
+  if (f.q.trim()) return { title: 'No events match', body: `Nothing coming up matches "${f.q.trim()}". Try another word, or clear the search.` }
+  if (f.live) return { title: 'Nothing live right now', body: 'Untick Live now to see what is coming up.' }
+  if (f.platform === 'vrchat') return { title: 'No VRChat events yet', body: "VRChat has no public calendar of its own. Add a VRChat group's calendar link below to see its events here." }
+  if (f.platform === 'other') return { title: 'No events from other platforms yet', body: 'Add any public calendar link (.ics) below to see its events here.' }
+  if (f.platform) return { title: `No ${platformLabel(f.platform)} events coming up`, body: 'Virvi checks again every 15 minutes. You can also add a calendar link below.' }
+  return { title: 'Nothing coming up yet', body: 'Add a calendar below to see more.' }
+}
+
 /** "Live now · until 01:00", or "Sat, Dec 6, 20:00", in the viewer's time zone. */
 export function discoverWhen(e: Pick<DiscoverEvent, 'startsAt' | 'endsAt' | 'live'>, locale?: string, timeZone?: string): string {
   const time = (iso: string) => new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { eventFeeds, externalEvents } from '../src/db/schema.js'
-import { DCL_EVENTS_URL, icalTime, normaliseDecentraland, parseIcal, setEventFetch } from '../src/external-events/sources.js'
+import { readFileSync } from 'node:fs'
+import { DCL_EVENTS_URL, SL_EVENTS_URL, icalTime, normaliseDecentraland, parseIcal, parseSecondLife, setEventFetch, slDays, slurlOf } from '../src/external-events/sources.js'
 import { syncExternalEvents } from '../src/external-events/sync.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
@@ -47,21 +48,46 @@ describe('sources', () => {
     expect(icalTime('20260701T200000', { TZID: 'America/New_York' })?.toISOString()).toBe('2026-07-02T00:00:00.000Z')
     expect(icalTime('nonsense', {})).toBeNull()
   })
+
+  it("Second Life: the public list's rows, in SL time, with the region as an https SLurl", () => {
+    const html = readFileSync(new URL('./fixtures/secondlife-events.html', import.meta.url), 'utf8')
+    const got = parseSecondLife(html, '2026-11-30')
+    expect(got).toHaveLength(7)
+    expect(got[0]).toMatchObject({ externalId: '9508092', title: 'THE BOYS ARE BACK IN TOWN , DJ ROBBIE AND JP 2 AM TO 4 A.M.', location: "JP's Place", categories: ['Live DJ'] })
+    expect(got[0].startsAt.toISOString()).toBe('2026-11-30T10:00:00.000Z') // 2 AM Pacific (PST)
+    expect(got[0].endsAt!.getTime() - got[0].startsAt.getTime()).toBe(H)
+    expect(got[0].url).toMatch(/^https:\/\/maps\.secondlife\.com\/secondlife\//)
+    expect(got.find((e) => e.externalId === '9512342')?.url).toBe('https://maps.secondlife.com/secondlife/Luo/227/92/39')
+    expect(slurlOf('secondlife:///app/region/House%20of%20Prayer/88/102/36')).toBe('https://maps.secondlife.com/secondlife/House%20of%20Prayer/88/102/36')
+    expect(slurlOf('javascript:alert(1)')).toBeNull()
+    // A December list's January rows are next year
+    const jan = parseSecondLife('<tr data-event-id="1" data-category-id="30"><td class="event_date">01/01 12:30 AM</td><td><a class="event-link" data-event-id="1" href="#">New Year</td></tr>', '2026-12-31')
+    expect(jan[0].startsAt.toISOString()).toBe('2027-01-01T08:30:00.000Z')
+    // A row listed under the next day's date stays in its own year
+    expect(parseSecondLife('<tr data-event-id="2"><td class="event_date">11/30 11:00 PM</td><td><a class="event-link" href="#">Late</td></tr>', '2026-12-01')[0].startsAt.toISOString()).toBe('2026-12-01T07:00:00.000Z')
+    expect(slDays(new Date('2026-11-30T05:00:00Z'))).toEqual(['2026-11-29', '2026-11-30', '2026-12-01'])
+  })
 })
 
 describe('sync and Discover', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   let dcl: unknown
+  let sl: string | Error
   const feeds = new Map<string, string | Error>()
   beforeEach(async () => {
     await resetDb()
     app = await testApp()
     dcl = { ok: true, data: [dclEvent()] }
+    sl = '<table id="event-results"></table>'
     feeds.clear()
     setEventFetch(async (url) => {
       if (url === DCL_EVENTS_URL) {
         if (dcl instanceof Error) throw dcl
         return JSON.stringify(dcl)
+      }
+      if (url.startsWith(SL_EVENTS_URL)) {
+        if (sl instanceof Error) throw sl
+        return sl
       }
       const f = feeds.get(url)
       if (f instanceof Error) throw f
@@ -121,10 +147,29 @@ describe('sync and Discover', () => {
     await app.inject({ method: 'POST', url: '/api/event-feeds', headers: as(me), payload: { url: 'https://cal.example/a.ics', name: 'A' } })
     feeds.set('https://cal.example/a.ics', new Error('HTTP 500'))
     const r = await syncExternalEvents()
-    expect(r.ok).toEqual(['decentraland'])
+    expect(r.ok).toEqual(['decentraland', 'secondlife'])
     expect((await db.select().from(eventFeeds))[0].lastError).toBe('HTTP 500')
     expect((await discover(me, '?q=mountain')).map((e: any) => e.title)).toEqual(['Mountain Rush'])
     expect((await discover(me, '?live=true')).map((e: any) => e.title)).toEqual(['Happening'])
     expect((await discover(me, '?platform=decentraland')).every((e: any) => e.platform === 'decentraland')).toBe(true)
+  })
+
+  it('Second Life events show for everyone, and Discover says which platforms have any', async () => {
+    const me = await createUser()
+    const soon = new Date(Date.now() + 3 * H)
+    const hm = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).format(soon).replace(',', '').replace(/\s+/g, ' ')
+    sl = `<tr data-event-id="77" data-category-id="20"><td class="event_date">${hm}</td><td><a class="event-link" data-event-id="77" href="#">Jazz &amp; Blues</td><td><a href="secondlife:///app/region/Cellar/10/20/30">The Cellar</a></td></tr>`
+    const r = await syncExternalEvents()
+    expect(r.failed).toEqual([])
+    const all = await app.inject({ method: 'GET', url: '/api/external-events', headers: as(me) })
+    expect(all.json().platforms).toEqual({ decentraland: 1, secondlife: 1 })
+    const got = await discover(me, '?platform=secondlife')
+    expect(got.map((e: any) => [e.title, e.source, e.url])).toEqual([['Jazz & Blues', 'Second Life events', 'https://maps.secondlife.com/secondlife/Cellar/10/20/30']])
+    // Platform counts ignore the filters, so the page can still offer the others
+    expect((await app.inject({ method: 'GET', url: '/api/external-events?platform=vrchat', headers: as(me) })).json().platforms).toEqual({ decentraland: 1, secondlife: 1 })
+    // Gone from the list: cancelled; failing: kept
+    sl = new Error('HTTP 500')
+    expect((await syncExternalEvents()).failed).toEqual(['secondlife'])
+    expect(await discover(me, '?platform=secondlife')).toHaveLength(1)
   })
 })

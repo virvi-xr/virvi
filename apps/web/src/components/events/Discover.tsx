@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { discoverQuery, discoverWhen, platformLabel, type DiscoverEvent, type EventFeed } from '@/lib/discover'
+import { discoverEmpty, discoverQuery, discoverWhen, platformLabel, platformOptions, type DiscoverEvent, type EventFeed } from '@/lib/discover'
 import { Badge, EmptyState, SearchField, SelectField, Skeleton } from '@/components/ui'
 import { ArrowUpRightIcon, CalendarIcon } from '@/components/icons'
 
@@ -18,6 +18,7 @@ export function Discover() {
   const [platform, setPlatform] = useState('')
   const [live, setLive] = useState(false)
   const [events, setEvents] = useState<DiscoverEvent[] | null>(null)
+  const [counts, setCounts] = useState<Record<string, number> | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
   const [feeds, setFeeds] = useState<EventFeed[]>([])
   const [adding, setAdding] = useState(false)
@@ -35,7 +36,9 @@ export function Discover() {
   const load = useCallback(async () => {
     try {
       setError(null)
-      setEvents((await api.getExternalEvents(discoverQuery({ q, platform, live }))).events)
+      const got = await api.getExternalEvents(discoverQuery({ q, platform, live }))
+      setEvents(got.events)
+      setCounts(got.platforms)
     } catch {
       setError("Couldn't load events from other platforms.")
       setEvents([])
@@ -53,16 +56,13 @@ export function Discover() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-gray-400">
-        What's on in other worlds: Decentraland's events calendar, plus any public calendar (.ics) you add, such as a VRChat group's or Second Life's. They refresh every 15 minutes.
+        What's on in other worlds: Decentraland's and Second Life's events calendars, plus any public calendar (.ics) you add, such as a VRChat group's. They refresh every 15 minutes.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <SearchField value={q} onChange={setQ} placeholder="Search events or organisers" label="Search events" />
         <SelectField value={platform} onChange={setPlatform} label="Platform" className="w-44">
           <option value="">All platforms</option>
-          <option value="decentraland">Decentraland</option>
-          <option value="vrchat">VRChat</option>
-          <option value="secondlife">Second Life</option>
-          <option value="other">Other</option>
+          {platformOptions(counts, platform).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </SelectField>
         <label className="flex items-center gap-2 text-sm text-gray-300">
           <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live now
@@ -70,7 +70,7 @@ export function Discover() {
       </div>
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       {events === null ? <Skeleton /> : events.length === 0 ? (
-        <EmptyState icon={<CalendarIcon size={28} />} title="No events found" body={q || platform || live ? 'Try other filters.' : 'Nothing coming up yet. Add a calendar below to see more.'} />
+        <EmptyState icon={<CalendarIcon size={28} />} {...discoverEmpty({ q, platform, live })} />
       ) : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {events.map((e) => (

@@ -2,7 +2,7 @@ import { and, eq, gte, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { withLock } from '../errors/jobs.js'
-import { listDecentraland, listIcal, type NormalEvent } from './sources.js'
+import { listDecentraland, listIcal, listSecondLife, type NormalEvent } from './sources.js'
 import { notifyChangedListings } from './links.js'
 
 /**
@@ -34,12 +34,14 @@ async function store(sourceKey: string, platform: string, feedId: string | null,
 export async function syncExternalEvents(now = new Date()): Promise<{ ok: string[]; failed: string[] }> {
   const ok: string[] = []
   const failed: string[] = []
-  try {
-    await store('decentraland', 'decentraland', null, await listDecentraland(), now)
-    ok.push('decentraland')
-  } catch (err) {
-    failed.push('decentraland')
-    console.error('[external-events] Decentraland sync failed:', err instanceof Error ? err.message : err)
+  for (const [key, list] of [['decentraland', () => listDecentraland()], ['secondlife', () => listSecondLife(now)]] as const) {
+    try {
+      await store(key, key, null, await list(), now)
+      ok.push(key)
+    } catch (err) {
+      failed.push(key)
+      console.error(`[external-events] ${key} sync failed:`, err instanceof Error ? err.message : err)
+    }
   }
   for (const feed of await db.select().from(eventFeeds)) {
     try {
