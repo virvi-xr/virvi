@@ -668,6 +668,7 @@ function useRealApi() {
     getSceneCodePreviews: (sceneId: string) => apiFetch<{ available: boolean; previews: import('./scene-code').CodePreview[] }>(`/api/scenes/${sceneId}/code/previews`),
     startSceneCodePreview: (sceneId: string, version: number) => apiFetch<{ preview: import('./scene-code').CodePreview }>(`/api/scenes/${sceneId}/code/versions/${version}/preview`, { method: 'POST', userAction: true }),
     endSceneCodePreview: (sceneId: string, previewId: string) => apiFetch<void>(`/api/scenes/${sceneId}/code/previews/${previewId}`, { method: 'DELETE', userAction: true }),
+    setSceneCodeLive: (sceneId: string, version: number | null) => apiFetch<{ live: number | null }>(`/api/scenes/${sceneId}/code/live`, { method: 'POST', userAction: true, body: JSON.stringify({ version }) }),
     getSceneCode: (sceneId: string) => apiFetch<import('./scene-code').SceneCode>(`/api/scenes/${sceneId}/code`),
     getSceneCodeVersions: (sceneId: string) => apiFetch<{ versions: import('./scene-code').CodeVersion[] }>(`/api/scenes/${sceneId}/code/versions`),
     getSceneCodeVersion: (sceneId: string, version: number) => apiFetch<{ version: import('./scene-code').CodeVersion }>(`/api/scenes/${sceneId}/code/versions/${version}`),

@@ -202,6 +202,7 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_token_hash TEXT\`;
         await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_machine_id TEXT\`;
         await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_started_at TIMESTAMPTZ\`;
+        await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS code_version INTEGER\`;
         await sql\`CREATE TABLE IF NOT EXISTS scene_code_previews (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), scene_id UUID NOT NULL CONSTRAINT scene_code_previews_scene_id_scenes_id_fk REFERENCES scenes(id) ON DELETE CASCADE, version INTEGER NOT NULL, created_by UUID CONSTRAINT scene_code_previews_created_by_users_id_fk REFERENCES users(id) ON DELETE SET NULL, status TEXT NOT NULL DEFAULT 'starting', app_name TEXT NOT NULL, url TEXT NOT NULL, token_hash TEXT, error TEXT, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), ended_at TIMESTAMPTZ)\`;
       } catch(e) { console.error('scene_code_versions fallback:', e.message); }
       // Decentraland stream state (LIV-245); matches dclStreamStates in src/db/schema.ts

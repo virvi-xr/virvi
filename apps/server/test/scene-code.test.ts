@@ -135,6 +135,24 @@ describe('scene code routes, built in the scene-builder box', () => {
     expect(row).toMatchObject({ buildStatus: 'failed', buildTokenHash: null })
   })
 
+  it('chooses which built version deploys, or none', async () => {
+    const admin = await createUser({ role: 'admin' })
+    const { scene } = await createScene(admin)
+    const url = `/api/scenes/${scene.id}/code`
+    await db.insert(sceneCodeVersions).values([
+      { sceneId: scene.id, version: 1, files: { 'scene.ts': 'x' }, buildStatus: 'ok', bundleKey: 'k1', bundleBytes: 1 },
+      { sceneId: scene.id, version: 2, files: { 'scene.ts': 'y' }, buildStatus: 'failed' },
+    ])
+    const live = (version: unknown) => app.inject({ method: 'POST', url: `${url}/live`, headers: as(admin), payload: { version } })
+    expect((await live(2)).json().error).toBe('not_built')
+    expect((await live(9)).statusCode).toBe(404)
+    expect((await live('1')).json().error).toBe('bad_version')
+    expect((await live(1)).json()).toEqual({ live: 1 })
+    expect((await app.inject({ method: 'GET', url, headers: as(admin) })).json()).toMatchObject({ live: 1 })
+    expect((await live(null)).json()).toEqual({ live: null })
+    expect((await app.inject({ method: 'GET', url, headers: as(admin) })).json().live).toBeNull()
+  })
+
   it("never builds on Virvi's own servers in production", () => {
     expect(buildDir({ VIRVI_MODE: 'cloud', SCENE_BUILD_DIR: RUNTIME_DIR } as NodeJS.ProcessEnv)).toBeNull()
   })

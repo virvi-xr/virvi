@@ -20,7 +20,7 @@ import { emitDeploymentFinished } from '../../webhooks/webhooks.js'
 import { and, eq, inArray, isNull, lt, lte, or, sql, TransactionRollbackError } from 'drizzle-orm'
 import { DCL_MAX_FILE_BYTES, DCL_PARCEL_M, PLACEMENTS_FILE, dclBudget, parseParcel, type ImportLocation } from '@virvixr/shared'
 import { db } from '../../db/connection.js'
-import { dclWorldDestinations, sceneDeployments, sceneImports, scenes } from '../../db/schema.js'
+import { dclWorldDestinations, sceneDeployments, sceneImports, scenes, sceneCodeVersions } from '../../db/schema.js'
 import { DirectoryUnavailableError } from '../../analytics/dcl-directory.js'
 import { verifiedWalletsOf } from '../../analytics/claims.js'
 import { linkLocation } from '../../setup/setups.js'
@@ -29,8 +29,7 @@ import { ImportError, worldNameOf } from '../import/scene-zip.js'
 import {
   assembleFresh, assembleImported, assembleRedeploy, builtByVirvi, defaultModelFetcher, frameEntitiesInScene, modelsBesideBuilt, modelsInScene, navmapThumbnailFile,
   isPlacementsFile, ownThumbnailFile, pendingModels, placementsFile, placementsInScene, wizardSceneJson, PLACEMENTS_MAX_BYTES,
-  type Assembled, type ModelFetcher, type ModelNeed,
-} from './assemble.js'
+  type Assembled, type ModelFetcher, type ModelNeed, CODE_FILE, type SceneCodeBundle } from './assemble.js'
 import { keepDeployedFiles } from './deployed-files.js'
 import { startMapChecks } from './map-status.js'
 import { buildEntity, chainSigner, dclHash, verifyChain, virviSignerFor, type AuthChain, type ContentRef, type SceneMetadata, type VirviSigner } from './entity.js'
@@ -412,7 +411,17 @@ export function defaultSpawn(parcels: string[]) {
   return { x: (width * DCL_PARCEL_M) / 2, y: 0, z: 1 }
 }
 
-async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string }> {
+/** LIV-256: the scene code version chosen to deploy, with its bundle and where it's stored; null for the plain runtime. */
+async function sceneCodeFor(sceneId: string): Promise<(SceneCodeBundle & { key: string }) | null> {
+  const s = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { codeVersion: true } })
+  if (s?.codeVersion == null) return null
+  const [v] = await db.select().from(sceneCodeVersions).where(and(eq(sceneCodeVersions.sceneId, sceneId), eq(sceneCodeVersions.version, s.codeVersion)))
+  const obj = v?.buildStatus === 'ok' && v.bundleKey ? await getImportStore().get(v.bundleKey) : null
+  if (!v || !obj) throw new DeployerError(409, 'code_missing', `Version ${s.codeVersion} of this scene's code can't be found. Choose another version in the Code tab, or stop using code.`)
+  return { version: v.version, bundle: new Uint8Array(obj.body.buffer, obj.body.byteOffset, obj.body.byteLength), key: v.bundleKey! }
+}
+
+async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string; codeKey?: string }> {
   if (dest.pendingImportId) {
     // An import replaces whatever is live (deployed outside Virvi too); the live entity is still what it builds on
     const prefix = await pendingImportPrefix(dest)
@@ -435,12 +444,13 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   const models = await modelsInScene(dest.sceneId)
   const placements = await placementsInScene(dest.sceneId)
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { name: true } })
+  const code = await sceneCodeFor(dest.sceneId)
   if (dest.lastEntityId == null && !dest.adopted) {
     const metadata = wizardSceneJson({
       title: scene?.name ?? worldOf(dest), world: worldOf(dest), base: dest.base, parcels: dest.parcels,
       spawn: dest.spawn ?? defaultSpawn(dest.parcels),
     })
-    return { assembled: await assembleFresh({ metadata, models, timestamp, fetch, placements }), baseEntityId: live?.id ?? null }
+    return { assembled: await assembleFresh({ metadata, models, timestamp, fetch, placements, code }), baseEntityId: live?.id ?? null, codeKey: code?.key }
   }
   if (!live) throw new DeployerError(409, 'no_live_scene', say(dest, 'Your World has no scene to add models to', 'These parcels have no scene to add models to'))
   let adopted = dest.adopted
@@ -451,7 +461,7 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
     await db.update(dclWorldDestinations).set({ adopted: false, updatedAt: new Date() }).where(eq(dclWorldDestinations.id, dest.id))
   }
   const ownThumbnail = await ownThumbnailFile(dest.id)
-  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift }), baseEntityId: live.id }
+  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code }), baseEntityId: live.id, codeKey: code?.key }
 }
 
 /** Every file in the entity, path and hash, read from the entity file itself. */
@@ -480,7 +490,7 @@ async function retimestamp(a: Assembled, timestamp: number): Promise<{ a: Assemb
   return { a: { ...a, entityId, files }, timestamp: now }
 }
 
-async function describeNewFiles(a: Assembled, storedPrefix?: string): Promise<NewFileSource[]> {
+async function describeNewFiles(a: Assembled, storedPrefix?: string, codeKey?: string): Promise<NewFileSource[]> {
   const models = new Map(a.newFileSources.map((s) => [s.file, s]))
   // An import: the built files from the store, the scene's models by URL, Virvi's placements inline (never the upload's)
   if (storedPrefix) {
@@ -498,6 +508,8 @@ async function describeNewFiles(a: Assembled, storedPrefix?: string): Promise<Ne
     if (existing.has(file)) continue
     const model = models.get(file)
     if (model) { out.push({ file, hash, url: model.url }); continue }
+    // LIV-256: the scene code bundle, from the store it's kept in
+    if (codeKey && file === CODE_FILE && !(runtime.get(file) && (await dclHash(runtime.get(file)!)) === hash)) { out.push({ file, hash, storageKey: codeKey }); continue }
     const rt = runtime.get(file)
     if (rt && (await dclHash(rt)) === hash) { out.push({ file, hash, runtimeVersion: DCL_RUNTIME_VERSION }); continue }
     out.push(inlineSource(file, hash, a.files.get(hash)!))
@@ -820,7 +832,7 @@ export async function prepareSignedDeploy(
     deployedFiles: a.deployedFiles,
     added: a.added,
     refused: a.refused,
-    newFiles: await describeNewFiles(a, packed.storedPrefix),
+    newFiles: await describeNewFiles(a, packed.storedPrefix, packed.codeKey),
     existing: a.existing,
     content: entityContent(a),
     metadataJson: JSON.stringify(a.metadata),

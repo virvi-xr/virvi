@@ -3,7 +3,7 @@
 // doesn't change the live scene; previews and deploys come next. The Assistant can write here too.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
-import { buildLine, lineDiff, newFileName, previewLine, problemText, type CodePreview, type CodeVersion, type SceneCode as Code } from '@/lib/scene-code'
+import { buildLine, lineDiff, liveLine, newFileName, previewLine, problemText, type CodePreview, type CodeVersion, type SceneCode as Code } from '@/lib/scene-code'
 
 const box = 'rounded-lg border border-gray-800 bg-gray-900'
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -59,6 +59,14 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
       const r = await api.startSceneCodePreview(sceneId, v)
       setPreview((p) => ({ ...p, current: r.preview }))
     } catch (err: any) { setError(err?.body?.message ?? "Couldn't start the preview.") }
+  }
+  // Which version deploys to Decentraland (LIV-256); an earlier one is the roll back, none the plain runtime
+  const setLive = async (v: number | null) => {
+    setError(null)
+    try {
+      const r = await api.setSceneCodeLive(sceneId, v)
+      setCode((c) => c && { ...c, live: r.live })
+    } catch (err: any) { setError(err?.body?.message ?? "Couldn't change which version deploys.") }
   }
   const endPreview = async () => {
     if (!preview.current) return
@@ -128,6 +136,11 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
             ))}
           </ul>
         )}
+      </div>
+
+      <div className={`${box} flex flex-wrap items-center gap-3 p-3 text-sm`}>
+        <span className="text-gray-300">{liveLine(code.live)}</span>
+        {code.live ? <button type="button" onClick={() => void setLive(null)} className="text-blue-300 hover:text-blue-200">Stop using code</button> : null}
       </div>
 
       {preview.current && (
@@ -201,6 +214,8 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
                     </button>
                     {v.version !== code.version && <button type="button" className="text-blue-300 hover:text-blue-200" onClick={() => void restore(v.version)}>Restore</button>}
                     {preview.available && v.build.status === 'ok' && <button type="button" className="text-blue-300 hover:text-blue-200" onClick={() => void startPreview(v.version)}>Preview</button>}
+                    {v.build.status === 'ok' && v.version !== code.live && <button type="button" className="text-blue-300 hover:text-blue-200" onClick={() => void setLive(v.version)}>Use in Decentraland</button>}
+                    {v.version === code.live && <span className="text-green-300">Deploys</span>}
                   </span>
                 </div>
                 {viewing?.version === v.version && (

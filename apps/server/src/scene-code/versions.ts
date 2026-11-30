@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { sceneCodeVersions } from '../db/schema.js'
+import { sceneCodeVersions, scenes } from '../db/schema.js'
 import { getImportStore } from '../storage/private-store.js'
 import { buildScene } from './build.js'
 import { remoteBuildsAvailable, startRemoteBuild } from './remote-build.js'
@@ -38,7 +38,10 @@ export async function listVersions(sceneId: string, limit = 50): Promise<Row[]> 
 /** The scene's code now: its latest version, or the starter when it has none. */
 export async function currentCode(sceneId: string) {
   const r = await latestVersion(sceneId)
-  return r ? { started: true, ...versionView(r) } : { started: false, version: 0, files: STARTER_FILES }
+  // `live`: the version that deploys to Decentraland (LIV-256), or null
+  const [s] = await db.select({ live: scenes.codeVersion }).from(scenes).where(eq(scenes.id, sceneId))
+  const live = s?.live ?? null
+  return r ? { started: true, live, ...versionView(r) } : { started: false, live, version: 0, files: STARTER_FILES }
 }
 
 /** Saves a new version (the build follows in the background, unless `waitForBuild`). Unchanged files aren't a version. */

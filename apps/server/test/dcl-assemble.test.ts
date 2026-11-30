@@ -433,3 +433,44 @@ describe('scene thumbnail in a deployment (LIV-88)', () => {
     expect(without.deployedFiles).toEqual(['bin/index.js', 'scene.json'])
   })
 })
+
+describe('scene code bundles (LIV-256)', () => {
+  const code = (version: number, text = `scene code v${version}`) => ({ version, bundle: enc(text) })
+  const binHash = async (r: { files: Map<string, Uint8Array>; entityId: string }) =>
+    (JSON.parse(new TextDecoder().decode(r.files.get(r.entityId)!)).content as Array<{ file: string; hash: string }>).find((c) => c.file === 'bin/index.js')!.hash
+
+  it('a fresh World deploys the chosen version as bin/index.js, and says which in scene.json', async () => {
+    const meta = wizardSceneJson({ title: 'T', world: 'w.dcl.eth', base: '0,0', parcels: ['0,0'], spawn: { x: 8, y: 0, z: 8 } })
+    const r = await assembleFresh({ metadata: meta, models: [], timestamp: 1, fetch: fetcher(), code: code(3) })
+    expect(r.metadata.virvi).toMatchObject({ code: 3, runtime: DCL_RUNTIME_VERSION })
+    expect(await binHash(r)).toBe(await dclHash(enc('scene code v3')))
+    const plain = await assembleFresh({ metadata: meta, models: [], timestamp: 1, fetch: fetcher() })
+    expect(plain.metadata.virvi).not.toHaveProperty('code')
+    expect(await binHash(plain)).toBe(await dclHash((await runtimeFiles()).get('bin/index.js')!))
+  })
+
+  it('a redeploy swaps bin/index.js only when the chosen version changes; none puts the runtime back', async () => {
+    const plainLive = await live()
+    const on = await assembleRedeploy({ live: plainLive, adopted: false, models: [need('a')], timestamp: 1, fetch: fetcher(), code: code(2) })
+    expect(on.changed).toBe(true)
+    expect(on.metadata.virvi).toMatchObject({ code: 2 })
+    expect(await binHash(on)).toBe(await dclHash(enc('scene code v2')))
+    // Live already on version 2: nothing to do
+    const withCode = await live({ virvi: { ...plainLive.metadata.virvi!, code: 2 } })
+    withCode.content = withCode.content.map((c) => c.file === 'bin/index.js' ? { ...c, hash: on.existing.find(() => false)?.hash ?? c.hash } : c)
+    const same = await assembleRedeploy({ live: withCode, adopted: false, models: [need('a')], timestamp: 1, fetch: fetcher(), code: code(2) })
+    expect(same.changed).toBe(false)
+    // Roll back: no code, the runtime's file again, and no `code` in scene.json
+    const off = await assembleRedeploy({ live: withCode, adopted: false, models: [need('a')], timestamp: 1, fetch: fetcher(), code: null })
+    expect(off.changed).toBe(true)
+    expect(off.metadata.virvi).not.toHaveProperty('code')
+    expect(await binHash(off)).toBe(await dclHash((await runtimeFiles()).get('bin/index.js')!))
+  })
+
+  it("never touches a scene that isn't Virvi's (adopted)", async () => {
+    const l = await live()
+    const r = await assembleRedeploy({ live: l, adopted: true, models: [need('a')], timestamp: 1, fetch: fetcher(), code: code(5) })
+    expect(r.changed).toBe(false)
+    expect(r.metadata.virvi).not.toHaveProperty('code')
+  })
+})

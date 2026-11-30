@@ -498,7 +498,13 @@ async function finish(input: {
   }
 }
 
+/** A scene's own code (LIV-256): the built bundle that replaces the runtime's bin/index.js, and its version. */
+export interface SceneCodeBundle { version: number; bundle: Uint8Array }
+export const CODE_FILE = 'bin/index.js'
+
 export async function assembleFresh(input: {
+  /** LIV-256: the scene code version to deploy instead of the plain runtime. */
+  code?: SceneCodeBundle | null
   metadata: SceneMetadata
   models: ModelNeed[]
   timestamp: number
@@ -507,8 +513,12 @@ export async function assembleFresh(input: {
   placements?: Placement[]
 }): Promise<Assembled> {
   const { got, sources, refused } = await fetchModels(input.models, input.fetch ?? defaultModelFetcher)
-  const metadata = withThumbnail(input.metadata, deployedThumbnail(input.models, new Set([...got.keys()].map((f) => f.toLowerCase()))))
+  let metadata = withThumbnail(input.metadata, deployedThumbnail(input.models, new Set([...got.keys()].map((f) => f.toLowerCase()))))
   const newFiles = new Map<string, Uint8Array>(await runtimeFiles())
+  if (input.code && metadata.virvi) {
+    newFiles.set(CODE_FILE, input.code.bundle)
+    metadata = { ...metadata, virvi: { ...metadata.virvi, code: input.code.version } }
+  }
   newFiles.set('scene.json', new TextEncoder().encode(JSON.stringify(metadata)))
   for (const [file, bytes] of got) newFiles.set(file, bytes)
   const placements = placementsFile(input.placements ?? [], newFiles.keys())
@@ -539,6 +549,8 @@ function onLegacyHost(url: string | undefined): boolean {
 }
 
 export async function assembleRedeploy(input: {
+  /** LIV-256: the scene code version that should be live (null or absent: the plain runtime). */
+  code?: SceneCodeBundle | null
   live: LiveEntity
   adopted: boolean
   models: ModelNeed[]
@@ -586,6 +598,22 @@ export async function assembleRedeploy(input: {
       },
     }
   }
+  // LIV-256: the scene's chosen code version replaces the runtime's bin/index.js; none puts the runtime's back
+  let codeChanged = false
+  if (!input.adopted && metadata.virvi) {
+    const want = input.code?.version ?? null
+    const have = typeof live.metadata.virvi?.code === 'number' ? live.metadata.virvi.code : null
+    if (want !== have || (upgrade && want !== null)) {
+      const bytes = input.code ? input.code.bundle : (await runtimeFiles()).get(CODE_FILE)
+      if (bytes) {
+        existing = existing.filter((c) => c.file !== CODE_FILE)
+        newFiles.set(CODE_FILE, bytes)
+        const { code: _was, ...rest } = metadata.virvi
+        metadata = { ...metadata, virvi: want === null ? rest : { ...rest, code: want } }
+        codeChanged = true
+      }
+    }
+  }
   const renamed = !input.adopted && !!input.title && input.title !== metadata.display?.title
   if (renamed) metadata = { ...metadata, display: { ...metadata.display, title: input.title! } }
   // The thumbnail: every Virvi thumbnail file but the current one (and the scene's own) goes, and navmapThumbnail
@@ -603,7 +631,7 @@ export async function assembleRedeploy(input: {
   const others = existing.filter((c) => !isPlacementsFile(c.file))
   const bytes = placementsFile(input.placements ?? [], [...others.map((c) => c.file), ...newFiles.keys()])
   const same = bytes ? !!prior && prior.file === PLACEMENTS_FILE && prior.hash === (await dclHash(bytes)) : !prior
-  const changed = got.size > 0 || upgrade || renamed || droppedThumbnail || metadata !== before || (!!input.placementsDrift && !same)
+  const changed = got.size > 0 || upgrade || codeChanged || renamed || droppedThumbnail || metadata !== before || (!!input.placementsDrift && !same)
   if (changed) {
     existing = others
     if (bytes && same) existing.push(prior!)

@@ -379,3 +379,43 @@ describe('GET /api/deploy/:id/files.zip', () => {
     expect(res.json().error).toBe('not_deployed')
   })
 })
+
+describe('scene code (LIV-256)', () => {
+  it('deploys the chosen version as bin/index.js, by Virvi and by the owner signing; none puts the runtime back', async () => {
+    const { owner, user, scene, dest } = await setup()
+    const { sceneCodeVersions, scenes } = await import('../src/db/schema.js')
+    await store.put(`scene-code/${scene.id}/1.js`, Buffer.from('scene code v1'), 'application/javascript')
+    await db.insert(sceneCodeVersions).values({ sceneId: scene.id, version: 1, files: { 'scene.ts': 'x' }, buildStatus: 'ok', bundleKey: `scene-code/${scene.id}/1.js`, bundleBytes: 13 })
+    await db.update(scenes).set({ codeVersion: 1 }).where(eq(scenes.id, scene.id))
+
+    const first = await deployA(dest, user)
+    expect(first.status).toBe('deployed')
+    expect(entityOf().metadata.virvi.code).toBe(1)
+    expect(bytesOf(entityOf().content)['bin/index.js']).toBe('scene code v1')
+    goLive()
+
+    // Roll back to Virvi's plain runtime
+    await db.update(scenes).set({ codeVersion: null }).where(eq(scenes.id, scene.id))
+    await deployA(dest, user)
+    expect(entityOf().metadata.virvi.code).toBeUndefined()
+    expect(bytesOf(entityOf().content)['bin/index.js']).not.toBe('scene code v1')
+    goLive()
+
+    // The owner signs: the bundle comes from the store when the deploy is rebuilt for their signature
+    await db.update(dclWorldDestinations).set({ mode: 'sign', grantedAt: null }).where(eq(dclWorldDestinations.id, dest.id))
+    await db.update(scenes).set({ codeVersion: 1 }).where(eq(scenes.id, scene.id))
+    const { deployment, payload } = await prepareSignedDeploy(dest.id, user.id, { fetch: fetcher })
+    const done = await submitSignedDeploy(deployment.id, await ownerChain(owner, payload), { fetch: fetcher })
+    expect(done.status).toBe('deployed')
+    expect(entityOf().metadata.virvi.code).toBe(1)
+    expect(bytesOf(entityOf().content)['bin/index.js']).toBe('scene code v1')
+  })
+
+  it("refuses to deploy when the chosen version's bundle is gone, rather than quietly dropping the code", async () => {
+    const { user, scene, dest } = await setup({ mode: 'sign' })
+    const { sceneCodeVersions, scenes } = await import('../src/db/schema.js')
+    await db.insert(sceneCodeVersions).values({ sceneId: scene.id, version: 1, files: { 'scene.ts': 'x' }, buildStatus: 'ok', bundleKey: 'scene-code/missing.js', bundleBytes: 13 })
+    await db.update(scenes).set({ codeVersion: 1 }).where(eq(scenes.id, scene.id))
+    await expect(prepareSignedDeploy(dest.id, user.id, { fetch: fetcher })).rejects.toMatchObject({ code: 'code_missing' })
+  })
+})

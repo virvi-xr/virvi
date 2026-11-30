@@ -19,6 +19,9 @@ describe('entrypoint fallback: scene_code_versions (LIV-256)', () => {
   it('makes the table as drizzle-kit does, and runs again harmlessly', async () => {
     const S = 'fallback_scene_code'
     await db.execute(sql.raw(`DROP SCHEMA IF EXISTS ${S} CASCADE; CREATE SCHEMA ${S}`))
+    // scenes is older than this block: a bare copy stands in for it, so the block's column lands in the test schema
+    await db.execute(sql.raw(`CREATE TABLE ${S}.scenes (id UUID PRIMARY KEY DEFAULT gen_random_uuid())`))
+    await db.execute(sql.raw(`CREATE TABLE ${S}.users (id UUID PRIMARY KEY DEFAULT gen_random_uuid())`))
     try {
       for (let i = 0; i < 2; i++) for (const q of fallbackSql()) await db.execute(sql.raw(`SET search_path TO ${S}, public; ${q}`))
       const q = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'scene_code_versions' ORDER BY column_name`)
@@ -27,6 +30,9 @@ describe('entrypoint fallback: scene_code_versions (LIV-256)', () => {
       const pq = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'scene_code_previews' ORDER BY column_name`)
       expect((await pq(S)).length).toBe(12)
       expect(await pq(S)).toEqual(await pq('public'))
+      const cv = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'scenes' AND column_name = 'code_version'`)
+      expect((await cv(S)).length).toBe(1)
+      expect(await cv(S)).toEqual(await cv('public'))
       const idx = (schema: string) => db.execute(sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${schema} AND tablename = 'scene_code_versions' ORDER BY indexname`)
       expect(await idx(S)).toEqual(await idx('public'))
     } finally {

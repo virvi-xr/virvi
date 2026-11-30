@@ -4,6 +4,9 @@ import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
+import { db } from '../db/connection.js'
+import { scenes } from '../db/schema.js'
+import { eq } from 'drizzle-orm'
 import { currentCode, getVersion, listVersions, saveVersion, SceneCodeError, versionView } from '../scene-code/versions.js'
 import { activePreviews, endPreview, previewsAvailable, previewView, startPreview } from '../scene-code/preview.js'
 
@@ -82,5 +85,19 @@ export default async function sceneCodeRoutes(app: FastifyInstance) {
     if (!row) return reply.status(404).send({ error: 'not_found' })
     await endPreview(row)
     return reply.status(204).send()
+  })
+
+  // ── Which version deploys (LIV-256): its bundle replaces the runtime's bin/index.js at the next deploy; null: none ──
+  app.post<{ Params: { sceneId: string }; Body: { version?: unknown } }>('/api/scenes/:sceneId/code/live', async (request, reply) => {
+    if (!(await allowed(request, reply, request.params.sceneId))) return
+    const v = request.body?.version
+    if (v !== null && !(typeof v === 'number' && Number.isInteger(v) && v > 0)) return reply.status(400).send({ error: 'bad_version', message: 'Send a version number, or null for no code.' })
+    if (v !== null) {
+      const row = await getVersion(request.params.sceneId, v)
+      if (!row) return reply.status(404).send({ error: 'not_found', message: "That version doesn't exist." })
+      if (row.buildStatus !== 'ok' || !row.bundleKey) return reply.status(409).send({ error: 'not_built', message: 'Only a version that built can deploy.' })
+    }
+    await db.update(scenes).set({ codeVersion: v, updatedAt: new Date() }).where(eq(scenes.id, request.params.sceneId))
+    return { live: v }
   })
 }

@@ -383,6 +383,7 @@ const CASES: Case[] = [
   { route: 'GET /api/scenes/:sceneId/code', url: (f) => `/api/scenes/${f.scene.id}/code` },
   { route: 'GET /api/scenes/:sceneId/code/versions', url: (f) => `/api/scenes/${f.scene.id}/code/versions` },
   { route: 'GET /api/scenes/:sceneId/code/versions/:version', url: (f) => `/api/scenes/${f.scene.id}/code/versions/1` },
+  { route: 'POST /api/scenes/:sceneId/code/live', url: (f) => `/api/scenes/${f.scene.id}/code/live`, body: () => ({ version: null }) },
   { route: 'GET /api/scenes/:sceneId/code/previews', url: (f) => `/api/scenes/${f.scene.id}/code/previews` },
   { route: 'POST /api/scenes/:sceneId/code/versions/:version/preview', url: (f) => `/api/scenes/${f.scene.id}/code/versions/1/preview` },
   { route: 'DELETE /api/scenes/:sceneId/code/previews/:previewId', url: (f) => `/api/scenes/${f.scene.id}/code/previews/00000000-0000-4000-8000-000000000000` },

@@ -33,7 +33,8 @@ export interface SceneMetadata {
   worldConfiguration?: { name: string; [k: string]: unknown }
   spawnPoints: unknown[]
   /** Virvi runtime config read by the generic scene bundle. */
-  virvi?: { runtime: number; apiUrl: string; wssUrl: string }
+  /** `code`: the scene code version (LIV-256) whose bundle is bin/index.js; absent: Virvi's plain runtime. */
+  virvi?: { runtime: number; apiUrl: string; wssUrl: string; code?: number }
   [k: string]: unknown
 }
 

@@ -9,7 +9,7 @@ export interface CodeVersion {
   build: CodeBuild
   files?: Record<string, string>
 }
-export interface SceneCode extends Partial<CodeVersion> { started: boolean; version: number; files: Record<string, string> }
+export interface SceneCode extends Partial<CodeVersion> { started: boolean; version: number; files: Record<string, string>; /** The version that deploys to Decentraland, or null. */ live?: number | null }
 
 export type DiffLine = { kind: 'same' | 'add' | 'remove'; text: string }
 
@@ -55,6 +55,11 @@ export function previewLine(p: CodePreview, locale?: string, timeZone?: string):
   if (p.status === 'starting') return `Version ${p.version} preview: starting (about a minute)`
   if (p.status === 'ready') return `Version ${p.version} preview: open until ${new Date(p.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })}`
   return `Version ${p.version} preview: ${p.error ?? 'ended'}`
+}
+
+/** Which code deploys to Decentraland. */
+export function liveLine(live: number | null | undefined): string {
+  return live ? `Version ${live} deploys to Decentraland. Redeploy now, on the scene's World or parcels card, puts it live.` : "No code deploys yet: Decentraland gets Virvi's plain runtime."
 }
 
 /** A new file name for "Add file": util.ts, util-2.ts, … */

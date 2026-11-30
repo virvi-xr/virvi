@@ -26,3 +26,11 @@ describe('previews (LIV-256)', () => {
     expect(previewLine({ ...p, status: 'failed', error: "The preview didn't start." })).toBe("Version 3 preview: The preview didn't start.")
   })
 })
+
+describe('which code deploys (LIV-256)', () => {
+  it('says so', async () => {
+    const { liveLine } = await import('./scene-code')
+    expect(liveLine(3)).toMatch(/^Version 3 deploys to Decentraland/)
+    expect(liveLine(null)).toMatch(/plain runtime/)
+  })
+})
