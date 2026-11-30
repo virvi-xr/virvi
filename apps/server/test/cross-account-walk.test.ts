@@ -12,7 +12,7 @@ import {
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
-  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks } from '../src/db/schema.js'
+  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -75,6 +75,8 @@ async function fixtures() {
   const [bCaption] = await db.insert(mediaCaptions).values({ mediaId: bVideo.id, lang: 'en', label: 'English', storageKey: 'media/b/captions/en.vtt', url: 'https://cdn.example/en.vtt', cueCount: 1 }).returning()
   const [bFeed] = await db.insert(eventFeeds).values({ url: 'https://cal.example/b.ics', name: 'B cal', addedBy: b.id }).returning()
   const [listing] = await db.insert(externalEvents).values({ sourceKey: 'decentraland', platform: 'decentraland', externalId: 'walk-1', title: 'Elsewhere', startsAt: new Date(Date.now() + 3_600_000) }).returning()
+  // LIV-256: a saved code version on B's scene
+  await db.insert(sceneCodeVersions).values({ sceneId: scene.id, version: 1, files: { 'scene.ts': 'export default function scene() {}\n' } })
   const [bListingLink] = await db.insert(eventExternalLinks).values({ eventId: event.id, externalEventId: listing.id, seenStartsAt: listing.startsAt }).returning()
   const [bPrivateListing] = await db.insert(externalEvents).values({ sourceKey: `feed:${bFeed.id}`, feedId: bFeed.id, platform: 'vrchat', externalId: 'walk-private', title: 'B private', startsAt: new Date(Date.now() + 3_600_000) }).returning()
   const [bStream] = await db.insert(communityStreams).values({ ownerId: b.id, kind: 'outside', url: 'https://cdn.example/b.m3u8', name: 'B stream', rating: 'all', consentVersion: 1, consentedAt: new Date() }).returning()
@@ -377,6 +379,10 @@ const CASES: Case[] = [
   { route: 'POST /api/scenes/:sceneId/library/upload', url: (f) => `/api/scenes/${f.scene.id}/library/upload`, body: () => ({ filename: 'x.png', contentType: 'image/png', data: 'iVBORw0KGgo=' }) },
   { route: 'GET /api/scenes/:sceneId/streams', url: (f) => `/api/scenes/${f.scene.id}/streams` },
   { route: 'GET /api/scenes/:sceneId/dcl-stream', url: (f) => `/api/scenes/${f.scene.id}/dcl-stream` },
+  { route: 'GET /api/scenes/:sceneId/code', url: (f) => `/api/scenes/${f.scene.id}/code` },
+  { route: 'GET /api/scenes/:sceneId/code/versions', url: (f) => `/api/scenes/${f.scene.id}/code/versions` },
+  { route: 'GET /api/scenes/:sceneId/code/versions/:version', url: (f) => `/api/scenes/${f.scene.id}/code/versions/1` },
+  { route: 'POST /api/scenes/:sceneId/code', url: (f) => `/api/scenes/${f.scene.id}/code`, body: () => ({ files: { 'scene.ts': 'export default function scene() {}\n' } }) },
   { route: 'POST /api/scenes/:sceneId/media-names', url: (f) => `/api/scenes/${f.scene.id}/media-names`, body: (f) => ({ urls: [f.media.publicUrl] }) },
   // room scans
   { route: 'GET /api/room-scans/:id', url: (f) => `/api/room-scans/${f.roomScan.id}` },
@@ -688,7 +694,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
 
 // Every table holding B's fixtures; a refused request must leave all of them as they were.
 const TABLES = [
-  users, mediaCaptions, communityStreams, eventFeeds, eventExternalLinks, events, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
+  users, sceneCodeVersions, mediaCaptions, communityStreams, eventFeeds, eventExternalLinks, events, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
   uploadTokens, platformCallbacks, analyticsScenes, locationSetups, hyperfyWorlds, hyperfyPairings, arSpaces, arFloors, arMarkers, arAdjustments, arDevices, roomScans, roomSets,
@@ -742,6 +748,7 @@ describe('cross-account route walk', () => {
     ;(config as any).assistantAudience = 'paid'
     ;(config as any).billingEnabled = true
     process.env.STRIPE_PRICE_CREATOR = 'price_creator'
+    process.env.SCENE_CODE_AUDIENCE = 'editors' // LIV-256: open to the scene's editors so the walk can read B's own
     clearPlanPrices()
     setStripe({ prices: { retrieve: async () => ({ unit_amount: 1900, currency: 'usd', recurring: { interval: 'month' } }) } })
     for (const u of [f.a, f.b]) {
@@ -772,6 +779,7 @@ describe('cross-account route walk', () => {
     ;(config as any).assistantEnabled = prevAssistant.enabled
     ;(config as any).assistantAudience = prevAssistant.audience
     ;(config as any).billingEnabled = prevAssistant.billing
+    delete process.env.SCENE_CODE_AUDIENCE
     if (prevAssistant.creator === undefined) delete process.env.STRIPE_PRICE_CREATOR
     else process.env.STRIPE_PRICE_CREATOR = prevAssistant.creator
     setStripe(null)

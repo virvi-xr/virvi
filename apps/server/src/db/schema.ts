@@ -1439,6 +1439,30 @@ export const dclStreamStates = pgTable('dcl_stream_states', {
   keyNotifiedFor: text('key_notified_for'),
 })
 
+/**
+ * LIV-256: a scene's own code, one row per saved version. `files` is { 'scene.ts': source, ... }. The build runs after
+ * saving: `buildStatus` pending → ok or failed (with `buildProblems`), or unavailable where this server can't build;
+ * an ok build's bundle is in the private store at `bundleKey`. `authorKind` says whether a person or the Assistant
+ * wrote it.
+ */
+export const sceneCodeVersions = pgTable('scene_code_versions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  files: jsonb('files').$type<Record<string, string>>().notNull(),
+  message: text('message').notNull().default(''),
+  authorId: uuid('author_id').references(() => users.id, { onDelete: 'set null' }),
+  authorKind: text('author_kind').$type<'person' | 'assistant'>().notNull().default('person'),
+  buildStatus: text('build_status').$type<'pending' | 'ok' | 'failed' | 'unavailable'>().notNull().default('pending'),
+  buildProblems: jsonb('build_problems').$type<Array<{ file: string | null; line: number | null; column: number | null; message: string }>>().notNull().default([]),
+  bundleKey: text('bundle_key'),
+  bundleBytes: integer('bundle_bytes'),
+  builtAt: timestamp('built_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sceneVersionUq: uniqueIndex('scene_code_versions_scene_version_uq').on(t.sceneId, t.version),
+}))
+
 // ── Hyperfy Worlds (self-run, connected with a world key) ───────────────────
 
 export const hyperfyWorlds = pgTable('hyperfy_worlds', {

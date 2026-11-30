@@ -45,6 +45,7 @@ import streamingRoutes from './routes/streaming.js'
 import communityStreamRoutes from './routes/community-streams.js'
 import externalEventRoutes from './routes/external-events.js'
 import publicEventRoutes, { publicEvent, withEventMeta } from './routes/public-events.js'
+import sceneCodeRoutes from './routes/scene-code.js'
 import billingRoutes from './routes/billing.js'
 import companionUploadRoutes from './routes/companion-upload.js'
 import organizationRoutes from './routes/organizations.js'
@@ -305,6 +306,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(communityStreamRoutes)
   await app.register(externalEventRoutes)
   await app.register(publicEventRoutes)
+  await app.register(sceneCodeRoutes)
   // Stripe signs the exact raw body, so billing keeps request.rawBody too
   await app.register(async (scope) => {
     withRawJson(scope)
