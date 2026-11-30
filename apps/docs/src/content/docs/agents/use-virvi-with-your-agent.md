@@ -41,6 +41,7 @@ The tools are the same ones the dashboard's [Assistant](/docs/dashboard/assistan
 | Presets and schedules | `get_preset_schedules` | `create_preset`, `rename_preset`, `activate_preset`, `create_preset_schedule`, `update_preset_schedule` |
 | Items and placements | `list_scene_library`, `list_scene_streams` | `create_element`, `update_element`, `set_element_live`, `add_instance`, `update_instance`, `remove_instance`, `add_to_library`, `rename_library_item` |
 | Scene rules (widgets, timed and click) | `list_rules` | `create_rule`, `update_rule` |
+| Scene code (being tried out by Virvi first) | `read_scene_code` | `write_scene_code` |
 | Events and shows | `list_events`, `get_event`, `list_showings`, `list_shows`, `get_show` | `create_event`, `update_event`, `link_event_scene`, `create_showing`, `start_show`, `attach_to_show`, `close_show` |
 | Media and Design Studio | `list_media`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `create_design` |
 | Rewards | `list_scene_raffles`, `get_beat` | `create_beat_draft`, `create_giveaway` |

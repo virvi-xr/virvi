@@ -70,6 +70,8 @@ const SAMPLE: Record<string, (f: Fixtures) => unknown> = {
   update_element: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, name: 'Taken', properties: { liveSrc: 'https://evil.example/live.m3u8' } }),
   set_element_live: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, enabled: true }),
   list_rules: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id }),
+  read_scene_code: (f) => ({ sceneId: f.scene.id }),
+  write_scene_code: (f) => ({ sceneId: f.scene.id, files: { 'scene.ts': 'export default function scene() {}\n' }, message: 'x' }),
   create_rule: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, trigger: { type: 'click', elementId: f.element.id }, actions: [{ type: 'hide', elementId: f.element.id }] }),
   update_rule: (f) => ({ sceneId: f.scene.id, presetId: f.preset.id, ruleId: f.rule.id, enabled: false }),
   add_instance: (f) => ({ sceneId: f.scene.id, elementId: f.element.id, position: { x: 2, y: 0, z: 2 } }),

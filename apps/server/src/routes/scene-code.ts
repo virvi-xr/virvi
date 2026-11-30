@@ -41,10 +41,15 @@ export default async function sceneCodeRoutes(app: FastifyInstance) {
     return { version: versionView(r) }
   })
 
-  app.post<{ Params: { sceneId: string }; Body: { files?: unknown; message?: unknown } }>('/api/scenes/:sceneId/code', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
+  // `wait`: answer once the build is done (the Assistant reads its errors and fixes them). `author: 'assistant'` labels a
+  // version the Assistant wrote; it's only a label.
+  app.post<{ Params: { sceneId: string }; Body: { files?: unknown; message?: unknown; wait?: unknown; author?: unknown } }>('/api/scenes/:sceneId/code', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!(await allowed(request, reply, request.params.sceneId))) return
     try {
-      const saved = await saveVersion(request.params.sceneId, { files: request.body?.files, message: request.body?.message, authorId: request.user.id, authorKind: 'person' })
+      const saved = await saveVersion(request.params.sceneId, {
+        files: request.body?.files, message: request.body?.message, authorId: request.user.id,
+        authorKind: request.body?.author === 'assistant' ? 'assistant' : 'person',
+      }, { waitForBuild: request.body?.wait === true })
       return reply.status(201).send(saved)
     } catch (e) {
       if (e instanceof SceneCodeError) return reply.status(e.status).send({ error: e.code, message: e.message, problems: e.problems })

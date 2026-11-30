@@ -1,4 +1,5 @@
 'use client'
+import { SceneCode } from '@/components/scenes/SceneCode'
 import { dclKeyLine, dclStreamLine, type DclStreamState } from '@/lib/dcl-stream'
 import { tenantNote, type EditArea } from '@/lib/edit-areas'
 import Link from 'next/link'
@@ -56,9 +57,9 @@ import { FallbackStreamsField } from '@/components/streaming/FallbackStreamsFiel
 // ---------------------------------------------------------------------------
 
 type ElementType = 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-type TabKey = ElementType | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'settings'
+type TabKey = ElementType | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'settings'
 /** Tabs that aren't a list of one element type. */
-const PANEL_TABS = new Set<TabKey>(['moderation', 'roles', 'raffles', 'ar', 'performance', 'activity', 'settings'])
+const PANEL_TABS = new Set<TabKey>(['moderation', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'settings'])
 
 interface Instance {
   id: string
@@ -127,6 +128,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'ar', label: 'AR spaces' },
   { key: 'performance', label: 'Performance' },
   { key: 'activity', label: 'Activity' },
+  { key: 'code', label: 'Code' },
   { key: 'settings', label: 'Settings' },
 ]
 
@@ -1587,6 +1589,14 @@ export default function SceneEditorPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [activeTab, setActiveTab] = useState<TabKey>('video')
+  // The Code tab (LIV-256) shows only where the code API answers (site admins while it's tried out)
+  const [codeOpen, setCodeOpen] = useState(false)
+  useEffect(() => {
+    if (sceneTabLocked('code', trial)) return
+    let live = true
+    api.getSceneCode(sceneId).then(() => { if (live) setCodeOpen(true) }).catch(() => {})
+    return () => { live = false }
+  }, [api, sceneId, trial])
   const [copied, setCopied] = useState(false)
   const { connected: linked, reload: reloadConnected } = useConnected(sceneId, !sceneTabLocked('destinations', trial) && !sceneTabLocked('hyperfy', trial) && !sceneTabLocked('ar', trial))
   /** The name before this visit's last rename, while "Use the new name everywhere?" can still compare against it. */
@@ -2021,7 +2031,7 @@ export default function SceneEditorPage() {
 
       {/* Tabs: they wrap onto a second row rather than push the page wider than the screen */}
       <div className="flex flex-wrap gap-1 border-b border-gray-800 pb-px">
-        {TABS.map(tab => {
+        {TABS.filter(tab => tab.key !== 'code' || codeOpen).map(tab => {
           const count = PANEL_TABS.has(tab.key) ? 0 : elements.filter(el => el.type === tab.key).length
           if (sceneTabLocked(tab.key, trial)) {
             return (
@@ -2069,6 +2079,9 @@ export default function SceneEditorPage() {
 
       {/* Activity tab: who changed what (LIV-32) */}
       {activeTab === 'activity' && <SceneActivity sceneId={sceneId} />}
+
+      {/* Code tab: the scene's own code (LIV-256), while it's open to this account */}
+      {activeTab === 'code' && codeOpen && <SceneCode sceneId={sceneId} />}
 
       {/* Settings tab: the scene's thumbnail (LIV-88) */}
       {activeTab === 'settings' && (
