@@ -537,6 +537,51 @@ export const analyticsCopresenceDaily = pgTable('analytics_copresence_daily', {
 
 // ── Events ───────────────────────────────────────────────────────────────────
 
+/**
+ * LIV-90: an iCal (.ics) feed of events on another platform (a VRChat group, Second Life, a community calendar). A feed
+ * is its adder's own; a site admin can make one public, so everyone's Discover tab shows it.
+ */
+export const eventFeeds = pgTable('event_feeds', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  url: text('url').notNull(),
+  name: text('name').notNull(),
+  platform: text('platform').notNull().default('other'),
+  addedBy: uuid('added_by').references(() => users.id, { onDelete: 'cascade' }),
+  public: boolean('public').notNull().default(false),
+  lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * LIV-90: an event on another platform, kept in step by the 15-minute sync. `sourceKey` is 'decentraland' or 'feed:<id>';
+ * an event gone from its source is marked cancelled, not deleted, so links to it hold. A recurring event keeps its next
+ * occurrence.
+ */
+export const externalEvents = pgTable('external_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sourceKey: text('source_key').notNull(),
+  platform: text('platform').notNull(), // 'decentraland', 'vrchat', 'secondlife', 'other'
+  feedId: uuid('feed_id').references(() => eventFeeds.id, { onDelete: 'cascade' }),
+  externalId: text('external_id').notNull(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }),
+  imageUrl: text('image_url'),
+  location: text('location'), // "-22,104", a world name, an address
+  url: text('url'), // where "Go there" opens
+  organiser: text('organiser'),
+  categories: text('categories').array().notNull().default(sql`'{}'::text[]`),
+  attendees: integer('attendees'),
+  status: text('status').$type<'active' | 'cancelled'>().notNull().default('active'),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sourceIdx: uniqueIndex('external_events_source_uq').on(t.sourceKey, t.externalId),
+  startIdx: index('external_events_starts_idx').on(t.startsAt),
+}))
+
 export const events = pgTable('events', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),

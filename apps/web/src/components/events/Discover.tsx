@@ -1,0 +1,155 @@
+'use client'
+// Discover (LIV-90): upcoming events on other metaverse platforms, and the calendars they come from.
+import { useCallback, useEffect, useState } from 'react'
+import { useApi } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
+import { discoverQuery, discoverWhen, platformLabel, type DiscoverEvent, type EventFeed } from '@/lib/discover'
+import { Badge, EmptyState, SearchField, SelectField, Skeleton } from '@/components/ui'
+import { ArrowUpRightIcon, CalendarIcon } from '@/components/icons'
+
+const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
+
+export function Discover() {
+  const api = useApi()
+  const { user } = useAuth()
+  const admin = user?.role === 'admin'
+  const [q, setQ] = useState('')
+  const [platform, setPlatform] = useState('')
+  const [live, setLive] = useState(false)
+  const [events, setEvents] = useState<DiscoverEvent[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [feeds, setFeeds] = useState<EventFeed[]>([])
+  const [adding, setAdding] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      setError(null)
+      setEvents((await api.getExternalEvents(discoverQuery({ q, platform, live }))).events)
+    } catch {
+      setError("Couldn't load events from other platforms.")
+      setEvents([])
+    }
+  }, [api, q, platform, live])
+  const loadFeeds = useCallback(async () => {
+    try { setFeeds((await api.getEventFeeds()).feeds) } catch { /* the list still works */ }
+  }, [api])
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 250)
+    return () => clearTimeout(t)
+  }, [load])
+  useEffect(() => { void loadFeeds() }, [loadFeeds])
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-gray-400">
+        What's on in other worlds: Decentraland's events calendar, plus any public calendar (.ics) you add, such as a VRChat group's or Second Life's. They refresh every 15 minutes.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchField value={q} onChange={setQ} placeholder="Search events or organisers" label="Search events" />
+        <SelectField value={platform} onChange={setPlatform} label="Platform" className="w-44">
+          <option value="">All platforms</option>
+          <option value="decentraland">Decentraland</option>
+          <option value="vrchat">VRChat</option>
+          <option value="secondlife">Second Life</option>
+          <option value="other">Other</option>
+        </SelectField>
+        <label className="flex items-center gap-2 text-sm text-gray-300">
+          <input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live now
+        </label>
+      </div>
+      {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+      {events === null ? <Skeleton /> : events.length === 0 ? (
+        <EmptyState icon={<CalendarIcon size={28} />} title="No events found" body={q || platform || live ? 'Try other filters.' : 'Nothing coming up yet. Add a calendar below to see more.'} />
+      ) : (
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {events.map((e) => (
+            <li key={e.id} className="flex gap-3 rounded-lg border border-gray-800 bg-gray-900 p-3 text-sm">
+              {e.imageUrl ? <img src={e.imageUrl} alt="" className="h-20 w-32 shrink-0 rounded object-cover" /> : <div className="h-20 w-32 shrink-0 rounded border border-dashed border-gray-700" aria-hidden="true" />}
+              <div className="min-w-0 flex-1">
+                <p className="flex flex-wrap items-center gap-2">
+                  <Badge tone="info">{platformLabel(e.platform)}</Badge>
+                  {e.live && <Badge tone="danger">live</Badge>}
+                  <span className="text-xs text-gray-400">{discoverWhen(e)}</span>
+                </p>
+                <p className="mt-1 font-medium text-white">{e.title}</p>
+                <p className="truncate text-xs text-gray-400">{[e.organiser, e.location, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(' · ')}</p>
+                <p className="mt-1 text-xs text-gray-500">From {e.source}</p>
+                {e.url && (
+                  <a href={e.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">
+                    Go there <ArrowUpRightIcon size={12} />
+                  </a>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <section aria-labelledby="calendars-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="calendars-heading" className="font-medium text-white">Calendars</h2>
+          <button type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding} className="rounded-md bg-gray-800 px-3 py-1.5 text-gray-100 hover:bg-gray-700">{adding ? 'Cancel' : 'Add a calendar'}</button>
+        </div>
+        <p className="mt-1 text-gray-400">Decentraland's calendar is always on. A calendar you add shows only for you.</p>
+        {adding && <AddFeed onAdded={() => { setAdding(false); void loadFeeds(); void load() }} />}
+        {feeds.length > 0 && (
+          <ul className="mt-3 space-y-2">
+            {feeds.map((f) => (
+              <li key={f.id} className="flex flex-wrap items-center gap-2">
+                <span className="text-gray-200">{f.name}</span>
+                <span className="text-xs text-gray-400">{platformLabel(f.platform)}{f.public ? ' · shared with everyone' : ''}{f.mine ? '' : ' · added by Virvi'}</span>
+                {f.lastError && <span className="text-xs text-amber-300">Last sync failed: {f.lastError}</span>}
+                {admin && (
+                  <button type="button" onClick={async () => { await api.setEventFeedPublic(f.id, !f.public); void loadFeeds() }} className="rounded px-2 py-0.5 text-xs text-gray-300 hover:text-white">
+                    {f.public ? 'Stop sharing' : 'Share with everyone'}
+                  </button>
+                )}
+                {(f.mine || admin) && (
+                  <button type="button" onClick={async () => { await api.deleteEventFeed(f.id); void loadFeeds(); void load() }} aria-label={`Remove ${f.name}`} className="rounded px-2 py-0.5 text-xs text-red-400 hover:bg-red-500/10">Remove</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function AddFeed({ onAdded }: { onAdded: () => void }) {
+  const api = useApi()
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [platform, setPlatform] = useState('vrchat')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await api.addEventFeed({ name, url, platform })
+      onAdded()
+    } catch (err: any) {
+      setError(err?.body?.message ?? "Couldn't add that calendar.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={submit} className="mt-3 grid gap-2 sm:grid-cols-3">
+      <label className="block"><span className="mb-1 block text-xs text-gray-400">Name</span><input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required className={field} /></label>
+      <label className="block sm:col-span-2"><span className="mb-1 block text-xs text-gray-400">Calendar link (.ics or webcal://)</span><input value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://…/calendar.ics" className={field} /></label>
+      <label className="block"><span className="mb-1 block text-xs text-gray-400">Platform</span>
+        <select value={platform} onChange={(e) => setPlatform(e.target.value)} className={field}>
+          <option value="vrchat">VRChat</option>
+          <option value="secondlife">Second Life</option>
+          <option value="decentraland">Decentraland</option>
+          <option value="other">Other</option>
+        </select>
+      </label>
+      {error && <p role="alert" className="text-xs text-red-300 sm:col-span-3">{error}</p>}
+      <div className="sm:col-span-3"><button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700 disabled:opacity-50">{busy ? 'Reading it…' : 'Add calendar'}</button></div>
+    </form>
+  )
+}

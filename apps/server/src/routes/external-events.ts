@@ -1,0 +1,92 @@
+import type { FastifyInstance } from 'fastify'
+import { and, asc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
+import { db } from '../db/connection.js'
+import { eventFeeds, externalEvents } from '../db/schema.js'
+import { authenticate } from '../middleware/auth.js'
+import { isAdminRequest } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
+import { syncFeed } from '../external-events/sync.js'
+
+/**
+ * Discover (LIV-90): upcoming events on other platforms. Decentraland's for everyone; iCal feeds for whoever added them,
+ * or everyone once a site admin makes one public.
+ */
+const PLATFORMS = ['decentraland', 'vrchat', 'secondlife', 'other'] as const
+const FEED_NAME_MAX = 60
+
+export default async function externalEventRoutes(app: FastifyInstance) {
+  app.addHook('preHandler', authenticate)
+
+  app.get<{ Querystring: { platform?: string; q?: string; live?: string; from?: string; to?: string } }>('/api/external-events', async (request) => {
+    const now = new Date()
+    const { platform, q, live } = request.query
+    const from = request.query.from ? new Date(request.query.from) : null
+    const to = request.query.to ? new Date(request.query.to) : null
+    const visible = or(eq(externalEvents.sourceKey, 'decentraland'), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, request.user.id))
+    const rows = await db.select({ e: externalEvents, feedName: eventFeeds.name }).from(externalEvents)
+      .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
+      .where(and(
+        visible, eq(externalEvents.status, 'active'),
+        sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt} + interval '2 hours') >= ${now.toISOString()}::timestamptz`,
+        ...(platform && (PLATFORMS as readonly string[]).includes(platform) ? [eq(externalEvents.platform, platform)] : []),
+        ...(q && q.trim() ? [or(ilike(externalEvents.title, `%${q.trim().slice(0, 80)}%`), ilike(externalEvents.organiser, `%${q.trim().slice(0, 80)}%`))] : []),
+        ...(live === 'true' ? [lte(externalEvents.startsAt, now)] : []),
+        ...(from && !Number.isNaN(from.getTime()) ? [gte(externalEvents.startsAt, from)] : []),
+        ...(to && !Number.isNaN(to.getTime()) ? [lte(externalEvents.startsAt, to)] : []),
+      ))
+      .orderBy(asc(externalEvents.startsAt)).limit(200)
+    return {
+      events: rows.map(({ e, feedName }) => ({
+        id: e.id, platform: e.platform, title: e.title, description: e.description, startsAt: e.startsAt, endsAt: e.endsAt,
+        imageUrl: e.imageUrl, location: e.location, url: e.url, organiser: e.organiser, categories: e.categories, attendees: e.attendees,
+        live: e.startsAt.getTime() <= now.getTime(), source: e.sourceKey === 'decentraland' ? 'Decentraland events' : (feedName ?? 'A feed'),
+      })),
+    }
+  })
+
+  // Feeds: yours (with their links) and the public ones (names only, unless you're an admin)
+  app.get('/api/event-feeds', async (request) => {
+    const admin = await isAdminRequest(request)
+    const rows = await db.select().from(eventFeeds).where(or(eq(eventFeeds.addedBy, request.user.id), eq(eventFeeds.public, true))).orderBy(asc(eventFeeds.name))
+    return {
+      feeds: rows.map((f) => {
+        const mine = f.addedBy === request.user.id
+        return { id: f.id, name: f.name, platform: f.platform, public: f.public, mine, url: mine || admin ? f.url : null, lastSyncedAt: f.lastSyncedAt, lastError: mine || admin ? f.lastError : null }
+      }),
+    }
+  })
+
+  app.post<{ Body: { url?: unknown; name?: unknown; platform?: unknown } }>('/api/event-feeds', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
+    const raw = typeof request.body?.url === 'string' ? request.body.url.trim().replace(/^webcal:\/\//i, 'https://') : ''
+    if (!/^https:\/\/\S+$/.test(raw) || raw.length > 1000) return reply.status(400).send({ error: 'bad_url', message: 'Paste the calendar\'s link: it starts with https:// or webcal://.' })
+    const name = typeof request.body?.name === 'string' ? request.body.name.trim().slice(0, FEED_NAME_MAX) : ''
+    if (!name) return reply.status(400).send({ error: 'bad_name', message: 'Give the calendar a name.' })
+    const platform = (PLATFORMS as readonly string[]).includes(String(request.body?.platform)) ? String(request.body?.platform) : 'other'
+    const mineCount = await db.select({ n: sql<number>`count(*)::int` }).from(eventFeeds).where(eq(eventFeeds.addedBy, request.user.id))
+    if (Number(mineCount[0]?.n ?? 0) >= 20) return reply.status(409).send({ error: 'too_many', message: 'You can add up to 20 calendars.' })
+    const [feed] = await db.insert(eventFeeds).values({ url: raw, name, platform, addedBy: request.user.id }).returning()
+    const synced = await syncFeed(feed.id)
+    if (!synced.ok) {
+      await db.delete(eventFeeds).where(eq(eventFeeds.id, feed.id))
+      return reply.status(400).send({ error: 'unreadable', message: `Virvi couldn't read that calendar (${synced.error}). Check it's a public iCal (.ics) link.` })
+    }
+    return reply.status(201).send({ feed: { id: feed.id, name: feed.name, platform: feed.platform, public: false, mine: true, url: feed.url }, events: synced.count })
+  })
+
+  app.patch<{ Params: { id: string }; Body: { public?: unknown } }>('/api/event-feeds/:id', async (request, reply) => {
+    if (!(await isAdminRequest(request))) return reply.status(403).send({ error: 'forbidden', message: 'Only Virvi admins can share a calendar with everyone.' })
+    if (!isUuid(request.params.id) || typeof request.body?.public !== 'boolean') return reply.status(400).send({ error: 'bad_request' })
+    const [feed] = await db.update(eventFeeds).set({ public: request.body.public }).where(eq(eventFeeds.id, request.params.id)).returning()
+    if (!feed) return reply.status(404).send({ error: 'not_found' })
+    return { feed: { id: feed.id, public: feed.public } }
+  })
+
+  app.delete<{ Params: { id: string } }>('/api/event-feeds/:id', async (request, reply) => {
+    if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
+    const [feed] = await db.select().from(eventFeeds).where(eq(eventFeeds.id, request.params.id))
+    if (!feed || (feed.addedBy !== request.user.id && !(await isAdminRequest(request)))) return reply.status(404).send({ error: 'not_found' })
+    await db.delete(eventFeeds).where(eq(eventFeeds.id, feed.id))
+    return reply.status(204).send()
+  })
+}
+

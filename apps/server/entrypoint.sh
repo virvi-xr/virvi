@@ -195,6 +195,14 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS community_max_rating TEXT NOT NULL DEFAULT 'all'\`;
         console.log('[virvi-server] community streams ensured');
       } catch(e) { console.log('[virvi-server] community streams:', e.message); }
+      // Event aggregation (LIV-90); matches eventFeeds and externalEvents in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS event_feeds (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), url TEXT NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'other', added_by UUID CONSTRAINT event_feeds_added_by_users_id_fk REFERENCES users(id) ON DELETE CASCADE, public BOOLEAN NOT NULL DEFAULT false, last_synced_at TIMESTAMPTZ, last_error TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE TABLE IF NOT EXISTS external_events (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), source_key TEXT NOT NULL, platform TEXT NOT NULL, feed_id UUID CONSTRAINT external_events_feed_id_event_feeds_id_fk REFERENCES event_feeds(id) ON DELETE CASCADE, external_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', starts_at TIMESTAMPTZ NOT NULL, ends_at TIMESTAMPTZ, image_url TEXT, location TEXT, url TEXT, organiser TEXT, categories TEXT[] NOT NULL DEFAULT '{}'::text[], attendees INTEGER, status TEXT NOT NULL DEFAULT 'active', last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE UNIQUE INDEX IF NOT EXISTS external_events_source_uq ON external_events (source_key, external_id)\`;
+        await sql\`CREATE INDEX IF NOT EXISTS external_events_starts_idx ON external_events (starts_at)\`;
+        console.log('[virvi-server] event aggregation tables ensured');
+      } catch(e) { console.log('[virvi-server] event aggregation tables:', e.message); }
       // Video captions (LIV-42); matches mediaCaptions in src/db/schema.ts
       try {
         await sql\`CREATE TABLE IF NOT EXISTS media_captions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), media_id UUID NOT NULL CONSTRAINT media_captions_media_id_media_assets_id_fk REFERENCES media_assets(id) ON DELETE CASCADE, lang TEXT NOT NULL, label TEXT NOT NULL, storage_key TEXT NOT NULL, url TEXT NOT NULL, cue_count INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;

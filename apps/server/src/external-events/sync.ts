@@ -1,0 +1,90 @@
+import { and, eq, gte, notInArray, sql } from 'drizzle-orm'
+import { db } from '../db/connection.js'
+import { eventFeeds, externalEvents } from '../db/schema.js'
+import { withLock } from '../errors/jobs.js'
+import { listDecentraland, listIcal, type NormalEvent } from './sources.js'
+
+/**
+ * The 15-minute sync of Discover's sources (LIV-90). Each source on its own: one that fails keeps its last events and
+ * doesn't stop the others. Events from the next 30 days (and any running now) are upserted; one that has gone from its
+ * source is marked cancelled, not deleted.
+ */
+export const EXTERNAL_SYNC_MS = 15 * 60_000
+const AHEAD_MS = 30 * 86_400_000
+
+async function store(sourceKey: string, platform: string, feedId: string | null, events: NormalEvent[], now: Date): Promise<number> {
+  const keep = events.filter((e) => (e.endsAt ?? e.startsAt).getTime() >= now.getTime() && e.startsAt.getTime() <= now.getTime() + AHEAD_MS)
+  for (const e of keep) {
+    await db.insert(externalEvents).values({ sourceKey, platform, feedId, ...e, status: 'active', lastSeenAt: now })
+      .onConflictDoUpdate({
+        target: [externalEvents.sourceKey, externalEvents.externalId],
+        set: { ...e, platform, status: 'active', lastSeenAt: now },
+      })
+  }
+  // Gone from the source while still upcoming: cancelled (past ones simply age out of Discover)
+  const ids = keep.map((e) => e.externalId)
+  await db.update(externalEvents).set({ status: 'cancelled' }).where(and(
+    eq(externalEvents.sourceKey, sourceKey), eq(externalEvents.status, 'active'), gte(externalEvents.startsAt, now),
+    ...(ids.length ? [notInArray(externalEvents.externalId, ids)] : []),
+  ))
+  return keep.length
+}
+
+export async function syncExternalEvents(now = new Date()): Promise<{ ok: string[]; failed: string[] }> {
+  const ok: string[] = []
+  const failed: string[] = []
+  try {
+    await store('decentraland', 'decentraland', null, await listDecentraland(), now)
+    ok.push('decentraland')
+  } catch (err) {
+    failed.push('decentraland')
+    console.error('[external-events] Decentraland sync failed:', err instanceof Error ? err.message : err)
+  }
+  for (const feed of await db.select().from(eventFeeds)) {
+    try {
+      await store(`feed:${feed.id}`, feed.platform, feed.id, await listIcal(feed.url), now)
+      await db.update(eventFeeds).set({ lastSyncedAt: now, lastError: null }).where(eq(eventFeeds.id, feed.id))
+      ok.push(feed.id)
+    } catch (err) {
+      failed.push(feed.id)
+      await db.update(eventFeeds).set({ lastError: (err instanceof Error ? err.message : String(err)).slice(0, 200) }).where(eq(eventFeeds.id, feed.id))
+    }
+  }
+  // Long past events go after 30 days
+  await db.delete(externalEvents).where(sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt}) < ${new Date(now.getTime() - AHEAD_MS).toISOString()}::timestamptz`)
+  return { ok, failed }
+}
+
+/** Syncs one feed now (just added), so it doesn't wait for the next pass. */
+export async function syncFeed(feedId: string, now = new Date()): Promise<{ ok: boolean; error: string | null; count: number }> {
+  const [feed] = await db.select().from(eventFeeds).where(eq(eventFeeds.id, feedId))
+  if (!feed) return { ok: false, error: 'not found', count: 0 }
+  try {
+    const n = await store(`feed:${feed.id}`, feed.platform, feed.id, await listIcal(feed.url), now)
+    await db.update(eventFeeds).set({ lastSyncedAt: now, lastError: null }).where(eq(eventFeeds.id, feed.id))
+    return { ok: true, error: null, count: n }
+  } catch (err) {
+    const error = (err instanceof Error ? err.message : String(err)).slice(0, 200)
+    await db.update(eventFeeds).set({ lastError: error }).where(eq(eventFeeds.id, feed.id))
+    return { ok: false, error, count: 0 }
+  }
+}
+
+export function startExternalEventSync(): () => void {
+  let running = false
+  const tick = async () => {
+    if (running) return
+    running = true
+    try {
+      await withLock('external-events', () => syncExternalEvents())
+    } catch (err) {
+      console.error('[external-events] sync failed:', err instanceof Error ? err.message : err)
+    } finally {
+      running = false
+    }
+  }
+  setTimeout(tick, 60_000).unref?.()
+  const timer = setInterval(tick, EXTERNAL_SYNC_MS)
+  return () => clearInterval(timer)
+}
+

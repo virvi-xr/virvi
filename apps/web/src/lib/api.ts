@@ -595,6 +595,13 @@ function useRealApi() {
       apiFetch<{ asset: any }>('/api/media/upload', { method: 'POST', userAction: true, body: JSON.stringify({ filename, contentType, data }) }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
+    /** Discover (LIV-90): events on other platforms, and the calendars behind them. */
+    getExternalEvents: (query = '') => apiFetch<{ events: import('./discover').DiscoverEvent[] }>(`/api/external-events${query}`),
+    getEventFeeds: () => apiFetch<{ feeds: import('./discover').EventFeed[] }>('/api/event-feeds'),
+    addEventFeed: (body: { name: string; url: string; platform: string }) =>
+      apiFetch<{ feed: import('./discover').EventFeed; events: number }>('/api/event-feeds', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    setEventFeedPublic: (id: string, isPublic: boolean) => apiFetch(`/api/event-feeds/${id}`, { method: 'PATCH', userAction: true, body: JSON.stringify({ public: isPublic }) }),
+    deleteEventFeed: (id: string) => apiFetch(`/api/event-feeds/${id}`, { method: 'DELETE' }),
     /** Community streams (LIV-163). */
     listCommunityStreams: (maxRating?: string) => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>(`/api/community-streams${maxRating ? `?maxRating=${encodeURIComponent(maxRating)}` : ''}`),
     myCommunityStreams: () => apiFetch<{ streams: import('./community-streams').MyCommunityStream[] }>('/api/community-streams/mine'),

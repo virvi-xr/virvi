@@ -12,7 +12,7 @@ import {
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
-  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams } from '../src/db/schema.js'
+  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -73,6 +73,7 @@ async function fixtures() {
   const [media] = await db.insert(mediaAssets).values({ ownerId: b.id, filename: 'b.png', contentType: 'image/png', sizeBytes: 1, storageKey: 'media/b/b.png', publicUrl: 'https://cdn.example/b.png' }).returning()
   const [bVideo] = await db.insert(mediaAssets).values({ ownerId: b.id, filename: 'b.mp4', contentType: 'video/mp4', sizeBytes: 1, storageKey: 'media/b/b.mp4', publicUrl: 'https://cdn.example/b.mp4' }).returning()
   const [bCaption] = await db.insert(mediaCaptions).values({ mediaId: bVideo.id, lang: 'en', label: 'English', storageKey: 'media/b/captions/en.vtt', url: 'https://cdn.example/en.vtt', cueCount: 1 }).returning()
+  const [bFeed] = await db.insert(eventFeeds).values({ url: 'https://cal.example/b.ics', name: 'B cal', addedBy: b.id }).returning()
   const [bStream] = await db.insert(communityStreams).values({ ownerId: b.id, kind: 'outside', url: 'https://cdn.example/b.m3u8', name: 'B stream', rating: 'all', consentVersion: 1, consentedAt: new Date() }).returning()
   const [libraryItem] = await db.insert(sceneLibrary).values({ sceneId: scene.id, mediaAssetId: media.id, addedBy: b.id }).returning()
   const [org] = await db.insert(organizations).values({ name: 'B org', slug: `b-org-${b.id.slice(0, 8)}`, billingOwnerId: b.id }).returning()
@@ -241,7 +242,7 @@ async function fixtures() {
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -541,6 +542,8 @@ const CASES: Case[] = [
   { route: 'POST /api/admin/assets/:id/takedown', url: (f) => `/api/admin/assets/${f.asset.id}/takedown`, body: () => ({ reason: 'x' }) },
   { route: 'POST /api/admin/asset-reports/:id/dismiss', url: (f) => `/api/admin/asset-reports/${f.asset.id}/dismiss` },
   { route: 'DELETE /api/media/:assetId', url: (f) => `/api/media/${f.media.id}` },
+  { route: 'PATCH /api/event-feeds/:id', url: (f) => `/api/event-feeds/${f.bFeed.id}`, body: () => ({ public: true }) },
+  { route: 'DELETE /api/event-feeds/:id', url: (f) => `/api/event-feeds/${f.bFeed.id}` },
   { route: 'PATCH /api/community-streams/:id', url: (f) => `/api/community-streams/${f.bStream.id}`, body: () => ({ name: 'Taken' }) },
   { route: 'POST /api/community-streams/:id/withdraw', url: (f) => `/api/community-streams/${f.bStream.id}/withdraw` },
   { route: 'POST /api/admin/community-streams/:id/review', url: (f) => `/api/admin/community-streams/${f.bStream.id}/review`, body: () => ({ action: 'approve' }) },
@@ -670,7 +673,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
 
 // Every table holding B's fixtures; a refused request must leave all of them as they were.
 const TABLES = [
-  users, mediaCaptions, communityStreams, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
+  users, mediaCaptions, communityStreams, eventFeeds, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
   uploadTokens, platformCallbacks, analyticsScenes, locationSetups, hyperfyWorlds, hyperfyPairings, arSpaces, arFloors, arMarkers, arAdjustments, arDevices, roomScans, roomSets,

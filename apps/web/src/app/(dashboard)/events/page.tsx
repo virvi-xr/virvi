@@ -12,6 +12,8 @@ import { ArrowUpRightIcon, CalendarIcon, ChevronDownIcon, PlusIcon } from '@/com
 import { Badge, EmptyState, InlineDescription, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, Skeleton, type Tone } from '@/components/ui'
 import { countLabel, plural } from '@/lib/format'
 import { dateParts, eventTiming, listEvents, type EventFilter, type EventSort, type EventTiming } from '@/lib/events'
+import { Discover } from '@/components/events/Discover'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 export default function EventsPage() {
   return (
@@ -115,8 +117,34 @@ function EventsContent() {
   // ── List view ──────────────────────────────────────────────────────────────
   const shown = listEvents(events, query, filter, sort)
 
+  // Your events, or Discover (LIV-90): what's on in other worlds; the tab lives in the URL (?tab=discover)
+  const discover = searchParams.get('tab') === 'discover'
+  const tabs = (
+    <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Events" onKeyDown={rovingKeys}>
+      {([['Your events', false], ['Discover', true]] as const).map(([label, value], i) => (
+        <button key={label} id={`events-tab-${value ? 'discover' : 'mine'}`} type="button" role="tab" aria-selected={discover === value}
+          tabIndex={rovingTabIndex(discover === value, i, true)} onClick={() => router.replace(value ? `${prefix}/events?tab=discover` : `${prefix}/events`)}
+          className={`rounded px-3 py-1.5 ${discover === value ? 'bg-white/[0.06] text-white' : 'text-gray-400 hover:text-white'}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+  if (discover) {
+    return (
+      <div className="mx-auto max-w-7xl">
+        {tabs}
+        <div id="events-panel" role="tabpanel" aria-labelledby="events-tab-discover">
+          <PageHeader crumbs={['Workspace', 'Events']} title="Discover" subtitle="Events in other worlds." />
+          <Discover />
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto max-w-7xl">
+      {tabs}
       <PageHeader
         crumbs={['Workspace', 'Events']}
         title="Events"
