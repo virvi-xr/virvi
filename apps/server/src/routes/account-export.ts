@@ -1,6 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { authenticate } from '../middleware/auth.js'
 import { buildAccountExport } from '../services/export/account.js'
+import { IMPORT_LIMITS, ImportError, importExport, readExport } from '../services/export/import.js'
+import { config } from '../config.js'
 import { utcStamp, zipFiles } from '../services/dcl/deployed-files.js'
 
 /**
@@ -18,5 +20,24 @@ export default async function accountExportRoutes(app: FastifyInstance) {
       .header('Content-Disposition', `attachment; filename="virvi-export-${utcStamp(new Date())}.zip"`)
       .header('Cache-Control', 'private, no-store')
       .send(zipFiles(files))
+  })
+
+  // POST /api/me/import — a Virvi export, imported as the signed-in account's own. Self-hosted servers only: moving
+  // off virvi.io is what it's for, and virvi.io's own scenes come from its own export, not a file.
+  app.register(async (scope) => {
+    scope.addContentTypeParser('application/zip', { parseAs: 'buffer', bodyLimit: IMPORT_LIMITS.zipBytes }, (_req, body, done) => done(null, body))
+    scope.post('/api/me/import', { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
+      if (config.mode === 'cloud') return reply.status(404).send({ error: 'not_found', message: 'Importing an export is for self-hosted Virvi servers.' })
+      const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; trial?: boolean }
+      if (!u.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.trial) return reply.status(403).send({ error: 'account_required', message: 'Sign in to the dashboard to import an export.' })
+      if (!Buffer.isBuffer(request.body)) return reply.status(415).send({ error: 'zip_required', message: 'Send the export zip as application/zip.' })
+      try {
+        const result = await importExport(readExport(new Uint8Array(request.body)), u.id)
+        return reply.send(result)
+      } catch (e) {
+        if (e instanceof ImportError) return reply.status(e.code === 'too_big' ? 413 : 400).send({ error: e.code, message: e.message })
+        throw e
+      }
+    })
   })
 }

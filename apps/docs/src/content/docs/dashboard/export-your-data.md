@@ -42,6 +42,22 @@ shasum -a 256 events.csv
 
 The manifest's `format` is `virvi-account-export` and its `version` is `1`. A later version may add files, but it won't change what these ones mean.
 
+## Move to a self-hosted server
+
+A [self-hosted Virvi server](/docs/self-hosting/overview/) can import an export. Sign in to it, go to **Settings**, find **Import a Virvi export**, and choose the zip. Only self-hosted servers have this card.
+
+- **What comes in:** scenes (presets, items and their copies, rules, preset schedules, and each scene code version's source files) and events, with the scenes each event uses. They become the signed-in account's own.
+- **New ids:** every scene, item and event gets a new id, and rules and schedules are updated to point at them. The original on the other server stays as it is. Importing the same file twice makes two copies.
+- **Checked first:** each file must match its checksum in `manifest.json`. If any file was changed or damaged, or any part can't be imported, nothing is imported.
+- **Code versions** come in as source files. They need building again on the new server before they can deploy.
+- **Uploaded files** stay where they are: items keep pointing at their old addresses. To move them too, download them from `assets.csv` while your old account is open, upload them to the new server's Media Library, and update the items.
+
+What doesn't come in, and what to do instead:
+
+- **Where scenes deploy.** Connect each scene to its Decentraland World or parcels, or its Hyperfy world, again from the new server.
+- **BEATs and giveaways.** BEATs live on the blockchain and their pages stay with the server that issued them. Giveaways keep their wallets on the server that made them.
+- **Analytics, API keys, webhooks and Hyperfy world keys.** Make new ones on the new server.
+
 ## Before you delete your account
 
 Deleting your account is in **Settings**, under **Delete account**. It can't be undone, so export first. Then do these, in this order:

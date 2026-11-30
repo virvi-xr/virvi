@@ -926,6 +926,17 @@ function useRealApi() {
       return { blob: await res.blob(), filename: m?.[1] ?? `deploy-${deploymentId}.zip` }
     },
 
+    /** LIV-249: a Virvi export, imported as this account's own (self-hosted servers only). */
+    importAccountExport: async (file: Blob): Promise<{ scenes: number; events: number; elements: number; skipped: string[] }> => {
+      const res = await fetch(`${API_URL}/api/me/import`, { method: 'POST', headers: requestHeaders(token, { headers: { 'Content-Type': 'application/zip' } }), body: file })
+      const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      if (!res.ok) {
+        dropDeadSession(res.status, body)
+        throw Object.assign(new Error(body.error || `API error ${res.status}`), { status: res.status, body })
+      }
+      return body
+    },
+
     /** LIV-249: everything the account owns, as JSON and CSV with a SHA-256 manifest. */
     downloadAccountExport: async (): Promise<{ blob: Blob; filename: string }> => {
       const res = await fetch(`${API_URL}/api/me/export.zip`, { headers: requestHeaders(token, {}) })

@@ -3,6 +3,7 @@ import { useApi } from '@/lib/api'
 import { ErrorPromptSetting } from './ErrorPromptSetting'
 import { PrivacySetting } from './PrivacySetting'
 import { ExportData } from './ExportData'
+import { ImportExport } from './ImportExport'
 import { NotificationSettings } from './NotificationSettings'
 import { AssistantActivity } from './AssistantActivity'
 import { memberLabel, type OrgMember, type OrgSummary } from '@/lib/orgs'
@@ -368,6 +369,8 @@ export default function SettingsPage() {
           <PrivacySetting />
 
           <ExportData />
+
+          <ImportExport />
 
           <NotificationSettings />
 
