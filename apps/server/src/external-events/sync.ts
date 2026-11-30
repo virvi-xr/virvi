@@ -3,6 +3,7 @@ import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { withLock } from '../errors/jobs.js'
 import { listDecentraland, listIcal, type NormalEvent } from './sources.js'
+import { notifyChangedListings } from './links.js'
 
 /**
  * The 15-minute sync of Discover's sources (LIV-90). Each source on its own: one that fails keeps its last events and
@@ -50,6 +51,8 @@ export async function syncExternalEvents(now = new Date()): Promise<{ ok: string
       await db.update(eventFeeds).set({ lastError: (err instanceof Error ? err.message : String(err)).slice(0, 200) }).where(eq(eventFeeds.id, feed.id))
     }
   }
+  // Owners of events linked to listings that moved or were cancelled hear about it (LIV-90 part 2)
+  await notifyChangedListings().catch((err) => console.error('[external-events] change notices failed:', err instanceof Error ? err.message : err))
   // Long past events go after 30 days
   await db.delete(externalEvents).where(sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt}) < ${new Date(now.getTime() - AHEAD_MS).toISOString()}::timestamptz`)
   return { ok, failed }

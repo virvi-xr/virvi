@@ -21,7 +21,7 @@ describe('entrypoint fallback: event_feeds, external_events (LIV-90)', () => {
     await db.execute(sql.raw(`DROP SCHEMA IF EXISTS ${S} CASCADE; CREATE SCHEMA ${S}`))
     try {
       for (let i = 0; i < 2; i++) for (const q of fallbackSql()) await db.execute(sql.raw(`SET search_path TO ${S}, public; ${q}`))
-      for (const table of ['event_feeds', 'external_events']) {
+      for (const table of ['event_feeds', 'external_events', 'event_external_links']) {
         const q = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = ${table} ORDER BY column_name`)
         expect(await q(S)).toEqual(await q('public'))
         const idx = (schema: string) => db.execute(sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${schema} AND tablename = ${table} ORDER BY indexname`)

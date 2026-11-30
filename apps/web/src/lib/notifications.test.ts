@@ -99,3 +99,14 @@ describe('BEAT and giveaway notices (LIV-30)', () => {
       .toEqual({ text: 'Hat drop: your item was sent to your wallet. It shows in Decentraland once it settles.', href: '/collection' })
   })
 })
+
+describe('listing change notices (LIV-90)', () => {
+  it('say what happened and open the event', async () => {
+    const { notificationText } = await import('./notifications')
+    const base = { kind: 'event_listing_changed', gone: false, open: false }
+    expect(notificationText({ ...base, data: { eventId: 'e1', eventName: 'Gig', listingTitle: 'Rush', platform: 'decentraland', cancelled: false } }))
+      .toEqual({ text: "Rush moved on Decentraland. Check Gig's times.", href: '/events?id=e1' })
+    expect(notificationText({ ...base, data: { eventId: 'e1', eventName: 'Gig', listingTitle: 'Rush', platform: 'vrchat', cancelled: true } }).text)
+      .toBe("Rush was cancelled on VRChat. Gig hasn't changed.")
+  })
+})

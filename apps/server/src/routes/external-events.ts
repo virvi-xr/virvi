@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply } from 'fastify'
 import { and, asc, eq, gte, ilike, lte, or, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
@@ -6,6 +6,9 @@ import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { syncFeed } from '../external-events/sync.js'
+import { acknowledgeListing, createEventFromListing, LinkError, linkedListings, linkListing, matchListing, unlinkListing } from '../external-events/links.js'
+import { mayUseEvent } from './events.js'
+import { events } from '../db/schema.js'
 
 /**
  * Discover (LIV-90): upcoming events on other platforms. Decentraland's for everyone; iCal feeds for whoever added them,
@@ -88,5 +91,32 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     await db.delete(eventFeeds).where(eq(eventFeeds.id, feed.id))
     return reply.status(204).send()
   })
-}
 
+  // ── Linking Virvi events to listings (LIV-90 part 2) ──
+  const fail = (reply: FastifyReply, e: unknown) => {
+    if (e instanceof LinkError) return reply.status(e.status).send({ error: e.code, message: e.message })
+    throw e
+  }
+  app.post<{ Params: { id: string } }>('/api/external-events/:id/create-event', async (request, reply) => {
+    try { return reply.status(201).send({ event: await createEventFromListing(request.user, request.params.id) }) } catch (e) { return fail(reply, e) }
+  })
+  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/external-links', async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    const ev = await db.query.events.findFirst({ where: eq(events.id, request.params.eventId) })
+    if (!ev) return reply.status(404).send({ error: 'Event not found' })
+    if (!mayUseEvent(ev, request.user)) return reply.status(403).send({ error: 'Forbidden' })
+    return { links: await linkedListings(ev.id) }
+  })
+  app.post<{ Params: { eventId: string }; Body: { externalEventId?: unknown; url?: unknown; relation?: unknown } }>('/api/events/:eventId/external-links', async (request, reply) => {
+    try { return reply.status(201).send({ link: await linkListing(request.user, request.params.eventId, request.body ?? {}) }) } catch (e) { return fail(reply, e) }
+  })
+  app.delete<{ Params: { eventId: string; linkId: string } }>('/api/events/:eventId/external-links/:linkId', async (request, reply) => {
+    try { await unlinkListing(request.user, request.params.eventId, request.params.linkId); return reply.status(204).send() } catch (e) { return fail(reply, e) }
+  })
+  app.post<{ Params: { eventId: string; linkId: string } }>('/api/events/:eventId/external-links/:linkId/match', async (request, reply) => {
+    try { await matchListing(request.user, request.params.eventId, request.params.linkId); return { ok: true } } catch (e) { return fail(reply, e) }
+  })
+  app.post<{ Params: { eventId: string; linkId: string } }>('/api/events/:eventId/external-links/:linkId/keep', async (request, reply) => {
+    try { await acknowledgeListing(request.user, request.params.eventId, request.params.linkId); return { ok: true } } catch (e) { return fail(reply, e) }
+  })
+}

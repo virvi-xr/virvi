@@ -39,3 +39,20 @@ export function discoverQuery(f: { q: string; platform: string; live: boolean })
   const s = p.toString()
   return s ? `?${s}` : ''
 }
+
+/** An event's link to a listing elsewhere (LIV-90 part 2), and what changed since the owner last looked. */
+export interface ListingLink {
+  id: string
+  relation: 'mirrors' | 'related' | 'published'
+  listing: { id: string; platform: string; title: string; startsAt: string; endsAt: string | null; url: string | null; location: string | null; status: 'active' | 'cancelled' }
+  changed: { times: boolean; cancelled: boolean; wasStartsAt: string; wasEndsAt: string | null }
+}
+
+/** The banner for a changed listing, in the viewer's time zone; null when nothing changed. */
+export function listingChangeLine(l: ListingLink, locale?: string, timeZone?: string): string | null {
+  const where = platformLabel(l.listing.platform)
+  if (l.changed.cancelled) return `This event was cancelled on ${where}. Your event hasn't changed.`
+  if (!l.changed.times) return null
+  const when = (iso: string) => discoverWhen({ startsAt: iso, endsAt: null, live: false }, locale, timeZone)
+  return `It moved on ${where}: now ${when(l.listing.startsAt)} (was ${when(l.changed.wasStartsAt)}). Your event hasn't changed.`
+}

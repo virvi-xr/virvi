@@ -17,6 +17,8 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'beat_minted' | 'giveaway_sent'
   // LIV-163: support reviewed a community stream (or an edit to one)
   | 'community_stream'
+  // LIV-90: a listing elsewhere that an event is linked to moved or was cancelled
+  | 'event_listing_changed'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
@@ -253,6 +255,11 @@ export async function notifyTakedown(ownerId: string | null, asset: { id: string
 /** A creator hears how the review of their community stream (or an edit to it) went (LIV-163). Never throws. */
 export async function notifyCommunityStreamReviewed(ownerId: string, s: { id: string; name: string; action: 'approve' | 'reject' | 'changes' | 'suspend'; edit: boolean; note: string | null }): Promise<void> {
   await quietly('community stream', () => notify(ownerId, 'community_stream', { streamId: s.id, streamName: s.name, action: s.action, edit: s.edit, note: s.note }))
+}
+
+/** An event's owner hears that the listing it's linked to moved or was cancelled (LIV-90). Never throws. */
+export async function notifyListingChanged(ownerId: string, d: { eventId: string; eventName: string; listingTitle: string; platform: string; cancelled: boolean }): Promise<void> {
+  await quietly('listing change', () => notify(ownerId, 'event_listing_changed', d))
 }
 
 /** The owner hears how their appeal went (LIV-34). Never throws. */

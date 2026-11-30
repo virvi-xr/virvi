@@ -11,3 +11,14 @@ describe('Discover (LIV-90)', () => {
     expect(platformLabel('mystery')).toBe('Other')
   })
 })
+
+describe('linked listings (LIV-90 part 2)', () => {
+  it('says what changed', async () => {
+    const { listingChangeLine } = await import('./discover')
+    const base = { id: 'l', relation: 'mirrors' as const, listing: { id: 'x', platform: 'decentraland', title: 'Rush', startsAt: '2026-12-06T20:00:00Z', endsAt: null, url: null, location: null, status: 'active' as const } }
+    expect(listingChangeLine({ ...base, changed: { times: false, cancelled: false, wasStartsAt: '2026-12-06T20:00:00Z', wasEndsAt: null } })).toBeNull()
+    expect(listingChangeLine({ ...base, changed: { times: true, cancelled: false, wasStartsAt: '2026-12-05T20:00:00Z', wasEndsAt: null } }, 'en-US', 'UTC'))
+      .toBe("It moved on Decentraland: now Sun, Dec 6, 20:00 (was Sat, Dec 5, 20:00). Your event hasn't changed.")
+    expect(listingChangeLine({ ...base, changed: { times: false, cancelled: true, wasStartsAt: '', wasEndsAt: null } })).toBe("This event was cancelled on Decentraland. Your event hasn't changed.")
+  })
+})

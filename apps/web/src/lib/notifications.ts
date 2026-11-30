@@ -10,7 +10,7 @@ const packageWord = (category: string) => (category === 'building' || category.s
  */
 export type NotificationItem = {
   id: string
-  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | string
+  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | 'event_listing_changed' | string
   data: Record<string, unknown>
   createdAt: string
   updatedAt: string
@@ -64,6 +64,14 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     case 'beat_minted': {
       const wallet = typeof d.wallet === 'string' && /^0x[0-9a-fA-F]{40}$/.test(d.wallet) ? d.wallet : null
       return { text: `Your BEAT ${str(d.beatName, 'from an event')} is in your wallet${wallet ? ` ${shortAddress(wallet)}` : ''}`, href: wallet ? walletPageHref(wallet) : null }
+    }
+    case 'event_listing_changed': {
+      const ev = str(d.eventName, 'Your event')
+      const where = typeof d.platform === 'string' ? ({ decentraland: 'Decentraland', vrchat: 'VRChat', secondlife: 'Second Life' } as Record<string, string>)[d.platform] ?? 'another platform' : 'another platform'
+      const href = typeof d.eventId === 'string' && d.eventId ? `/events?id=${d.eventId}` : '/events'
+      return d.cancelled
+        ? { text: `${str(d.listingTitle, 'The listing')} was cancelled on ${where}. ${ev} hasn't changed.`, href }
+        : { text: `${str(d.listingTitle, 'The listing')} moved on ${where}. Check ${ev}'s times.`, href }
     }
     case 'community_stream': {
       const name = str(d.streamName, 'Your stream')

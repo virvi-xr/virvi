@@ -595,6 +595,25 @@ export const events = pgTable('events', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+/**
+ * LIV-90: a Virvi event linked to a listing elsewhere (`mirrors`: the same event; `related`; `published`: Virvi made it).
+ * `seen*` is the listing as the owner last saw it: when the listing moves or is cancelled, the event page offers
+ * Update to match, and the owner hears about it once (`notifiedFor`). Virvi never changes the event by itself.
+ */
+export const eventExternalLinks = pgTable('event_external_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  eventId: uuid('event_id').notNull().references(() => events.id, { onDelete: 'cascade' }),
+  externalEventId: uuid('external_event_id').notNull().references(() => externalEvents.id, { onDelete: 'cascade' }),
+  relation: text('relation').$type<'mirrors' | 'related' | 'published'>().notNull().default('mirrors'),
+  seenStartsAt: timestamp('seen_starts_at', { withTimezone: true }).notNull(),
+  seenEndsAt: timestamp('seen_ends_at', { withTimezone: true }),
+  seenStatus: text('seen_status').notNull().default('active'),
+  notifiedFor: text('notified_for'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pairUq: uniqueIndex('event_external_links_pair_uq').on(t.eventId, t.externalEventId),
+}))
+
 export const eventsRelations = relations(events, ({ one, many }) => ({
   owner: one(users, {
     fields: [events.ownerId],

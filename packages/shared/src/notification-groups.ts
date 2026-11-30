@@ -21,6 +21,12 @@ export const NOTIFICATION_GROUPS = [
     description: 'When a BEAT or a giveaway item reaches your wallet',
     kinds: ['beat_minted', 'giveaway_sent'],
   },
+  {
+    id: 'linked_events',
+    label: 'Events elsewhere',
+    description: 'When a listing on another platform that one of your events is linked to moves or is cancelled',
+    kinds: ['event_listing_changed'],
+  },
 ] as const
 
 export type NotificationGroupId = (typeof NOTIFICATION_GROUPS)[number]['id']

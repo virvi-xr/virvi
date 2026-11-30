@@ -26,4 +26,11 @@ Virvi checks them every 15 minutes and lists the next 30 days. An event taken do
 
 You can add up to 20. **Remove** takes one off. For a repeating event in a calendar, Discover shows its first time.
 
-Coming next: making a Virvi event from one of these, linking your events to them, and publishing your events to Decentraland's calendar.
+## Linking your events
+
+- **Create Virvi event from this**, on a Discover event, makes a Virvi event with its name, description and times, already linked to it, and opens it so you can connect scenes, giveaways, presets and showings.
+- On any of your events, **Listings elsewhere** shows the listings it's linked to. **Link to an event elsewhere** searches Discover; **Unlink** takes one off.
+
+If a linked listing moves, the event page says so: "It moved on Decentraland: now Sun, Dec 6, 20:00 (was Sat, Dec 5, 20:00). Your event hasn't changed." **Update to match** moves your event (and the presets and showings that follow it) to the new times; **Keep mine** leaves it as it is. A cancelled listing says so too. Virvi never changes your event by itself. You also get a notice in the bell, once per change, unless you turn off **Events elsewhere** in Settings → Notifications.
+
+Coming next: publishing your events to Decentraland's calendar.

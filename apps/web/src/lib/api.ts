@@ -602,6 +602,12 @@ function useRealApi() {
       apiFetch<{ feed: import('./discover').EventFeed; events: number }>('/api/event-feeds', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     setEventFeedPublic: (id: string, isPublic: boolean) => apiFetch(`/api/event-feeds/${id}`, { method: 'PATCH', userAction: true, body: JSON.stringify({ public: isPublic }) }),
     deleteEventFeed: (id: string) => apiFetch(`/api/event-feeds/${id}`, { method: 'DELETE' }),
+    createEventFromListing: (externalEventId: string) => apiFetch<{ event: any }>(`/api/external-events/${externalEventId}/create-event`, { method: 'POST', userAction: true }),
+    getEventListings: (eventId: string) => apiFetch<{ links: import('./discover').ListingLink[] }>(`/api/events/${eventId}/external-links`),
+    linkEventListing: (eventId: string, body: { externalEventId?: string; url?: string }) => apiFetch(`/api/events/${eventId}/external-links`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    unlinkEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}`, { method: 'DELETE' }),
+    matchEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/match`, { method: 'POST', userAction: true }),
+    keepEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/keep`, { method: 'POST', userAction: true }),
     /** Community streams (LIV-163). */
     listCommunityStreams: (maxRating?: string) => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>(`/api/community-streams${maxRating ? `?maxRating=${encodeURIComponent(maxRating)}` : ''}`),
     myCommunityStreams: () => apiFetch<{ streams: import('./community-streams').MyCommunityStream[] }>('/api/community-streams/mine'),

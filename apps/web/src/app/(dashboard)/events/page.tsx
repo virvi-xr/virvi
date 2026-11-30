@@ -14,6 +14,7 @@ import { countLabel, plural } from '@/lib/format'
 import { dateParts, eventTiming, listEvents, type EventFilter, type EventSort, type EventTiming } from '@/lib/events'
 import { Discover } from '@/components/events/Discover'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import { LinkedListings } from '@/components/events/LinkedListings'
 
 export default function EventsPage() {
   return (
@@ -548,6 +549,8 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
           </div>
         )}
       </div>
+
+      <LinkedListings eventId={eventId} onEventChanged={() => void loadEvent()} />
 
       <EventShowChecklist eventId={eventId} />
 

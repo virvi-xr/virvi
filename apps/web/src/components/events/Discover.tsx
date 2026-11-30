@@ -1,6 +1,7 @@
 'use client'
 // Discover (LIV-90): upcoming events on other metaverse platforms, and the calendars they come from.
 import { useCallback, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { discoverQuery, discoverWhen, platformLabel, type DiscoverEvent, type EventFeed } from '@/lib/discover'
@@ -20,6 +21,16 @@ export function Discover() {
   const [error, setError] = useState<string | null>(null)
   const [feeds, setFeeds] = useState<EventFeed[]>([])
   const [adding, setAdding] = useState(false)
+  const router = useRouter()
+  /** A Virvi event made from a listing (LIV-90 part 2), opened so scenes and giveaways can be connected. */
+  const makeEvent = async (id: string) => {
+    try {
+      const { event } = await api.createEventFromListing(id)
+      router.push(`/events?id=${event.id}`)
+    } catch (err: any) {
+      setError(err?.body?.message ?? "Couldn't make the event.")
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -74,11 +85,14 @@ export function Discover() {
                 <p className="mt-1 font-medium text-white">{e.title}</p>
                 <p className="truncate text-xs text-gray-400">{[e.organiser, e.location, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(' · ')}</p>
                 <p className="mt-1 text-xs text-gray-500">From {e.source}</p>
-                {e.url && (
-                  <a href={e.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">
-                    Go there <ArrowUpRightIcon size={12} />
-                  </a>
-                )}
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                  {e.url && (
+                    <a href={e.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">
+                      Go there <ArrowUpRightIcon size={12} />
+                    </a>
+                  )}
+                  <button type="button" onClick={() => makeEvent(e.id)} className="text-xs text-gray-300 underline underline-offset-2 hover:text-white">Create Virvi event from this</button>
+                </div>
               </div>
             </li>
           ))}
