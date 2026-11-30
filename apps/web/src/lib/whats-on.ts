@@ -18,6 +18,7 @@ export interface PublicEvent {
 export const WO_PLATFORMS: Record<string, { name: string; tone: string }> = {
   decentraland: { name: 'Decentraland', tone: 'var(--wo-dcl)' },
   secondlife: { name: 'Second Life', tone: 'var(--wo-sl)' },
+  hyperfy: { name: 'Hyperfy', tone: 'var(--wo-hf)' },
   vrchat: { name: 'VRChat', tone: 'var(--wo-vrc)' },
   other: { name: 'Other worlds', tone: 'var(--wo-other)' },
 }
@@ -99,4 +100,20 @@ export function eventIcs(e: PublicEvent, pageUrl: string, stamp = new Date()): s
 export function eventIdFromPath(path: string): string | null {
   const m = /^\/whats-on\/([0-9a-f-]{36})\/?$/i.exec(path)
   return m ? m[1].toLowerCase() : null
+}
+
+/** A Virvi event's listing on What's on (GET/PUT /api/events/:id/listing). */
+export interface EventListing {
+  listed: boolean
+  goUrl: string | null
+  place: { platform: string; location: string | null; url: string | null }
+  problems: string[]
+  publicUrl: string | null
+}
+
+/** "Listed as Hyperfy, at Club World. Go there opens https://club.virvi.world/." */
+export function listingWhere(place: EventListing['place']): string {
+  const world = place.platform === 'other' ? 'somewhere else' : woPlatform(place.platform).name
+  const at = place.location ? `, at ${place.location}` : ''
+  return `Listed as ${world}${at}. ${place.url ? `Go there opens ${place.url}.` : 'There is no Go there link yet.'}`
 }

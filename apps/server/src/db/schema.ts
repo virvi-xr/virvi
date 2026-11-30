@@ -592,6 +592,10 @@ export const events = pgTable('events', {
   startTime: timestamp('start_time', { withTimezone: true }),
   endTime: timestamp('end_time', { withTimezone: true }),
   timezone: text('timezone').default('UTC'),
+  /** Listed on the public What's on board (LIV-244): off until the owner turns it on. */
+  listedPublic: boolean('listed_public').notNull().default(false),
+  /** Where visitors go, when Virvi can't tell from the event's scenes (a self-run Hyperfy world, a stream page). https only. */
+  goUrl: text('go_url'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })

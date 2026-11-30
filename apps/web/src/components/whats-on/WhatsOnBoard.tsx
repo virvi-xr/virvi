@@ -6,7 +6,7 @@ import { boardSections, filterEvents, isOn, WO_PLATFORMS, type PublicEvent } fro
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
 
-const ORDER = ['decentraland', 'secondlife', 'vrchat', 'other']
+const ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'other']
 
 export function WhatsOnBoard() {
   const [events, setEvents] = useState<PublicEvent[] | null>(null)

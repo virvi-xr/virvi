@@ -546,6 +546,8 @@ const CASES: Case[] = [
   { route: 'POST /api/admin/asset-reports/:id/dismiss', url: (f) => `/api/admin/asset-reports/${f.asset.id}/dismiss` },
   { route: 'DELETE /api/media/:assetId', url: (f) => `/api/media/${f.media.id}` },
   { route: 'POST /api/external-events/:id/create-event', url: (f) => `/api/external-events/${f.bPrivateListing.id}/create-event` },
+  { route: 'GET /api/events/:eventId/listing', url: (f) => `/api/events/${f.event.id}/listing` },
+  { route: 'PUT /api/events/:eventId/listing', url: (f) => `/api/events/${f.event.id}/listing`, body: () => ({ listed: true }) },
   { route: 'GET /api/events/:eventId/decentraland', url: (f) => `/api/events/${f.event.id}/decentraland` },
   { route: 'POST /api/events/:eventId/decentraland', url: (f) => `/api/events/${f.event.id}/decentraland`, body: () => ({ headers: { 'x-identity-auth-chain-0': '{}', 'x-identity-timestamp': '1', 'x-identity-metadata': '{}' } }) },
   { route: 'GET /api/events/:eventId/external-links', url: (f) => `/api/events/${f.event.id}/external-links` },

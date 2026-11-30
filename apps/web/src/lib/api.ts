@@ -607,6 +607,8 @@ function useRealApi() {
     linkEventListing: (eventId: string, body: { externalEventId?: string; url?: string }) => apiFetch(`/api/events/${eventId}/external-links`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     unlinkEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}`, { method: 'DELETE' }),
     matchEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/match`, { method: 'POST', userAction: true }),
+    getEventListing: (eventId: string) => apiFetch<import('./whats-on').EventListing>(`/api/events/${eventId}/listing`),
+    setEventListing: (eventId: string, body: { listed?: boolean; goUrl?: string }) => apiFetch<import('./whats-on').EventListing>(`/api/events/${eventId}/listing`, { method: 'PUT', userAction: true, body: JSON.stringify(body) }),
     getDclPublish: (eventId: string) => apiFetch<import('./dcl-events').DclPublishPrep>(`/api/events/${eventId}/decentraland`),
     publishToDcl: (eventId: string, headers: Record<string, string>) => apiFetch<{ published: { externalId: string; status: string; url: string | null } }>(`/api/events/${eventId}/decentraland`, { method: 'POST', userAction: true, body: JSON.stringify({ headers }) }),
     keepEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/keep`, { method: 'POST', userAction: true }),

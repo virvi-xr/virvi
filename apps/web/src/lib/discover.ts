@@ -1,5 +1,5 @@
 /** Discover (LIV-90): upcoming events on other platforms, as the dashboard shows them. */
-export type DiscoverPlatform = 'decentraland' | 'vrchat' | 'secondlife' | 'other'
+export type DiscoverPlatform = 'decentraland' | 'hyperfy' | 'vrchat' | 'secondlife' | 'other'
 
 export interface DiscoverEvent {
   id: string
@@ -20,10 +20,10 @@ export interface DiscoverEvent {
 
 export interface EventFeed { id: string; name: string; platform: string; public: boolean; mine: boolean; url: string | null; lastSyncedAt: string | null; lastError: string | null }
 
-export const PLATFORM_LABELS: Record<string, string> = { decentraland: 'Decentraland', vrchat: 'VRChat', secondlife: 'Second Life', other: 'Other' }
+export const PLATFORM_LABELS: Record<string, string> = { decentraland: 'Decentraland', hyperfy: 'Hyperfy', vrchat: 'VRChat', secondlife: 'Second Life', other: 'Other' }
 export const platformLabel = (p: string) => PLATFORM_LABELS[p] ?? 'Other'
 
-const PLATFORM_ORDER = ['decentraland', 'secondlife', 'vrchat', 'other']
+const PLATFORM_ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'other']
 
 /** The platforms to offer: those with something coming up, plus the one chosen (so it can be cleared). */
 export function platformOptions(counts: Record<string, number> | undefined, chosen: string): Array<{ value: string; label: string }> {

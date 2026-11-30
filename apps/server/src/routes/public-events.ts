@@ -4,6 +4,7 @@ import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
+import { publicVirviEvents } from '../external-events/virvi-listings.js'
 
 /**
  * What's on (LIV-244): the public, signed-out side of Discover. Only public sources: the built-in ones (Decentraland,
@@ -12,7 +13,7 @@ import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js
  */
 const CACHE_MS = 60_000
 const AHEAD_DAYS = 14
-const PLATFORMS = ['decentraland', 'vrchat', 'secondlife', 'other']
+const PLATFORMS = ['decentraland', 'hyperfy', 'vrchat', 'secondlife', 'other']
 
 export interface PublicEvent {
   id: string
@@ -54,7 +55,9 @@ export async function publicEvents(now = new Date()): Promise<PublicEvent[]> {
       sql`${externalEvents.startsAt} <= ${new Date(now.getTime() + AHEAD_DAYS * 86_400_000).toISOString()}::timestamptz`,
     ))
     .orderBy(asc(externalEvents.startsAt)).limit(500)
-  const events = rows.map(({ e, feedName }) => shape(e, feedName))
+  // Virvi's own events their owners list (LIV-244), among the rest by start time
+  const own = await publicVirviEvents(now).catch((err) => { console.error('[whats-on] Virvi events failed:', err instanceof Error ? err.message : err); return [] })
+  const events = [...rows.map(({ e, feedName }) => shape(e, feedName)), ...own].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   cache = { at: now.getTime(), events }
   return events
 }
@@ -65,7 +68,9 @@ export async function publicEvent(id: string): Promise<PublicEvent | null> {
   const [row] = await db.select({ e: externalEvents, feedName: eventFeeds.name }).from(externalEvents)
     .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
     .where(and(eq(externalEvents.id, id), publicOnly(), inArray(externalEvents.status, ['active', 'cancelled'])))
-  return row ? shape(row.e, row.feedName) : null
+  if (row) return shape(row.e, row.feedName)
+  const [own] = await publicVirviEvents(new Date(), id)
+  return own ?? null
 }
 
 export default async function publicEventRoutes(app: FastifyInstance) {
@@ -91,7 +96,7 @@ export default async function publicEventRoutes(app: FastifyInstance) {
   })
 }
 
-const PLATFORM_NAMES: Record<string, string> = { decentraland: 'Decentraland', secondlife: 'Second Life', vrchat: 'VRChat', other: 'another world' }
+const PLATFORM_NAMES: Record<string, string> = { decentraland: 'Decentraland', hyperfy: 'Hyperfy', secondlife: 'Second Life', vrchat: 'VRChat', other: 'another world' }
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** A one-line summary for link previews: "Sat, Dec 5, 20:00 UTC in Decentraland, at Mega City." */

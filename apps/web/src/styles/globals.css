@@ -184,6 +184,7 @@ label:has(> input.sr-only:focus-visible) {
   --wo-dcl: #ff7a95;
   --wo-sl: #55e2ba;
   --wo-vrc: #8ab8ff;
+  --wo-hf: #ffd36e;
   --wo-other: #d4b6ff;
   background:
     radial-gradient(70rem 30rem at 15% -8rem, rgb(255 194 75 / 0.10), transparent 70%),

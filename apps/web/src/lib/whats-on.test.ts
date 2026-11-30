@@ -41,3 +41,11 @@ describe("What's on board", () => {
     expect(eventIdFromPath('/whats-on/_/')).toBeNull()
   })
 })
+
+describe('listing a Virvi event', () => {
+  it('says where it will show and where Go there leads', async () => {
+    const { listingWhere } = await import('./whats-on')
+    expect(listingWhere({ platform: 'hyperfy', location: 'Club World', url: 'https://club.virvi.world/' })).toBe('Listed as Hyperfy, at Club World. Go there opens https://club.virvi.world/.')
+    expect(listingWhere({ platform: 'other', location: null, url: null })).toBe('Listed as somewhere else. There is no Go there link yet.')
+  })
+})

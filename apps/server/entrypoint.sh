@@ -197,6 +197,8 @@ if [ -n "$DATABASE_URL" ]; then
       } catch(e) { console.log('[virvi-server] community streams:', e.message); }
       // Event aggregation (LIV-90); matches eventFeeds and externalEvents in src/db/schema.ts
       try {
+        await sql\`ALTER TABLE events ADD COLUMN IF NOT EXISTS listed_public BOOLEAN NOT NULL DEFAULT false\`;
+        await sql\`ALTER TABLE events ADD COLUMN IF NOT EXISTS go_url TEXT\`;
         await sql\`CREATE TABLE IF NOT EXISTS event_feeds (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), url TEXT NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT 'other', added_by UUID CONSTRAINT event_feeds_added_by_users_id_fk REFERENCES users(id) ON DELETE CASCADE, public BOOLEAN NOT NULL DEFAULT false, last_synced_at TIMESTAMPTZ, last_error TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
         await sql\`CREATE TABLE IF NOT EXISTS external_events (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), source_key TEXT NOT NULL, platform TEXT NOT NULL, feed_id UUID CONSTRAINT external_events_feed_id_event_feeds_id_fk REFERENCES event_feeds(id) ON DELETE CASCADE, external_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', starts_at TIMESTAMPTZ NOT NULL, ends_at TIMESTAMPTZ, image_url TEXT, location TEXT, url TEXT, organiser TEXT, categories TEXT[] NOT NULL DEFAULT '{}'::text[], attendees INTEGER, status TEXT NOT NULL DEFAULT 'active', last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
         await sql\`CREATE UNIQUE INDEX IF NOT EXISTS external_events_source_uq ON external_events (source_key, external_id)\`;

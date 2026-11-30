@@ -33,7 +33,11 @@ You can add up to 20. **Remove** takes one off. For a repeating event in a calen
 
 - **Sources:** only public ones: Decentraland's and Second Life's calendars, and calendars a Virvi admin has shared with everyone. A calendar you add for yourself never shows there.
 - **Each event has its own page** (`virvi.io/whats-on/<id>`) with **Go there**, **Add to calendar** (an `.ics` file) and **Share**. Shared links show the event's name, time and poster in chat apps and social posts.
-- **Your Virvi events** show there once they're on a public calendar, for example after you [publish them to Decentraland](#publishing-your-event-to-decentraland).
+- **Your Virvi events** show there when you turn on **List on What's on** on the event's page. It's off until you do. The board shows the event's name, description, times, where it is and your display name, and appears within a minute.
+  - **Where it is and Go there** come from the event's linked scenes: a scene deployed to Decentraland (its parcel or World), or a Hyperfy world Virvi hosts (its address).
+  - **A Hyperfy world you run yourself**, or anywhere else: add the address under **Where people go**. Virvi doesn't know a self-run world's address. The address you add also replaces Go there for the other kinds.
+  - The page says what's stopping it from showing: no start time, nowhere to go, or the event is over.
+  - An event you've also [published to Decentraland](#publishing-your-event-to-decentraland) shows once, as Decentraland's listing, after Decentraland approves it.
 
 ## Linking your events
 

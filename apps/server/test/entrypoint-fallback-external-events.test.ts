@@ -20,7 +20,13 @@ describe('entrypoint fallback: event_feeds, external_events (LIV-90)', () => {
     const S = 'fallback_external_events'
     await db.execute(sql.raw(`DROP SCHEMA IF EXISTS ${S} CASCADE; CREATE SCHEMA ${S}`))
     try {
+      // events is older than this block: a bare copy stands in for it, so the block's columns land in the test schema
+      await db.execute(sql.raw(`CREATE TABLE ${S}.events (id UUID PRIMARY KEY DEFAULT gen_random_uuid())`))
       for (let i = 0; i < 2; i++) for (const q of fallbackSql()) await db.execute(sql.raw(`SET search_path TO ${S}, public; ${q}`))
+      // What's on listings (LIV-244): the block adds the events columns as schema.ts has them
+      const cols = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'events' AND column_name IN ('listed_public', 'go_url') ORDER BY column_name`)
+      expect((await cols(S)).length).toBe(2)
+      expect(await cols(S)).toEqual(await cols('public'))
       for (const table of ['event_feeds', 'external_events', 'event_external_links']) {
         const q = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = ${table} ORDER BY column_name`)
         expect(await q(S)).toEqual(await q('public'))

@@ -16,6 +16,7 @@ import { Discover } from '@/components/events/Discover'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { LinkedListings } from '@/components/events/LinkedListings'
 import { PublishToDecentraland } from '@/components/events/PublishToDecentraland'
+import { ListOnWhatsOn } from '@/components/events/ListOnWhatsOn'
 
 export default function EventsPage() {
   return (
@@ -554,6 +555,8 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
       <LinkedListings eventId={eventId} onEventChanged={() => void loadEvent()} />
 
       <PublishToDecentraland eventId={eventId} onPublished={() => void loadEvent()} />
+
+      <ListOnWhatsOn eventId={eventId} />
 
       <EventShowChecklist eventId={eventId} />
 

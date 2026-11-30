@@ -28,7 +28,7 @@ export interface DclListing {
 }
 
 /** Where the event is in Decentraland: its first linked scene's latest live deployment (a parcel, or a World). */
-async function locationOf(eventId: string): Promise<{ x: number; y: number; world?: true; server?: string; label: string } | null> {
+export async function locationOf(eventId: string): Promise<{ x: number; y: number; world?: true; server?: string; label: string } | null> {
   const links = await db.select({ sceneId: eventSceneLinks.sceneId }).from(eventSceneLinks).where(eq(eventSceneLinks.eventId, eventId))
   if (!links.length) return null
   const [d] = await db.select({ type: sceneDeployments.deploymentType, target: sceneDeployments.target }).from(sceneDeployments)

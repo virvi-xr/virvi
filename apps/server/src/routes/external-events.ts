@@ -10,13 +10,14 @@ import { syncFeed } from '../external-events/sync.js'
 import { acknowledgeListing, createEventFromListing, LinkError, linkedListings, linkListing, matchListing, unlinkListing } from '../external-events/links.js'
 import { mayUseEvent } from './events.js'
 import { prepareDclPublish, publishToDcl } from '../external-events/publish.js'
+import { getListing, setListing } from '../external-events/virvi-listings.js'
 import { events } from '../db/schema.js'
 
 /**
  * Discover (LIV-90): upcoming events on other platforms. Decentraland's for everyone; iCal feeds for whoever added them,
  * or everyone once a site admin makes one public.
  */
-const PLATFORMS = ['decentraland', 'vrchat', 'secondlife', 'other'] as const
+const PLATFORMS = ['decentraland', 'hyperfy', 'vrchat', 'secondlife', 'other'] as const
 const FEED_NAME_MAX = 60
 
 export default async function externalEventRoutes(app: FastifyInstance) {
@@ -136,5 +137,15 @@ export default async function externalEventRoutes(app: FastifyInstance) {
   app.post<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
     try { return reply.status(201).send({ published: await publishToDcl(request.user, request.params.eventId, request.body?.headers) }) } catch (e) { return fail(reply, e) }
+  })
+
+  // ── Listing a Virvi event on the public What's on board (LIV-244) ──
+  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/listing', async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    try { return await getListing(request.user, request.params.eventId) } catch (e) { return fail(reply, e) }
+  })
+  app.put<{ Params: { eventId: string }; Body: { listed?: unknown; goUrl?: unknown } }>('/api/events/:eventId/listing', async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    try { return await setListing(request.user, request.params.eventId, request.body ?? {}) } catch (e) { return fail(reply, e) }
   })
 }
