@@ -16,3 +16,6 @@ node_modules/
 .astro/
 .worktrees/
 .superpowers/
+
+# The private store on local disk (single mode): scene imports and scene code bundles (LIV-256)
+apps/server/private/
