@@ -47,6 +47,42 @@ public enum AppArc: Equatable, Sendable {
     case beat(beatId: String, name: String, card: AppBeatCard?)
 }
 
+/// A BEAT the signed-in account can scan attendees for (`GET /api/beats`, filtered by `AppBeatApi.hosting()`).
+public struct AppHostedBeat: Equatable, Sendable {
+    public var beatId: String
+    public var name: String
+    public var imageUrl: String
+    public var startsAt: String
+    public var endsAt: String
+    /// Started: scans are taken (a paid BEAT past its start is live, even before the server marks it so).
+    public var live: Bool
+    /// Copies already taken: claimed, sending, sent, failed and waiting for a wallet.
+    public var used: Int
+    public var supplyCap: Int
+
+    public init(beatId: String, name: String, imageUrl: String, startsAt: String, endsAt: String, live: Bool, used: Int, supplyCap: Int) {
+        self.beatId = beatId; self.name = name; self.imageUrl = imageUrl; self.startsAt = startsAt; self.endsAt = endsAt
+        self.live = live; self.used = used; self.supplyCap = supplyCap
+    }
+}
+
+/// Who a code is, before anything is claimed (`POST /api/beats/:id/scan/check`). A BEAT pass shows no wallet.
+public struct ScanCheck: Equatable, Sendable {
+    public var wallet: String?
+    public var name: String?
+    public var pass: Bool
+    public init(wallet: String?, name: String?, pass: Bool) { self.wallet = wallet; self.name = name; self.pass = pass }
+}
+
+/// A scan that claimed (`POST /api/beats/:id/scan`): the short wallet, the .eth name if one was given, or that it waits
+/// on the attendee's account for a wallet.
+public struct ScanClaimed: Equatable, Sendable {
+    public var wallet: String?
+    public var name: String?
+    public var waiting: Bool
+    public init(wallet: String?, name: String?, waiting: Bool) { self.wallet = wallet; self.name = name; self.waiting = waiting }
+}
+
 public enum AppBeatResult<T> {
     case ok(T)
     case error(AppBeatError)
@@ -139,6 +175,30 @@ public final class AppBeatApi: Sendable {
         }
     }
 
+    /// The account's BEATs it can scan attendees for (`GET /api/beats`, the dashboard's list): paid or live, scanning
+    /// allowed, not over, and started or starting within a day. Host routes take the account only, not App Attest.
+    public func hosting(now: Date = Date()) async -> AppBeatResult<[AppHostedBeat]> {
+        await run(.get, "/api/beats", body: nil) { o in
+            guard let list = o[Self.LIST] as? [Any] else { return nil }
+            return list.compactMap { Self.hostedBeat($0, now: now) }
+        }
+    }
+
+    /// `POST /api/beats/:beatId/scan/check`: who a scanned or typed code is (a wallet, a .eth name's wallet, a pass).
+    public func checkScan(_ beatId: String, code: String) async -> AppBeatResult<ScanCheck> {
+        await post("/api/beats/\(enc(beatId))/scan/check", ["code": code]) { o in
+            ScanCheck(wallet: o["wallet"] as? String, name: o["name"] as? String, pass: o["pass"] as? Bool ?? false)
+        }
+    }
+
+    /// `POST /api/beats/:beatId/scan`: claims the BEAT for whoever the code is. Refusals come back as `.error`.
+    public func scan(_ beatId: String, code: String) async -> AppBeatResult<ScanClaimed> {
+        await post("/api/beats/\(enc(beatId))/scan", ["code": code]) { o in
+            guard o["result"] as? String == "claimed" else { return nil }
+            return ScanClaimed(wallet: o["wallet"] as? String, name: o["name"] as? String, waiting: o["waiting"] as? Bool ?? false)
+        }
+    }
+
     /// One of the account's BEATs as `mine()` gives it (there is no single-BEAT route); `.ok(nil)` when it isn't there.
     public func beat(_ beatId: String) async -> AppBeatResult<AppBeatCard?> {
         switch await mine() {
@@ -154,6 +214,39 @@ public final class AppBeatApi: Sendable {
     private struct AttestFailed: Error {}
 
     private static func card(_ o: [String: Any]) -> AppBeatCard? { parseAppBeatCard(o["beat"]) }
+
+    /// The key a JSON array body is handed to a parse under (parses take an object).
+    private static let LIST = "_list"
+
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    static func date(_ s: String) -> Date? { isoFractional.date(from: s) ?? ISO8601DateFormatter().date(from: s) }
+
+    /// One of `/api/beats`' BEATs, when attendees can be scanned for it now or within a day; nil otherwise.
+    private static func hostedBeat(_ any: Any, now: Date) -> AppHostedBeat? {
+        guard let o = any as? [String: Any], let id = o["id"] as? String, let name = o["name"] as? String,
+              let status = o["status"] as? String, let startsText = o["startsAt"] as? String, let endsText = o["endsAt"] as? String,
+              let starts = date(startsText), let ends = date(endsText), let cap = o["supplyCap"] as? Int else { return nil }
+        guard status == "paid" || status == "live", o["retired"] as? Bool != true, ends > now,
+              starts <= now.addingTimeInterval(86_400) else { return nil }
+        if let allowed = o["allowedClaims"] as? [String], !allowed.isEmpty, !allowed.contains("scan") { return nil }
+        let counts = o["counts"] as? [String: Any] ?? [:]
+        let used = ["claimed", "minting", "minted", "failed"].reduce(0) { $0 + (counts[$1] as? Int ?? 0) } + (o["waitingCount"] as? Int ?? 0)
+        return AppHostedBeat(beatId: id, name: name, imageUrl: o["imageUrl"] as? String ?? "", startsAt: startsText,
+                             endsAt: endsText, live: starts <= now, used: used, supplyCap: cap)
+    }
+
+    /// A host write: JSON with the account's bearer and no App Attest.
+    private func post<T>(_ path: String, _ body: [String: String], _ parse: @escaping ([String: Any]) -> T?) async -> AppBeatResult<T> {
+        guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else {
+            return .error(AppBeatError(status: 0, code: "bad_request", message: VisitorCopy.BEAT_TRY_AGAIN))
+        }
+        return await run(.post, path, body: data, parse)
+    }
 
     /// A write: the JSON body is encoded once and those bytes are both signed and sent.
     private func write<T>(_ method: Method, _ path: String, _ body: Props, _ parse: @escaping ([String: Any]) -> T?) async -> AppBeatResult<T> {
@@ -208,7 +301,8 @@ public final class AppBeatApi: Sendable {
             guard let (data, response) = answer else {
                 return .error(AppBeatError(status: 0, code: "signed_out", message: VisitorCopy.BEAT_SIGN_IN))
             }
-            let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let json = try? JSONSerialization.jsonObject(with: data)
+            let o = (json as? [String: Any]) ?? (json as? [Any]).map { [Self.LIST: $0] }
             guard (200...299).contains(response.statusCode) else {
                 return .error(AppBeatError(status: response.statusCode, code: o?["error"] as? String ?? "http_\(response.statusCode)",
                                            message: o?["message"] as? String ?? VisitorCopy.BEAT_TRY_AGAIN,

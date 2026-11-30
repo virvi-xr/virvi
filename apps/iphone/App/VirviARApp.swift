@@ -23,6 +23,7 @@ final class AppModel {
     let signIn: SignInModel
     let session: AppSession
     let myBeats: MyBeatsModel
+    let hosting: HostingModel
     let beats: BeatModel
     let nav = AppNav()
     private let network = NWPathMonitor()
@@ -44,7 +45,12 @@ final class AppModel {
         let beats = BeatModel(api: beatApi, session: session, location: VenueLocation(), notifier: SystemClaimNotifier())
         self.beats = beats
         beats.signIn = { [signIn] in signIn.signIn() }
-        signIn.onChange = { [weak beats] in beats?.accountChanged() }
+        let hosting = HostingModel(api: beatApi)
+        self.hosting = hosting
+        signIn.onChange = { [weak beats] in
+            beats?.accountChanged()
+            hosting.clear()
+        }
         myBeats = MyBeatsModel(api: beatApi)
         myBeats.openCard = { [weak beats] card in beats?.openBeat(card) }
         // Set before launch finishes, so a tap on a reminder that launches the app reaches it: the BEAT's page opens

@@ -28,7 +28,9 @@ final class FakeTransport: HttpTransport, @unchecked Sendable {
             return routes.first { request.url!.path.hasSuffix($0.suffix) }?.handler
         }()
         let (status, body) = try await handler?(request) ?? (404, ["error": "not_found"])
-        let data = body.map { (try? JSONSerialization.data(withJSONObject: $0)) ?? Data() } ?? Data()
+        // `["__array": [...]]` answers with that list itself, for routes whose body is a JSON array
+        let json: Any? = body.map { $0["__array"] ?? $0 }
+        let data = json.map { (try? JSONSerialization.data(withJSONObject: $0)) ?? Data() } ?? Data()
         return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 }

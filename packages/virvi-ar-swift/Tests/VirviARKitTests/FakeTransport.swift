@@ -41,7 +41,9 @@ final class FakeTransport: HttpTransport, @unchecked Sendable {
     }
 
     private func respond(_ request: URLRequest, _ status: Int, _ body: [String: Any]?) throws -> (Data, HTTPURLResponse) {
-        let data = body.map { (try? JSONSerialization.data(withJSONObject: $0)) ?? Data() } ?? Data()
+        // `["__array": [...]]` answers with that list itself, for routes whose body is a JSON array
+        let json: Any? = body.map { $0["__array"] ?? $0 }
+        let data = json.map { (try? JSONSerialization.data(withJSONObject: $0)) ?? Data() } ?? Data()
         return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 }

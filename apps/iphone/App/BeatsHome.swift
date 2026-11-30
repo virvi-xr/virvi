@@ -21,6 +21,13 @@ final class AppNav {
         path = [id]
     }
 
+    /// A hosted BEAT's page on the BEATs tab: its route in `path` is the id under `HOSTED`.
+    static let HOSTED = "hosting/"
+    func showHosted(_ id: String) {
+        tab = .beats
+        path = [Self.HOSTED + id]
+    }
+
     func cameraRuns(active: Bool) -> Bool { active && tab == .scan }
 }
 
@@ -52,7 +59,13 @@ struct BeatsHome: View {
             .navigationTitle(HomeCopy.TITLE)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { accountMenu } }
             .navigationDestination(for: String.self) { id in
-                BeatPage(beatId: id, beats: model.beats)
+                if id.hasPrefix(AppNav.HOSTED) {
+                    if let beat = model.hosting.beat(String(id.dropFirst(AppNav.HOSTED.count))) {
+                        HostBeatPage(beat: beat, hosting: model.hosting)
+                    }
+                } else {
+                    BeatPage(beatId: id, beats: model.beats)
+                }
             }
         }
         .sheet(isPresented: $signingInWithCode) {
@@ -90,12 +103,21 @@ struct BeatsHome: View {
 
     private var signedIn: some View {
         let myBeats = model.myBeats
+        let hosting = model.hosting
         return List {
             Section {
                 Button { nav.scan() } label: {
                     Label(HomeCopy.SCAN_ARC, systemImage: "viewfinder").font(.headline)
                 }
             } footer: { Text(HomeCopy.SCAN_HINT) }
+            if !hosting.beats.isEmpty {
+                Section {
+                    ForEach(hosting.beats, id: \.beatId) { beat in
+                        Button { nav.showHosted(beat.beatId) } label: { HostedBeatRow(beat: beat) }
+                            .buttonStyle(.plain)
+                    }
+                } header: { Text(HostingModel.TITLE) }
+            }
             Section {
                 switch myBeats.phase {
                 case .idle, .loading: ProgressView().frame(maxWidth: .infinity)
@@ -117,9 +139,16 @@ struct BeatsHome: View {
             } header: { Text(MyBeatsModel.TITLE) }
             Section { } footer: { LegalFooter() }
         }
-        .refreshable { await myBeats.load() }
-        // Again on each return to the list: a claim made on a BEAT's page shows here at once
-        .task(id: nav.path.isEmpty) { if nav.path.isEmpty { await myBeats.load() } }
+        .refreshable { await reload() }
+        // Again on each return to the list: a claim made on a BEAT's page (or a send) shows here at once
+        .task(id: nav.path.isEmpty) { if nav.path.isEmpty { await reload() } }
+    }
+
+    /// My BEATs and the BEATs this account hosts, together.
+    private func reload() async {
+        async let mine: Void = model.myBeats.load()
+        async let hosted: Void = model.hosting.load()
+        _ = await (mine, hosted)
     }
 
     private var accountMenu: some View {
@@ -164,13 +193,7 @@ struct BeatRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: row.card.imageUrl)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Image(systemName: "star.circle").font(.system(size: 28)).foregroundStyle(.secondary)
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            BeatThumb(url: row.card.imageUrl)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).font(.headline)
                 if let s = row.status { Text(s).font(.subheadline).foregroundStyle(.secondary) }

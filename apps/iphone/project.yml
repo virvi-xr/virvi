@@ -41,7 +41,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Virvi
-        NSCameraUsageDescription: Virvi uses the camera to find ARCs and to show the space in this room.
+        NSCameraUsageDescription: Virvi uses the camera to find ARCs, to show the space in this room, and to scan attendees' wallet QR codes at a BEAT you host.
         NSLocationWhenInUseUsageDescription: Virvi checks you're at the event when you check in and claim a BEAT.
         UILaunchScreen: {}
         # The app uses only the system's HTTPS and Apple's own cryptography: exempt from export documentation.

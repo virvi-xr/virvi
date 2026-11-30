@@ -127,6 +127,63 @@ final class AppBeatApiTests: XCTestCase {
         XCTAssertEqual(beats.map(\.beatId), ["b1"])
     }
 
+    private func publicBeat(_ id: String, status: String = "live", startsIn: TimeInterval = -3600, endsIn: TimeInterval = 3600,
+                            allowed: Any = NSNull(), retired: Bool = false) -> [String: Any] {
+        [
+            "id": id, "name": "Gig \(id)", "imageUrl": "https://x/\(id).png", "status": status, "retired": retired,
+            "startsAt": iso(Date().addingTimeInterval(startsIn)), "endsAt": iso(Date().addingTimeInterval(endsIn)),
+            "supplyCap": 50, "allowedClaims": allowed, "waitingCount": 1,
+            "counts": ["claimed": 2, "minting": 1, "minted": 3, "failed": 0],
+        ]
+    }
+
+    func testHostingIsTheAccountsBeatsOpenForScanningNowOrWithinADay() async {
+        let t = FakeTransport()
+        t.on("/api/beats") { _ in (200, ["__array": [
+            self.publicBeat("live"),
+            self.publicBeat("soon", status: "paid", startsIn: 3600 * 5, endsIn: 3600 * 8),
+            self.publicBeat("paidStarted", status: "paid"),
+            self.publicBeat("nextWeek", status: "paid", startsIn: 86400 * 7, endsIn: 86400 * 7 + 3600),
+            self.publicBeat("over", endsIn: -60),
+            self.publicBeat("draft", status: "draft"),
+            self.publicBeat("noScan", allowed: ["code"]),
+            self.publicBeat("scanOk", allowed: ["scan", "app"]),
+            self.publicBeat("retired", retired: true),
+        ]]) }
+        let (api, _) = make(t)
+        guard case .ok(let beats) = await api.hosting() else { return XCTFail() }
+        XCTAssertEqual(beats.map(\.beatId), ["live", "soon", "paidStarted", "scanOk"])
+        XCTAssertEqual(beats.map(\.live), [true, false, true, true])
+        XCTAssertEqual(beats[0].used, 7)
+        XCTAssertEqual(beats[0].supplyCap, 50)
+        XCTAssertEqual(t.requests[0].httpMethod, "GET")
+        XCTAssertNil(t.requests[0].value(forHTTPHeaderField: "X-Virvi-Attest"))
+    }
+
+    func testCheckAndScanSendTheCodeAsIsWithTheBearerAndNoAttest() async throws {
+        let t = FakeTransport()
+        t.on("/scan/check") { _ in (200, ["wallet": "0xabc", "name": "steve.eth", "pass": false]) }
+        t.on("/scan") { _ in (200, ["result": "claimed", "wallet": "0x12ab…9f3e", "name": NSNull(), "waiting": false]) }
+        let (api, attester) = make(t)
+        let check = await api.checkScan("b 1", code: "Steve.eth")
+        XCTAssertEqual(check, .ok(ScanCheck(wallet: "0xabc", name: "steve.eth", pass: false)))
+        let claimed = await api.scan("b 1", code: "ethereum:0xABC@137")
+        XCTAssertEqual(claimed, .ok(ScanClaimed(wallet: "0x12ab…9f3e", name: nil, waiting: false)))
+        XCTAssertEqual(t.requests.map { $0.url!.path }, ["/api/beats/b 1/scan/check", "/api/beats/b 1/scan"])
+        XCTAssertEqual(t.bodies("/scan/check").first?["code"] as? String, "Steve.eth")
+        XCTAssertEqual(t.bodies("/scan").first?["code"] as? String, "ethereum:0xABC@137")
+        XCTAssertTrue(attester.bodies.isEmpty)
+        XCTAssertEqual(t.requests[1].value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+    }
+
+    func testAScanRefusalKeepsItsCode() async {
+        let t = FakeTransport()
+        t.on("/scan") { _ in (409, ["error": "already_claimed", "message": "This person has already claimed this BEAT."]) }
+        let (api, _) = make(t)
+        guard case .error(let e) = await api.scan("b1", code: "0x1") else { return XCTFail() }
+        XCTAssertEqual(e.code, "already_claimed")
+    }
+
     func testServerErrorsKeepTheirCodeMessageAndWallets() async {
         let t = FakeTransport()
         t.on("/claim") { _ in (409, ["error": "choose_wallet", "message": "Choose the wallet to send this BEAT to.", "wallets": ["0xA", "0xB"]]) }
