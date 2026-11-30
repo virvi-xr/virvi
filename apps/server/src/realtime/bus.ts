@@ -128,6 +128,8 @@ export interface StreamStatusEvent {
   type: 'stream_status'
   playlistUrl: string
   live: boolean
+  /** Only this scene's rooms (Decentraland's own stream, LIV-245, is per scene). */
+  sceneId?: string
 }
 
 export async function publishStreamStatus(e: Omit<StreamStatusEvent, 'type'>): Promise<void> {

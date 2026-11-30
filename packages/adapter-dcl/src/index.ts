@@ -21,6 +21,7 @@ import { withFrame } from './frames.js'
 import { startSceneRaffles } from './raffle/connect.js'
 import { startSceneBeats } from './beat/connect.js'
 import { startSceneGiveaways } from './giveaway/connect.js'
+import { startDclStreamWatch } from './dcl-stream-connect.js'
 import { pickHostRaffle, presentNow, raffleHostError, type HUDRaffle } from './raffle/host.js'
 import { locationKeyFor } from '@virvixr/shared'
 import { hudUpdateNotice } from './hud/update-notice.js'
@@ -192,6 +193,7 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
       // The BEAT and giveaway cards read the scene's BEAT and giveaway on every connect
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
+      startDclStreamWatch(virvi, adapter, { isStaff: () => false })
       await virvi.init({ env: 'prod', ...config })
 
       if (renderer) {
@@ -247,6 +249,7 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
         startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: null })
         startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: null, openUrl: (url) => adapter.openUrl(url) })
         startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: null, openUrl: (url) => adapter.openUrl(url) })
+        startDclStreamWatch(virvi, adapter, { isStaff: () => false })
         await virvi.authenticate({ env: 'prod', ...config })
         await virvi.connectToScene(sceneId)
         console.log('[Virvi] Showing Virvi content for scene', sceneId)
@@ -879,6 +882,8 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer })
       startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
+      // LIV-245: whether Decentraland's stream is on, and (for staff) its key's times
+      startDclStreamWatch(virvi, adapter, { isStaff: () => role !== 'viewer' })
       await virvi.connectToScene(sceneId)
       await ensureHUD()
       console.log('[Virvi] Connected to scene as', role, sceneId)

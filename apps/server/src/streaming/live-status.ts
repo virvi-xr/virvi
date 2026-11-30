@@ -4,6 +4,7 @@ import { streamingServers, scenes, sceneElements } from '../db/schema.js'
 import { serializeSingleElement } from '../services/scene-serializer.js'
 import { publishSceneTouched } from '../realtime/bus.js'
 import { isDclStream } from '@virvixr/shared'
+import { dclStreamLive } from './dcl-stream.js'
 
 /** URLs are compared exactly after trimming (creators paste them). */
 export const normalizeUrl = (u: unknown): string => (typeof u === 'string' ? u.trim() : '')
@@ -16,18 +17,20 @@ async function liveUrls(): Promise<Set<string>> {
   return new Set(rows.map((r) => normalizeUrl(r.url)).filter(Boolean))
 }
 
-const mark = <E extends Record<string, unknown>>(v: E, live: Set<string>): E => {
+const mark = <E extends Record<string, unknown>>(v: E, live: Set<string>, dclLive: boolean | undefined = undefined): E => {
   const src = normalizeUrl(v.liveSrc)
-  // Decentraland's own stream (LIV-245): Virvi can't see it, so it counts as live; Decentraland shows it while it's on
-  if (isDclStream(src)) return { ...v, isLive: true, liveSrc: src }
+  // Decentraland's own stream (LIV-245): live while visitors' scenes see it on; with no report yet, live
+  if (isDclStream(src)) return { ...v, isLive: dclLive !== false, liveSrc: src }
   return src && live.has(src) ? { ...v, isLive: true, liveSrc: src } : v
 }
 
 /** Serialized preset with `isLive: true` on videos whose liveSrc is a live Virvi stream (no query when no video has a liveSrc). */
-export async function withLiveStatus<P extends { videos: Record<string, unknown>[] }>(preset: P): Promise<P> {
+export async function withLiveStatus<P extends { videos: Record<string, unknown>[] }>(preset: P, sceneId?: string | null): Promise<P> {
   if (!preset.videos.some((v) => normalizeUrl(v.liveSrc))) return preset
   const live = await liveUrls()
-  return live.size || preset.videos.some((v) => isDclStream(v.liveSrc)) ? { ...preset, videos: preset.videos.map((v) => mark(v, live)) } : preset
+  const dcl = preset.videos.some((v) => isDclStream(v.liveSrc))
+  const dclLive = dcl && sceneId ? (await dclStreamLive([sceneId])).get(sceneId) : undefined
+  return live.size || dcl ? { ...preset, videos: preset.videos.map((v) => mark(v, live, dclLive)) } : preset
 }
 
 /**
@@ -40,9 +43,10 @@ export function withoutDclStreams<P extends { videos: Record<string, unknown>[] 
 }
 
 /** Same for one serialized video element. */
-export async function withLiveVideo<E extends Record<string, unknown>>(element: E): Promise<E> {
+export async function withLiveVideo<E extends Record<string, unknown>>(element: E, sceneId?: string | null): Promise<E> {
   if (!normalizeUrl(element.liveSrc)) return element
-  return mark(element, await liveUrls())
+  const dclLive = isDclStream(element.liveSrc) && sceneId ? (await dclStreamLive([sceneId])).get(sceneId) : undefined
+  return mark(element, await liveUrls(), dclLive)
 }
 
 /** A stream went live/offline: touch every scene whose active preset has a video playing it. */

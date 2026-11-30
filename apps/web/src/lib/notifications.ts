@@ -73,6 +73,20 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
         ? { text: `${str(d.listingTitle, 'The listing')} was cancelled on ${where}. ${ev} hasn't changed.`, href }
         : { text: `${str(d.listingTitle, 'The listing')} moved on ${where}. Check ${ev}'s times.`, href }
     }
+    // Decentraland's own stream (LIV-245)
+    case 'dcl_stream_ending':
+    case 'dcl_stream_stopped':
+    case 'dcl_stream_key_expiring':
+    case 'dcl_stream_key_expired': {
+      const scene = str(d.sceneName, 'your scene')
+      const href = typeof d.sceneId === 'string' && d.sceneId ? `/scenes/${d.sceneId}` : '/scenes'
+      const mins = typeof d.minutesLeft === 'number' ? d.minutesLeft : 30
+      const hours = typeof d.hoursLeft === 'number' ? d.hoursLeft : 24
+      if (item.kind === 'dcl_stream_ending') return { text: `Decentraland stops streams after 4 hours: your stream in ${scene} stops in about ${mins} minutes. Start it again in OBS straight after to carry on.`, href }
+      if (item.kind === 'dcl_stream_stopped') return { text: `Your stream in ${scene} stopped at Decentraland's 4-hour limit. Start it again in OBS to carry on.`, href }
+      if (item.kind === 'dcl_stream_key_expiring') return { text: `The Decentraland stream key for ${scene} expires in about ${hours} ${hours === 1 ? 'hour' : 'hours'}. Get a new one in Decentraland's admin tools and put it into OBS.`, href }
+      return { text: `The Decentraland stream key for ${scene} has expired. Get a new one in Decentraland's admin tools and put it into OBS.`, href }
+    }
     case 'community_stream': {
       const name = str(d.streamName, 'Your stream')
       const note = typeof d.note === 'string' && d.note ? `: ${d.note}` : ''

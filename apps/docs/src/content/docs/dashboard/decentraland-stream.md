@@ -18,4 +18,20 @@ A Virvi screen can play it.
 - **Decentraland only.** On Hyperfy, a screen set to it shows its off content or its [fallback list](/docs/dashboard/community-streams/) instead.
 - **4 hours per broadcast.** Decentraland stops a broadcast after 4 hours. Start streaming again in OBS to carry on.
 - **Keys expire after 4 days.** Get a new key from the admin tools and put it into OBS again.
-- **Virvi can't see the stream yet.** A screen set to it counts as live while live is turned on, so its fallback list doesn't take over when you stop streaming. Warnings before the 4-hour cut-off and key expiry are coming.
+
+## What Virvi sees, and the warnings
+
+Virvi learns about the stream from the scene itself, in Decentraland:
+
+- **Whether it's on:** every visitor's scene checks every 20 seconds whether the stream is in the scene, and tells Virvi when that changes. When it's off, the screen shows its off content or its fallback list, and switches back when you start again. With nobody in the scene, Virvi keeps what it last heard.
+- **The key's expiry:** Decentraland only tells the scene's owner and admins. When you're in the scene as its host, a co-host or an editor, and you're also one of its Decentraland admins, your scene reads the key's expiry time from Decentraland every half hour and passes on that time. The key itself never leaves Decentraland.
+
+The screen's settings in the dashboard show what Virvi knows: "Live for 2 h 10 min. Decentraland stops it at 23:40.", and when the key expires.
+
+You get a notice in the bell:
+
+- half an hour before Decentraland's 4-hour limit stops the stream;
+- when it has stopped at the limit;
+- a day before the key expires, and when it has expired.
+
+Turn these off under **Decentraland streams** in Settings → Notifications.

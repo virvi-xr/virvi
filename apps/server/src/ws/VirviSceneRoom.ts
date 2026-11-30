@@ -36,6 +36,7 @@ import { authorizeSceneMessage, propertiesOf, type GuardResult, type GuardTarget
 import { getSceneLibraryItem } from '../library/scene-library.js'
 import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type StreamStatusEvent } from '../realtime/bus.js'
 import { normalizeUrl, withLiveStatus, withLiveVideo } from '../streaming/live-status.js'
+import { recordKeyTimes, recordStreamReport } from '../streaming/dcl-stream.js'
 import { withCaptions, withCaptionsVideo } from '../media/captions.js'
 import { applyScreenStream, fallbackIds, resolveScreenStreams, sceneMaxRating, withStreamFallbackVideo, withStreamFallbacks } from '../streaming/fallback.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
@@ -112,6 +113,14 @@ export class VirviSceneRoom extends Room {
   private clientMeta: Map<string, ClientMeta> = new Map()
   /** Open relay messages are rate-limited per client (LIV-156). */
   private relayLimit = new RelayLimiter()
+  /** When each client last sent a Decentraland stream report (LIV-245). */
+  private dclReports = new Map<string, number>()
+  private dclReportDue(key: string): boolean {
+    const t = Date.now()
+    if (t - (this.dclReports.get(key) ?? 0) < 10_000) return false
+    this.dclReports.set(key, t)
+    return true
+  }
   private messageChains = new Map<string, Promise<void>>()
   /** Signed-in scene-pass connections, by session: they count as live presence for BEAT check-ins (beats/live.ts). */
   private beatLive: Map<string, { userId: string; since: number }> = new Map()
@@ -381,7 +390,7 @@ export class VirviSceneRoom extends Room {
           noteSceneActivity(this.sceneId, roomActor(client.auth as Actor), 'preset.activated', { type: 'preset', id: presetId, name: preset?.name ?? null })
 
           if (preset) {
-            const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)), await sceneMaxRating(this.sceneId)))))
+            const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset), this.sceneId), await sceneMaxRating(this.sceneId)))))
             this.broadcast('scene_change_preset', {
               scenePreset: serialized,
               user: this.getClientMeta(client),
@@ -470,6 +479,21 @@ export class VirviSceneRoom extends Room {
         }
       })
     }
+
+    // ── Decentraland's own stream (LIV-245) ───────────────────────────────
+    // Any visitor's scene says whether the stream is on (what it sees in the scene's room); a report every 10 s at most
+    // per client. Staff send the key's times, which only the scene's Decentraland admins can read.
+    this.onMessage('dcl_stream', async (client, message) => {
+      if (!this.sceneId || typeof message?.live !== 'boolean' || !this.dclReportDue(client.sessionId)) return
+      try { await recordStreamReport(this.sceneId, message.live) } catch (err) { console.error('[VirviSceneRoom] dcl_stream failed:', err) }
+    })
+    this.onMessage('dcl_stream_key', async (client, message) => {
+      if (!this.sceneId || !this.dclReportDue(`${client.sessionId}|key`)) return
+      try {
+        if (!hasScope(await this.getAccess(client), 'scene.edit')) return
+        await recordKeyTimes(this.sceneId, Number(message?.createdAt), Number(message?.endsAt))
+      } catch (err) { console.error('[VirviSceneRoom] dcl_stream_key failed:', err) }
+    })
 
     // ── Click rules (LIV-196) ─────────────────────────────────────────────
     // Anyone in the scene may click a placed item; the item's click rules run on the server, shared with everyone.
@@ -658,6 +682,8 @@ export class VirviSceneRoom extends Room {
 
   onLeave(client: Client, consented: boolean) {
     this.relayLimit.forget(client.sessionId)
+    this.dclReports.delete(client.sessionId)
+    this.dclReports.delete(`${client.sessionId}|key`)
     this.messageChains.delete(client.sessionId)
     const meta = this.clientMeta.get(client.sessionId)
     console.log(`[VirviSceneRoom] ${meta?.clientType || 'unknown'} left: ${meta?.displayName || client.sessionId}`)
@@ -832,7 +858,7 @@ export class VirviSceneRoom extends Room {
           with: { elements: { with: { instances: true } } },
         })
         if (preset) {
-          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)), await sceneMaxRating(this.sceneId))))), user: null })
+          this.broadcast('scene_change_preset', { scenePreset: await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset), this.sceneId), await sceneMaxRating(this.sceneId))))), user: null })
           await this.sendShowings()
         }
         return
@@ -880,7 +906,7 @@ export class VirviSceneRoom extends Room {
     this.broadcast('scene_preset_update', {
       action: 'upsert',
       element: element.type,
-      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withCaptionsVideo(await withStreamFallbackVideo(await withLiveVideo(serializeSingleElement(element)), await sceneMaxRating(this.sceneId))) : await withKioskElement(element.type, serializeSingleElement(element))),
+      elementData: await withRuleClickElement(e.presetId, element.type, element.type === 'video' ? await withCaptionsVideo(await withStreamFallbackVideo(await withLiveVideo(serializeSingleElement(element), this.sceneId), await sceneMaxRating(this.sceneId))) : await withKioskElement(element.type, serializeSingleElement(element))),
     })
   }
 
@@ -888,6 +914,8 @@ export class VirviSceneRoom extends Room {
   private async onStreamEvent(e: StreamStatusEvent) {
     try {
       if (e?.type !== 'stream_status') return
+      // Decentraland's own stream (LIV-245) is each scene's own
+      if (e.sceneId && e.sceneId !== this.sceneId) return
       const presetId = await this.getActivePresetId()
       if (!presetId) return
       const url = normalizeUrl(e.playlistUrl)
@@ -922,7 +950,7 @@ export class VirviSceneRoom extends Room {
         const presetId = await this.getActivePresetId()
         if (!presetId) return
         const rows = await db.select().from(sceneElements).where(and(eq(sceneElements.presetId, presetId), inArray(sceneElements.id, elementIds)))
-        const videos = await withLiveStatus({ videos: rows.map((r) => serializeSingleElement(r)) })
+        const videos = await withLiveStatus({ videos: rows.map((r) => serializeSingleElement(r)) }, this.sceneId)
         const resolved = await resolveScreenStreams(videos.videos, Date.now(), await sceneMaxRating(this.sceneId))
         for (const v of videos.videos) {
           const s = resolved.get(String(v.sk))
@@ -1003,7 +1031,7 @@ export class VirviSceneRoom extends Room {
         return
       }
 
-      const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)), await sceneMaxRating(this.sceneId)))))
+      const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset), this.sceneId), await sceneMaxRating(this.sceneId)))))
 
       client.send('scene_preset_update', {
         action: 'init',

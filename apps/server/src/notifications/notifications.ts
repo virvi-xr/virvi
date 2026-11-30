@@ -19,6 +19,10 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'community_stream'
   // LIV-90: a listing elsewhere that an event is linked to moved or was cancelled
   | 'event_listing_changed'
+  | 'dcl_stream_ending'
+  | 'dcl_stream_stopped'
+  | 'dcl_stream_key_expiring'
+  | 'dcl_stream_key_expired'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
@@ -260,6 +264,11 @@ export async function notifyCommunityStreamReviewed(ownerId: string, s: { id: st
 /** An event's owner hears that the listing it's linked to moved or was cancelled (LIV-90). Never throws. */
 export async function notifyListingChanged(ownerId: string, d: { eventId: string; eventName: string; listingTitle: string; platform: string; cancelled: boolean }): Promise<void> {
   await quietly('listing change', () => notify(ownerId, 'event_listing_changed', d))
+}
+
+/** Decentraland stream warnings (LIV-245): near the 4-hour cut-off, cut off, and the key expiring or expired. Never throws. */
+export async function notifyDclStream(ownerId: string, kind: 'dcl_stream_ending' | 'dcl_stream_stopped' | 'dcl_stream_key_expiring' | 'dcl_stream_key_expired', d: { sceneId: string; sceneName: string; minutesLeft?: number; hoursLeft?: number }): Promise<void> {
+  await quietly('dcl stream', () => notify(ownerId, kind, d))
 }
 
 /** The owner hears how their appeal went (LIV-34). Never throws. */

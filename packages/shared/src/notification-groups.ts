@@ -27,6 +27,12 @@ export const NOTIFICATION_GROUPS = [
     description: 'When a listing on another platform that one of your events is linked to moves or is cancelled',
     kinds: ['event_listing_changed'],
   },
+  {
+    id: 'dcl_streams',
+    label: 'Decentraland streams',
+    description: "Before Decentraland's 4-hour limit stops your stream, when it does, and before your stream key expires",
+    kinds: ['dcl_stream_ending', 'dcl_stream_stopped', 'dcl_stream_key_expiring', 'dcl_stream_key_expired'],
+  },
 ] as const
 
 export type NotificationGroupId = (typeof NOTIFICATION_GROUPS)[number]['id']

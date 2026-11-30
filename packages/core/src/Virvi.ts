@@ -858,6 +858,16 @@ export class Virvi {
     return () => this.events.off('models_missing', handler)
   }
 
+  /**
+   * Sends a platform message to the scene room (for adapters, such as the Decentraland stream state, LIV-245). False
+   * when not connected.
+   * @internal
+   */
+  sendToRoom(type: string, message: Record<string, unknown>): boolean {
+    if (!this.colyseus.isConnected()) return false
+    try { this.colyseus.send(type, message); return true } catch { return false }
+  }
+
   sendMessage(id: string, data?: unknown): void {
     this.colyseus.send('user_message', { messageId: id, data, type: 'outbound' })
   }

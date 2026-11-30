@@ -195,6 +195,10 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS community_max_rating TEXT NOT NULL DEFAULT 'all'\`;
         console.log('[virvi-server] community streams ensured');
       } catch(e) { console.log('[virvi-server] community streams:', e.message); }
+      // Decentraland stream state (LIV-245); matches dclStreamStates in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS dcl_stream_states (scene_id UUID PRIMARY KEY CONSTRAINT dcl_stream_states_scene_id_scenes_id_fk REFERENCES scenes(id) ON DELETE CASCADE, live BOOLEAN NOT NULL DEFAULT false, live_since TIMESTAMPTZ, last_report_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), key_created_at TIMESTAMPTZ, key_ends_at TIMESTAMPTZ, notified_for TEXT, key_notified_for TEXT)\`;
+      } catch(e) { console.error('dcl_stream_states fallback:', e.message); }
       // Event aggregation (LIV-90); matches eventFeeds and externalEvents in src/db/schema.ts
       try {
         await sql\`ALTER TABLE events ADD COLUMN IF NOT EXISTS listed_public BOOLEAN NOT NULL DEFAULT false\`;

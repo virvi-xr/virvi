@@ -664,6 +664,7 @@ function useRealApi() {
     updateBranding: (body: { name?: string | null; logo?: string | null; favicon?: string | null }) =>
       apiFetch<{ name: string | null; logoUrl: string | null; faviconUrl: string | null }>('/api/instance/branding', { method: 'PUT', userAction: true, body: JSON.stringify(body) }),
     resetBranding: () => apiFetch<void>('/api/instance/branding', { method: 'DELETE' }),
+    getDclStream: (sceneId: string) => apiFetch<import('./dcl-stream').DclStreamState>(`/api/scenes/${sceneId}/dcl-stream`),
     getSceneStreams: (sceneId: string) =>
       apiFetch<{ streams: import('./streams').SceneStream[] }>(`/api/scenes/${sceneId}/streams`),
     /** Current Images & Video names for media URLs placed in a scene (a playlist stores URLs only). */

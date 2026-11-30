@@ -1423,6 +1423,22 @@ export const apiKeysRelations = relations(apiKeys, ({ one }) => ({
   }),
 }))
 
+/**
+ * LIV-245: Decentraland's own stream for a scene, as its visitors' scenes see it. `live` and `liveSince` from any
+ * visitor (whether the stream's track is in the scene's room); the key's times from Virvi staff who are the scene's
+ * Decentraland owner or admins. `notifiedFor` / `keyNotifiedFor`: the last warning sent, so each is sent once.
+ */
+export const dclStreamStates = pgTable('dcl_stream_states', {
+  sceneId: uuid('scene_id').primaryKey().references(() => scenes.id, { onDelete: 'cascade' }),
+  live: boolean('live').notNull().default(false),
+  liveSince: timestamp('live_since', { withTimezone: true }),
+  lastReportAt: timestamp('last_report_at', { withTimezone: true }).notNull().defaultNow(),
+  keyCreatedAt: timestamp('key_created_at', { withTimezone: true }),
+  keyEndsAt: timestamp('key_ends_at', { withTimezone: true }),
+  notifiedFor: text('notified_for'),
+  keyNotifiedFor: text('key_notified_for'),
+})
+
 // ── Hyperfy Worlds (self-run, connected with a world key) ───────────────────
 
 export const hyperfyWorlds = pgTable('hyperfy_worlds', {

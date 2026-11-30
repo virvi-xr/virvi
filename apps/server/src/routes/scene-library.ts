@@ -11,6 +11,7 @@ import { storeMedia, StoreMediaError } from '../media/store.js'
 import { storeModel } from '../library/model-uploads.js'
 import { isModelFile } from '../storage/upload-policy.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
+import { dclStreamState } from '../streaming/dcl-stream.js'
 import { PackDisabledError } from '../catalog/visibility.js'
 
 const MAX_NAME_URLS = 500
@@ -38,6 +39,15 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
     }
     if ((await access(request, request.params.sceneId)).level === 'none') return reply.status(403).send({ error: 'forbidden' })
     return reply.send(await resolveMediaNames(request.params.sceneId, request.user.id, urls))
+  })
+
+  // Decentraland's own stream for the scene (LIV-245): on or off as visitors' scenes last saw it, when it started and
+  // will be stopped, and when its key expires. For the dashboard's screen card.
+  app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/dcl-stream', async (request, reply) => {
+    if (!isUuid(request.params.sceneId)) return reply.status(404).send({ error: 'Not found' })
+    const a = await access(request, request.params.sceneId)
+    if (!hasScope(a, 'screens')) return reply.status(403).send({ error: 'forbidden' })
+    return reply.send(await dclStreamState(request.params.sceneId))
   })
 
   // Live streams a video screen can play: the scene owner's (for its editors) and the requester's own, by name.

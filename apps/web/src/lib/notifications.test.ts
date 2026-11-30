@@ -110,3 +110,14 @@ describe('listing change notices (LIV-90)', () => {
       .toBe("Rush was cancelled on VRChat. Gig hasn't changed.")
   })
 })
+
+describe('Decentraland stream notices (LIV-245)', () => {
+  it('say what Decentraland does and what to do, and open the scene', async () => {
+    const { notificationText } = await import('./notifications')
+    const n = (kind: string, data: Record<string, unknown>) => notificationText({ kind, data, gone: false, open: false } as any)
+    expect(n('dcl_stream_ending', { sceneId: 's1', sceneName: 'Club', minutesLeft: 30 })).toEqual({ text: 'Decentraland stops streams after 4 hours: your stream in Club stops in about 30 minutes. Start it again in OBS straight after to carry on.', href: '/scenes/s1' })
+    expect(n('dcl_stream_stopped', { sceneId: 's1', sceneName: 'Club' }).text).toBe("Your stream in Club stopped at Decentraland's 4-hour limit. Start it again in OBS to carry on.")
+    expect(n('dcl_stream_key_expiring', { sceneId: 's1', sceneName: 'Club', hoursLeft: 1 }).text).toMatch(/expires in about 1 hour\./)
+    expect(n('dcl_stream_key_expired', { sceneId: 's1', sceneName: 'Club' }).text).toMatch(/has expired/)
+  })
+})

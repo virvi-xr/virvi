@@ -1,4 +1,5 @@
 'use client'
+import { dclKeyLine, dclStreamLine, type DclStreamState } from '@/lib/dcl-stream'
 import { tenantNote, type EditArea } from '@/lib/edit-areas'
 import Link from 'next/link'
 import { useApi, fileToBase64, mediaContentType, uploadErrorMessage } from '@/lib/api'
@@ -567,6 +568,28 @@ function VideoElementEditor({ element, sceneId, screens, onUpdateElement, onUpda
 // ---------------------------------------------------------------------------
 
 /** A video screen's live source: a Virvi stream shown by name, or a custom URL. */
+/** Whether Decentraland's stream is on and when its key expires (LIV-245), refreshed every minute. */
+function DclStreamStatus({ api, sceneId }: { api: ReturnType<typeof import('@/lib/api').useApi>; sceneId: string }) {
+  const [state, setState] = useState<DclStreamState | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => api.getDclStream(sceneId).then(s => { if (live) setState(s) }).catch(() => {})
+    void load()
+    const t = setInterval(load, 60_000)
+    return () => { live = false; clearInterval(t) }
+  }, [api, sceneId])
+  const key = dclKeyLine(state)
+  return (
+    <div role="status" className="rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-xs text-gray-300">
+      <p className="flex items-center gap-2">
+        <span aria-hidden="true" className={`inline-block h-2 w-2 shrink-0 rounded-full ${state?.live ? 'bg-green-400' : 'bg-gray-500'}`} />
+        {dclStreamLine(state)}
+      </p>
+      {key && <p className="mt-1 text-gray-400">{key}</p>}
+    </div>
+  )
+}
+
 /** Decentraland's own stream (LIV-245), as the source picker names it. */
 const DCL_STREAM_NAME = 'Decentraland stream (low latency)'
 
@@ -624,6 +647,7 @@ function LiveStreamField({ value, onChange, api, sceneId }: {
           placeholder={streams?.length ? 'or paste a stream URL' : 'Paste a stream URL'} aria-label="Paste a stream URL"
           className="min-w-48 flex-1 rounded border border-gray-800 bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400" />
       </div>
+      {isDclStream(value) && <DclStreamStatus api={api} sceneId={sceneId} />}
       {isDclStream(value) && (
         <p className="text-xs text-gray-400">
           Stream to it with the key from Decentraland's admin tools (in Creator Hub, or in-world as the scene's owner or an admin). It plays a couple of seconds behind, in Decentraland only: on Hyperfy this screen shows its off content or fallback list. Decentraland stops a broadcast after 4 hours, and keys expire after 4 days.{' '}
