@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { clickHandler } from '../src/edit/controller.js'
-import { RuleClickLimiter, RULE_CLICK_BURST } from '../src/rule-clicks.js'
+import { LocalShown, RuleClickLimiter, RULE_CLICK_BURST } from '../src/rule-clicks.js'
 
 /** LIV-196: items a click rule starts from send their clicks to Virvi, through the server half. */
 describe('Hyperfy click rules', () => {
@@ -30,5 +30,40 @@ describe('Hyperfy click rules', () => {
     expect(sent).toBe(RULE_CLICK_BURST)
     expect(l.take('p2', 1000)).toBe(true)
     expect(l.take('p1', 2000)).toBe(true)
+  })
+})
+
+describe('per-person rules (LIV-196)', () => {
+  const scene = (enabledB = true, nameA = 'a') => ({
+    videos: [{ sk: 'a', name: nameA, enabled: true }],
+    images: [{ sk: 'b', name: 'b', enabled: enabledB }],
+  })
+  it('shows, hides and toggles for this visitor only, leaving the snapshot alone', () => {
+    const l = new LocalShown()
+    const s = scene(false)
+    expect(l.apply([{ type: 'hide', elementId: 'a' }, { type: 'toggle', elementId: 'b' }], s)).toBe(true)
+    const v = l.view(s)
+    expect(v.videos[0].enabled).toBe(false)
+    expect(v.images[0].enabled).toBe(true)
+    expect(s.videos[0].enabled).toBe(true)
+    l.apply([{ type: 'toggle', elementId: 'a' }], s)
+    expect(l.view(s).videos[0].enabled).toBe(true)
+  })
+  it('skips unknown elements, other actions and junk', () => {
+    const l = new LocalShown()
+    expect(l.apply([{ type: 'hide', elementId: 'zzz' }, { type: 'preset', elementId: 'a' }, null], scene())).toBe(false)
+    expect(l.apply('nope', scene())).toBe(false)
+    expect(l.apply([{ type: 'show', elementId: 'a' }], scene())).toBe(false)
+  })
+  it("ends an override once the server changes or drops that element, and keeps the rest", () => {
+    const l = new LocalShown()
+    const s1 = scene()
+    l.apply([{ type: 'hide', elementId: 'a' }, { type: 'hide', elementId: 'b' }], s1)
+    const s2 = scene(true, 'renamed')
+    l.sync(s1, s2)
+    expect(l.view(s2).videos[0].enabled).toBe(true)
+    expect(l.view(s2).images[0].enabled).toBe(false)
+    l.sync(s2, { videos: [], images: [] })
+    expect(l.view(s2).images[0].enabled).toBe(true)
   })
 })

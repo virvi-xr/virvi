@@ -256,6 +256,41 @@ describe('the Virvi app script', () => {
     expect(msg).toMatchObject({ version: 'a', clockOffsetMs: T - 250_000 })
   })
 
+  it("server: a per-person rule's answer goes to the visitor who clicked, and no one else", async () => {
+    const local = [{ type: 'hide', elementId: 'door' }]
+    const s = run({ isServer: true, route: (url) => (url.includes('/api/hyperfy/rule-click') ? res(200, { ran: 1, local }) : undefined) })
+    s.handlers.get('virvi:rule-click')!({ elementId: 'switch' }, 'p7')
+    await s.settle()
+    expect(s.requests.find((r) => r.url.endsWith('/api/hyperfy/rule-click'))?.body).toEqual({ elementId: 'switch' })
+    expect(s.sentTo).toContainEqual({ playerId: 'p7', name: 'virvi:rule-local', data: local })
+    expect(s.sent.some((m) => m.name === 'virvi:rule-local')).toBe(false)
+    // Nothing per-person: nothing sent
+    const t = run({ isServer: true, route: (url) => (url.includes('/api/hyperfy/rule-click') ? res(200, { ran: 1, local: [] }) : undefined) })
+    t.handlers.get('virvi:rule-click')!({ elementId: 'switch' }, 'p7')
+    await t.settle()
+    expect(t.sentTo.some((m) => m.name === 'virvi:rule-local')).toBe(false)
+  })
+
+  it("client: a per-person rule hides an item for this visitor until the scene changes it", () => {
+    const c = run({ isServer: false })
+    const snap = (version: string, name = 'Door') => ({
+      v: 1, version,
+      scene: { videos: [], models: [], sounds: [], images: [{ sk: 'door', name, textureSrc: 'https://x/door.png', instances: [{ sk: 'i1' }] }] },
+      showings: [],
+    })
+    const images = () => c.added.filter((n) => n.type === 'image')
+    c.handlers.get('virvi:scene')!(snap('a'))
+    expect(images()).toHaveLength(1)
+    c.handlers.get('virvi:rule-local')!([{ type: 'hide', elementId: 'door' }])
+    expect(images()).toHaveLength(0)
+    // A snapshot that leaves the door alone keeps it hidden for them
+    c.handlers.get('virvi:scene')!(snap('b'))
+    expect(images()).toHaveLength(0)
+    // The scene changes the door: everyone's view again
+    c.handlers.get('virvi:scene')!(snap('c', 'Front door'))
+    expect(images()).toHaveLength(1)
+  })
+
   it('client: a scheduled screen joins the show at the shared second, follows the programme, then shows the holding image', async () => {
     const c = run({ isServer: false })
     const T = Date.UTC(2026, 10, 5, 19, 0)

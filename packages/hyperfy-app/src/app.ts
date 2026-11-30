@@ -11,7 +11,7 @@
  */
 import type { CaptionTrack, HyperfyFeedResponse, SerializedScene, ShowingInstance } from '@virvixr/shared'
 import { widgetEvents, WIDGET_CLICK_EVENT, WIDGET_EVENT, type WidgetEvent } from './widget-events.js'
-import { RuleClickLimiter } from './rule-clicks.js'
+import { LocalShown, RuleClickLimiter } from './rule-clicks.js'
 import { clickHandler, renderedItem } from './edit/controller.js'
 import { runHud } from './hud/client.js'
 import { runLinkRelay } from './link-relay.js'
@@ -48,6 +48,8 @@ const sameTransform = (a: VirviTransform, b: VirviTransform) =>
 const HELLO = 'virvi:hello'
 /** A visitor clicked an item a click rule starts from (LIV-196): client to the server half, which tells Virvi. */
 const RULE_CLICK = 'virvi:rule-click'
+/** Per-person rules' answer (LIV-196), sent to the visitor who clicked. */
+const RULE_LOCAL = 'virvi:rule-local'
 /** How often playlist and scheduled screens are checked (Hyperfy's video node has no "ended" event). */
 const PLAYLIST_CHECK_MS = 500
 /** A video stopped within this many seconds of its end has ended. */
@@ -128,7 +130,14 @@ function runServer(): void {
       method: 'POST',
       headers: { Authorization: `Bearer ${worldKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ elementId }),
-    }).catch(() => {})
+    })
+      .then((r) => (r?.ok ? r.json() : null))
+      // Per-person rules' show and hide go to the clicker alone
+      .then((body: unknown) => {
+        const local = (body as { local?: unknown } | null)?.local
+        if (playerId && Array.isArray(local) && local.length) app.sendTo(playerId, RULE_LOCAL, local)
+      })
+      .catch(() => {})
   })
 
   const visits = new VisitRecorder({
@@ -468,15 +477,26 @@ function runClient(): ClientEditHooks {
   }
 
   let clientWidgets: Map<string, WidgetEvent> | null = null
+  /** This visitor's per-person rule overrides (LIV-196), and the last snapshot they apply to. */
+  const localShown = new LocalShown()
+  let lastSnapshot: SceneMessage | null = null
+  app.on(RULE_LOCAL, (data) => {
+    if (lastSnapshot && localShown.apply(data, lastSnapshot.scene as never)) render(lastSnapshot)
+  })
   app.on(SCENE, (data) => {
     const r = data as SceneMessage
+    localShown.sync((lastSnapshot?.scene ?? null) as never, (r?.scene ?? null) as never)
+    lastSnapshot = r
+    render(r)
+  })
+  function render(r: SceneMessage) {
     clientWidgets = announceWidgets(clientWidgets, r?.scene as { widgets?: unknown[] } | null)
     showings = new Map((r?.showings ?? []).map((s) => [s.elementId, s.showings]))
     showingCaptions = new Map((r?.showings ?? []).map((s) => [s.elementId, captionTracksOf(s.captions)]))
     if (typeof r?.clockOffsetMs === 'number') clockOffsetMs = r.clockOffsetMs
     let next: RenderItem[]
     try {
-      next = planScene(r?.scene ?? null)
+      next = planScene(localShown.view((r?.scene ?? null) as never))
     } catch (err) {
       return console.warn('[virvi] could not read the scene', err)
     }
@@ -508,7 +528,7 @@ function runClient(): ClientEditHooks {
     const prev = plan
     plan = next
     for (const cb of planListeners) cb(prev, next, r?.scene ?? null)
-  })
+  }
 
   const beatCard = new BeatCardView(
     { create: (type, data) => app.create(type, data) as unknown as UiNode, add: (n) => app.add(n), remove: (n) => app.remove(n) },

@@ -41,7 +41,7 @@ A click rule runs when anyone in the scene clicks the item, such as a light swit
 - Visitors don't need a role: anyone can click. Clicks are limited per visitor (a short burst, then a few a second).
 - An item with a click action (open a link, play a sound and so on) still does that too.
 - Click rules work in Decentraland scenes on `@virvixr/dcl` 2.24.0 or later, and in Hyperfy worlds running Virvi app 1.2.0 or later (download the app again from the scene's Sync page and drag it into the world). AR Spaces don't send clicks to rules yet.
-- **Only the person who clicks:** tick **Only the person who clicks sees it** on a click rule, and it shows, hides or switches items for that visitor alone, such as a door that opens just for them or a hidden note they found. Nobody else sees the change and nothing is saved: it lasts until the scene changes that item or switches preset, or they leave. These rules can show, hide and switch, not switch presets or set volume. They work in Decentraland on `@virvixr/dcl` 2.24.0 or later; in Hyperfy and AR Spaces they do nothing yet.
+- **Only the person who clicks:** tick **Only the person who clicks sees it** on a click rule, and it shows, hides or switches items for that visitor alone, such as a door that opens just for them or a hidden note they found. Nobody else sees the change and nothing is saved: it lasts until the scene changes that item or switches preset, or they leave. These rules can show, hide and switch, not switch presets or set volume. They work in Decentraland on `@virvixr/dcl` 2.24.0 or later and in Hyperfy worlds running Virvi app 1.9.0 or later; in AR Spaces they do nothing yet.
 
 ## In your scene's code
 
