@@ -97,6 +97,28 @@ function workerBody(m: WorkerMachineSpec) {
   }
 }
 
+/** A scene code preview (LIV-256): Decentraland's preview server on 8080, kept running until Virvi deletes its app. */
+export interface PreviewMachineSpec { image: string; env: Record<string, string> }
+function previewBody(m: PreviewMachineSpec) {
+  return {
+    region: REGION,
+    config: {
+      image: m.image,
+      env: m.env,
+      guest: { cpu_kind: 'shared', cpus: 1, memory_mb: 1024 },
+      restart: { policy: 'no' },
+      services: [{
+        protocol: 'tcp',
+        internal_port: 8080,
+        autostop: 'off',
+        autostart: true,
+        min_machines_running: 1,
+        ports: [{ port: 80, handlers: ['http'] }, { port: 443, handlers: ['tls', 'http'] }],
+      }],
+    },
+  }
+}
+
 function buildBody(m: BuildMachineSpec) {
   return {
     name: m.name,
@@ -200,6 +222,11 @@ export class FlyApi {
 
   async createWorkerMachine(app: string, m: WorkerMachineSpec): Promise<{ id: string }> {
     const r = await this.json<{ id: string }>('POST', `/apps/${encodeURIComponent(app)}/machines`, workerBody(m))
+    return { id: r.id }
+  }
+
+  async createPreviewMachine(app: string, m: PreviewMachineSpec): Promise<{ id: string }> {
+    const r = await this.json<{ id: string }>('POST', `/apps/${encodeURIComponent(app)}/machines`, previewBody(m))
     return { id: r.id }
   }
 

@@ -1467,6 +1467,26 @@ export const sceneCodeVersions = pgTable('scene_code_versions', {
   sceneVersionUq: uniqueIndex('scene_code_versions_scene_version_uq').on(t.sceneId, t.version),
 }))
 
+/**
+ * LIV-256: a preview of one scene code version: its own Fly app (`vlm-p-…`) serving the built files with Decentraland's
+ * preview server, until it expires or is ended. `tokenHash`: the one-preview token the machine fetches the files with,
+ * cleared once used.
+ */
+export const sceneCodePreviews = pgTable('scene_code_previews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  status: text('status').$type<'starting' | 'ready' | 'failed' | 'ended'>().notNull().default('starting'),
+  appName: text('app_name').notNull(),
+  url: text('url').notNull(),
+  tokenHash: text('token_hash'),
+  error: text('error'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+})
+
 // ── Hyperfy Worlds (self-run, connected with a world key) ───────────────────
 
 export const hyperfyWorlds = pgTable('hyperfy_worlds', {

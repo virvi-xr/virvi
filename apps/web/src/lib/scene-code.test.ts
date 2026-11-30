@@ -16,3 +16,13 @@ describe('scene code (LIV-256)', () => {
     expect(newFileName({ 'scene.ts': '', 'util.ts': '' })).toBe('util-2.ts')
   })
 })
+
+describe('previews (LIV-256)', () => {
+  it('say where a preview is', async () => {
+    const { previewLine } = await import('./scene-code')
+    const p = { id: 'p', version: 3, status: 'starting' as const, url: 'https://x', link: null, error: null, expiresAt: '2026-12-01T14:20:00Z' }
+    expect(previewLine(p)).toBe('Version 3 preview: starting (about a minute)')
+    expect(previewLine({ ...p, status: 'ready', link: 'https://l' }, 'en-GB', 'UTC')).toBe('Version 3 preview: open until 14:20')
+    expect(previewLine({ ...p, status: 'failed', error: "The preview didn't start." })).toBe("Version 3 preview: The preview didn't start.")
+  })
+})

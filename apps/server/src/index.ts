@@ -33,6 +33,7 @@ import { startWebhookJobs } from './webhooks/webhooks.js'
 import { startOutsideStreamSweep } from './streaming/community-live.js'
 import { startExternalEventSync } from './external-events/sync.js'
 import { startDclStreamSweep } from './streaming/dcl-stream.js'
+import { startPreviewSweep } from './scene-code/preview.js'
 
 async function main() {
   // LIV-66: an exception nothing caught is recorded before the process exits, as it always has
@@ -135,6 +136,7 @@ async function main() {
   startOutsideStreamSweep()
   startExternalEventSync()
   startDclStreamSweep()
+  startPreviewSweep()
   console.log('[virvi-server] Discover events sync a minute after boot, then every 15 min')
   console.log('[virvi-server] Outside community streams checked every minute')
   startDurationBackfill()

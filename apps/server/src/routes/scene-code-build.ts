@@ -4,6 +4,7 @@ import { db } from '../db/connection.js'
 import { sceneCodeVersions } from '../db/schema.js'
 import { buildTokenMatches } from '../services/import/build-runner.js'
 import { finishFailed, finishOk, problemsFromLog, sourceZip } from '../scene-code/remote-build.js'
+import { takePreviewSource } from '../scene-code/preview.js'
 
 /**
  * The scene-builder box's side for scene code builds (LIV-256): the same wire contract as Scene Import
@@ -31,6 +32,15 @@ async function buildAuth(request: FastifyRequest, reply: FastifyReply) {
 }
 
 export default async function sceneCodeBuildRoutes(app: FastifyInstance) {
+  // A preview machine's one fetch of its version's built files (LIV-256): the one-preview token is the auth, spent on use
+  app.get<{ Params: { id: string } }>('/api/scene-code/preview/:id/source', { config: { rateLimit: false }, schema: { hide: true } }, async (request, reply) => {
+    const auth = request.headers.authorization
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7) : ''
+    const src = await takePreviewSource(request.params.id, token)
+    if (!src) return reply.status(401).send({ error: 'invalid_preview_token' })
+    return reply.header('Cache-Control', 'no-store').send(src)
+  })
+
   await app.register(async (scope) => {
     scope.addHook('onRequest', buildAuth)
     scope.removeAllContentTypeParsers()

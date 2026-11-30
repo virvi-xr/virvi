@@ -24,6 +24,9 @@ describe('entrypoint fallback: scene_code_versions (LIV-256)', () => {
       const q = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'scene_code_versions' ORDER BY column_name`)
       expect((await q(S)).length).toBe(16)
       expect(await q(S)).toEqual(await q('public'))
+      const pq = (schema: string) => db.execute(sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = 'scene_code_previews' ORDER BY column_name`)
+      expect((await pq(S)).length).toBe(12)
+      expect(await pq(S)).toEqual(await pq('public'))
       const idx = (schema: string) => db.execute(sql`SELECT indexname FROM pg_indexes WHERE schemaname = ${schema} AND tablename = 'scene_code_versions' ORDER BY indexname`)
       expect(await idx(S)).toEqual(await idx('public'))
     } finally {

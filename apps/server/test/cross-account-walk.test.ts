@@ -383,6 +383,9 @@ const CASES: Case[] = [
   { route: 'GET /api/scenes/:sceneId/code', url: (f) => `/api/scenes/${f.scene.id}/code` },
   { route: 'GET /api/scenes/:sceneId/code/versions', url: (f) => `/api/scenes/${f.scene.id}/code/versions` },
   { route: 'GET /api/scenes/:sceneId/code/versions/:version', url: (f) => `/api/scenes/${f.scene.id}/code/versions/1` },
+  { route: 'GET /api/scenes/:sceneId/code/previews', url: (f) => `/api/scenes/${f.scene.id}/code/previews` },
+  { route: 'POST /api/scenes/:sceneId/code/versions/:version/preview', url: (f) => `/api/scenes/${f.scene.id}/code/versions/1/preview` },
+  { route: 'DELETE /api/scenes/:sceneId/code/previews/:previewId', url: (f) => `/api/scenes/${f.scene.id}/code/previews/00000000-0000-4000-8000-000000000000` },
   { route: 'POST /api/scenes/:sceneId/code', url: (f) => `/api/scenes/${f.scene.id}/code`, body: () => ({ files: { 'scene.ts': 'export default function scene() {}\n' } }) },
   { route: 'POST /api/scenes/:sceneId/media-names', url: (f) => `/api/scenes/${f.scene.id}/media-names`, body: (f) => ({ urls: [f.media.publicUrl] }) },
   // room scans
@@ -686,6 +689,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/imports/build/:id/source': "the one-build token is the auth and reaches only its own import; another import's token is 401 (import-build.test.ts)",
   'POST /api/imports/build/:id/result': "the one-build token is the auth and reaches only its own import; another import's token is 401 (import-build.test.ts)",
   'POST /api/imports/build/:id/failed': "the one-build token is the auth and reaches only its own import; another import's token is 401 (import-build.test.ts)",
+  'GET /api/scene-code/preview/:id/source': "the one-preview token is the auth, spent on use; another preview's token is 401 (scene-code-preview.test.ts)",
   'GET /api/scene-code/build/:id/source': "the one-build token is the auth and reaches only its own code version; another's token is 401 (scene-code.test.ts)",
   'POST /api/scene-code/build/:id/result': "the one-build token is the auth and reaches only its own code version; another's token is 401 (scene-code.test.ts)",
   'POST /api/scene-code/build/:id/failed': "the one-build token is the auth and reaches only its own code version; another's token is 401 (scene-code.test.ts)",

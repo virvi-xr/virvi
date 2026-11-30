@@ -5,6 +5,7 @@ import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { currentCode, getVersion, listVersions, saveVersion, SceneCodeError, versionView } from '../scene-code/versions.js'
+import { activePreviews, endPreview, previewsAvailable, previewView, startPreview } from '../scene-code/preview.js'
 
 /**
  * A scene's own code (LIV-256). SCENE_CODE_AUDIENCE: 'admins' (the default, while previews and deploys are built) or
@@ -55,5 +56,31 @@ export default async function sceneCodeRoutes(app: FastifyInstance) {
       if (e instanceof SceneCodeError) return reply.status(e.status).send({ error: e.code, message: e.message, problems: e.problems })
       throw e
     }
+  })
+
+  // ── Previews (LIV-256): one at a time per scene, each its own short-lived Fly app serving the built files ──
+  app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/code/previews', async (request, reply) => {
+    if (!(await allowed(request, reply, request.params.sceneId))) return
+    return { available: previewsAvailable(), previews: (await activePreviews(request.params.sceneId)).map(previewView) }
+  })
+
+  app.post<{ Params: { sceneId: string; version: string } }>('/api/scenes/:sceneId/code/versions/:version/preview', { config: { rateLimit: { max: 6, timeWindow: '10 minutes' } } }, async (request, reply) => {
+    if (!(await allowed(request, reply, request.params.sceneId))) return
+    const n = Number(request.params.version)
+    if (!Number.isInteger(n) || n < 1) return reply.status(404).send({ error: 'not_found' })
+    try {
+      return reply.status(201).send({ preview: previewView(await startPreview(request.params.sceneId, n, request.user.id)) })
+    } catch (e) {
+      if (e instanceof SceneCodeError) return reply.status(e.status).send({ error: e.code, message: e.message })
+      throw e
+    }
+  })
+
+  app.delete<{ Params: { sceneId: string; previewId: string } }>('/api/scenes/:sceneId/code/previews/:previewId', async (request, reply) => {
+    if (!(await allowed(request, reply, request.params.sceneId))) return
+    const row = (await activePreviews(request.params.sceneId)).find((p) => p.id === request.params.previewId)
+    if (!row) return reply.status(404).send({ error: 'not_found' })
+    await endPreview(row)
+    return reply.status(204).send()
   })
 }

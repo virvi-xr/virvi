@@ -3,7 +3,7 @@
 // doesn't change the live scene; previews and deploys come next. The Assistant can write here too.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
-import { buildLine, lineDiff, newFileName, problemText, type CodeVersion, type SceneCode as Code } from '@/lib/scene-code'
+import { buildLine, lineDiff, newFileName, previewLine, problemText, type CodePreview, type CodeVersion, type SceneCode as Code } from '@/lib/scene-code'
 
 const box = 'rounded-lg border border-gray-800 bg-gray-900'
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -18,6 +18,7 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [versions, setVersions] = useState<CodeVersion[]>([])
   const [viewing, setViewing] = useState<{ version: number; diffs: Array<{ file: string; lines: ReturnType<typeof lineDiff> }> } | null>(null)
+  const [preview, setPreview] = useState<{ available: boolean; current: CodePreview | null }>({ available: false, current: null })
   const alive = useRef(true)
   // Set on every mount: React's dev Strict Mode unmounts and remounts once
   useEffect(() => {
@@ -38,6 +39,32 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
     }
   }, [api, sceneId, file])
   useEffect(() => { void load() }, [load])
+
+  // Previews (LIV-256): checked every few seconds while one starts
+  const loadPreviews = useCallback(async () => {
+    try {
+      const r = await api.getSceneCodePreviews(sceneId)
+      if (alive.current) setPreview({ available: r.available, current: r.previews[0] ?? null })
+    } catch { /* the code still works */ }
+  }, [api, sceneId])
+  useEffect(() => { void loadPreviews() }, [loadPreviews])
+  useEffect(() => {
+    if (preview.current?.status !== 'starting') return
+    const t = setTimeout(() => { void loadPreviews() }, 4000)
+    return () => clearTimeout(t)
+  }, [preview, loadPreviews])
+  const startPreview = async (v: number) => {
+    setError(null)
+    try {
+      const r = await api.startSceneCodePreview(sceneId, v)
+      setPreview((p) => ({ ...p, current: r.preview }))
+    } catch (err: any) { setError(err?.body?.message ?? "Couldn't start the preview.") }
+  }
+  const endPreview = async () => {
+    if (!preview.current) return
+    try { await api.endSceneCodePreview(sceneId, preview.current.id) } catch { /* gone already */ }
+    setPreview((p) => ({ ...p, current: null }))
+  }
 
   // While the latest build runs, check on it
   useEffect(() => {
@@ -103,6 +130,15 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
         )}
       </div>
 
+      {preview.current && (
+        <div className={`${box} flex flex-wrap items-center gap-3 p-3 text-sm`} role="status">
+          <span className="text-gray-200">{previewLine(preview.current)}</span>
+          {preview.current.link && <a href={preview.current.link} target="_blank" rel="noreferrer" className="rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">Open in Decentraland</a>}
+          <button type="button" onClick={() => void endPreview()} className="text-gray-300 hover:text-white">End preview</button>
+          <span className="w-full text-xs text-gray-400">Only people with the link can visit. It shows your code&apos;s version, not your live scene, and ends on its own after 2 hours.</span>
+        </div>
+      )}
+
       <div className="grid gap-3 md:grid-cols-[12rem_1fr]">
         <div className="space-y-1">
           {names.map((n) => (
@@ -164,6 +200,7 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
                       {viewing?.version === v.version ? 'Hide changes' : 'Changes'}
                     </button>
                     {v.version !== code.version && <button type="button" className="text-blue-300 hover:text-blue-200" onClick={() => void restore(v.version)}>Restore</button>}
+                    {preview.available && v.build.status === 'ok' && <button type="button" className="text-blue-300 hover:text-blue-200" onClick={() => void startPreview(v.version)}>Preview</button>}
                   </span>
                 </div>
                 {viewing?.version === v.version && (

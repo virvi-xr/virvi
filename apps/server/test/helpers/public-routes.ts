@@ -100,6 +100,7 @@ export const PUBLIC_PREFIX = [
   'GET /api/imports/build/', // scene build boxes: the one-build token is the auth
   'POST /api/imports/build/', // scene build boxes: the one-build token is the auth
   'GET /api/scene-code/build/', // the scene-builder box for scene code (LIV-256): the one-build token is the auth
+  'GET /api/scene-code/preview/', // a preview machine's one fetch (LIV-256): the one-preview token is the auth
   'POST /api/scene-code/build/', // the scene-builder box for scene code (LIV-256): the one-build token is the auth
 ]
 // Read an optional bearer but treat a scene pass as no bearer (so the walk cannot see a 403).

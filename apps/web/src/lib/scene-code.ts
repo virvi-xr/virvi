@@ -47,6 +47,16 @@ export function buildLine(b: CodeBuild | undefined): string {
 /** "scene.ts, line 4: Type 'number' …" */
 export const problemText = (p: CodeProblem) => `${p.file ?? 'Build'}${p.line ? `, line ${p.line}` : ''}: ${p.message}`
 
+/** A preview of a version (LIV-256): its own short-lived server, opened in Decentraland's browser explorer. */
+export interface CodePreview { id: string; version: number; status: 'starting' | 'ready' | 'failed' | 'ended'; url: string; link: string | null; error: string | null; expiresAt: string }
+
+/** "Version 3 preview: starting (about a minute)" / "… ready until 14:20" */
+export function previewLine(p: CodePreview, locale?: string, timeZone?: string): string {
+  if (p.status === 'starting') return `Version ${p.version} preview: starting (about a minute)`
+  if (p.status === 'ready') return `Version ${p.version} preview: open until ${new Date(p.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })}`
+  return `Version ${p.version} preview: ${p.error ?? 'ended'}`
+}
+
 /** A new file name for "Add file": util.ts, util-2.ts, … */
 export function newFileName(files: Record<string, string>): string {
   if (!('util.ts' in files)) return 'util.ts'

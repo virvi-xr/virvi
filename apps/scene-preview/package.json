@@ -1,0 +1,7 @@
+{
+  "name": "virvi-scene-preview",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The image a scene code preview runs in (LIV-256): Decentraland's preview server serving already-built files",
+  "devDependencies": { "@dcl/js-runtime": "7.30.1", "@dcl/sdk": "7.30.1" }
+}
