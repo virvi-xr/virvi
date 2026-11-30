@@ -137,25 +137,22 @@ final class AppBeatApiTests: XCTestCase {
         ]
     }
 
-    func testHostingIsTheAccountsBeatsOpenForScanningNowOrWithinADay() async {
+    func testHostingIsTheServersScannableListWithCountsAndWhetherEachHasStarted() async {
         let t = FakeTransport()
-        t.on("/api/beats") { _ in (200, ["__array": [
+        t.on("/api/beats/scannable") { _ in (200, ["__array": [
             self.publicBeat("live"),
             self.publicBeat("soon", status: "paid", startsIn: 3600 * 5, endsIn: 3600 * 8),
-            self.publicBeat("paidStarted", status: "paid"),
-            self.publicBeat("nextWeek", status: "paid", startsIn: 86400 * 7, endsIn: 86400 * 7 + 3600),
-            self.publicBeat("over", endsIn: -60),
-            self.publicBeat("draft", status: "draft"),
-            self.publicBeat("noScan", allowed: ["code"]),
-            self.publicBeat("scanOk", allowed: ["scan", "app"]),
-            self.publicBeat("retired", retired: true),
+            ["id": "broken"],
         ]]) }
         let (api, _) = make(t)
         guard case .ok(let beats) = await api.hosting() else { return XCTFail() }
-        XCTAssertEqual(beats.map(\.beatId), ["live", "soon", "paidStarted", "scanOk"])
-        XCTAssertEqual(beats.map(\.live), [true, false, true, true])
+        XCTAssertEqual(beats.map(\.beatId), ["live", "soon"])
+        XCTAssertEqual(beats.map(\.live), [true, false])
         XCTAssertEqual(beats[0].used, 7)
         XCTAssertEqual(beats[0].supplyCap, 50)
+        XCTAssertFalse(beats[1].isLive(at: Date()))
+        XCTAssertTrue(beats[1].isLive(at: Date().addingTimeInterval(3600 * 6)), "turns live at its start without a reload")
+        XCTAssertTrue(beats[1].isOver(at: Date().addingTimeInterval(3600 * 9)))
         XCTAssertEqual(t.requests[0].httpMethod, "GET")
         XCTAssertNil(t.requests[0].value(forHTTPHeaderField: "X-Virvi-Attest"))
     }

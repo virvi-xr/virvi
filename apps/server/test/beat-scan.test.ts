@@ -34,6 +34,13 @@ describe('walletFromScan', () => {
     expect(walletFromScan('0x0000000000000000000000000000000000000000')).toBeNull()
     expect(walletFromScan('ethereum:0x0000000000000000000000000000000000000000@137')).toBeNull()
   })
+
+  it('takes a QR a wallet wrote in capitals, and a trailing slash or fragment', () => {
+    const w = '0xabcdef0123456789abcdef0123456789abcdef01'
+    expect(walletFromScan(`ETHEREUM:${w.toUpperCase()}@137`)).toBe(w)
+    expect(walletFromScan(`${w}/`)).toBe(w)
+    expect(walletFromScan(`ethereum:${w}#x`)).toBe(w)
+  })
 })
 
 describe('nameFromScan', () => {
@@ -159,6 +166,23 @@ describe('POST /api/beats/:beatId/scan', () => {
     expect(await db.select().from(beatClaims).where(eq(beatClaims.beatId, b.id))).toHaveLength(0)
     const stranger = await createUser()
     expect([403, 404]).toContain((await check(b.id, wallet, stranger)).statusCode)
+  })
+
+  it('GET /api/beats/scannable lists only BEATs the caller runs that can be scanned for now or within a day', async () => {
+    const list = async (u: TestUser = host) =>
+      (await app.inject({ method: 'GET', url: '/api/beats/scannable', headers: { authorization: `Bearer ${tokenFor(u)}` } })).json().map((b: any) => b.name)
+    await seed({ name: 'Now' })
+    await seed({ name: 'Tonight', status: 'paid', startsAt: at(5 * H), endsAt: at(8 * H) })
+    await seed({ name: 'Ran over', status: 'ended', startsAt: at(-5 * H), endsAt: at(-H) })
+    await seed({ name: 'Next week', status: 'paid', startsAt: at(7 * 24 * H), endsAt: at(7 * 24 * H + H) })
+    await seed({ name: 'Long over', status: 'ended', startsAt: at(-50 * H), endsAt: at(-49 * H) })
+    await seed({ name: 'Code only', allowedClaims: ['code'] })
+    await seed({ name: 'Draft', status: 'draft' })
+    expect((await list()).sort()).toEqual(['Now', 'Ran over', 'Tonight'])
+    const attendee = await createUser()
+    expect(await list(attendee)).toEqual([])
+    const admin = await createUser({ role: 'admin' })
+    expect(await list(admin)).toEqual([])
   })
 
   it('GET /api/beats/pass gives the signed-in person their pass as a QR', async () => {

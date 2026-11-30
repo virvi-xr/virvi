@@ -18,11 +18,23 @@ const ZERO = '0x0000000000000000000000000000000000000000'
 
 let provider: JsonRpcProvider | null = null
 
+/**
+ * The mainnet provider for name lookups. A fixed network: a down RPC fails the lookup instead of retrying network
+ * detection forever. Off-chain lookups (CCIP-Read) are off: they fetch whatever URL the name's owner sets, which would
+ * let anyone who can scan make this server call addresses of their choosing. Off-chain names don't resolve.
+ */
+export function ensProvider(): JsonRpcProvider {
+  if (!provider) {
+    provider = new JsonRpcProvider(config.beats.ethRpcUrl, 'mainnet', { staticNetwork: true })
+    provider.disableCcipRead = true
+  }
+  return provider
+}
+
 /** Looks a name up on Ethereum mainnet. Tests replace `resolve`. */
 export const ensResolver: { resolve: NameResolver } = {
   async resolve(name) {
-    // A fixed network: a down RPC fails the lookup instead of retrying network detection forever
-    provider ??= new JsonRpcProvider(config.beats.ethRpcUrl, 'mainnet', { staticNetwork: true })
+    const provider = ensProvider()
     let timer: NodeJS.Timeout | undefined
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('ENS lookup timed out')), ENS_TIMEOUT_MS)

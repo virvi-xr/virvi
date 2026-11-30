@@ -29,7 +29,9 @@ function eip681(code: string): { target: string; call: string | null; params: UR
   const slash = s.indexOf('/')
   const call = slash >= 0 ? s.slice(slash + 1).toLowerCase() : null
   if (slash >= 0) s = s.slice(0, slash)
-  return { target: s.split('@')[0], call, params }
+  s = s.split('#')[0]
+  // A trailing slash calls nothing
+  return { target: s.split('@')[0], call: call?.split('#')[0] || null, params }
 }
 
 /**
@@ -41,7 +43,8 @@ export function walletFromScan(code: unknown): string | null {
   if (typeof code !== 'string') return null
   const { target, call, params } = eip681(code)
   const raw = call === null ? target : call === 'transfer' ? (params.get('address') ?? '') : ''
-  if (!/^0x[0-9a-fA-F]{40}$/.test(raw.trim())) return null
+  // Some wallets write the whole QR in capitals (it packs denser), `0X` included
+  if (!/^0x[0-9a-f]{40}$/i.test(raw.trim())) return null
   const wallet = raw.trim().toLowerCase()
   return wallet === ZERO ? null : wallet
 }

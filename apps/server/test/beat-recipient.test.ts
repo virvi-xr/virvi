@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ensResolver, resolveRecipient } from '../src/beats/recipient.js'
+import { ensProvider, ensResolver, resolveRecipient } from '../src/beats/recipient.js'
 
 describe('resolveRecipient', () => {
   it('takes an address in any case, trimmed, and stores it lowercase', async () => {
@@ -26,5 +26,8 @@ describe('resolveRecipient', () => {
   it('an RPC failure is ens_unavailable, never a silent miss', async () => {
     ensResolver.resolve = async () => { throw new Error('timeout') }
     await expect(resolveRecipient('steve.eth')).rejects.toMatchObject({ code: 'ens_unavailable', status: 503 })
+  })
+  it('never follows a name off-chain (CCIP-Read would fetch any URL the name owner chooses)', () => {
+    expect(ensProvider().disableCcipRead).toBe(true)
   })
 })

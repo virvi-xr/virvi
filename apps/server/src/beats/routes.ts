@@ -8,7 +8,7 @@ import { actorFromClaims } from '../auth/actor.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { boundScene, fromParam } from '../auth/scene-from.js'
 import {
-  BeatError, assertBeatHost, beatAvailability, cancelBeat, checkoutBeat, createBeat, endBeatEarly, getBeat, listBeats, listClaimants, listSceneBeats, mayRunBeatsIn,
+  BeatError, assertBeatHost, beatAvailability, cancelBeat, checkoutBeat, createBeat, endBeatEarly, getBeat, listBeats, listScannableBeats, listClaimants, listSceneBeats, mayRunBeatsIn,
   quoteBeat, raiseBeatCap, releaseBeatMints, removeBeatClaim, sceneExists, updateBeat, type BeatCaller,
 } from './service.js'
 import { geocodeAddress, parseGeocodeBody } from './geocode.js'
@@ -96,6 +96,8 @@ export default async function beatRoutes(app: FastifyInstance) {
   })
 
   app.get('/api/beats', async (request, reply) => reply.send(await listBeats(await caller(request))))
+  // The iPhone app's Hosting list: the BEATs the caller can scan attendees for now or soon
+  app.get('/api/beats/scannable', async (request, reply) => reply.send(await listScannableBeats(await caller(request))))
 
   app.post('/api/beats', async (request, reply) => {
     try {

@@ -15,7 +15,7 @@ import { readImageSize } from './image.js'
 import { lockBeat } from './lock.js'
 import { beatRetired } from './contract.js'
 import { beatQuote, copyBeatImage, refuseBelowCardMinimum, createBeatCheckout, createCapTopup, refundBeat, type BeatCheckoutResult, type BeatPayMethod, type BeatQuote } from './payments.js'
-import { BEAT_CLAIM_WAYS, type BeatClaimWay } from '@virvixr/shared'
+import { BEAT_CLAIM_WAYS, claimAllowed, type BeatClaimWay } from '@virvixr/shared'
 
 /**
  * BEATs (LIV-11), the host side: create, list, read, edit, claimants, cancel and end early. No Fastify here; the routes
@@ -195,6 +195,26 @@ export async function assertBeatHost(c: BeatCaller, beatId: string): Promise<voi
 export async function getBeat(c: BeatCaller, beatId: string): Promise<PublicBeat> {
   const { row } = await loadVisible(c, beatId)
   return (await toPublic([row]))[0]
+}
+
+/**
+ * The BEATs the caller can scan attendees for now or within a day, soonest first (the iPhone app's Hosting list): open
+ * for claims (until the claim grace after the end), scanning allowed, and theirs to manage by owning it or running all
+ * its scenes; an admin sees only the ones they own. Narrowed in SQL first, so an attendee costs one small query.
+ */
+export async function listScannableBeats(c: BeatCaller, now = new Date()): Promise<PublicBeat[]> {
+  const rows = await db.select().from(beats).where(and(
+    inArray(beats.status, ['paid', 'live', 'ended']),
+    lt(beats.startsAt, new Date(now.getTime() + 24 * 3_600_000)),
+    gt(beats.endsAt, new Date(now.getTime() - BEAT_CLAIM_GRACE_MS)),
+  )).orderBy(asc(beats.startsAt))
+  const mine: BeatRow[] = []
+  for (const row of rows) {
+    if ((config.beats.chain === 'polygon' && isAmoy(row.chain)) || beatRetired(row) || !claimAllowed(row.allowedClaims, 'scan')) continue
+    // An admin runs every scene, so for them only the BEATs they own (they can still scan any from its page)
+    if (row.ownerUserId === c.userId || (!c.admin && (await mayRunAll(c, await sceneIdsOf(row.id))))) mine.push(row)
+  }
+  return toPublic(mine)
 }
 
 /** The BEATs the caller created or may see through a scene, newest first. */

@@ -47,7 +47,7 @@ public enum AppArc: Equatable, Sendable {
     case beat(beatId: String, name: String, card: AppBeatCard?)
 }
 
-/// A BEAT the signed-in account can scan attendees for (`GET /api/beats`, filtered by `AppBeatApi.hosting()`).
+/// A BEAT the signed-in account can scan attendees for (`GET /api/beats/scannable`).
 public struct AppHostedBeat: Equatable, Sendable {
     public var beatId: String
     public var name: String
@@ -64,6 +64,11 @@ public struct AppHostedBeat: Equatable, Sendable {
         self.beatId = beatId; self.name = name; self.imageUrl = imageUrl; self.startsAt = startsAt; self.endsAt = endsAt
         self.live = live; self.used = used; self.supplyCap = supplyCap
     }
+    /// Started by `now`: a page left open before the start can turn its button on when the event begins.
+    public func isLive(at now: Date) -> Bool { AppBeatApi.date(startsAt).map { $0 <= now } ?? live }
+
+    /// Past its scheduled end (claims stay open for a while after it).
+    public func isOver(at now: Date) -> Bool { AppBeatApi.date(endsAt).map { $0 <= now } ?? false }
 }
 
 /// Who a code is, before anything is claimed (`POST /api/beats/:id/scan/check`). A BEAT pass shows no wallet.
@@ -175,10 +180,10 @@ public final class AppBeatApi: Sendable {
         }
     }
 
-    /// The account's BEATs it can scan attendees for (`GET /api/beats`, the dashboard's list): paid or live, scanning
-    /// allowed, not over, and started or starting within a day. Host routes take the account only, not App Attest.
+    /// `GET /api/beats/scannable`: the BEATs this account can scan attendees for now or within a day (the server
+    /// decides: open for claims, scanning allowed, theirs to run). Host routes take the account only, not App Attest.
     public func hosting(now: Date = Date()) async -> AppBeatResult<[AppHostedBeat]> {
-        await run(.get, "/api/beats", body: nil) { o in
+        await run(.get, "/api/beats/scannable", body: nil) { o in
             guard let list = o[Self.LIST] as? [Any] else { return nil }
             return list.compactMap { Self.hostedBeat($0, now: now) }
         }
@@ -224,16 +229,13 @@ public final class AppBeatApi: Sendable {
         return f
     }()
 
-    static func date(_ s: String) -> Date? { isoFractional.date(from: s) ?? ISO8601DateFormatter().date(from: s) }
+    public static func date(_ s: String) -> Date? { isoFractional.date(from: s) ?? ISO8601DateFormatter().date(from: s) }
 
-    /// One of `/api/beats`' BEATs, when attendees can be scanned for it now or within a day; nil otherwise.
+    /// One of `/api/beats/scannable`'s BEATs; nil when it's missing a field.
     private static func hostedBeat(_ any: Any, now: Date) -> AppHostedBeat? {
         guard let o = any as? [String: Any], let id = o["id"] as? String, let name = o["name"] as? String,
-              let status = o["status"] as? String, let startsText = o["startsAt"] as? String, let endsText = o["endsAt"] as? String,
-              let starts = date(startsText), let ends = date(endsText), let cap = o["supplyCap"] as? Int else { return nil }
-        guard status == "paid" || status == "live", o["retired"] as? Bool != true, ends > now,
-              starts <= now.addingTimeInterval(86_400) else { return nil }
-        if let allowed = o["allowedClaims"] as? [String], !allowed.isEmpty, !allowed.contains("scan") { return nil }
+              let startsText = o["startsAt"] as? String, let endsText = o["endsAt"] as? String,
+              let starts = date(startsText), let cap = o["supplyCap"] as? Int else { return nil }
         let counts = o["counts"] as? [String: Any] ?? [:]
         let used = ["claimed", "minting", "minted", "failed"].reduce(0) { $0 + (counts[$1] as? Int ?? 0) } + (o["waitingCount"] as? Int ?? 0)
         return AppHostedBeat(beatId: id, name: name, imageUrl: o["imageUrl"] as? String ?? "", startsAt: startsText,

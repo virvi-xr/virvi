@@ -189,14 +189,13 @@ enum HostCopy {
 
     static func count(used: Int, cap: Int) -> String { String(format: SENT_COUNT, used, cap) }
 
-    /// "Live", or when it starts ("Starts at 6:00 PM", with the day when it isn't today).
-    static func when(_ beat: AppHostedBeat) -> String {
-        if beat.live { return LIVE }
-        let parse = ISO8601DateFormatter()
-        parse.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = parse.date(from: beat.startsAt) ?? ISO8601DateFormatter().date(from: beat.startsAt) else {
-            return String(format: STARTS_AT, beat.startsAt)
-        }
+    static let ENDED = "Ended · still open for claims"
+
+    /// "Live", "Ended · still open for claims", or when it starts ("Starts at 6:00 PM", with the day when it isn't today).
+    static func when(_ beat: AppHostedBeat, now: Date = Date()) -> String {
+        if beat.isOver(at: now) { return ENDED }
+        if beat.isLive(at: now) { return LIVE }
+        guard let date = AppBeatApi.date(beat.startsAt) else { return String(format: STARTS_AT, beat.startsAt) }
         let time = Calendar.current.isDateInToday(date)
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
@@ -214,7 +213,7 @@ struct HostedBeatRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(beat.name).font(.headline)
                 Text("\(HostCopy.when(beat)) · \(HostCopy.count(used: beat.used, cap: beat.supplyCap))")
-                    .font(.subheadline).foregroundStyle(beat.live ? .green : .secondary)
+                    .font(.subheadline).foregroundStyle(beat.isLive(at: Date()) ? .green : .secondary)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -245,25 +244,29 @@ struct HostBeatPage: View {
 
     var body: some View {
         let used = model?.used ?? beat.used
-        ScrollView {
-            VStack(spacing: 16) {
-                AsyncImage(url: URL(string: beat.imageUrl)) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: { Color.clear.frame(height: 1) }
-                    .frame(maxHeight: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                Text(beat.name).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
-                Text(HostCopy.when(beat)).font(.headline).foregroundStyle(beat.live ? .green : .secondary)
-                Text(HostCopy.count(used: used, cap: beat.supplyCap)).font(.subheadline).foregroundStyle(.secondary)
-                Button { sending = true } label: {
-                    Label(HostSendModel.TITLE, systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+        // Checked again every few seconds, so a page opened before the start turns its button on when it begins
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            let live = beat.isLive(at: context.date)
+            ScrollView {
+                VStack(spacing: 16) {
+                    AsyncImage(url: URL(string: beat.imageUrl)) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: { Color.clear.frame(height: 1) }
+                        .frame(maxHeight: 280)
+                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                    Text(beat.name).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+                    Text(HostCopy.when(beat, now: context.date)).font(.headline).foregroundStyle(live ? .green : .secondary)
+                    Text(HostCopy.count(used: used, cap: beat.supplyCap)).font(.subheadline).foregroundStyle(.secondary)
+                    Button { sending = true } label: {
+                        Label(HostSendModel.TITLE, systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!live)
+                    if !live { Text(HostCopy.OPENS_WHEN_LIVE).font(.footnote).foregroundStyle(.secondary) }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!beat.live)
-                if !beat.live { Text(HostCopy.OPENS_WHEN_LIVE).font(.footnote).foregroundStyle(.secondary) }
+                .padding(16)
             }
-            .padding(16)
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if model == nil { model = hosting.sender(beat) } }

@@ -42,6 +42,13 @@ final class HostSendTests: XCTestCase {
         ((try? JSONSerialization.jsonObject(with: r.httpBody ?? Data())) as? [String: Any])?["code"] as? String
     }
 
+    func testTheHostPageSaysLiveEndedOrWhenItStarts() {
+        let b = beat()
+        XCTAssertEqual(HostCopy.when(b, now: AppBeatApi.date("2026-11-27T19:00:00.000Z")!), HostCopy.LIVE)
+        XCTAssertEqual(HostCopy.when(b, now: AppBeatApi.date("2026-11-28T00:30:00.000Z")!), HostCopy.ENDED)
+        XCTAssertTrue(HostCopy.when(b, now: AppBeatApi.date("2026-11-27T17:00:00.000Z")!).hasPrefix("Starts at "))
+    }
+
     func testOnlyNamesAreLookedUpFirst() {
         XCTAssertTrue(HostSendModel.isName("Steve.ETH"))
         XCTAssertTrue(HostSendModel.isName("ethereum:steve.eth@1"))
@@ -176,13 +183,13 @@ final class HostSendTests: XCTestCase {
 
     func testTheHostingListIsTheAccountsScannableBeatsAndEmptyOnAnError() async {
         let list = beatsList()
-        transport.on("/api/beats") { _ in (200, list) }
+        transport.on("/api/beats/scannable") { _ in (200, list) }
         let h = HostingModel(api: api)
         await h.load()
         XCTAssertEqual(h.beats.map(\.beatId), ["b1"])
         XCTAssertEqual(h.beat("b1")?.used, 3)
         let failing = FakeTransport()
-        failing.on("/api/beats") { _ in (500, ["error": "boom"]) }
+        failing.on("/api/beats/scannable") { _ in (500, ["error": "boom"]) }
         let session = AppSession(baseUrl: base, transport: failing,
                                  store: MemorySessionStore(AppTokens(accessToken: "a1", refreshToken: "r1", userName: "Sam")))
         let h2 = HostingModel(api: AppBeatApi(baseUrl: base, transport: failing, session: session, attest: NoAttest()))
@@ -193,13 +200,13 @@ final class HostSendTests: XCTestCase {
     func testSigningOutClearsTheHostingListAndALateAnswerIsDropped() async {
         let released = Box(false)
         let list = beatsList()
-        transport.on("/api/beats") { _ in
+        transport.on("/api/beats/scannable") { _ in
             while !released.value { try await Task.sleep(nanoseconds: 1_000_000) }
             return (200, list)
         }
         let h = HostingModel(api: api)
         let loading = Task { await h.load() }
-        while transport.count("/api/beats") == 0 { await Task.yield() }
+        while transport.count("/api/beats/scannable") == 0 { await Task.yield() }
         h.clear()
         released.value = true
         await loading.value
