@@ -73,8 +73,12 @@ export function normaliseDecentraland(body: unknown): NormalEvent[] {
 /** The public list secondlife.com/events loads, one day at a time (no sign-in). Times are SL time (US Pacific). */
 export const SL_EVENTS_URL = 'https://secondlife.com/events/upcoming.php?lang=en-US&per_page=200&date='
 export const SL_DAYS = 3
-/** The list gives no lengths, and asking for each event is a request per event: each counts as an hour. */
+/** Until an event's details are read, it counts as an hour long (the list gives no lengths). */
 const SL_LENGTH_MS = 3_600_000
+/** Each event's details (picture, length, host, description), read once when Virvi first sees it. */
+export const SL_DETAIL_URL = 'https://secondlife.com/events/embedEvent.php?id='
+/** New events whose details are read per sync, one at a time: the first sync reads a few dozen, later ones a handful. */
+export const SL_DETAILS_PER_SYNC = 40
 const SL_CATEGORIES: Record<string, string> = {
   '18': 'Discussion', '19': 'Sports', '20': 'Live Music', '22': 'Commercial', '23': 'Nightlife/Entertainment', '24': 'Games/Contests',
   '25': 'Pageants', '26': 'Education', '27': 'Arts and Culture', '28': 'Charity/Support Groups', '29': 'Miscellaneous', '30': 'Live DJ', '31': 'Spirituality',
@@ -122,6 +126,24 @@ export function parseSecondLife(html: string, day: string): NormalEvent[] {
     })
   }
   return out
+}
+
+export interface SlDetails { imageUrl: string | null; lengthMs: number | null; organiser: string | null; description: string }
+
+/** One event's detail fragment: its picture (Second Life's picture service only), length, host and description. */
+export function parseSecondLifeDetail(html: string): SlDetails {
+  const img = /<div class="event-image">\s*<img src="(https:\/\/picture-service\.secondlife\.com\/[0-9a-f-]{36}\/\d+x\d+\.jpg)"/.exec(html)?.[1] ?? null
+  const quiet = /<div class="quiet">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? ''
+  const len = /(?:(\d+)\s*hours?)?\s*(?:(\d+)\s*minutes?)?\s+at\s/.exec(entities(quiet).replace(/^\S+ \S+ [AP]M/, ''))
+  const lengthMs = len && (len[1] || len[2]) ? (Number(len[1] ?? 0) * 60 + Number(len[2] ?? 0)) * 60_000 : null
+  const host = /Hosted by\s*<a[^>]*>([\s\S]*?)<\/a>/.exec(quiet)?.[1]
+  const desc = /<div class="event_desc">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? ''
+  return {
+    imageUrl: img,
+    lengthMs: lengthMs && lengthMs > 0 && lengthMs <= 7 * 86_400_000 ? lengthMs : null,
+    organiser: host ? clip(entities(host), 100) || null : null,
+    description: clip(desc.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&#0*39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/[ \t]+/g, ' ').trim(), MAX_TEXT.description),
+  }
 }
 
 /** The SL-time dates from today: Second Life's clock is US Pacific. */
@@ -233,12 +255,29 @@ export async function listDecentraland(): Promise<NormalEvent[]> {
   return normaliseDecentraland(JSON.parse(await fetchText(DCL_EVENTS_URL)))
 }
 
-export async function listSecondLife(now = new Date()): Promise<NormalEvent[]> {
+/**
+ * The next days' events. `known` is the details already read for events Virvi has (by Second Life's id): those are
+ * reused, and up to SL_DETAILS_PER_SYNC new ones are read. A detail that fails to load leaves the event as the list has it.
+ */
+export async function listSecondLife(now = new Date(), known: Map<string, SlDetails> = new Map()): Promise<NormalEvent[]> {
   const seen = new Map<string, NormalEvent>()
   for (const day of slDays(now)) {
     const html = await fetchText(SL_EVENTS_URL + day)
     if (!/event_date|event-results/.test(html)) throw new Error('not the events list')
     for (const e of parseSecondLife(html, day)) seen.set(e.externalId, e)
+  }
+  let reads = 0
+  for (const e of seen.values()) {
+    let d = known.get(e.externalId)
+    if (!d && reads < SL_DETAILS_PER_SYNC) {
+      reads++
+      d = await fetchText(SL_DETAIL_URL + e.externalId).then(parseSecondLifeDetail).catch(() => undefined)
+    }
+    if (!d) continue
+    e.imageUrl = d.imageUrl
+    e.organiser = d.organiser
+    e.description = d.description
+    if (d.lengthMs) e.endsAt = new Date(e.startsAt.getTime() + d.lengthMs)
   }
   return [...seen.values()]
 }

@@ -170,6 +170,44 @@ label:has(> input.sr-only:focus-visible) {
 }
 .bw-medal-lg { width: min(26rem, 72vw); }
 
+/*
+ * What's on (/whats-on, LIV-244): a board of departures to other worlds. Deep teal slate, paper text, amber flaps, a
+ * route colour per platform. Scoped to .wo-world. The one moving thing: the board's rows flip down once as they arrive.
+ */
+.wo-world {
+  --wo-ink: #0e2a2f;
+  --wo-panel: #143439;
+  --wo-rule: #25535a;
+  --wo-amber: #ffc24b;
+  --wo-paper: #f4efe2;
+  --wo-mist: #a9c4c3;
+  --wo-dcl: #ff7a95;
+  --wo-sl: #55e2ba;
+  --wo-vrc: #8ab8ff;
+  --wo-other: #d4b6ff;
+  background:
+    radial-gradient(70rem 30rem at 15% -8rem, rgb(255 194 75 / 0.10), transparent 70%),
+    linear-gradient(180deg, #0b2328, var(--wo-ink) 40rem);
+  color: var(--wo-paper);
+}
+.wo-world .wo-display { font-family: var(--font-wo-display), var(--font-sans); }
+.wo-world a:focus-visible, .wo-world button:focus-visible, .wo-world input:focus-visible {
+  outline: 2px solid var(--wo-amber);
+  outline-offset: 3px;
+}
+/* A flap: a dark tile split across the middle, like a split-flap board's */
+.wo-flap { position: relative; background: linear-gradient(180deg, #08191c 0 50%, #0b2024 50% 100%); border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgb(244 239 226 / 0.06), 0 1px 0 rgb(0 0 0 / 0.4); }
+.wo-flap::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgb(0 0 0 / 0.55); }
+/* The board's rows flip down in turn as they arrive (--i: the row's place) */
+.wo-row { transform-origin: top center; animation: wo-flip 520ms cubic-bezier(.2,.9,.25,1.15) both; animation-delay: calc(min(var(--i, 0), 12) * 45ms); }
+@keyframes wo-flip { from { transform: perspective(700px) rotateX(-82deg); opacity: 0; } to { transform: none; opacity: 1; } }
+/* The amber dot of something on now */
+.wo-on { width: .55rem; height: .55rem; border-radius: 9999px; background: var(--wo-amber); box-shadow: 0 0 0 4px rgb(255 194 75 / 0.18); }
+@media (prefers-reduced-motion: reduce) {
+  .wo-row { animation: none; }
+}
+
 /* Menus that can scroll (the sidebar on short screens, tab rows on narrow ones) do so without a visible scroll bar */
 .no-scrollbar {
   scrollbar-width: none;

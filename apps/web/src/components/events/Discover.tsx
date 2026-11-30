@@ -56,7 +56,7 @@ export function Discover() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-gray-400">
-        What's on in other worlds: Decentraland's and Second Life's events calendars, plus any public calendar (.ics) you add, such as a VRChat group's. They refresh every 15 minutes.
+        What's on in other worlds: Decentraland's and Second Life's events calendars, plus any public calendar (.ics) you add, such as a VRChat group's. They refresh every 15 minutes. Anyone can browse the public ones, without signing in, on <a href="/whats-on/" className="text-blue-300 underline underline-offset-2">What's on</a>.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <SearchField value={q} onChange={setQ} placeholder="Search events or organisers" label="Search events" />

@@ -36,6 +36,8 @@ export const PUBLIC_EXACT = [
   'POST /oauth/register', // public: dynamic client registration (an app, not a person)
   'POST /oauth/token', // the one-time code plus its PKCE verifier is the auth
   'GET /api/oauth/clients/:clientId', // public: an app's name and redirect URIs, for the approval page
+  'GET /api/public/events', // public: What's on, public sources only (LIV-244)
+  'GET /api/public/events/:id', // public: one event from a public source (LIV-244)
   'POST /api/ar/spaces/:id/analytics', // public for a published space (visits from a headset)
   'POST /api/ar/spaces/:id/report', // public for a published space (a visitor reports it from the headset menu)
   'POST /api/ar/pair', // public: a headset starts a pairing with the hash of its secret

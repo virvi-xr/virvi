@@ -10,6 +10,7 @@ export function Nav({ onAdvertise, onTry }: { onAdvertise: () => void; onTry: ()
         <div className="hidden flex-1 items-center gap-6 text-sm text-gray-400 md:flex">
           <a href="/#features" className="hover:text-white">Features</a>
           <a href="/beat/" className="hover:text-white">BEATs</a>
+          <a href="/whats-on/" className="hover:text-white">What's on</a>
           <button type="button" onClick={onAdvertise} className="hover:text-white">Advertise</button>
           {docs && <a href={docs} className="hover:text-white">Docs</a>}
         </div>

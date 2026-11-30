@@ -27,6 +27,14 @@ Virvi checks them every 15 minutes and lists the next 30 days. An event taken do
 
 You can add up to 20. **Remove** takes one off. For a repeating event in a calendar, Discover shows its first time.
 
+## What's on: the public board
+
+[virvi.io/whats-on](https://virvi.io/whats-on/) is Discover for everyone, with no account needed. It shows what's on now (most people going first) and the next two weeks, day by day, in the visitor's time zone, with a search and a filter by world.
+
+- **Sources:** only public ones: Decentraland's and Second Life's calendars, and calendars a Virvi admin has shared with everyone. A calendar you add for yourself never shows there.
+- **Each event has its own page** (`virvi.io/whats-on/<id>`) with **Go there**, **Add to calendar** (an `.ics` file) and **Share**. Shared links show the event's name, time and poster in chat apps and social posts.
+- **Your Virvi events** show there once they're on a public calendar, for example after you [publish them to Decentraland](#publishing-your-event-to-decentraland).
+
 ## Linking your events
 
 - **Create Virvi event from this**, on a Discover event, makes a Virvi event with its name, description and times, already linked to it, and opens it so you can connect scenes, giveaways, presets and showings.

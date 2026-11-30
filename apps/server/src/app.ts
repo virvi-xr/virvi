@@ -44,6 +44,7 @@ import commandCenterRoutes from './routes/command-center.js'
 import streamingRoutes from './routes/streaming.js'
 import communityStreamRoutes from './routes/community-streams.js'
 import externalEventRoutes from './routes/external-events.js'
+import publicEventRoutes, { publicEvent, withEventMeta } from './routes/public-events.js'
 import billingRoutes from './routes/billing.js'
 import companionUploadRoutes from './routes/companion-upload.js'
 import organizationRoutes from './routes/organizations.js'
@@ -95,7 +96,7 @@ import { recordServerResponse } from './errors/record.js'
 import { errorUserHash } from './errors/user-hash.js'
 import { db } from './db/connection.js'
 import { sql } from 'drizzle-orm'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { bearerMatches, register, httpRequestsTotal, httpRequestDurationSeconds } from './metrics.js'
@@ -303,6 +304,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(streamingRoutes)
   await app.register(communityStreamRoutes)
   await app.register(externalEventRoutes)
+  await app.register(publicEventRoutes)
   // Stripe signs the exact raw body, so billing keeps request.rawBody too
   await app.register(async (scope) => {
     withRawJson(scope)
@@ -493,6 +495,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       const a = (request.params as { address?: string }).address
       return reply.sendFile(!a || a === 'index.html' ? 'w/index.html' : a === 'index.txt' ? 'w/index.txt' : 'w/_/index.html')
     }
+    // What's on (LIV-244): /whats-on/ is its own page; /whats-on/<id> is one exported page for every event, at
+    // whats-on/_/, sent with that event's own title and preview tags (a missing or private one gets the generic page)
+    const eventPage = async (request: { params: unknown }, reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } }) => {
+      const id = (request.params as { id?: string }).id
+      if (!id || id === 'index.html') return reply.sendFile('whats-on/index.html')
+      if (id === 'index.txt') return reply.sendFile('whats-on/index.txt')
+      const file = resolve(dashboardPath, 'whats-on/_/index.html')
+      const event = existsSync(file) ? await publicEvent(id).catch(() => null) : null
+      if (!event) return reply.sendFile('whats-on/_/index.html')
+      return reply.type('text/html; charset=utf-8').send(withEventMeta(readFileSync(file, 'utf8'), event, `${config.webAppUrl.replace(/\/$/, '')}/whats-on/${id}/`))
+    }
+    app.get('/whats-on/:id', eventPage)
+    app.get('/whats-on/:id/', eventPage)
     app.get('/w/:address', walletPage)
     app.get('/w/:address/', walletPage)
     // Design Studio pages (/studio/<designId>): one exported page for every design, at studio/_/

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { eventFeeds, externalEvents } from '../src/db/schema.js'
 import { readFileSync } from 'node:fs'
-import { DCL_EVENTS_URL, SL_EVENTS_URL, icalTime, normaliseDecentraland, parseIcal, parseSecondLife, setEventFetch, slDays, slurlOf } from '../src/external-events/sources.js'
+import { DCL_EVENTS_URL, SL_DETAIL_URL, SL_EVENTS_URL, icalTime, normaliseDecentraland, parseIcal, parseSecondLife, parseSecondLifeDetail, setEventFetch, slDays, slurlOf } from '../src/external-events/sources.js'
 import { syncExternalEvents } from '../src/external-events/sync.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
@@ -65,6 +65,12 @@ describe('sources', () => {
     expect(jan[0].startsAt.toISOString()).toBe('2027-01-01T08:30:00.000Z')
     // A row listed under the next day's date stays in its own year
     expect(parseSecondLife('<tr data-event-id="2"><td class="event_date">11/30 11:00 PM</td><td><a class="event-link" href="#">Late</td></tr>', '2026-12-01')[0].startsAt.toISOString()).toBe('2026-12-01T07:00:00.000Z')
+    // An event's details: its picture, length, host and description
+    const d = parseSecondLifeDetail(readFileSync(new URL('./fixtures/secondlife-event.html', import.meta.url), 'utf8'))
+    expect(d).toMatchObject({ imageUrl: 'https://picture-service.secondlife.com/d4ffaf07-4f1f-37f1-b608-93e6cf5899f0/256x192.jpg', lengthMs: 2 * H, organiser: 'JP Kärling' })
+    expect(d.description).toMatch(/^2 am to 4 am\. Come join DJ Robbie[\s\S]*Muddy's Music Cafe/)
+    expect(parseSecondLifeDetail('<div class="quiet">11/30 02:00 AM<br>1 hour 30 minutes at <a>x</a></div>').lengthMs).toBe(90 * 60_000)
+    expect(parseSecondLifeDetail('<div class="event-image"><img src="https://evil.example/x.jpg"></div>').imageUrl).toBeNull()
     expect(slDays(new Date('2026-11-30T05:00:00Z'))).toEqual(['2026-11-29', '2026-11-30', '2026-12-01'])
   })
 })
@@ -73,17 +79,23 @@ describe('sync and Discover', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   let dcl: unknown
   let sl: string | Error
+  const detailReads: string[] = []
   const feeds = new Map<string, string | Error>()
   beforeEach(async () => {
     await resetDb()
     app = await testApp()
     dcl = { ok: true, data: [dclEvent()] }
     sl = '<table id="event-results"></table>'
+    detailReads.length = 0
     feeds.clear()
     setEventFetch(async (url) => {
       if (url === DCL_EVENTS_URL) {
         if (dcl instanceof Error) throw dcl
         return JSON.stringify(dcl)
+      }
+      if (url.startsWith(SL_DETAIL_URL)) {
+        detailReads.push(url.slice(SL_DETAIL_URL.length))
+        return readFileSync(new URL('./fixtures/secondlife-event.html', import.meta.url), 'utf8')
       }
       if (url.startsWith(SL_EVENTS_URL)) {
         if (sl instanceof Error) throw sl
@@ -167,6 +179,14 @@ describe('sync and Discover', () => {
     expect(got.map((e: any) => [e.title, e.source, e.url])).toEqual([['Jazz & Blues', 'Second Life events', 'https://maps.secondlife.com/secondlife/Cellar/10/20/30']])
     // Platform counts ignore the filters, so the page can still offer the others
     expect((await app.inject({ method: 'GET', url: '/api/external-events?platform=vrchat', headers: as(me) })).json().platforms).toEqual({ decentraland: 1, secondlife: 1 })
+    // Details are read once, then kept: the picture, real length and host
+    expect(detailReads).toEqual(['77'])
+    const [row] = await db.select().from(externalEvents).where(eq(externalEvents.sourceKey, 'secondlife'))
+    expect(row).toMatchObject({ imageUrl: 'https://picture-service.secondlife.com/d4ffaf07-4f1f-37f1-b608-93e6cf5899f0/256x192.jpg', organiser: 'JP Kärling' })
+    expect(row.endsAt!.getTime() - row.startsAt.getTime()).toBe(2 * H)
+    await syncExternalEvents()
+    expect(detailReads).toEqual(['77'])
+    expect((await db.select().from(externalEvents).where(eq(externalEvents.sourceKey, 'secondlife')))[0].imageUrl).toBe(row.imageUrl)
     // Gone from the list: cancelled; failing: kept
     sl = new Error('HTTP 500')
     expect((await syncExternalEvents()).failed).toEqual(['secondlife'])

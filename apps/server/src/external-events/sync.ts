@@ -1,8 +1,8 @@
-import { and, eq, gte, notInArray, sql } from 'drizzle-orm'
+import { and, eq, gte, isNotNull, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { withLock } from '../errors/jobs.js'
-import { listDecentraland, listIcal, listSecondLife, type NormalEvent } from './sources.js'
+import { listDecentraland, listIcal, listSecondLife, type NormalEvent, type SlDetails } from './sources.js'
 import { notifyChangedListings } from './links.js'
 
 /**
@@ -31,10 +31,17 @@ async function store(sourceKey: string, platform: string, feedId: string | null,
   return keep.length
 }
 
+/** Details already read for Second Life's events: an event with a host was read (every detail page names one). */
+async function secondLifeDetails(): Promise<Map<string, SlDetails>> {
+  const rows = await db.select({ id: externalEvents.externalId, imageUrl: externalEvents.imageUrl, organiser: externalEvents.organiser, description: externalEvents.description, startsAt: externalEvents.startsAt, endsAt: externalEvents.endsAt })
+    .from(externalEvents).where(and(eq(externalEvents.sourceKey, 'secondlife'), isNotNull(externalEvents.organiser)))
+  return new Map(rows.map((r) => [r.id, { imageUrl: r.imageUrl, organiser: r.organiser, description: r.description, lengthMs: r.endsAt ? r.endsAt.getTime() - r.startsAt.getTime() : null }]))
+}
+
 export async function syncExternalEvents(now = new Date()): Promise<{ ok: string[]; failed: string[] }> {
   const ok: string[] = []
   const failed: string[] = []
-  for (const [key, list] of [['decentraland', () => listDecentraland()], ['secondlife', () => listSecondLife(now)]] as const) {
+  for (const [key, list] of [['decentraland', () => listDecentraland()], ['secondlife', async () => listSecondLife(now, await secondLifeDetails())]] as const) {
     try {
       await store(key, key, null, await list(), now)
       ok.push(key)
