@@ -302,6 +302,7 @@ const CASES: Case[] = [
   { route: 'POST /api/beats/:beatId/cancel', url: (f) => `/api/beats/${f.beat.id}/cancel` },
   { route: 'GET /api/beats/:beatId/claim-code', url: (f) => `/api/beats/${f.beat.id}/claim-code` },
   { route: 'POST /api/beats/:beatId/scan', url: (f) => `/api/beats/${f.beat.id}/scan`, body: () => ({ code: '0x' + '1'.repeat(40) }) },
+  { route: 'POST /api/beats/:beatId/scan/check', url: (f) => `/api/beats/${f.beat.id}/scan/check`, body: () => ({ code: '0x' + '1'.repeat(40) }) },
   { route: 'POST /api/beats/:beatId/end-early', url: (f) => `/api/beats/${f.beat.id}/end-early` },
   { route: 'GET /api/beats/:beatId/quote', url: (f) => `/api/beats/${f.beat.id}/quote?cap=150` },
   { route: 'POST /api/beats/:beatId/checkout', url: (f) => `/api/beats/${f.beat.id}/checkout`, body: () => ({ method: 'credit' }) },
