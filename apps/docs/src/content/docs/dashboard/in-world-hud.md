@@ -15,6 +15,16 @@ The management HUD and all scene-changing messages now require a signed-in, veri
 
 When a newer `@virvixr/dcl` is out than the one your scene runs (2.22.0 or later), hosts, co-hosts and editors see a line under the HUD's tabs, for example "Virvi 2.23.0 is out (this scene runs 2.22.0). Redeploy it from the Virvi dashboard to update." If you deploy the scene from your own project, it says to run `npm install @virvixr/dcl@latest` in the scene's folder and deploy it instead. Visitors and viewers don't see it. The scene's page in the dashboard shows the same warning, with what's new: see the [changelog](/docs/sdk/decentraland/changelog/). The scene's host also gets one notice in the dashboard's bell for each new release, if visitors have used the scene in the last 30 days. Hosts can turn these notices off in **Settings → Notifications** (Scene updates).
 
+## Your notices in-world
+
+Some of your notices also show in the scene you're in, as a card at the right of the screen, for 12 seconds or until you press **Close**:
+
+- Decentraland stream warnings: half an hour before its 4-hour limit, when it stops at the limit, and before and when its stream key expires (see [Decentraland Streams](/docs/dashboard/decentraland-stream/));
+- your BEAT reaching your wallet;
+- a giveaway item sent to your wallet.
+
+They show for anyone signed in to Virvi in the scene, host or visitor. Notices you turned off in **Settings → Notifications** don't show here either. Everything else stays in the dashboard's bell.
+
 ## Moving things in-world
 
 Editors can move, rotate and resize placed models, images, screens and sounds without leaving Decentraland.

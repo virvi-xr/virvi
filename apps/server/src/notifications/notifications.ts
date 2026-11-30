@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
-import { notificationGroupOf, isNotificationGroup, NOTIFICATION_GROUPS, type NotificationGroupId } from '@virvixr/shared'
+import { inWorldNoticeText, isInWorldNotice, notificationGroupOf, isNotificationGroup, NOTIFICATION_GROUPS, type NotificationGroupId } from '@virvixr/shared'
+import { publishOnBus } from '../realtime/bus.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beats, giveawayClaims, giveaways, notificationSettings, notifications, studioDesignInvites, studioDesignMembers, studioDesigns, users } from '../db/schema.js'
 import { memberIds } from '../studio/members.js'
@@ -31,6 +32,17 @@ const MAX_PAGE = 50
 // Each lost race means another writer made progress, so this only has to outlast the writers that can meet at once
 const TRIES = 10
 
+/** The bus topic for a person's in-world notices (LIV-30): every scene room they're in listens. */
+export const userNoticeTopic = (userId: string) => `notice:${userId}`
+export interface InWorldNoticeEvent { type: 'notice'; kind: string; text: string }
+
+/** A notice that's shown in-world goes to the person's scene rooms too. Only after a write outside a transaction. */
+async function pushInWorld(userId: string, kind: string, data: Data, exec: Exec): Promise<void> {
+  if (exec !== db || !isInWorldNotice(kind)) return
+  const text = inWorldNoticeText(kind, data as Record<string, unknown>)
+  if (text) await publishOnBus(userNoticeTopic(userId), { type: 'notice', kind, text } satisfies InWorldNoticeEvent)
+}
+
 /**
  * Adds a notification, or merges into the user's unread one with the same groupKey. The merge is a compare-and-set on
  * the row's data, and the insert leans on the partial unique index, so two at once end as one unread row.
@@ -44,6 +56,7 @@ export async function notify(
   if (await mutedFor(userId, kind, exec)) return
   if (!groupKey) {
     await exec.insert(notifications).values({ userId, kind, data })
+    await pushInWorld(userId, kind, data, exec)
     return
   }
   for (let i = 0; i < TRIES; i++) {
@@ -51,14 +64,14 @@ export async function notify(
       .where(and(eq(notifications.userId, userId), eq(notifications.groupKey, groupKey), isNull(notifications.readAt)))
     if (!row) {
       const made = await exec.insert(notifications).values({ userId, kind, data, groupKey }).onConflictDoNothing().returning({ id: notifications.id })
-      if (made.length) return
+      if (made.length) return pushInWorld(userId, kind, data, exec)
       continue // another one landed first: merge into it
     }
     const merged = merge ? merge(row.data as Data, data) : data
     const done = await exec.update(notifications).set({ data: merged, updatedAt: sql`now()` })
       .where(and(eq(notifications.id, row.id), isNull(notifications.readAt), sql`${notifications.data} = ${JSON.stringify(row.data)}::jsonb`))
       .returning({ id: notifications.id })
-    if (done.length) return
+    if (done.length) return pushInWorld(userId, kind, merged, exec)
   }
   throw new Error('notification kept changing under us')
 }

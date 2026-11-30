@@ -438,6 +438,12 @@ export class Virvi {
       this.events.emit('virvi_error', message)
     })
 
+    // LIV-30: one of my notices that's shown in-world (a stream warning, a BEAT in my wallet), with its text
+    this.colyseus.onMessage('virvi_notice', (message: unknown) => {
+      const m = message as { kind?: unknown; text?: unknown } | null
+      if (typeof m?.text === 'string' && m.text) this.events.emit('notice', { kind: typeof m.kind === 'string' ? m.kind : '', text: m.text.slice(0, 400) })
+    })
+
     this.colyseus.onMessage('auth_renew_ack', () => {
       this.roomRenewAttempts = 0
       this.stopRoomRenewRetry()
@@ -866,6 +872,13 @@ export class Virvi {
   sendToRoom(type: string, message: Record<string, unknown>): boolean {
     if (!this.colyseus.isConnected()) return false
     try { this.colyseus.send(type, message); return true } catch { return false }
+  }
+
+  /** Calls `listener` with each of the visitor's own notices shown in-world (LIV-30). Returns an unsubscribe. */
+  onNotice(listener: (notice: { kind: string; text: string }) => void): () => void {
+    const handler = (n: unknown) => { try { listener(n as { kind: string; text: string }) } catch { /* swallow */ } }
+    this.events.on('notice', handler)
+    return () => this.events.off('notice', handler)
   }
 
   sendMessage(id: string, data?: unknown): void {

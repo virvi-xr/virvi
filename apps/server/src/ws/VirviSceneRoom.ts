@@ -37,6 +37,7 @@ import { getSceneLibraryItem } from '../library/scene-library.js'
 import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type StreamStatusEvent } from '../realtime/bus.js'
 import { normalizeUrl, withLiveStatus, withLiveVideo } from '../streaming/live-status.js'
 import { recordKeyTimes, recordStreamReport } from '../streaming/dcl-stream.js'
+import { userNoticeTopic, type InWorldNoticeEvent } from '../notifications/notifications.js'
 import { withCaptions, withCaptionsVideo } from '../media/captions.js'
 import { applyScreenStream, fallbackIds, resolveScreenStreams, sceneMaxRating, withStreamFallbackVideo, withStreamFallbacks } from '../streaming/fallback.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
@@ -113,6 +114,8 @@ export class VirviSceneRoom extends Room {
   private clientMeta: Map<string, ClientMeta> = new Map()
   /** Open relay messages are rate-limited per client (LIV-156). */
   private relayLimit = new RelayLimiter()
+  /** Each signed-in client's in-world notices (LIV-30): its bus handler, by session. */
+  private noticeSubs = new Map<string, { topic: string; handler: (e: InWorldNoticeEvent) => void }>()
   /** When each client last sent a Decentraland stream report (LIV-245). */
   private dclReports = new Map<string, number>()
   private dclReportDue(key: string): boolean {
@@ -580,6 +583,26 @@ export class VirviSceneRoom extends Room {
     await this.sendBeatAvailable(client)
     await this.sendGiveawayAvailable(client)
     await this.markBeatLive(client, actor)
+    // LIV-30: a signed-in visitor's in-world notices reach them here
+    if (actor.userId && actor.verified) this.listenForNotices(client, actor.userId)
+  }
+
+  private listenForNotices(client: Client, userId: string) {
+    if (this.noticeSubs.has(client.sessionId)) return
+    const topic = userNoticeTopic(userId)
+    const handler = (e: InWorldNoticeEvent) => {
+      if (e?.type !== 'notice' || typeof e.text !== 'string') return
+      try { client.send('virvi_notice', { kind: e.kind, text: e.text }) } catch { /* left */ }
+    }
+    this.noticeSubs.set(client.sessionId, { topic, handler })
+    void this.presence.subscribe(topic, handler)
+  }
+
+  private stopNotices(sessionId: string) {
+    const sub = this.noticeSubs.get(sessionId)
+    if (!sub) return
+    this.noticeSubs.delete(sessionId)
+    void this.presence.unsubscribe(sub.topic, sub.handler)
   }
 
   /** Live presence backs BEAT and giveaway check-ins alike: tracked while either is switched on. */
@@ -684,6 +707,7 @@ export class VirviSceneRoom extends Room {
     this.relayLimit.forget(client.sessionId)
     this.dclReports.delete(client.sessionId)
     this.dclReports.delete(`${client.sessionId}|key`)
+    this.stopNotices(client.sessionId)
     this.messageChains.delete(client.sessionId)
     const meta = this.clientMeta.get(client.sessionId)
     console.log(`[VirviSceneRoom] ${meta?.clientType || 'unknown'} left: ${meta?.displayName || client.sessionId}`)
@@ -714,6 +738,7 @@ export class VirviSceneRoom extends Room {
     console.log(`[VirviSceneRoom] Disposed (scene: ${this.sceneId}, active rooms: ${VirviSceneRoom.activeRoomCount})`)
     if (this.sceneId) this.presence.unsubscribe(venueTopic(this.sceneId), this.onVenueEventBound)
     if (this.sceneId) this.presence.unsubscribe(STREAMS_TOPIC, this.onStreamEventBound)
+    for (const id of [...this.noticeSubs.keys()]) this.stopNotices(id)
     const mine = roomsByScene.get(this.sceneId)
     mine?.delete(this)
     if (mine && !mine.size) roomsByScene.delete(this.sceneId)

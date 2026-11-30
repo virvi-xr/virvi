@@ -52,7 +52,7 @@ describe('HUD contrast (LIV-42)', () => {
   })
 
   it('the BEAT, giveaway, raffle and consent cards', () => {
-    for (const file of ['beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'consent/ConsentOverlay.tsx']) {
+    for (const file of ['beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'consent/ConsentOverlay.tsx', 'notice/NoticeCard.tsx']) {
       const C = palette(file)
       const texts = ['text', 'textDim', 'danger', 'success', 'virvi', 'test', 'link'].filter((k) => C[k])
       expect(failures(C, texts, ['bg', 'row']), file).toEqual([])
@@ -61,7 +61,7 @@ describe('HUD contrast (LIV-42)', () => {
   })
 
   it('no HUD text smaller than 10', () => {
-    for (const file of ['DclHUDRenderer.tsx', 'hud/EditModeBar.tsx', 'beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'consent/ConsentOverlay.tsx']) {
+    for (const file of ['DclHUDRenderer.tsx', 'hud/EditModeBar.tsx', 'beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'consent/ConsentOverlay.tsx', 'notice/NoticeCard.tsx']) {
       const small = [...src(file).matchAll(/fontSize=\{(\d+)\}|_FONT = (\d+)/g)].map((m) => Number(m[1] ?? m[2])).filter((n) => n < 10)
       expect(small, file).toEqual([])
     }
