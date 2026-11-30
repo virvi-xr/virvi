@@ -375,6 +375,8 @@ export function beatSettingsFrom(e: Record<string, string | undefined>) {
     adminSafes,
     minterKey: validDeployKey(e.BEAT_MINTER_KEY, 'BEAT_MINTER_KEY'),
     rpc: rpcUrlsFrom(e) as Record<BeatChain, string>,
+    /** Ethereum mainnet, used only to look up a .eth name a host scans or types for a BEAT. */
+    ethRpcUrl: e.ETH_RPC_URL || 'https://ethereum-rpc.publicnode.com',
     price: {
       baseCents,
       includedMints: whole('BEAT_INCLUDED_MINTS', 100),

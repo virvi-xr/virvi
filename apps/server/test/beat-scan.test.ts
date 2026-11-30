@@ -3,7 +3,8 @@ import { eq } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { beatClaims, beats, beatScenes, mediaAssets, sceneCollaborators } from '../src/db/schema.js'
-import { walletFromScan } from '../src/beats/scan.js'
+import { nameFromScan, walletFromScan } from '../src/beats/scan.js'
+import { ensResolver } from '../src/beats/recipient.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, randomWallet, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -21,6 +22,28 @@ describe('walletFromScan', () => {
     expect(walletFromScan('https://virvi.io')).toBeNull()
     expect(walletFromScan('0x1234')).toBeNull()
     expect(walletFromScan(undefined)).toBeNull()
+  })
+
+  it('a token payment link names the attendee in address=, never the token; other calls and the zero address are not wallets', () => {
+    const token = '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'
+    const guest = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01'
+    expect(walletFromScan(`ethereum:${token}@137/transfer?address=${guest}&uint256=1e6`)).toBe(guest.toLowerCase())
+    expect(walletFromScan(`ethereum:pay-${token}@137/transfer?uint256=1&address=${guest}`)).toBe(guest.toLowerCase())
+    expect(walletFromScan(`ethereum:${token}/approve?address=${guest}`)).toBeNull()
+    expect(walletFromScan(`ethereum:${token}/transfer?uint256=1`)).toBeNull()
+    expect(walletFromScan('0x0000000000000000000000000000000000000000')).toBeNull()
+    expect(walletFromScan('ethereum:0x0000000000000000000000000000000000000000@137')).toBeNull()
+  })
+})
+
+describe('nameFromScan', () => {
+  it('reads a .eth name, bare or as an ethereum: link, and nothing else', () => {
+    expect(nameFromScan(' Steve.ETH ')).toBe('Steve.ETH')
+    expect(nameFromScan('ethereum:steve.eth@1')).toBe('steve.eth')
+    expect(nameFromScan('ethereum:pay-pay.steve.eth?value=0')).toBe('pay.steve.eth')
+    expect(nameFromScan('steve.com')).toBeNull()
+    expect(nameFromScan('0xAbCdEf0123456789aBcDeF0123456789AbCdEf01')).toBeNull()
+    expect(nameFromScan(7)).toBeNull()
   })
 })
 
@@ -106,6 +129,36 @@ describe('POST /api/beats/:beatId/scan', () => {
     expect((await scan(b.id, passFor(unconfirmed.id))).json().error).toBe('verify_email')
     expect((await scan(b.id, passFor(noWallet.id, Date.now() - 3 * PASS_SLOT_MS))).json().error).toBe('pass_expired')
     expect((await scan(b.id, passFor(noWallet.id).replace(/.$/, (ch) => (ch === 'A' ? 'B' : 'A')))).json().error).toBe('pass_expired')
+  })
+
+  const check = (beatId: string, code: string, u: TestUser = host) =>
+    app.inject({ method: 'POST', url: `/api/beats/${beatId}/scan/check`, headers: { authorization: `Bearer ${tokenFor(u)}` }, payload: { code } })
+
+  it('a .eth name claims for the wallet it points to, and the answer names it', async () => {
+    const b = await seed()
+    const wallet = randomWallet()
+    ensResolver.resolve = async (n) => (n === 'guest.eth' ? wallet : null)
+    const res = await scan(b.id, 'Guest.eth')
+    expect(res.json(), res.body).toMatchObject({ result: 'claimed', name: 'guest.eth', wallet: expect.stringMatching(/^0x/) })
+    const [claim] = await db.select().from(beatClaims).where(eq(beatClaims.beatId, b.id))
+    expect(claim).toMatchObject({ wallet: wallet.toLowerCase(), source: 'scan', scannedBy: host.id })
+    expect((await scan(b.id, 'nobody.eth')).json().error).toBe('name_not_found')
+    ensResolver.resolve = async () => { throw new Error('down') }
+    expect((await scan(b.id, 'guest.eth')).statusCode).toBe(503)
+  })
+
+  it('check says who a code is, without claiming, and only for someone who can run the event', async () => {
+    const b = await seed()
+    const wallet = randomWallet()
+    ensResolver.resolve = async () => wallet
+    expect((await check(b.id, 'guest.eth')).json()).toEqual({ wallet: wallet.toLowerCase(), name: 'guest.eth', pass: false })
+    expect((await check(b.id, `ethereum:${wallet}@137`)).json()).toEqual({ wallet: wallet.toLowerCase(), name: null, pass: false })
+    const { passFor } = await import('../src/beats/pass.js')
+    expect((await check(b.id, passFor(host.id))).json()).toEqual({ wallet: null, name: null, pass: true })
+    expect((await check(b.id, 'hello')).json().error).toBe('bad_code')
+    expect(await db.select().from(beatClaims).where(eq(beatClaims.beatId, b.id))).toHaveLength(0)
+    const stranger = await createUser()
+    expect([403, 404]).toContain((await check(b.id, wallet, stranger)).statusCode)
   })
 
   it('GET /api/beats/pass gives the signed-in person their pass as a QR', async () => {

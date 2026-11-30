@@ -523,7 +523,7 @@ function useRealApi() {
     claimBeatWithTicket: (ticket: string, consentVersion: number, wallet?: string) =>
       apiFetch<{ status: 'claimed' | 'waiting'; wallet: string | null }>('/api/beats/claim-code/claim', { method: 'POST', body: JSON.stringify({ ticket, consentVersion, ...(wallet ? { wallet } : {}) }) }),
     getBeatPass: () => apiFetch<{ svg: string; refreshInMs: number }>('/api/beats/pass'),
-    scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string | null; waiting?: boolean }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
+    scanBeatAttendee: (beatId: string, code: string) => apiFetch<{ result: 'claimed'; wallet: string | null; name?: string | null; waiting?: boolean }>(beatApiPath(beatId, 'scan'), { method: 'POST', body: JSON.stringify({ code }) }),
     cancelBeat: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'cancel'), { method: 'POST', userAction: true }),
     endBeatEarly: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'end-early'), { method: 'POST', userAction: true }),
     getBeatQuote: (beatId: string, cap?: number, method?: 'credit') =>

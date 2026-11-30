@@ -191,8 +191,9 @@ For an in-person event, your team can hand out the BEAT at the door by scanning 
 1. On the BEAT's page (once it's paid), choose **Scan attendees at the door**. It works best on a phone.
 2. Choose **Start the camera** and allow the camera.
 3. Ask each attendee to show their wallet's QR code (most wallet apps show it under **Receive**), or, if they have no wallet, their **BEAT pass**: on virvi.io, **BEATs → Show my BEAT pass**. Hold it in front of the camera. A pass claims for their Virvi account: the BEAT goes to their first linked wallet, or waits until they link one (unless the BEAT requires a wallet). A pass changes every minute, so an old screenshot shows **Pass expired**.
-4. The page shows **Claimed** in green, or why not: **Already claimed**, **Sold out**, **Not open yet** or **Claims are closed**. With no camera, type the address in the box below it.
+4. The page shows **Claimed** in green, or why not: **Already claimed**, **Sold out**, **Not open yet** or **Claims are closed**. With no camera, type the address or their .eth name in the box below it: Virvi looks the name up and the result shows the name and its wallet.
 
+- **In the Virvi iPhone app:** BEATs you can scan for show under **Hosting** on the BEATs tab, from a day before they start. Open one and choose **Scan attendees**. A scanned code claims at once, as on the website; a typed address or .eth name shows the wallet first, and claims when you tap **Claim**.
 - **Who can scan:** you, and anyone who can run events in the BEAT's scenes (a co-host or an editor), so several people can scan at once. Each claim records who scanned it, and the attendee list shows "Scanned at the door by …".
 - **The rules:** the scan is the proof that someone was there, so there's no minimum time and no Decentraland profile check. The claim window, the supply and one BEAT per wallet still apply, and claims you've chosen to check before sending wait for you as usual.
 - **Weak signal:** if a scan can't reach Virvi, the page says **No connection** and keeps the code: choose **Retry** when you have signal. Nothing is claimed until it shows **Claimed**.

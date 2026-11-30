@@ -133,7 +133,7 @@ export default function ScanAttendees() {
 
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { void send(typed.trim()); setTyped('') } }}>
         <label htmlFor="scan-typed" className="sr-only">Wallet address</label>
-        <input id="scan-typed" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type a wallet address (0x…)"
+        <input id="scan-typed" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type a wallet address (0x…) or .eth name"
           className="min-w-0 flex-1 rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400" />
         <button type="submit" disabled={busy || !typed.trim()} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50">Claim</button>
       </form>

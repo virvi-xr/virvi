@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { claimCodeFor, claimWithTicket, openClaimCode } from './claim-code.js'
-import { scanClaim } from './scan.js'
+import { checkScan, scanClaim } from './scan.js'
 import { passQr } from './pass.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
@@ -197,10 +197,27 @@ export default async function beatRoutes(app: FastifyInstance) {
     }
   })
 
-  // Scan attendees (LIV-181): the host's staff scan an attendee's wallet QR code at the door
+  // Scan attendees (LIV-181): the host's staff scan an attendee's wallet QR code (or type a .eth name) at the door.
+  // `check` says who a code is without claiming. Both can look a name up on Ethereum, so each person has a budget.
+  const scanLimiter = new TokenBucketLimiter()
+  const scanLimited = (request: FastifyRequest, reply: FastifyReply) => {
+    const limit = scanLimiter.take(`scan:${request.user.id}`, 1, 60, 1)
+    if (limit.ok) return false
+    reply.status(429).send({ error: 'rate_limited', message: 'Too many scans at once. Wait a moment.' })
+    return true
+  }
   app.post<{ Params: { beatId: string }; Body: { code?: unknown } }>('/api/beats/:beatId/scan', async (request, reply) => {
+    if (scanLimited(request, reply)) return reply
     try {
       return reply.send(await scanClaim(await caller(request), request.params.beatId, request.body?.code))
+    } catch (e) {
+      return fail(reply, e)
+    }
+  })
+  app.post<{ Params: { beatId: string }; Body: { code?: unknown } }>('/api/beats/:beatId/scan/check', async (request, reply) => {
+    if (scanLimited(request, reply)) return reply
+    try {
+      return reply.send(await checkScan(await caller(request), request.params.beatId, request.body?.code))
     } catch (e) {
       return fail(reply, e)
     }

@@ -191,7 +191,7 @@ export default function PrivacyPage() {
 
         <h2>BEATs scanned at the door</h2>
         <p>
-          At an in-person event, the host&apos;s staff can scan your wallet&apos;s QR code (the address your wallet app shows under Receive), or your BEAT pass (a QR code on your virvi.io BEATs page that names your account and changes every minute), to claim the event&apos;s BEAT for you. Showing them the code is how you ask for it: nothing is tracked beforehand, and nothing else about you is read.
+          At an in-person event, the host&apos;s staff can scan your wallet&apos;s QR code (the address your wallet app shows under Receive), or your BEAT pass (a QR code on your virvi.io BEATs page that names your account and changes every minute), to claim the event&apos;s BEAT for you. Showing them the code is how you ask for it: nothing is tracked beforehand, and nothing else about you is read. You can also tell them your .eth name: Virvi looks up the wallet it points to on Ethereum (a public lookup that sends only the name) and stores the wallet, not the name.
         </p>
         <ul>
           <li><strong>What&apos;s stored:</strong> the wallet address in the code (or, for a pass, your account and the first wallet linked to it, if any), the time it was scanned and who on the host&apos;s team scanned it. If that wallet signs in to a Virvi account, the claim is linked to the account, so you get the usual notice when your BEAT arrives. No location, device or network details are stored.</li>

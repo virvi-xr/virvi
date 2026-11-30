@@ -9,6 +9,7 @@ import { notAllowedHere, uniqueViolation } from './errors.js'
 import { BEAT_PASS_PREFIX, claimAllowed } from '@virvixr/shared'
 import { readPass } from './pass.js'
 import { realAccount, walletsOf } from './claim-code.js'
+import { resolveRecipient } from './recipient.js'
 
 /**
  * "Scan attendees" (LIV-181, method 1): at an in-person event the host, or anyone who can run events on the BEAT's
@@ -17,37 +18,81 @@ import { realAccount, walletsOf } from './claim-code.js'
  * The claim records who scanned it, for the host's list, and is sent like any other (host review included).
  */
 
-/** The wallet in what was scanned: an `ethereum:` link (EIP-681, `pay-` and a chain allowed) or a plain address. */
+const ZERO = '0x0000000000000000000000000000000000000000'
+
+/** An `ethereum:` link (EIP-681, `pay-` allowed) split up: the target, the function called on it, and its parameters. */
+function eip681(code: string): { target: string; call: string | null; params: URLSearchParams } {
+  let s = code.trim().replace(/^ethereum:(?:pay-)?/i, '')
+  const q = s.indexOf('?')
+  const params = new URLSearchParams(q >= 0 ? s.slice(q + 1) : '')
+  if (q >= 0) s = s.slice(0, q)
+  const slash = s.indexOf('/')
+  const call = slash >= 0 ? s.slice(slash + 1).toLowerCase() : null
+  if (slash >= 0) s = s.slice(0, slash)
+  return { target: s.split('@')[0], call, params }
+}
+
+/**
+ * The wallet in what was scanned: an `ethereum:` link (EIP-681, `pay-` and a chain allowed) or a plain address. A token
+ * payment link (`…/transfer?address=`) names the attendee in `address=`: its target is the token, and a BEAT sent there
+ * would be lost. Any other call, and the zero address (a mint there is silently skipped), are not wallets.
+ */
 export function walletFromScan(code: unknown): string | null {
   if (typeof code !== 'string') return null
-  const m = /^\s*(?:ethereum:(?:pay-)?)?(0x[0-9a-fA-F]{40})(?:[@/?#].*)?\s*$/.exec(code)
-  return m ? m[1].toLowerCase() : null
+  const { target, call, params } = eip681(code)
+  const raw = call === null ? target : call === 'transfer' ? (params.get('address') ?? '') : ''
+  if (!/^0x[0-9a-fA-F]{40}$/.test(raw.trim())) return null
+  const wallet = raw.trim().toLowerCase()
+  return wallet === ZERO ? null : wallet
+}
+
+/** A `.eth` name in what was scanned or typed (bare, or as an `ethereum:` link), as given; null otherwise. */
+export function nameFromScan(code: unknown): string | null {
+  if (typeof code !== 'string') return null
+  const { target, call } = eip681(code)
+  return call === null && /\.eth$/i.test(target.trim()) ? target.trim() : null
 }
 
 const short = (w: string) => `${w.slice(0, 6)}…${w.slice(-4)}`
 
-export async function scanClaim(c: BeatCaller, beatId: string, code: unknown, now = new Date()): Promise<{ result: 'claimed'; wallet: string | null; waiting: boolean }> {
-  await assertBeatHost(c, beatId)
-  // A wallet's QR code, or an attendee's BEAT pass (their account, signed, from their own virvi.io page)
-  let wallet = walletFromScan(code)
-  let owner: { userId: string } | undefined
-  if (!wallet) {
-    const passUser = readPass(code, now.getTime())
-    if (!passUser) {
-      const stale = typeof code === 'string' && code.trim().startsWith(BEAT_PASS_PREFIX)
-      throw stale
-        ? new BeatError(400, 'pass_expired', 'That pass has expired: ask them to show it again.')
-        : new BeatError(400, 'bad_code', "That isn't a wallet or a BEAT pass. Ask them to show their wallet address, or their BEAT pass from virvi.io.")
-    }
-    const wallets = await walletsOf(passUser)
-    if (!(await realAccount(passUser, wallets))) throw new BeatError(403, 'verify_email', 'Their Virvi account needs a confirmed email, or a wallet, Google or Discord sign-in, before it can collect BEATs.')
-    owner = { userId: passUser }
-    wallet = wallets[0] ?? null
-  } else {
-    // The account that wallet signs in to, if any, so the attendee hears when it arrives
-    ;[owner] = await db.select({ userId: userAuthMethods.userId }).from(userAuthMethods)
-      .where(and(eq(userAuthMethods.type, 'wallet'), eq(userAuthMethods.identifier, wallet))).limit(1)
+const badCode = () => new BeatError(400, 'bad_code', "That isn't a wallet, a .eth name or a BEAT pass. Ask them to show their wallet address, or their BEAT pass from virvi.io.")
+
+/** Who a scanned or typed code is: a wallet (and the account it signs in to), a .eth name's wallet, or a pass's account. */
+async function identify(code: unknown, now: Date): Promise<{ wallet: string | null; name: string | null; owner?: { userId: string }; pass: boolean }> {
+  const walletOwner = async (wallet: string) => (await db.select({ userId: userAuthMethods.userId }).from(userAuthMethods)
+    .where(and(eq(userAuthMethods.type, 'wallet'), eq(userAuthMethods.identifier, wallet))).limit(1))[0]
+  const wallet = walletFromScan(code)
+  if (wallet) return { wallet, name: null, owner: await walletOwner(wallet), pass: false }
+  const name = nameFromScan(code)
+  if (name) {
+    const r = await resolveRecipient(name)
+    return { wallet: r.wallet, name: r.name, owner: await walletOwner(r.wallet), pass: false }
   }
+  // An attendee's BEAT pass (their account, signed, from their own virvi.io page)
+  const passUser = readPass(code, now.getTime())
+  if (!passUser) {
+    const stale = typeof code === 'string' && code.trim().startsWith(BEAT_PASS_PREFIX)
+    if (stale) throw new BeatError(400, 'pass_expired', 'That pass has expired: ask them to show it again.')
+    throw badCode()
+  }
+  const wallets = await walletsOf(passUser)
+  if (!(await realAccount(passUser, wallets))) throw new BeatError(403, 'verify_email', 'Their Virvi account needs a confirmed email, or a wallet, Google or Discord sign-in, before it can collect BEATs.')
+  return { wallet: wallets[0] ?? null, name: null, owner: { userId: passUser }, pass: true }
+}
+
+/**
+ * What a code is, before anything is claimed: so a host who typed an address or a .eth name sees the wallet first. A
+ * pass's wallet isn't shown (it's the attendee's account, not something they showed).
+ */
+export async function checkScan(c: BeatCaller, beatId: string, code: unknown, now = new Date()): Promise<{ wallet: string | null; name: string | null; pass: boolean }> {
+  await assertBeatHost(c, beatId)
+  const who = await identify(code, now)
+  return who.pass ? { wallet: null, name: null, pass: true } : { wallet: who.wallet, name: who.name, pass: false }
+}
+
+export async function scanClaim(c: BeatCaller, beatId: string, code: unknown, now = new Date()): Promise<{ result: 'claimed'; wallet: string | null; name: string | null; waiting: boolean }> {
+  await assertBeatHost(c, beatId)
+  const { wallet, name, owner } = await identify(code, now)
   if (wallet && (await isWalletBlocked(wallet))) throw new BeatError(403, 'beats_blocked', "This wallet can't collect BEATs any more.")
   try {
     await db.transaction(async (tx) => {
@@ -78,5 +123,5 @@ export async function scanClaim(c: BeatCaller, beatId: string, code: unknown, no
     if (uniqueViolation(e)) throw new BeatError(409, 'already_claimed', 'This person has already claimed this BEAT.')
     throw e
   }
-  return { result: 'claimed', wallet: wallet ? short(wallet) : null, waiting: !wallet }
+  return { result: 'claimed', wallet: wallet ? short(wallet) : null, name, waiting: !wallet }
 }
