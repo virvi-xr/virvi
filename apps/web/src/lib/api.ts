@@ -926,6 +926,18 @@ function useRealApi() {
       return { blob: await res.blob(), filename: m?.[1] ?? `deploy-${deploymentId}.zip` }
     },
 
+    /** LIV-249: everything the account owns, as JSON and CSV with a SHA-256 manifest. */
+    downloadAccountExport: async (): Promise<{ blob: Blob; filename: string }> => {
+      const res = await fetch(`${API_URL}/api/me/export.zip`, { headers: requestHeaders(token, {}) })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+        dropDeadSession(res.status, err)
+        throw Object.assign(new Error(err.error || `API error ${res.status}`), { status: res.status, body: err })
+      }
+      const m = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')
+      return { blob: await res.blob(), filename: m?.[1] ?? 'virvi-export.zip' }
+    },
+
     /** A scene's Virvi-free Decentraland project as a zip, placed at `destinationId` when Virvi built it (errors: `backup_too_big`, `not_decentraland`, `backup_busy`, `backup_timeout`, `destination_not_found`). */
     downloadSceneBackup: async (sceneId: string, destinationId?: string): Promise<{ blob: Blob; filename: string }> => {
       const res = await fetch(`${API_URL}${backupPath(sceneId, destinationId)}`, { headers: requestHeaders(token, {}) })

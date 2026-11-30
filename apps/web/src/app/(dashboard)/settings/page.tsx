@@ -2,6 +2,7 @@
 import { useApi } from '@/lib/api'
 import { ErrorPromptSetting } from './ErrorPromptSetting'
 import { PrivacySetting } from './PrivacySetting'
+import { ExportData } from './ExportData'
 import { NotificationSettings } from './NotificationSettings'
 import { AssistantActivity } from './AssistantActivity'
 import { memberLabel, type OrgMember, type OrgSummary } from '@/lib/orgs'
@@ -366,6 +367,8 @@ export default function SettingsPage() {
 
           <PrivacySetting />
 
+          <ExportData />
+
           <NotificationSettings />
 
           <ErrorPromptSetting />
@@ -425,7 +428,7 @@ export default function SettingsPage() {
           <div className="rounded-lg border border-red-900 bg-gray-900 p-6">
             <h3 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h3>
             <p className="text-sm text-gray-400 mb-4">
-              Once you delete your account, there is no going back. All your data will be permanently removed.
+              Once you delete your account, there is no going back. All your data will be permanently removed, so export it first if you want a copy.
             </p>
             <button
               onClick={openDelete}
