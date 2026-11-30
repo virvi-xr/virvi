@@ -5,7 +5,7 @@ import type { SerializedScene } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { scenes, scenePresets } from '../db/schema.js'
 import { serializePreset } from '../services/scene-serializer.js'
-import { withLiveStatus } from '../streaming/live-status.js'
+import { withLiveStatus, withoutDclStreams } from '../streaming/live-status.js'
 import { withCaptions } from '../media/captions.js'
 import { sceneMaxRating, withStreamFallbacks } from '../streaming/fallback.js'
 
@@ -37,6 +37,6 @@ export async function sceneSnapshot(sceneId: string): Promise<{ version: string;
       })
     : null
   // Click-rule marks (LIV-196) are part of it, so a rule change is news to the feed
-  const serialized = preset ? stable((await withRuleClicks(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset)), await sceneMaxRating(sceneId))))) as unknown as SerializedScene) : null
+  const serialized = preset ? stable((await withRuleClicks(await withCaptions(await withStreamFallbacks(await withLiveStatus(withoutDclStreams(serializePreset(preset))), await sceneMaxRating(sceneId))))) as unknown as SerializedScene) : null
   return { version: createHash('sha256').update(JSON.stringify(serialized)).digest('hex'), scene: serialized }
 }

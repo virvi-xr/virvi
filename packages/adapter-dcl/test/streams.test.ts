@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { offImageChoices, offImageLabel, screensFromPreset, screenSourceLabel, streamOptionLabel, withLiveSource, withOffImage, type HUDStream } from '../src/streams.js'
+import { DCL_STREAM_CHOICE, DCL_STREAM_SRC } from '@virvixr/shared'
+import { DCL_STREAM_LABEL, offImageChoices, offImageLabel, screensFromPreset, screenSourceLabel, sourceForChoice, streamOptionLabel, withLiveSource, withOffImage, type HUDStream } from '../src/streams.js'
 
 const streams: HUDStream[] = [
   { id: 's1', name: 'Main Stage', hlsPlaylistUrl: 'https://live/main.m3u8', live: true, mine: false },
@@ -95,5 +96,15 @@ describe('fallback lists in the HUD (LIV-163)', async () => {
     expect(editFallbacks(['a', 'b'], { down: 'a' })).toEqual(['b', 'a'])
     expect(editFallbacks(['a', 'b'], { remove: 'a' })).toEqual(['b'])
     expect(withFallbacks({ liveSrc: 'x' }, ['b'])).toEqual({ liveSrc: 'x', fallbackStreams: ['b'] })
+  })
+})
+
+describe("Decentraland's own stream (LIV-245)", () => {
+  it('is a choice of its own, named in the panel', () => {
+    expect(sourceForChoice(DCL_STREAM_CHOICE, streams)).toBe('livekit-video://current-stream')
+    expect(sourceForChoice('s2', streams)).toBe('https://live/cam.m3u8')
+    expect(sourceForChoice('nope', streams)).toBeNull()
+    expect(screenSourceLabel({ liveSrc: DCL_STREAM_SRC }, streams)).toBe(DCL_STREAM_LABEL)
+    expect(withLiveSource({ volume: 0.5 }, DCL_STREAM_SRC)).toEqual({ volume: 0.5, liveSrc: DCL_STREAM_SRC })
   })
 })

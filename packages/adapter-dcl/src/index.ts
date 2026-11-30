@@ -11,7 +11,7 @@ import { DclEditMode } from './transform/edit-mode.js'
 import { friendlyEditError, friendlyRenameError, editBlockedMessage, createReconnector, DISCONNECTED } from './edit-errors.js'
 import { applyPresetsChange, friendlyPresetError, nextSwitchFrom, presetsFromScene, type HUDPreset } from './presets.js'
 import { DELAY_STEP_MINUTES, showControlError, showControlNote, showingsFromApi, type ShowControl } from './showings.js'
-import { editFallbacks, offImageChoices, screensFromPreset, withFallbacks, withLiveSource, withOffImage, type HUDStream } from './streams.js'
+import { editFallbacks, offImageChoices, screensFromPreset, withFallbacks, withLiveSource, withOffImage, type HUDStream, sourceForChoice } from './streams.js'
 
 /** A non-empty string from a HUD action's data, or undefined. */
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
@@ -746,11 +746,11 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
             if (blocked) return renderer?.setStreamsError(blocked)
             const elementId = String(data?.elementId)
             if (action === 'streams_choose') {
-              const stream = streams.find((s) => s.id === String(data?.streamId))
+              const src = sourceForChoice(String(data?.streamId), streams)
               const preset = await activePreset()
               const element = preset?.elements?.find((el: any) => el.id === elementId)
-              if (!stream || !element) throw new Error('HTTP 404: {"error":"Not found"}')
-              await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, stream.hlsPlaylistUrl) })
+              if (!src || !element) throw new Error('HTTP 404: {"error":"Not found"}')
+              await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, src) })
               renderer?.streamChosen()
             }
             if (action === 'streams_off_image') {

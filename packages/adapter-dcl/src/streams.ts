@@ -6,7 +6,7 @@
 /** A stream as GET /api/scenes/:sceneId/streams lists it (never the stream key). */
 export interface HUDStream { id: string; name: string; hlsPlaylistUrl: string; live: boolean; mine: boolean }
 
-import type { SceneLibraryItemData } from '@virvixr/shared'
+import { DCL_STREAM_CHOICE, DCL_STREAM_SRC, isDclStream, type SceneLibraryItemData } from '@virvixr/shared'
 
 /**
  * `offImageSrc` is the image the screen shows when nothing plays (LIV-54); '' for none. `scheduled`: the screen is
@@ -40,8 +40,18 @@ export const streamOptionLabel = (s: HUDStream) => `${s.name} (${s.live ? 'live'
 /** What a screen's live source is: one of the scene's streams, a link pasted elsewhere, or nothing. */
 export function screenSourceLabel(screen: Pick<HUDScreen, 'liveSrc'>, streams: HUDStream[]): string {
   if (!screen.liveSrc) return 'No stream'
+  if (isDclStream(screen.liveSrc)) return DCL_STREAM_LABEL
   const s = streams.find((x) => x.hlsPlaylistUrl === screen.liveSrc)
   return s ? streamOptionLabel(s) : 'Custom link'
+}
+
+/** Decentraland's own stream (LIV-245), streamed with the key from Decentraland's admin tools. */
+export const DCL_STREAM_LABEL = 'Decentraland stream (low latency)'
+
+/** The source a stream choice sets: a Virvi stream's playlist, or Decentraland's own stream. */
+export function sourceForChoice(choice: string, streams: HUDStream[]): string | null {
+  if (choice === DCL_STREAM_CHOICE) return DCL_STREAM_SRC
+  return streams.find((s) => s.id === choice)?.hlsPlaylistUrl ?? null
 }
 
 /** The element's properties with a new live source; PUT /api/elements replaces properties whole. */

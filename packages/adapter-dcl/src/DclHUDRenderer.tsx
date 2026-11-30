@@ -14,9 +14,9 @@ import { copyName, nextSwitchText, presetLabel, PRESET_NAME_MAX, type HUDNextSwi
 import { clearCopiesPrompt, type HUDLayoutItem } from './layout.js'
 import { CLICK_KIND_LABELS, CLICKABLE_TYPES, clickDraftOf, clickFromDraft, clickLabel, type ClickDraft } from './clicks.js'
 import { FRAMEABLE, FRAME_CHOICES, frameDraftOf, frameFromDraft, frameLabel, stepThickness, withDraftStyle } from './frames.js'
-import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings } from '@virvixr/shared'
+import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings, DCL_STREAM_CHOICE, isDclStream } from '@virvixr/shared'
 import { DELAY_STEP_MINUTES, NO_SHOWINGS, SHOWINGS_LOADING, showingRow, type HUDShowing, type ShowControl } from './showings.js'
-import { fallbackLabel, offImageLabel, screenSourceLabel, streamOptionLabel, type HUDCommunityStream, type HUDImage, type HUDScreen, type HUDStream } from './streams.js'
+import { DCL_STREAM_LABEL, fallbackLabel, offImageLabel, screenSourceLabel, streamOptionLabel, type HUDCommunityStream, type HUDImage, type HUDScreen, type HUDStream } from './streams.js'
 import { Color4 } from '@dcl/sdk/math'
 import { engine } from '@dcl/sdk/ecs'
 import type {
@@ -1602,8 +1602,12 @@ function StreamControlPanel() {
                 </UiEntity>
                 {state.streamPicking === screen.id && (
                   <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: 4 } }}>
+                    {/* Decentraland's own stream (LIV-245): the admin tools' key, a couple of seconds behind */}
+                    <Button label={DCL_STREAM_LABEL} width={240} height={24} fontSize={10}
+                      color={isDclStream(screen.liveSrc) ? C.accent : undefined}
+                      onPress={() => { if (!busy) onSceneAction?.('streams_choose', { elementId: screen.id, streamId: DCL_STREAM_CHOICE }) }} />
                     {state.streams.length === 0 ? (
-                      <Label value="No streams yet: set one up on the Streaming page at virvi.io" fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />
+                      <Label value="No Virvi streams yet: set one up on the Streaming page at virvi.io" fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />
                     ) : state.streams.map((st) => (
                       <Button key={st.id} label={streamOptionLabel(st)} width={240} height={24} fontSize={10}
                         color={st.hlsPlaylistUrl === screen.liveSrc ? C.accent : undefined}

@@ -109,6 +109,19 @@ describe('hyperfy scene snapshot and scene-touched signal', () => {
     expect(miss.n).toBe(0)
   })
 
+  it("a screen on Decentraland's own stream counts as live, but Hyperfy's feed gets nothing to play (LIV-245)", async () => {
+    const owner = await createUser()
+    const { scene, preset } = await createScene(owner)
+    await createElement(preset.id, { type: 'video', name: 'Stage', properties: { liveSrc: 'livekit-video://current-stream', enableLiveStream: true, playlist: [] } })
+    const { withLiveStatus } = await import('../src/streaming/live-status.js')
+    const marked = await withLiveStatus({ videos: [{ liveSrc: ' livekit-video://current-stream ' }, { liveSrc: 'https://other/x.m3u8' }] })
+    expect(marked.videos).toEqual([{ liveSrc: 'livekit-video://current-stream', isLive: true }, { liveSrc: 'https://other/x.m3u8' }])
+    const snap = await sceneSnapshot(scene.id)
+    const video = (snap!.scene as any).videos.find((v: any) => v.name === 'Stage' || v.customId === 'Stage' || v.sk)
+    expect(video.liveSrc).toBe('')
+    expect(video.isLive).toBe(false)
+  })
+
   it('snapshot is null for a missing scene and has scene null with no active preset', async () => {
     expect(await sceneSnapshot(randomUUID())).toBeNull()
     const host = await createUser()
