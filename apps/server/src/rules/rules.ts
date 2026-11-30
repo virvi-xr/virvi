@@ -22,8 +22,11 @@ export type RuleTrigger =
   | { type: 'widget'; widgetId: string; when: WidgetWhen }
   /** A Date and time widget's value arriving, read in `timezone` (the widget stores a wall time with no zone). */
   | { type: 'time'; widgetId: string; timezone: string }
-  /** A visitor clicking a placed item (any copy) in-world; the SDK sends `rule_click`. */
-  | { type: 'click'; elementId: string }
+  /**
+   * A visitor clicking a placed item (any copy) in-world; the SDK sends `rule_click`. `for: 'clicker'`: only the person
+   * who clicked sees the result (LIV-196 per-person rules: show, hide and toggle, applied in their own client).
+   */
+  | { type: 'click'; elementId: string; for?: 'clicker' }
 export type RuleAction =
   | { type: 'show' | 'hide' | 'toggle'; elementId: string }
   | { type: 'preset'; presetId: string }
@@ -93,7 +96,8 @@ export async function checkRule(presetId: string, sceneId: string, input: RuleIn
     if (t?.type === 'click') {
       const el = typeof t.elementId === 'string' ? byId.get(t.elementId) : undefined
       if (!el || !CLICKABLE.has(el.type)) return bad('bad_trigger', 'A click rule starts from an image, video screen or model of this preset')
-      out.trigger = { type: 'click', elementId: t.elementId }
+      if (t.for !== undefined && t.for !== 'clicker' && t.for !== 'everyone') return bad('bad_trigger', "A click rule is for 'everyone' (the default) or 'clicker' (only the person who clicked)")
+      out.trigger = t.for === 'clicker' ? { type: 'click', elementId: t.elementId, for: 'clicker' } : { type: 'click', elementId: t.elementId }
     } else {
       if (!t || typeof t.widgetId !== 'string' || (t.type !== 'widget' && t.type !== 'time')) return bad('bad_trigger', shape)
       const w = byId.get(t.widgetId)
@@ -153,6 +157,11 @@ export async function checkRule(presetId: string, sceneId: string, input: RuleIn
     if (!w || Number((w.properties as Record<string, unknown> | null)?.controlType ?? 0) !== WIDGET_SLIDER) {
       return bad('bad_actions', 'Volume and brightness follow a Slider: start the rule from a Slider changing')
     }
+  }
+  // A rule for the person who clicked shows, hides or toggles things in their own view; the rest change the scene
+  const t0 = out.trigger
+  if (t0 && t0.type === 'click' && t0.for === 'clicker' && out.actions?.some((a) => a.type !== 'show' && a.type !== 'hide' && a.type !== 'toggle')) {
+    return bad('bad_actions', 'A rule for the person who clicked can show, hide or toggle items')
   }
   // Choosing follows a Selector
   if (out.actions?.some((a) => a.type === 'choose')) {
@@ -366,15 +375,28 @@ export async function withRuleClickElement<E extends Tagged>(presetId: string, t
 }
 
 /** A visitor clicked `elementId` in-world: run the enabled click rules of its preset. Returns how many ran. */
-export async function runClickRules(opts: { sceneId: string; presetId: string; elementId: string; elementChanged: ElementChangedHook; actor: ActivityActor }): Promise<number> {
+/** A show, hide or toggle for the clicker's own view (LIV-196 per-person rules). */
+export type LocalAction = { type: 'show' | 'hide' | 'toggle'; elementId: string }
+
+/**
+ * Runs a click's rules. Rules for everyone change the scene; rules for the person who clicked come back as `local`,
+ * for their own client to apply (nothing is saved, and the activity log doesn't record them).
+ */
+export async function runClickRules(opts: { sceneId: string; presetId: string; elementId: string; elementChanged: ElementChangedHook; actor: ActivityActor }): Promise<{ ran: number; local: LocalAction[] }> {
   const rules = await db.select().from(sceneRules).where(and(eq(sceneRules.presetId, opts.presetId), eq(sceneRules.enabled, true), sql`${sceneRules.trigger}->>'type' = 'click'`))
   let ran = 0
+  const local: LocalAction[] = []
   for (const rule of rules) {
-    if ((rule.trigger as Extract<RuleTrigger, { type: 'click' }>).elementId !== opts.elementId) continue
+    const t = rule.trigger as Extract<RuleTrigger, { type: 'click' }>
+    if (t.elementId !== opts.elementId) continue
     ran++
+    if (t.for === 'clicker') {
+      for (const a of rule.actions as RuleAction[]) if (a.type === 'show' || a.type === 'hide' || a.type === 'toggle') local.push({ type: a.type, elementId: a.elementId })
+      continue
+    }
     await runActions(opts.sceneId, opts.presetId, rule, opts.elementChanged, opts.actor)
   }
-  return ran
+  return { ran, local }
 }
 
 /** Items whose click marks may have changed when a rule changed: its click trigger's item, before and after. */

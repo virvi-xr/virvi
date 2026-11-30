@@ -194,3 +194,29 @@ describe('Virvi.onModelsMissing', () => {
     expect(counts).toEqual([1, 0, 1])
   })
 })
+
+describe('per-person rules (LIV-196)', () => {
+  it("shows and hides for this visitor only, until the server's next change", () => {
+    const { sm, live } = setup()
+    sm.handlePresetUpdate({
+      action: 'init',
+      scenePreset: { images: [
+        { sk: 'door', name: 'Door', enabled: true, textureSrc: 'd.png', instances: [inst('d1')] },
+        { sk: 'open', name: 'Open', enabled: false, textureSrc: 'o.png', instances: [inst('o1')] },
+      ] },
+    })
+    expect(live.size).toBe(1)
+    sm.applyLocalActions([{ type: 'hide', elementId: 'door' }, { type: 'show', elementId: 'open' }])
+    expect(sm.isShownLocally('door')).toBe(false)
+    expect(sm.isShownLocally('open')).toBe(true)
+    expect(live.size).toBe(1) // the open door instead of the closed one
+    sm.applyLocalActions([{ type: 'toggle', elementId: 'open' }, { type: 'nope', elementId: 'open' }, { type: 'show', elementId: 'missing' }])
+    expect(sm.isShownLocally('open')).toBe(false)
+    expect(live.size).toBe(0)
+    // The server changes the door: its word wins again
+    sm.handlePresetUpdate({ action: 'upsert', element: 'image', elementData: { sk: 'door', name: 'Door', enabled: true, textureSrc: 'd2.png', instances: [inst('d1')] } })
+    expect(sm.isShownLocally('door')).toBe(true)
+    expect(live.size).toBe(1)
+  })
+})
+

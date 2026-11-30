@@ -50,3 +50,13 @@ describe('scene rules wording (LIV-196)', () => {
       .toBe('When Stage lights changes, show Light rig 1 for One, Light rig 2 for Two (and hide the others).')
   })
 })
+
+describe('per-person click rules (LIV-196)', () => {
+  it('say they are for the person who clicked', async () => {
+    const { describeRule, triggerFor } = await import('./scene-rules')
+    const els = [{ id: 'd', name: 'Door', type: 'model' }, { id: 'o', name: 'Open door', type: 'model' }] as any
+    expect(triggerFor('d', 'click', 'UTC', true)).toEqual({ type: 'click', elementId: 'd', for: 'clicker' })
+    expect(triggerFor('d', 'click', 'UTC')).toEqual({ type: 'click', elementId: 'd' })
+    expect(describeRule({ trigger: triggerFor('d', 'click', 'UTC', true), actions: [{ type: 'show', elementId: 'o' }] }, els, [])).toBe('When someone clicks Door, show Open door, for them only.')
+  })
+})

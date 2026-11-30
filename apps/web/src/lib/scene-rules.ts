@@ -2,7 +2,7 @@
  * Scene rules (LIV-196): types and plain-words wording for the dashboard. Mirrors apps/server src/rules/rules.ts.
  */
 export type RuleWhen = 'on' | 'off' | 'press' | 'change'
-export type RuleTrigger = { type: 'widget'; widgetId: string; when: RuleWhen } | { type: 'time'; widgetId: string; timezone: string } | { type: 'click'; elementId: string }
+export type RuleTrigger = { type: 'widget'; widgetId: string; when: RuleWhen } | { type: 'time'; widgetId: string; timezone: string } | { type: 'click'; elementId: string; for?: 'clicker' }
 /** What the form picks: a widget trigger, or 'time' for a Date and time widget's value arriving. */
 export type DraftWhen = RuleWhen | 'time' | 'click'
 export type RuleAction =
@@ -54,15 +54,16 @@ export function describeRule(rule: Pick<SceneRule, 'trigger' | 'actions'>, eleme
   const start = t.type === 'click' ? `When someone clicks ${el(t.elementId)}`
     : t.type === 'time' ? `When the date and time in ${el(t.widgetId)} arrives (${t.timezone.replace(/_/g, ' ')} time)`
     : `When ${el(t.widgetId)} ${WHEN_WORDS[t.when]}`
-  return `${start}, ${list}.`
+  const who = t.type === 'click' && t.for === 'clicker' ? ', for them only' : ''
+  return `${start}, ${list}${who}.`
 }
 
 /** Items a rule can show or hide: everything in the preset except widgets. */
 export const ruleTargets = <T extends { type: string }>(elements: T[]): T[] => elements.filter((e) => e.type !== 'widget')
 
 /** The trigger the form's choice makes. */
-export function triggerFor(widgetId: string, when: DraftWhen, timezone: string): RuleTrigger {
-  if (when === 'click') return { type: 'click', elementId: widgetId }
+export function triggerFor(widgetId: string, when: DraftWhen, timezone: string, forClicker = false): RuleTrigger {
+  if (when === 'click') return forClicker ? { type: 'click', elementId: widgetId, for: 'clicker' } : { type: 'click', elementId: widgetId }
   return when === 'time' ? { type: 'time', widgetId, timezone } : { type: 'widget', widgetId, when }
 }
 

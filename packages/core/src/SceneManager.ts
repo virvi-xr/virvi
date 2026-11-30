@@ -76,6 +76,7 @@ export class SceneManager {
   }
 
   private applyPresetUpdate(message: any): void {
+    this.remember(message)
     this.routePresetUpdate(message)
     if (message.action !== 'init') {
       const id = message.elementData?.sk || message.instanceData?.sk || message.id
@@ -157,6 +158,56 @@ export class SceneManager {
           manager?.delete(elementId)
         }
         break
+    }
+  }
+
+  // ── Per-person rules (LIV-196): what this visitor alone sees ──────────────
+  /** Each element's latest full data from the server (hidden ones included), by sk, and its type. */
+  private latest = new Map<string, { type: string; data: any }>()
+  /** Elements shown or hidden for this visitor only: sk → shown. Cleared by the server's next change to the element. */
+  private localShown = new Map<string, boolean>()
+
+  private static PRESET_KEYS: Record<string, string> = { videos: 'video', images: 'image', models: 'model', sounds: 'sound', adSpaces: 'ad_space', claimPoints: 'claim_point' }
+
+  /** Keeps what the server sent, so a local show can redraw a hidden element. */
+  private remember(message: any): void {
+    if (message.action === 'init') {
+      this.latest.clear()
+      this.localShown.clear()
+      const preset = message.scenePreset ?? {}
+      for (const [key, type] of Object.entries(SceneManager.PRESET_KEYS)) for (const el of preset[key] ?? []) if (el?.sk) this.latest.set(el.sk, { type, data: el })
+      return
+    }
+    if (message.instance) return
+    const sk = message.elementData?.sk || message.id
+    if (!sk) return
+    this.localShown.delete(sk) // the server's word wins again
+    if (message.action === 'delete') { this.latest.delete(sk); return }
+    if ((message.action === 'upsert' || message.action === 'create') && message.elementData) this.latest.set(sk, { type: message.element, data: message.elementData })
+    else if (message.action === 'update') {
+      const cur = this.latest.get(sk)
+      if (cur) cur.data = { ...cur.data, ...(message.elementData ?? { [message.property]: message.value }) }
+    }
+  }
+
+  /** Whether this visitor sees the element now. */
+  isShownLocally(sk: string): boolean {
+    const local = this.localShown.get(sk)
+    if (local !== undefined) return local
+    return this.latest.get(sk)?.data?.enabled !== false
+  }
+
+  /**
+   * Applies a per-person rule's show, hide or toggle for this visitor only: the element is redrawn from the server's
+   * latest data with `enabled` changed. Nothing is saved; the server's next change to it, or a preset switch, undoes it.
+   */
+  applyLocalActions(actions: Array<{ type: string; elementId: string }>): void {
+    for (const a of actions) {
+      const cur = this.latest.get(a.elementId)
+      if (!cur || (a.type !== 'show' && a.type !== 'hide' && a.type !== 'toggle')) continue
+      const shown = a.type === 'show' ? true : a.type === 'hide' ? false : !this.isShownLocally(a.elementId)
+      this.localShown.set(a.elementId, shown)
+      this.routePresetUpdate({ action: 'upsert', element: cur.type, elementData: { ...cur.data, enabled: shown } })
     }
   }
 

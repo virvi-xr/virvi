@@ -64,13 +64,14 @@ export default async function hyperfyFeedRoutes(app: FastifyInstance) {
       if (!scene?.activePresetId || scene.deletedAt) return reply.status(404).send({ error: 'Scene not found' })
       const el = await db.query.sceneElements.findFirst({ where: and(eq(sceneElements.id, elementId), eq(sceneElements.presetId, scene.activePresetId)), columns: { id: true } })
       if (!el) return reply.status(404).send({ error: 'Element not found' })
-      const ran = await runClickRules({
+      const { ran, local } = await runClickRules({
         sceneId: world.sceneId, presetId: scene.activePresetId, elementId,
         // A Hyperfy visitor has no Virvi identity here: the changes go out, and no one is named for them
         actor: { userId: null, wallet: null, via: 'in_world' },
         elementChanged: (e) => elementChanged(e),
       })
-      return reply.send({ ran })
+      // `local`: per-person rules' show, hide and toggle, for the world's app to apply to that visitor alone
+      return reply.send({ ran, local })
     },
   )
 

@@ -9,7 +9,7 @@ interface Preset { id: string; name: string }
 
 const SELECT = 'rounded border border-gray-800 bg-gray-950 px-2 py-1.5 text-sm text-white outline-none focus:border-blue-400'
 
-type Draft = { name: string; widgetId: string; when: DraftWhen; timezone: string; actions: RuleAction[] }
+type Draft = { name: string; widgetId: string; when: DraftWhen; timezone: string; forClicker: boolean; actions: RuleAction[] }
 
 /** Scene rules (LIV-196): "when this widget does this, do that", for the preset being edited. */
 export function SceneRules({ presetId, elements, presets }: { presetId: string; elements: El[]; presets: Preset[] }) {
@@ -38,13 +38,13 @@ export function SceneRules({ presetId, elements, presets }: { presetId: string; 
   const start = () => {
     const w = widgets[0] ?? clickables[0]
     if (!w) return
-    setDraft({ name: '', widgetId: w.id, when: choicesFor(w.id)[0].value, timezone: localTimeZone(), actions: [targets[0] ? { type: 'show', elementId: targets[0].id } : { type: 'preset', presetId: presets[0]?.id ?? '' }] })
+    setDraft({ name: '', widgetId: w.id, when: choicesFor(w.id)[0].value, timezone: localTimeZone(), forClicker: false, actions: [targets[0] ? { type: 'show', elementId: targets[0].id } : { type: 'preset', presetId: presets[0]?.id ?? '' }] })
   }
   const save = async () => {
     if (!draft) return
     setBusy(true)
     try {
-      await api.createRule(presetId, { name: draft.name.trim(), trigger: triggerFor(draft.widgetId, draft.when, draft.timezone), actions: draft.actions })
+      await api.createRule(presetId, { name: draft.name.trim(), trigger: triggerFor(draft.widgetId, draft.when, draft.timezone, draft.forClicker), actions: draft.actions })
       setDraft(null)
       await load()
     } catch (e: any) { setError(e?.message ?? 'Could not save the rule') } finally { setBusy(false) }
@@ -115,7 +115,7 @@ export function SceneRules({ presetId, elements, presets }: { presetId: string; 
                 <option value="show" disabled={!targets.length}>Show</option>
                 <option value="hide" disabled={!targets.length}>Hide</option>
                 <option value="toggle" disabled={!targets.length}>Show or hide (switch)</option>
-                <option value="preset">Switch to the preset</option>
+                <option value="preset" disabled={draft.forClicker}>Switch to the preset</option>
                 {fromSelector && <option value="choose" disabled={!targets.length || !selectorOpts.length}>Show the item for the chosen option</option>}
                 {fromSlider && <option value="volume" disabled={!loud.length}>Set the volume from the slider</option>}
                 {fromSlider && <option value="brightness" disabled={!bright.length}>Set the brightness from the slider (Decentraland)</option>}
@@ -154,7 +154,14 @@ export function SceneRules({ presetId, elements, presets }: { presetId: string; 
             <button type="button" disabled={busy} onClick={save} className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">Save rule</button>
             <button type="button" onClick={() => setDraft(null)} className="text-sm text-gray-400 hover:text-gray-200">Cancel</button>
           </div>
-          <p className="text-xs text-gray-400">{describeRule({ trigger: triggerFor(draft.widgetId, draft.when, draft.timezone), actions: draft.actions }, elements, presets)}</p>
+          <p className="text-xs text-gray-400">{describeRule({ trigger: triggerFor(draft.widgetId, draft.when, draft.timezone, draft.forClicker), actions: draft.actions }, elements, presets)}</p>
+          {draft.when === 'click' && (
+            <label className="flex items-center gap-2 text-sm text-gray-300">
+              <input type="checkbox" checked={draft.forClicker}
+                onChange={(e) => setDraft({ ...draft, forClicker: e.target.checked, actions: e.target.checked ? draft.actions.map((a) => (a.type === 'show' || a.type === 'hide' || a.type === 'toggle') ? a : { type: 'show', elementId: targets[0]?.id ?? '' }) : draft.actions })} />
+              Only the person who clicks sees it (show, hide and switch; Decentraland)
+            </label>
+          )}
           {draft.when === 'click' && <p className="text-xs text-gray-400">Anyone in the scene can click it: in Decentraland on @virvixr/dcl 2.24.0 or later, and in Hyperfy with Virvi app 1.2.0 or later. Its click action, if it has one, still runs too.</p>}
           {draft.when === 'time' && <p className="text-xs text-gray-400">It runs once each time the widget&apos;s date and time arrives, within about 20 seconds. Set a new date and time to run it again.</p>}
         </div>

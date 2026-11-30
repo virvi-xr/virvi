@@ -30,7 +30,7 @@ describe('POST /api/hyperfy/rule-click', () => {
     const snap = await sceneSnapshot(scene.id)
     expect((snap!.scene as any).models[0].clickEvent).toMatchObject({ ruleElement: button.id })
     const res = await click(button.id)
-    expect(res.json()).toEqual({ ran: 1 })
+    expect(res.json()).toEqual({ ran: 1, local: [] })
     expect((await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, lamp.id) }))!.enabled).toBe(false)
     // The rule's change is news to the feed
     expect((await sceneSnapshot(scene.id))!.version).not.toBe(snap!.version)
@@ -42,6 +42,6 @@ describe('POST /api/hyperfy/rule-click', () => {
     expect((await click(lamp.id, 'virviw_nope')).statusCode).toBe(401)
     expect((await click(other.button.id)).statusCode).toBe(404)
     expect((await click('not-an-id')).statusCode).toBe(400)
-    expect((await click(lamp.id)).json()).toEqual({ ran: 0 })
+    expect((await click(lamp.id)).json()).toEqual({ ran: 0, local: [] })
   })
 })

@@ -23,5 +23,7 @@ export function describeRule(rule: { trigger: unknown; actions: unknown }, eleme
     return `${verb} ${el(a.elementId)}`
   })
   const list = steps.length <= 1 ? steps.join('') : `${steps.slice(0, -1).join(', ')}, then ${steps[steps.length - 1]}`
-  return `${start}, ${list}.`
+  // A rule for the person who clicked (LIV-196): only they see it
+  const who = t.type === 'click' && t.for === 'clicker' ? ', for them only' : ''
+  return `${start}, ${list}${who}.`
 }

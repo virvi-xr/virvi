@@ -438,6 +438,12 @@ export class Virvi {
       this.events.emit('virvi_error', message)
     })
 
+    // LIV-196: a per-person rule I set off with a click; only I see what it shows or hides
+    this.colyseus.onMessage('rule_local', (message: unknown) => {
+      const actions = (message as { actions?: unknown } | null)?.actions
+      if (Array.isArray(actions)) this.sceneManager.applyLocalActions(actions.filter((a): a is { type: string; elementId: string } => !!a && typeof (a as any).type === 'string' && typeof (a as any).elementId === 'string'))
+    })
+
     // LIV-30: one of my notices that's shown in-world (a stream warning, a BEAT in my wallet), with its text
     this.colyseus.onMessage('virvi_notice', (message: unknown) => {
       const m = message as { kind?: unknown; text?: unknown } | null

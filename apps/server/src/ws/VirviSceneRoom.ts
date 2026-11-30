@@ -510,13 +510,15 @@ export class VirviSceneRoom extends Room {
         const el = await db.query.sceneElements.findFirst({ where: and(eq(sceneElements.id, elementId), eq(sceneElements.presetId, presetId)), columns: { id: true } })
         if (!el) return
         const actor = roomActor(client.auth as Actor)
-        await runClickRules({
+        const { local } = await runClickRules({
           sceneId: this.sceneId, presetId, elementId, actor,
           elementChanged: async (e, name, rule) => {
             await elementChanged(e)
             noteSceneActivity(e.sceneId, actor, 'element.updated', { type: e.elementType, id: e.elementId, name }, { rule })
           },
         })
+        // Per-person rules (LIV-196): only the person who clicked sees these
+        if (local.length) client.send('rule_local', { actions: local })
       } catch (err) {
         console.error('[VirviSceneRoom] rule_click failed:', err)
       }

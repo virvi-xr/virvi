@@ -204,6 +204,29 @@ describe('click rules', () => {
     await host.expectNone('scene_preset_update')
   })
 
+  it('a rule for the person who clicked: only they hear it, and nothing is saved (LIV-196)', async () => {
+    const owner = await createUser()
+    const visitor = await createUser()
+    const { scene, preset } = await createScene(owner)
+    const door = await createElement(preset.id, { type: 'model', name: 'Door', properties: { modelSrc: 'https://x/d.glb' } })
+    const open = await createElement(preset.id, { type: 'model', name: 'Open door', enabled: false, properties: { modelSrc: 'https://x/o.glb' } } as any)
+    const post = (trigger: unknown, actions: unknown[]) => app.inject({ method: 'POST', url: `/api/presets/${preset.id}/rules`, headers: as(owner), payload: { trigger, actions } as any })
+    expect((await post({ type: 'click', elementId: door.id, for: 'clicker' }, [{ type: 'preset', presetId: preset.id }])).json().error).toBe('bad_actions')
+    expect((await post({ type: 'click', elementId: door.id, for: 'someone' }, [{ type: 'show', elementId: open.id }])).json().error).toBe('bad_trigger')
+    const made = await post({ type: 'click', elementId: door.id, for: 'clicker' }, [{ type: 'hide', elementId: door.id }, { type: 'show', elementId: open.id }])
+    expect(made.statusCode, made.body).toBe(201)
+    expect(made.json().rule.description).toBe('When someone clicks Door, hide Door, then show Open door, for them only.')
+
+    const host = await joinScene(gs.url, scene.id, tokenFor(owner))
+    const guest = await joinScene(gs.url, scene.id, tokenFor(visitor))
+    await guest.waitFor('scene_preset_update'); await host.waitFor('scene_preset_update')
+    guest.room.send('rule_click', { elementId: door.id })
+    expect(await guest.waitFor('rule_local')).toEqual({ actions: [{ type: 'hide', elementId: door.id }, { type: 'show', elementId: open.id }] })
+    await host.expectNone('rule_local')
+    await host.expectNone('scene_preset_update')
+    expect((await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, door.id) }))!.enabled).toBe(true)
+  })
+
   it('withRuleClicks marks only enabled click rules of the preset', async () => {
     const owner = await createUser()
     const { preset } = await createScene(owner)
