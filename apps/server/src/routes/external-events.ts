@@ -8,6 +8,7 @@ import { isUuid } from '../auth/scene-from.js'
 import { syncFeed } from '../external-events/sync.js'
 import { acknowledgeListing, createEventFromListing, LinkError, linkedListings, linkListing, matchListing, unlinkListing } from '../external-events/links.js'
 import { mayUseEvent } from './events.js'
+import { prepareDclPublish, publishToDcl } from '../external-events/publish.js'
 import { events } from '../db/schema.js'
 
 /**
@@ -118,5 +119,15 @@ export default async function externalEventRoutes(app: FastifyInstance) {
   })
   app.post<{ Params: { eventId: string; linkId: string } }>('/api/events/:eventId/external-links/:linkId/keep', async (request, reply) => {
     try { await acknowledgeListing(request.user, request.params.eventId, request.params.linkId); return { ok: true } } catch (e) { return fail(reply, e) }
+  })
+
+  // ── Publishing to Decentraland (LIV-90 part 3): prepared here, signed in the browser, forwarded here ──
+  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/decentraland', async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    try { return await prepareDclPublish(request.user, request.params.eventId) } catch (e) { return fail(reply, e) }
+  })
+  app.post<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    try { return reply.status(201).send({ published: await publishToDcl(request.user, request.params.eventId, request.body?.headers) }) } catch (e) { return fail(reply, e) }
   })
 }

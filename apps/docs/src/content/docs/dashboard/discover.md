@@ -33,4 +33,13 @@ You can add up to 20. **Remove** takes one off. For a repeating event in a calen
 
 If a linked listing moves, the event page says so: "It moved on Decentraland: now Sun, Dec 6, 20:00 (was Sat, Dec 5, 20:00). Your event hasn't changed." **Update to match** moves your event (and the presets and showings that follow it) to the new times; **Keep mine** leaves it as it is. A cancelled listing says so too. Virvi never changes your event by itself. You also get a notice in the bell, once per change, unless you turn off **Events elsewhere** in Settings → Notifications.
 
-Coming next: publishing your events to Decentraland's calendar.
+## Publishing your event to Decentraland
+
+An event can go on Decentraland's own events calendar, under **Publish to Decentraland** on its page.
+
+- **What's listed:** the event's name, description and times, at its scene in Decentraland: the first linked scene's latest deployment, a parcel or a World. The page shows it first, for example "Sat, Dec 5, 20:00 for 2 h, at 52,-20".
+- **What stops it:** no linked scene deployed to Decentraland, no start time, an event that has ended, or one longer than 24 hours (Decentraland's limit). The page says which.
+- **Sign and publish** asks your wallet to sign. The wallet needs a Decentraland profile (one that has been in Decentraland at least once); if it hasn't, Decentraland refuses and the page says so.
+- **Approval:** Decentraland's moderators approve new events. Until they do, the page says "Sent to Decentraland: waiting for its moderators to approve it". Once it's on the calendar, it says "Listed on Decentraland's events calendar." with a link. A rejected event stays waiting here; check your events on Decentraland.
+
+Virvi never holds your wallet's key. Decentraland only takes calls from its own pages, so your browser signs the request and Virvi passes that one request on, with the details from your event. The signature can't be used for anything else.

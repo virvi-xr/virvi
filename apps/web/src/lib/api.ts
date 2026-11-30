@@ -607,6 +607,8 @@ function useRealApi() {
     linkEventListing: (eventId: string, body: { externalEventId?: string; url?: string }) => apiFetch(`/api/events/${eventId}/external-links`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     unlinkEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}`, { method: 'DELETE' }),
     matchEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/match`, { method: 'POST', userAction: true }),
+    getDclPublish: (eventId: string) => apiFetch<import('./dcl-events').DclPublishPrep>(`/api/events/${eventId}/decentraland`),
+    publishToDcl: (eventId: string, headers: Record<string, string>) => apiFetch<{ published: { externalId: string; status: string; url: string | null } }>(`/api/events/${eventId}/decentraland`, { method: 'POST', userAction: true, body: JSON.stringify({ headers }) }),
     keepEventListing: (eventId: string, linkId: string) => apiFetch(`/api/events/${eventId}/external-links/${linkId}/keep`, { method: 'POST', userAction: true }),
     /** Community streams (LIV-163). */
     listCommunityStreams: (maxRating?: string) => apiFetch<{ streams: import('@virvixr/shared').CommunityStreamListing[] }>(`/api/community-streams${maxRating ? `?maxRating=${encodeURIComponent(maxRating)}` : ''}`),

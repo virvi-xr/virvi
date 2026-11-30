@@ -574,7 +574,8 @@ export const externalEvents = pgTable('external_events', {
   organiser: text('organiser'),
   categories: text('categories').array().notNull().default(sql`'{}'::text[]`),
   attendees: integer('attendees'),
-  status: text('status').$type<'active' | 'cancelled'>().notNull().default('active'),
+  /** 'pending': published from Virvi and waiting for the platform's approval (the sync makes it active once listed). */
+  status: text('status').$type<'active' | 'cancelled' | 'pending'>().notNull().default('active'),
   lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

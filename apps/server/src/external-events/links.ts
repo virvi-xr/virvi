@@ -137,6 +137,11 @@ export async function notifyChangedListings(): Promise<number> {
     ))
   let sent = 0
   for (const { link, l, ownerId, eventName } of rows) {
+    // A listing published from Virvi that was just approved: not a change, so no notice
+    if (link.seenStatus === 'pending' && l.status === 'active' && same(l.startsAt, link.seenStartsAt) && same(l.endsAt, link.seenEndsAt)) {
+      await db.update(eventExternalLinks).set({ seenStatus: 'active' }).where(eq(eventExternalLinks.id, link.id))
+      continue
+    }
     const key = `${l.status}:${l.startsAt.toISOString()}:${l.endsAt?.toISOString() ?? ''}`
     if (link.notifiedFor === key) continue
     await notifyListingChanged(ownerId, { eventId: link.eventId, eventName, listingTitle: l.title, platform: l.platform, cancelled: l.status === 'cancelled' })
