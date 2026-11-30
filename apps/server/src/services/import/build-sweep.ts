@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, lt } from 'drizzle-orm'
 import { db } from '../../db/connection.js'
 import { dclWorldDestinations, sceneImports } from '../../db/schema.js'
 import { getBuildRunner } from './build-runner.js'
+import { sweepCodeBuilds } from '../../scene-code/remote-build.js'
 
 /**
  * Fails builds that never reported back (a box that died, hung or was cut off) and removes their machines. The box has
@@ -67,7 +68,9 @@ export function startBuildSweep(ms = BUILD_SWEEP_MS): void {
   timer = setInterval(() => {
     if (running) return
     running = true
-    sweepBuilds(new Date())
+    const now = new Date()
+    // Scene code builds (LIV-256) use the same box, and the same sweep
+    Promise.all([sweepBuilds(now), sweepCodeBuilds(now)])
       .catch((err) => console.error('[build-sweep] failed:', err))
       .finally(() => { running = false })
   }, ms)

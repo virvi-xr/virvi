@@ -25,7 +25,8 @@ describe("Decentraland's own stream", () => {
     await createElement(preset.id, { type: 'video', name: 'Stage', properties: { liveSrc: useIt ? SRC : 'https://x/a.m3u8', enableLiveStream: true, playlist: [] } })
     return { owner, scene }
   }
-  const notices = async (userId: string) => (await db.select().from(notifications).where(eq(notifications.userId, userId))).map((n) => n.kind)
+  // Sorted: two notices written in the same moment can come back in either order
+  const notices = async (userId: string) => (await db.select().from(notifications).where(eq(notifications.userId, userId))).map((n) => n.kind).sort()
 
   it("is live until visitors' scenes see it off; then the screen falls back", async () => {
     const { scene } = await venue()
@@ -50,7 +51,7 @@ describe("Decentraland's own stream", () => {
     expect(await sweepDclStreams()).toBe(0)
     expect(await notices(owner.id)).toEqual(['dcl_stream_ending'])
     await recordStreamReport(scene.id, false, new Date(start.getTime() + 4 * H))
-    expect(await notices(owner.id)).toEqual(['dcl_stream_ending', 'dcl_stream_stopped'])
+    expect(await notices(owner.id)).toEqual(['dcl_stream_ending', 'dcl_stream_stopped'].sort())
     // A short stream that stops is no news
     await recordStreamReport(scene.id, true)
     await recordStreamReport(scene.id, false, new Date(Date.now() + 30 * 60_000))
@@ -69,7 +70,7 @@ describe("Decentraland's own stream", () => {
     expect(await sweepDclStreams()).toBe(0)
     expect(await sweepDclStreams(new Date(now + 13 * H))).toBe(1)
     expect(await sweepDclStreams(new Date(now + 14 * H))).toBe(0)
-    expect(await notices(owner.id)).toEqual(['dcl_stream_key_expiring', 'dcl_stream_key_expired'])
+    expect(await notices(owner.id)).toEqual(['dcl_stream_key_expiring', 'dcl_stream_key_expired'].sort())
     expect(await notices(other.id)).toEqual([])
   })
 })

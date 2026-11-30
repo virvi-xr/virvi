@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { SceneFiles } from './files.js'
 
 /**
- * Builds a scene's own code with Virvi's runtime (LIV-256), with Decentraland's own build (sdk-commands build
+ * Development only. Builds a scene's own code with Virvi's runtime (LIV-256), with Decentraland's own build (sdk-commands build
  * --production): bundled, and type-checked against the SDK. It runs in a throwaway project beside the prepared build
  * environment (SCENE_BUILD_DIR: Virvi's runtime project with its packages installed, dcl-runtime/ in the repo), with no
  * secrets in its environment, one build at a time, and a time limit. Bundling never runs the scene's code.
@@ -47,6 +47,8 @@ export type BuildResult =
 
 /** Where builds run from; null when this server has no build environment. */
 export function buildDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  // Someone else's code is never built on Virvi's own servers: in cloud mode builds go to the scene-builder box
+  if (env.VIRVI_MODE === 'cloud') return null
   const dir = env.SCENE_BUILD_DIR?.trim()
   return dir && existsSync(join(dir, 'node_modules', '.bin', 'sdk-commands')) ? dir : null
 }

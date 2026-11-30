@@ -1,17 +1,15 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach } from 'vitest'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { fileURLToPath } from 'node:url'
 import { db } from '../src/db/connection.js'
 import { sceneCodeVersions } from '../src/db/schema.js'
 import { recordDirect, undoAction } from '../src/assistant/actions.js'
 import { runTool } from '../src/assistant/tools/run.js'
-import { setBuildRunner } from '../src/scene-code/build.js'
+import { fakeBox, stopFakeBox } from './helpers/fake-box.js'
 import type { ToolCtx } from '../src/assistant/tools/types.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 
 /** LIV-256: the Assistant reads and writes a scene's own code, sees its build, and can undo a version. */
-const RUNTIME_DIR = fileURLToPath(new URL('../../../dcl-runtime/', import.meta.url))
 function ctxFor(app: FastifyInstance, user: TestUser): ToolCtx {
   const request = { headers: { authorization: `Bearer ${tokenFor(user)}` }, ip: '198.51.100.43' } as unknown as FastifyRequest
   return { app, request, user: { id: user.id, email: user.email, role: user.role, orgId: null }, self: { email: user.email, wallets: [] }, walletRefs: [] }
@@ -29,17 +27,10 @@ describe('assistant scene code tools', () => {
     const owner = await createUser({ role: 'admin' })
     sceneId = (await createScene(owner)).scene.id
     ctx = ctxFor(app, owner)
-    process.env.SCENE_BUILD_DIR = RUNTIME_DIR
     fail = false
-    setBuildRunner(async (_dir, cwd) => {
-      if (fail) return { code: 1, output: "src/custom/scene.ts:3:9 - error TS2304: Cannot find name 'cube'.", timedOut: false }
-      const { mkdir, writeFile } = await import('node:fs/promises')
-      await mkdir(`${cwd}/bin`, { recursive: true })
-      await writeFile(`${cwd}/bin/index.js`, 'built bundle')
-      return { code: 0, output: '', timedOut: false }
-    })
+    fakeBox(app, () => fail ? { ok: false, log: "src/custom/scene.ts:3:9 - error TS2304: Cannot find name 'cube'.\n" } : { ok: true, bundle: 'built bundle' })
   })
-  afterEach(() => { setBuildRunner(null); delete process.env.SCENE_BUILD_DIR })
+  afterEach(() => { stopFakeBox() })
 
   const code = (body: string) => ({ 'scene.ts': `export default function scene() {\n${body}\n}\n` })
 

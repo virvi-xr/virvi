@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { fileURLToPath } from 'node:url'
-import { buildDir, buildScene, parseBuildOutput, setBuildRunner } from '../src/scene-code/build.js'
+import { buildDir, buildScene, parseBuildOutput } from '../src/scene-code/build.js'
 import { changeSummary, checkFiles, importsOf, STARTER_FILES } from '../src/scene-code/files.js'
 import { resetDb } from './helpers/db.js'
+import { fakeBox, stopFakeBox } from './helpers/fake-box.js'
+import { db } from '../src/db/connection.js'
+import { sceneCodeVersions } from '../src/db/schema.js'
+import { sweepCodeBuilds } from '../src/scene-code/remote-build.js'
 import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
 /** LIV-256: a scene's own code: checks, the build, versions. */
@@ -52,21 +56,26 @@ describe('building scene code (real build, where this machine can)', () => {
   }, 120_000)
 })
 
-describe('scene code routes', () => {
+describe('scene code routes, built in the scene-builder box', () => {
   let app: Awaited<ReturnType<typeof testApp>>
+  let fail = false
+  let runs: ReturnType<typeof fakeBox>
   beforeEach(async () => {
     await resetDb()
     app = await testApp()
-    setBuildRunner(async (_dir, cwd) => {
-      const { mkdir, writeFile } = await import('node:fs/promises')
-      await mkdir(`${cwd}/bin`, { recursive: true })
-      await writeFile(`${cwd}/bin/index.js`, 'built')
-      return { code: 0, output: '', timedOut: false }
-    })
-    process.env.SCENE_BUILD_DIR = RUNTIME_DIR
+    fail = false
+    runs = fakeBox(app, () => fail ? { ok: false, log: "npm notice\nsrc/custom/scene.ts:2:3 - error TS2304: Cannot find name 'cube'.\n" } : { ok: true, bundle: 'built' })
   })
-  afterEach(async () => { setBuildRunner(null); delete process.env.SCENE_BUILD_DIR; await app.close() })
+  afterEach(async () => { stopFakeBox(); await app.close() })
   const as = (u: { id: string }) => ({ authorization: `Bearer ${tokenFor(u as any)}` })
+  const settled = async (url: string, user: any, n: number) => {
+    for (let i = 0; i < 100; i++) {
+      const v = (await app.inject({ method: 'GET', url: `${url}/versions/${n}`, headers: as(user) })).json().version
+      if (v?.build.status !== 'pending') return v
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    throw new Error('still pending')
+  }
 
   it("site admins only for now; not for other people's scenes", async () => {
     const owner = await createUser()
@@ -82,7 +91,7 @@ describe('scene code routes', () => {
     expect(Object.keys(start.files)).toEqual(['scene.ts'])
   })
 
-  it('saves numbered versions, builds them, refuses bad files and no-op saves', async () => {
+  it('saves numbered versions, builds them in the box, refuses bad files and no-op saves', async () => {
     const admin = await createUser({ role: 'admin' })
     const { scene } = await createScene(admin)
     const url = `/api/scenes/${scene.id}/code`
@@ -92,20 +101,41 @@ describe('scene code routes', () => {
     const first = await app.inject({ method: 'POST', url, headers: as(admin), payload: { files: STARTER_FILES, message: 'Start' } })
     expect(first.statusCode, first.body).toBe(201)
     expect(first.json().version).toMatchObject({ version: 1, message: 'Start', authorKind: 'person' })
+    expect(await settled(url, admin, 1)).toMatchObject({ build: { status: 'ok', bytes: 5 } })
+    // What the box was given: Virvi's entry, the scene's files, and packages from npm only
+    const box = runs[0]
+    expect(Object.keys(box.env).sort()).toEqual(['BUILD_FAILED_URL', 'BUILD_RESULT_URL', 'BUILD_SOURCE_URL', 'BUILD_TOKEN', 'VIRVI_API_HOST'])
+    expect(Object.keys(box.files!).sort()).toEqual(['package.json', 'scene.json', 'src/custom/scene.ts', 'src/index.ts', 'tsconfig.json'])
+    expect(JSON.parse(box.files!['package.json'])).toMatchObject({ dependencies: { '@virvixr/dcl': expect.stringMatching(/^\^2\./) }, devDependencies: { '@dcl/sdk': '7.30.1' } })
+    expect(box.files!['src/index.ts']).toContain("import customScene from './custom/scene'")
+    // The token is spent: a second answer is refused
+    const again = await app.inject({ method: 'POST', url: new URL(box.env.BUILD_FAILED_URL).pathname, headers: { authorization: `Bearer ${box.env.BUILD_TOKEN}`, 'content-type': 'text/plain' }, payload: 'x' })
+    expect(again.statusCode).toBe(401)
     expect((await app.inject({ method: 'POST', url, headers: as(admin), payload: { files: STARTER_FILES } })).statusCode).toBe(409)
+    fail = true
     const second = await app.inject({ method: 'POST', url, headers: as(admin), payload: { files: { ...STARTER_FILES, 'util.ts': 'export const n = 1\n' } } })
     expect(second.json().changes).toEqual([{ file: 'util.ts', added: 2, removed: 0, status: 'added' }])
-    // The build runs in the background
-    let now: any
-    for (let i = 0; i < 50; i++) {
-      now = (await app.inject({ method: 'GET', url: `${url}/versions/2`, headers: as(admin) })).json().version
-      if (now.build.status !== 'pending') break
-      await new Promise((r) => setTimeout(r, 50))
-    }
-    expect(now.build).toMatchObject({ status: 'ok', bytes: 5 })
+    expect((await settled(url, admin, 2)).build).toMatchObject({ status: 'failed', problems: [{ file: 'scene.ts', line: 2, column: 3, message: "Cannot find name 'cube'." }] })
     const list = (await app.inject({ method: 'GET', url: `${url}/versions`, headers: as(admin) })).json().versions
     expect(list.map((v: any) => v.version)).toEqual([2, 1])
     expect(list[0]).not.toHaveProperty('files')
-    expect((await app.inject({ method: 'GET', url, headers: as(admin) })).json()).toMatchObject({ started: true, version: 2 })
+  })
+
+  it("a wrong token gets nothing; a build that never answers is stopped after 15 minutes", async () => {
+    stopFakeBox()
+    runs = fakeBox(app, () => ({ silent: true }))
+    const admin = await createUser({ role: 'admin' })
+    const { scene } = await createScene(admin)
+    await app.inject({ method: 'POST', url: `/api/scenes/${scene.id}/code`, headers: as(admin), payload: { files: STARTER_FILES } })
+    for (let i = 0; i < 50 && !runs[0]?.files; i++) await new Promise((r) => setTimeout(r, 20))
+    const src = new URL(runs[0].env.BUILD_SOURCE_URL).pathname
+    expect((await app.inject({ method: 'GET', url: src, headers: { authorization: 'Bearer nope' } })).statusCode).toBe(401)
+    expect(await sweepCodeBuilds(new Date(Date.now() + 16 * 60_000))).toBe(1)
+    const [row] = await db.select().from(sceneCodeVersions)
+    expect(row).toMatchObject({ buildStatus: 'failed', buildTokenHash: null })
+  })
+
+  it("never builds on Virvi's own servers in production", () => {
+    expect(buildDir({ VIRVI_MODE: 'cloud', SCENE_BUILD_DIR: RUNTIME_DIR } as NodeJS.ProcessEnv)).toBeNull()
   })
 })

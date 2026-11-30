@@ -1458,6 +1458,10 @@ export const sceneCodeVersions = pgTable('scene_code_versions', {
   bundleKey: text('bundle_key'),
   bundleBytes: integer('bundle_bytes'),
   builtAt: timestamp('built_at', { withTimezone: true }),
+  /** A build in the scene-builder box: the SHA-256 of its one-build token (cleared when it reports), its machine, and when it started. */
+  buildTokenHash: text('build_token_hash'),
+  buildMachineId: text('build_machine_id'),
+  buildStartedAt: timestamp('build_started_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   sceneVersionUq: uniqueIndex('scene_code_versions_scene_version_uq').on(t.sceneId, t.version),

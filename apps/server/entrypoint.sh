@@ -199,6 +199,9 @@ if [ -n "$DATABASE_URL" ]; then
       try {
         await sql\`CREATE TABLE IF NOT EXISTS scene_code_versions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), scene_id UUID NOT NULL CONSTRAINT scene_code_versions_scene_id_scenes_id_fk REFERENCES scenes(id) ON DELETE CASCADE, version INTEGER NOT NULL, files JSONB NOT NULL, message TEXT NOT NULL DEFAULT '', author_id UUID CONSTRAINT scene_code_versions_author_id_users_id_fk REFERENCES users(id) ON DELETE SET NULL, author_kind TEXT NOT NULL DEFAULT 'person', build_status TEXT NOT NULL DEFAULT 'pending', build_problems JSONB NOT NULL DEFAULT '[]'::jsonb, bundle_key TEXT, bundle_bytes INTEGER, built_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
         await sql\`CREATE UNIQUE INDEX IF NOT EXISTS scene_code_versions_scene_version_uq ON scene_code_versions (scene_id, version)\`;
+        await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_token_hash TEXT\`;
+        await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_machine_id TEXT\`;
+        await sql\`ALTER TABLE scene_code_versions ADD COLUMN IF NOT EXISTS build_started_at TIMESTAMPTZ\`;
       } catch(e) { console.error('scene_code_versions fallback:', e.message); }
       // Decentraland stream state (LIV-245); matches dclStreamStates in src/db/schema.ts
       try {

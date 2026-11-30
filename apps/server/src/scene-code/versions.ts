@@ -3,6 +3,7 @@ import { db } from '../db/connection.js'
 import { sceneCodeVersions } from '../db/schema.js'
 import { getImportStore } from '../storage/private-store.js'
 import { buildScene } from './build.js'
+import { remoteBuildsAvailable, startRemoteBuild } from './remote-build.js'
 import { changeSummary, checkFiles, STARTER_FILES, type SceneFiles } from './files.js'
 
 /**
@@ -63,8 +64,28 @@ export async function saveVersion(sceneId: string, input: { files: unknown; mess
   return { version: versionView(row), changes }
 }
 
-/** Builds a saved version and records how it went; the bundle goes to the private store. */
+/** How long a save that waits for its build waits, checking every 2 s, before answering with the build still running. */
+export const WAIT_FOR_BUILD_MS = 4 * 60_000
+let waitMs = WAIT_FOR_BUILD_MS
+/** Test hook. */
+export function setBuildWait(ms: number | null): void {
+  waitMs = ms ?? WAIT_FOR_BUILD_MS
+}
+
+/**
+ * Builds a saved version. In the scene-builder box wherever this server has one (always in production), else the quick
+ * local build (development only), else it's marked unavailable. The bundle goes to the private store.
+ */
 export async function buildVersion(row: Row): Promise<Row | null> {
+  if (remoteBuildsAvailable() || process.env.VIRVI_MODE === 'cloud') {
+    await startRemoteBuild(row)
+    const until = Date.now() + waitMs
+    for (;;) {
+      const [now] = await db.select().from(sceneCodeVersions).where(eq(sceneCodeVersions.id, row.id))
+      if (!now || now.buildStatus !== 'pending' || Date.now() >= until) return now ?? null
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+  }
   const r = await buildScene(row.files)
   let set: Partial<typeof sceneCodeVersions.$inferInsert>
   if (r.ok) {

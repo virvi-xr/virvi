@@ -99,6 +99,8 @@ export const PUBLIC_PREFIX = [
   'POST /api/studio/worker/', // studio worker machines: the per-design worker token is the auth
   'GET /api/imports/build/', // scene build boxes: the one-build token is the auth
   'POST /api/imports/build/', // scene build boxes: the one-build token is the auth
+  'GET /api/scene-code/build/', // the scene-builder box for scene code (LIV-256): the one-build token is the auth
+  'POST /api/scene-code/build/', // the scene-builder box for scene code (LIV-256): the one-build token is the auth
 ]
 // Read an optional bearer but treat a scene pass as no bearer (so the walk cannot see a 403).
 // Each entry has its own test below.

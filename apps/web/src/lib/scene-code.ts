@@ -38,7 +38,7 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 /** "Built (912 KB)", "Building…", "2 problems", "Builds aren't set up yet". */
 export function buildLine(b: CodeBuild | undefined): string {
   if (!b) return 'Not saved yet'
-  if (b.status === 'pending') return 'Building…'
+  if (b.status === 'pending') return 'Building… (usually a minute or two)'
   if (b.status === 'ok') return `Built${b.bytes ? ` (${Math.round(b.bytes / 1024)} KB)` : ''}`
   if (b.status === 'unavailable') return "Builds aren't set up on this server yet"
   return `${b.problems.length} ${b.problems.length === 1 ? 'problem' : 'problems'}`
