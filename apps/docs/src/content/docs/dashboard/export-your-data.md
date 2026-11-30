@@ -42,6 +42,20 @@ shasum -a 256 events.csv
 
 The manifest's `format` is `virvi-account-export` and its `version` is `1`. A later version may add files, but it won't change what these ones mean.
 
+### Without Virvi
+
+`virvi-recover` checks and reads an export with nothing from Virvi: no account, no sign-in, no internet. It's one open-source file that needs [Node.js](https://nodejs.org) 18 or later. Download it from the [GitHub releases](https://github.com/virvi-xr/virvi/releases) (look for `virvi-recover-v…`, with its SHA-256 beside it) or from [the source](https://github.com/virvi-xr/virvi/tree/main/tools/virvi-recover).
+
+```sh
+node virvi-recover.mjs verify virvi-export.zip       # every file against its SHA-256
+node virvi-recover.mjs summary virvi-export.zip      # the account, scenes, events and BEATs
+node virvi-recover.mjs events virvi-export.zip       # each event with its times
+node virvi-recover.mjs attendance virvi-export.zip   # each BEAT's claimants and mint transactions
+node virvi-recover.mjs extract virvi-export.zip my-export
+```
+
+It only reads: it never changes the export or sends it anywhere. It can't read ZIP64 or password-protected zips.
+
 ## Move to a self-hosted server
 
 A [self-hosted Virvi server](/docs/self-hosting/overview/) can import an export. Sign in to it, go to **Settings**, find **Import a Virvi export**, and choose the zip. Only self-hosted servers have this card.

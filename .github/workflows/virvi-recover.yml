@@ -1,0 +1,38 @@
+name: virvi-recover
+
+# LIV-250: the standalone recovery tool, released on GitHub so it can be had without anything Virvi runs. Each
+# TOOL_VERSION is released once, as virvi-recover-v<version>, with the file and its SHA-256; bump the version to release.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/virvi-recover/**"
+      - ".github/workflows/virvi-recover.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check it runs
+        run: node tools/virvi-recover/virvi-recover.mjs version
+      - name: Release this version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(node -e "import('./tools/virvi-recover/virvi-recover.mjs').then(m => console.log(m.TOOL_VERSION))")
+          tag="virvi-recover-v$v"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released; bump TOOL_VERSION to release again"
+            exit 0
+          fi
+          cd tools/virvi-recover
+          sha256sum virvi-recover.mjs > virvi-recover.mjs.sha256
+          gh release create "$tag" virvi-recover.mjs virvi-recover.mjs.sha256 README.md \
+            --title "virvi-recover $v" \
+            --notes "Check and read a Virvi export without Virvi. Needs Node 18 or later; no install. See README.md. SHA-256: $(cut -d' ' -f1 virvi-recover.mjs.sha256)"
