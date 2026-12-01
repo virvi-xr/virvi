@@ -22,7 +22,7 @@
 import { VisibilityComponent } from '@dcl/sdk/ecs'
 import { createVirvi } from '@virvixr/adapter-dcl'
 import type { Virvi } from '@virvixr/core'
-import type { VirviInitConfig } from '@virvixr/shared'
+import { smartItemConfig } from './connect-config.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -173,16 +173,7 @@ export class VirviSmartItem {
     console.log(`[Virvi Smart Item] Connecting to ${serverUrl}...`)
 
     try {
-      const config: Partial<VirviInitConfig> & { enableHud?: boolean } = {
-        env,
-        enableHud,
-        // Only set sceneId if actually provided (empty string = no scene)
-        ...(sceneId ? { sceneId } : {}),
-        ...(serverUrl && serverUrl !== 'https://virvi.io' ? {
-          apiUrl: serverUrl,
-          wssUrl: serverUrl.replace(/^http/, 'ws'),
-        } : {}),
-      }
+      const config = smartItemConfig({ sceneId, serverUrl, env, enableHud, enableAnalytics })
 
       this.virvi = await createVirvi(config)
       this.connected = true

@@ -7,6 +7,9 @@ import { callerCtx } from '../assistant/context.js'
 import { config } from '../config.js'
 import { OWN_TOOLS, ToolError, type Call } from './tools.js'
 import { recordMcpCall, sceneOfArgs } from './calls.js'
+
+/** Most messages one JSON-RPC batch may hold. */
+export const MAX_BATCH = 10
 import { PROMPTS } from './prompts.js'
 
 /**
@@ -179,7 +182,13 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
     const body = request.body as Rpc | Rpc[] | undefined
     if (!body || typeof body !== 'object') return reply.status(400).send(rpcError(null, -32700, 'Parse error'))
     if (Array.isArray(body)) {
-      const out = (await Promise.all(body.map((m) => handle(request, m)))).filter(Boolean)
+      // A batch is capped and run one message at a time, so one request can't fan out into hundreds of tool calls
+      if (body.length > MAX_BATCH) return reply.status(400).send(rpcError(null, -32600, `A batch can hold at most ${MAX_BATCH} messages`))
+      const out: unknown[] = []
+      for (const m of body) {
+        const r = await handle(request, m)
+        if (r) out.push(r)
+      }
       return out.length ? reply.send(out) : reply.status(202).send()
     }
     const out = await handle(request, body)

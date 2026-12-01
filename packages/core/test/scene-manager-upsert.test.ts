@@ -220,3 +220,38 @@ describe('per-person rules (LIV-196)', () => {
   })
 })
 
+
+describe('SceneManager update that shows or hides', () => {
+  const init = (sm: SceneManager) => sm.handlePresetUpdate({
+    action: 'init',
+    scenePreset: { images: [{ sk: 'img1', name: 'A', enabled: true, textureSrc: 'a.png', instances: [inst('i1'), inst('i2')] }] },
+  })
+
+  it('removes a hidden element from the scene and draws it again when shown', () => {
+    const { sm, live } = setup()
+    init(sm)
+    expect(live.size).toBe(2)
+    sm.handlePresetUpdate({ action: 'update', element: 'image', elementData: { sk: 'img1', enabled: false } })
+    expect(live.size).toBe(0)
+    sm.handlePresetUpdate({ action: 'update', element: 'image', id: 'img1', property: 'enabled', value: true })
+    expect(live.size).toBe(2)
+  })
+
+  it('removes one hidden placed copy and keeps the other', () => {
+    const { sm, live, storage } = setup()
+    init(sm)
+    sm.handlePresetUpdate({ action: 'update', element: 'image', instance: true, instanceData: { sk: 'i1', enabled: false } })
+    expect(live.size).toBe(1)
+    expect(Object.keys(storage.images.instances)).toContain('i2')
+    sm.handlePresetUpdate({ action: 'update', element: 'image', instance: true, instanceData: { sk: 'i1', enabled: true } })
+    expect(live.size).toBe(2)
+  })
+
+  it('leaves other updates on the managers\' own path', () => {
+    const { sm, live } = setup()
+    init(sm)
+    const before = [...live]
+    sm.handlePresetUpdate({ action: 'update', element: 'image', elementData: { sk: 'img1', name: 'B' } })
+    expect([...live]).toEqual(before)
+  })
+})

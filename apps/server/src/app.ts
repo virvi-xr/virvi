@@ -105,7 +105,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { bearerMatches, register, httpRequestsTotal, httpRequestDurationSeconds } from './metrics.js'
-import { globalRateKey } from './http/rate-key.js'
+import { globalRateKey, rateLimitExempt } from './http/rate-key.js'
 
 /** The server release, reported by the API docs, /api/health and /api/instance. */
 const SERVER_VERSION = '2.0.0'
@@ -193,13 +193,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     }, (request as { thrownError?: unknown }).thrownError)
   })
 
-  // Rate limiting (global): API calls only. The dashboard's own files, uploads and well-known files don't count, or a
-  // couple of page loads (every script chunk, icon and thumbnail) would use up a person's whole minute.
+  // Rate limiting (global): everything except reads of the dashboard's own files, uploads and well-known files, or a
+  // couple of page loads (every script chunk, icon and thumbnail) would use up a person's whole minute (rateLimitExempt).
   if (opts.rateLimit !== false) {
     await app.register(import('@fastify/rate-limit'), {
       max: config.rateLimitMax,
       timeWindow: '1 minute',
-      allowList: (request) => !request.url.startsWith('/api/'),
+      allowList: (request) => rateLimitExempt(request),
       // Per signed-in account, else per address (venue Wi-Fi puts every visitor on one address); a route's own limit
       // that names no key stays per address (globalRateKey)
       keyGenerator: (request) => globalRateKey(app, request),

@@ -80,4 +80,17 @@ describe('global rate limit', () => {
       expect(res.statusCode, url).not.toBe(429)
     }
   })
+
+  // Sign-up, tokens, hooks, MCP and metrics live outside /api/ but do real work, so they count too
+  it('limits the routes outside /api/ that do work, and every write', async () => {
+    for (const url of ['/oauth/register', '/hook/register', '/mcp']) {
+      let last = 0
+      const addr = `198.51.100.${20 + ['/oauth/register', '/hook/register', '/mcp'].indexOf(url)}`
+      for (let i = 0; i <= config.rateLimitMax; i++) last = (await app.inject({ method: 'POST', url, remoteAddress: addr, payload: {} })).statusCode
+      expect(last, url).toBe(429)
+    }
+    let last = 0
+    for (let i = 0; i <= config.rateLimitMax; i++) last = (await hit('/hook/scene?sceneId=x', '198.51.100.30')).statusCode
+    expect(last).toBe(429)
+  })
 })

@@ -31,3 +31,16 @@ export function rateKey(app: FastifyInstance, request: FastifyRequest): string {
   }
   return `ip:${request.ip}`
 }
+
+/** Paths outside /api/ that do real work (sign-up, tokens, hooks, MCP, metrics, short links, pages with server data). */
+const LIMITED_PREFIXES = ['/api/', '/oauth/', '/mcp', '/hook/', '/metrics', '/pair/', '/s/', '/u/', '/w/', '/whats-on/', '/studio/']
+
+/**
+ * Whether the global limit skips a request: only reads of the dashboard's own files, uploads and well-known files, so
+ * a page load's script chunks and thumbnails don't use up a minute. Every write, and every path that does work, counts.
+ */
+export function rateLimitExempt(request: { method: string; url: string }): boolean {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return false
+  const path = request.url.split('?')[0]
+  return !LIMITED_PREFIXES.some((p) => path === p.replace(/\/$/, '') || path.startsWith(p))
+}

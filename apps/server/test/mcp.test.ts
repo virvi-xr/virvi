@@ -37,6 +37,17 @@ describe('MCP server', () => {
     expect((await app.inject({ method: 'GET', url: '/mcp', headers: { authorization: `Bearer ${key}` } })).statusCode).toBe(405)
   })
 
+  it('answers a batch in order and refuses one over the cap', async () => {
+    const key = await keyFor(await createUser())
+    const send = (payload: unknown) => app.inject({ method: 'POST', url: '/mcp', headers: { authorization: `Bearer ${key}` }, payload: payload as object })
+    const ok = await send(Array.from({ length: 10 }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'ping' })))
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().map((r: any) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    const big = await send(Array.from({ length: 11 }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'ping' })))
+    expect(big.statusCode).toBe(400)
+    expect(big.json().error.code).toBe(-32600)
+  })
+
   it('reads and edits a scene through the REST routes, logged as API activity', async () => {
     const owner = await createUser()
     const { scene, preset } = await createScene(owner)

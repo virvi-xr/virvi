@@ -118,6 +118,35 @@ describe('per-IP ingest limits (all traffic, verified or not)', () => {
   })
 })
 
+describe('limiter memory', () => {
+  it('sweep drops a bucket once it has refilled, even if nothing touched it since', () => {
+    const { l, advance } = limiter()
+    l.take('a', 1, 10, 2)
+    l.take('b', 1, 10, 2)
+    advance(10_000)
+    l.sweep()
+    expect(l.size()).toBe(0)
+  })
+
+  it('keeps a bucket that is still refilling', () => {
+    const { l, advance } = limiter()
+    l.take('a', 10, 10, 0.1)
+    advance(1_000)
+    l.sweep()
+    expect(l.size()).toBe(1)
+    // and the kept bucket's tokens are not double-counted by the sweep
+    expect(l.peek('a', 10, 0.1)).toBeCloseTo(0.1, 5)
+  })
+
+  it('sweeps on its own as time passes, with no timer', () => {
+    const { l, advance } = limiter()
+    for (let i = 0; i < 100; i++) l.take(`ip:${i}`, 1, 10, 2)
+    advance(120_000)
+    l.take('fresh', 1, 10, 2)
+    expect(l.size()).toBe(1)
+  })
+})
+
 describe('country lookup', () => {
   it('uses the cf-ipcountry header and ignores unknown codes', async () => {
     const c = await createCountryLookup(undefined)

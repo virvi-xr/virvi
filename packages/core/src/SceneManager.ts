@@ -104,7 +104,14 @@ export class SceneManager {
           manager?.create(custom.splitInstances(type, message.elementData))
         }
         break
-      case 'update':
+      case 'update': {
+        // Showing or hiding redraws from the element's full data, as an upsert does: the managers' update paths only
+        // change other fields, so `enabled` alone would leave a hidden item drawn (or a shown one missing)
+        const redraw = this.redrawForEnabled(message)
+        if (redraw) {
+          this.routePresetUpdate(redraw)
+          break
+        }
         if (message.instance) {
           const sk = message.instanceData?.sk || message.id
           const patch = message.instanceData ?? { [message.property]: message.value }
@@ -126,6 +133,7 @@ export class SceneManager {
           else manager?.update(message.id, message.property, message.value)
         }
         break
+      }
       case 'upsert': {
         // Full element snapshot: drop whatever we have for it (no-op if absent), then rebuild.
         const data = message.elementData
@@ -188,6 +196,34 @@ export class SceneManager {
       const cur = this.latest.get(sk)
       if (cur) cur.data = { ...cur.data, ...(message.elementData ?? { [message.property]: message.value }) }
     }
+  }
+
+  /**
+   * An update that changes `enabled` on an element or one placed copy, as an upsert of the element's latest full data
+   * (remember() has already merged the change in). Null when it doesn't touch `enabled` or the element is unknown.
+   */
+  private redrawForEnabled(message: any): any | null {
+    if (message.instance) {
+      const patch = message.instanceData ?? (message.property ? { [message.property]: message.value } : null)
+      const sk = message.instanceData?.sk || message.id
+      if (!patch || patch.enabled === undefined || !sk) return null
+      for (const [elementSk, cur] of this.latest) {
+        const instances: any[] | undefined = cur.data?.instances
+        const i = instances?.findIndex((x) => x?.sk === sk) ?? -1
+        if (!instances || i < 0) continue
+        const next = instances.slice()
+        next[i] = { ...next[i], ...patch }
+        cur.data = { ...cur.data, instances: next }
+        this.localShown.delete(elementSk)
+        return { action: 'upsert', element: cur.type, elementData: cur.data }
+      }
+      return null
+    }
+    const patch = message.elementData ?? (message.property ? { [message.property]: message.value } : null)
+    const sk = message.elementData?.sk || message.id
+    if (!patch || patch.enabled === undefined || !sk) return null
+    const cur = this.latest.get(sk)
+    return cur ? { action: 'upsert', element: cur.type, elementData: cur.data } : null
   }
 
   /** Whether this visitor sees the element now. */

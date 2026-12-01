@@ -4,21 +4,45 @@ interface Bucket {
   tokens: number
   at: number
   capacity: number
+  refillPerSec: number
 }
+
+/** How often a limiter drops refilled buckets by itself, so instances without a sweep timer stay bounded. */
+const AUTO_SWEEP_MS = 60_000
 
 export class TokenBucketLimiter {
   private buckets = new Map<string, Bucket>()
   private counters = new Map<string, number>()
 
-  constructor(private now: () => number = Date.now) {}
+  private lastSweep: number
+
+  constructor(private now: () => number = Date.now) {
+    this.lastSweep = now()
+  }
 
   private refill(key: string, capacity: number, refillPerSec: number): Bucket {
     const t = this.now()
-    const b = this.buckets.get(key) ?? { tokens: capacity, at: t, capacity }
+    if (t - this.lastSweep >= AUTO_SWEEP_MS) this.sweepBuckets(t)
+    const b = this.buckets.get(key) ?? { tokens: capacity, at: t, capacity, refillPerSec }
     b.tokens = Math.min(capacity, b.tokens + ((t - b.at) / 1000) * refillPerSec)
     b.at = t
+    b.capacity = capacity
+    b.refillPerSec = refillPerSec
     this.buckets.set(key, b)
     return b
+  }
+
+  /** Drop every bucket that would be full by now: a fresh bucket behaves the same. */
+  private sweepBuckets(t: number): void {
+    this.lastSweep = t
+    for (const [k, b] of this.buckets) {
+      if (b.tokens + ((t - b.at) / 1000) * b.refillPerSec >= b.capacity) this.buckets.delete(k)
+    }
+  }
+
+  /** Number of buckets held (for tests and diagnostics). */
+  size(): number {
+    return this.buckets.size
   }
 
   peek(key: string, capacity: number, refillPerSec: number): number {
@@ -49,7 +73,7 @@ export class TokenBucketLimiter {
 
   /** Drop full buckets and old counters so memory stays bounded. */
   sweep(today?: string): void {
-    for (const [k, b] of this.buckets) if (b.tokens >= b.capacity) this.buckets.delete(k)
+    this.sweepBuckets(this.now())
     if (today) for (const k of this.counters.keys()) if (!k.endsWith(today)) this.counters.delete(k)
   }
 }
