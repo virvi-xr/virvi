@@ -78,7 +78,9 @@ describe('hosted world sweep', () => {
   let owner: TestUser
   let sceneId: string
   const saved: Record<string, unknown> = {}
-  const now = new Date('2026-11-01T12:00:00Z')
+  // The sweep's clock, on the hour: real time, since restoring checks the retention window against the real clock (a
+  // fixed date here stopped the restore tests working once that window passed)
+  const now = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
   const row = async (id: string) => (await db.select().from(hyperfyWorlds).where(eq(hyperfyWorlds.id, id)))[0]
 
   const insert = async (slug: string, v: Partial<typeof hyperfyWorlds.$inferInsert> = {}) => {
