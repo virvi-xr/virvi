@@ -193,15 +193,21 @@ export default async function organizationRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'Invite has expired' })
       }
 
-      // Add user to org
-      await db.insert(orgMembers).values({
-        orgId: invite.orgId,
-        userId: request.user.id,
-        role: invite.role,
-      }).onConflictDoNothing()
+      // Only the person it was sent to: the account's email must be the invite's (a forwarded or leaked link isn't enough)
+      const [me] = await db.select({ email: users.email }).from(users).where(eq(users.id, request.user.id))
+      if (!me?.email || me.email.toLowerCase() !== invite.email.toLowerCase()) {
+        return reply.status(403).send({ error: 'This invite was sent to another email address. Sign in with that address to accept it.' })
+      }
 
-      // Mark invite accepted
-      await db.update(orgInvites).set({ status: 'accepted' }).where(eq(orgInvites.id, invite.id))
+      // Accepted once, atomically: only one request can move it from pending, and the membership comes with it
+      const accepted = await db.transaction(async (tx) => {
+        const [claimed] = await tx.update(orgInvites).set({ status: 'accepted' })
+          .where(and(eq(orgInvites.id, invite.id), eq(orgInvites.status, 'pending'))).returning({ id: orgInvites.id })
+        if (!claimed) return false
+        await tx.insert(orgMembers).values({ orgId: invite.orgId, userId: request.user.id, role: invite.role }).onConflictDoNothing()
+        return true
+      })
+      if (!accepted) return reply.status(400).send({ error: 'Invite already accepted' })
 
       // Set active org if user has none
       const [user] = await db.select({ activeOrgId: users.activeOrgId }).from(users).where(eq(users.id, request.user.id))

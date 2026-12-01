@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { db } from '../src/db/connection.js'
-import { organizations, orgMembers } from '../src/db/schema.js'
+import { organizations, orgMembers, orgInvites } from '../src/db/schema.js'
+import { eq } from 'drizzle-orm'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor } from './helpers/factories.js'
 
@@ -27,6 +28,29 @@ describe('org roles', () => {
   }
   const invite = (app: any, orgId: string, user: any, role?: string) =>
     app.inject({ method: 'POST', url: `/api/orgs/${orgId}/invites`, headers: as(user), payload: { email: 'new@x.io', role } })
+
+  // LIV-258: an invite is accepted only by the account it was sent to, and only once
+  it('only the invited email accepts an invite, once', async () => {
+    const { owner, org } = await setup()
+    const sent = (await invite(app, org.id, owner, 'admin')).json().invite
+    const accept = (u: any) => app.inject({ method: 'POST', url: '/api/orgs/accept-invite', headers: as(u), payload: { token: sent.token } })
+    const stranger = await createUser({ email: 'someone@else.io' })
+    const refused = await accept(stranger)
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error).toMatch(/another email address/)
+    const walletOnly = await createUser({ email: null })
+    expect((await accept(walletOnly)).statusCode).toBe(403)
+    expect(await db.select().from(orgMembers).where(eq(orgMembers.userId, stranger.id))).toHaveLength(0)
+
+    const invited = await createUser({ email: 'New@X.io' })
+    const [a, b] = await Promise.all([accept(invited), accept(invited)])
+    expect([a.statusCode, b.statusCode].sort()).toEqual([200, 400])
+    const rows = await db.select().from(orgMembers).where(eq(orgMembers.userId, invited.id))
+    expect(rows).toHaveLength(1)
+    expect(rows[0].role).toBe('admin')
+    const [row] = await db.select().from(orgInvites).where(eq(orgInvites.id, sent.id))
+    expect(row.status).toBe('accepted')
+  })
 
   it('invites: only member/admin roles, only the owner invites admins', async () => {
     const s = await setup()
