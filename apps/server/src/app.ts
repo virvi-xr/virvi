@@ -127,6 +127,8 @@ export const redactPairingCode = (url: string) =>
     .replace(/([?&]next=(?:\/|%2F)studio(?:\/|%2F)invite(?:\/|%2F))[^&#]*/i, '$1:token')
     // the app sign-in hand-off's one-time code, on the address the website returns it to
     .replace(/^(\/app-signed-in\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
+    // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
+    .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

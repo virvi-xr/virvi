@@ -299,7 +299,7 @@ const HANDOVER_KEY = 'virvi.trialHandover'
 const HANDOVER_TTL_MS = 15 * 60_000
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-function randomState(): string {
+export function randomState(): string {
   const b = new Uint8Array(18)
   crypto.getRandomValues(b)
   return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')

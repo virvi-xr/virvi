@@ -126,10 +126,18 @@ describe('Sign in with Apple routes', () => {
     await app.close()
   })
 
-  const callback = (body: Record<string, string>) => app.inject({
+  // A callback from the browser that started the sign-in: it sends back the state and carries that state's cookie
+  const STATE = 'abcdefghijklmnop1234'
+  const callback = (body: Record<string, string>, cookie = true) => app.inject({
     method: 'POST', url: '/api/auth/apple/callback',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams(body).toString(),
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie: `virvi_oauth_${body.state ?? STATE}=1` } : {}) },
+    payload: new URLSearchParams({ state: STATE, ...body }).toString(),
   })
+  /** The session the website gets for a callback's hand-off code. */
+  const exchange = async (res: { headers: Record<string, unknown> }) => {
+    const code = new URL(res.headers.location as string).searchParams.get('code')
+    return app.inject({ method: 'POST', url: '/api/auth/handoff/exchange', payload: { code } })
+  }
   const liveClaims = (over: Record<string, unknown> = {}) => good({ iat: Date.now() / 1000 - 5, exp: Date.now() / 1000 + 600, ...over })
 
   it('providers reports apple false without config and true with it', async () => {
@@ -160,15 +168,22 @@ describe('Sign in with Apple routes', () => {
     expect(first.statusCode).toBe(302)
     const url = new URL(first.headers.location as string)
     expect(url.pathname).toBe('/auth/callback')
-    expect(url.searchParams.get('token')).toBeTruthy()
+    expect(url.searchParams.get('code')).toBeTruthy()
     expect(url.searchParams.get('state')).toBe(state)
+    // No session in the address: only a code the website exchanges, once
+    expect(url.searchParams.get('token')).toBeNull()
+    expect(url.searchParams.get('refresh')).toBeNull()
+    const session = await exchange(first)
+    expect(session.statusCode).toBe(200)
+    expect(session.json()).toMatchObject({ accessToken: expect.any(String), refreshToken: expect.any(String), user: { displayName: 'Jo Park' } })
+    expect((await exchange(first)).statusCode).toBe(410)
     const [u] = await db.select().from(users)
     expect(u.displayName).toBe('Jo Park')
     expect(u.email).toBe('jo@example.com')
     expect(u.emailVerifiedAt).toBeTruthy()
 
     const second = await callback({ code: 'c2' })
-    expect(new URL(second.headers.location as string).searchParams.get('token')).toBeTruthy()
+    expect(new URL(second.headers.location as string).searchParams.get('code')).toBeTruthy()
     expect(await db.select().from(users)).toHaveLength(1)
     const methods = await db.select().from(userAuthMethods)
     expect(methods).toHaveLength(1)
@@ -178,7 +193,7 @@ describe('Sign in with Apple routes', () => {
   it('a malformed user field is ignored', async () => {
     idToken = sign(liveClaims())
     const res = await callback({ code: 'c', user: '{not json' })
-    expect(new URL(res.headers.location as string).searchParams.get('token')).toBeTruthy()
+    expect(new URL(res.headers.location as string).searchParams.get('code')).toBeTruthy()
     expect((await db.select().from(users))[0].displayName).toBeTruthy()
   })
 
@@ -186,7 +201,7 @@ describe('Sign in with Apple routes', () => {
     const existing = await createUser({ email: 'jo@example.com' })
     idToken = sign(liveClaims({ sub: 'relay.1', email: 'abc123@privaterelay.appleid.com' }))
     const res = await callback({ code: 'c' })
-    expect(new URL(res.headers.location as string).searchParams.get('token')).toBeTruthy()
+    expect(new URL(res.headers.location as string).searchParams.get('code')).toBeTruthy()
     const all = await db.select().from(users)
     expect(all).toHaveLength(2)
     const created = all.find((x) => x.id !== existing.id)!
@@ -201,6 +216,22 @@ describe('Sign in with Apple routes', () => {
     expect(new URL((await callback({})).headers.location as string).searchParams.get('error')).toBe('missing_code')
     expect(new URL((await callback({ error: 'user_cancelled_authorize' })).headers.location as string).searchParams.get('error')).toBe('user_cancelled_authorize')
     expect(await db.select().from(users)).toHaveLength(0)
+  })
+
+  it('refuses a callback without the cookie of the browser that started it, or with another state (login CSRF)', async () => {
+    idToken = sign(liveClaims())
+    for (const res of [await callback({ code: 'c' }, false), await callback({ code: 'c', state: 'zzzzzzzzzzzzzzzzzzzz' }, false),
+      await callback({ code: 'c', state: 'not valid!' })]) {
+      expect(new URL(res.headers.location as string).searchParams.get('error')).toBe('state_mismatch')
+    }
+    expect(await db.select().from(users)).toHaveLength(0)
+  })
+
+  it('the start sets a cookie for its state, and makes one up when the website sends none', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/auth/apple' })
+    const state = new URL(res.headers.location as string).searchParams.get('state')!
+    expect(state).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    expect(String(res.headers['set-cookie'])).toMatch(new RegExp(`^virvi_oauth_${state}=1; Path=/api/auth; Max-Age=600; HttpOnly`))
   })
 
   const appleMethod = async () => (await db.select().from(userAuthMethods).where(eq(userAuthMethods.type, 'oauth')))[0]
@@ -223,7 +254,7 @@ describe('Sign in with Apple routes', () => {
   const deleteSignedIn = async () => {
     idToken = sign(liveClaims())
     refreshToken = 'rt-held'
-    const token = new URL((await callback({ code: 'c' })).headers.location as string).searchParams.get('token')!
+    const token = (await exchange(await callback({ code: 'c' }))).json().accessToken as string
     return app.inject({ method: 'DELETE', url: '/api/auth/account', payload: { confirm: 'DELETE' }, headers: { authorization: `Bearer ${token}` } })
   }
 

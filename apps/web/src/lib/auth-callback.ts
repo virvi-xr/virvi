@@ -15,6 +15,8 @@ export function callbackErrorMessage(code: string | null): string {
       return CANCELLED
     case 'oauth_failed':
       return FAILED
+    case 'state_mismatch':
+      return "This sign-in wasn't started in this browser, or it took too long. Please sign in again from here."
     case 'missing_code':
     case 'invalid_token':
     case 'token_exchange_failed':
@@ -28,4 +30,22 @@ export function callbackErrorMessage(code: string | null): string {
 /** The "Back to login" link, keeping the safe `next` the person was heading to (the sign-in page stored it before leaving). */
 export function callbackBackToLogin(storedNext: string | null): string {
   return signinPath(safeNextPath(storedNext))
+}
+
+const STATE_KEY = 'virvi.oauthState'
+type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+/** Before leaving for a social sign-in: this tab remembers the `state` it left with. */
+export function rememberOAuthState(storage: KV, state: string): void {
+  storage.setItem(STATE_KEY, state)
+}
+
+/**
+ * Whether the callback's `state` is the one this tab left with (once: it is forgotten either way). A sign-in someone
+ * else started and sent here as a link (a login CSRF) brings a state this tab never saw.
+ */
+export function takeOAuthState(storage: KV, returned: string | null): boolean {
+  const expected = storage.getItem(STATE_KEY)
+  storage.removeItem(STATE_KEY)
+  return !!expected && !!returned && expected === returned
 }

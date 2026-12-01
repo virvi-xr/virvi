@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callbackBackToLogin, callbackErrorMessage } from './auth-callback'
+import { callbackBackToLogin, callbackErrorMessage, rememberOAuthState, takeOAuthState } from './auth-callback'
 
 describe('callbackErrorMessage', () => {
   it('says plainly when the person cancelled', () => {
@@ -26,5 +26,30 @@ describe('callbackBackToLogin', () => {
     expect(callbackBackToLogin(null)).toBe('/signin/')
     expect(callbackBackToLogin('https://evil.example')).toBe('/signin/')
     expect(callbackBackToLogin('//evil.example')).toBe('/signin/')
+  })
+})
+
+describe('the sign-in state (LIV-258)', () => {
+  const store = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, removeItem: (k: string) => { m.delete(k) } }
+  }
+  it('takes only the state this tab left with, once', () => {
+    const s = store()
+    rememberOAuthState(s, 'abcdefghijklmnop1234')
+    expect(takeOAuthState(s, 'abcdefghijklmnop1234')).toBe(true)
+    expect(takeOAuthState(s, 'abcdefghijklmnop1234')).toBe(false)
+  })
+  it('refuses a sign-in this tab never started, or another state', () => {
+    const s = store()
+    expect(takeOAuthState(s, 'abcdefghijklmnop1234')).toBe(false)
+    rememberOAuthState(s, 'abcdefghijklmnop1234')
+    expect(takeOAuthState(s, 'zzzzzzzzzzzzzzzzzzzz')).toBe(false)
+    expect(takeOAuthState(s, 'abcdefghijklmnop1234')).toBe(false)
+    rememberOAuthState(s, 'abcdefghijklmnop1234')
+    expect(takeOAuthState(s, null)).toBe(false)
+  })
+  it('says plainly why a sign-in from elsewhere stopped', () => {
+    expect(callbackErrorMessage('state_mismatch')).toMatch(/wasn't started in this browser/)
   })
 })

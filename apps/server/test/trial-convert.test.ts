@@ -145,7 +145,9 @@ describe('converting and merging a trial', () => {
     const res = await app.inject({ method: 'GET', url: `/api/auth/google?claim=${t.accessToken}` })
     ;(config as any).googleClientId = prev[0]; (config as any).googleClientSecret = prev[1]
     expect(res.statusCode).toBe(302)
-    expect(String(res.headers.location)).not.toContain('state=')
+    // A fresh random state of the server's own (LIV-258), never anything from the trial
+    expect(String(res.headers.location)).not.toContain(t.accessToken)
+    expect(new URL(String(res.headers.location)).searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{32}$/)
     expect(await owned(t.u.id)).toBe(1)
   })
 
@@ -156,7 +158,9 @@ describe('converting and merging a trial', () => {
     const bad = await app.inject({ method: 'GET', url: '/api/auth/google?state=x.y' })
     ;(config as any).googleClientId = prev[0]; (config as any).googleClientSecret = prev[1]
     expect(new URL(String(ok.headers.location)).searchParams.get('state')).toBe('AbCdEfGhIjKlMnOpQrStUv_-')
-    expect(String(bad.headers.location)).not.toContain('state=')
+    // A malformed one is replaced by a fresh random state, never passed on
+    expect(String(bad.headers.location)).not.toContain('x.y')
+    expect(new URL(String(bad.headers.location)).searchParams.get('state')).toMatch(/^[A-Za-z0-9_-]{32}$/)
   })
 
   it('a trial idle past its expiry is not handed over (the sweep may be removing it)', async () => {

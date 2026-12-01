@@ -2,7 +2,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
 import { API_URL } from './config'
 import { readSession, readTrialSession, type ScenePass } from './session'
-import { deviceId, noteMovedHeadsets, renewedTrialBearer, stashTrialHandover, trialBearerStale, trialEndedOutcome, type TrialEntry } from './trial'
+import { deviceId, noteMovedHeadsets, renewedTrialBearer, randomState, stashTrialHandover, trialBearerStale, trialEndedOutcome, type TrialEntry } from './trial'
+import { rememberOAuthState } from './auth-callback'
 import { adoptDraftOnSignIn, clearDraft } from './wizard/draft'
 import { clearDemoStores } from './demo/store'
 import { AUTH_KEY, readStoredAuth } from './auth-storage'
@@ -207,9 +208,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const oauthUrl = async (provider: 'google' | 'discord' | 'apple', fromAction?: string) => {
     // From a trial, this tab keeps the trial's token; the callback page moves it in when the sign-in brings `state` back
+    // Every sign-in leaves with a state this tab remembers, so the callback takes only a sign-in this tab started
     let state: string | null = null
     try { state = stashTrialHandover(sessionStorage, user?.trial ? readStoredAuth(localStorage) : null, fromAction, Date.now()) } catch {}
-    return `${API_URL}/api/auth/${provider}${state ? `?state=${state}` : ''}`
+    state ??= randomState()
+    try { rememberOAuthState(sessionStorage, state) } catch {}
+    return `${API_URL}/api/auth/${provider}?state=${state}`
   }
 
   const logout = useCallback(() => {

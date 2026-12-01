@@ -22,6 +22,17 @@ const EXPIRED = { error: 'This sign-in link has expired' }
 
 const hashCode = (code: string) => createHash('sha256').update(code).digest('hex')
 
+/**
+ * A social sign-in's hand-off (Google, Apple, Discord): the callback sends the website this single-use 60 s code, never
+ * the session's tokens, so they stay out of the address bar, browser history, Referer headers and access logs.
+ */
+export async function createOAuthCode(userId: string): Promise<string> {
+  const code = randomBytes(32).toString('base64url')
+  await db.insert(authHandoffCodes).values({ codeHash: hashCode(code), userId, wallet: null,
+    expiresAt: new Date(Date.now() + CODE_TTL_MS), kind: 'oauth', signInMethod: 'oauth' })
+  return code
+}
+
 /** Delete hand-off codes that expired more than a day ago (daily job). */
 export async function purgeAuthHandoffCodes(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - 86_400_000)
@@ -109,8 +120,8 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
     if (!user) return reply.status(410).send(EXPIRED)
     // A wallet blocked on this account since the code was made (LIV-11 reissue) gets no session
     if (claimed.wallet && (await walletBlockedOn(claimed.wallet, user.id))) return reply.status(403).send({ error: 'wallet_blocked' })
-    // An app code has no wallet: the session is the account's own, signed in the way the asking session was.
-    if (claimed.kind === 'app') {
+    // An app or social sign-in code has no wallet: the session is the account's own, signed in the way it was made.
+    if (claimed.kind === 'app' || claimed.kind === 'oauth') {
       if (user.isTrial) return reply.status(410).send(EXPIRED)
       return reply.send(issueAccountSession(app, user, claimed.signInMethod ?? 'unknown'))
     }

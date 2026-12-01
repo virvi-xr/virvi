@@ -378,5 +378,8 @@ describe('AR headset pairing and the AR pass', () => {
     }
     expect(redactPairingCode('/api/ar/pair/ABC234/approve')).toBe('/api/ar/pair/:code/approve')
     expect(redactPairingCode('/pair/headset/ABC234')).toBe('/pair/headset/:code')
+    // A social sign-in's provider code and state, and the website's hand-off code (LIV-258)
+    expect(redactPairingCode('/api/auth/google/callback?code=4/SECRET&state=abc')).toBe('/api/auth/google/callback?:redacted')
+    expect(redactPairingCode('/auth/callback/?code=SECRET&state=abc')).toBe('/auth/callback/?:redacted')
   })
 })

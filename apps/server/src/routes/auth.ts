@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'node:crypto'
@@ -24,6 +24,7 @@ import { issueScenePass, issueStudioPass, sceneClaims } from '../auth/scene-pass
 import { isOfficialRealm, isWorldRealm } from '../auth/official-realms.js'
 import { trialClaims } from '../auth/trial.js'
 import { issueAccountSession } from '../auth/sessions.js'
+import { createOAuthCode } from './auth-handoff.js'
 import { recordTrialEvent, cleanAction } from '../auth/trial-events.js'
 import { convertTrial, finishOAuth, isTrialGone, mergeTrial, movedHeadsetsField, refuseExpiredTrial, trialFromBearer } from '../auth/trial-convert.js'
 import { hostedWorldsBlockingDelete } from '../hyperfy/hosting.js'
@@ -53,6 +54,42 @@ interface LoginBody {
 
 /** An OAuth `state` from the web app: an opaque random per-tab value, echoed back to /auth/callback. */
 const OAUTH_STATE = /^[A-Za-z0-9_-]{16,64}$/
+/** How long a social sign-in may take between leaving for the provider and coming back. */
+const OAUTH_STATE_TTL_SEC = 600
+
+/**
+ * The `state` a social sign-in leaves with: the web app's, or a fresh random one. It is also set as a cookie named for
+ * it on this browser, so the callback can tell that the browser that started the sign-in is the one finishing it (a
+ * sign-in started elsewhere and sent to someone, a login CSRF, has no such cookie). One cookie per state, so two tabs
+ * signing in at once don't undo each other. SameSite=None over HTTPS: Apple returns with a cross-site form POST.
+ */
+function startOAuthState(request: FastifyRequest<{ Querystring: { state?: string } }>, reply: FastifyReply): string {
+  const given = request.query.state
+  const state = OAUTH_STATE.test(given ?? '') ? given! : crypto.randomBytes(24).toString('base64url')
+  reply.header('set-cookie', stateCookie(request, state, OAUTH_STATE_TTL_SEC))
+  return state
+}
+
+function stateCookie(request: FastifyRequest, state: string, maxAge: number): string {
+  const secure = request.protocol === 'https'
+  return `virvi_oauth_${state}=1; Path=/api/auth; Max-Age=${maxAge}; HttpOnly; ${secure ? 'Secure; SameSite=None' : 'SameSite=Lax'}`
+}
+
+/** Whether the callback's `state` is one this browser started (its cookie is present); the cookie is cleared either way. */
+function oauthStateMatches(request: FastifyRequest, reply: FastifyReply, state: string | undefined): boolean {
+  if (!state || !OAUTH_STATE.test(state)) return false
+  reply.header('set-cookie', stateCookie(request, state, 0))
+  const cookies = (request.headers.cookie ?? '').split(';').map((c) => c.trim())
+  return cookies.includes(`virvi_oauth_${state}=1`)
+}
+
+/** Where a finished social sign-in sends the browser: the website, with a single-use hand-off code and its state. */
+async function oauthDone(userId: string, state: string): Promise<string> {
+  const params = new URLSearchParams({ code: await createOAuthCode(userId), state })
+  return `${config.publicUrl}/auth/callback?${params.toString()}`
+}
+
+const STATE_MISMATCH = () => `${config.publicUrl}/auth/callback?error=state_mismatch`
 
 const hashResetToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex')
 
@@ -428,7 +465,7 @@ export default async function authRoutes(app: FastifyInstance) {
     })
 
     // The web app's random per-tab state rides through and comes back to /auth/callback (see trial hand-over)
-    if (OAUTH_STATE.test(request.query.state ?? '')) params.set('state', request.query.state!)
+    params.set('state', startOAuthState(request, reply))
 
     return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`)
   })
@@ -447,6 +484,7 @@ export default async function authRoutes(app: FastifyInstance) {
       if (oauthError || !code) {
         return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
       }
+      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
 
       const redirectUri = `${config.oauthCallbackUrl}/api/auth/google/callback`
       const oauthClient = new OAuth2Client(config.googleClientId, config.googleClientSecret, redirectUri)
@@ -484,14 +522,8 @@ export default async function authRoutes(app: FastifyInstance) {
           },
         )
 
-        // Redirect to frontend with tokens
-        const params = new URLSearchParams({
-          token: session.accessToken,
-          refresh: session.refreshToken,
-        })
-        if (OAUTH_STATE.test(state ?? '')) params.set('state', state!)
-
-        return reply.redirect(`${config.publicUrl}/auth/callback?${params.toString()}`)
+        // To the website with a single-use code it exchanges for the session (never the tokens themselves)
+        return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         request.log.error(err, 'Google OAuth callback error')
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
@@ -511,7 +543,7 @@ export default async function authRoutes(app: FastifyInstance) {
       response_mode: 'form_post',
       scope: 'name email',
     })
-    if (OAUTH_STATE.test(request.query.state ?? '')) params.set('state', request.query.state!)
+    params.set('state', startOAuthState(request, reply))
     return reply.redirect(`https://appleid.apple.com/auth/authorize?${params.toString()}`)
   })
 
@@ -530,6 +562,7 @@ export default async function authRoutes(app: FastifyInstance) {
       if (oauthError || !code) {
         return reply.redirect(`${config.publicUrl}/auth/callback?error=${encodeURIComponent(oauthError || 'missing_code')}`)
       }
+      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
       try {
         const { idToken, refreshToken } = await appleClient.exchangeCode(code, `${config.oauthCallbackUrl}/api/auth/apple/callback`)
         const identity = await verifyAppleIdTokenFresh(idToken)
@@ -549,9 +582,7 @@ export default async function authRoutes(app: FastifyInstance) {
             .set({ metadata: sql`coalesce(${userAuthMethods.metadata}, '{}'::jsonb) || ${JSON.stringify({ appleRefreshToken: refreshToken })}::jsonb` })
             .where(and(eq(userAuthMethods.type, 'oauth'), eq(userAuthMethods.identifier, `apple:${identity.sub}`)))
         }
-        const params = new URLSearchParams({ token: session.accessToken, refresh: session.refreshToken })
-        if (OAUTH_STATE.test(state ?? '')) params.set('state', state!)
-        return reply.redirect(`${config.publicUrl}/auth/callback?${params.toString()}`)
+        return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         // The message names the step that failed; it never carries the key or the client secret
         request.log.error({ msg: (err as Error).message }, 'Apple OAuth callback error')
@@ -576,7 +607,7 @@ export default async function authRoutes(app: FastifyInstance) {
       scope: 'identify email',
     })
 
-    if (OAUTH_STATE.test(request.query.state ?? '')) params.set('state', request.query.state!)
+    params.set('state', startOAuthState(request, reply))
 
     return reply.redirect(`https://discord.com/api/oauth2/authorize?${params.toString()}`)
   })
@@ -595,6 +626,7 @@ export default async function authRoutes(app: FastifyInstance) {
       if (oauthError || !code) {
         return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
       }
+      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
 
       const redirectUri = `${config.oauthCallbackUrl}/api/auth/discord/callback`
 
@@ -654,14 +686,8 @@ export default async function authRoutes(app: FastifyInstance) {
           },
         )
 
-        // Redirect to frontend with tokens
-        const params = new URLSearchParams({
-          token: session.accessToken,
-          refresh: session.refreshToken,
-        })
-        if (OAUTH_STATE.test(state ?? '')) params.set('state', state!)
-
-        return reply.redirect(`${config.publicUrl}/auth/callback?${params.toString()}`)
+        // To the website with a single-use code it exchanges for the session (never the tokens themselves)
+        return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         request.log.error(err, 'Discord OAuth callback error')
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)

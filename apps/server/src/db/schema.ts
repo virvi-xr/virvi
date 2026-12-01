@@ -2075,7 +2075,7 @@ export const authHandoffCodes = pgTable('auth_handoff_codes', {
   wallet: text('wallet'), // lowercased verified wallet from the HUD's token; null only on an 'app' code (an account needn't have a wallet)
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
-  kind: text('kind').notNull().default('account'), // 'account' | 'scene' | 'app' — what the exchange issues
+  kind: text('kind').notNull().default('account'), // 'account' | 'scene' | 'app' | 'oauth' — what the exchange issues
   signInMethod: text('sign_in_method').$type<SignInMethod>(), // 'app' codes: the asking session's sign-in method, kept by the issued session
   sceneId: uuid('scene_id').references(() => scenes.id, { onDelete: 'cascade' }),
   locationId: uuid('location_id').references(() => analyticsScenes.id, { onDelete: 'cascade' }),
