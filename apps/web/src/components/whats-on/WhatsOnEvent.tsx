@@ -7,6 +7,7 @@ import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Poster, WorldTag } from './Poster'
+import { ReportListing } from './ReportListing'
 
 export function WhatsOnEvent() {
   const [event, setEvent] = useState<PublicEvent | null | 'missing'>(null)
@@ -113,6 +114,7 @@ export function WhatsOnEvent() {
                 ))}
               </dl>
               {e.description && <p className="mt-8 max-w-2xl whitespace-pre-line break-words leading-relaxed text-gray-300">{e.description}</p>}
+              <div className="mt-10"><ReportListing eventId={e.id} /></div>
             </div>
             <div className="order-first self-start md:order-none">
               <div className="relative corner-notch overflow-hidden rounded-xl border border-white/10 bg-gray-900 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)]">

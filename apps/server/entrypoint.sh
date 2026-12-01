@@ -213,6 +213,13 @@ if [ -n "$DATABASE_URL" ]; then
       try {
         await sql\`CREATE TABLE IF NOT EXISTS dcl_stream_states (scene_id UUID PRIMARY KEY CONSTRAINT dcl_stream_states_scene_id_scenes_id_fk REFERENCES scenes(id) ON DELETE CASCADE, live BOOLEAN NOT NULL DEFAULT false, live_since TIMESTAMPTZ, last_report_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), key_created_at TIMESTAMPTZ, key_ends_at TIMESTAMPTZ, notified_for TEXT, key_notified_for TEXT)\`;
       } catch(e) { console.error('dcl_stream_states fallback:', e.message); }
+      // What's on reports (LIV-34); matches listingReports and whatsOnHidden in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS listing_reports (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), listing_id UUID NOT NULL, title TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, reporter_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), resolved_at TIMESTAMPTZ)\`;
+        await sql\`CREATE UNIQUE INDEX IF NOT EXISTS listing_reports_open_uq ON listing_reports (listing_id, reporter_hash) WHERE status = 'open'\`;
+        await sql\`CREATE INDEX IF NOT EXISTS listing_reports_status_idx ON listing_reports (status, created_at)\`;
+        await sql\`CREATE TABLE IF NOT EXISTS whats_on_hidden (listing_id UUID PRIMARY KEY, title TEXT NOT NULL, reason TEXT NOT NULL, hidden_by UUID CONSTRAINT whats_on_hidden_hidden_by_users_id_fk REFERENCES users(id) ON DELETE SET NULL, hidden_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+      } catch(e) { console.error('listing_reports fallback:', e.message); }
       // Event aggregation (LIV-90); matches eventFeeds and externalEvents in src/db/schema.ts
       try {
         await sql\`ALTER TABLE events ADD COLUMN IF NOT EXISTS listed_public BOOLEAN NOT NULL DEFAULT false\`;

@@ -962,6 +962,35 @@ export const assetReports = pgTable('asset_reports', {
 }))
 
 /**
+ * LIV-34: someone reporting a listing on What's on (/whats-on/<id>): an event synced from another platform, or a
+ * Virvi event its owner listed. Anyone can report, signed in or not; `reporter_hash` is a keyed hash of their network,
+ * for one open report per listing per network, and is never shown. Titles are kept as they were when reported.
+ */
+export const listingReports = pgTable('listing_reports', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  listingId: uuid('listing_id').notNull(),
+  title: text('title').notNull(),
+  reason: text('reason').notNull(), // offensive | spam | misleading | private_info | copyright | other
+  details: text('details'),
+  reporterHash: text('reporter_hash').notNull(),
+  status: text('status').notNull().default('open'), // open | hidden | dismissed
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+}, (t) => ({
+  openUq: uniqueIndex('listing_reports_open_uq').on(t.listingId, t.reporterHash).where(sql`${t.status} = 'open'`),
+  statusIdx: index('listing_reports_status_idx').on(t.status, t.createdAt),
+}))
+
+/** LIV-34: listings a site admin hid from What's on, whichever kind they are, and why. Removing the row shows it again. */
+export const whatsOnHidden = pgTable('whats_on_hidden', {
+  listingId: uuid('listing_id').primaryKey(),
+  title: text('title').notNull(),
+  reason: text('reason').notNull(),
+  hiddenBy: uuid('hidden_by').references(() => users.id, { onDelete: 'set null' }),
+  hiddenAt: timestamp('hidden_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
  * Every moderation decision a site admin makes (LIV-34): what was acted on, what was done, why, by whom, and whose
  * content it was. Read on the admin Moderation log; never shown to the public.
  */

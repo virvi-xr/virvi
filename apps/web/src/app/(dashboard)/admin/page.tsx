@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { ConfirmAction, PageHeader, Skeleton, tableHead, TableScroll } from '@/components/ui'
 import { StatCard } from '@/components/analytics/StatCard'
 import AssetReports from './AssetReports'
+import ListingReports from './ListingReports'
 import Moderation from './Moderation'
 import OnboardingFunnel from './OnboardingFunnel'
 import { adminPrivacyLabel, adminTermsLabel } from '@/lib/privacy'
@@ -255,6 +256,7 @@ export default function AdminPage() {
       </div>
 
       <AssetReports />
+      <ListingReports />
       <Moderation />
       <CommunityStreamsReview />
       <OnboardingFunnel />

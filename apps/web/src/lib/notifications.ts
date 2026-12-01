@@ -96,6 +96,9 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     }
     case 'giveaway_sent':
       return { text: inWorldNoticeText('giveaway_sent', d) ?? '', href: '/collection' }
+    // LIV-34: a site admin hid the owner's event from What's on
+    case 'listing_hidden':
+      return { text: `${str(d.eventName, 'Your event')} was taken off What's on: ${str(d.reason, 'it broke the rules')}. It's still yours, and still runs. Contact support if you think this is wrong.`, href: typeof d.eventId === 'string' && d.eventId ? `/events?id=${d.eventId}` : '/events' }
     // LIV-248: automatic backups to the owner's storage stopped working
     case 'backup_failed':
       return { text: `Your automatic backup didn't work: ${str(d.error, 'the storage refused it')} Virvi tries again every 3 hours.`, href: '/settings#backups' }

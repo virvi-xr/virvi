@@ -131,3 +131,13 @@ describe('backup notices (LIV-248)', () => {
     })
   })
 })
+
+describe("What's on notices (LIV-34)", () => {
+  it('says which event, why, and that it still runs', async () => {
+    const { notificationText } = await import('./notifications')
+    expect(notificationText({ kind: 'listing_hidden', data: { eventId: 'e1', eventName: 'My night', reason: 'Hateful title' } } as never)).toEqual({
+      text: "My night was taken off What's on: Hateful title. It's still yours, and still runs. Contact support if you think this is wrong.",
+      href: '/events?id=e1',
+    })
+  })
+})

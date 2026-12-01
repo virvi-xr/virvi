@@ -161,3 +161,14 @@ export function spotlightTime(e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: 
 export function eventMeta(e: Pick<PublicEvent, 'location' | 'organiser' | 'attendees'>): string {
   return [e.location, e.organiser && `by ${e.organiser}`, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(', ')
 }
+
+/** LIV-34: why someone reports a listing, as the report form and the admin queue name them. */
+export const LISTING_REPORT_REASONS: ReadonlyArray<[string, string]> = [
+  ['offensive', 'Offensive or hateful'],
+  ['spam', 'Spam or a scam'],
+  ['misleading', "Misleading: it isn't what it says"],
+  ['private_info', "Someone's private information"],
+  ['copyright', 'Uses someone else’s work without permission'],
+  ['other', 'Something else'],
+]
+export const listingReasonLabel = (key: string) => LISTING_REPORT_REASONS.find(([k]) => k === key)?.[1] ?? key

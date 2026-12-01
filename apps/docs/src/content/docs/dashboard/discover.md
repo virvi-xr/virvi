@@ -38,6 +38,7 @@ You can add up to 20. **Remove** takes one off. For a repeating event in a calen
   - **A Hyperfy world you run yourself**, or anywhere else: add the address under **Where people go**. Virvi doesn't know a self-run world's address. The address you add also replaces Go there for the other kinds.
   - The page says what's stopping it from showing: no start time, nowhere to go, or the event is over.
   - An event you've also [published to Decentraland](#publishing-your-event-to-decentraland) shows once, as Decentraland's listing, after Decentraland approves it.
+- **Reporting a listing:** anyone can choose **Report this listing** on an event's page and pick a reason, with no account needed. Virvi's team reviews each report. A listing that breaks the rules is taken off What's on. If it's one of your own events, your notifications say why; the event itself stays yours and still runs. Contact support if you think it was a mistake.
 
 ## Linking your events
 

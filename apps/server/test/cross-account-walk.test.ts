@@ -647,6 +647,9 @@ const CASES: Case[] = [
   { route: 'POST /api/admin/beats/reissue-requests/:id/unlink-wallet', url: (f) => `/api/admin/beats/reissue-requests/${f.reissueRequest.id}/unlink-wallet`, body: (f) => ({ wallet: f.b.wallet }) },
   { route: 'DELETE /api/beats/reissue-requests/:id', url: (f) => `/api/beats/reissue-requests/${f.reissueRequest.id}` },
   { route: 'PATCH /api/admin/errors/:id', url: () => `/api/admin/errors/${AD_ID}`, body: () => ({ resolved: true }) },
+  { route: 'POST /api/admin/listing-reports/:id/hide', url: () => `/api/admin/listing-reports/${AD_ID}/hide`, body: () => ({ reason: 'pwned' }) },
+  { route: 'POST /api/admin/listing-reports/:id/dismiss', url: () => `/api/admin/listing-reports/${AD_ID}/dismiss`, body: () => ({}) },
+  { route: 'POST /api/admin/whats-on/:listingId/unhide', url: () => `/api/admin/whats-on/${AD_ID}/unhide`, body: () => ({}) },
   { route: 'POST /api/admin/appeals/:id/restore', url: () => `/api/admin/appeals/${AD_ID}/restore`, body: () => ({}) },
   { route: 'POST /api/admin/appeals/:id/reject', url: () => `/api/admin/appeals/${AD_ID}/reject`, body: () => ({ response: 'pwned' }) },
   { route: 'POST /api/admin/status/incidents/:id/updates', url: () => `/api/admin/status/incidents/${AD_ID}/updates`, body: () => ({ status: 'resolved', body: 'pwned' }) },
@@ -661,6 +664,7 @@ const CASES: Case[] = [
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
+  'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
   'GET /api/public/events/:id': "public: one listing from a public source (a platform's calendar or an admin-shared one), owned by no account; private calendars' listings are 404 (LIV-244)",
   'GET /api/upload/:code': 'the upload code is the auth (companion phone upload)',
   'GET /api/upload/:code/qr.png': 'the upload code is the auth (companion phone upload)',

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { eventFeeds, externalEvents } from '../db/schema.js'
+import { eventFeeds, externalEvents, whatsOnHidden } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
 import { publicVirviEvents } from '../external-events/virvi-listings.js'
@@ -39,6 +39,11 @@ const shape = (e: typeof externalEvents.$inferSelect, feedName: string | null): 
 })
 
 let cache: { at: number; events: PublicEvent[] } | null = null
+
+/** LIV-34: the ids of listings a site admin hid from What's on. */
+export async function hiddenListings(): Promise<Set<string>> {
+  return new Set((await db.select({ id: whatsOnHidden.listingId }).from(whatsOnHidden)).map((r) => r.id))
+}
 /** Test hook. */
 export function clearPublicEventsCache(): void {
   cache = null
@@ -57,7 +62,9 @@ export async function publicEvents(now = new Date()): Promise<PublicEvent[]> {
     .orderBy(asc(externalEvents.startsAt)).limit(500)
   // Virvi's own events their owners list (LIV-244), among the rest by start time
   const own = await publicVirviEvents(now).catch((err) => { console.error('[whats-on] Virvi events failed:', err instanceof Error ? err.message : err); return [] })
-  const events = [...rows.map(({ e, feedName }) => shape(e, feedName)), ...own].sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  // LIV-34: listings a site admin hid stay off the board
+  const hidden = await hiddenListings()
+  const events = [...rows.map(({ e, feedName }) => shape(e, feedName)), ...own].filter((e) => !hidden.has(e.id)).sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   cache = { at: now.getTime(), events }
   return events
 }
@@ -65,6 +72,7 @@ export async function publicEvents(now = new Date()): Promise<PublicEvent[]> {
 /** One public event (on now, coming up or recently over), or null: a private calendar's event is never found. */
 export async function publicEvent(id: string): Promise<PublicEvent | null> {
   if (!isUuid(id)) return null
+  if ((await hiddenListings()).has(id)) return null
   const [row] = await db.select({ e: externalEvents, feedName: eventFeeds.name }).from(externalEvents)
     .leftJoin(eventFeeds, eq(eventFeeds.id, externalEvents.feedId))
     .where(and(eq(externalEvents.id, id), publicOnly(), inArray(externalEvents.status, ['active', 'cancelled'])))

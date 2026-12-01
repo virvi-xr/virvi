@@ -926,6 +926,12 @@ function useRealApi() {
       return { blob: await res.blob(), filename: m?.[1] ?? `deploy-${deploymentId}.zip` }
     },
 
+    // LIV-34: What's on reports
+    getListingReports: () => apiFetch<{ reports: Array<{ id: string; listingId: string; title: string; reason: string; details: string | null; createdAt: string }>; hidden: Array<{ listingId: string; title: string; reason: string; hiddenAt: string }> }>('/api/admin/listing-reports'),
+    hideListing: (reportId: string, reason: string) => apiFetch<{ hidden: true }>(`/api/admin/listing-reports/${reportId}/hide`, { method: 'POST', userAction: true, body: JSON.stringify({ reason }) }),
+    dismissListingReport: (reportId: string) => apiFetch<{ dismissed: true }>(`/api/admin/listing-reports/${reportId}/dismiss`, { method: 'POST', userAction: true }),
+    unhideListing: (listingId: string) => apiFetch<{ hidden: false }>(`/api/admin/whats-on/${listingId}/unhide`, { method: 'POST', userAction: true }),
+
     // LIV-248: automatic backups to the owner's own storage
     getBackup: () => apiFetch<import('./account-backups').BackupStatus>('/api/me/backup'),
     saveBackup: (body: { endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; secretAccessKey?: string }) =>
