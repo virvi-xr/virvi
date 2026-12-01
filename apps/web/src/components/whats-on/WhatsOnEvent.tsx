@@ -2,10 +2,11 @@
 // virvi.io/whats-on/<id> (LIV-244): one event, shareable. The server sends this page with the event's own preview tags.
 import { useEffect, useState } from 'react'
 import { API_URL } from '@/lib/config'
-import { boardTime, eventIcs, eventIdFromPath, isOn, whenLine, woPlatform, type PublicEvent } from '@/lib/whats-on'
+import { eventIcs, eventIdFromPath, isOn, progressOf, spotlightTime, whenLine, woPlatform, type PublicEvent } from '@/lib/whats-on'
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
 import { ArrowUpRightIcon } from '@/components/icons'
+import { Poster, WorldTag } from './Poster'
 
 export function WhatsOnEvent() {
   const [event, setEvent] = useState<PublicEvent | null | 'missing'>(null)
@@ -34,14 +35,14 @@ export function WhatsOnEvent() {
     if (event && event !== 'missing') document.title = `${event.title} · What's on`
   }, [event])
 
-  if (event === null) return <WhatsOnShell><p className="py-32 text-center text-[var(--wo-mist)]">Loading the event…</p></WhatsOnShell>
+  if (event === null) return <WhatsOnShell><p className="py-32 text-center text-gray-400">Loading the event…</p></WhatsOnShell>
   if (event === 'missing') {
     return (
       <WhatsOnShell>
-        <section className="mx-auto max-w-5xl px-4 py-24 sm:px-6">
-          <h1 className="wo-display text-5xl font-extrabold">This one has gone</h1>
-          <p className="mt-3 max-w-md text-[var(--wo-mist)]">The event isn't listed any more: it may have finished, or its host took it down.</p>
-          <a href="/whats-on/" className="mt-6 inline-block rounded-full bg-[var(--wo-amber)] px-6 py-3 text-sm font-semibold text-[var(--wo-ink)]">See what's on</a>
+        <section className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
+          <h1 className="text-4xl font-semibold tracking-tight text-white">This one has gone</h1>
+          <p className="mt-3 max-w-md text-gray-400">The event isn't listed any more: it may have finished, or its host took it down.</p>
+          <a href="/whats-on/" className="clip-corner mt-6 inline-block bg-accent px-6 py-3 text-sm font-semibold text-accent-ink hover:bg-accent-hover">See what's on</a>
         </section>
       </WhatsOnShell>
     )
@@ -49,7 +50,6 @@ export function WhatsOnEvent() {
 
   const e = event
   const p = woPlatform(e.platform)
-  const t = boardTime(e, now)
   const on = isOn(e, now)
   const ended = !on && new Date(e.startsAt).getTime() < now
   const pageUrl = typeof window === 'undefined' ? '' : `${window.location.origin}/whats-on/${e.id}/`
@@ -80,49 +80,52 @@ export function WhatsOnEvent() {
 
   return (
     <WhatsOnShell>
-      <article className="mx-auto max-w-5xl px-4 pb-10 pt-2 sm:px-6">
-        <a href="/whats-on/" className="text-sm text-[var(--wo-mist)] hover:text-[var(--wo-paper)]">← Everything on</a>
-        <div className={`mt-6 grid gap-8 ${e.imageUrl ? 'md:grid-cols-[1fr_22rem]' : ''}`}>
-          <div className="min-w-0">
-            <p className="flex items-center gap-2 text-sm font-medium" style={{ color: p.tone }}>
-              <span aria-hidden="true" className="inline-block h-2 w-6 rounded-full" style={{ background: p.tone }} />{p.name}
-            </p>
-            <h1 className="wo-display mt-3 break-words text-[clamp(2.6rem,8vw,5.5rem)] font-extrabold leading-[0.9] tracking-tight">{e.title}</h1>
-            <div className="mt-6 flex flex-wrap items-center gap-4">
-              <div className="wo-flap px-4 py-3">
-                <span className={`wo-display block text-4xl font-bold leading-none ${on ? 'text-[var(--wo-amber)]' : ''}`}>{ended ? 'Over' : t.big}</span>
-                {!ended && t.small && <span className="mt-1 block text-xs text-[var(--wo-mist)]">{t.small}</span>}
+      <article className="relative isolate">
+        {e.imageUrl && <div className="wo-spill" aria-hidden="true"><img src={e.imageUrl} alt="" referrerPolicy="no-referrer" /></div>}
+        <div className="relative z-10 mx-auto max-w-6xl px-4 pb-10 pt-6 sm:px-6">
+          <a href="/whats-on/" className="text-sm text-gray-400 hover:text-white">← Everything on</a>
+          <div className="mt-6 grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-12">
+            <div className="min-w-0">
+              <WorldTag platform={e.platform} className="text-sm" />
+              <h1 className="mt-3 break-words text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-6xl">{e.title}</h1>
+              <div className="mt-6">
+                {on && <p className="flex items-center gap-2.5 text-sm font-semibold text-white"><span className="wo-live" aria-hidden="true" />Live now</p>}
+                <p className="mt-2 text-lg text-gray-100">{whenLine(e)}<span className="block text-sm text-gray-400">Your time ({zone}){ended ? ', and it has finished' : `, ${spotlightTime(e, now).toLowerCase()}`}</span></p>
+                {on && (
+                  <div className="mt-3 h-1 max-w-sm overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="How far through it is" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressOf(e, now) * 100)}>
+                    <div className="h-full rounded-full bg-accent" style={{ width: `${progressOf(e, now) * 100}%` }} />
+                  </div>
+                )}
               </div>
-              <p className="text-[var(--wo-paper)]">{whenLine(e)}<span className="block text-sm text-[var(--wo-mist)]">Your time ({zone})</span></p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                {e.url && !ended && (
+                  <a href={e.url} target="_blank" rel="noreferrer" className="clip-corner inline-flex items-center gap-2 bg-accent px-7 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
+                    {on ? 'Go there now' : 'Go there'} <ArrowUpRightIcon size={15} />
+                  </a>
+                )}
+                {!ended && <button type="button" onClick={addToCalendar} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Add to calendar</button>}
+                <button type="button" onClick={share} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Share</button>
+                <span role="status" className="self-center text-sm text-gray-400">{shared}</span>
+              </div>
+              <dl className="mt-10 grid grid-cols-1 gap-x-8 gap-y-4 border-t border-gray-800 pt-6 sm:grid-cols-2">
+                {facts.map(([k, v]) => (
+                  <div key={k} className="min-w-0"><dt className="text-xs text-gray-500">{k}</dt><dd className="break-words text-gray-100">{v}</dd></div>
+                ))}
+              </dl>
+              {e.description && <p className="mt-8 max-w-2xl whitespace-pre-line break-words leading-relaxed text-gray-300">{e.description}</p>}
             </div>
-            <div className="mt-8 flex flex-wrap gap-3">
-              {e.url && !ended && (
-                <a href={e.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 rounded-full bg-[var(--wo-amber)] px-7 py-3 font-semibold text-[var(--wo-ink)] hover:brightness-110">
-                  Go there <ArrowUpRightIcon size={15} />
-                </a>
-              )}
-              {!ended && <button type="button" onClick={addToCalendar} className="rounded-full border border-[var(--wo-rule)] px-5 py-3 text-sm font-semibold hover:border-[var(--wo-mist)]">Add to calendar</button>}
-              <button type="button" onClick={share} className="rounded-full border border-[var(--wo-rule)] px-5 py-3 text-sm font-semibold hover:border-[var(--wo-mist)]">Share</button>
-              <span role="status" className="self-center text-sm text-[var(--wo-mist)]">{shared}</span>
+            <div className="order-first self-start md:order-none">
+              <div className="relative corner-notch overflow-hidden rounded-xl border border-white/10 bg-gray-900 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)]">
+                <Poster e={e} eager className="aspect-[16/10] w-full" />
+              </div>
             </div>
-            <dl className="mt-10 grid grid-cols-1 gap-x-8 gap-y-3 border-t border-[var(--wo-rule)] pt-6 sm:grid-cols-2">
-              {facts.map(([k, v]) => (
-                <div key={k} className="min-w-0"><dt className="text-xs text-[var(--wo-mist)]">{k}</dt><dd className="break-words">{v}</dd></div>
-              ))}
-            </dl>
-            {e.description && <p className="mt-8 max-w-2xl whitespace-pre-line break-words leading-relaxed text-[var(--wo-paper)]">{e.description}</p>}
           </div>
-          {e.imageUrl && (
-            <div className="self-start overflow-hidden rounded-lg border border-[var(--wo-rule)] bg-[var(--wo-panel)] p-2">
-              <img src={e.imageUrl} alt="" referrerPolicy="no-referrer" className="w-full rounded object-cover" />
-            </div>
-          )}
         </div>
       </article>
       {alsoOn.length > 0 && (
-        <section aria-labelledby="also-on" className="mx-auto max-w-5xl px-4 pb-10 sm:px-6">
-          <h2 id="also-on" className="wo-display flex items-center gap-3 border-b-2 border-[var(--wo-paper)] pb-2 text-2xl font-bold"><span className="wo-on" aria-hidden="true" />Also on now</h2>
-          <ul>{alsoOn.map((x, i) => <BoardRow key={x.id} e={x} now={now} i={i} />)}</ul>
+        <section aria-labelledby="also-on" className="mx-auto max-w-6xl px-4 pb-6 sm:px-6">
+          <h2 id="also-on" className="flex items-center gap-2.5 text-xl font-semibold text-white"><span className="wo-live" aria-hidden="true" />Also live now</h2>
+          <ul className="mt-2 border-t border-gray-800">{alsoOn.map((x) => <BoardRow key={x.id} e={x} now={now} />)}</ul>
         </section>
       )}
     </WhatsOnShell>

@@ -1,37 +1,32 @@
 'use client'
-// One row of the board (LIV-244): time flap, the event, its platform and Go there.
-import { boardTime, isOn, woPlatform, type PublicEvent } from '@/lib/whats-on'
+// One row of the timetable (LIV-244): the time, the event's picture, what and where, and Go there.
+import { boardTime, eventMeta, isOn, woPlatform, type PublicEvent } from '@/lib/whats-on'
 import { ArrowUpRightIcon } from '@/components/icons'
+import { Poster, WorldTag } from './Poster'
 
-export function BoardRow({ e, now, i }: { e: PublicEvent; now: number; i: number }) {
+export function BoardRow({ e, now }: { e: PublicEvent; now: number }) {
   const t = boardTime(e, now)
   const on = isOn(e, now)
   const p = woPlatform(e.platform)
-  const meta = [e.location, e.organiser && `by ${e.organiser}`, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(', ')
+  const meta = eventMeta(e)
   return (
-    <li className="wo-row grid grid-cols-[5.5rem_1fr] items-start gap-3 border-b border-[var(--wo-rule)] py-4 sm:grid-cols-[6.5rem_1fr_auto] sm:items-center sm:gap-5" style={{ ['--i' as string]: i }}>
-      <div className="wo-flap px-2 py-2 text-center">
-        <span className={`wo-display block text-3xl font-bold leading-none ${on ? 'text-[var(--wo-amber)]' : 'text-[var(--wo-paper)]'}`}>{t.big}</span>
-        {t.small && <span className="mt-1 block text-[11px] leading-tight text-[var(--wo-mist)]">{t.small}</span>}
+    <li className="group relative grid grid-cols-[4.25rem_6.5rem_1fr] items-center gap-3 border-b border-gray-800/80 py-3 sm:grid-cols-[5rem_10rem_1fr_auto] sm:gap-5 sm:py-4">
+      <div className="tabular-nums">
+        <span className={`block text-xl font-semibold leading-none sm:text-2xl ${on ? 'text-accent' : 'text-white'}`}>{t.big}</span>
+        {t.small && <span className="mt-1 block text-xs leading-tight text-gray-400">{t.small}</span>}
       </div>
+      <Poster e={e} className="aspect-[16/10] w-full rounded-md border border-white/5" />
       <div className="min-w-0">
-        <a href={`/whats-on/${e.id}/`} className="group block">
-          <span className="flex items-center gap-2 text-xs font-medium" style={{ color: p.tone }}>
-            <span aria-hidden="true" className="inline-block h-2 w-5 rounded-full" style={{ background: p.tone }} />
-            {p.name}
-          </span>
-          <span className="mt-1 block break-words text-lg font-semibold leading-snug text-[var(--wo-paper)] group-hover:underline group-hover:underline-offset-4">{e.title}</span>
-          {meta && <span className="mt-0.5 block truncate text-sm text-[var(--wo-mist)]">{meta}</span>}
+        <WorldTag platform={e.platform} />
+        {/* The whole row opens the event; Go there stays its own link above it */}
+        <a href={`/whats-on/${e.id}/`} className="mt-0.5 block break-words font-semibold leading-snug text-gray-100 after:absolute after:inset-0 group-hover:text-white sm:text-lg">
+          {e.title}
         </a>
-        {e.url && (
-          <a href={e.url} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-[var(--wo-amber)] sm:hidden">
-            Go there <ArrowUpRightIcon size={13} />
-          </a>
-        )}
+        {meta && <span className="mt-0.5 block truncate text-sm text-gray-400">{meta}</span>}
       </div>
       {e.url ? (
         <a href={e.url} target="_blank" rel="noreferrer" aria-label={`Go to ${e.title} in ${p.name}`}
-          className="hidden items-center gap-1 rounded-full border border-[var(--wo-amber)] px-4 py-2 text-sm font-semibold text-[var(--wo-amber)] hover:bg-[var(--wo-amber)] hover:text-[var(--wo-ink)] sm:inline-flex">
+          className="relative z-10 col-span-3 inline-flex w-max items-center gap-1 justify-self-end rounded-lg border border-blue-500/60 px-3 py-1.5 text-sm font-semibold text-blue-200 hover:bg-blue-950 hover:text-white sm:col-span-1">
           Go there <ArrowUpRightIcon size={13} />
         </a>
       ) : <span className="hidden sm:block" />}

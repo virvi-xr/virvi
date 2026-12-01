@@ -117,3 +117,47 @@ export function listingWhere(place: EventListing['place']): string {
   const at = place.location ? `, at ${place.location}` : ''
   return `Listed as ${world}${at}. ${place.url ? `Go there opens ${place.url}.` : 'There is no Go there link yet.'}`
 }
+
+/** How far through an event is, 0 to 1 (0 before it starts, 1 once it's over). */
+export function progressOf(e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: number): number {
+  const start = new Date(e.startsAt).getTime()
+  const end = endOf(e)
+  if (now <= start) return 0
+  if (now >= end || end <= start) return 1
+  return (now - start) / (end - start)
+}
+
+/**
+ * What the spotlight shows: everything on now, the busiest first (an event with a picture before one without), or when
+ * nothing is on, the next to start. `live` says which it is.
+ */
+export function spotlightOf(events: PublicEvent[], now: number): { live: boolean; events: PublicEvent[] } {
+  const on = events.filter((e) => isOn(e, now))
+    .sort((a, b) => (b.attendees ?? 0) - (a.attendees ?? 0) || Number(!!b.imageUrl) - Number(!!a.imageUrl) || a.startsAt.localeCompare(b.startsAt))
+  if (on.length) return { live: true, events: on }
+  const next = events.filter((e) => new Date(e.startsAt).getTime() > now).sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  return { live: false, events: next.slice(0, 1) }
+}
+
+/** The spotlight's time line: "1 h 20 min left", "Ends in 5 min", "Starts in 25 min", "Starts tomorrow at 20:00". */
+export function spotlightTime(e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: number, locale?: string, timeZone?: string): string {
+  const span = (ms: number) => {
+    const m = Math.max(1, Math.round(ms / 60_000))
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+  }
+  if (isOn(e, now)) {
+    const left = endOf(e) - now
+    return left < 15 * 60_000 ? `Ends in ${span(left)}` : `${span(left)} left`
+  }
+  const start = new Date(e.startsAt).getTime()
+  if (start - now < 12 * 3_600_000) return `Starts in ${span(start - now)}`
+  const hm = new Date(start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })
+  const day = dayKey(new Date(start), timeZone) === dayKey(new Date(now + 86_400_000), timeZone) ? 'tomorrow'
+    : new Date(start).toLocaleDateString(locale, { weekday: 'long', timeZone })
+  return `Starts ${day} at ${hm}`
+}
+
+/** The facts under an event's title: "Club Neon, by DJ Ali, 12 going" (whichever are known). */
+export function eventMeta(e: Pick<PublicEvent, 'location' | 'organiser' | 'attendees'>): string {
+  return [e.location, e.organiser && `by ${e.organiser}`, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(', ')
+}

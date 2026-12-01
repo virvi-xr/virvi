@@ -2,9 +2,10 @@
 // virvi.io/whats-on (LIV-244): what's happening across metaverse worlds now and in the next two weeks, for anyone.
 import { useEffect, useMemo, useState } from 'react'
 import { API_URL } from '@/lib/config'
-import { boardSections, filterEvents, isOn, WO_PLATFORMS, type PublicEvent } from '@/lib/whats-on'
+import { boardSections, filterEvents, isOn, spotlightOf, WO_PLATFORMS, type PublicEvent } from '@/lib/whats-on'
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
+import { Spotlight } from './Spotlight'
 
 const ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'other']
 
@@ -38,62 +39,65 @@ export function WhatsOnBoard() {
   }, [])
 
   const shown = useMemo(() => filterEvents(events ?? [], { q, platform }), [events, q, platform])
-  const sections = useMemo(() => boardSections(shown, now), [shown, now])
+  const spot = useMemo(() => spotlightOf(shown, now), [shown, now])
+  // The spotlight shows everything live, so the timetable starts with what's next
+  const sections = useMemo(() => boardSections(shown, now).filter((s) => s.id !== 'on-now'), [shown, now])
   const onNow = (events ?? []).filter((e) => isOn(e, now))
   const worlds = new Set(onNow.map((e) => e.platform)).size
   const platforms = ORDER.filter((p) => (counts[p] ?? 0) > 0)
-  let row = 0
+  const filtered = !!(q || platform)
 
   return (
     <WhatsOnShell>
-      <section className="mx-auto max-w-5xl px-4 pb-8 pt-6 sm:px-6 sm:pt-12">
-        <h1 className="wo-display text-[clamp(3.2rem,12vw,8rem)] font-extrabold leading-[0.85] tracking-tight">Where to go<br />tonight.</h1>
-        <p className="mt-5 max-w-xl text-lg text-[var(--wo-mist)]">
+      <section className="relative z-10 mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">
+        <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">What's on in the metaverse</h1>
+        <p className="mt-3 flex items-center gap-2.5 text-gray-300">
           {events === null ? 'Checking the worlds…'
-            : onNow.length ? <><span className="wo-on mr-2 inline-block align-middle" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} on right now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, and more coming up.</>
-              : 'Events across Decentraland, Second Life and more, coming up in your time.'}
+            : onNow.length ? <><span className="wo-live" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} live now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, with more coming up.</>
+              : 'Events across Decentraland, Second Life and more, in your time.'}
         </p>
       </section>
 
-      <section aria-label="Filters" className="mx-auto max-w-5xl px-4 sm:px-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-2">
+      {events !== null && spot.events.length > 0 && <Spotlight key={`${q}|${platform}`} live={spot.live} events={spot.events} now={now} />}
+
+      <section aria-label="Filters" className="sticky top-0 z-20 mt-4 border-y border-gray-800/80 bg-gray-950/85 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
             {['', ...platforms].map((p) => {
               const chosen = platform === p
-              const name = p ? WO_PLATFORMS[p]?.name ?? p : 'Everywhere'
+              const name = p ? WO_PLATFORMS[p]?.name ?? p : 'Every world'
               return (
                 <button key={p || 'all'} type="button" aria-pressed={chosen} onClick={() => setPlatform(p)}
-                  className={`rounded-full border px-4 py-1.5 text-sm font-medium ${chosen ? 'border-[var(--wo-amber)] bg-[var(--wo-amber)] text-[var(--wo-ink)]' : 'border-[var(--wo-rule)] text-[var(--wo-paper)] hover:border-[var(--wo-mist)]'}`}>
-                  {name}{p ? <span className={chosen ? '' : 'text-[var(--wo-mist)]'}> {counts[p]}</span> : null}
+                  className={`shrink-0 rounded-lg border px-3.5 py-1.5 text-sm font-medium ${chosen ? 'border-accent bg-accent text-accent-ink' : 'border-gray-700 text-gray-200 hover:border-gray-500 hover:text-white'}`}>
+                  {name}{p ? <span className={chosen ? 'ml-1.5' : 'ml-1.5 text-gray-500'}>{counts[p]}</span> : null}
                 </button>
               )
             })}
           </div>
           <label className="block sm:w-72">
-            <span className="sr-only">Search events, organisers or places</span>
+            <span className="sr-only">Search events, hosts or places</span>
             <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search events, hosts, places"
-              className="w-full rounded-full border border-[var(--wo-rule)] bg-[var(--wo-panel)] px-4 py-2 text-sm text-[var(--wo-paper)] placeholder:text-[var(--wo-mist)] outline-none focus:border-[var(--wo-amber)]" />
+              className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3.5 py-2 text-sm text-gray-100 placeholder:text-gray-500 outline-none focus:border-accent" />
           </label>
         </div>
       </section>
 
-      <div className="mx-auto max-w-5xl px-4 pb-16 pt-6 sm:px-6">
-        {failed && <p role="alert" className="mb-4 text-sm text-[var(--wo-dcl)]">Couldn't reach the board just now. It tries again in a few minutes.</p>}
+      <div className="mx-auto max-w-6xl px-4 pb-6 pt-8 sm:px-6">
+        {failed && <p role="alert" className="mb-4 text-sm text-red-300">Couldn't reach the listings just now. The page tries again in a few minutes.</p>}
         {events === null ? (
-          <p className="py-16 text-center text-[var(--wo-mist)]">Loading the board…</p>
-        ) : sections.length === 0 ? (
+          <p className="py-16 text-center text-gray-400">Loading what's on…</p>
+        ) : sections.length === 0 && spot.events.length === 0 ? (
           <div className="py-16 text-center">
-            <p className="wo-display text-3xl font-bold">{q || platform ? 'Nothing matches' : 'A quiet moment'}</p>
-            <p className="mt-2 text-[var(--wo-mist)]">{q || platform ? 'Try another word or another world.' : 'Nothing is listed for the next two weeks yet. Check back soon.'}</p>
-            {(q || platform) && <button type="button" onClick={() => { setQ(''); setPlatform('') }} className="mt-4 text-sm font-semibold text-[var(--wo-amber)] underline-offset-4 hover:underline">Show everything</button>}
+            <p className="text-2xl font-semibold text-white">{filtered ? 'Nothing matches' : 'A quiet moment'}</p>
+            <p className="mt-2 text-gray-400">{filtered ? 'Try another word or another world.' : 'Nothing is listed for the next two weeks yet. Check back soon.'}</p>
+            {filtered && <button type="button" onClick={() => { setQ(''); setPlatform('') }} className="mt-4 text-sm font-semibold text-blue-300 underline underline-offset-4 hover:text-blue-200">Show everything</button>}
           </div>
         ) : sections.map((s) => (
-          <section key={s.id} aria-labelledby={s.id} className="mt-8 first:mt-0">
-            <h2 id={s.id} className="wo-display flex items-center gap-3 border-b-2 border-[var(--wo-paper)] pb-2 text-2xl font-bold">
-              {s.id === 'on-now' && <span className="wo-on" aria-hidden="true" />}{s.title}
-              <span className="text-base font-medium text-[var(--wo-mist)]">{s.events.length}</span>
+          <section key={s.id} aria-labelledby={s.id} className="mt-10 first:mt-0">
+            <h2 id={s.id} className="flex items-baseline gap-3 text-xl font-semibold text-white">
+              {s.title}<span className="text-sm font-normal text-gray-500">{s.events.length} {s.events.length === 1 ? 'event' : 'events'}</span>
             </h2>
-            <ul>{s.events.map((e) => <BoardRow key={e.id} e={e} now={now} i={row++} />)}</ul>
+            <ul className="mt-2 border-t border-gray-800">{s.events.map((e) => <BoardRow key={e.id} e={e} now={now} />)}</ul>
           </section>
         ))}
       </div>
