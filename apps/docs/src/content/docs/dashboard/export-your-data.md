@@ -56,6 +56,26 @@ node virvi-recover.mjs extract virvi-export.zip my-export
 
 It only reads: it never changes the export or sends it anywhere. It can't read ZIP64 or password-protected zips.
 
+## Automatic backups
+
+Virvi can put a fresh export in storage you own every day, so you have a recent copy even if Virvi is unavailable. Go to **Settings**, find **Automatic backups**, and choose **Set up backups**.
+
+You need an S3-compatible bucket: Amazon S3, Cloudflare R2, Backblaze B2, or any other S3-compatible storage. Virvi only ever puts files in it. It never reads, lists or deletes anything there, so give it a key that can do no more than that:
+
+- **Cloudflare R2:** create a bucket, then under **Manage API tokens**, create a token with **Object Read & Write** limited to that bucket. R2 has no narrower choice. The storage address is `https://<account ID>.r2.cloudflarestorage.com`; leave the region empty.
+- **Amazon S3:** create a bucket and an IAM user whose only policy allows `s3:PutObject` on `arn:aws:s3:::<bucket>/*`. The storage address is `https://s3.<region>.amazonaws.com`, with that region.
+- **Backblaze B2:** create an application key for that bucket only, with write access. The storage address is shown on the bucket's page (`https://s3.<region>.backblazeb2.com`).
+
+When you save, Virvi checks it can write there by leaving a small `virvi-backup-check.txt` in the folder. It only saves the settings once that works.
+
+- **What it saves:** the same export as **Export your data**, as `virvi-export-<date and time>.zip`, a new file every day. Older ones stay until you remove them. To keep only recent ones, add a rule in your storage that deletes files after, say, 30 days.
+- **How much you could lose:** at most a day's changes, since backups run every 24 hours. Choose **Back up now** before a big event or a big change.
+- **If it fails:** Settings shows the error, and your notifications tell you the first time. Virvi tries again every 3 hours until it works.
+- **Keeping it private:** files travel over https only. Virvi stores your secret key encrypted and never shows it again; leave it empty when you change other settings to keep it. Amazon S3 and Cloudflare R2 encrypt everything they store; on Backblaze B2, turn on default encryption for the bucket.
+- **Stopping:** choose **Stop**. Virvi forgets the key. The backups already in your bucket are yours and stay.
+
+To restore from a backup, download the newest zip from your bucket, check it with [`virvi-recover`](#without-virvi) (`node virvi-recover.mjs verify <file>`), then import it into a self-hosted server as described below.
+
 ## Move to a self-hosted server
 
 A [self-hosted Virvi server](/docs/self-hosting/overview/) can import an export. Sign in to it, go to **Settings**, find **Import a Virvi export**, and choose the zip. Only self-hosted servers have this card.

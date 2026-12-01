@@ -926,6 +926,13 @@ function useRealApi() {
       return { blob: await res.blob(), filename: m?.[1] ?? `deploy-${deploymentId}.zip` }
     },
 
+    // LIV-248: automatic backups to the owner's own storage
+    getBackup: () => apiFetch<import('./account-backups').BackupStatus>('/api/me/backup'),
+    saveBackup: (body: { endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; secretAccessKey?: string }) =>
+      apiFetch<import('./account-backups').BackupStatus>('/api/me/backup', { method: 'PUT', userAction: true, body: JSON.stringify(body) }),
+    runBackup: () => apiFetch<import('./account-backups').BackupStatus>('/api/me/backup/run', { method: 'POST', userAction: true }),
+    stopBackup: () => apiFetch<{ configured: false }>('/api/me/backup', { method: 'DELETE', userAction: true }),
+
     /** LIV-249: a Virvi export, imported as this account's own (self-hosted servers only). */
     importAccountExport: async (file: Blob): Promise<{ scenes: number; events: number; elements: number; skipped: string[] }> => {
       const res = await fetch(`${API_URL}/api/me/import`, { method: 'POST', headers: requestHeaders(token, { headers: { 'Content-Type': 'application/zip' } }), body: file })

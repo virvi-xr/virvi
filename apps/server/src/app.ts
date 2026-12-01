@@ -94,6 +94,7 @@ import statusRoutes from './routes/status.js'
 import collectionRoutes from './routes/collection.js'
 import onboardingRoutes from './routes/onboarding.js'
 import accountExportRoutes from './routes/account-export.js'
+import accountBackupRoutes from './routes/account-backups.js'
 import adminBeatRoutes from './routes/admin-beats.js'
 import { recordServerResponse } from './errors/record.js'
 import { errorUserHash } from './errors/user-hash.js'
@@ -353,6 +354,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(collectionRoutes)
   await app.register(onboardingRoutes)
   await app.register(accountExportRoutes)
+  await app.register(accountBackupRoutes)
   await app.register(adminBeatRoutes)
 
   // GET /api/instance (mode, version, branding) and the admin branding routes

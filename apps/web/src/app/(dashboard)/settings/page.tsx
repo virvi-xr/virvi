@@ -3,6 +3,7 @@ import { useApi } from '@/lib/api'
 import { ErrorPromptSetting } from './ErrorPromptSetting'
 import { PrivacySetting } from './PrivacySetting'
 import { ExportData } from './ExportData'
+import { AutomaticBackups } from './AutomaticBackups'
 import { ImportExport } from './ImportExport'
 import { NotificationSettings } from './NotificationSettings'
 import { AssistantActivity } from './AssistantActivity'
@@ -369,6 +370,8 @@ export default function SettingsPage() {
           <PrivacySetting />
 
           <ExportData />
+
+          <AutomaticBackups />
 
           <ImportExport />
 

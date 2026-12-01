@@ -121,3 +121,13 @@ describe('Decentraland stream notices (LIV-245)', () => {
     expect(n('dcl_stream_key_expired', { sceneId: 's1', sceneName: 'Club' }).text).toMatch(/has expired/)
   })
 })
+
+describe('backup notices (LIV-248)', () => {
+  it('says what failed and where to fix it', async () => {
+    const { notificationText } = await import('./notifications')
+    expect(notificationText({ kind: 'backup_failed', data: { error: "The bucket wasn't found. Check its name and the storage address." } } as never)).toEqual({
+      text: "Your automatic backup didn't work: The bucket wasn't found. Check its name and the storage address. Virvi tries again every 3 hours.",
+      href: '/settings#backups',
+    })
+  })
+})

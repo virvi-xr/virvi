@@ -2082,6 +2082,29 @@ export const sceneLibraryRelations = relations(sceneLibrary, ({ one }) => ({
 // ── System Flags ─────────────────────────────────────────────────────────────
 // Marker rows for one-time startup jobs (claimed atomically so replicas don't both run them).
 
+/**
+ * LIV-248: an account's automatic backups to storage its owner runs (backups/). The secret key is sealed (store.ts);
+ * Virvi only puts objects in the bucket. Each run writes a new, dated export zip there.
+ */
+export const accountBackups = pgTable('account_backups', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  endpoint: text('endpoint').notNull(),
+  bucket: text('bucket').notNull(),
+  region: text('region').notNull().default('auto'),
+  prefix: text('prefix').notNull().default(''),
+  accessKeyId: text('access_key_id').notNull(),
+  secretEnc: text('secret_enc').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+  lastOkAt: timestamp('last_ok_at', { withTimezone: true }),
+  lastOkKey: text('last_ok_key'),
+  lastOkBytes: integer('last_ok_bytes'),
+  lastError: text('last_error'),
+  failures: integer('failures').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 export const systemFlags = pgTable('system_flags', {
   key: text('key').primaryKey(),
   setAt: timestamp('set_at', { withTimezone: true }).notNull().defaultNow(),

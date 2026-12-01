@@ -26,6 +26,7 @@ import { initBus } from './realtime/bus.js'
 import { installProcessErrorHandlers, startErrorJobs } from './errors/jobs.js'
 import { startBeatJobs } from './beats/job.js'
 import { startBeatTrackingWatch } from './beats/tracking.js'
+import { startBackupSweep } from './backups/run.js'
 import { startGiveawayJob } from './giveaways/job.js'
 import { BEAT_JOB_EVERY_MS } from '@virvixr/shared'
 import { startStatusJobs } from './status/checks.js'
@@ -153,6 +154,8 @@ async function main() {
     startBeatJobs()
     // LIV-252: records any stretch of a BEAT when no Virvi server was watching its attendance
     startBeatTrackingWatch()
+    // LIV-248: automatic backups to owners' own storage
+    startBackupSweep()
     console.log(`[virvi-server] BEAT minting job every ${BEAT_JOB_EVERY_MS}ms`)
   }
   if (config.giveaways.enabled) {

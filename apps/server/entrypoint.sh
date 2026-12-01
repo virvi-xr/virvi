@@ -195,6 +195,10 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS community_max_rating TEXT NOT NULL DEFAULT 'all'\`;
         console.log('[virvi-server] community streams ensured');
       } catch(e) { console.log('[virvi-server] community streams:', e.message); }
+      // Account backups (LIV-248); matches accountBackups in src/db/schema.ts
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS account_backups (user_id UUID PRIMARY KEY CONSTRAINT account_backups_user_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, endpoint TEXT NOT NULL, bucket TEXT NOT NULL, region TEXT NOT NULL DEFAULT 'auto', prefix TEXT NOT NULL DEFAULT '', access_key_id TEXT NOT NULL, secret_enc TEXT NOT NULL, enabled BOOLEAN NOT NULL DEFAULT true, last_attempt_at TIMESTAMPTZ, last_ok_at TIMESTAMPTZ, last_ok_key TEXT, last_ok_bytes INTEGER, last_error TEXT, failures INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+      } catch(e) { console.error('account_backups fallback:', e.message); }
       // Scene code (LIV-256); matches sceneCodeVersions in src/db/schema.ts
       try {
         await sql\`CREATE TABLE IF NOT EXISTS scene_code_versions (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), scene_id UUID NOT NULL CONSTRAINT scene_code_versions_scene_id_scenes_id_fk REFERENCES scenes(id) ON DELETE CASCADE, version INTEGER NOT NULL, files JSONB NOT NULL, message TEXT NOT NULL DEFAULT '', author_id UUID CONSTRAINT scene_code_versions_author_id_users_id_fk REFERENCES users(id) ON DELETE SET NULL, author_kind TEXT NOT NULL DEFAULT 'person', build_status TEXT NOT NULL DEFAULT 'pending', build_problems JSONB NOT NULL DEFAULT '[]'::jsonb, bundle_key TEXT, bundle_bytes INTEGER, built_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;

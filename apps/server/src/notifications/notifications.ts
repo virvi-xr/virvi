@@ -16,6 +16,8 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'scene_update' | 'model_taken_down' | 'model_appeal'
   // LIV-30 / LIV-11: a visitor's BEAT or giveaway item reached their wallet
   | 'beat_minted' | 'giveaway_sent'
+  // LIV-248: an account's automatic backup failed (always shown: a backup that quietly stopped is no backup)
+  | 'backup_failed'
   // LIV-163: support reviewed a community stream (or an edit to one)
   | 'community_stream'
   // LIV-90: a listing elsewhere that an event is linked to moved or was cancelled
