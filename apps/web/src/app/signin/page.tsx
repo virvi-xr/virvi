@@ -94,6 +94,12 @@ function SignIn() {
       <div className="w-full max-w-md rounded-xl bg-gray-900 p-8">
         <h1 className="mb-2"><BrandMark textClass="text-2xl font-bold" /></h1>
         <p className="mb-6 text-sm text-gray-400">{mode === 'login' ? 'Sign in to manage your scenes' : 'Create your account'}</p>
+        {/* LIV-34: sent here when the account's session stopped because it's suspended */}
+        {searchParams.get('suspended') === '1' && (
+          <p role="alert" className="mb-6 rounded-md border border-red-900 bg-red-950/40 p-3 text-sm text-red-200">
+            This account is suspended, so it can't sign in. Check your email for why, or contact support to appeal.
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (

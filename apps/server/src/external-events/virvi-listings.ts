@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, lte, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, lte, sql, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, users } from '../db/schema.js'
 import { LinkError } from './links.js'
@@ -94,6 +94,8 @@ export async function publicVirviEvents(now = new Date(), onlyId?: string): Prom
   const rows = await db.select({ ev: events, host: users.displayName }).from(events).leftJoin(users, eq(users.id, events.ownerId))
     .where(and(
       eq(events.listedPublic, true), isNotNull(events.startTime),
+      // LIV-34: a suspended account's events leave What's on
+      isNull(users.suspendedAt),
       ...(onlyId ? [eq(events.id, onlyId)] : [
         sql`coalesce(${events.endTime}, ${events.startTime} + interval '2 hours') >= ${now.toISOString()}::timestamptz`,
         lte(events.startTime, new Date(now.getTime() + AHEAD_MS)),

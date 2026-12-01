@@ -328,6 +328,11 @@ function useRealApi() {
    *  dashboard layout sends the user to sign-in once (with `next`), instead of showing an error. */
   const dropDeadSession = useCallback((status: number, err: any) => {
     if ((status === 401 && err.message === 'Session expired — sign in again') || (status === 403 && err.error === 'scene_pass_not_allowed')) logout()
+    // LIV-34: a suspended account's session is over; the sign-in page says why
+    if (status === 403 && err.error === 'account_suspended') {
+      logout()
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/signin')) window.location.assign('/signin/?suspended=1')
+    }
   }, [logout])
 
   /**
@@ -801,6 +806,10 @@ function useRealApi() {
       apiFetch<{ user: any }>(`/api/admin/users/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role }) }),
     deleteUser: (userId: string) =>
       apiFetch(`/api/admin/users/${userId}`, { method: 'DELETE' }),
+    // LIV-34: warn, suspend and lift a suspension (each with a reason the person sees)
+    warnUser: (userId: string, reason: string) => apiFetch<{ warned: true }>(`/api/admin/users/${userId}/warn`, { method: 'POST', userAction: true, body: JSON.stringify({ reason }) }),
+    suspendUser: (userId: string, reason: string) => apiFetch<{ suspended: true; suspendedAt: string }>(`/api/admin/users/${userId}/suspend`, { method: 'POST', userAction: true, body: JSON.stringify({ reason }) }),
+    unsuspendUser: (userId: string) => apiFetch<{ suspended: false }>(`/api/admin/users/${userId}/unsuspend`, { method: 'POST', userAction: true }),
     getAdminOrgs: (params?: { limit?: number; offset?: number; search?: string }) => {
       const query = new URLSearchParams()
       if (params?.limit) query.set('limit', String(params.limit))

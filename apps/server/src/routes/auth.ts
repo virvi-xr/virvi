@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
@@ -190,6 +191,9 @@ export default async function authRoutes(app: FastifyInstance) {
       if (!decoded.refresh) {
         return reply.status(401).send({ error: 'Not a refresh token' })
       }
+      // LIV-34: a suspended account gets no new session
+      const [state] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, decoded.id)).limit(1)
+      if (state?.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
       if (decoded.kind !== 'account' && decoded.kind !== 'scene' && decoded.kind !== 'trial') {
         return reply.status(401).send({ error: 'Invalid or expired refresh token' })
       }

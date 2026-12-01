@@ -1,4 +1,5 @@
 import type { FastifyRequest, FastifyReply, FastifyInstance } from 'fastify'
+import { ACCOUNT_SUSPENDED, freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { resolversFor } from '../auth/deleted-scene-guard.js'
 import { recordTrialBlocked } from '../auth/trial-events.js'
 import { createHash } from 'node:crypto'
@@ -142,6 +143,7 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
       if (!user) {
         return reply.status(401).send({ error: 'Unauthorized', message: 'API key owner not found' })
       }
+      if (user.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
 
       // Update lastUsedAt (fire-and-forget)
       db.update(apiKeys)
@@ -187,6 +189,13 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     if (decoded.guest) {
       return reply.status(401).send({ error: 'Unauthorized', message: 'Guest tokens cannot access the API' })
     }
+    // LIV-34: a suspended account's sessions and passes stop working
+    try {
+      await freshSuspensions()
+    } catch {
+      return reply.status(503).send({ error: 'auth_unavailable', message: 'Try again in a moment.' })
+    }
+    if (isSuspended(decoded.id)) return reply.status(403).send(ACCOUNT_SUSPENDED)
     if (decoded.kind === 'trial') {
       // The row decides: a converted or deleted trial's token is over, whatever the route.
       const [row] = await db.select({ isTrial: users.isTrial, trialLastActiveAt: users.trialLastActiveAt }).from(users).where(eq(users.id, decoded.id)).limit(1)

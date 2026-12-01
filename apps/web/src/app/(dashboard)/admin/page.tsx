@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { ConfirmAction, PageHeader, Skeleton, tableHead, TableScroll } from '@/components/ui'
 import { StatCard } from '@/components/analytics/StatCard'
 import AssetReports from './AssetReports'
+import { UserModeration } from './UserModeration'
 import ListingReports from './ListingReports'
 import Moderation from './Moderation'
 import OnboardingFunnel from './OnboardingFunnel'
@@ -354,6 +355,7 @@ export default function AdminPage() {
                           >
                             Delete
                           </ConfirmAction>
+                          <UserModeration u={u} self={u.id === user?.id} onChange={(patch) => setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, ...patch } : x)))} />
                         </td>
                       </tr>
                     ))}

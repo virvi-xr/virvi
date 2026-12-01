@@ -96,6 +96,9 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     }
     case 'giveaway_sent':
       return { text: inWorldNoticeText('giveaway_sent', d) ?? '', href: '/collection' }
+    // LIV-34: a site admin warned the account holder
+    case 'account_warning':
+      return { text: `A warning from Virvi about your account: ${str(d.reason, 'please follow the Terms')}. If it happens again, your account may be suspended.`, href: '/terms/' }
     // LIV-34: a site admin hid the owner's event from What's on
     case 'listing_hidden':
       return { text: `${str(d.eventName, 'Your event')} was taken off What's on: ${str(d.reason, 'it broke the rules')}. It's still yours, and still runs. Contact support if you think this is wrong.`, href: typeof d.eventId === 'string' && d.eventId ? `/events?id=${d.eventId}` : '/events' }

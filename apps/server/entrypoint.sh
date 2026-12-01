@@ -248,6 +248,9 @@ if [ -n "$DATABASE_URL" ]; then
       // Getting-started checklist (LIV-37); matches users.onboardingDismissedAt in src/db/schema.ts
       try {
         await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed_at TIMESTAMPTZ\`;
+        // Suspended accounts (LIV-34); matches users.suspendedAt and suspendedReason
+        await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ\`;
+        await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT\`;
         console.log('[virvi-server] onboarding column ensured');
       } catch(e) { console.log('[virvi-server] onboarding column:', e.message); }
       // Notification settings (LIV-30): the bell's muted notice groups; matches notificationSettings in src/db/schema.ts

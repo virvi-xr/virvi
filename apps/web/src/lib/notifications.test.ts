@@ -141,3 +141,13 @@ describe("What's on notices (LIV-34)", () => {
     })
   })
 })
+
+describe('account warnings (LIV-34)', () => {
+  it('says what it is about and what comes next', async () => {
+    const { notificationText } = await import('./notifications')
+    expect(notificationText({ kind: 'account_warning', data: { reason: 'Please stop posting spam' } } as never)).toEqual({
+      text: 'A warning from Virvi about your account: Please stop posting spam. If it happens again, your account may be suspended.',
+      href: '/terms/',
+    })
+  })
+})

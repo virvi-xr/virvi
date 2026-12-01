@@ -20,6 +20,8 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'backup_failed'
   // LIV-34: a site admin hid the owner's event from What's on (always shown, like model takedowns)
   | 'listing_hidden'
+  // LIV-34: a site admin warned the account holder (always shown)
+  | 'account_warning'
   // LIV-163: support reviewed a community stream (or an edit to one)
   | 'community_stream'
   // LIV-90: a listing elsewhere that an event is linked to moved or was cancelled

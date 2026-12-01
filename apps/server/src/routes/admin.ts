@@ -1,4 +1,9 @@
 import type { FastifyInstance } from 'fastify'
+import { config } from '../config.js'
+import { notify } from '../notifications/notifications.js'
+import { clearPublicEventsCache } from './public-events.js'
+import { emailOwner, escapeHtml, logModeration, oneLine } from '../library/moderation-log.js'
+import { noteSuspension } from '../auth/suspensions.js'
 import { and, eq, sql, ilike, or, count, desc, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import {
@@ -25,7 +30,6 @@ import { deleteMyGiveawayData, giveawaysBlockingDelete } from '../giveaways/acco
 import { handOverDesigns } from '../studio/handover.js'
 import { privacyStatusesFor } from '../auth/privacy.js'
 import { termsStatusesFor } from '../auth/terms.js'
-import { logModeration } from '../library/moderation-log.js'
 
 
 export default async function adminRoutes(app: FastifyInstance) {
@@ -156,6 +160,9 @@ export default async function adminRoutes(app: FastifyInstance) {
           role: users.role,
           createdAt: users.createdAt,
           activeOrgId: users.activeOrgId,
+          // LIV-34
+          suspendedAt: users.suspendedAt,
+          suspendedReason: users.suspendedReason,
         })
         .from(users)
         .where(conditions)
@@ -231,6 +238,59 @@ export default async function adminRoutes(app: FastifyInstance) {
       return reply.send({ user: updated })
     },
   )
+
+  // ── LIV-34: warn, suspend and lift a suspension ─────────────────────────────
+  // A reason is required for each: the person sees it (by email; a warning also in their bell). Every one is logged.
+
+  const reasonOf = (body: unknown) => {
+    const r = (body as { reason?: unknown } | null)?.reason
+    return typeof r === 'string' && r.trim() && r.trim().length <= 1000 ? r.trim() : null
+  }
+  const target = async (request: { params: { userId: string }; user: { id: string } }, reply: any) => {
+    if (!/^[0-9a-f-]{36}$/i.test(request.params.userId)) { reply.status(404).send({ error: 'User not found' }); return null }
+    if (request.params.userId === request.user.id) { reply.status(400).send({ error: 'not_yourself', message: "You can't do that to your own account." }); return null }
+    const u = await db.query.users.findFirst({ where: eq(users.id, request.params.userId) })
+    if (!u) { reply.status(404).send({ error: 'User not found' }); return null }
+    return u
+  }
+
+  app.post<{ Params: { userId: string }; Body: { reason?: unknown } }>('/api/admin/users/:userId/warn', async (request, reply) => {
+    const u = await target(request, reply)
+    if (!u) return
+    const reason = reasonOf(request.body)
+    if (!reason) return reply.status(400).send({ error: 'reason_required', message: 'Say what the warning is for (up to 1,000 characters).' })
+    await logModeration({ targetType: 'user', targetId: u.id, action: 'warned', reason, actorId: request.user.id, ownerId: u.id })
+    await notify(u.id, 'account_warning', { reason }).catch(() => {})
+    await emailOwner(u.id, 'A warning about your Virvi account', `<p>A Virvi admin reviewed your account and is warning you about this:</p><p>${escapeHtml(oneLine(reason))}</p><p>Please follow the <a href="${config.publicUrl}/terms/">Terms</a>. If it happens again, your account may be suspended. Reply to this email if you think this is a mistake.</p>`)
+    return { warned: true }
+  })
+
+  app.post<{ Params: { userId: string }; Body: { reason?: unknown } }>('/api/admin/users/:userId/suspend', async (request, reply) => {
+    const u = await target(request, reply)
+    if (!u) return
+    if (u.role === 'admin') return reply.status(400).send({ error: 'is_admin', message: 'Remove their admin role first.' })
+    const reason = reasonOf(request.body)
+    if (!reason) return reply.status(400).send({ error: 'reason_required', message: 'Say why the account is suspended (up to 1,000 characters).' })
+    const now = new Date()
+    await db.update(users).set({ suspendedAt: now, suspendedReason: reason, updatedAt: now }).where(eq(users.id, u.id))
+    noteSuspension(u.id, true)
+    clearPublicEventsCache()
+    await logModeration({ targetType: 'user', targetId: u.id, action: 'suspended', reason, actorId: request.user.id, ownerId: u.id })
+    await emailOwner(u.id, 'Your Virvi account is suspended', `<p>A Virvi admin suspended your account, so you can't sign in or use the API, and your events are off What's on. The reason:</p><p>${escapeHtml(oneLine(reason))}</p><p>Reply to this email to appeal.</p>`)
+    return { suspended: true, suspendedAt: now.toISOString() }
+  })
+
+  app.post<{ Params: { userId: string } }>('/api/admin/users/:userId/unsuspend', async (request, reply) => {
+    const u = await target(request, reply)
+    if (!u) return
+    if (!u.suspendedAt) return reply.status(409).send({ error: 'not_suspended', message: "That account isn't suspended." })
+    await db.update(users).set({ suspendedAt: null, suspendedReason: null, updatedAt: new Date() }).where(eq(users.id, u.id))
+    noteSuspension(u.id, false)
+    clearPublicEventsCache()
+    await logModeration({ targetType: 'user', targetId: u.id, action: 'restored', actorId: request.user.id, ownerId: u.id })
+    await emailOwner(u.id, 'Your Virvi account is back', `<p>A Virvi admin lifted the suspension on your account. You can sign in again.</p>`)
+    return { suspended: false }
+  })
 
   // ── DELETE /api/admin/users/:userId — delete user ─────────────────────────
 

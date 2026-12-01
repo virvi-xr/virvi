@@ -152,6 +152,9 @@ export const users = pgTable('users', {
   trialImports: integer('trial_imports').notNull().default(0),
   /** When the account hid the getting-started checklist (LIV-37); null shows it until every step is done. */
   onboardingDismissedAt: timestamp('onboarding_dismissed_at', { withTimezone: true }),
+  /** LIV-34: a site admin suspended the account: it can't sign in or use the API, and its listings leave What's on. */
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspendedReason: text('suspended_reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

@@ -1,4 +1,5 @@
 import { createVerifier } from 'fast-jwt'
+import { isSuspended } from './suspensions.js'
 import { config } from '../config.js'
 
 export type TokenKind = 'account' | 'scene' | 'trial'
@@ -34,6 +35,8 @@ export function verifySessionToken(token: string | undefined | null): SessionCla
     const claims = verifier(token) as SessionClaims
     if (claims.refresh) return null
     if (!claims.guest && claims.kind !== 'account' && claims.kind !== 'scene') return null
+    // LIV-34: a suspended account's token is no token (a room treats them as any visitor)
+    if (isSuspended((claims as { id?: string }).id)) return null
     return claims
   } catch {
     return null
