@@ -297,6 +297,12 @@ def test_meter_refuses_once_the_runs_limit_is_reached(billing, tmp_path):
     _, r = post(srv, {'x-api-key': 'studio-proxy'})
     assert r.status == 429 and b'cost ceiling' in r.read()
     assert len(Billing.seen) == 1
+    # A limit set at exactly the total the proxy reports is reached (no rounding between them)
+    Billing.reply = ('application/json', b'{"model":"claude-haiku-5-5","usage":{"input_tokens":11,"output_tokens":3}}')
+    (tmp_path / 'limit').unlink()
+    assert post(srv, {'x-api-key': 'studio-proxy'})[1].status == 200
+    (tmp_path / 'limit').write_text(json.dumps({'usd': spent(tmp_path)}))
+    assert post(srv, {'x-api-key': 'studio-proxy'})[1].status == 429
     (tmp_path / 'limit').unlink()  # between runs: no limit
     assert post(srv, {'x-api-key': 'studio-proxy'})[1].status == 200
     srv.shutdown()

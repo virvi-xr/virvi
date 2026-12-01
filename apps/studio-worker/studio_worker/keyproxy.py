@@ -122,7 +122,7 @@ class Meter:
             return
         try:
             tmp = self.dir / 'spent.tmp'
-            tmp.write_text(json.dumps({'usd': round(self.total, 6)}))
+            tmp.write_text(json.dumps({'usd': self.total}))  # unrounded: a limit set from it must match exactly
             os.replace(tmp, self.dir / 'spent')
         except OSError:
             pass
