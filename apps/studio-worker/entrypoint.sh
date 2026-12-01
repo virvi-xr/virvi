@@ -38,6 +38,11 @@ done
 export HTTPS_PROXY=http://127.0.0.1:8888 HTTP_PROXY=http://127.0.0.1:8888 NO_PROXY=localhost,127.0.0.1
 export https_proxy=$HTTPS_PROXY http_proxy=$HTTP_PROXY no_proxy=$NO_PROXY
 
+# The key proxy's running total and each run's limit: its own user's folder, which the agent can't read or write
+mkdir -p /run/keyproxy
+chown keyproxy /run/keyproxy
+chmod 700 /run/keyproxy
+rm -f /run/keyproxy/limit
 # The key proxy holds the API keys, as its own user; the agents talk to it on loopback with a placeholder key.
 # It gets only the variables it needs, through the environment (never argv, which every user can read).
 (

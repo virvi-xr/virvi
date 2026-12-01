@@ -106,8 +106,11 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
 - `selectedSlots`: the categories to build, or null when the user hasn't chosen yet. With null, the agent may answer
   with a slot proposal instead of building.
 - `limits`: defaults `timeoutSec` 1500, `maxTurns` 80 (Virvi sends 150 for Grok, which counts each tool call as a
-  turn), `costCeilingUsd` 3.0. Claude and Grok are stopped once their running cost passes the ceiling; Codex reports
-  usage only at the end of a turn, so time alone caps it. Codex has no turn limit.
+  turn), `costCeilingUsd` 3.0. Every agent is stopped once its running cost passes the ceiling: the key proxy prices
+  each response that passes through it (calls the agent makes outside its CLI included), refuses requests once the run
+  reaches its ceiling, and the run is charged the larger of that and its CLI's own figure. Claude and Grok are also
+  stopped on their CLI's streamed cost. A follow-up run within the prompt (Grok's look again, the leg retry) spends
+  from what is left of the ceiling. Codex has no turn limit.
 - `uploads`, on a prompt job: the files the owner uploaded for the design, `[{"path": "uploads/<id>/<name>", "name":
   str, "kind": "image" | "model" | "audio"}]` (empty when there are none). Images are PNG, JPEG or WebP (Virvi turns
   other formats into PNG); models are GLB, VRM, FBX, OBJ, STL or .blend; sounds are MP3, OGG, WAV or M4A as uploaded
@@ -232,7 +235,7 @@ answers it 400.
 | `no_change` | the agent finished without changing any piece's GLBs |
 | `off_topic` | the scope check turned the message down: the agent didn't run and nothing was saved. `scope` is set; `costUsd` is the check's |
 | `declined` | the agent wrote `out/declined.json` and changed no piece: it stopped on a request that isn't design work. `scope` is set |
-| `ceiling` | Claude was stopped at the cost ceiling |
+| `ceiling` | The agent was stopped at the cost ceiling |
 | `timeout` | the agent was stopped at the time limit |
 | `turns` | the agent reached the prompt's turn limit (`limits.maxTurns`); Continue resumes it |
 | `error` | anything else; `error` says what. Includes a wrong output layout (GLBs outside `out/<category>/`, a piece file that is a link), a failed render, and a workspace that couldn't be saved. |
@@ -257,7 +260,8 @@ answers it 400.
   note gives the size. The agent's checker FAILs the same thing, so this only catches what slipped past it.
 - An emote's checker report ends with the studio's own leg check: a `WARN` (counted in `checker.warnings`, never a
   FAIL) when its thighs or shins pass through each other. A prompt whose emote export has crossing legs sends the agent
-  back once, in the same session and with half the prompt's limits (time, turns, cost ceiling), to fix them;
+  back once, in the same session and with half the prompt's limits (time, turns, cost ceiling, and no more than is
+  left of the ceiling), to fix them;
   `costUsd` and `tokens` cover both runs. If that retry doesn't finish (time, steps, ceiling, an error), the first
   run's emote, reply and outcome stand and it saves with the WARN.
 - `costUsd` and `tokens` are this prompt's share only, even when the agent resumed a session. They are null for a

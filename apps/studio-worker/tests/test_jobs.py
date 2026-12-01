@@ -635,7 +635,10 @@ def test_grok_looks_again_and_then_fixes_the_legs(api, tmp_path, skills, monkeyp
     result = run(api, tmp_path, grok_job(kind='emote', selectedSlots=None), 'grok_builds_emote_crossed_legs.jsonl')
     assert [c['prompt'] == jobs.LOOK_AGAIN for c in calls] == [False, True, False]
     assert calls[2]['prompt'].startswith(jobs.LEGS_AGAIN_START) and 'read_file' in calls[2]['prompt']
-    assert calls[2]['session'] == 'sess-grok-1' and calls[2]['limits']['costCeilingUsd'] == 1.5
+    # The look-again run gets what the first left of the $3 ceiling; the leg retry half the ceiling, but no more than
+    # the $1.20 left after both (LIV-258: follow-ups spend from the prompt's ceiling, not fresh ones)
+    assert calls[1]['limits']['costCeilingUsd'] < 3.0
+    assert calls[2]['session'] == 'sess-grok-1' and calls[2]['limits']['costCeilingUsd'] == pytest.approx(1.2)
     assert result['outcome'] == 'ok', result['error']
     assert result['costUsd'] == pytest.approx(2.7)
 

@@ -219,3 +219,40 @@ def test_grok_stopped_before_end_keeps_its_session_for_continue(tmp_path):
 def test_grok_counts_the_images_it_reads(tmp_path):
     assert run(tmp_path, 'grok', 'grok_builds_hat_and_looks.jsonl').images_viewed == 1
     assert run(tmp_path, 'grok', 'grok_builds_hat.jsonl').images_viewed == 0
+
+
+def test_spending_through_the_proxy_stops_any_agent_at_its_ceiling(tmp_path, monkeypatch):
+    """LIV-258: an agent that calls the key proxy itself (Codex here, whose CLI reports no running cost) is still
+    stopped at the ceiling, its run is charged what the proxy metered, and the limit is cleared afterwards."""
+    import json
+    state = tmp_path / 'keyproxy'
+    state.mkdir()
+    (state / 'spent').write_text(json.dumps({'usd': 10.0}))
+    monkeypatch.setattr(agent, 'KEYPROXY_STATE', state)
+    limits_seen = []
+    real_set = agent.set_proxy_limit
+    monkeypatch.setattr(agent, 'set_proxy_limit', lambda v, s=None: (limits_seen.append(v), real_set(v, s)))
+    design = tmp_path / 'design'
+    design.mkdir()
+    start = time.monotonic()
+    r = run_agent('codex', 'gpt-6.1-sol', 'make a cap', None, None, {**LIMITS, 'costCeilingUsd': 2.0}, [].append,
+                  command=[sys.executable, str(FAKES / 'proxy_spender.py'), str(state)], as_user=None, cwd=design)
+    assert r.outcome == 'ceiling'
+    assert time.monotonic() - start < 5
+    assert limits_seen == [12.0, None]
+    assert not (state / 'limit').exists()
+    assert r.cost_usd is not None and r.cost_usd > 2.0
+
+
+def test_root_never_writes_through_a_link_in_the_agents_home(tmp_path):
+    target = tmp_path / 'outside.txt'
+    target.write_text('keep')
+    design = tmp_path / 'design'
+    (design / '.codex-home').mkdir(parents=True)
+    (design / '.codex-home' / 'config.toml').symlink_to(target)
+    (design / '.grok-home').symlink_to(tmp_path)
+    run(design, 'codex', 'codex_stream.jsonl')
+    assert target.read_text() == 'keep'
+    assert not (design / '.codex-home' / 'config.toml').is_symlink()
+    assert 'model_provider = "studio"' in (design / '.codex-home' / 'config.toml').read_text()
+    assert (design / '.grok-home').is_dir() and not (design / '.grok-home').is_symlink()

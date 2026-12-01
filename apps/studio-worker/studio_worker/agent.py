@@ -1,8 +1,8 @@
 """Runs one prompt through Claude Code, Codex or Grok Build, streaming its progress, and charges it its share of the session.
 
 Each agent runs as the unprivileged `agent` user in its own process group, holding no real key (keyproxy.py adds it): the group is
-killed at the prompt's timeout, or once Claude's or Grok's running cost passes the prompt's ceiling (Codex reports
-usage only at the end of a turn, so time alone caps it).
+killed at the prompt's timeout, or once its running cost passes the prompt's ceiling: Claude's or Grok's as their CLI
+streams it, and any agent's as the key proxy meters it (proxy_spent), which also counts calls made outside the CLI.
 """
 import json
 import os
@@ -19,6 +19,8 @@ from typing import Callable, Mapping
 from .config import AGENT_USER, DESIGN
 
 PRICES = Path(__file__).parent / 'prices.json'
+# The key proxy's running total and this run's limit (keyproxy.py's Meter); only root and the keyproxy user see it
+KEYPROXY_STATE = Path(os.environ.get('KEYPROXY_STATE_DIR') or '/run/keyproxy')
 CLAUDE_PRICE_ROW = 'claude-opus-5-5'  # prices Claude's running cost while it streams
 KILL_GRACE_SEC = 5
 PROGRESS_DRAIN_SEC = 1  # after the agent ends, how long its last progress lines may hold up the job
@@ -250,9 +252,9 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
     table = prices()
     env = agent_env(agent, os.environ, cwd)
     for home in ('.claude-home', '.codex-home', '.grok-home'):
-        (cwd / home).mkdir(exist_ok=True)
+        _fresh_home(cwd / home)
         if home == '.codex-home':  # rewritten every run: the agent can edit its own home
-            (cwd / home / 'config.toml').write_text(CODEX_CONFIG)
+            _write_no_follow(cwd / home / 'config.toml', CODEX_CONFIG)
         if as_user and os.geteuid() == 0:
             subprocess.run(['chown', '-R', as_user, str(cwd / home)], check=False)
     cmd = command or command_for(agent, model, prompt, session, limits.get('maxTurns') or DEFAULT_MAX_TURNS)
@@ -271,11 +273,19 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
     for t in readers:
         t.start()
     stopped = None
+    # Everything the agent sends through the key proxy counts, however it's sent: the proxy refuses past the ceiling,
+    # and the run stops there (Codex included, whose CLI reports no running cost)
+    proxy_before = proxy_spent()
+    if proxy_before is not None:
+        set_proxy_limit(proxy_before + ceiling)
+    proxy_cost = lambda: None if proxy_before is None or (now := proxy_spent()) is None else max(0.0, now - proxy_before)
     try:
         while proc.poll() is None:
             if time.monotonic() - start > timeout:
                 stopped = 'timeout'
             elif agent in ('claude', 'grok') and (_running_cost(agent, stream, table, model) or 0) > ceiling:
+                stopped = 'ceiling'
+            elif (proxy_cost() or 0) > ceiling:
                 stopped = 'ceiling'
             if stopped:
                 break
@@ -288,7 +298,10 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
             t.join(timeout=KILL_GRACE_SEC)
         stream.progress.put(None)
         sender.join(timeout=PROGRESS_DRAIN_SEC)
+        if proxy_before is not None:
+            set_proxy_limit(None)
     wall = round(time.monotonic() - start, 1)
+    metered = proxy_cost()
 
     total = _session_total(agent, stream, table, model, before)
     usage = _share(total, before) if total else None
@@ -298,6 +311,11 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
         total = _add(before, usage) if before else usage
     failed = proc.returncode not in (0, None) or bool((stream.result or {}).get('is_error')) or \
         any(e.get('type') == 'turn.failed' for e in stream.events)
+    if metered:  # it spent more than its CLI reported (calls of its own, or a stop before the CLI's last line)
+        if usage is None:
+            usage = Usage(input=0, cached_input=0, cache_write=0, output=0, turns=0)
+        if metered > (usage.cost_usd or 0):
+            usage.cost_usd = round(metered, 6)
     if not stopped and _hit_max_turns(agent, stream):  # Continue resumes it: not a failure
         stopped = 'turns'
     outcome = stopped or ('error' if failed or total is None else 'ok')
@@ -338,6 +356,46 @@ def _grok_disk_session(cwd: Path, since: float) -> str | None:
     found = [d for d in (cwd / '.grok-home' / 'sessions').glob('*/*')
              if d.is_dir() and not d.is_symlink() and d.stat().st_mtime >= since - 1]
     return max(found, key=lambda d: d.stat().st_mtime).name if found else None
+
+
+def proxy_spent(state: Path | None = None) -> float | None:
+    """What the key proxy has passed so far, in dollars; None when there's no proxy total to read."""
+    try:
+        v = json.loads(((state or KEYPROXY_STATE) / 'spent').read_text()).get('usd')
+        return float(v) if isinstance(v, (int, float)) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def set_proxy_limit(limit: float | None, state: Path | None = None) -> None:
+    """Has the key proxy refuse requests once its total reaches `limit` (None: no limit, between runs)."""
+    path = (state or KEYPROXY_STATE) / 'limit'
+    try:
+        if limit is None:
+            path.unlink(missing_ok=True)
+        else:
+            tmp = path.with_name('limit.tmp')
+            tmp.write_text(json.dumps({'usd': round(limit, 6)}))
+            os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _fresh_home(home: Path) -> None:
+    """The agent's home as a real directory: one the agent swapped for a link or a file is replaced first, so root never
+    writes through it."""
+    if home.is_symlink() or (home.exists() and not home.is_dir()):
+        home.unlink()
+    home.mkdir(exist_ok=True)
+
+
+def _write_no_follow(path: Path, text: str) -> None:
+    """Writes a file as root without following a link the agent left in its place."""
+    if path.is_symlink():
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
 
 
 def _running_cost(agent: str, stream: '_Stream', table: dict, model: str) -> float | None:

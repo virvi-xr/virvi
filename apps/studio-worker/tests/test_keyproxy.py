@@ -199,3 +199,111 @@ def test_xai_only_function_tools_and_readable_bodies_pass(upstream):
         r.read()
     assert Upstream.seen == []
     srv.shutdown()
+
+
+# ── Metering (LIV-258): every response's usage counts against the run's ceiling, however the agent sent it ──
+
+class Billing(BaseHTTPRequestHandler):
+    reply: tuple[str, bytes] = ('application/json', b'{}')
+    seen: list[dict] = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('content-length') or 0))
+        Billing.seen.append({k.lower(): v for k, v in self.headers.items()})
+        ctype, data = Billing.reply
+        self.send_response(200)
+        self.send_header('content-type', ctype)
+        self.send_header('content-length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+@pytest.fixture
+def billing():
+    Billing.seen = []
+    srv = ThreadingHTTPServer(('127.0.0.1', 0), Billing)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{srv.server_address[1]}'
+    srv.shutdown()
+
+
+TABLE = {'claude-opus-5-5': {'input': 4.0, 'cachedInput': 0.2, 'cacheWrite': 5.0, 'output': 20.0},
+         'gpt-6.1-sol': {'input': 2.0, 'cachedInput': 0.1, 'cacheWrite': 2.0, 'output': 10.0},
+         'grok-build-0.1': {'input': 1.0, 'cachedInput': 0.2, 'cacheWrite': 0, 'output': 2.0}}
+
+
+def metered(upstream, tmp_path, provider='anthropic'):
+    meter = keyproxy.Meter(str(tmp_path), TABLE)
+    srv = keyproxy.serve(0, upstream, 'x-api-key', 'real-key', None, meter=meter, provider=provider)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, meter
+
+
+def spent(tmp_path, settle=0.3):
+    """The proxy's total once it stops changing (it settles a response just after the client has read it)."""
+    import json
+    read = lambda: json.loads((tmp_path / 'spent').read_text())['usd']
+    last, since = read(), time.monotonic()
+    while time.monotonic() - since < settle:
+        time.sleep(0.02)
+        now = read()
+        if now != last:
+            last, since = now, time.monotonic()
+    return last
+
+
+def test_meter_prices_an_anthropic_response(billing, tmp_path):
+    Billing.reply = ('application/json', b'{"model":"claude-opus-5-5","usage":{"input_tokens":1000,'
+                     b'"cache_read_input_tokens":10000,"cache_creation_input_tokens":2000,"output_tokens":500}}')
+    srv, meter = metered(billing, tmp_path)
+    post(srv, {'x-api-key': 'studio-proxy'}, body=b'{"model":"claude-opus-5-5"}')[1].read()
+    # 1000*4 + 10000*0.2 + 2000*5 + 500*20, per million
+    assert spent(tmp_path) == pytest.approx(0.026)
+    assert Billing.seen[0]['accept-encoding'] == 'identity'
+    srv.shutdown()
+
+
+def test_meter_reads_a_stream_and_openais_cached_input(billing, tmp_path):
+    events = (b'event: response.created\ndata: {"response":{"model":"gpt-6.1-sol"}}\n\n'
+              b'event: response.completed\ndata: {"response":{"model":"gpt-6.1-sol","usage":{"input_tokens":11000,'
+              b'"input_tokens_details":{"cached_tokens":10000},"output_tokens":1000}}}\n\n')
+    Billing.reply = ('text/event-stream', events)
+    srv, meter = metered(billing, tmp_path, provider='openai')
+    post(srv, {'x-api-key': 'studio-proxy'}, path='/v1/responses')[1].read()
+    # 1000 uncached*2 + 10000 cached*0.1 + 1000*10, per million
+    assert spent(tmp_path) == pytest.approx(0.013)
+    srv.shutdown()
+
+
+def test_meter_estimates_a_response_without_usage(billing, tmp_path):
+    Billing.reply = ('application/json', b'x' * 4000)
+    srv, meter = metered(billing, tmp_path)
+    post(srv, {'x-api-key': 'studio-proxy'}, body=b'y' * 40_000)[1].read()
+    # 10000 request tokens at the cached price + 1000 response tokens at the output price (Opus: unknown model)
+    assert spent(tmp_path) == pytest.approx((10_000 * 0.2 + 1_000 * 20) / 1_000_000)
+    srv.shutdown()
+
+
+def test_meter_refuses_once_the_runs_limit_is_reached(billing, tmp_path):
+    import json
+    Billing.reply = ('application/json', b'{"usage":{"input_tokens":0,"output_tokens":100000}}')  # $2 on Opus
+    srv, meter = metered(billing, tmp_path)
+    (tmp_path / 'limit').write_text(json.dumps({'usd': 1.0}))
+    assert post(srv, {'x-api-key': 'studio-proxy'})[1].status == 200
+    assert spent(tmp_path) == pytest.approx(2.0, abs=0.01)
+    _, r = post(srv, {'x-api-key': 'studio-proxy'})
+    assert r.status == 429 and b'cost ceiling' in r.read()
+    assert len(Billing.seen) == 1
+    (tmp_path / 'limit').unlink()  # between runs: no limit
+    assert post(srv, {'x-api-key': 'studio-proxy'})[1].status == 200
+    srv.shutdown()
+
+
+def test_usage_shapes():
+    assert keyproxy.normal_usage({'prompt_tokens': 50, 'prompt_tokens_details': {'cached_tokens': 20},
+                                  'completion_tokens': 7}) == {'input': 30, 'cachedInput': 20, 'cacheWrite': 0, 'output': 7}
+    assert keyproxy.price_row(TABLE, 'anthropic', 'claude-opus-5-5-20261101') is TABLE['claude-opus-5-5']
+    assert keyproxy.price_row(TABLE, 'xai', 'grok-new') is TABLE['grok-build-0.1']

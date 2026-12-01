@@ -145,18 +145,19 @@ def _prompt_job(job, client, design, render_fn, command, as_user, result, checke
     run = run_agent(agent, job['model'], prompt, state.sessions.get(agent), before, limits,
                     lambda text: _send(client, job_id, {'type': 'progress', 'text': text}),
                     command=command, as_user=as_user, cwd=design)
-    if agent == 'grok' and run.outcome == 'ok' and not run.images_viewed and glbs_exported(design, started):
+    if agent == 'grok' and run.outcome == 'ok' and not run.images_viewed and glbs_exported(design, started) \
+            and _left(limits, run):
         # It changed a piece without ever opening a render: send it back once to look, in the same session
-        again = run_agent(agent, job['model'], LOOK_AGAIN, run.session, run.session_total, limits,
+        again = run_agent(agent, job['model'], LOOK_AGAIN, run.session, run.session_total, _left(limits, run),
                           lambda text: _send(client, job_id, {'type': 'progress', 'text': text}),
                           command=command, as_user=as_user, cwd=design)
         run = then(run, again)
-    crossing = _crossing_legs(design, started) if kind == 'emote' and run.outcome == 'ok' else None
+    crossing = _crossing_legs(design, started) if kind == 'emote' and run.outcome == 'ok' and _left(limits, run) else None
     if crossing:  # once only: if the legs still cross, the emote saves with a WARN in its checker report
         _send(client, job_id, {'type': 'progress', 'text': LEGS_PROGRESS})
         kept = restore.snapshot(design)  # all of out/: collect reads every folder in it
         again = run_agent(agent, job['model'], _legs_again(crossing, agent), run.session, run.session_total,
-                          _retry_limits(limits), lambda text: _send(client, job_id, {'type': 'progress', 'text': text}),
+                          _retry_limits(limits, _left(limits, run)), lambda text: _send(client, job_id, {'type': 'progress', 'text': text}),
                           command=command, as_user=as_user, cwd=design)
         if again.outcome == 'ok':
             run = then(run, again)
@@ -269,10 +270,21 @@ def _crossing_legs(design: Path, since: float) -> list[tuple[str, str]]:
     return found
 
 
-def _retry_limits(limits: dict) -> dict:
-    """The leg retry's own budget: half the prompt's time, turns and cost ceiling."""
+def _left(limits: dict, run) -> dict | None:
+    """The prompt's limits with its cost ceiling cut to what the runs so far left of it; None when nothing is left.
+    A follow-up run (Grok's look again, the leg retry) spends from the prompt's ceiling, not a fresh one."""
+    ceiling = limits.get('costCeilingUsd') or DEFAULT_LIMITS['costCeilingUsd']
+    left = ceiling - (run.cost_usd or 0)
+    return {**limits, 'costCeilingUsd': left} if left > 0.01 else None
+
+
+def _retry_limits(limits: dict, left: dict | None = None) -> dict:
+    """The leg retry's own budget: half the prompt's time, turns and cost ceiling, and no more than is left of it."""
     half = {'timeoutSec': lambda v: v / 2, 'maxTurns': lambda v: max(1, int(v) // 2), 'costCeilingUsd': lambda v: v / 2}
-    return {k: half[k](v) if k in half and v else v for k, v in limits.items()}
+    out = {k: half[k](v) if k in half and v else v for k, v in limits.items()}
+    if left and out.get('costCeilingUsd'):
+        out['costCeilingUsd'] = min(out['costCeilingUsd'], left['costCeilingUsd'])
+    return out
 
 
 def _legs_again(crossing: list[tuple[str, str]], agent: str) -> str:
