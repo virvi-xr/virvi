@@ -147,7 +147,7 @@ The Design Studio runs only in cloud mode, so on a self-hosted install trials co
 
 ## Design Studio
 
-The Design Studio runs only in cloud mode. These settings shape its "Improve my prompt" button, which rewrites a draft before it is sent. The button needs `ANTHROPIC_API_KEY` on the server; without it the button is hidden.
+A self-hosted server can run the Design Studio with its workers in Docker, free and with your own AI keys: see [Design Studio](/docs/self-hosting/design-studio/) for its settings. These settings shape its "Improve my prompt" button, which rewrites a draft before it is sent. The button needs `ANTHROPIC_API_KEY` on the server; without it the button is hidden.
 
 | Variable | Default | What it does |
 |---|---|---|

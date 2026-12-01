@@ -129,3 +129,11 @@ describe('checkoutQuoteRefusal (fix round 1)', () => {
     expect(checkoutQuoteRefusal({ status: 404, body: { error: 'design_not_found' } })).not.toBe('nothing_left')
   })
 })
+
+describe('self-hosted finalize lines (LIV-157)', () => {
+  it('say free on this server, not free for a Virvi admin', async () => {
+    const { lineNote } = await import('./studio')
+    expect(lineNote({ admin: true, selfHosted: true } as never)).toBe('free on this server')
+    expect(lineNote({ admin: true } as never)).toBe('free (Virvi admin)')
+  })
+})

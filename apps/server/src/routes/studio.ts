@@ -173,6 +173,8 @@ const pausedRefusal = (reply: FastifyReply) => reply.status(403).send({ error: '
 
 async function openLimit(userId: string) {
   if (await isTrialUser(userId)) return config.trialDesigns
+  // LIV-157: a self-hosted Studio has no plans; STUDIO_DOCKER_MAX limits how many work at once
+  if (config.studioFree) return Infinity
   return (await getSubscription(userId)).limits.studioOpenDesigns
 }
 
@@ -625,7 +627,8 @@ export default async function studioRoutes(app: FastifyInstance) {
     const categories = chosenCategories((request.query as { categories?: unknown }).categories, 'query')
     if (categories === undefined) return reply.status(400).send({ error: BAD_CATEGORIES })
     try {
-      const admin = await isVirviAdmin(request.user.id)
+      // LIV-157: free on a self-hosted server
+      const admin = config.studioFree || await isVirviAdmin(request.user.id)
       const now = new Date()
       return await quoteFinalize(d, categories, [], admin ? 0 : await giftsFor(request.user.id, d.id, now), undefined,
         { admin, credit: admin ? 0 : await creditFor(request.user.id, d.id, now) })
@@ -654,7 +657,7 @@ export default async function studioRoutes(app: FastifyInstance) {
     const method = checkoutMethod(b.method)
     if (!method) return reply.status(400).send({ error: "method must be 'card' or 'mana'" })
     // an admin's finalize is granted without Stripe, and MANA doesn't use Stripe, so neither waits on it being set up
-    if (method === 'card' && !config.stripeSecretKey && !(await isVirviAdmin(request.user.id))) return paymentsOff(reply)
+    if (method === 'card' && !config.stripeSecretKey && !config.studioFree && !(await isVirviAdmin(request.user.id))) return paymentsOff(reply)
     const categories = chosenCategories(b.categories, 'body')
     if (categories === undefined) return reply.status(400).send({ error: BAD_CATEGORIES })
     const reports: Record<string, string> = {}

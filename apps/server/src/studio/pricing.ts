@@ -223,7 +223,7 @@ export async function quoteFinalize(
     category: p.category, revisionId: p.revisionId, revisionNumber: p.revisionNumber, pieceName: p.name,
     ...prices[i], waived: waived.includes(p.category) && !overLimit.has(p.category),
     ...(waived.includes(p.category) && overLimit.has(p.category) ? { held: true } : {}),
-    ...(opts.admin ? { admin: true } : {}),
+    ...(opts.admin ? { admin: true, ...(config.studioFree ? { selfHosted: true } : {}) } : {}),
     ...(giftIdx.has(i) ? { gift: true, ...(design.kind === 'scene' ? { giftCents: Math.min(prices[i].amountCents, cap) } : {}) } : {}),
     ...(p.footprint ? { footprint: p.footprint } : {}),
   }))

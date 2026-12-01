@@ -1,0 +1,31 @@
+# =============================================================================
+# Virvi V2 — Design Studio on a self-hosted server (LIV-157). An add-on to the single (or scalable) compose file:
+#
+#   docker build -t virvi-studio-worker:local apps/studio-worker
+#   docker compose -f docker-compose.single.yml -f docker-compose.studio.yml up -d
+#
+# The server starts one worker container per design through the Docker socket. Mounting the socket lets the server
+# control Docker on this machine, so only run this on a machine dedicated to Virvi. Put your own agent keys in .env:
+# ANTHROPIC_API_KEY and/or OPENAI_API_KEY (and XAI_API_KEY for Grok). See docs: Self-Hosting → Design Studio.
+# =============================================================================
+
+services:
+  virvi:
+    environment:
+      STUDIO_MACHINES: docker
+      STUDIO_WORKER_IMAGE: ${STUDIO_WORKER_IMAGE:-virvi-studio-worker:local}
+      STUDIO_S3_URI: file:///app/studio
+      # Workers reach the server by its name on the network below
+      STUDIO_WORKER_API_URL: http://virvi:3010
+      STUDIO_DOCKER_NETWORK: virvi-studio
+      STUDIO_DOCKER_MAX: ${STUDIO_DOCKER_MAX:-2}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - studio:/app/studio
+
+networks:
+  default:
+    name: virvi-studio
+
+volumes:
+  studio:

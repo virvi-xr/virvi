@@ -241,7 +241,8 @@ export async function createFinalizeCheckout(
   if (method === 'mana') requireMana()
   const waived = Object.keys(reports)
   const withReports = (lines: PaymentLine[]) => lines.map((l) => (l.waived || l.held ? { ...l, reportText: reports[l.category] } : l))
-  const admin = byAdminId ? true : await isVirviAdmin(user.id)
+  // LIV-157: a self-hosted Studio is free: everyone's finalize is granted as an admin's is
+  const admin = byAdminId ? true : config.studioFree || await isVirviAdmin(user.id)
   const quote = await quoteFinalize(design, categories, waived, admin ? 0 : await giftsFor(user.id, design.id, now), db,
     { admin, credit: admin ? 0 : await creditFor(user.id, design.id, now) })
   if (!quote.lines.length) throw new QuoteError('nothing_to_pay', categories ?? [])

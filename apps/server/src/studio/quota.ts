@@ -54,6 +54,11 @@ async function limitsFor(userId: string, exec: Exec = db) {
     // A trial's usage is one total on TRIAL_DAY, capped by its own ceiling and the shared trial budget
     return { trial: true, plan: 'trial', allowance: config.trialPrompts, ceiling: config.trialCostCeilingUsd, monthCeiling: Infinity }
   }
+  // LIV-157: a self-hosted Studio runs on the owner's own agent keys: the owner sets each account's daily prompts, and
+  // a daily cost ceiling only if they want one
+  if (config.studioFree) {
+    return { trial: false, plan: 'self_hosted', allowance: config.studioSelfHostedPromptsPerDay, ceiling: config.studioSelfHostedDailyCostUsd ?? Infinity, monthCeiling: Infinity }
+  }
   const sub = await getSubscription(userId)
   return {
     trial: false,

@@ -160,6 +160,20 @@ export function studioPricesFrom(e: Record<string, string | undefined>) {
 }
 
 /** Refuse to start scalable mode without Redis: in-memory rooms would split players across servers without a word. */
+/**
+ * LIV-157: whether the Design Studio runs. virvi.io (cloud) runs it on Fly; a self-hosted server runs it too, once it
+ * has a worker image, Studio storage, and workers in Docker on its own machine (or run by hand).
+ */
+export function studioOn(mode: string, image?: string, storage?: string, machines?: string): boolean {
+  if (!image || !storage) return false
+  return mode === 'cloud' || machines === 'docker' || machines === 'external'
+}
+
+/** LIV-157: a self-hosted Studio (Docker or hand-run workers, never virvi.io) is free: every finalize is granted at once. */
+export function studioFreeFor(mode: string, machines?: string): boolean {
+  return mode !== 'cloud' && (machines === 'docker' || machines === 'external')
+}
+
 export function assertScalableRedis(c: { mode: VirviMode; redisUrl?: string }): void {
   if (c.mode === 'scalable' && !c.redisUrl?.trim()) {
     throw new Error('REDIS_URL must be set in scalable mode (use VIRVI_MODE=single for one server)')
@@ -578,7 +592,16 @@ export const config = {
   sceneBuildFlyToken: env('SCENE_BUILD_FLY_TOKEN'), // scoped to the build app only
   studioFlyApp: env('STUDIO_FLY_APP') || 'vlm-studio-worker',
   // `external`: Virvi never creates or starts worker machines; a worker is run by hand (local development)
-  studioMachines: (env('STUDIO_MACHINES') === 'external' ? 'external' : 'fly') as 'fly' | 'external',
+  studioMachines: (['external', 'docker'].includes(env('STUDIO_MACHINES') ?? '') ? env('STUDIO_MACHINES') : 'fly') as 'fly' | 'external' | 'docker',
+  // LIV-157: workers as Docker containers on this machine (STUDIO_MACHINES=docker, self-hosted): the Docker socket, the
+  // network they join (so they reach this server), how many run at once, and the address they call the server on
+  studioDockerSocket: env('STUDIO_DOCKER_SOCKET') || '/var/run/docker.sock',
+  studioDockerNetwork: env('STUDIO_DOCKER_NETWORK') || null,
+  studioDockerMax: positiveInt(env('STUDIO_DOCKER_MAX'), 2),
+  studioWorkerApiUrl: env('STUDIO_WORKER_API_URL') || null,
+  // LIV-157: a self-hosted Studio's prompts per account per UTC day, and an optional daily cost ceiling in USD (unset: none)
+  studioSelfHostedPromptsPerDay: positiveInt(env('STUDIO_PROMPTS_PER_DAY'), 50, true),
+  studioSelfHostedDailyCostUsd: env('STUDIO_DAILY_COST_USD') ? Number(env('STUDIO_DAILY_COST_USD')) : null,
   studioClaudeModel: env('STUDIO_CLAUDE_MODEL') || 'claude-opus-5-5',
   studioCodexModel: env('STUDIO_CODEX_MODEL') || 'gpt-6.1-sol',
   studioGrokModel: env('STUDIO_GROK_MODEL') || 'grok-build-0.1',
@@ -622,7 +645,8 @@ export const config = {
     windowHours: positiveInt(env('STUDIO_FLAG_WINDOW_HOURS'), 24),
     instantReports: positiveInt(env('STUDIO_INSTANT_REPORTS'), 2, true),
   },
-  studioEnabled: mode === 'cloud' && !!env('STUDIO_WORKER_IMAGE') && !!env('STUDIO_S3_URI'),
+  studioEnabled: studioOn(mode, env('STUDIO_WORKER_IMAGE'), env('STUDIO_S3_URI'), env('STUDIO_MACHINES')),
+  studioFree: studioFreeFor(mode, env('STUDIO_MACHINES')),
 
   // ── Metrics ─────────────────────────────────────────────────────────────
   metricsEnabled: env('ENABLE_METRICS') === 'true' || mode !== 'single',

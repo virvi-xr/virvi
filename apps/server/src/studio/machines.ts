@@ -4,6 +4,7 @@ import { db } from '../db/connection.js'
 import { studioDesigns } from '../db/schema.js'
 import { config } from '../config.js'
 import { FlyApi, FlyError } from '../hyperfy/fly.js'
+import { DockerWorkers } from './docker-workers.js'
 import type { MachineAction } from './timings.js'
 
 /**
@@ -27,9 +28,14 @@ export type MachineDeps = {
 let fly: FlyApi | null = null
 let overrides: Partial<MachineDeps> | null = null
 
+let docker: DockerWorkers | null = null
+
 export function machineDeps(): MachineDeps {
   return {
-    fly: (fly ??= new FlyApi({ token: config.flyApiToken ?? '', org: config.flyWorldsOrg ?? '' })),
+    // LIV-157: a self-hosted server's workers are Docker containers, answering the same calls
+    fly: config.studioMachines === 'docker'
+      ? (docker ??= new DockerWorkers()) as unknown as MachineDeps['fly']
+      : (fly ??= new FlyApi({ token: config.flyApiToken ?? '', org: config.flyWorldsOrg ?? '' })),
     now: () => new Date(),
     ...overrides,
   }
@@ -130,7 +136,7 @@ export async function ensureWorker(designId: string, deps: Partial<MachineDeps> 
       name: `design-${designId}`,
       image: config.studioWorkerImage,
       env: {
-        VIRVI_API_URL: config.publicUrl,
+        VIRVI_API_URL: config.studioWorkerApiUrl ?? config.publicUrl,
         STUDIO_WORKER_TOKEN: token,
         STUDIO_DESIGN_ID: designId,
         STUDIO_IDLE_EXIT_SEC: IDLE_EXIT_SEC,

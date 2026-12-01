@@ -2779,6 +2779,7 @@ export type PaymentLine = {
   waived: boolean
   gift?: boolean // a first-finalize line paid by a free-finalize credit
   admin?: boolean // free: the customer is a Virvi admin
+  selfHosted?: boolean // LIV-157: free because this is a self-hosted server's Studio
   creditCents?: number // how much of the line's charged cents credit paid
   // Of a MANA payment reopened late in its grace: what neither the credit nor the free finalize it held again, nor its
   // MANA, paid of the line (ruling R9). The owner absorbs it; it is never refunded or credited back.

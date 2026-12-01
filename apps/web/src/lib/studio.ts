@@ -220,6 +220,7 @@ export type QuoteLine = {
   gift?: boolean // paid by a gift code: the whole line, or `giftCents` of it (a scene piece's cap)
   giftCents?: number
   admin?: boolean // free: the customer is a Virvi admin
+  selfHosted?: boolean // LIV-157: free because this is a self-hosted server's Studio
 }
 
 /** What a line costs after its gift: a scene gift covers up to its cap, a wearable or emote gift the whole line. */
@@ -244,7 +245,7 @@ export const PRICE_LABEL: Record<QuoteLine['priceKind'], string> = {
 }
 
 /** Why a line costs less in the checkout: a Virvi admin's, or a gift's. */
-export const lineNote = (l: QuoteLine): string | null => l.admin ? 'free (Virvi admin)' : giftNote(l)
+export const lineNote = (l: QuoteLine): string | null => l.admin ? (l.selfHosted ? 'free on this server' : 'free (Virvi admin)') : giftNote(l)
 
 /** How a gift line reads in the checkout: free, or how much it takes off. */
 export function giftNote(l: QuoteLine): string | null {
@@ -763,7 +764,7 @@ export function finalizeStrip(quote: Quote | null, kind: StudioKind): { unlocks:
   return {
     unlocks: UNLOCKS[kind] ?? UNLOCKS.wearable,
     button: quote && quote.lines.length > 0
-      ? `Finalize · ${quote.lines.every((l) => l.admin) ? 'free (Virvi admin)' : formatCents(quote.totalCents)}` : null,
+      ? `Finalize · ${quote.lines.every((l) => l.admin) ? (quote.lines.every((l) => l.selfHosted) ? 'free' : 'free (Virvi admin)') : formatCents(quote.totalCents)}` : null,
     blocked: quote?.blocked.length ? refusalMessage({ body: { code: 'checks_failed', categories: quote.blocked } }, new Date()).text : null,
   }
 }
