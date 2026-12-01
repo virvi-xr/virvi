@@ -223,12 +223,12 @@ describe('studio dashboard routes', () => {
     expect((await promptStatus(u.id, new Date())).used).toBe(used)
   })
 
-  it('a Grok design runs grok-build-0.1 with more turns', async () => {
+  it('a Grok design runs grok-4.7 with more turns', async () => {
     const u = await createUser()
     const g = await create(u, { kind: 'wearable', agent: 'grok' })
     expect(g.statusCode).toBe(201)
     const [job] = await db.select().from(studioJobs).where(eq(studioJobs.id, (await prompt(u, g.json().id)).json().jobId))
-    expect(job.payload).toMatchObject({ agent: 'grok', model: 'grok-build-0.1', limits: { timeoutSec: 1500, maxTurns: 150, costCeilingUsd: 3 } })
+    expect(job.payload).toMatchObject({ agent: 'grok', model: 'grok-4.7', limits: { timeoutSec: 1500, maxTurns: 150, costCeilingUsd: 3 } })
     const v = await createUser()
     const c = (await create(v, { kind: 'wearable', agent: 'codex' })).json()
     const [cj] = await db.select().from(studioJobs).where(eq(studioJobs.id, (await prompt(v, c.id)).json().jobId))

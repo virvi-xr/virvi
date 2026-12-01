@@ -270,7 +270,7 @@ def test_switch_to_grok_carries_the_conversation(api, tmp_path, skills, monkeypa
             seen.update(agent=agent, prompt=prompt, session=session)
         return real(agent, model, prompt, session, *a, **kw)
     monkeypatch.setattr(jobs, 'run_agent', spy)
-    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-build-0.1', prompt='make it pink'),
+    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-4.7', prompt='make it pink'),
         'grok_builds_hat.jsonl')
     assert seen['agent'] == 'grok' and seen['session'] is None
     assert seen['prompt'].startswith('Conversation so far:') and 'The user now says:\nmake it pink' in seen['prompt']
@@ -491,7 +491,7 @@ def test_clipping_frames_that_fail_stop_the_fix(api, tmp_path, skills, monkeypat
 
 
 def grok_job(**kw):
-    return prompt_job(agent='grok', model='grok-build-0.1', **kw)
+    return prompt_job(agent='grok', model='grok-4.7', **kw)
 
 
 def spy_on_runs(monkeypatch):
@@ -678,7 +678,7 @@ def test_lessons_go_in_the_instructions_not_the_history(api, tmp_path, skills, m
            '- Keep visors thin.' in instructions
     # the next prompt's history holds the user's words only
     seen.clear()
-    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-build-0.1', prompt='make it pink'),
+    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-4.7', prompt='make it pink'),
         'grok_builds_hat.jsonl')
     assert 'Size hats' not in seen['prompt']
 
@@ -803,7 +803,7 @@ def test_pricing_goes_in_the_instructions_with_what_a_package_holds(api, tmp_pat
     assert 'both body shapes' in instructions and 'item.zip' not in instructions  # the user's terms, not file names
     # the next prompt's history holds the user's words only
     seen.clear()
-    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-build-0.1', prompt='make it pink'),
+    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-4.7', prompt='make it pink'),
         'grok_builds_hat.jsonl')
     assert '$29' not in seen['prompt'].split('Studio instructions:')[0]
 

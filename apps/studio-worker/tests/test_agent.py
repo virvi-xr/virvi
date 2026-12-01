@@ -17,7 +17,7 @@ def fake(name: str) -> list[str]:
 
 
 def run(tmp_path, agent_name, fixture, limits=LIMITS, before=None, progress=None):
-    model = {'claude': 'claude-opus-5-5', 'codex': 'gpt-6.1-sol', 'grok': 'grok-build-0.1'}[agent_name]
+    model = {'claude': 'claude-opus-5-5', 'codex': 'gpt-6.1-sol', 'grok': 'grok-4.7'}[agent_name]
     return run_agent(agent_name, model, 'make a cap',
                      None, before, limits, (progress if progress is not None else []).append,
                      command=fake(fixture), as_user=None, cwd=tmp_path)
@@ -179,11 +179,11 @@ def test_grok_env_holds_no_real_key(tmp_path):
 
 
 def test_grok_command_turns_off_search_and_images():
-    assert command_for('grok', 'grok-build-0.1', 'make a cap', None, 150) == [
+    assert command_for('grok', 'grok-4.7', 'make a cap', None, 150) == [
         'grok', '-p', 'make a cap', '--output-format', 'streaming-json', '--permission-mode', 'bypassPermissions',
-        '--max-turns', '150', '-m', 'grok-build-0.1', '--trust', '--disable-web-search', '--disallowed-tools',
+        '--max-turns', '150', '-m', 'grok-4.7', '--trust', '--disable-web-search', '--disallowed-tools',
         'image_gen,image_edit,image_to_video,reference_to_video,web_search']
-    assert command_for('grok', 'grok-build-0.1', 'p', 'sess', 150)[-2:] == ['-r', 'sess']
+    assert command_for('grok', 'grok-4.7', 'p', 'sess', 150)[-2:] == ['-r', 'sess']
 
 
 def test_progress_streams_from_grok(tmp_path):
@@ -202,7 +202,7 @@ def test_grok_max_turns_is_turns(tmp_path):
 def test_grok_stopped_before_end_still_reports_cost(tmp_path):
     r = run(tmp_path, 'grok', 'grok_runaway.jsonl')
     assert r.outcome == 'ceiling'
-    assert r.cost_usd == pytest.approx(3.2)
+    assert r.cost_usd == pytest.approx(8.0)  # 4 calls of 0.4M in at $2 and 0.2M out at $6
 
 
 def test_grok_resumed_prompt_is_not_double_subtracted(tmp_path):

@@ -102,7 +102,7 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
   workspace), and saves no workspace.
 - `kind`: `"wearable"` or `"emote"`.
 - `agent`: `"claude"`, `"codex"` or `"grok"`; `model`: the model id the agent runs (`claude-opus-5-5`, `gpt-6.1-sol`,
-  `grok-build-0.1`). Both are null on a render or finalize job.
+  `grok-4.7`). Both are null on a render or finalize job.
 - `selectedSlots`: the categories to build, or null when the user hasn't chosen yet. With null, the agent may answer
   with a slot proposal instead of building.
 - `limits`: defaults `timeoutSec` 1500, `maxTurns` 80 (Virvi sends 150 for Grok, which counts each tool call as a

@@ -232,7 +232,7 @@ def billing():
 
 TABLE = {'claude-opus-5-5': {'input': 4.0, 'cachedInput': 0.2, 'cacheWrite': 5.0, 'output': 20.0},
          'gpt-6.1-sol': {'input': 2.0, 'cachedInput': 0.1, 'cacheWrite': 2.0, 'output': 10.0},
-         'grok-build-0.1': {'input': 1.0, 'cachedInput': 0.2, 'cacheWrite': 0, 'output': 2.0}}
+         'grok-4.7': {'input': 1.0, 'cachedInput': 0.2, 'cacheWrite': 0, 'output': 2.0}}
 
 
 def metered(upstream, tmp_path, provider='anthropic'):
@@ -312,4 +312,4 @@ def test_usage_shapes():
     assert keyproxy.normal_usage({'prompt_tokens': 50, 'prompt_tokens_details': {'cached_tokens': 20},
                                   'completion_tokens': 7}) == {'input': 30, 'cachedInput': 20, 'cacheWrite': 0, 'output': 7}
     assert keyproxy.price_row(TABLE, 'anthropic', 'claude-opus-5-5-20261101') is TABLE['claude-opus-5-5']
-    assert keyproxy.price_row(TABLE, 'xai', 'grok-new') is TABLE['grok-build-0.1']
+    assert keyproxy.price_row(TABLE, 'xai', 'grok-new') is TABLE['grok-4.7']

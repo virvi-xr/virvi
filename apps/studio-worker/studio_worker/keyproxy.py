@@ -40,7 +40,7 @@ DROP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
 REQUEST_DROP = DROP | {'accept-encoding'}
 PRICES = Path(__file__).parent / 'prices.json'
 # The price row for a model the table doesn't list: each provider's dearest agent model
-FALLBACK_ROW = {'anthropic': 'claude-opus-5-5', 'openai': 'gpt-6.1-sol', 'xai': 'grok-build-0.1'}
+FALLBACK_ROW = {'anthropic': 'claude-opus-5-5', 'openai': 'gpt-6.1-sol', 'xai': 'grok-4.7'}
 # A response's text kept to look for usage in (a non-streamed one); past this it is estimated
 BODY_KEEP = 4 * 1024 * 1024
 BYTES_PER_TOKEN = 4

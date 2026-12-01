@@ -34,7 +34,7 @@ from studio_worker.config import DESIGN  # noqa: E402
 from studio_worker.render import is_blank  # noqa: E402
 from studio_worker.workspace import state_dir  # noqa: E402
 
-MODELS = {'claude': 'claude-opus-5-5', 'codex': 'gpt-6.1-sol', 'grok': 'grok-build-0.1'}
+MODELS = {'claude': 'claude-opus-5-5', 'codex': 'gpt-6.1-sol', 'grok': 'grok-4.7'}
 # Grok counts each tool call as a turn and costs more per tweak (apps/server/src/studio/designs.ts promptLimits)
 MAX_TURNS = {'claude': 80, 'codex': 80, 'grok': 150}
 TWEAK_BUDGET = {'claude': 0.5, 'codex': 0.5, 'grok': 1.5}

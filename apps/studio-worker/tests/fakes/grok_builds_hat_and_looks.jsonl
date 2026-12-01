@@ -16,4 +16,4 @@
 {"type": "text", "data": "Built "}
 {"type": "text", "data": "a "}
 {"type": "text", "data": "cap."}
-{"type": "end", "stopReason": "end_turn", "sessionId": "sess-grok-1", "usage": {"input_tokens": 11000, "cache_read_input_tokens": 6000, "cache_creation_input_tokens": 0, "output_tokens": 300, "reasoning_tokens": 0}, "num_turns": 12, "total_cost_usd": 0.9, "modelUsage": {"grok-build-0.1": {"inputTokens": 11000, "outputTokens": 300, "costUSD": 0.9}}}
+{"type": "end", "stopReason": "end_turn", "sessionId": "sess-grok-1", "usage": {"input_tokens": 11000, "cache_read_input_tokens": 6000, "cache_creation_input_tokens": 0, "output_tokens": 300, "reasoning_tokens": 0}, "num_turns": 12, "total_cost_usd": 0.9, "modelUsage": {"grok-4.7": {"inputTokens": 11000, "outputTokens": 300, "costUSD": 0.9}}}
