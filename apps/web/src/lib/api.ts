@@ -941,6 +941,9 @@ function useRealApi() {
     dismissListingReport: (reportId: string) => apiFetch<{ dismissed: true }>(`/api/admin/listing-reports/${reportId}/dismiss`, { method: 'POST', userAction: true }),
     unhideListing: (listingId: string) => apiFetch<{ hidden: false }>(`/api/admin/whats-on/${listingId}/unhide`, { method: 'POST', userAction: true }),
 
+    // LIV-36: delete what Virvi recorded about you as a visitor in scenes (the endpoint the privacy page names)
+    deleteVisitorData: () => apiFetch<{ deleted: Record<string, number> }>('/api/analytics/me/delete', { method: 'POST', userAction: true }),
+
     // LIV-248: automatic backups to the owner's own storage
     getBackup: () => apiFetch<import('./account-backups').BackupStatus>('/api/me/backup'),
     saveBackup: (body: { endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; secretAccessKey?: string }) =>

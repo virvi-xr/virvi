@@ -26,7 +26,7 @@ When you agree to the Terms of Service, Virvi records which version you agreed t
 When you sign up for the Virvi Launch Summit at virvi.io/summit, Virvi stores your email address, your name, how you’ll join (online, in person or with a watch party), your party size or your watch party’s city and expected guests, the sessions you’re interested in, where you came from (the ref in the link you followed, if it had one), and when you agreed to Summit emails. It’s used only to send you emails about the Summit and to plan the event, and only Virvi staff see it. If you sign up again with the same email, the new answers replace the old ones. Your IP address is used briefly to limit repeated sign-ups and is not stored. It’s all deleted by 31 August 2027. To have it deleted sooner, email support@virvi.io.
 
 ## Deleting your data
-Call `POST /api/analytics/me/delete` with your session token. A dashboard control for this is coming. This removes your sessions, events and positions from every scene, your ad records, your raffle entries, your BEAT data (see BEATs below for tokens already sent), and the record of your choices on the scene notice (a final decline is kept, so it keeps being honoured).
+In **Settings**, choose **Delete my visitor data** (or call `POST /api/analytics/me/delete` with your session token). This removes your sessions, events and positions from every scene, your ad records, your raffle entries, your BEAT data (see BEATs below for tokens already sent), and the record of your choices on the scene notice (a final decline is kept, so it keeps being honoured).
 
 ## Raffles
 A scene owner can run a raffle. Nothing about you is entered unless you choose to enter and agree to the raffle terms, and only while signed in with a verified wallet inside that scene.
@@ -111,3 +111,34 @@ The Virvi Assistant on the dashboard keeps your conversations with it until you 
 
 ## Advertiser early access
 When you ask for advertising early access on virvi.io, Virvi stores the email address, name, company or project, website and message you enter, and the time you sent the form. It's used only to contact you about advertising on Virvi. If you send the form again with the same email, the new answers replace the old ones (fields you leave blank keep what you sent before). Your IP address is used briefly to limit repeated submissions and is not stored. To be removed from the list, email sales@virvi.io.
+
+## Exporting and backing up your data
+**Export your data** in Settings downloads everything your account owns as JSON and CSV files: your account and sign-in methods (never a password), your scenes, events, BEATs you issued with their claimants, BEATs you claimed, giveaways, and a list of the files you uploaded. Nothing is kept on our side when you download it. See [Export Your Data](/docs/dashboard/export-your-data/).
+
+**Automatic backups**, if you set them up, put that same export in storage you choose once a day. Virvi keeps the storage address, bucket, folder and access key ID you enter, and the secret key encrypted; it's never shown again. Virvi also keeps the time, size and name of the last backup, and the last error, to show you in Settings. **Stop** deletes the settings and the key. The backups already in your storage are yours, and Virvi never reads them.
+
+## Reports on What's on
+Anyone can report a listing on What's on. Virvi keeps the listing's title, the reason and any details you write, and a keyed hash of your network, so one network can't report the same listing over and over. Your IP address itself is not stored. Virvi's team uses reports only to decide whether a listing stays up, and keeps them, with what was decided, as a record.
+
+## Warnings and suspensions
+If Virvi's team warns or suspends an account, it records the reason, who decided and when, and emails the account's confirmed address. A suspended account can't sign in or use the API, and its events leave What's on, until the suspension is lifted. To appeal, reply to the email.
+
+## Services that process your data
+Virvi uses these services to run. Each gets only what it needs for its part.
+
+| Service | What for | What it handles |
+|---|---|---|
+| Railway | Runs Virvi's servers and database | Everything Virvi stores |
+| Cloudflare | File storage (R2), the bot check before trying Virvi without an account (Turnstile) | Files you upload, Studio files, scene imports; your browser's answer to the bot check |
+| Fly.io | Runs hosted Hyperfy worlds, the Design Studio's workers, scene code builds and previews, and live streaming | Your world's files, your designs, your scene code, your stream |
+| Postmark | Sends email | Your email address and the emails Virvi sends you |
+| Stripe | Payments | What you buy, and your payment details, which Virvi never sees |
+| Anthropic | The Assistant, the Design Studio's Claude agent, and Improve my prompt | What you type to them, and the scene or design information they work on |
+| OpenAI and xAI | The Design Studio's Codex and Grok agents, when you choose them | Your prompts and design files |
+| Google, Discord and Apple | Signing in with them, when you choose it | Your name and email address from that service |
+| Discord | Telling Virvi's team when you ask for Studio help | Your design's name, your display name and a link to the design |
+| PublicNode | Reading and writing to Polygon and Ethereum, for BEATs, giveaways and .eth names | Wallet addresses and transactions, which are public on those blockchains anyway |
+| Decentraland | Publishing your scenes, events and wearables there, and reading profiles, names and events | What you choose to publish there, and public wallet information |
+
+A self-hosted Virvi server uses only the services its owner sets up.
+

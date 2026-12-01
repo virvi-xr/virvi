@@ -3,7 +3,7 @@ import { BEAT_AUTO_CLAIM_CONSENT, beatAppConsentText, beatClaimsPerNetworkText, 
 
 export const metadata: Metadata = {
   title: 'Privacy',
-  description: 'What Virvi collects in Decentraland scenes and the choices you have, for BEATs, in error reports, from the advertiser early-access form and from Summit sign-ups, and how to have it removed.',
+  description: 'What Virvi collects in Decentraland scenes and the choices you have, for BEATs, in error reports, from the advertiser early-access form and from Summit sign-ups, how to export or remove it, and the services that process it.',
 }
 
 // Keep in step with apps/docs/src/content/docs/privacy.md
@@ -85,10 +85,10 @@ export default function PrivacyPage() {
           <a href="mailto:support@virvi.io" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">support@virvi.io</a>.
         </p>
 
-        <h2>Deleting your data</h2>
+        <h2 id="deleting-your-data">Deleting your data</h2>
         <p>
-          Call <code className="rounded bg-gray-800 px-1.5 py-0.5 text-sm">POST /api/analytics/me/delete</code> with your session token. A
-          dashboard control for this is coming. This removes your sessions, events and positions from every scene, your ad records, your raffle entries, your
+          In <strong>Settings</strong>, choose <strong>Delete my visitor data</strong> (or call{' '}
+          <code className="rounded bg-gray-800 px-1.5 py-0.5 text-sm">POST /api/analytics/me/delete</code> with your session token). This removes your sessions, events and positions from every scene, your ad records, your raffle entries, your
           BEAT data (see BEATs below for tokens already sent), and the record of your choices on the scene notice (a final decline is kept, so
           it keeps being honoured).
           To ask for your data to be deleted, or for help, email{' '}
@@ -316,6 +316,56 @@ export default function PrivacyPage() {
           limit repeated submissions and is not stored. To be removed from the list, email{' '}
           <a href="mailto:sales@virvi.io" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">sales@virvi.io</a>.
         </p>
+
+        <h2>Exporting and backing up your data</h2>
+        <p>
+          <strong>Export your data</strong> in Settings downloads everything your account owns as JSON and CSV files: your account and sign-in
+          methods (never a password), your scenes, events, BEATs you issued with their claimants, BEATs you claimed, giveaways, and a list of the
+          files you uploaded. Nothing is kept on our side when you download it. See 
+          <a href="/docs/dashboard/export-your-data/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Export Your Data</a>.
+        </p>
+        <p>
+          <strong>Automatic backups</strong>, if you set them up, put that same export in storage you choose once a day. Virvi keeps the storage
+          address, bucket, folder and access key ID you enter, and the secret key encrypted; it&apos;s never shown again. Virvi also keeps the time,
+          size and name of the last backup, and the last error, to show you in Settings. <strong>Stop</strong> deletes the settings and the key. The
+          backups already in your storage are yours, and Virvi never reads them.
+        </p>
+
+        <h2>Reports on What&apos;s on</h2>
+        <p>
+          Anyone can report a listing on What&apos;s on. Virvi keeps the listing&apos;s title, the reason and any details you write, and a keyed hash
+          of your network, so one network can&apos;t report the same listing over and over. Your IP address itself is not stored. Virvi&apos;s team
+          uses reports only to decide whether a listing stays up, and keeps them, with what was decided, as a record.
+        </p>
+
+        <h2>Warnings and suspensions</h2>
+        <p>
+          If Virvi&apos;s team warns or suspends an account, it records the reason, who decided and when, and emails the account&apos;s confirmed
+          address. A suspended account can&apos;t sign in or use the API, and its events leave What&apos;s on, until the suspension is lifted. To
+          appeal, reply to the email.
+        </p>
+
+        <h2 id="services">Services that process your data</h2>
+        <p>Virvi uses these services to run. Each gets only what it needs for its part.</p>
+        <div className="-mx-4 overflow-x-auto px-4">
+          <table className="mt-3 w-full min-w-[36rem] text-left text-sm">
+            <thead><tr className="text-gray-400"><th className="pb-2 pr-3 font-medium">Service</th><th className="pb-2 pr-3 font-medium">What for</th><th className="pb-2 font-medium">What it handles</th></tr></thead>
+            <tbody>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Railway</td><td className="py-2 pr-3 align-top">Runs Virvi&apos;s servers and database</td><td className="py-2 align-top">Everything Virvi stores</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Cloudflare</td><td className="py-2 pr-3 align-top">File storage (R2), the bot check before trying Virvi without an account (Turnstile)</td><td className="py-2 align-top">Files you upload, Studio files, scene imports; your browser&apos;s answer to the bot check</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Fly.io</td><td className="py-2 pr-3 align-top">Runs hosted Hyperfy worlds, the Design Studio&apos;s workers, scene code builds and previews, and live streaming</td><td className="py-2 align-top">Your world&apos;s files, your designs, your scene code, your stream</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Postmark</td><td className="py-2 pr-3 align-top">Sends email</td><td className="py-2 align-top">Your email address and the emails Virvi sends you</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Stripe</td><td className="py-2 pr-3 align-top">Payments</td><td className="py-2 align-top">What you buy, and your payment details, which Virvi never sees</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Anthropic</td><td className="py-2 pr-3 align-top">The Assistant, the Design Studio&apos;s Claude agent, and Improve my prompt</td><td className="py-2 align-top">What you type to them, and the scene or design information they work on</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">OpenAI and xAI</td><td className="py-2 pr-3 align-top">The Design Studio&apos;s Codex and Grok agents, when you choose them</td><td className="py-2 align-top">Your prompts and design files</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Google, Discord and Apple</td><td className="py-2 pr-3 align-top">Signing in with them, when you choose it</td><td className="py-2 align-top">Your name and email address from that service</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Discord</td><td className="py-2 pr-3 align-top">Telling Virvi&apos;s team when you ask for Studio help</td><td className="py-2 align-top">Your design&apos;s name, your display name and a link to the design</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">PublicNode</td><td className="py-2 pr-3 align-top">Reading and writing to Polygon and Ethereum, for BEATs, giveaways and .eth names</td><td className="py-2 align-top">Wallet addresses and transactions, which are public on those blockchains anyway</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 pr-3 align-top text-white">Decentraland</td><td className="py-2 pr-3 align-top">Publishing your scenes, events and wearables there, and reading profiles, names and events</td><td className="py-2 align-top">What you choose to publish there, and public wallet information</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A self-hosted Virvi server uses only the services its owner sets up.</p>
       </article>
     </main>
   )

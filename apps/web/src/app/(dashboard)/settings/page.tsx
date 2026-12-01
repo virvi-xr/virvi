@@ -3,6 +3,7 @@ import { useApi } from '@/lib/api'
 import { ErrorPromptSetting } from './ErrorPromptSetting'
 import { PrivacySetting } from './PrivacySetting'
 import { ExportData } from './ExportData'
+import { DeleteVisitorData } from './DeleteVisitorData'
 import { AutomaticBackups } from './AutomaticBackups'
 import { ImportExport } from './ImportExport'
 import { NotificationSettings } from './NotificationSettings'
@@ -368,6 +369,8 @@ export default function SettingsPage() {
           <RaffleEntries />
 
           <PrivacySetting />
+
+          <DeleteVisitorData />
 
           <ExportData />
 
