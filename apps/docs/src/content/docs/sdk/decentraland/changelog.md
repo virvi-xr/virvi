@@ -11,7 +11,7 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
-## 2.24.0 — unreleased
+## 2.24.0 — 2026-12-01
 
 - **Editing in an area:** an editor whose role is limited to an area of the scene (a tenant) can edit from the HUD. They can place, move and remove items inside their area, and the Layout panel says where it is. An edit outside the area is refused with a message naming the area. Presets, streams and raffles stay with the host, co-hosts and full editors.
 - **Widgets for scene code:** `onWidgetChange`, `onWidgetClick`, `getWidgetValue` and `listWidgets`, `virvi.storage.widgets`, and the `widgets` option's handlers and defaults now work. Scene code hears a widget the moment it changes on the dashboard. See [Widgets](/docs/custom-features/widgets/).
