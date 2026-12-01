@@ -189,7 +189,7 @@ label:has(> input.sr-only:focus-visible) {
   outline-offset: 3px;
 }
 /* The spotlight's light spill: the poster, blurred, fading into the page */
-.wo-spill { position: absolute; inset: -6rem -10% 0; z-index: 0; pointer-events: none; overflow: hidden;
+.wo-spill { position: absolute; inset: 0 -10% 0; z-index: 0; pointer-events: none; overflow: hidden;
   mask-image: linear-gradient(180deg, #000 0 45%, transparent 100%); }
 .wo-spill img { width: 100%; height: 100%; object-fit: cover; filter: blur(70px) saturate(1.6); opacity: 0.5; transform: scale(1.15); }
 .wo-spill::after { content: ''; position: absolute; inset: 0; background: radial-gradient(60% 70% at 30% 30%, transparent, var(--color-gray-950) 85%); }

@@ -46,19 +46,22 @@ export function WhatsOnBoard() {
   const worlds = new Set(onNow.map((e) => e.platform)).size
   const platforms = ORDER.filter((p) => (counts[p] ?? 0) > 0)
   const filtered = !!(q || platform)
+  const heading = (
+    <>
+      <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">What's on in the metaverse</h1>
+      <p className="mt-3 flex items-center gap-2.5 text-gray-300">
+        {events === null ? 'Checking the worlds…'
+          : onNow.length ? <><span className="wo-live" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} live now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, with more coming up.</>
+            : 'Events across Decentraland, Second Life and more, in your time.'}
+      </p>
+    </>
+  )
 
   return (
     <WhatsOnShell>
-      <section className="relative z-10 mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">
-        <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">What's on in the metaverse</h1>
-        <p className="mt-3 flex items-center gap-2.5 text-gray-300">
-          {events === null ? 'Checking the worlds…'
-            : onNow.length ? <><span className="wo-live" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} live now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, with more coming up.</>
-              : 'Events across Decentraland, Second Life and more, in your time.'}
-        </p>
-      </section>
-
-      {events !== null && spot.events.length > 0 && <Spotlight key={`${q}|${platform}`} live={spot.live} events={spot.events} now={now} />}
+      {events !== null && spot.events.length > 0
+        ? <Spotlight key={`${q}|${platform}`} live={spot.live} events={spot.events} now={now} heading={heading} />
+        : <section className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-10">{heading}</section>}
 
       <section aria-label="Filters" className="sticky top-0 z-20 mt-4 border-y border-gray-800/80 bg-gray-950/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">

@@ -1,12 +1,13 @@
 'use client'
 // What's on's spotlight (LIV-244): the event on now with the most people (or, with nothing on, the next to start), its
 // poster lighting the page behind it, and every other live event in a row below to switch to.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { eventMeta, progressOf, spotlightTime, woPlatform, type PublicEvent } from '@/lib/whats-on'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Poster, WorldTag } from './Poster'
 
-export function Spotlight({ live, events, now }: { live: boolean; events: PublicEvent[]; now: number }) {
+/** `heading`: the page's title, drawn inside the spotlight so its light runs from under the header down. */
+export function Spotlight({ live, events, now, heading }: { live: boolean; events: PublicEvent[]; now: number; heading?: ReactNode }) {
   const [pickedId, setPickedId] = useState<string | null>(null)
   const lead = events.find((e) => e.id === pickedId) ?? events[0]
   if (!lead) return null
@@ -22,8 +23,9 @@ export function Spotlight({ live, events, now }: { live: boolean; events: Public
           <img key={lead.id} src={lead.imageUrl} alt="" referrerPolicy="no-referrer" className="wo-swap" />
         </div>
       )}
-      <div className="relative z-10 mx-auto max-w-6xl px-4 pb-6 pt-8 sm:px-6 sm:pt-12">
-        <div key={lead.id} className="wo-swap grid items-center gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-10">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pb-6 pt-8 sm:px-6 sm:pt-10">
+        {heading}
+        <div key={lead.id} className={`wo-swap grid ${heading ? 'mt-8 sm:mt-10' : ''} items-center gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-10`}>
           <a href={`/whats-on/${lead.id}/`} className="group relative block overflow-hidden rounded-xl border border-white/10 bg-gray-900 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)]">
             <Poster e={lead} eager className="aspect-[16/9] w-full transition-transform duration-500 group-hover:scale-[1.02]" />
             {live && (
