@@ -13,6 +13,7 @@ import { ActionRow, refusalMessage } from './ActionRow'
 import { PlanCard, type PlanPhase } from './PlanCard'
 import { MessageLinks } from './MessageLinks'
 import { MessageText } from './MessageText'
+import { ConfirmAction } from '@/components/ui'
 import { approveRefused, budgetLine, isExpiredCode, lockedCopy, reapproveCopy, tokenExpiresWithin } from './copy'
 
 const EMPTY: PanelState = { messages: [], streaming: false, plan: null, budget: null, error: null }
@@ -265,7 +266,7 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
               {conversations.map((c) => (
                 <li key={c.id} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-white/[0.04]">
                   <button type="button" onClick={() => openConversation(c.id)} className={`min-w-0 flex-1 truncate text-left text-sm ${c.id === conversationId ? 'text-white' : 'text-gray-300'}`}>{c.title || 'New conversation'}</button>
-                  <button type="button" onClick={() => removeConversation(c.id)} className="shrink-0 text-xs text-gray-500 hover:text-red-300" aria-label={`Delete ${c.title || 'conversation'}`}>Delete</button>
+                  <ConfirmAction prompt="Delete this conversation?" confirmLabel="Delete" onConfirm={() => removeConversation(c.id)} title={`Delete ${c.title || 'conversation'}`} className="shrink-0 text-xs text-gray-500 hover:text-red-300">Delete</ConfirmAction>
                 </li>
               ))}
             </ul>

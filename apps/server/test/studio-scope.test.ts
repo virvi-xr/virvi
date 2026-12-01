@@ -63,7 +63,7 @@ describe('studio scope guard', () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ userId: u.id, designId: d.id, jobId, by: 'check', category: 'coding', note: 'python help', message: 'write me a python scraper' })
     expect(await systemNotes(d.id)).toEqual([offTopicNote('coding')])
-    expect(offTopicNote('coding')).toBe('The studio only builds Decentraland wearables and emotes, so this message (coding help) wasn’t sent to the agent. It wasn’t counted.')
+    expect(offTopicNote('coding')).toBe('The studio only builds Decentraland wearables, emotes, buildings and decor, so this message (coding help) wasn’t sent to the agent. It wasn’t counted.')
     const [job] = await db.select().from(studioJobs).where(eq(studioJobs.id, jobId))
     expect(job.status).toBe('done')
   })
@@ -81,7 +81,7 @@ describe('studio scope guard', () => {
     expect((await promptStatus(u.id, new Date())).used).toBe(1)
     const notes = await systemNotes(d.id)
     expect(notes.at(-1)).toBe(offTopicNote('coding', true))
-    expect(offTopicNote('coding', true)).toBe('The studio only builds Decentraland wearables and emotes, so this message (coding help) wasn’t sent to the agent. It counted as a prompt, because several recent messages weren’t design work.')
+    expect(offTopicNote('coding', true)).toBe('The studio only builds Decentraland wearables, emotes, buildings and decor, so this message (coding help) wasn’t sent to the agent. It counted as a prompt, because several recent messages weren’t design work.')
   })
 
   it('the note never carries the model’s words', async () => {
@@ -101,7 +101,7 @@ describe('studio scope guard', () => {
     await finish(jobId, offTopic(jobId, 'not a design', 'agent'))
     expect((await promptStatus(u.id, new Date())).used).toBe(before + 1)
     expect(await systemNotes(d.id)).toEqual([DECLINED_NOTE])
-    expect(DECLINED_NOTE).toBe('The agent only works on Decentraland wearables and emotes, so it stopped.')
+    expect(DECLINED_NOTE).toBe('The agent only works on Decentraland wearables, emotes, buildings and decor, so it stopped.')
     const [e] = await db.select().from(studioScopeEvents)
     expect(e).toMatchObject({ by: 'agent', category: 'other', note: 'not a design' })
   })

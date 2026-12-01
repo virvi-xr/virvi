@@ -21,7 +21,7 @@ import { AssistantButton, useAssistantAccess, useAssistantOpenRequest, useAssist
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import { ASSET_LIBRARY, MEDIA_LIBRARY } from '@/lib/libraries'
 import {
-  BroadcastIcon, CalendarIcon, ChartIcon, CityIcon, CubeIcon, GearIcon, GiftIcon, HomeIcon, LayersIcon, LockIcon, LogoutIcon, MediaIcon,
+  BroadcastIcon, CalendarIcon, ChartIcon, CityIcon, CubeIcon, GearIcon, GiftIcon, HomeIcon, LayersIcon, LockIcon, MediaIcon,
   MedalIcon, ShieldIcon, SparkleIcon, SyncIcon, BugIcon, BookIcon, HangerIcon,
 } from '@/components/icons'
 import { siteLinks } from '@/lib/site'
@@ -218,14 +218,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <button type="button" onClick={() => askSignUp('signin', undefined, 'signin')} className="hover:text-white">Sign in</button>
               </p>
             ) : (
-              <button onClick={signOut} className="text-xs text-gray-500 hover:text-white">Sign Out</button>
+              <button onClick={signOut} className="text-xs text-gray-500 hover:text-white">Sign out</button>
             )}
           </div>
-          {!trial && (
-            <button onClick={signOut} aria-label="Sign out" className="rounded-md p-1.5 text-gray-500 hover:bg-white/[0.05] hover:text-white">
-              <LogoutIcon size={18} />
-            </button>
-          )}
         </div>
       </aside>
       <AssistantPanel access={assistantAccess} open={assistantOpen} onClose={() => setAssistantOpen(false)} onRefresh={refreshAssistant} />

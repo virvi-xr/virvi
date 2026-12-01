@@ -17,7 +17,7 @@ export const CATEGORY_WORDS: Record<string, string> = {
 export const SCOPE_CATEGORIES = Object.keys(CATEGORY_WORDS)
 
 export const offTopicNote = (category: string, counted = false) =>
-  `The studio only builds Decentraland wearables and emotes, so this message (${CATEGORY_WORDS[category] ?? CATEGORY_WORDS.other}) wasn’t sent to the agent. ` +
+  `The studio only builds Decentraland wearables, emotes, buildings and decor, so this message (${CATEGORY_WORDS[category] ?? CATEGORY_WORDS.other}) wasn’t sent to the agent. ` +
   (counted ? 'It counted as a prompt, because several recent messages weren’t design work.' : 'It wasn’t counted.')
 
 /**
@@ -30,7 +30,7 @@ export async function offTopicIsFree(exec: Exec, userId: string, now: Date): Pro
     .where(and(eq(studioScopeEvents.userId, userId), eq(studioScopeEvents.by, 'check'), gt(studioScopeEvents.createdAt, since)))
   return earlier.length < config.studioFlag.threshold
 }
-export const DECLINED_NOTE = 'The agent only works on Decentraland wearables and emotes, so it stopped.'
+export const DECLINED_NOTE = 'The agent only works on Decentraland wearables, emotes, buildings and decor, so it stopped.'
 
 const MESSAGE_MAX = 2000
 const NOTE_MAX = 120
