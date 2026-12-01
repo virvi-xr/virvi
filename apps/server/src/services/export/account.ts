@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/connection.js'
+import { trackingGaps } from '../../beats/tracking.js'
 import {
   beatClaims, beats, dclWorldDestinations, eventSceneLinks, events, giveawayItems, giveaways, hyperfyWorlds, mediaAssets,
   sceneCodeVersions, sceneElementInstances, sceneElements, scenePresetSchedules, scenePresets, sceneRules, scenes,
@@ -120,7 +121,9 @@ export async function buildAccountExport(userId: string, now = new Date()): Prom
     const claims = await db.select().from(beatClaims)
       .where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.deleteRequested, false), sql`not (${beatClaims.status} = 'removed' and ${beatClaims.userId} is null)`))
       .orderBy(asc(beatClaims.createdAt))
-    text.set(`beats/${b.id}/attendance.csv`, toCsv(['wallet', 'displayName', 'status', 'source', 'claimedAt', 'mintedAt', 'mintTx', 'reissueTx'], claims))
+    text.set(`beats/${b.id}/attendance.csv`, toCsv(['wallet', 'displayName', 'status', 'source', 'claimedAt', 'mintedAt', 'mintTx', 'reissueTx', 'secondsBridged'], claims))
+    // LIV-252: when no Virvi server was watching attendance, so time across these may be short
+    text.set(`beats/${b.id}/tracking-gaps.csv`, toCsv(['startedAt', 'endedAt'], await trackingGaps(b.id)))
   }
   const mine = await db.select({ claim: beatClaims, beat: { name: beats.name, chain: beats.chain, tokenId: beats.tokenId, contractAddress: beats.contractAddress } })
     .from(beatClaims).innerJoin(beats, eq(beats.id, beatClaims.beatId)).where(eq(beatClaims.userId, userId)).orderBy(asc(beatClaims.createdAt))

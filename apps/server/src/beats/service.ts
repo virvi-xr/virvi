@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, lt, ne, or, sql } from 'drizzle-orm'
+import { trackingGaps } from './tracking.js'
 import {
   BEAT_DESCRIPTION_MAX, BEAT_IMAGE_MIN_PX, BEAT_MIN_PRESENT_DEFAULT_MINUTES, BEAT_MIN_PRESENT_MAX_MINUTES, BEAT_NAME_MAX,
   BEAT_CLAIM_GRACE_MS, BEAT_LOCATION_MAX, BEAT_LOCATION_TYPES, BEAT_PIN_RADIUS, BEAT_RETIRED_NOTE, BEAT_SUPPLY_CAP_DEFAULT, BEAT_SUPPLY_CAP_MAX, beatTxUrl,
@@ -194,7 +195,8 @@ export async function assertBeatHost(c: BeatCaller, beatId: string): Promise<voi
 
 export async function getBeat(c: BeatCaller, beatId: string): Promise<PublicBeat> {
   const { row } = await loadVisible(c, beatId)
-  return (await toPublic([row]))[0]
+  const gaps = await trackingGaps(row.id)
+  return { ...(await toPublic([row]))[0], trackingGaps: gaps.map((g) => ({ startedAt: g.startedAt.toISOString(), endedAt: g.endedAt.toISOString() })) }
 }
 
 /**
@@ -260,6 +262,8 @@ export interface Claimant {
   reissueTxUrl: string | null
   /** A claim scanned at the door (LIV-181): who scanned it, by name (or null when they have none). */
   scanned: { by: string | null } | null
+  /** LIV-252: of the claimant's time, the seconds carried across Virvi outages (beat_tracking_gaps). */
+  bridgedSeconds: number
 }
 
 export async function listClaimants(c: BeatCaller, beatId: string): Promise<Claimant[]> {
@@ -285,6 +289,7 @@ export async function listClaimants(c: BeatCaller, beatId: string): Promise<Clai
     reissued: k.reissuedAt !== null,
     reissueTxUrl: k.reissueTx ? beatTxUrl(row.chain, k.reissueTx) : null,
     scanned: k.source === 'scan' || k.scannedBy ? { by: (k.scannedBy && scannerName.get(k.scannedBy)) || null } : null,
+    bridgedSeconds: k.secondsBridged ?? 0,
   }))
 }
 

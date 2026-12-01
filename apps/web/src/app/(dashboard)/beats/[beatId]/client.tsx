@@ -22,7 +22,7 @@ import { Claimants } from '@/components/beats/Claimants'
 import { saveBlob } from '../../studio/[designId]/PaidRevisions'
 import { ARC_PRINT_COPY, ARC_STYLES, arcAvailable, type ArcStyle } from '@/lib/venue-pin'
 import { claimAllowed } from '@virvixr/shared'
-import { allowedClaimsLabel } from '@/lib/beats'
+import { allowedClaimsLabel, trackingGapsNotice } from '@/lib/beats'
 
 const SLOW_POLL_MS = 30_000
 const ALERT = 'rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300'
@@ -296,6 +296,22 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
           )}
 
           {arcAvailable(beat) && <ArcDownload beatId={beat.id} venue={beat.location.venue ?? 'the venue'} />}
+
+          {(() => {
+            // LIV-252: when no Virvi server was watching attendance; never left out, so tracking isn't claimed complete
+            const n = trackingGapsNotice(beat.trackingGaps)
+            return n && (
+              <div role="status" className="rounded-lg border border-amber-800/60 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">
+                <p className="font-medium">{n.title}</p>
+                <ul className="mt-1 list-disc pl-5 text-amber-200/90">{n.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+                <p className="mt-2 text-amber-200/80">
+                  Virvi couldn&apos;t count attendance then, so some attendees may have less time than they spent. Anyone here just
+                  before and just after had the time carried across, shown by their name.{' '}
+                  <a href="/docs/dashboard/beats/#if-virvi-goes-down-during-your-event" target="_blank" rel="noopener" className="underline underline-offset-2">What this means</a>
+                </p>
+              </div>
+            )
+          })()}
 
           <Claimants claimants={claimants} beat={beat} error={claimantsError} busy={busy} onRetry={loadClaimants} onRemove={remove} />
         </>

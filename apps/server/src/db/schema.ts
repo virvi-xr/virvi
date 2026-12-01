@@ -3325,6 +3325,8 @@ export const beats = pgTable('beats', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
   minPresentSeconds: integer('min_present_seconds').notNull().default(300),
+  /** LIV-252: the last time a Virvi server watched this BEAT's attendance while it was on (tracking.ts). */
+  trackedThrough: timestamp('tracked_through', { withTimezone: true }),
   supplyCap: integer('supply_cap').notNull().default(100),
   tradeable: boolean('tradeable').notNull().default(false),
   /** LIV-198: a claim needs a wallet (no "Waiting for a wallet" claims from the app). New BEATs default to `tradeable`. */
@@ -3465,6 +3467,8 @@ export const beatClaims = pgTable('beat_claims', {
   // then. From the scan its time also counts by the wall clock, as an event claim's does (beats/app.ts eventSeconds)
   eventCheckedInAt: timestamp('event_checked_in_at', { withTimezone: true }),
   secondsAtEventScan: integer('seconds_at_event_scan'),
+  /** LIV-252: of seconds_present, the time carried across Virvi outages (beat_tracking_gaps), for the host to see. */
+  secondsBridged: integer('seconds_bridged').notNull().default(0),
   // The Virvi app's consent (BEAT_APP_CONSENT_VERSION), kept apart from the in-world one above, whose versions are
   // another text's: set by the app's Track, on a claim started anywhere
   appConsentVersion: integer('app_consent_version'),
@@ -3492,6 +3496,20 @@ export const beatClaims = pgTable('beat_claims', {
 }))
 
 // The ARC of an event BEAT: visitors scan it with the app to start tracking. One per BEAT; ring_id and code are as in ar_markers.
+/**
+ * LIV-252: a stretch of a BEAT's window when no Virvi server was watching its attendance (an outage, a deploy that
+ * took too long): check-ins couldn't land, so attendees' time may be short. Shown to the host; never hidden.
+ */
+export const beatTrackingGaps = pgTable('beat_tracking_gaps', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  beatId: uuid('beat_id').notNull().references(() => beats.id, { onDelete: 'cascade' }),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  endedAt: timestamp('ended_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  beatStartedUq: uniqueIndex('beat_tracking_gaps_beat_started_uq').on(t.beatId, t.startedAt),
+}))
+
 export const beatArcs = pgTable('beat_arcs', {
   id: uuid('id').primaryKey().defaultRandom(),
   beatId: uuid('beat_id').notNull().unique().references(() => beats.id, { onDelete: 'cascade' }),

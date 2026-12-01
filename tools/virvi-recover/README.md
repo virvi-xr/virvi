@@ -28,7 +28,7 @@ node virvi-recover.mjs extract virvi-export.zip my-export            # unpack it
 
 - It reads exports, it doesn't change them or send them anywhere.
 - It reads zips as Virvi writes them, and zips made again by your computer's archive tool. It can't read ZIP64 or password-protected zips.
-- It reads export format version 1. A newer export asks for a newer tool.
+- It reads export format version 1. From 1.1.0 it shows when BEAT attendance tracking was interrupted. A newer export asks for a newer tool.
 - Your uploaded files aren't in the export; `assets.csv` lists their addresses.
 - To run your scenes and events again, import the export into a [self-hosted Virvi server](https://virvi.io/docs/self-hosting/overview/) (**Settings → Import a Virvi export**).
 

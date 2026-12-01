@@ -25,6 +25,7 @@ import { startAnalyticsJobs } from './analytics/jobs.js'
 import { initBus } from './realtime/bus.js'
 import { installProcessErrorHandlers, startErrorJobs } from './errors/jobs.js'
 import { startBeatJobs } from './beats/job.js'
+import { startBeatTrackingWatch } from './beats/tracking.js'
 import { startGiveawayJob } from './giveaways/job.js'
 import { BEAT_JOB_EVERY_MS } from '@virvixr/shared'
 import { startStatusJobs } from './status/checks.js'
@@ -150,6 +151,8 @@ async function main() {
   console.log(`[virvi-server] Error reporting: release ${config.release}, Linear filing ${config.linearApiKey && config.linearTeamId ? 'on' : 'off'}`)
   if (config.beats.enabled) {
     startBeatJobs()
+    // LIV-252: records any stretch of a BEAT when no Virvi server was watching its attendance
+    startBeatTrackingWatch()
     console.log(`[virvi-server] BEAT minting job every ${BEAT_JOB_EVERY_MS}ms`)
   }
   if (config.giveaways.enabled) {

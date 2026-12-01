@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { bridgeSeconds } from './tracking.js'
 import { getAddress } from 'ethers'
 import {
   BEAT_APP_CONSENT_VERSION, BEAT_CARD_LEAD_MS, BEAT_CLAIM_GRACE_MS, cleanDisplayName, parseRingCode, BEAT_PIN_RADIUS, type BeatPin, type AppBeatCard, type BeatClaimStatus,
@@ -288,7 +289,13 @@ export async function appCheckIn(beatId: string, c: { userId: string; spaceId: s
     if (!accepted) return
     const live = liveSince === null ? 0 : Math.max(0, Math.min(addSeconds, Math.floor((now.getTime() - liveSince) / 1000)))
     const add = inWindowSeconds(b, now, live)
-    await tx.update(beatClaims).set({ lastSeenAt: now, secondsPresent: sql`${beatClaims.secondsPresent} + ${add}` }).where(eq(beatClaims.id, claim.id))
+    // LIV-252: time lost to a Virvi outage they were here on both sides of
+    const bridged = await bridgeSeconds(b, claim.lastSeenAt, liveSince, now)
+    await tx.update(beatClaims).set({
+      lastSeenAt: now,
+      secondsPresent: sql`${beatClaims.secondsPresent} + ${add + bridged}`,
+      ...(bridged ? { secondsBridged: sql`${beatClaims.secondsBridged} + ${bridged}` } : {}),
+    }).where(eq(beatClaims.id, claim.id))
   })
   return cardFor(b.id, c.userId)
 }

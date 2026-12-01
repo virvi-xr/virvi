@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, zipSync } from 'fflate'
 import { db } from '../src/db/connection.js'
-import { beatClaims, beats, events } from '../src/db/schema.js'
+import { beatClaims, beats, beatTrackingGaps, events } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 // @ts-expect-error: a plain .mjs with no types, kept dependency-free on purpose
@@ -31,7 +31,8 @@ describe('virvi-recover', () => {
     await createElement(preset.id, { type: 'image', name: 'Poster' })
     await db.insert(events).values({ ownerId: u.id, name: 'Opening night', startTime: T0, endTime: new Date(T0.getTime() + 3600_000), timezone: 'Europe/London' })
     const [b] = await db.insert(beats).values({ chain: 'polygon-amoy', ownerUserId: u.id, name: 'Opening', description: '', imageUrl: 'https://cdn.virvi.test/b.webp', startsAt: T0, endsAt: T0, status: 'live' }).returning()
-    await db.insert(beatClaims).values({ beatId: b.id, wallet: '0x' + 'c'.repeat(40), displayName: 'Guest, "the first"', consentVersion: 1, status: 'minted', mintTx: '0xabc' })
+    await db.insert(beatClaims).values({ beatId: b.id, wallet: '0x' + 'c'.repeat(40), displayName: 'Guest, "the first"', consentVersion: 1, status: 'minted', mintTx: '0xabc', secondsBridged: 600 })
+    await db.insert(beatTrackingGaps).values({ beatId: b.id, startedAt: new Date(T0.getTime() + 5 * 60_000), endedAt: new Date(T0.getTime() + 15 * 60_000) })
     const res = await app.inject({ method: 'GET', url: '/api/me/export.zip', headers: { authorization: `Bearer ${tokenFor(u)}` } })
     const path = join(dir, 'export.zip')
     writeFileSync(path, res.rawPayload)
@@ -60,6 +61,9 @@ describe('virvi-recover', () => {
     expect(a.out).toContain('1 claimants, 1 minted')
     expect(a.out).toContain('Guest, "the first"')
     expect(a.out).toContain('tx 0xabc')
+    expect(a.out).toContain('(10 min carried across an outage)')
+    expect(a.out).toContain('Attendance tracking was interrupted 1 time; time may be short across:')
+    expect(a.out).toContain('2026-12-05 19:05 UTC to 2026-12-05 19:15 UTC')
     expect(cli('extract', zip, join(dir, 'out')).code).toBe(0)
     expect(JSON.parse(readFileSync(join(dir, 'out', 'manifest.json'), 'utf8')).format).toBe('virvi-account-export')
     // The tool imports nothing but Node's own modules

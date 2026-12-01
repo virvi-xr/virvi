@@ -38,6 +38,29 @@ export interface BeatClaimant {
   reissueTxUrl: string | null
   /** Scanned at the door (LIV-181): by whom, when they have a name. */
   scanned?: { by: string | null } | null
+  /** LIV-252: seconds of their time carried across a Virvi outage they were here on both sides of. */
+  bridgedSeconds?: number
+}
+
+/** LIV-252: a claimant's time carried across an outage, as a note; null when none. */
+export function bridgedNote(seconds: number | undefined): string | null {
+  if (!seconds) return null
+  const m = Math.round(seconds / 60)
+  return `${m < 1 ? 'Under a minute' : `${m} min`} carried across a Virvi outage`
+}
+
+/**
+ * LIV-252: what the host is told about stretches no Virvi server watched attendance: when, and that time may be
+ * short across them. Never empty-handed: no gaps, no notice (null).
+ */
+export function trackingGapsNotice(gaps: Array<{ startedAt: string; endedAt: string }> | undefined, timeZone?: string): { title: string; lines: string[] } | null {
+  if (!gaps?.length) return null
+  const t = (iso: string) => new Date(iso).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone })
+  const mins = (g: { startedAt: string; endedAt: string }) => Math.max(1, Math.round((Date.parse(g.endedAt) - Date.parse(g.startedAt)) / 60_000))
+  return {
+    title: gaps.length === 1 ? 'Attendance tracking was interrupted once' : `Attendance tracking was interrupted ${gaps.length} times`,
+    lines: gaps.map((g) => `${t(g.startedAt)} to ${t(g.endedAt)} (${mins(g)} min)`),
+  }
 }
 
 // ── Copy ─────────────────────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** This tool's release (GitHub release virvi-recover-v<version>); bump it with every change. */
-export const TOOL_VERSION = '1.0.0'
+export const TOOL_VERSION = '1.1.0'
 export const FORMAT = 'virvi-account-export'
 export const KNOWN_VERSION = 1
 
@@ -148,6 +148,12 @@ export function summarize(files) {
   }
 }
 
+/** When no Virvi server was watching the BEAT's attendance (exports from LIV-252 on; older ones have none). */
+export function gapsOf(files, beatId) {
+  const b = files.get(`beats/${beatId}/tracking-gaps.csv`)
+  return b ? parseCsv(b.toString('utf8')) : []
+}
+
 export function attendanceOf(files, beatId) {
   const b = files.get(`beats/${beatId}/attendance.csv`)
   return b ? parseCsv(b.toString('utf8')) : []
@@ -235,7 +241,12 @@ export function run(argv, out = console.log) {
       const rows = attendanceOf(files, b.id)
       const minted = rows.filter((r) => r.status === 'minted').length
       out(`${b.name} (${b.id}): ${rows.length} claimants, ${minted} minted`)
-      for (const r of rows) out(`  ${r.wallet || '(no wallet yet)'}  ${r.displayName || ''}  ${r.status}${r.mintTx ? `  tx ${r.mintTx}` : ''}`)
+      const gaps = gapsOf(files, b.id)
+      if (gaps.length) {
+        out(`  Attendance tracking was interrupted ${gaps.length} time${gaps.length === 1 ? '' : 's'}; time may be short across:`)
+        for (const g of gaps) out(`    ${fmt(g.startedAt)} to ${fmt(g.endedAt)}`)
+      }
+      for (const r of rows) out(`  ${r.wallet || '(no wallet yet)'}  ${r.displayName || ''}  ${r.status}${r.mintTx ? `  tx ${r.mintTx}` : ''}${Number(r.secondsBridged) > 0 ? `  (${Math.round(Number(r.secondsBridged) / 60)} min carried across an outage)` : ''}`)
     }
     return 0
   }

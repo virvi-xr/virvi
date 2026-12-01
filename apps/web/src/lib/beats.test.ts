@@ -512,3 +512,18 @@ describe('datesBackwards (LIV-185 follow-up)', () => {
     expect(datesBackwards(null, '2026-11-01')).toBe(false)
   })
 })
+
+describe('tracking gaps (LIV-252)', () => {
+  it('tells the host about each one, and nothing when there were none', async () => {
+    const { trackingGapsNotice, bridgedNote } = await import('./beats')
+    expect(trackingGapsNotice([])).toBeNull()
+    expect(trackingGapsNotice(undefined)).toBeNull()
+    const n = trackingGapsNotice([{ startedAt: '2026-12-05T19:05:00Z', endedAt: '2026-12-05T19:15:00Z' }], 'UTC')!
+    expect(n.title).toBe('Attendance tracking was interrupted once')
+    expect(n.lines).toEqual(['Dec 5, 2026, 7:05 PM to Dec 5, 2026, 7:15 PM (10 min)'])
+    expect(trackingGapsNotice([{ startedAt: 'a', endedAt: 'b' }, { startedAt: 'c', endedAt: 'd' }].map(() => ({ startedAt: '2026-12-05T19:05:00Z', endedAt: '2026-12-05T19:06:00Z' })), 'UTC')!.title).toBe('Attendance tracking was interrupted 2 times')
+    expect(bridgedNote(0)).toBeNull()
+    expect(bridgedNote(630)).toBe('11 min carried across a Virvi outage')
+    expect(bridgedNote(20)).toBe('Under a minute carried across a Virvi outage')
+  })
+})

@@ -184,6 +184,19 @@ A visitor who deletes their Virvi data, or their account, loses everything store
 
 Data of visitors who tracked but never claimed is deleted 30 days after the BEAT ends. See [Privacy](/docs/privacy/).
 
+## If Virvi goes down during your event
+
+Virvi counts a visitor's time only while its own servers can see their scene connected. That's what stops bots from claiming BEATs by sending fake check-ins, and it means nothing can be counted while Virvi is down. Decentraland scenes also have nowhere to keep a tally that survives the scene reloading, so the scene can't save its own count and send it later. Even if it could, Virvi would have to take the scene's word for it, which is exactly what it refuses to do.
+
+What Virvi does instead:
+
+- **It records every interruption.** Virvi's servers watch each BEAT that's on every 30 seconds. Any stretch of more than 2 minutes when none was watching is recorded, and the BEAT's page shows a notice with each one: when it started and ended, and how long it lasted. Nothing is hidden: if there's no notice, attendance was tracked the whole time.
+- **It carries the time across for people who stayed.** A visitor who checked in within 2 minutes of an interruption starting, and whose scene reconnected within 2 minutes of it ending, gets the whole stretch counted. The attendee list shows how much, under their name ("10 min carried across a Virvi outage").
+- **Everyone else gets what was seen.** A visitor who left, or reconnected later, gets only the time Virvi saw. If the minimum time matters, check the list against the interruptions.
+- **It's in your export.** [Export your data](/docs/dashboard/export-your-data/) includes each BEAT's interruptions (`tracking-gaps.csv`) and each attendee's carried time (`secondsBridged` in `attendance.csv`).
+
+For an in-person event, [scanning at the door](#scanning-attendees-at-the-door) or [showing a claim code](#showing-a-claim-code-at-the-door) doesn't depend on time in a scene: once Virvi is back, anyone you couldn't count can still claim that way while the claim window is open.
+
 ## Scanning attendees at the door
 
 For an in-person event, your team can hand out the BEAT at the door by scanning each attendee's wallet.

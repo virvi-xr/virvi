@@ -673,6 +673,11 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE beat_claims ADD COLUMN IF NOT EXISTS scanned_by UUID CONSTRAINT beat_claims_scanned_by_users_id_fk REFERENCES users(id) ON DELETE SET NULL\`;
         await sql\`DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'beat_claims_wallet_or_status_chk' AND conrelid = 'beat_claims'::regclass) THEN ALTER TABLE beat_claims ADD CONSTRAINT beat_claims_wallet_or_status_chk CHECK (wallet is not null or status in ('present', 'waiting', 'removed')); END IF; END \$\$\`;
         await sql\`CREATE TABLE IF NOT EXISTS beat_arcs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), beat_id UUID NOT NULL CONSTRAINT beat_arcs_beat_id_unique UNIQUE CONSTRAINT beat_arcs_beat_id_beats_id_fk REFERENCES beats(id) ON DELETE CASCADE, ring_id BIGINT NOT NULL CONSTRAINT beat_arcs_ring_id_unique UNIQUE, code TEXT NOT NULL CONSTRAINT beat_arcs_code_unique UNIQUE, kind TEXT NOT NULL DEFAULT 'printed', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        // BEAT tracking gaps (LIV-252); matches beatTrackingGaps, beats.tracked_through and beat_claims.seconds_bridged in src/db/schema.ts
+        await sql\`ALTER TABLE beats ADD COLUMN IF NOT EXISTS tracked_through TIMESTAMPTZ\`;
+        await sql\`ALTER TABLE beat_claims ADD COLUMN IF NOT EXISTS seconds_bridged INTEGER NOT NULL DEFAULT 0\`;
+        await sql\`CREATE TABLE IF NOT EXISTS beat_tracking_gaps (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), beat_id UUID NOT NULL CONSTRAINT beat_tracking_gaps_beat_id_beats_id_fk REFERENCES beats(id) ON DELETE CASCADE, started_at TIMESTAMPTZ NOT NULL, ended_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE UNIQUE INDEX IF NOT EXISTS beat_tracking_gaps_beat_started_uq ON beat_tracking_gaps (beat_id, started_at)\`;
         console.log('[virvi-server] BEAT tables ensured');
       } catch(e) { console.log('[virvi-server] BEAT tables:', e.message); }
       // BEAT app: the Virvi app's BEAT claims: App Attest keys and challenges, and the visitor purpose of a paired device (matches appAttestKeys, appAttestChallenges and arDevices.purpose in src/db/schema.ts; ar_devices is made by drizzle-kit push, so its column is added only where the table exists)

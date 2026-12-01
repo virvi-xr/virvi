@@ -11,6 +11,7 @@ import { checkInDelta } from '../presence/attendance.js'
 import { ipKey } from '../errors/limits.js'
 import { BeatError, uniqueViolation } from './errors.js'
 import { beatRetired } from './contract.js'
+import { bridgeSeconds } from './tracking.js'
 import { beatLiveSince } from './live.js'
 import { beatImageUrl } from './metadata.js'
 import { claimHeld } from './service.js'
@@ -290,7 +291,13 @@ export async function checkInBeat(sceneId: string, beatId: string, c: Pick<Visit
     if (!accepted) return null
     const live = liveSince === null ? 0 : Math.max(0, Math.min(addSeconds, Math.floor((now.getTime() - liveSince) / 1000)))
     const add = inWindowSeconds(b, now, live)
-    const [updated] = await tx.update(beatClaims).set({ lastSeenAt: now, secondsPresent: sql`${beatClaims.secondsPresent} + ${add}` }).where(eq(beatClaims.id, claim.id)).returning()
+    // LIV-252: time lost to a Virvi outage they were here on both sides of
+    const bridged = await bridgeSeconds(b, claim.lastSeenAt, liveSince, now)
+    const [updated] = await tx.update(beatClaims).set({
+      lastSeenAt: now,
+      secondsPresent: sql`${beatClaims.secondsPresent} + ${add + bridged}`,
+      ...(bridged ? { secondsBridged: sql`${beatClaims.secondsBridged} + ${bridged}` } : {}),
+    }).where(eq(beatClaims.id, claim.id)).returning()
     return updated ?? null
   })
   // Only after a check-in that updated the time; claimBeat takes its own locks and checks again

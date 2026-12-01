@@ -169,6 +169,11 @@ export interface BeatLocation {
 
 export interface PublicBeat {
   id: string
+  /**
+   * LIV-252: stretches of the BEAT when no Virvi server was watching attendance (an outage), oldest first. Only on the
+   * BEAT's own page (GET /api/beats/:id); attendees' time may be short across them.
+   */
+  trackingGaps?: Array<{ startedAt: string; endedAt: string }>
   chain: BeatChain
   tokenId: string | null
   name: string

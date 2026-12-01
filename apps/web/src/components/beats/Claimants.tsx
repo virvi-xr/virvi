@@ -3,7 +3,7 @@
 // "Copy wallets that claimed", and Remove for claims held for review or waiting for a wallet.
 import { useState } from 'react'
 import type { PublicBeat } from '@virvixr/shared'
-import { canRemove, claimantRow, claimantsHeading, claimantWallets, hasClaimed, type BeatClaimant } from '@/lib/beats'
+import { bridgedNote, canRemove, claimantRow, claimantsHeading, claimantWallets, hasClaimed, type BeatClaimant } from '@/lib/beats'
 import { ConfirmAction, tableHeadBand, TableScroll } from '@/components/ui'
 
 /** Copies the full wallet of every claim that took a BEAT, one per line (not visitors still attending). */
@@ -65,6 +65,7 @@ export function Claimants({ claimants, beat, error, busy, onRetry, onRemove }: {
                   <td className={`px-4 py-2 ${r.name ? 'text-gray-100' : 'italic text-gray-400'}`}>
                     {r.name ?? 'No name'}
                     {c.scanned && <span className="block text-xs not-italic text-gray-400">Scanned at the door{c.scanned.by ? ` by ${c.scanned.by}` : ''}</span>}
+                    {bridgedNote(c.bridgedSeconds) && <span className="block text-xs not-italic text-gray-400">{bridgedNote(c.bridgedSeconds)}</span>}
                   </td>
                   <td className="px-4 py-2 text-gray-300">{r.status}</td>
                   <td className="px-4 py-2">
