@@ -159,7 +159,7 @@ const AD_SPACE_FORMATS: { value: AdFormats; label: string }[] = [
 ]
 
 const ELEMENT_TYPE_LABELS: Record<ElementType, string> = {
-  video: 'Video', image: 'Image', model: 'Model', sound: 'Sound', widget: 'Widget', ad_space: 'Ad space', claim_point: 'Giveaway kiosk',
+  video: 'Video', image: 'Image', model: 'Model', sound: 'Sound', widget: 'Widget', ad_space: 'Ad space', claim_point: 'Drop kiosk',
 }
 
 // ---------------------------------------------------------------------------
@@ -1022,12 +1022,12 @@ function KioskElementEditor({ element, sceneId, onUpdateElement, onUpdateInstanc
       <p className="text-xs text-gray-500">{KIOSK_HELP}</p>
 
       <div className="flex flex-col gap-1">
-        <span className="text-xs text-gray-500">Giveaway</span>
-        <select aria-label="Giveaway" value={s.giveawayId ?? ''} disabled={!giveaways && !listError} className={select}
+        <span className="text-xs text-gray-500">Drop</span>
+        <select aria-label="Drop" value={s.giveawayId ?? ''} disabled={!giveaways && !listError} className={select}
           onChange={(e) => void save({ giveawayId: e.target.value || null })}>
           {kioskGiveawayOptions(giveaways ?? [], s.giveawayId).map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
         </select>
-        {note && <p className="text-xs text-gray-500">{note} {giveaways?.length === 0 && <Link href="/drops" className="text-blue-400 hover:text-blue-300">Go to Drops</Link>}</p>}
+        {note && <p className="text-xs text-gray-500">{note} {giveaways?.length === 0 && <Link href="/rewards?tab=drops" className="text-blue-400 underline hover:text-blue-300">Go to Drops</Link>}</p>}
       </div>
 
       <div className="flex flex-wrap gap-4">

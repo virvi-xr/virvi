@@ -65,7 +65,7 @@ export function GiveawayDetail({ id }: { id: string }) {
     setDeleteError(null)
     try {
       await api.deleteGiveaway(id)
-      router.push(`${prefix}/drops`)
+      router.push(prefix ? `${prefix}/drops` : '/rewards?tab=drops')
     } catch (err) {
       setDeleteError(dropsError(err))
     }
@@ -74,7 +74,7 @@ export function GiveawayDetail({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Drops', href: `${prefix}/drops` }, g.name]}
+        crumbs={['Rewards', { label: 'Drops', href: prefix ? `${prefix}/drops` : '/rewards?tab=drops' }, g.name]}
         title={g.name}
         subtitle={g.chain === 'polygon-amoy' ? <Badge tone="violet">{TEST_BADGE}</Badge> : undefined}
       />
@@ -83,11 +83,11 @@ export function GiveawayDetail({ id }: { id: string }) {
       <section aria-label="Status" className={`${card} flex flex-wrap items-center justify-between gap-3`}>
         <div className="flex items-center gap-3">
           <Badge tone={status.tone}>{status.label}</Badge>
-          {deleting && <span className="text-sm text-gray-400">This giveaway is being deleted.</span>}
+          {deleting && <span className="text-sm text-gray-400">This drop is being deleted.</span>}
         </div>
         <label className="inline-flex items-center gap-2 text-sm text-gray-300">
           <span>{g.enabled ? 'On' : 'Off'}</span>
-          <button type="button" role="switch" aria-checked={g.enabled} aria-label="Giveaway on" disabled={switching || deleting} onClick={toggle}
+          <button type="button" role="switch" aria-checked={g.enabled} aria-label="Drop on" disabled={switching || deleting} onClick={toggle}
             className={`relative h-6 w-11 rounded-full transition-colors disabled:opacity-50 ${g.enabled ? 'bg-green-500' : 'bg-gray-700'}`}>
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${g.enabled ? 'left-[22px]' : 'left-0.5'}`} />
           </button>
@@ -103,7 +103,7 @@ export function GiveawayDetail({ id }: { id: string }) {
       {/* 2. Wallet */}
       <section className={card}>
         <h2 className="mb-2 text-lg font-semibold">Wallet</h2>
-        <p className="mb-2 text-sm text-gray-400">This giveaway's own wallet. It mints the wearables and pays the gas.</p>
+        <p className="mb-2 text-sm text-gray-400">This drop&apos;s own wallet. It mints the wearables and pays the gas.</p>
         {g.walletAddress ? <WalletLine chain={g.chain} address={g.walletAddress} /> : <p className="text-sm text-gray-500">No wallet yet.</p>}
       </section>
 
@@ -156,8 +156,9 @@ export function GiveawayDetail({ id }: { id: string }) {
       {/* 5. Rules */}
       <RulesCard giveaway={g} disabled={deleting} onSaved={setG} />
 
-      {/* 6. Scenes */}
+      {/* 6. Spaces & Events */}
       <ScenesCard giveaway={g} disabled={deleting} onSaved={setG} />
+      {!prefix && <DropEventsCard dropId={g.id} disabled={deleting} />}
 
       {/* 7. Claims */}
       <ClaimsTable giveaway={g} />
@@ -166,9 +167,9 @@ export function GiveawayDetail({ id }: { id: string }) {
       {!deleting && (
         <section className="rounded-lg border border-red-900/50 bg-gray-900 p-4">
           <h2 className="mb-2 text-lg font-semibold text-red-400">Delete</h2>
-          <ConfirmAction prompt="Delete this giveaway? It stops at once." confirmLabel="Delete" onConfirm={remove}
+          <ConfirmAction prompt="Delete this drop? It stops at once." confirmLabel="Delete" onConfirm={remove}
             className="rounded-md bg-red-900/30 px-4 py-2 text-sm text-red-400 hover:bg-red-900/50">
-            Delete giveaway
+            Delete drop
           </ConfirmAction>
           {deleteError && <p role="alert" className="mt-2 text-sm text-red-400">{deleteError}</p>}
         </section>
@@ -285,13 +286,13 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
 
   return (
     <section className={card}>
-      <h2 className="mb-1 text-lg font-semibold">Scenes</h2>
-      <p className="mb-3 text-sm text-gray-400">Visitors in these scenes see the giveaway.</p>
+      <h2 className="mb-1 text-lg font-semibold">Spaces</h2>
+      <p className="mb-3 text-sm text-gray-400">Visitors in these spaces see the drop (or claim it from a Drop Kiosk).</p>
       {!scenes ? <Skeleton rows={1} className="h-10" /> : scenes.length === 0 ? (
-        <p className="text-sm text-gray-500">You have no scenes yet.</p>
+        <p className="text-sm text-gray-500">You have no spaces yet.</p>
       ) : (
         <fieldset className="space-y-1" disabled={disabled}>
-          <legend className="sr-only">Scenes</legend>
+          <legend className="sr-only">Spaces</legend>
           {scenes.map((s) => (
             <label key={s.id} className="flex items-center gap-2 text-sm text-gray-200">
               <input type="checkbox" checked={picked.has(s.id)} onChange={() => flip(s.id)} className="rounded" />
@@ -302,10 +303,78 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
       )}
       <div className="mt-3 flex items-center gap-3">
         <button type="button" onClick={save} disabled={saving || disabled || !changed} className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save scenes'}
+          {saving ? 'Saving…' : 'Save spaces'}
         </button>
         {message && <p role={message.ok ? 'status' : 'alert'} className={`text-sm ${message.ok ? 'text-green-400' : 'text-red-400'}`}>{message.text}</p>}
       </div>
+    </section>
+  )
+}
+
+/** Attach this Drop directly to an Event so it shows up on the Event Overview & Post-Event Report (IA-5 / LIV-264). */
+function DropEventsCard({ dropId, disabled }: { dropId: string; disabled: boolean }) {
+  const api = useApi()
+  const [events, setEvents] = useState<Array<{ id: string; name: string }> | null>(null)
+  const [selectedEventId, setSelectedEventId] = useState('')
+  const [linkedNames, setLinkedNames] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    api.getEvents()
+      .then((d) => setEvents((d.events ?? []).map((e: any) => ({ id: e.id, name: e.name }))))
+      .catch(() => setEvents([]))
+  }, [api])
+
+  const attach = async () => {
+    if (!selectedEventId || saving) return
+    setSaving(true)
+    setMessage(null)
+    try {
+      await api.linkGiveawayToEvent(selectedEventId, dropId)
+      const ev = events?.find((e) => e.id === selectedEventId)
+      if (ev && !linkedNames.includes(ev.name)) setLinkedNames((prev) => [...prev, ev.name])
+      setSelectedEventId('')
+      setMessage({ ok: true, text: ev ? `Attached to ${ev.name}.` : 'Attached to event.' })
+    } catch (err) {
+      setMessage({ ok: false, text: dropsError(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className={card}>
+      <h2 className="mb-1 text-lg font-semibold">Attach to an Event</h2>
+      <p className="mb-3 text-sm text-gray-400">Link this drop to an Event so claims appear on the Event Overview and Post-Event Report.</p>
+      {!events ? <Skeleton rows={1} className="h-10" /> : events.length === 0 ? (
+        <p className="text-sm text-gray-500">No events yet.</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Event to attach drop to"
+            value={selectedEventId}
+            disabled={disabled}
+            onChange={(e) => setSelectedEventId(e.target.value)}
+            className={`${input} min-w-56 flex-1`}
+          >
+            <option value="">Choose an event…</option>
+            {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+          <button
+            type="button"
+            disabled={disabled || !selectedEventId || saving}
+            onClick={attach}
+            className="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {saving ? 'Attaching…' : 'Attach to Event'}
+          </button>
+        </div>
+      )}
+      {linkedNames.length > 0 && (
+        <p className="mt-2 text-xs text-gray-400">Attached: {linkedNames.join(', ')}</p>
+      )}
+      {message && <p role={message.ok ? 'status' : 'alert'} className={`mt-2 text-sm ${message.ok ? 'text-green-400' : 'text-red-400'}`}>{message.text}</p>}
     </section>
   )
 }

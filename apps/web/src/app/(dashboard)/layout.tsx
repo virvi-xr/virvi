@@ -44,7 +44,7 @@ const DESIGN_STUDIO_ITEM: NavItem = {
 const WORKSPACE_ITEMS: NavItem[] = [
   { href: '/scenes', label: 'Spaces', icon: ScenesIcon, description: 'Scenes, Hyperfy worlds, Sync and AR' },
   { href: '/events', label: 'Events', icon: CalendarIcon, description: 'Events, Live Console and Streaming' },
-  { href: '/drops', label: 'Rewards', icon: GiftIcon, description: 'Drops and BEATs for your visitors' },
+  { href: '/rewards', label: 'Rewards', icon: GiftIcon, description: 'Drops, BEATs and Live Raffles' },
   { href: '/library', label: 'Library', icon: LayersIcon, description: 'My Library and the open-source Catalog' },
   { href: '/analytics', label: 'Analytics', icon: ChartIcon, description: 'Visitors, heatmaps and ad impressions' },
 ]

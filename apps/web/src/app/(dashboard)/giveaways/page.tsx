@@ -1,7 +1,18 @@
 'use client'
-import { Moved } from '@/components/Moved'
+import { useEffect } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { legacyDropsRedirect } from '@/lib/rewards'
 
-/** Giveaways are now Drops, at /drops. Old links (`/giveaways?id=…`) forward there. */
-export default function GiveawaysMovedPage() {
-  return <Moved to="/drops" label="Drops" />
+/** Legacy `/giveaways` route (IA-5 / LIV-264): forwards to `/rewards?tab=drops` while keeping `?id=` and hash. */
+export default function GiveawaysRedirectPage() {
+  const router = useRouter()
+  useEffect(() => {
+    router.replace(legacyDropsRedirect(window.location.search, window.location.hash))
+  }, [router])
+  return (
+    <p className="text-sm text-gray-400">
+      Giveaways are now Drops under <Link href="/rewards?tab=drops" className="text-blue-300 underline">Rewards</Link>.
+    </p>
+  )
 }
