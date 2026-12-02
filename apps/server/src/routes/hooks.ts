@@ -138,7 +138,9 @@ export default async function hookRoutes(app: FastifyInstance) {
 
 
   // ── POST /hook/register ─────────────────────────────────────────────────
-  app.post('/hook/register', async (request, reply) => {
+  // Requires owner / full-access JWT or scene-scoped virvi_ API key (LIV-258),
+  // preventing unauthenticated callers from filling a scene's 20 callback slots.
+  app.post('/hook/register', { preHandler: [authenticate] }, async (request, reply) => {
     const body = request.body as {
       sceneId: string
       elementId?: string
@@ -154,6 +156,14 @@ export default async function hookRoutes(app: FastifyInstance) {
       return reply.status(400).send({
         error: 'Missing required fields: sceneId, callbackUrl, platform',
       })
+    }
+
+    const access = await getSceneAccess(actorFromClaims(request.user), body.sceneId)
+    if (access.level === 'none') {
+      return reply.status(404).send({ error: 'Scene not found' })
+    }
+    if (!isFullAccess(access)) {
+      return reply.status(403).send({ error: 'You do not have full access to this scene' })
     }
 
     try {

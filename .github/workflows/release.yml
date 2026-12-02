@@ -62,9 +62,9 @@ jobs:
           context: .
           push: true
           build-args: ${{ steps.args.outputs.list }}
+          # Push only the commit-tagged image first; :main is promoted only after the reproducibility check passes (LIV-258).
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:main
 
       - name: Sign where the image came from
         uses: actions/attest-build-provenance@v2
@@ -104,6 +104,9 @@ jobs:
         with:
           name: release-manifest
           path: release-manifest.json
+
+      - name: Promote verified image to main
+        run: docker buildx imagetools create --tag "${IMAGE}:main" "${IMAGE}@${{ steps.push.outputs.digest }}"
 
   # Release notes on Discord for every push to main (scripts/release-notes.mjs): the date, the release as /transparency
   # names it, and the push's commits. The webhook is the DISCORD_RELEASE_WEBHOOK secret; without it this does nothing.

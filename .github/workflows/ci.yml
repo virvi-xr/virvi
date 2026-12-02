@@ -1,0 +1,50 @@
+# Continuous verification on pull requests and pushes to main (LIV-258).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web-and-typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @virvixr/shared build
+      - run: pnpm --filter @virvixr/web typecheck
+      - run: pnpm --filter @virvixr/server typecheck
+      - run: pnpm --filter @virvixr/web test
+
+  studio-worker-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: pip install pytest
+      - working-directory: apps/studio-worker
+        run: pytest -q tests/test_scope.py tests/test_agent.py tests/test_keyproxy.py

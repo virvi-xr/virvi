@@ -1,5 +1,6 @@
 node_modules
 .git
+.worktrees
 .next
 dist
 *.log
@@ -8,3 +9,15 @@ dist
 !.env.example
 .turbo
 test-scenes
+# Exclude native apps, standalone workers, Solidity deps, and internal audits from server image (LIV-258)
+apps/ar-spike
+apps/iphone
+apps/quest
+apps/vision-pro
+apps/ring-marker
+apps/studio-worker
+apps/scene-builder
+apps/scene-preview
+contracts/lib
+docs/audits
+docs/superpowers

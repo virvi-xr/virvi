@@ -25,8 +25,9 @@ CLAUDE_PRICE_ROW = 'claude-opus-5-5'  # prices Claude's running cost while it st
 KILL_GRACE_SEC = 5
 PROGRESS_DRAIN_SEC = 1  # after the agent ends, how long its last progress lines may hold up the job
 DEFAULT_TIMEOUT_SEC, DEFAULT_MAX_TURNS, DEFAULT_CEILING_USD = 1500, 80, 3.0
-# Never handed to an agent: the other agent's key, the worker's token, and anything else that looks like a secret
+# Never handed to an agent: the other agent's key, the worker's token, internal API/worker vars, and anything secret
 SECRET = re.compile(r'(_API_KEY|_TOKEN|_SECRET)$')
+WORKER_ONLY_ENV = re.compile(r'^(VIRVI_|STUDIO_WORKER_|STUDIO_DESIGN_ID$|STUDIO_JOB_ID$|STUDIO_IDLE_EXIT_SEC$|KEYPROXY_)')
 
 
 @dataclass
@@ -111,7 +112,7 @@ GROK_DISALLOWED = 'image_gen,image_edit,image_to_video,reference_to_video,web_se
 
 
 def agent_env(agent: str, base: Mapping[str, str], design: Path = DESIGN) -> dict[str, str]:
-    env = {k: v for k, v in base.items() if not SECRET.search(k)}
+    env = {k: v for k, v in base.items() if not SECRET.search(k) and not WORKER_ONLY_ENV.search(k)}
     if agent == 'claude':
         env.update(ANTHROPIC_API_KEY=KEY_PLACEHOLDER, ANTHROPIC_BASE_URL=ANTHROPIC_BASE_URL,
                    CLAUDE_CONFIG_DIR=str(design / '.claude-home'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')

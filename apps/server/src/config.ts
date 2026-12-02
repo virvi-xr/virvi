@@ -182,7 +182,7 @@ export function assertScalableRedis(c: { mode: VirviMode; redisUrl?: string }): 
 
 /** Refuse to start a production-like server on the well-known development JWT secret. */
 export function assertProductionSecrets(c: { mode: VirviMode; nodeEnv?: string; jwtSecret: string }): void {
-  const production = c.mode === 'cloud' || c.nodeEnv === 'production'
+  const production = c.mode === 'cloud' || c.mode === 'scalable' || c.nodeEnv === 'production'
   if (production && (!c.jwtSecret || c.jwtSecret === 'dev-secret-change-me')) {
     throw new Error('JWT_SECRET must be set in production')
   }

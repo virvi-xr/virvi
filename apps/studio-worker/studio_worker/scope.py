@@ -55,11 +55,20 @@ class Verdict:
     cost_usd: float | None
 
 
+def _escape_xml(text: str) -> str:
+    """Escape XML special characters so user text cannot close <message>, <conversation> or <uploads> tags."""
+    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+
+
 def request(words: str, kind: str, history: list[dict], upload_names: list[str]) -> dict:
-    said = '\n'.join(f"{'User' if m.get('role') == 'user' else 'Agent'}: {m.get('text', '')}" for m in history[-HISTORY:])
+    said = '\n'.join(
+        f"{'User' if m.get('role') == 'user' else 'Agent'}: {_escape_xml(str(m.get('text', '')))}"
+        for m in history[-HISTORY:]
+    )
     what = 'a building or furniture for a Decentraland scene' if kind == 'scene' else f'a {kind}'
+    uploads = ', '.join(_escape_xml(str(n)) for n in upload_names)
     content = (f'The design is {what}.\n\n<conversation>\n{said or "(none)"}\n</conversation>\n\n'
-               f'<uploads>\n{", ".join(upload_names) or "(none)"}\n</uploads>\n\n<message>\n{words}\n</message>')
+               f'<uploads>\n{uploads or "(none)"}\n</uploads>\n\n<message>\n{_escape_xml(words)}\n</message>')
     return {'model': MODEL, 'max_tokens': 1024, 'system': SYSTEM, 'messages': [{'role': 'user', 'content': content}],
             'output_config': {'effort': 'low', 'format': {'type': 'json_schema', 'schema': SCHEMA}}}
 

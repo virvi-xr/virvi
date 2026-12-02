@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 
 export interface UploadOptions {
   /** The object's Cache-Control (S3/R2 store it and serve it, so the CDN caches by it). Local disk ignores it. */
@@ -31,35 +31,49 @@ export function createStorage(): StorageProvider {
   return resolveStorageProvider() === 'local' ? new LocalStorage() : new S3Storage()
 }
 
-class LocalStorage implements StorageProvider {
+export class LocalStorage implements StorageProvider {
   private basePath: string
   private baseUrl: string
 
-  constructor() {
-    this.basePath = process.env.LOCAL_STORAGE_PATH || './uploads'
-    this.baseUrl = (process.env.PUBLIC_URL || 'http://localhost:3010') + '/uploads'
+  constructor(basePath?: string, publicUrl?: string) {
+    this.basePath = resolve(basePath || process.env.LOCAL_STORAGE_PATH || './uploads')
+    this.baseUrl = (publicUrl || process.env.PUBLIC_URL || 'http://localhost:3010') + '/uploads'
     if (!existsSync(this.basePath)) {
       mkdirSync(this.basePath, { recursive: true })
     }
   }
 
+  /** Resolve a storage key strictly inside basePath; throws on traversal or null bytes (LIV-258). */
+  resolveKeyPath(key: string): string {
+    if (!key || key.includes('\0')) {
+      throw new Error('Invalid storage key')
+    }
+    const target = resolve(this.basePath, key)
+    if (target === this.basePath || !target.startsWith(this.basePath + sep)) {
+      throw new Error('Storage key escapes base directory')
+    }
+    return target
+  }
+
   async upload(key: string, data: Buffer, contentType: string): Promise<string> {
-    const dir = dirname(join(this.basePath, key))
+    const filePath = this.resolveKeyPath(key)
+    const dir = dirname(filePath)
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true })
     }
-    writeFileSync(join(this.basePath, key), data)
+    writeFileSync(filePath, data)
     return this.getPublicUrl(key)
   }
 
   async delete(key: string): Promise<void> {
-    const filePath = join(this.basePath, key)
+    const filePath = this.resolveKeyPath(key)
     if (existsSync(filePath)) {
       unlinkSync(filePath)
     }
   }
 
   getPublicUrl(key: string): string {
+    this.resolveKeyPath(key)
     return `${this.baseUrl}/${key}`
   }
 }

@@ -48,6 +48,11 @@ describe('verifyWebhookEvent', () => {
     expect(res).toEqual({ ok: false, status: 503, error: 'Webhook secret not configured' })
   })
 
+  it('refuses with 503 when no secret is set in scalable mode even if NODE_ENV is unset', async () => {
+    const res = await verifyWebhookEvent(payload, undefined, { ...base, secret: undefined, mode: 'scalable', nodeEnv: undefined })
+    expect(res).toEqual({ ok: false, status: 503, error: 'Webhook secret not configured' })
+  })
+
   it('refuses with 503 when no secret is set in production', async () => {
     const res = await verifyWebhookEvent(payload, undefined, { ...base, secret: undefined, nodeEnv: 'production' })
     expect(res).toMatchObject({ ok: false, status: 503 })

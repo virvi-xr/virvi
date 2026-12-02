@@ -11,6 +11,7 @@ const inputClass = 'w-full rounded-lg bg-gray-800 px-4 py-2 text-white outline-n
 /** Advertiser early-access sign-up, shown as a modal from "Advertise with Virvi". */
 export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [form, setForm] = useState(EMPTY)
+  const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState(false)
@@ -25,12 +26,17 @@ export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!consent) {
+      setError('Please tick the box so we can email you about advertising on Virvi.')
+      return
+    }
     setError('')
     setSubmitting(true)
     try {
-      await submitAdvertiserLead({ ...form, consent: true })
+      await submitAdvertiserLead({ ...form, consent })
       setDone(true)
       setForm(EMPTY)
+      setConsent(false)
     } catch (err: any) {
       // Keep everything they typed so they can try again
       setError(err.message)
@@ -94,12 +100,22 @@ export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () 
                 onChange={set('nickname')}
                 className="absolute -left-[9999px] h-px w-px opacity-0"
               />
-              <p className="text-xs text-gray-500">
-                We'll only use this to contact you about advertising on Virvi.
-                {privacy && <> <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Privacy</a></>}
-              </p>
+              <label htmlFor="ea-consent" className="flex items-start gap-2.5 text-xs text-gray-400 cursor-pointer">
+                <input
+                  id="ea-consent"
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(e) => setConsent(e.target.checked)}
+                  required
+                  className="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-800 accent-blue-500"
+                />
+                <span>
+                  I agree that Virvi may email me about advertising early access. We&apos;ll only use this to contact you about your inquiry.
+                  {privacy && <> <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Privacy</a></>}
+                </span>
+              </label>
               {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-              <button type="submit" disabled={submitting} className="clip-corner w-full bg-accent py-3 font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
+              <button type="submit" disabled={submitting || !consent} className="clip-corner w-full bg-accent py-3 font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
                 {submitting ? 'Sending…' : 'Request early access'}
               </button>
             </form>

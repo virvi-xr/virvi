@@ -25,12 +25,14 @@ def run(tmp_path, agent_name, fixture, limits=LIMITS, before=None, progress=None
 
 def test_agent_env_holds_no_real_key(tmp_path):
     base = {'ANTHROPIC_API_KEY': 'sk-ant-real', 'OPENAI_API_KEY': 'sk-oai-real', 'STUDIO_WORKER_TOKEN': 'tok',
+            'VIRVI_API_URL': 'https://api.virvi.io', 'STUDIO_DESIGN_ID': 'd1', 'KEYPROXY_STATE_DIR': '/run/keyproxy',
             'HTTPS_PROXY': 'http://127.0.0.1:8888', 'PATH': '/usr/bin'}
     claude = agent_env('claude', base)
     codex = agent_env('codex', base)
     for env in (claude, codex):
         assert not any('sk-ant' in v or 'sk-oai' in v for v in env.values())
         assert 'STUDIO_WORKER_TOKEN' not in env and 'OPENAI_API_KEY' not in env
+        assert 'VIRVI_API_URL' not in env and 'STUDIO_DESIGN_ID' not in env and 'KEYPROXY_STATE_DIR' not in env
     assert claude['ANTHROPIC_BASE_URL'] == 'http://127.0.0.1:8890'
     assert claude['ANTHROPIC_API_KEY'] == 'studio-proxy'
     assert claude['CLAUDE_CONFIG_DIR'] == str(agent.DESIGN / '.claude-home')

@@ -81,17 +81,19 @@ WORKDIR /app
 # Optional: FFmpeg for HLS streaming support
 RUN apk add --no-cache ffmpeg
 
-# Copy the entire built monorepo (preserves pnpm symlink structure)
-COPY --from=builder /app ./
+# Copy the entire built monorepo owned by non-root `node` user (LIV-258)
+COPY --from=builder --chown=node:node /app ./
 
-# Create uploads directory for local storage
-RUN mkdir -p /app/uploads /app/private
+# Create uploads/private directories and make entrypoint executable
+RUN mkdir -p /app/uploads /app/private \
+    && chown -R node:node /app/uploads /app/private \
+    && chmod +x apps/server/entrypoint.sh
 
 ENV NODE_ENV=production
 ENV DASHBOARD_DIR=/app/dashboard
+ENV npm_config_cache=/tmp/.npm
 
-# Make entrypoint executable
-RUN chmod +x apps/server/entrypoint.sh
+USER node
 
 # Entrypoint: sync DB schema then start server
 CMD ["apps/server/entrypoint.sh"]

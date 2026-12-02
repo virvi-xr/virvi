@@ -89,28 +89,49 @@ describe('platform hook callback safety', () => {
     dispatch.mockClear()
   })
   afterEach(() => app.close())
-  const register = (sceneId: string, callbackUrl: string) =>
-    app.inject({ method: 'POST', url: '/hook/register', payload: { sceneId, callbackUrl, platform: 'secondlife' } })
+  const register = (sceneId: string, callbackUrl: string, token?: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/hook/register',
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
+      payload: { sceneId, callbackUrl, platform: 'secondlife' },
+    })
+
+  it('requires authentication and scene full access on POST /hook/register (LIV-258)', async () => {
+    const owner = await createUser()
+    const stranger = await createUser()
+    const { scene } = await createScene(owner)
+
+    const anon = await register(scene.id, 'https://93.184.216.1/cb')
+    expect(anon.statusCode).toBe(401)
+
+    const cross = await register(scene.id, 'https://93.184.216.1/cb', tokenFor(stranger))
+    expect(cross.statusCode).toBe(404)
+    expect(await db.select().from(platformCallbacks)).toHaveLength(0)
+  })
 
   it('refuses internal callback addresses and stores nothing', async () => {
-    const { scene } = await createScene(await createUser())
-    const res = await register(scene.id, 'http://169.254.169.254/latest')
+    const owner = await createUser()
+    const { scene } = await createScene(owner)
+    const res = await register(scene.id, 'http://169.254.169.254/latest', tokenFor(owner))
     expect(res.statusCode).toBe(400)
     expect(res.json()).toEqual({ error: 'callback_url_not_allowed' })
     expect(await db.select().from(platformCallbacks)).toHaveLength(0)
   })
 
   it('caps distinct callbacks per scene; re-registering an existing URL still works', async () => {
-    const { scene } = await createScene(await createUser())
+    const owner = await createUser()
+    const { scene } = await createScene(owner)
+    const tok = tokenFor(owner)
     await db.insert(platformCallbacks).values(
       Array.from({ length: MAX_CALLBACKS_PER_SCENE }, (_, i) => ({
         sceneId: scene.id, platform: 'secondlife', callbackUrl: `https://93.184.216.${i + 1}/cb`,
       })),
     )
-    const over = await register(scene.id, 'https://93.184.216.200/cb')
+    const over = await register(scene.id, 'https://93.184.216.200/cb', tok)
     expect(over.statusCode).toBe(429)
     expect(over.json()).toEqual({ error: 'too_many_callbacks' })
-    const again = await register(scene.id, 'https://93.184.216.1/cb')
+    const again = await register(scene.id, 'https://93.184.216.1/cb', tok)
     expect(again.statusCode).toBe(200)
   })
 

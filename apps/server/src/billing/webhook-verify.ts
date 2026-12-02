@@ -27,7 +27,7 @@ export async function verifyWebhookEvent(
     }
   }
 
-  if (opts.mode === 'cloud' || opts.nodeEnv === 'production') {
+  if (opts.mode === 'cloud' || opts.mode === 'scalable' || opts.nodeEnv === 'production') {
     return { ok: false, status: 503, error: 'Webhook secret not configured' }
   }
 
