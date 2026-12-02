@@ -19,16 +19,37 @@ import { MoveBeats } from './MoveBeats'
 import { RaffleEntries } from './RaffleEntries'
 import { LinkedHyperfySessions } from './LinkedHyperfySessions'
 import { PairedHeadsets } from './PairedHeadsets'
-import { Badge, PageHeader, PlatformBadge, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
+import { Badge, Dialog, PageHeader, PlatformBadge, Skeleton, Tabs, tableHeadBand, TableScroll } from '@/components/ui'
 import { useInstance } from '@/lib/instance'
 import { canManageBranding } from '@/lib/branding'
 import { BrandingSettings } from './BrandingSettings'
 import { BillingSection } from './BillingSection'
 import { Webhooks } from './Webhooks'
 
+type SettingsTab = 'account' | 'wallets' | 'billing' | 'developer' | 'data'
+const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
+  { id: 'account', label: 'Account & Security' },
+  { id: 'wallets', label: 'Wallets & Devices' },
+  { id: 'billing', label: 'Billing & Orgs' },
+  { id: 'developer', label: 'Developer' },
+  { id: 'data', label: 'Data & Branding' },
+]
+
 export default function SettingsPage() {
   const { user, token, updateUser, signOut } = useAuth()
   const api = useApi()
+  const [activeTab, setActiveTab] = useState<SettingsTab>('account')
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null
+    if (raw && SETTINGS_TABS.some((t) => t.id === raw)) setActiveTab(raw)
+  }, [])
+  const chooseTab = (next: SettingsTab) => {
+    setActiveTab(next)
+    const url = new URL(window.location.href)
+    if (next === 'account') url.searchParams.delete('tab')
+    else url.searchParams.set('tab', next)
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+  }
   const [orgs, setOrgs] = useState<OrgSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
@@ -326,18 +347,19 @@ export default function SettingsPage() {
   if (loading) return <Skeleton />
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <PageHeader crumbs={['System', 'Settings']} title="Settings" subtitle="Your account, organizations, billing and API keys." />
+    <div className="mx-auto max-w-7xl space-y-6">
+      <PageHeader crumbs={['System', 'Settings']} title="Settings" subtitle="Your account, wallets, billing, developer keys, and data backups." />
+
+      <Tabs label="Settings sections" items={SETTINGS_TABS} value={activeTab} onChange={chooseTab} idPrefix="settings-tab" />
 
       {error && (
-        <div className="mb-4 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
+        <div className="rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
           {error}
         </div>
       )}
 
-      {/* Account */}
-      <section className="mb-10">
-        <h2 className="text-lg font-semibold mb-4">Account</h2>
+      {/* Tab 1: Account & Security */}
+      {activeTab === 'account' && (
         <div className="space-y-6">
           {/* Display Name */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
@@ -361,32 +383,12 @@ export default function SettingsPage() {
           </div>
 
           <EmailVerification />
-
-          <LinkedWallets />
-
-          <MoveBeats />
-
-          <RaffleEntries />
-
-          <PrivacySetting />
-
-          <DeleteVisitorData />
-
-          <ExportData />
-
-          <AutomaticBackups />
-
-          <ImportExport />
-
           <NotificationSettings />
-
+          <PrivacySetting />
           <ErrorPromptSetting />
-
           <AssistantActivity />
-
-          <LinkedHyperfySessions />
-
-          <PairedHeadsets />
+          <MoveBeats />
+          <RaffleEntries />
 
           {/* Change Password */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
@@ -432,68 +434,65 @@ export default function SettingsPage() {
               </button>
             </form>
           </div>
-
-          {/* Danger Zone */}
-          <div className="rounded-lg border border-red-900 bg-gray-900 p-6">
-            <h3 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h3>
-            <p className="text-sm text-gray-400 mb-4">
-              Once you delete your account, there is no going back. All your data will be permanently removed, so export it first if you want a copy.
-            </p>
-            <button
-              onClick={openDelete}
-              className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors"
-            >
-              Delete Account
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Delete Account Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div ref={deleteDialog} role="dialog" aria-modal="true" aria-labelledby="delete-account-title" className="w-full max-w-md rounded-lg border border-gray-700 bg-gray-900 p-6 shadow-xl">
-            <h3 id="delete-account-title" className="text-lg font-semibold text-white mb-2">Delete Account</h3>
-            <p className="text-sm text-gray-400 mb-4">
-              {deleteHasPassword === false
-                ? <>This action is irreversible. Type <strong className="text-white">{DELETE_WORD}</strong> to confirm.</>
-                : 'This action is irreversible. Enter your password to confirm.'}
-            </p>
-            {deleteError && (
-              <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
-                {deleteError}
-              </div>
-            )}
-            <input aria-label={deleteHasPassword === false ? `Type ${DELETE_WORD}` : 'Your password'}
-              type={deleteHasPassword === false ? 'text' : 'password'}
-              autoComplete="off"
-              disabled={deleteHasPassword === null}
-              value={deletePassword}
-              onChange={e => setDeletePassword(e.target.value)}
-              placeholder={deleteHasPassword === false ? DELETE_WORD : 'Your password'}
-              className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none mb-4 focus:border-blue-400 border border-gray-800"
-            />
-            <div className="flex justify-end gap-3">
-              <button
-                onClick={closeDelete}
-                className="rounded-md bg-gray-800 px-4 py-2 text-sm font-medium hover:bg-gray-700 transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleDeleteAccount}
-                disabled={deleteLoading || !deleteBody}
-                className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
-              >
-                {deleteLoading ? 'Deleting...' : 'Delete My Account'}
-              </button>
-            </div>
-          </div>
         </div>
       )}
 
-      {/* Your Organizations */}
-      <section>
+      {/* Tab 2: Wallets & Devices */}
+      {activeTab === 'wallets' && (
+        <div className="space-y-6">
+          <LinkedWallets />
+          <PairedHeadsets />
+          <LinkedHyperfySessions />
+        </div>
+      )}
+
+      {/* Delete Account Dialog */}
+      <Dialog open={showDeleteModal} onClose={closeDelete} title="Delete Account" maxWidth="max-w-md">
+        <p className="text-sm text-gray-400 mb-4">
+          {deleteHasPassword === false
+            ? <>This action is irreversible. Type <strong className="text-white">{DELETE_WORD}</strong> to confirm.</>
+            : 'This action is irreversible. Enter your password to confirm.'}
+        </p>
+        {deleteError && (
+          <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
+            {deleteError}
+          </div>
+        )}
+        <input aria-label={deleteHasPassword === false ? `Type ${DELETE_WORD}` : 'Your password'}
+          type={deleteHasPassword === false ? 'text' : 'password'}
+          autoComplete="off"
+          disabled={deleteHasPassword === null}
+          value={deletePassword}
+          onChange={e => setDeletePassword(e.target.value)}
+          placeholder={deleteHasPassword === false ? DELETE_WORD : 'Your password'}
+          className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none mb-4 focus:border-blue-400 border border-gray-800"
+        />
+        <div className="flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={closeDelete}
+            className="rounded-md bg-gray-800 px-4 py-2 text-sm font-medium hover:bg-gray-700 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleDeleteAccount}
+            disabled={deleteLoading || !deleteBody}
+            className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
+          >
+            {deleteLoading ? 'Deleting...' : 'Delete My Account'}
+          </button>
+        </div>
+      </Dialog>
+
+      {/* Tab 3: Billing & Orgs */}
+      {activeTab === 'billing' && (
+        <div className="space-y-8">
+          <BillingSection />
+
+          {/* Your Organizations */}
+          <section>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">Your Organizations</h2>
           <button onClick={() => setShowCreate(!showCreate)}
@@ -600,17 +599,17 @@ export default function SettingsPage() {
             ))}
           </div>
         )}
-      </section>
+          </section>
+        </div>
+      )}
 
-      {/* Branding: self-hosted installs, instance admins only */}
-      {canManageBranding(instance?.mode, user?.role) && <BrandingSettings />}
+      {/* Tab 4: Developer (API Keys, Webhooks, Platform Hooks) */}
+      {activeTab === 'developer' && (
+        <div className="space-y-8">
+          <Webhooks />
 
-      <BillingSection />
-
-      <Webhooks />
-
-      {/* API Keys */}
-      <section className="mt-10">
+          {/* API Keys */}
+          <section>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold">API Keys</h2>
           <button onClick={() => { setShowCreateKey(!showCreateKey); setCreatedKey(null) }}
@@ -835,6 +834,34 @@ export default function SettingsPage() {
           </TableScroll>
         )}
       </section>
+        </div>
+      )}
+
+      {/* Tab 5: Data, Backups & Branding */}
+      {activeTab === 'data' && (
+        <div className="space-y-6">
+          <AutomaticBackups />
+          <ImportExport />
+          {canManageBranding(instance?.mode, user?.role) && <BrandingSettings />}
+          <ExportData />
+          <DeleteVisitorData />
+
+          {/* Danger Zone */}
+          <div className="rounded-lg border border-red-900 bg-gray-900 p-6">
+            <h3 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h3>
+            <p className="text-sm text-gray-400 mb-4">
+              Once you delete your account, there is no going back. All your data will be permanently removed, so export it first if you want a copy.
+            </p>
+            <button
+              type="button"
+              onClick={openDelete}
+              className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors"
+            >
+              Delete Account
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth'
 import { beatFieldError, beatHref, beatWindow, newBeatHref, type PublicBeat } from '@/lib/beats'
 import { useBeatAvailability } from '@/lib/use-beats'
 import { BeatBadges, BeatsNotice } from './BeatBits'
+import { PrimaryLink } from '@/components/ui'
 
 /** Renders nothing while BEATs are off. */
 export function SceneBeats({ sceneId }: { sceneId: string }) {
@@ -29,7 +30,7 @@ export function SceneBeats({ sceneId }: { sceneId: string }) {
       <div className="mb-4 flex items-center justify-between">
         <h3 className="text-sm font-medium text-gray-300">BEATs</h3>
         {availability.canCreate && (
-          <Link href={newBeatHref(sceneId)} className="rounded-md bg-orange-700 px-3 py-1.5 text-sm text-white hover:bg-orange-800">New BEAT</Link>
+          <PrimaryLink href={newBeatHref(sceneId)} className="px-3 py-1.5 text-sm">New BEAT</PrimaryLink>
         )}
       </div>
       <BeatsNotice a={availability} />

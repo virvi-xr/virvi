@@ -23,17 +23,31 @@
   --color-gray-900: #13161b;
   --color-gray-950: #0b0d10;
 
-  --color-blue-50: #ecfeff;
-  --color-blue-100: #cffafe;
-  --color-blue-200: #a5f3fc;
-  --color-blue-300: #67e8f9;
-  --color-blue-400: #22d3ee;
-  --color-blue-500: #22d3ee;
-  --color-blue-600: #0e7490;
-  --color-blue-700: #155e75;
-  --color-blue-800: #155e75;
-  --color-blue-900: #164e63;
-  --color-blue-950: #083344;
+  /* Semantic brand cyan scale (IA-7 / LIV-266); prefer `brand-*` and `accent-*` in new code. */
+  --color-brand-50: #ecfeff;
+  --color-brand-100: #cffafe;
+  --color-brand-200: #a5f3fc;
+  --color-brand-300: #67e8f9;
+  --color-brand-400: #22d3ee;
+  --color-brand-500: #22d3ee;
+  --color-brand-600: #0e7490;
+  --color-brand-700: #155e75;
+  --color-brand-800: #155e75;
+  --color-brand-900: #164e63;
+  --color-brand-950: #083344;
+
+  /* Legacy alias for existing `blue-*` utility classes across older pages. */
+  --color-blue-50: var(--color-brand-50);
+  --color-blue-100: var(--color-brand-100);
+  --color-blue-200: var(--color-brand-200);
+  --color-blue-300: var(--color-brand-300);
+  --color-blue-400: var(--color-brand-400);
+  --color-blue-500: var(--color-brand-500);
+  --color-blue-600: var(--color-brand-600);
+  --color-blue-700: var(--color-brand-700);
+  --color-blue-800: var(--color-brand-800);
+  --color-blue-900: var(--color-brand-900);
+  --color-blue-950: var(--color-brand-950);
 
   --color-accent: #22d3ee;
   --color-accent-hover: #67e8f9;

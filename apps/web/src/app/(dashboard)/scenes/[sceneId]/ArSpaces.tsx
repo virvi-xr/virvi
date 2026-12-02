@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ringMarkerSvg, type ArFloorView, type ArMarkerView, type ArSpaceView } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { ConfirmAction } from '@/components/ui'
 import { useAuth } from '@/lib/auth'
 import {
   AR_DEFAULT_DIAMETER_MM, AR_MAX_DIAMETER_MM, AR_MIN_DIAMETER_MM, alignmentStatus, friendlyArError, resizeNote, shareUrl, spaceReadiness,
@@ -111,7 +112,15 @@ function MarkerCard({ marker, busy, run }: { marker: ArMarkerView; busy: boolean
           {diameterErr && <span className="text-xs text-red-400">{diameterErr}</span>}
           {!diameterErr && (resized || diameter !== String(marker.diameterMm)) && <span className="text-xs text-yellow-400">{resizeNote(marker)}</span>}
           <span className={`text-xs ${aligned ? 'text-green-400' : 'text-yellow-400'}`}>{aligned ? 'Aligned' : 'Not aligned yet: align it with the Quest app'}</span>
-          <button disabled={busy} onClick={() => { if (confirm('Remove this ARC?')) run(() => api.deleteArMarker(marker.id), { lock: true }) }} className="ml-auto text-xs text-red-400 hover:underline">Remove</button>
+          <ConfirmAction
+            prompt="Remove this ARC?"
+            confirmLabel="Remove"
+            disabled={busy}
+            onConfirm={() => { void run(() => api.deleteArMarker(marker.id), { lock: true }) }}
+            className="ml-auto text-xs text-red-400 underline underline-offset-2 hover:text-red-300"
+          >
+            Remove
+          </ConfirmAction>
         </div>
         <div>
           <label className="block text-xs text-gray-400 mb-1">Where to find it</label>
@@ -156,7 +165,15 @@ function FloorCard({ floor, busy, run }: { floor: ArFloorView; busy: boolean; ru
         <label className="text-xs text-gray-400">Height (m)</label>
         <BlurField type="number" step="0.1" value={String(floor.heightM)} aria-label="Floor height in metres" className={`${input} w-full`} wrap="w-24"
           onSave={(v) => Number.isFinite(Number(v)) && v.trim() !== '' ? run(() => api.updateArFloor(floor.id, { heightM: Number(v) }), { quiet: true }) : 'Height must be a number.'} />
-        <button disabled={busy} onClick={() => { if (confirm(`Remove floor "${floor.name}" and its ARCs?`)) run(() => api.deleteArFloor(floor.id), { lock: true }) }} className="ml-auto text-xs text-red-400 hover:underline">Remove floor</button>
+        <ConfirmAction
+          prompt={`Remove floor "${floor.name}" and its ARCs?`}
+          confirmLabel="Remove floor"
+          disabled={busy}
+          onConfirm={() => { void run(() => api.deleteArFloor(floor.id), { lock: true }) }}
+          className="ml-auto text-xs text-red-400 underline underline-offset-2 hover:text-red-300"
+        >
+          Remove floor
+        </ConfirmAction>
       </div>
       {floor.markers.map((m) => <MarkerCard key={m.id} marker={m} busy={busy} run={run} />)}
       <button disabled={busy} onClick={() => run(() => api.addArMarker(floor.id, { diameterMm: AR_DEFAULT_DIAMETER_MM }), { lock: true })} className={smallBtn}>+ Add ARC</button>
@@ -179,7 +196,15 @@ function SpaceCard({ space, busy, run }: { space: ArSpaceView; busy: boolean; ru
         <BlurField value={space.name} maxLength={200} aria-label="Space name" onSave={(v) => v.trim() ? run(() => api.updateArSpace(space.id, { name: v.trim() }), { quiet: true }) : BLANK} />
         <BlurField value={space.place ?? ''} maxLength={500} placeholder="Place (e.g. address)" aria-label="Place" className={`${input} w-full`} wrap="flex-1 min-w-48"
           onSave={(v) => run(() => api.updateArSpace(space.id, { place: v.trim() || null }), { quiet: true })} />
-        <button disabled={busy} onClick={() => { if (confirm(`Delete AR space "${space.name}"?`)) run(() => api.deleteArSpace(space.id), { lock: true }) }} className="text-xs text-red-400 hover:underline">Delete</button>
+        <ConfirmAction
+          prompt={`Delete AR space "${space.name}"?`}
+          confirmLabel="Delete"
+          disabled={busy}
+          onConfirm={() => { void run(() => api.deleteArSpace(space.id), { lock: true }) }}
+          className="text-xs text-red-400 underline underline-offset-2 hover:text-red-300"
+        >
+          Delete
+        </ConfirmAction>
       </div>
       <div>
         <label className="flex items-center gap-2 text-sm text-gray-200">

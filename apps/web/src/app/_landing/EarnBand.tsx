@@ -9,11 +9,13 @@ export function EarnBand() {
     <section className="border-y border-blue-800 bg-blue-950/60">
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 sm:px-6 md:grid-cols-[1fr_1.4fr]">
         <div>
-          <p className="mb-3 text-sm font-medium text-blue-300">Earn from your scene</p>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium text-blue-300">Earn from your scene</p>
+            <span className="rounded-full bg-blue-400/15 px-2.5 py-0.5 text-xs font-medium text-blue-300">Partner · Early Access</span>
+          </div>
           <h2 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Your scene can pay you</h2>
           <p className="mt-4 max-w-md leading-relaxed text-gray-300">
-            Turn your screens into ad spaces and you're paid for the campaigns we place in your scene. When there's no campaign, Virvi's own
-            ads fill the slot, so it's never a blank panel.
+            Turn your screens into ad spaces ready for partner campaigns configured by Virvi&apos;s team while self-serve payouts are in development. When no partner campaign is running, Virvi&apos;s own house ads keep the slot active.
           </p>
         </div>
         <ul className="grid gap-6 sm:grid-cols-3">

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { getBrowserWallet, useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
-import { Badge, ConfirmAction, PageHeader, PrimaryButton, Skeleton } from '@/components/ui'
+import { Badge, ConfirmAction, PageHeader, PrimaryButton, Skeleton, Tabs } from '@/components/ui'
 import { formatMana, sendMana } from '@/lib/mana'
 import {
   SCOPE_CATEGORY_WORDS, TX_HASH, adminActionMessage, adminManaRows, flagSummary, formatCents, readUnrecordedRefunds, writeUnrecordedRefund,
@@ -182,29 +182,25 @@ function TransferRow({ t, api, onChanged }: { t: ReturnType<typeof adminManaRows
   )
 }
 
-/** What Virvi learns from 👍 / 👎 (LIV-142): the 👎 queue, lessons for the agent, the weekly digest and the default agents; and the example ideas left. */
-function Learning() {
-  const [version, setVersion] = useState(0)
-  const [drafting, setDrafting] = useState(false)
-  return (
-    <>
-      <Feedback drafting={drafting} onLessonDrafted={() => setVersion((v) => v + 1)} />
-      <Lessons version={version} onList={(l) => setDrafting(l.drafting)} />
-      <Digest />
-      <KindDefaults />
-      <ExampleIdeas />
-      <FirstReply />
-    </>
-  )
-}
+type AdminStudioTab = 'overview' | 'moderation' | 'agent' | 'feedback'
+const ADMIN_STUDIO_TABS: readonly { id: AdminStudioTab; label: string }[] = [
+  { id: 'overview', label: 'Help & Designs' },
+  { id: 'moderation', label: 'Flags, Reports & MANA' },
+  { id: 'agent', label: 'Agent Tuning' },
+  { id: 'feedback', label: 'Feedback & Digest' },
+]
 
 /**
  * Admin: everyone's designs (open one to help as Virvi support), accounts the studio flagged for repeatedly sending work that isn't a design (dismiss, or pause their studio
  * access), and mistake reports past a piece's instant refunds (approve or decline).
+ * Organized into 4 lazy tabs (IA-7 / LIV-266) so only the active section mounts and fetches.
  */
 export default function AdminStudioPage() {
   const { user } = useAuth()
   const api = useApi()
+  const [activeTab, setActiveTab] = useState<AdminStudioTab>('overview')
+  const [lessonsVersion, setLessonsVersion] = useState(0)
+  const [drafting, setDrafting] = useState(false)
   const [status, setStatus] = useState<'open' | 'closed'>('open')
   const [flags, setFlags] = useState<AdminStudioFlag[] | null>(null)
   const [reports, setReports] = useState<AdminMistakeReport[] | null>(null)
@@ -215,7 +211,20 @@ export default function AdminStudioPage() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // useApi gives a new object each render, so the effect keys on the role and the tab, not on load itself
+  useEffect(() => {
+    const raw = new URLSearchParams(window.location.search).get('tab') as AdminStudioTab | null
+    if (raw && ADMIN_STUDIO_TABS.some((t) => t.id === raw)) setActiveTab(raw)
+  }, [])
+
+  const chooseTab = (next: AdminStudioTab) => {
+    setActiveTab(next)
+    const url = new URL(window.location.href)
+    if (next === 'overview') url.searchParams.delete('tab')
+    else url.searchParams.set('tab', next)
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+  }
+
+  // useApi gives a new object each render, so the effect keys on the role, tab, and filter status
   const [flagsError, setFlagsError] = useState<string | null>(null)
   const [reportsError, setReportsError] = useState<string | null>(null)
   const [refundsError, setRefundsError] = useState<string | null>(null)
@@ -234,8 +243,8 @@ export default function AdminStudioPage() {
   }
 
   useEffect(() => {
-    if (user?.role === 'admin') load()
-  }, [user?.role, status]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (user?.role === 'admin' && activeTab === 'moderation') load()
+  }, [user?.role, status, activeTab]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
 
@@ -253,20 +262,44 @@ export default function AdminStudioPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Studio flags']}
-        title="Studio flags"
-        subtitle="People asking for help, everyone's designs to open and help with, accounts whose studio messages keep getting turned down as work that isn't a wearable or emote, and mistake reports waiting for a decision."
+        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Studio']}
+        title="Design Studio Admin"
+        subtitle="Help requests, designs, flagged accounts, mistake reports, MANA refunds, and agent tuning."
         actions={<Link href="/admin/studio/gift-codes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Gift codes</Link>}
       />
-      {error && <p className="mb-4 text-sm text-red-400" role="alert">{error}</p>}
 
-      <HelpRequests />
-      <AdminDesigns />
-      <Learning />
+      <Tabs label="Design Studio admin sections" items={ADMIN_STUDIO_TABS} value={activeTab} onChange={chooseTab} idPrefix="admin-studio-tab" />
 
-      <section aria-labelledby="flags-title" className="mt-10">
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+
+      {activeTab === 'overview' && (
+        <div className="space-y-8">
+          <HelpRequests />
+          <AdminDesigns />
+        </div>
+      )}
+
+      {activeTab === 'agent' && (
+        <div className="space-y-8">
+          <KindDefaults />
+          <Lessons version={lessonsVersion} onList={(l) => setDrafting(l.drafting)} />
+          <ExampleIdeas />
+          <FirstReply />
+        </div>
+      )}
+
+      {activeTab === 'feedback' && (
+        <div className="space-y-8">
+          <Feedback drafting={drafting} onLessonDrafted={() => setLessonsVersion((v) => v + 1)} />
+          <Digest />
+        </div>
+      )}
+
+      {activeTab === 'moderation' && (
+        <div>
+          <section aria-labelledby="flags-title">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="flags-title" className="text-lg font-semibold">Flagged accounts</h2>
           <div className="flex gap-1 text-sm">
@@ -409,6 +442,8 @@ export default function AdminStudioPage() {
           </ul>
         )}
       </section>
+        </div>
+      )}
     </div>
   )
 }

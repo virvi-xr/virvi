@@ -10,7 +10,10 @@ export function ArSections() {
   return (
     <>
       <section className="mx-auto max-w-6xl px-4 pb-10 pt-14 sm:px-6 sm:pt-20">
-        <p className="text-sm font-medium uppercase tracking-[0.2em] text-accent">Virvi AR</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm font-medium uppercase tracking-[0.2em] text-accent">Virvi AR</p>
+          <span className="rounded-full bg-blue-400/15 px-2.5 py-0.5 text-xs font-medium text-blue-300">Early Access · Developer Preview</span>
+        </div>
         <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight text-white sm:text-5xl">Your scene, in a real place</h1>
         <div className="mt-6 max-w-2xl space-y-3 text-lg leading-relaxed text-gray-300">
           <p>AR Spaces put your Virvi scene in a real room, life-size.</p>

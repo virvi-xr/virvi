@@ -4,6 +4,7 @@ import { MIN_PRESENT_MAX_MINUTES, RAFFLE_HOST_TERMS, RAFFLE_WINNERS_MAX } from '
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { CopyWallet } from '@/components/CopyWallet'
+import { ConfirmDialog } from '@/components/ui'
 import {
   AUTO_SNAPSHOT_CHOICES, MODE_LABELS, STATUS_LABELS, blankRaffle, confirmAction, drawBody, editBody, entryLabel, fillRules, minutesPresent,
   raffleActions, raffleBody, raffleErrorMessage, raffleFormError, raffleToInput, rulesHost, scheduleLine, spinCountDefault, winnerLabel,
@@ -62,7 +63,7 @@ export function Raffles({ sceneId, sceneName }: { sceneId: string; sceneName: st
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-sm font-medium text-gray-300">Raffles</h2>
-        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-orange-700 px-3 py-1.5 text-sm text-white hover:bg-orange-800">New raffle</button>
+        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">New raffle</button>
       </div>
       {error && <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
       {raffles && raffles.length === 0 && <p className="text-sm text-gray-500">No raffles yet.</p>}
@@ -161,7 +162,7 @@ function RaffleForm({ sceneId, sceneName, editing, onCancel, onCreated }: {
         </label>
       )}
       <div className="flex gap-2">
-        <button type="submit" disabled={busy || blocked !== null} className="rounded-md bg-orange-700 px-3 py-1.5 text-sm text-white hover:bg-orange-800 disabled:opacity-50">{editing ? 'Save changes' : 'Create raffle'}</button>
+        <button type="submit" disabled={busy || blocked !== null} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{editing ? 'Save changes' : 'Create raffle'}</button>
         <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">Back</button>
       </div>
     </form>
@@ -192,9 +193,10 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
   const count = spinCount ?? (r && detail ? spinCountDefault(r.winnersCount, detail.draws.length) : 1)
   const allSnapshots = detail?.snapshots.map((s) => s.id) ?? []
 
-  const act = async (action: keyof typeof ACTION_LABELS) => {
-    const question = confirmAction(action)
-    if (question && !window.confirm(question)) return
+  const [pendingAction, setPendingAction] = useState<{ action: keyof typeof ACTION_LABELS; question: string } | null>(null)
+
+  const runAction = async (action: keyof typeof ACTION_LABELS) => {
+    setPendingAction(null)
     setBusy(true); setError(null); setSpun(null)
     try {
       if (action === 'draw') {
@@ -203,6 +205,12 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
       } else await api.raffleAction(raffleId, action)
       await load()
     } catch (err) { setError(raffleErrorMessage(err)) } finally { setBusy(false) }
+  }
+
+  const act = (action: keyof typeof ACTION_LABELS) => {
+    const question = confirmAction(action)
+    if (question) { setPendingAction({ action, question }); return }
+    void runAction(action)
   }
 
   const toggleSnapshot = (id: string) => setLeftOut((cur) => {
@@ -223,7 +231,17 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
   const canSpin = r?.status === 'open' || r?.status === 'drawn'
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 space-y-6">
-      <button type="button" onClick={onBack} className="text-xs text-orange-400 hover:underline">← All raffles</button>
+      <button type="button" onClick={onBack} className="text-xs text-blue-300 underline underline-offset-2 hover:text-white">← All raffles</button>
+      <ConfirmDialog
+        open={!!pendingAction}
+        title="Confirm raffle action"
+        message={pendingAction?.question ?? ''}
+        confirmLabel={pendingAction ? ACTION_LABELS[pendingAction.action] : 'Confirm'}
+        danger={pendingAction?.action === 'cancel' || pendingAction?.action === 'close'}
+        busy={busy}
+        onClose={() => setPendingAction(null)}
+        onConfirm={() => { if (pendingAction) void runAction(pendingAction.action) }}
+      />
       {error && <div role="alert" className="rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
       {r && detail && (
         <>
@@ -241,7 +259,7 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
               )}
               {raffleActions(r.status).map((a) => (
                 <button key={a} type="button" disabled={busy} onClick={() => act(a)}
-                  className={`rounded-md px-3 py-1.5 text-sm disabled:opacity-50 ${a === 'cancel' || a === 'close' ? 'bg-gray-800 text-gray-300 hover:bg-gray-700' : 'bg-orange-700 text-white hover:bg-orange-800'}`}>
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${a === 'cancel' || a === 'close' ? 'bg-gray-800 text-gray-300 hover:bg-gray-700' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
                   {ACTION_LABELS[a]}
                 </button>
               ))}

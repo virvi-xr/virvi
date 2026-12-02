@@ -46,7 +46,7 @@ import { useParams, useSearchParams } from 'next/navigation'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { DCL_CHANGELOG_URL, hudBehindNote, hudMissingNote, hudRedeployHere, type DclHudStatus } from '@/lib/hud-version'
 import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
-import { LockIcon } from '@/components/icons'
+import { SceneTabBar } from './SceneTabBar'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
 import { sceneTabFromParam } from '@/lib/conversion-bridges'
@@ -2033,31 +2033,17 @@ export default function SceneEditorPage() {
         ? <LockedSection tab="schedules" label="Preset schedules" detail="Make a preset go live on its own at set times. This needs a free account." />
         : <PresetSchedules api={api} sceneId={sceneId} presets={scene.presets.map(p => ({ id: p.id, name: p.name }))} />}
 
-      {/* Tabs: they wrap onto a second row rather than push the page wider than the screen */}
-      <div className="flex flex-wrap gap-1 border-b border-gray-800 pb-px">
-        {TABS.filter(tab => tab.key !== 'code' || codeOpen).map(tab => {
-          const count = PANEL_TABS.has(tab.key) ? 0 : elements.filter(el => el.type === tab.key).length
-          if (sceneTabLocked(tab.key, trial)) {
-            return (
-              <button key={tab.key} type="button" onClick={() => askSceneSignUp(tab.key, tab.label)}
-                className="flex items-center gap-1.5 whitespace-nowrap rounded-t-lg px-4 py-2 text-sm font-medium text-gray-500 transition-colors hover:bg-gray-800/50 hover:text-gray-400">
-                {tab.label} <LockIcon size={13} />
-                <span className="sr-only">(needs a free account)</span>
-              </button>
-            )
-          }
-          return (
-            <button key={tab.key} onClick={() => setActiveTab(tab.key)}
-              className={`whitespace-nowrap px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
-                activeTab === tab.key
-                  ? 'bg-gray-800 text-white border-b-2 border-blue-500'
-                  : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800/50'
-              }`}>
-              {tab.label} {count > 0 && <span className="ml-1 text-xs text-gray-400">({count})</span>}
-            </button>
-          )
-        })}
-      </div>
+      {/* Grouped 5-section Space Editor tabs (IA-7 / LIV-266) */}
+      <SceneTabBar
+        activeTab={activeTab}
+        onSelect={setActiveTab}
+        counts={Object.fromEntries(
+          TABS.filter((t) => !PANEL_TABS.has(t.key)).map((t) => [t.key, elements.filter((el) => el.type === t.key).length]),
+        )}
+        codeOpen={codeOpen}
+        trial={trial}
+        onLocked={askSceneSignUp}
+      />
 
       {/* Moderation tab */}
       {activeTab === 'moderation' && (

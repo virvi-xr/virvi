@@ -23,6 +23,19 @@ export default function AboutPage() {
           <a href="https://github.com/virvi-xr/virvi" className={link}>GitHub</a>.
         </p>
 
+        <h2>Never get locked out again</h2>
+        <p>
+          Before Virvi, our previous hosted tool shut down abruptly and left creators scrambling to migrate — even though the
+          code was open source, self-hosting wasn&apos;t approachable enough when people needed it most. Virvi is designed so you
+          never have to depend on us staying online:
+        </p>
+        <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-gray-300">
+          <li><strong className="text-white">Automatic daily backups:</strong> connect your own S3 or R2 storage in Settings to receive daily archives of your scenes, presets, and media.</li>
+          <li><strong className="text-white">Independent recovery:</strong> use the open-source <code className="rounded bg-gray-900 px-1.5 py-0.5 font-mono text-xs text-blue-300">virvi-recover</code> tool to restore your spaces without virvi.io.</li>
+          <li><strong className="text-white">Verifiable builds:</strong> inspect the exact commit and build digest running in production on our <a href="/transparency/" className={link}>transparency page</a>.</li>
+          <li><strong className="text-white">GPL-3.0 self-hosting:</strong> run the full server and dashboard yourself with Docker Compose from <a href="https://github.com/virvi-xr/virvi" className={link}>GitHub</a>.</li>
+        </ul>
+
         <h2>Team</h2>
         <section aria-labelledby="founder" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
           <h3 id="founder" className="text-lg font-semibold text-white">Steven A. Williams</h3>

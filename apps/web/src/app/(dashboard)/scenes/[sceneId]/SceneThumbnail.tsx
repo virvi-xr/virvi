@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { fileToBase64, type useApi } from '@/lib/api'
+import { ConfirmAction } from '@/components/ui'
 import {
   CENTRED, SCENE_THUMBNAIL_MAX_BYTES, SCENE_THUMBNAIL_MIN, TOO_LARGE_MESSAGE, TOO_SMALL_MESSAGE,
   cropRect, deployNote, maxZoom, outputSize, outputType, paintCrop, pickedFileError, removeConfirm, sourceTooSmall, thumbnailError, type CropPosition,
@@ -124,7 +125,6 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
   }
 
   const remove = async () => {
-    if (!window.confirm(removeConfirm(url ? source : null))) return
     setBusy(true)
     setError('')
     try {
@@ -208,10 +208,15 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
               {url ? 'Replace' : 'Upload thumbnail'}
             </button>
             {url && (
-              <button type="button" onClick={remove} disabled={busy}
-                className="rounded border border-red-900 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950 disabled:opacity-50">
+              <ConfirmAction
+                prompt={removeConfirm(url ? source : null)}
+                confirmLabel="Remove"
+                disabled={busy}
+                onConfirm={() => { void remove() }}
+                className="rounded border border-red-900 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950 disabled:opacity-50"
+              >
                 {busy ? 'Removing…' : 'Remove'}
-              </button>
+              </ConfirmAction>
             )}
           </div>
         </div>

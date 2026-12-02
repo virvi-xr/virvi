@@ -1,17 +1,187 @@
 // Shared dashboard pieces for the graphite + cyan look.
 import Link from 'next/link'
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useDialog } from '@/lib/use-dialog'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { ChevronDownIcon, MoreIcon, PencilIcon, SearchIcon } from './icons'
+
+export const PRIMARY_ACTION_CLASS =
+  'clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50'
 
 /** The page's main call to action: bright cyan with a clipped corner. Use one per page. */
 export function PrimaryButton({ className = '', children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { children: ReactNode }) {
   return (
     <button
       {...rest}
-      className={`clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50 ${className}`}
+      className={`${PRIMARY_ACTION_CLASS} ${className}`}
     >
       {children}
     </button>
+  )
+}
+
+/** PrimaryButton's look on a Next.js `<Link>`. */
+export function PrimaryLink({
+  href,
+  className = '',
+  children,
+  ...rest
+}: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & { href: string; children: ReactNode }) {
+  return (
+    <Link href={href} {...rest} className={`${PRIMARY_ACTION_CLASS} ${className}`}>
+      {children}
+    </Link>
+  )
+}
+
+export type TabItem<T extends string> = {
+  id: T
+  label: string
+  count?: number | string
+  dot?: boolean
+}
+
+/** Accessible roving-tabindex horizontal tab strip shared across Settings, Admin, Events, and Rewards. */
+export function Tabs<T extends string>({
+  label,
+  items,
+  value,
+  onChange,
+  idPrefix = 'tab',
+  className = '',
+}: {
+  label: string
+  items: readonly TabItem<T>[]
+  value: T
+  onChange: (next: T) => void
+  idPrefix?: string
+  className?: string
+}) {
+  return (
+    <div
+      className={`no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-md border border-gray-800 bg-gray-900/60 p-1 text-sm ${className}`}
+      role="tablist"
+      aria-label={label}
+      onKeyDown={rovingKeys}
+    >
+      {items.map((item, i) => {
+        const selected = item.id === value
+        return (
+          <button
+            key={item.id}
+            id={`${idPrefix}-${item.id}`}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            tabIndex={rovingTabIndex(selected, i, true)}
+            onClick={() => onChange(item.id)}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-3 py-1.5 transition-colors ${
+              selected ? 'bg-white/[0.08] font-medium text-white' : 'text-gray-400 hover:text-white'
+            }`}
+          >
+            {item.dot && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+            {item.label}
+            {item.count !== undefined && (
+              <span className="rounded bg-gray-800 px-1.5 py-px font-mono text-[11px] text-gray-300">{item.count}</span>
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Accessible modal dialog built on `useDialog` (Esc close, focus trap, backdrop click). */
+export function Dialog({
+  open,
+  onClose,
+  title,
+  maxWidth = 'max-w-lg',
+  children,
+}: {
+  open: boolean
+  onClose: () => void
+  title: string
+  maxWidth?: string
+  children: ReactNode
+}) {
+  const ref = useDialog(open, onClose)
+  const titleId = useId()
+  if (!open) return null
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className={`w-full ${maxWidth} rounded-lg border border-gray-800 bg-gray-900 p-5 shadow-2xl shadow-black/60 outline-none`}
+      >
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <h2 id={titleId} className="text-base font-semibold text-white">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded px-2 py-0.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** Accessible confirmation modal replacing browser `window.confirm()`. */
+export function ConfirmDialog({
+  open,
+  title = 'Confirm action',
+  message,
+  confirmLabel = 'Confirm',
+  danger = true,
+  busy = false,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean
+  title?: string
+  message: string
+  confirmLabel?: string
+  danger?: boolean
+  busy?: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  return (
+    <Dialog open={open} onClose={onClose} title={title} maxWidth="max-w-md">
+      <p className="text-sm leading-relaxed text-gray-300">{message}</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={busy}
+          className="rounded-md bg-gray-800 px-3.5 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={busy}
+          className={`rounded-md px-3.5 py-2 text-sm font-medium text-white disabled:opacity-50 ${
+            danger ? 'bg-red-600 hover:bg-red-500' : 'bg-blue-600 hover:bg-blue-700'
+          }`}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </Dialog>
   )
 }
 

@@ -13,7 +13,7 @@ import {
   formatWhen, locationLine, paymentNote, pollPayment, reviewSummary, topupKey,
   type BeatAction, type BeatAvailability, type BeatClaimant, type BeatInput, type FieldError, type PublicBeat,
 } from '@/lib/beats'
-import { PageHeader, Skeleton } from '@/components/ui'
+import { ConfirmDialog, PageHeader, Skeleton } from '@/components/ui'
 import { MediaPicker } from '@/components/MediaPicker'
 import { BeatBadges, BeatsGate, FrozenNote } from '@/components/beats/BeatBits'
 import { BeatForm } from '@/components/beats/BeatForm'
@@ -144,14 +144,10 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
     setError({ message: e.message, reload: (err as { body?: { error?: string } })?.body?.error === 'conflict' })
   }
 
-  const act = async (a: BeatAction) => {
-    setNotice(null)
-    if (a === 'edit') { setFormError(null); setMode({ kind: 'edit' }); return }
-    if (a === 'change_image') { setMode({ kind: 'image' }); return }
-    if (a === 'pay') { setMode({ kind: 'pay' }); return }
-    if (a === 'raise_cap') { setMode({ kind: 'raise', cap: null }); return }
-    const question = confirmBeatAction(a, beat)
-    if (question && !window.confirm(question)) return
+  const [pendingAction, setPendingAction] = useState<{ action: BeatAction; question: string } | null>(null)
+
+  const executeBeatAction = async (a: BeatAction) => {
+    setPendingAction(null)
     setBusy(true); setError(null)
     try {
       if (a === 'cancel') {
@@ -168,6 +164,17 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       }
     } catch (err) { fail(err) }
     setBusy(false)
+  }
+
+  const act = (a: BeatAction) => {
+    setNotice(null)
+    if (a === 'edit') { setFormError(null); setMode({ kind: 'edit' }); return }
+    if (a === 'change_image') { setMode({ kind: 'image' }); return }
+    if (a === 'pay') { setMode({ kind: 'pay' }); return }
+    if (a === 'raise_cap') { setMode({ kind: 'raise', cap: null }); return }
+    const question = confirmBeatAction(a, beat)
+    if (question) { setPendingAction({ action: a, question }); return }
+    void executeBeatAction(a)
   }
 
   const remove = async (c: BeatClaimant) => {
@@ -229,6 +236,16 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       {beat.artStatus === 'pending' && after && <p role="status" className="text-sm text-gray-400">{ART_PENDING}</p>}
       {beat.retired && <p role="note" className="rounded-md border border-gray-700 bg-gray-950 px-4 py-2 text-sm text-gray-300">{BEAT_RETIRED_NOTE}</p>}
       <FrozenNote locked={beatLocked(beat)} />
+      <ConfirmDialog
+        open={!!pendingAction}
+        title="Confirm BEAT action"
+        message={pendingAction?.question ?? ''}
+        confirmLabel={pendingAction ? ACTION_LABELS[pendingAction.action] : 'Confirm'}
+        danger={pendingAction?.action === 'cancel' || pendingAction?.action === 'end_early'}
+        busy={busy}
+        onClose={() => setPendingAction(null)}
+        onConfirm={() => { if (pendingAction) void executeBeatAction(pendingAction.action) }}
+      />
 
       {mode.kind === 'edit' && (
         <>
