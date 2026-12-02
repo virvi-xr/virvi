@@ -13,7 +13,8 @@ export type PlanLimits = {
 export type Plan = { tier: PlanTier; limits: PlanLimits; price: { amountCents: number; currency: string; interval: string | null } | null; available: boolean }
 
 export const TIER_ORDER: PlanTier[] = ['free', 'creator', 'pro', 'studio', 'enterprise']
-export const tierName = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+/** Display name for a plan tier (`studio` displays as Scale to avoid colliding with Design Studio, LIV-260). */
+export const tierName = (t: string) => (t === 'studio' ? 'Scale' : t.charAt(0).toUpperCase() + t.slice(1))
 
 /** "$19 / month", "$190 / year", "€9"; null without a price. */
 export function priceLabel(price: Plan['price']): string | null {

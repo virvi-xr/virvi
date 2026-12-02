@@ -1,0 +1,71 @@
+'use client'
+import { Suspense } from 'react'
+import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
+import { pillarTabsFor, under } from '@/lib/nav'
+import { trialNav } from '@/lib/trial'
+import { LockIcon } from './icons'
+
+type Props = {
+  pathname: string
+  beatsOn: boolean
+  trial: boolean
+  onLocked: (href: string, label: string) => void
+}
+
+function PillarTabsInner({ pathname, beatsOn, trial, onLocked }: Props) {
+  const searchParams = useSearchParams()
+  // Detail views rendered inline via `?id=` (scenes, events, drops, assets) don't need top-level pillar sub-tabs
+  if (searchParams.get('id')) return null
+  const group = pillarTabsFor(pathname, { beatsOn })
+  if (!group) return null
+
+  return (
+    <div className="mx-auto max-w-7xl">
+      <nav aria-label={group.label} className="no-scrollbar -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-gray-800 px-1">
+        {group.tabs.map((t) => {
+          const open = trial ? trialNav(t.href) : { href: t.href, demo: false }
+          if (!open) {
+            return (
+              <button
+                key={t.href}
+                type="button"
+                onClick={() => onLocked(t.href, t.label)}
+                className="-mb-px inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm text-gray-500 transition-colors hover:text-gray-300"
+              >
+                {t.label}
+                <LockIcon size={13} />
+                <span className="sr-only">(needs a free account)</span>
+              </button>
+            )
+          }
+          const active = under(pathname, open.href)
+          return (
+            <Link
+              key={t.href}
+              href={open.href}
+              aria-current={active ? 'page' : undefined}
+              className={`-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-sm transition-colors ${active ? 'border-accent text-white' : 'border-transparent text-gray-400 hover:text-white'}`}
+            >
+              {t.label}
+              {open.demo && (
+                <span className="rounded border border-gray-700 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-gray-400">
+                  Demo
+                </span>
+              )}
+            </Link>
+          )
+        })}
+      </nav>
+    </div>
+  )
+}
+
+/** Pillar-level sub-navigation rendered at the top of grouped workspace pages (LIV-260). */
+export function PillarTabs(props: Props) {
+  return (
+    <Suspense fallback={null}>
+      <PillarTabsInner {...props} />
+    </Suspense>
+  )
+}

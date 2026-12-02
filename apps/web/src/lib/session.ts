@@ -42,7 +42,7 @@ export function readTrialSession(token: string, now: number): boolean {
 export function trialAllows(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '')
   if (p === '/studio' || p.startsWith('/studio/')) return true
-  if (p === '/scenes' || p === '/import' || p === '/virvi-cities') return true
+  if (p === '/scenes' || p === '/spaces' || p === '/import' || p === '/virvi-cities') return true
   // `/scenes/new` and `/scenes/<id>`
   if (/^\/scenes\/[^/]+$/.test(p)) return true
   return /^\/demo\/[^/]+$/.test(p)

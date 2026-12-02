@@ -217,9 +217,9 @@ export default function PrivacyPage() {
           If you share a stream as a community stream, Virvi stores what you send (the stream, its name, description, thumbnail link, rating and usual schedule), your agreement to the sharing text and when you agreed, and Virvi&apos;s review decisions and notes. Venues browsing community streams see the stream&apos;s name, details and your display name, never your stream key or an outside stream&apos;s link. Virvi tries an outside link when you send it, and every minute once it&apos;s approved, to check it plays; those checks come from Virvi&apos;s server and carry nothing about any visitor. Your stream&apos;s card shows you the names of the venues that list it, and a count of the visitors in the venues playing it now: a number only, never who, and visitors who turned analytics off aren&apos;t in it. Withdrawing a stream takes it off the list; deleting your account deletes it.
         </p>
 
-        <h2>Virvi Spaces on Quest</h2>
+        <h2>Virvi AR on Quest</h2>
         <p>
-          Virvi Spaces is the Meta Quest app that shows a Virvi space in your room. It talks to virvi.io. Pictures, videos and 3D models in a space load from wherever its owner hosts them, which may be outside virvi.io; those hosts see the headset's network address like any website would.
+          Virvi AR is the Meta Quest app that shows a Virvi space in your room. It talks to virvi.io. Pictures, videos and 3D models in a space load from wherever its owner hosts them, which may be outside virvi.io; those hosts see the headset&apos;s network address like any website would.
         </p>
         <ul className="list-disc pl-5">
           <li>

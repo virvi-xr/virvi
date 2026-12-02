@@ -39,7 +39,7 @@ function DropsContent() {
   if (!availability.enabled) {
     return (
       <div className="mx-auto max-w-7xl">
-        <PageHeader crumbs={['Workspace', 'Drops']} title="Drops" subtitle="Give wearables to the people who visit your scenes." />
+        <PageHeader crumbs={['Rewards', 'Drops']} title="Drops" subtitle="Give wearables to the people who visit your spaces." />
         <p role="note" className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300">{GIVEAWAYS_OFF}</p>
       </div>
     )
@@ -89,16 +89,16 @@ function GiveawayList() {
   return (
     <>
       <PageHeader
-        crumbs={['Workspace', 'Drops']}
+        crumbs={['Rewards', 'Drops']}
         title="Drops"
         count={giveaways ? countLabel(giveaways.length) : undefined}
-        subtitle="Give wearables to the people who visit your scenes. Each giveaway has its own wallet that mints them."
-        actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> Create giveaway</PrimaryButton>}
+        subtitle="Give wearables to the people who visit your spaces. Each drop has its own wallet that mints them."
+        actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> Create drop</PrimaryButton>}
       />
 
       {showCreate && (
         <form onSubmit={create} className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <input aria-label="Giveaway name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Giveaway name"
+          <input aria-label="Drop name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Drop name"
             maxLength={80} autoFocus
             className="min-w-56 flex-1 rounded-md border border-gray-800 bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400" />
           {admin && (
@@ -118,7 +118,7 @@ function GiveawayList() {
       {!giveaways ? (
         error ? null : <Skeleton />
       ) : giveaways.length === 0 ? (
-        <EmptyState icon={<GiftIcon size={40} />} title="No giveaways yet" body="Create one, pick the wearables, and visitors claim them in your scenes." />
+        <EmptyState icon={<GiftIcon size={40} />} title="No drops yet" body="Create one, pick the wearables, and visitors claim them in your spaces." />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {giveaways.map((g) => {

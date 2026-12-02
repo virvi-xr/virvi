@@ -32,19 +32,18 @@ export const designChoice = (d: Pick<StudioDesign, 'kind' | 'sceneShape'>): Desi
 /** What a design is called on its card: Wearable, Emote, Building or Decor. */
 export const designKindLabel = (d: Pick<StudioDesign, 'kind' | 'sceneShape'>) => choiceLabel(designChoice(d))
 
-/** The Studio's tabs (LIV-200): Scenes, one per design choice, and All designs (/studio with no kind). */
+/** Design Studio's tabs (LIV-200, LIV-260): All designs and one per design choice. */
 export type DesignTab = DesignChoice | 'all'
-export type StudioTab = 'scenes' | DesignTab
+export type StudioTab = DesignTab
 export const STUDIO_TABS: { tab: StudioTab; label: string; href: string }[] = [
-  { tab: 'scenes', label: 'Scenes', href: '/scenes' },
+  { tab: 'all', label: 'All designs', href: '/studio' },
   { tab: 'wearable', label: 'Wearables', href: '/studio?kind=wearable' },
   { tab: 'emote', label: 'Emotes', href: '/studio?kind=emote' },
   { tab: 'building', label: 'Buildings', href: '/studio?kind=building' },
   { tab: 'decor', label: 'Decor', href: '/studio?kind=decor' },
-  { tab: 'all', label: 'All designs', href: '/studio' },
 ]
-/** The tabs to show: only Scenes where the Design Studio is off. */
-export const visibleStudioTabs = (designs: boolean) => (designs ? STUDIO_TABS : STUDIO_TABS.filter((t) => t.tab === 'scenes'))
+/** The tabs to show: Design Studio's tabs where the Design Studio is on. */
+export const visibleStudioTabs = (designs: boolean) => (designs ? STUDIO_TABS : [])
 /** The designs tab a `?kind=` names; none or an unknown one is All designs. */
 export function designTabFor(kind: string | null | undefined): DesignTab {
   return DESIGN_CHOICES.some(([c]) => c === kind) ? (kind as DesignChoice) : 'all'

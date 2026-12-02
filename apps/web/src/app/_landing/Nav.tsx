@@ -7,10 +7,12 @@ export function Nav({ onAdvertise, onTry }: { onAdvertise: () => void; onTry: ()
     <header className="border-b border-gray-800">
       <nav className="mx-auto flex max-w-6xl items-center gap-5 px-4 py-4 sm:px-6">
         <a href="/" className="shrink-0"><img src="/virvi-logo-light.svg" alt="Virvi" className="h-7 w-auto" /></a>
-        <div className="hidden flex-1 items-center gap-6 text-sm text-gray-400 md:flex">
-          <a href="/#features" className="hover:text-white">Features</a>
+        <div className="hidden flex-1 items-center gap-5 text-sm text-gray-400 md:flex">
+          <a href="/whats-on/" className="hover:text-white">What&apos;s on</a>
+          <a href="/cities/" className="hover:text-white">Virvi City</a>
           <a href="/beat/" className="hover:text-white">BEATs</a>
-          <a href="/whats-on/" className="hover:text-white">What's on</a>
+          <a href="/ar/" className="hover:text-white">AR</a>
+          <a href="/transparency/" className="hover:text-white">Transparency</a>
           <button type="button" onClick={onAdvertise} className="hover:text-white">Advertise</button>
           {docs && <a href={docs} className="hover:text-white">Docs</a>}
         </div>

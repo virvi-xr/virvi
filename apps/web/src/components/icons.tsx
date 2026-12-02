@@ -51,3 +51,4 @@ export const TrashIcon = (p: IconProps) => <Icon {...p}><path d="M4 7h16M10 11v6
 export const SyncIcon = (p: IconProps) => <Icon {...p}><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" /><path d="M20 20v-4h-4" /></Icon>
 export const CityIcon = (p: IconProps) => <Icon {...p}><path d="M3 21h18" /><path d="M5 21V10h5v11M10 21V4h6v17M16 21v-8h3v8" /><path d="M12.5 8h1M12.5 11.5h1M12.5 15h1M7 13.5h1M7 17h1" /></Icon>
 export const BellIcon = (p: IconProps) => <Icon {...p}><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15Z" /><path d="M10 21h4" /></Icon>
+export const MenuIcon = (p: IconProps) => <Icon {...p}><path d="M4 7h16M4 12h16M4 17h16" /></Icon>

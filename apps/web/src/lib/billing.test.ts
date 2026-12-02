@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { checkoutReturnNote, planFeatures, priceLabel, upgradesFrom, type Plan, type PlanLimits } from './billing'
+import { checkoutReturnNote, planFeatures, priceLabel, tierName, upgradesFrom, type Plan, type PlanLimits } from './billing'
 
 const free: PlanLimits = {
   scenes: null, storageBytes: 500 * 1024 * 1024, deploymentsPerMonth: 0, customAssetUploads: 0, hyperfyInstances: 1, streamMinutes: 0,
@@ -35,6 +35,13 @@ describe('billing plans', () => {
     expect(upgradesFrom('free', plans).map((p) => p.tier)).toEqual(['creator', 'pro', 'studio', 'enterprise'])
     expect(upgradesFrom('pro', plans).map((p) => p.tier)).toEqual(['studio', 'enterprise'])
     expect(upgradesFrom('enterprise', plans)).toEqual([])
+  })
+  it('displays the studio billing tier as Scale to avoid colliding with Design Studio', () => {
+    expect(tierName('free')).toBe('Free')
+    expect(tierName('creator')).toBe('Creator')
+    expect(tierName('pro')).toBe('Pro')
+    expect(tierName('studio')).toBe('Scale')
+    expect(tierName('enterprise')).toBe('Enterprise')
   })
   it('says what happened when coming back from checkout', () => {
     expect(checkoutReturnNote('success')).toMatch(/being updated/)

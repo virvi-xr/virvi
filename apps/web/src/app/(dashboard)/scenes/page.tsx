@@ -6,7 +6,6 @@ import { useEffect, useState, Suspense } from 'react'
 import Link from 'next/link'
 import SceneEditorPage from './[sceneId]/client'
 import { ArrowUpRightIcon, CheckIcon, CopyIcon, GridIcon, ListIcon, PlusIcon, ScenesIcon, TrashIcon, UploadIcon } from '@/components/icons'
-import { StudioTabs } from '@/components/studio/StudioTabs'
 import { GettingStarted } from '@/components/GettingStarted'
 import { DeleteSceneDialog } from '@/components/scenes/DeleteSceneDialog'
 import { RecentlyDeleted } from '@/components/scenes/RecentlyDeleted'
@@ -133,12 +132,11 @@ function ScenesContent() {
 
   return (
     <div className="mx-auto max-w-7xl">
-      <StudioTabs active="scenes" />
       <PageHeader
-        crumbs={['Studio', 'Scenes']}
-        title="Scenes"
+        crumbs={['Workspace', 'Spaces']}
+        title="Spaces"
         count={loading ? undefined : countLabel(scenes.length)}
-        subtitle="Manage your virtual worlds."
+        subtitle="Manage your virtual worlds and scenes."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {actions.includes('blank') && (

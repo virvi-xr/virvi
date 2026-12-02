@@ -9,20 +9,22 @@ import { signinPath } from '@/lib/landing-route'
 import { isInvitePath } from '@/lib/studio-people'
 import { navActive } from '@/lib/nav'
 import { useBeatAvailability } from '@/lib/use-beats'
+import { useStudioAvailable } from '@/lib/use-studio'
 import { beatsExplainerFor, beatsNavVisible } from '@/lib/beats'
 import { GoToBeat } from '@/components/beats/GoToBeat'
 import { VerifyEmailBanner } from '@/components/VerifyEmailBanner'
 import { TermsGate } from '@/components/TermsGate'
 import { PrivacyGate } from '@/components/PrivacyGate'
+import { MobileNavDrawer } from '@/components/MobileNavDrawer'
+import { PillarTabs } from '@/components/PillarTabs'
 import Link from 'next/link'
 import { BrandMark } from '@/components/BrandMark'
 import { NotificationBell } from '@/components/NotificationBell'
 import { AssistantButton, useAssistantAccess, useAssistantOpenRequest, useAssistantShortcut } from '@/components/assistant/AssistantButton'
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
-import { ASSET_LIBRARY, MEDIA_LIBRARY } from '@/lib/libraries'
 import {
-  BroadcastIcon, CalendarIcon, ChartIcon, CityIcon, CubeIcon, GearIcon, GiftIcon, HomeIcon, LayersIcon, LockIcon, MediaIcon,
-  MedalIcon, ShieldIcon, SparkleIcon, SyncIcon, BugIcon, BookIcon, HangerIcon,
+  ArrowUpRightIcon, BookIcon, BugIcon, CalendarIcon, ChartIcon, GearIcon, GiftIcon, HangerIcon, LayersIcon, LockIcon,
+  MenuIcon, ScenesIcon, ShieldIcon, SparkleIcon,
 } from '@/components/icons'
 import { siteLinks } from '@/lib/site'
 import { reporter } from '@/lib/errors/reporter'
@@ -31,35 +33,23 @@ import { reporter } from '@/lib/errors/reporter'
 type NavItem = { href: string; label: string; icon: (p: { size?: number }) => React.ReactElement; description?: string }
 type NavSection = { label: string; items: NavItem[] }
 
-const baseNavSections: NavSection[] = [
-  {
-    label: 'Workspace',
-    items: [
-      { href: '/command-center', label: 'Command Center', icon: HomeIcon },
-      // Studio opens on its first tab, Scenes; its design tabs show where the Design Studio is on (StudioTabs)
-      { href: '/scenes', label: 'Studio', icon: SparkleIcon, description: 'Scenes, wearables, emotes, buildings and decor' },
-      { href: '/sync', label: 'Sync', icon: SyncIcon, description: 'Where each scene runs and its deploys' },
-      { href: '/events', label: 'Events', icon: CalendarIcon },
-      { href: '/drops', label: 'Drops', icon: GiftIcon, description: 'Giveaways and other rewards' },
-      { href: '/ar-apps', label: 'AR', icon: CubeIcon, description: 'AR Spaces and the Virvi apps' },
-      { href: '/virvi-cities', label: 'Cities', icon: CityIcon, description: 'Virvi cities to visit' },
-    ],
-  },
-  {
-    label: 'Tools',
-    items: [
-      { href: '/media', label: MEDIA_LIBRARY.name, icon: MediaIcon, description: MEDIA_LIBRARY.subtitle },
-      { href: '/assets', label: ASSET_LIBRARY.name, icon: LayersIcon, description: ASSET_LIBRARY.subtitle },
-      { href: '/streaming', label: 'Streaming', icon: BroadcastIcon },
-      { href: '/analytics', label: 'Analytics', icon: ChartIcon },
-      { href: '/collection', label: 'Collection', icon: HangerIcon, description: 'What your wallets hold in Decentraland' },
-    ],
-  },
-  { label: 'System', items: [{ href: '/settings', label: 'Settings', icon: GearIcon }] },
+const DESIGN_STUDIO_ITEM: NavItem = {
+  href: '/studio',
+  label: 'Design Studio',
+  icon: SparkleIcon,
+  description: 'AI wearables, emotes, buildings and decor',
+}
+
+const WORKSPACE_ITEMS: NavItem[] = [
+  { href: '/scenes', label: 'Spaces', icon: ScenesIcon, description: 'Scenes, Hyperfy worlds, Sync and AR' },
+  { href: '/events', label: 'Events', icon: CalendarIcon, description: 'Events, Live Console and Streaming' },
+  { href: '/drops', label: 'Rewards', icon: GiftIcon, description: 'Drops and BEATs for your visitors' },
+  { href: '/media', label: 'Library', icon: LayersIcon, description: 'Images, video and 3D models' },
+  { href: '/analytics', label: 'Analytics', icon: ChartIcon, description: 'Visitors, heatmaps and ad impressions' },
 ]
+
+const SYSTEM_ITEMS: NavItem[] = [{ href: '/settings', label: 'Settings', icon: GearIcon }]
 const ADMIN_ITEM: NavItem = { href: '/admin', label: 'Admin', icon: ShieldIcon }
-// Shown only where the server says BEATs are on (LIV-11)
-const BEATS_ITEM: NavItem = { href: '/beats', label: 'BEATs', icon: MedalIcon, description: 'Attendance tokens for your events' }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, loading, logout, signOut, scenePass } = useAuth()
@@ -69,10 +59,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [headsetMoved, setHeadsetMoved] = useState<string | null>(null)
   // The account whose Terms agreement is known, so the privacy notice may follow it
   const [termsAgreedFor, setTermsAgreedFor] = useState<string | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const router = useRouter()
   const pathname = usePathname()
 
-  // A trial has the Studio (Scenes and the design tabs); Analytics, Events and Drops open their demos; everything else stays visible
+  // A trial has Design Studio and Spaces; Analytics, Events and Rewards open their demos; everything else stays visible
   // but locked. It calls no account-only route from here (no scene title, org or notification fetches), and the studio probe
   // is on a route trials may use.
   const trial = !!user?.trial
@@ -81,15 +72,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const toggleAssistant = useCallback(() => setAssistantOpen((v) => !v), [])
   useAssistantShortcut(assistantAccess.state !== 'hidden', toggleAssistant)
   useAssistantOpenRequest(assistantAccess.state !== 'hidden', useCallback(() => setAssistantOpen(true), []))
+  const studioOn = useStudioAvailable()
   const beatsOn = beatsNavVisible(useBeatAvailability(), { trial, scenePass: !!scenePass })
-  const navSections = useMemo(() => {
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
+
+  // Close mobile drawer whenever navigation completes
+  useEffect(() => { setDrawerOpen(false) }, [pathname])
+
+  const navSections = useMemo<NavSection[]>(() => {
     if (scenePass) return []
-    return baseNavSections.map((s) => {
-      if (s.label === 'Workspace') return beatsOn ? { ...s, items: [...s.items, BEATS_ITEM] } : s
-      if (s.label === 'System' && user?.role === 'admin') return { ...s, items: [...s.items, ADMIN_ITEM] }
-      return s
-    })
-  }, [user?.role, scenePass, beatsOn])
+    const workspace = studioOn !== false || trial ? [DESIGN_STUDIO_ITEM, ...WORKSPACE_ITEMS] : WORKSPACE_ITEMS
+    const system = user?.role === 'admin' ? [...SYSTEM_ITEMS, ADMIN_ITEM] : SYSTEM_ITEMS
+    return [
+      { label: 'Workspace', items: workspace },
+      { label: 'System', items: system },
+    ]
+  }, [user?.role, scenePass, studioOn, trial])
 
   useEffect(() => {
     if (!loading && !user) {
@@ -146,12 +144,132 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const here = typeof window === 'undefined' ? pathname : window.location.pathname + window.location.search
   const locked = trial && !trialAllows(pathname)
   const askSignUp = (action: string, label?: string, tab?: 'create' | 'signin') => { openSignUp({ action, ctx: { label }, tab }).catch(() => {}) }
+  const brandHref = trial ? '/studio' : '/scenes'
+
+  const renderSidebarBody = (onNavigate?: () => void) => (
+    <>
+      <nav aria-label="Workspace" className="flex-1 overflow-y-auto px-3 py-4">
+        {navSections.map((section, i) => (
+          <div key={section.label} className={i > 0 ? 'mt-4 border-t border-gray-800 pt-4' : ''}>
+            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">{section.label}</p>
+            {section.items.map(({ href, label, icon: NavIcon, description }) => {
+              const open = trial ? trialNav(href) : { href, demo: false }
+              if (!open) {
+                return (
+                  <button key={href} type="button" title={description} onClick={() => { onNavigate?.(); askSignUp(`nav:${href}`, label) }}
+                    className="relative mb-0.5 flex w-full items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-gray-500 transition-colors hover:bg-white/[0.03] hover:text-gray-300">
+                    <span className="text-gray-600"><NavIcon size={18} /></span>
+                    {label}
+                    <span className="ml-auto text-gray-600"><LockIcon size={14} /></span>
+                    <span className="sr-only">(needs a free account)</span>
+                  </button>
+                )
+              }
+              const active = navActive(pathname, open.href)
+              return (
+                <Link key={href} href={open.href} title={description} aria-current={active ? 'page' : undefined} onClick={onNavigate}
+                  className={`relative mb-0.5 flex items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors ${active ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
+                  {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
+                  <span className={active ? 'text-accent' : 'text-gray-500'}><NavIcon size={18} /></span>
+                  {label}
+                  {open.demo && <span className="ml-auto rounded border border-gray-700 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-gray-400">Demo</span>}
+                </Link>
+              )
+            })}
+          </div>
+        ))}
+
+        {/* Public / Attendee Portal links: kept handy without cluttering primary Creator Workspace */}
+        {!scenePass && (
+          <div className="mt-4 border-t border-gray-800 pt-4">
+            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Portal</p>
+            {!trial && (
+              <Link href="/collection" aria-current={navActive(pathname, '/collection') ? 'page' : undefined} onClick={onNavigate}
+                className={`mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${navActive(pathname, '/collection') ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
+                <span className={navActive(pathname, '/collection') ? 'text-accent' : 'text-gray-500'}><HangerIcon size={16} /></span>
+                My Collection
+              </Link>
+            )}
+            <a href="/whats-on/" className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
+              <span>What&apos;s on</span>
+              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
+            </a>
+            <a href="/cities/" className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
+              <span>Virvi City</span>
+              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
+            </a>
+          </div>
+        )}
+      </nav>
+
+      {/* Help: always here, whatever the session (LIV-66 §4) */}
+      <div className="border-t border-gray-800 px-3 py-2">
+        <p className="px-3 pb-1 pt-1 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Help</p>
+        <a href={siteLinks().docs} target="_blank" rel="noopener"
+          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
+          <span className="text-gray-500"><BookIcon size={17} /></span>
+          Docs
+        </a>
+        <button type="button" onClick={() => { onNavigate?.(); reporter.openReport() }}
+          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
+          <span className="text-gray-500"><BugIcon size={17} /></span>
+          Report a bug
+        </button>
+      </div>
+      <div className="flex items-center gap-3 border-t border-gray-800 px-4 py-3 md:px-6">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-800 text-sm font-semibold text-gray-200">
+          {(user.displayName || '?').trim().charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-gray-100">{user.displayName}</p>
+          {trial ? (
+            <p className="text-xs text-gray-500">
+              <button type="button" onClick={() => { onNavigate?.(); askSignUp('signup') }} className="hover:text-white">Sign up</button>
+              {' · '}
+              <button type="button" onClick={() => { onNavigate?.(); askSignUp('signin', undefined, 'signin') }} className="hover:text-white">Sign in</button>
+            </p>
+          ) : (
+            <button type="button" onClick={signOut} className="text-xs text-gray-500 hover:text-white">Sign out</button>
+          )}
+        </div>
+      </div>
+    </>
+  )
 
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
-      <aside className="flex w-full shrink-0 flex-col border-b border-gray-800 bg-gray-950 md:sticky md:top-0 md:h-screen md:w-64 md:border-b-0 md:border-r">
-        <div className="flex items-center justify-between gap-3 px-4 pt-4 md:px-6 md:pt-5">
-          <BrandMark href={trial ? '/studio' : '/scenes'} />
+      {/* Compact sticky mobile top bar (< md); navigation opens in MobileNavDrawer */}
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-gray-800 bg-gray-950/95 px-4 py-3 backdrop-blur md:hidden">
+        <div className="flex items-center gap-2.5">
+          {!scenePass && (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation"
+              aria-expanded={drawerOpen}
+              className="rounded-md p-1.5 text-gray-300 hover:bg-white/[0.05] hover:text-white"
+            >
+              <MenuIcon size={20} />
+            </button>
+          )}
+          <BrandMark href={brandHref} />
+        </div>
+        {!trial && !scenePass && (
+          <div className="flex items-center gap-1">
+            <AssistantButton access={assistantAccess} open={assistantOpen} onToggle={toggleAssistant} />
+            <NotificationBell />
+          </div>
+        )}
+      </header>
+
+      <MobileNavDrawer open={drawerOpen} onClose={closeDrawer} brandHref={brandHref}>
+        {renderSidebarBody(closeDrawer)}
+      </MobileNavDrawer>
+
+      {/* Desktop sticky sidebar (md+) */}
+      <aside className="hidden shrink-0 flex-col border-r border-gray-800 bg-gray-950 md:sticky md:top-0 md:flex md:h-screen md:w-64">
+        <div className="flex items-center justify-between gap-3 px-6 pt-5">
+          <BrandMark href={brandHref} />
           {/* The bell: signed-in accounts only (a trial has no notifications, and a scene pass may call nothing else) */}
           {!trial && !scenePass && (
             <div className="flex items-center gap-1">
@@ -160,69 +278,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           )}
         </div>
-        <nav className="no-scrollbar flex gap-1 overflow-x-auto px-3 py-3 md:block md:flex-1 md:overflow-y-auto md:px-3 md:py-4">
-          {navSections.map((section, i) => (
-            <div key={section.label} className={`flex gap-1 md:block ${i > 0 ? 'md:mt-3 md:border-t md:border-gray-800 md:pt-3' : ''}`}>
-              <p className="hidden px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500 md:block">{section.label}</p>
-              {section.items.map(({ href, label, icon: NavIcon, description }) => {
-                const open = trial ? trialNav(href) : { href, demo: false }
-                if (!open) {
-                  return (
-                    <button key={href} type="button" title={description} onClick={() => askSignUp(`nav:${href}`, label)}
-                      className="relative flex shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-gray-500 transition-colors hover:bg-white/[0.03] hover:text-gray-300 md:mb-0.5 md:py-1.5">
-                      <span className="text-gray-600"><NavIcon size={18} /></span>
-                      {label}
-                      <span className="ml-auto text-gray-600"><LockIcon size={14} /></span>
-                      <span className="sr-only">(needs a free account)</span>
-                    </button>
-                  )
-                }
-                const active = navActive(pathname, open.href)
-                return (
-                  <Link key={href} href={open.href} title={description} aria-current={active ? 'page' : undefined}
-                    className={`relative flex shrink-0 items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors md:mb-0.5 md:py-1.5 ${active ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
-                    {active && <span className="absolute inset-y-1.5 left-0 hidden w-0.5 rounded-full bg-accent md:block" />}
-                    <span className={active ? 'text-accent' : 'text-gray-500'}><NavIcon size={18} /></span>
-                    {label}
-                    {open.demo && <span className="ml-auto rounded border border-gray-700 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-gray-400">Demo</span>}
-                  </Link>
-                )
-              })}
-            </div>
-          ))}
-        </nav>
-        {/* Help: always here, whatever the session (LIV-66 §4) */}
-        <div className="border-t border-gray-800 px-3 py-2 md:px-3">
-          <p className="hidden px-3 pb-1 pt-1 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500 md:block">Help</p>
-          <a href={siteLinks().docs} target="_blank" rel="noopener"
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm text-gray-400 md:py-1.5 transition-colors hover:bg-white/[0.03] hover:text-white">
-            <span className="text-gray-500"><BookIcon size={18} /></span>
-            Docs
-          </a>
-          <button type="button" onClick={() => reporter.openReport()}
-            className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm text-gray-400 md:py-1.5 transition-colors hover:bg-white/[0.03] hover:text-white">
-            <span className="text-gray-500"><BugIcon size={18} /></span>
-            Report a bug
-          </button>
-        </div>
-        <div className="flex items-center gap-3 border-t border-gray-800 px-4 py-3 md:px-6 md:py-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-800 text-sm font-semibold text-gray-200">
-            {(user.displayName || '?').trim().charAt(0).toUpperCase()}
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-gray-100">{user.displayName}</p>
-            {trial ? (
-              <p className="text-xs text-gray-500">
-                <button type="button" onClick={() => askSignUp('signup')} className="hover:text-white">Sign up</button>
-                {' · '}
-                <button type="button" onClick={() => askSignUp('signin', undefined, 'signin')} className="hover:text-white">Sign in</button>
-              </p>
-            ) : (
-              <button onClick={signOut} className="text-xs text-gray-500 hover:text-white">Sign out</button>
-            )}
-          </div>
-        </div>
+        {renderSidebarBody()}
       </aside>
+
       <AssistantPanel access={assistantAccess} open={assistantOpen} onClose={() => setAssistantOpen(false)} onRefresh={refreshAssistant} />
       <main className="min-w-0 flex-1 px-4 py-5 md:px-10 md:py-8">
         {scenePass && (
@@ -256,6 +314,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <button type="button" onClick={() => setHeadsetMoved(null)} aria-label="Dismiss" className="text-emerald-300 hover:text-white">✕</button>
           </div>
         )}
+        {!scenePass && !locked && (
+          <PillarTabs pathname={pathname} beatsOn={beatsOn} trial={trial} onLocked={(href, label) => askSignUp(`nav:${href}`, label)} />
+        )}
         {locked ? (
           <div className="mx-auto mt-10 max-w-md text-center">
             <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-gray-900 text-gray-400"><LockIcon size={22} /></span>
@@ -264,7 +325,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="mt-5 flex items-center justify-center gap-3">
               <button type="button" onClick={() => askSignUp(`nav:${pathname}`, 'this page')}
                 className="clip-corner bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover">Sign up</button>
-              <Link href="/scenes" className="text-sm text-blue-300 underline">Back to your scenes</Link>
+              <Link href="/scenes" className="text-sm text-blue-300 underline">Back to your spaces</Link>
             </div>
           </div>
         ) : children}

@@ -59,7 +59,8 @@ describe('pages that point to the AR page', () => {
     expect(source('../s/[code]/client.tsx')).toContain('href="/ar/"')
   })
 
-  it('the dashboard has an AR tab', () => {
-    expect(source('../(dashboard)/layout.tsx')).toContain("{ href: '/ar-apps', label: 'AR'")
+  it('the Spaces pillar and public header point to AR', () => {
+    expect(source('../../lib/nav.ts')).toContain("href: '/ar-apps'")
+    expect(source('../_landing/Nav.tsx')).toContain('href="/ar/"')
   })
 })
