@@ -24,7 +24,7 @@ describe('studioNextSteps', () => {
     expect(building[0].title).toContain('build')
     expect(building[0].ctaHref).toBe('/scenes/new?name=Neon+Gallery')
     expect(building[0].secondaryHref).toBe('/library?tab=mine&type=model')
-    expect(building[1].ctaHref).toBe('/virvi-cities')
+    expect(building[1].ctaHref).toBe('/virvi-cities?showcase=Neon+Gallery')
 
     const decor = studioNextSteps({ kind: 'scene', sceneShape: 'decor', designName: 'Lounge Chair', readyCount: 2 })
     expect(decor[0].title).toContain('decor piece')
@@ -48,7 +48,7 @@ describe('studioNextSteps', () => {
     expect(steps.map((s) => s.id)).toEqual(['showcase-event', 'virvi-city'])
     const parsed = parseEventCreatePrefill(new URLSearchParams(steps[0].ctaHref.split('?')[1]))
     expect(parsed?.name).toBe('Moonwalk Showcase')
-    expect(steps[1].ctaHref).toBe('/virvi-cities')
+    expect(steps[1].ctaHref).toBe('/virvi-cities?showcase=Moonwalk')
   })
 })
 

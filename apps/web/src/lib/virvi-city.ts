@@ -1,0 +1,138 @@
+/**
+ * Pure Virvi City rentable showcase & booking helpers (IA-6 / LIV-265).
+ * Kept React-free so timezone-aware validation, overlap checks, and Studio handoff URLs test in Node.
+ */
+import type { VenueRules } from '@virvixr/shared'
+
+export interface PublicBookedSlot {
+  startsAt: string
+  endsAt: string
+  status: 'confirmed' | 'live'
+}
+
+export interface PublicVenue {
+  id: string
+  sceneId: string
+  name: string
+  slug: string
+  description: string | null
+  kind: 'permanent' | 'popup'
+  timezone: string
+  rules: VenueRules
+  thumbnailUrl: string | null
+  platforms: string[]
+  upcomingBooked: PublicBookedSlot[]
+}
+
+export interface MyVenueBooking {
+  id: string
+  venueId: string
+  title: string
+  startsAt: string
+  endsAt: string
+  status: string
+  role: string
+  scopes: string[]
+  venue?: {
+    id: string
+    sceneId: string
+    name: string
+    slug: string
+    timezone: string
+  }
+}
+
+/** Link from Design Studio finalized builds/emotes straight into Virvi City booking. */
+export function showcaseCityHref(designName?: string): string {
+  const clean = designName?.trim().slice(0, 100)
+  if (!clean) return '/virvi-cities'
+  return `/virvi-cities?${new URLSearchParams({ showcase: clean }).toString()}`
+}
+
+/** Read `?showcase=...&venue=...` on `/virvi-cities`. */
+export function parseCityQuery(params: Pick<URLSearchParams, 'get'>): {
+  showcaseName: string
+  venueId: string
+} {
+  return {
+    showcaseName: (params.get('showcase') ?? '').trim().slice(0, 100),
+    venueId: (params.get('venue') ?? '').trim(),
+  }
+}
+
+/** Format a Date as a local `YYYY-MM-DDTHH:MM` string for `<input type="datetime-local">`. */
+export function toDateTimeLocal(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Suggest a default booking window starting at the next clean hour >= 2h from now. */
+export function defaultBookingWindow(now = new Date(), minHours = 1): { startsAt: string; endsAt: string } {
+  const start = new Date(now.getTime() + 2 * 3_600_000)
+  start.setMinutes(0, 0, 0)
+  if (start.getTime() <= now.getTime() + 3_600_000) start.setTime(start.getTime() + 3_600_000)
+  const durationHours = Math.max(2, Math.ceil(minHours))
+  const end = new Date(start.getTime() + durationHours * 3_600_000)
+  return { startsAt: toDateTimeLocal(start), endsAt: toDateTimeLocal(end) }
+}
+
+/**
+ * Validate a proposed booking window against venue rules and existing booked slots
+ * (including setup lead, grace, and buffer minutes matching Postgres's exclusion range).
+ */
+export function validateBookingWindow(input: {
+  title: string
+  startsAtIso: string
+  endsAtIso: string
+  rules: VenueRules
+  bookedSlots: PublicBookedSlot[]
+  now?: Date
+}): string | null {
+  if (!input.title.trim()) return 'Add a title for your booking.'
+  const startMs = Date.parse(input.startsAtIso)
+  const endMs = Date.parse(input.endsAtIso)
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return 'Choose a valid start and end time.'
+  if (endMs <= startMs) return 'End time must be after start time.'
+  const nowMs = (input.now ?? new Date()).getTime()
+  if (endMs <= nowMs) return 'That time slot has already ended.'
+
+  const hours = (endMs - startMs) / 3_600_000
+  if (hours < input.rules.minHours || hours > input.rules.maxHours) {
+    return `Bookings here must be ${input.rules.minHours}–${input.rules.maxHours} hours.`
+  }
+
+  const leadPad = (input.rules.setupLeadMinutes + input.rules.bufferMinutes) * 60_000
+  const tailPad = (input.rules.graceMinutes + input.rules.bufferMinutes) * 60_000
+  const myFrom = startMs - leadPad
+  const myTo = endMs + tailPad
+
+  for (const slot of input.bookedSlots) {
+    const slotFrom = Date.parse(slot.startsAt) - leadPad
+    const slotTo = Date.parse(slot.endsAt) + tailPad
+    if (!Number.isNaN(slotFrom) && !Number.isNaN(slotTo) && myFrom < slotTo && slotFrom < myTo) {
+      return 'That window overlaps an existing booking (including setup and turnover buffer).'
+    }
+  }
+  return null
+}
+
+/** Format a booked slot range cleanly in a target IANA timezone (falls back to browser local). */
+export function formatSlotRange(startsAt: string, endsAt: string, timeZone?: string): string {
+  const s = new Date(startsAt)
+  const e = new Date(endsAt)
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 'Scheduled'
+  try {
+    const dateFmt = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      ...(timeZone ? { timeZone } : {}),
+    })
+    const timeFmt = new Intl.DateTimeFormat(undefined, {
+      timeStyle: 'short',
+      ...(timeZone ? { timeZone } : {}),
+    })
+    return `${dateFmt.format(s)} – ${timeFmt.format(e)}`
+  } catch {
+    return `${s.toLocaleString()} – ${e.toLocaleTimeString()}`
+  }
+}

@@ -1272,6 +1272,17 @@ function useRealApi() {
     getEvents: () => apiFetch<{ events: any[] }>('/api/events'),
     getEventAttendance: (id: string) => apiFetch<EventAttendanceReport>(`/api/events/${encodeURIComponent(id)}/attendance`),
     getEventReport: (id: string) => apiFetch<import('./command-center').EventReport>(`/api/events/${encodeURIComponent(id)}/report`),
+    // Virvi City / Venues & Bookings (IA-6 / LIV-265)
+    getPublicVenues: () => apiFetch<{ venues: import('./virvi-city').PublicVenue[] }>('/api/public/venues'),
+    getMyVenueBookings: () => apiFetch<{ bookings: import('./virvi-city').MyVenueBooking[] }>('/api/venues/bookings/mine'),
+    bookVenue: (venueId: string, data: { title: string; description?: string; startsAt: string; endsAt: string; timezone?: string; createEvent?: boolean }) =>
+      apiFetch<{ booking: any; hostGrant: any; event: { id: string; name: string } | null }>(`/api/venues/${encodeURIComponent(venueId)}/book`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    cancelVenueBooking: (bookingId: string) =>
+      apiFetch<{ booking: any }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST', userAction: true }),
     getEvent: (id: string) => apiFetch<{ event: any; presetSchedules?: import('./event-presets').EventPresetSchedule[]; scenePresets?: import('./event-presets').ScenePresetOption[]; showings?: import('./event-presets').EventShowing[] }>(`/api/events/${id}`),
     createEvent: (data: { name: string; description?: string; startTime?: string; endTime?: string; timezone?: string }) =>
       apiFetch<{ event: any }>('/api/events', { method: 'POST', userAction: true, body: JSON.stringify(data) }),

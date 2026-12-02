@@ -1,0 +1,134 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { db } from '../src/db/connection.js'
+import { eventSceneLinks, sceneDeployments } from '../src/db/schema.js'
+import { resetDb } from './helpers/db.js'
+import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
+
+const H = 3_600_000
+const as = (u: any) => ({ authorization: `Bearer ${tokenFor(u)}` })
+
+describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  beforeEach(async () => { await resetDb(); app = await testApp() })
+  afterEach(() => app.close())
+
+  async function createListedVenue(listed = true) {
+    const admin = await createUser({ role: 'admin' })
+    const { scene } = await createScene(admin, 'Virvi Gallery')
+    await db.insert(sceneDeployments).values([
+      { sceneId: scene.id, platform: 'decentraland', status: 'deployed', deploymentType: 'world', target: 'virvicity.dcl.eth' },
+      { sceneId: scene.id, platform: 'hyperfy', status: 'deployed', deploymentType: 'hosted', target: 'virvi-city' },
+    ])
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/venues',
+      headers: as(admin),
+      payload: {
+        sceneId: scene.id,
+        name: 'Virvi City Gallery',
+        slug: `virvi-gallery-${Math.random().toString(36).slice(2, 7)}`,
+        description: 'Multi-platform showcase space in Virvi City.',
+        timezone: 'America/New_York',
+        isListed: listed,
+      },
+    })
+    expect(res.statusCode).toBe(201)
+    return { admin, scene, venue: res.json().venue }
+  }
+
+  it('serves only listed venues publicly with platforms and anonymized booked slots', async () => {
+    const listed = await createListedVenue(true)
+    await createListedVenue(false)
+
+    const pub = await app.inject({ method: 'GET', url: '/api/public/venues' })
+    expect(pub.statusCode).toBe(200)
+    const list = pub.json().venues
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe(listed.venue.id)
+    expect(list[0].platforms.sort()).toEqual(['decentraland', 'hyperfy'])
+    expect(list[0].upcomingBooked).toEqual([])
+  })
+
+  it('allows verified creators to self-book listed venues, creates a linked Event, blocks overlaps, and lets renter cancel', async () => {
+    const { venue, scene } = await createListedVenue(true)
+    const creator = await createUser()
+    const stranger = await createUser()
+
+    const startsAt = new Date(Date.now() + 24 * H).toISOString()
+    const endsAt = new Date(Date.now() + 26 * H).toISOString()
+
+    const booked = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(creator),
+      payload: {
+        title: 'Neon Jacket Launch',
+        description: 'Showing off my Design Studio collection.',
+        startsAt,
+        endsAt,
+        timezone: 'America/New_York',
+      },
+    })
+    expect(booked.statusCode).toBe(201)
+    const { booking, hostGrant, event } = booked.json()
+    expect(booking.renterUserId).toBe(creator.id)
+    expect(hostGrant.role).toBe('host')
+    expect(event.name).toBe('Neon Jacket Launch')
+
+    const links = await db.select().from(eventSceneLinks).where(eq(eventSceneLinks.eventId, event.id))
+    expect(links.map((l) => l.sceneId)).toEqual([scene.id])
+
+    // Public availability exposes only the booked window (no renter title/wallet)
+    const avail = await app.inject({ method: 'GET', url: `/api/public/venues/${venue.id}/availability` })
+    expect(avail.statusCode).toBe(200)
+    expect(avail.json().bookedSlots).toHaveLength(1)
+    expect(avail.json().bookedSlots[0]).not.toHaveProperty('title')
+    expect(avail.json().bookedSlots[0]).not.toHaveProperty('renterWallet')
+
+    // Overlapping self-serve booking is rejected with 409
+    const clash = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(stranger),
+      payload: {
+        title: 'Overlap Attempt',
+        startsAt: new Date(Date.now() + 25 * H).toISOString(),
+        endsAt: new Date(Date.now() + 27 * H).toISOString(),
+      },
+    })
+    expect(clash.statusCode).toBe(409)
+
+    // Stranger cannot cancel; renter can cancel their own booking
+    const badCancel = await app.inject({
+      method: 'POST',
+      url: `/api/venues/bookings/${booking.id}/cancel`,
+      headers: as(stranger),
+    })
+    expect(badCancel.statusCode).toBe(403)
+
+    const okCancel = await app.inject({
+      method: 'POST',
+      url: `/api/venues/bookings/${booking.id}/cancel`,
+      headers: as(creator),
+    })
+    expect(okCancel.statusCode).toBe(200)
+    expect(okCancel.json().booking.status).toBe('canceled')
+  })
+
+  it('rejects self-serve booking on unlisted venues', async () => {
+    const { venue } = await createListedVenue(false)
+    const creator = await createUser()
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(creator),
+      payload: {
+        title: 'Sneaky',
+        startsAt: new Date(Date.now() + 24 * H).toISOString(),
+        endsAt: new Date(Date.now() + 26 * H).toISOString(),
+      },
+    })
+    expect(res.statusCode).toBe(404)
+  })
+})

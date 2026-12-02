@@ -6,6 +6,7 @@
  * Kept React-free so every rule is unit-tested in Node.
  */
 import type { SceneShape, StudioKind } from './studio'
+import { showcaseCityHref } from './virvi-city'
 
 export interface StudioNextStep {
   id: 'place-in-space' | 'virvi-city' | 'release-event' | 'wearable-drop' | 'showcase-event'
@@ -94,9 +95,9 @@ export function studioNextSteps(input: {
         id: 'virvi-city',
         eyebrow: 'No land required',
         title: 'Showcase it in Virvi City',
-        body: 'Rent a multi-platform apartment, gallery, or storefront in Virvi City to show off your work across Decentraland and Hyperfy without buying land.',
-        ctaLabel: 'Explore Virvi City',
-        ctaHref: '/virvi-cities',
+        body: 'Book a multi-platform apartment, gallery, or storefront in Virvi City to show off your work across Decentraland and Hyperfy without buying land.',
+        ctaLabel: 'Showcase in Virvi City',
+        ctaHref: showcaseCityHref(input.designName),
       },
     ]
   }
@@ -142,9 +143,9 @@ export function studioNextSteps(input: {
       id: 'virvi-city',
       eyebrow: 'No land required',
       title: 'Need a venue? Try Virvi City',
-      body: 'Host your launch inside a ready-to-use multi-platform venue in Virvi City across Decentraland and Hyperfy.',
-      ctaLabel: 'Explore Virvi City',
-      ctaHref: '/virvi-cities',
+      body: 'Book a ready-to-use multi-platform venue slot in Virvi City across Decentraland and Hyperfy.',
+      ctaLabel: 'Showcase in Virvi City',
+      ctaHref: showcaseCityHref(input.designName),
     },
   ]
 }

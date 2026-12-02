@@ -2,11 +2,12 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { and, eq, inArray } from 'drizzle-orm'
 import { VENUE_ROLE_SCOPES, isVenueRole } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { scenes, venues } from '../db/schema.js'
+import { events, eventSceneLinks, scenes, venues } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getBookingGrant, getSceneAccess, isFullAccess } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
 import {
   type CreateVenueInput,
   VenueError,
@@ -116,10 +117,64 @@ export default async function venueRoutes(app: FastifyInstance) {
     }
   })
 
+  // Self-serve booking for listed venues (IA-6 / LIV-265): provisions time-bounded host access,
+  // clones the venue preset, and optionally creates a linked Event ready for Live Console & What's On.
+  app.post<{ Params: { venueId: string }; Body: Record<string, any> }>('/api/venues/:venueId/book', async (request, reply) => {
+    const actor = actorOf(request)
+    if (!actor.userId || !actor.verified) {
+      return reply.status(403).send({ error: 'Verify your account to book a venue' })
+    }
+    if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
+    const venue = await db.query.venues.findFirst({ where: eq(venues.id, request.params.venueId) })
+    if (!venue || !venue.isListed || (await isSceneDeleted(venue.sceneId))) {
+      return reply.status(404).send({ error: 'Venue not found' })
+    }
+    try {
+      const title = typeof request.body?.title === 'string' ? request.body.title.trim().slice(0, 120) : ''
+      const description = typeof request.body?.description === 'string' ? request.body.description.trim().slice(0, 500) : null
+      const timezone = typeof request.body?.timezone === 'string' && request.body.timezone.trim()
+        ? request.body.timezone.trim()
+        : venue.timezone
+      const result = await createBooking({
+        venueId: venue.id,
+        renterUserId: actor.userId,
+        title,
+        startsAt: request.body?.startsAt,
+        endsAt: request.body?.endsAt,
+        createdByUserId: actor.userId,
+      })
+
+      let linkedEvent: typeof events.$inferSelect | null = null
+      if (request.body?.createEvent !== false) {
+        const [ev] = await db
+          .insert(events)
+          .values({
+            ownerId: actor.userId,
+            orgId: request.user.orgId ?? null,
+            name: title,
+            description: description || `Booked at ${venue.name} in Virvi City.`,
+            startTime: result.booking.startsAt,
+            endTime: result.booking.endsAt,
+            timezone,
+          })
+          .returning()
+        await db.insert(eventSceneLinks).values({ eventId: ev.id, sceneId: venue.sceneId })
+        linkedEvent = ev
+      }
+
+      return reply.status(201).send({ ...result, event: linkedEvent })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
   app.post<{ Params: { bookingId: string } }>('/api/venues/bookings/:bookingId/cancel', async (request, reply) => {
     const actor = actorOf(request)
-    if (!(actor.role === 'admin' && actor.verified)) return reply.status(403).send({ error: 'Forbidden' })
+    if (!actor.userId || !actor.verified) return reply.status(403).send({ error: 'Forbidden' })
     try {
+      const existing = await getBookingWithVenue(request.params.bookingId)
+      const isRenter = existing.renterUserId === actor.userId
+      if (actor.role !== 'admin' && !isRenter) return reply.status(403).send({ error: 'Forbidden' })
       return reply.send({ booking: await cancelBooking(request.params.bookingId) })
     } catch (err) {
       return fail(reply, err)
