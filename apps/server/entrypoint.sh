@@ -829,6 +829,13 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE analytics_rollup_hourly ADD COLUMN IF NOT EXISTS sound JSONB NOT NULL DEFAULT '{}'::jsonb\`;
         console.log('[virvi-server] rollup sound column ensured');
       } catch(e) { console.log('[virvi-server] rollup sound column:', e.message); }
+      // Welcome Back apology & VIP invites; matches welcomeBackInvites
+      try {
+        await sql\`CREATE TABLE IF NOT EXISTS welcome_back_invites (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), code TEXT NOT NULL UNIQUE, recipient_name TEXT NOT NULL, recipient_org TEXT, recipient_email TEXT, personal_note TEXT, tier subscription_tier NOT NULL DEFAULT 'studio', duration_months INTEGER NOT NULL DEFAULT 24, summit_vip BOOLEAN NOT NULL DEFAULT true, travel_reimbursement_usd INTEGER NOT NULL DEFAULT 500, card_style TEXT NOT NULL DEFAULT 'vip_pass', redeemed_by_user_id UUID CONSTRAINT welcome_back_invites_redeemed_by_user_id_users_id_fk REFERENCES users(id) ON DELETE SET NULL, redeemed_at TIMESTAMPTZ, summit_rsvp_status TEXT, summit_party_size INTEGER, summit_rsvp_at TIMESTAMPTZ, travel_reimbursement_requested BOOLEAN NOT NULL DEFAULT false, rsvp_contact_email TEXT, summit_signup_id UUID CONSTRAINT welcome_back_invites_summit_signup_id_summit_signups_id_fk REFERENCES summit_signups(id) ON DELETE SET NULL, expires_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ, created_by_user_id UUID CONSTRAINT welcome_back_invites_created_by_user_id_users_id_fk REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())\`;
+        await sql\`CREATE INDEX IF NOT EXISTS welcome_back_invites_redeemed_idx ON welcome_back_invites (redeemed_by_user_id)\`;
+        await sql\`CREATE INDEX IF NOT EXISTS welcome_back_invites_created_idx ON welcome_back_invites (created_at)\`;
+        console.log('[virvi-server] welcome_back_invites table ensured');
+      } catch(e) { console.log('[virvi-server] welcome_back_invites table:', e.message); }
       await sql.end();
     })();
   " 2>&1 || echo "[virvi-server] SQL fallback had errors"

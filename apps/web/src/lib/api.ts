@@ -40,6 +40,7 @@ import type { TermsStatus } from './terms'
 import { PRIVACY_NOTICE_VERSION, type PrivacyDecision, type PrivacyDecisionVia, type PrivacyStatus } from '@virvixr/shared'
 import type { AdminReissueRequest, ProposedReissueFile, ReissueRequest, SafeBatchPreview } from './reissue'
 import { beatApiPath, sceneBeatsPath, type BeatAvailability, type BeatCheckoutResult, type BeatClaimant, type BeatCollection, type BeatQuote, type PublicBeat, type WalletBeats, type beatBody, type beatEditBody, type payBody } from './beats'
+import type { AdminWelcomeBackInvite, AdminWelcomeBackList, BulkInviteRow, PublicWelcomeBackInvite, WelcomeBackCardStyle, WelcomeBackRsvpStatus } from './welcome-back'
 
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
 
@@ -1183,6 +1184,67 @@ function useRealApi() {
     getAdminSummitSignups: () => apiFetch<AdminSummitSignups>('/api/admin/summit/signups'),
     setAdminSummitInPerson: (id: string, status: SummitInPersonStatus) =>
       apiFetch<{ signup: AdminSummitSignup }>(`/api/admin/summit/signups/${encodeURIComponent(id)}/in-person`, { method: 'PUT', body: JSON.stringify({ status }), userAction: true }),
+
+    // Welcome Back apology & VIP invites (redeemer & admin)
+    redeemWelcomeBack: (code: string) =>
+      apiFetch<{
+        ok: true
+        alreadyRedeemedByMe: boolean
+        invite: PublicWelcomeBackInvite
+        subscription: { tier: string; tierLabel: string; currentPeriodEnd: string | null; hasStripeSubscription: boolean }
+      }>(`/api/welcome-back/${encodeURIComponent(code)}/redeem`, { method: 'POST', userAction: true }),
+    rsvpWelcomeBack: (code: string, body: { attendance: WelcomeBackRsvpStatus; partySize?: number; travelReimbursementRequested?: boolean; contactEmail?: string }) =>
+      apiFetch<{ ok: true; invite: PublicWelcomeBackInvite }>(`/api/welcome-back/${encodeURIComponent(code)}/rsvp`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+        userAction: true,
+      }),
+    getAdminWelcomeBackInvites: () => apiFetch<AdminWelcomeBackList>('/api/admin/welcome-back'),
+    createAdminWelcomeBackInvite: (body: {
+      recipientName: string
+      recipientOrg?: string
+      recipientEmail?: string
+      personalNote?: string
+      code?: string
+      tier?: string
+      durationMonths?: number
+      summitVip?: boolean
+      travelReimbursementUsd?: number
+      cardStyle?: WelcomeBackCardStyle
+    }) => apiFetch<{ invite: AdminWelcomeBackInvite }>('/api/admin/welcome-back', { method: 'POST', body: JSON.stringify(body), userAction: true }),
+    bulkCreateAdminWelcomeBackInvites: (body: {
+      items: BulkInviteRow[]
+      defaults?: {
+        tier?: string
+        durationMonths?: number
+        summitVip?: boolean
+        travelReimbursementUsd?: number
+        cardStyle?: WelcomeBackCardStyle
+      }
+    }) => apiFetch<{ created: AdminWelcomeBackInvite[]; errors: Array<{ index: number; recipientName: string; error: string }> }>('/api/admin/welcome-back/bulk', {
+      method: 'POST',
+      body: JSON.stringify(body),
+      userAction: true,
+    }),
+    updateAdminWelcomeBackInvite: (id: string, body: {
+      recipientName?: string
+      recipientOrg?: string | null
+      recipientEmail?: string | null
+      personalNote?: string | null
+      cardStyle?: WelcomeBackCardStyle
+      summitVip?: boolean
+      travelReimbursementUsd?: number
+      revoked?: boolean
+    }) => apiFetch<{ invite: AdminWelcomeBackInvite }>(`/api/admin/welcome-back/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body), userAction: true }),
+    deleteAdminWelcomeBackInvite: (id: string) =>
+      apiFetch<{ ok: true }>(`/api/admin/welcome-back/${encodeURIComponent(id)}`, { method: 'DELETE', userAction: true }),
+    getAdminWelcomeBackQrSvg: async (id: string): Promise<string> => {
+      const res = await fetch(`${API_URL}/api/admin/welcome-back/${encodeURIComponent(id)}/qr.svg`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      })
+      if (!res.ok) throw new Error('Could not generate QR code')
+      return res.text()
+    },
     getAdminAds: (review?: 'pending') => apiFetch<{ ads: AdminAd[] }>(`/api/admin/ads${review ? `?review=${review}` : ''}`),
     reviewAdminAd: (id: string, body: { decision: 'approved'; audience: AdAudience } | { decision: 'rejected'; reason: string }) =>
       apiFetch<{ ad: AdminAd }>(`/api/admin/ads/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),

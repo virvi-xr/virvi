@@ -250,6 +250,16 @@ export async function getSubscription(userId: string) {
     }
   }
 
+  // Complimentary grants (no Stripe subscription) expire cleanly at currentPeriodEnd.
+  if (!sub.stripeSubscriptionId && sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() <= Date.now()) {
+    return {
+      ...sub,
+      tier: 'free' as SubscriptionTier,
+      status: 'canceled' as const,
+      limits: TIER_LIMITS.free,
+    }
+  }
+
   return {
     ...sub,
     tier: sub.tier as SubscriptionTier,

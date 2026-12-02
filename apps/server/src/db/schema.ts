@@ -3818,3 +3818,36 @@ export const assistantUsage = pgTable('assistant_usage', {
 }, (t) => ({
   pk: primaryKey({ columns: [t.userId, t.day] }),
 }))
+
+// ── Welcome Back / Former Client Apology & VIP Invites ────────────────────
+// Personalized single-use codes offering complimentary multi-year Scale access
+// plus a confirmed VIP invite & travel reimbursement for the Virvi Launch Summit.
+export const welcomeBackInvites = pgTable('welcome_back_invites', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  code: text('code').notNull().unique(), // stored uppercase, e.g. 'WB-ALEX-7K9P'
+  recipientName: text('recipient_name').notNull(),
+  recipientOrg: text('recipient_org'),
+  recipientEmail: text('recipient_email'),
+  personalNote: text('personal_note'),
+  tier: subscriptionTierEnum('tier').notNull().default('studio'), // 'studio' = Scale
+  durationMonths: integer('duration_months').notNull().default(24),
+  summitVip: boolean('summit_vip').notNull().default(true),
+  travelReimbursementUsd: integer('travel_reimbursement_usd').notNull().default(500),
+  cardStyle: text('card_style').notNull().default('vip_pass'), // 'vip_pass' | 'note_card'
+  redeemedByUserId: uuid('redeemed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
+  summitRsvpStatus: text('summit_rsvp_status'), // null | 'in_person' | 'online' | 'declined'
+  summitPartySize: integer('summit_party_size'),
+  summitRsvpAt: timestamp('summit_rsvp_at', { withTimezone: true }),
+  travelReimbursementRequested: boolean('travel_reimbursement_requested').notNull().default(false),
+  rsvpContactEmail: text('rsvp_contact_email'),
+  summitSignupId: uuid('summit_signup_id').references(() => summitSignups.id, { onDelete: 'set null' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  redeemedIdx: index('welcome_back_invites_redeemed_idx').on(t.redeemedByUserId),
+  createdIdx: index('welcome_back_invites_created_idx').on(t.createdAt),
+}))
