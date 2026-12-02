@@ -264,6 +264,7 @@ export function WelcomeBackClient() {
         </Link>
         <div className="flex items-center gap-4 text-sm text-gray-400">
           <Link href="/summit" className="hover:text-white">Virvi Summit</Link>
+          <Link href="/continuity" className="hover:text-white">Continuity Policy</Link>
           <Link href="/transparency" className="hover:text-white">Transparency</Link>
           {signedInAccount && (
             <Link href="/scenes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-1.5 text-gray-200 hover:border-gray-700">

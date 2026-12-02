@@ -34,6 +34,7 @@ export default function AboutPage() {
           <li><strong className="text-white">Independent recovery:</strong> use the open-source <code className="rounded bg-gray-900 px-1.5 py-0.5 font-mono text-xs text-blue-300">virvi-recover</code> tool to restore your spaces without virvi.io.</li>
           <li><strong className="text-white">Verifiable builds:</strong> inspect the exact commit and build digest running in production on our <a href="/transparency/" className={link}>transparency page</a>.</li>
           <li><strong className="text-white">GPL-3.0 self-hosting:</strong> run the full server and dashboard yourself with Docker Compose from <a href="https://github.com/virvi-xr/virvi" className={link}>GitHub</a>.</li>
+          <li><strong className="text-white">Clear exit &amp; continuity rules:</strong> read our notice targets, export procedures, and offline recovery runbook on our <a href="/continuity/" className={link}>continuity policy page</a>.</li>
         </ul>
 
         <h2>Team</h2>

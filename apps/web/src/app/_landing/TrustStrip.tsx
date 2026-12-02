@@ -39,6 +39,9 @@ export function TrustStrip() {
             <a href="/transparency/" className="rounded-md border border-gray-700 px-3.5 py-2 font-medium text-gray-200 hover:border-accent hover:text-white">
               Verify live builds
             </a>
+            <a href="/continuity/" className="rounded-md border border-gray-700 px-3.5 py-2 font-medium text-gray-200 hover:border-accent hover:text-white">
+              Continuity &amp; exit policy
+            </a>
             <a href="/about/" className="rounded-md px-3.5 py-2 text-blue-300 underline underline-offset-2 hover:text-white">
               Read our story
             </a>

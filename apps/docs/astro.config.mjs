@@ -48,6 +48,7 @@ export default defineConfig({
           label: 'Self-Hosting',
           autogenerate: { directory: 'self-hosting' },
         },
+        { label: 'Continuity & Exit Policy', link: '/docs/continuity/' },
         { label: 'Privacy', link: '/docs/privacy/' },
         { label: 'Terms of Service', link: '/docs/terms/' },
       ],
