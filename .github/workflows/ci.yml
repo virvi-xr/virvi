@@ -45,6 +45,6 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install pytest
+      - run: pip install pytest pillow
       - working-directory: apps/studio-worker
         run: pytest -q tests/test_scope.py tests/test_agent.py tests/test_keyproxy.py
