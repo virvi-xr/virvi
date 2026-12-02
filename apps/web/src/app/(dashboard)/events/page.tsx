@@ -7,17 +7,27 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
 import { EventShowChecklist } from '@/components/assistant/ShowChecklist'
-import EventAttendance from '@/components/EventAttendance'
 import { ArrowUpRightIcon, CalendarIcon, ChevronDownIcon, PlusIcon } from '@/components/icons'
 import { Badge, EmptyState, InlineDescription, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, Skeleton, type Tone } from '@/components/ui'
 import { countLabel, plural } from '@/lib/format'
 import { dateParts, eventTiming, listEvents, type EventFilter, type EventSort, type EventTiming } from '@/lib/events'
 import { parseEventCreatePrefill } from '@/lib/conversion-bridges'
 import { Discover } from '@/components/events/Discover'
+import { EventLiveConsole } from '@/components/events/EventLiveConsole'
+import { EventReportView } from '@/components/events/EventReportView'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { LinkedListings } from '@/components/events/LinkedListings'
 import { PublishToDecentraland } from '@/components/events/PublishToDecentraland'
 import { ListOnWhatsOn } from '@/components/events/ListOnWhatsOn'
+import {
+  eventLiveHref,
+  eventOverviewHref,
+  eventReportHref,
+  isOngoing,
+  isStartingSoon,
+  parseEventDetailTab,
+  type EventDetailTab,
+} from '@/lib/command-center'
 
 export default function EventsPage() {
   return (
@@ -120,6 +130,16 @@ function EventsContent() {
       <div className="mx-auto max-w-7xl">
         <EventDetail
           eventId={selectedEventId}
+          activeTab={parseEventDetailTab(searchParams.get('tab'))}
+          onTabChange={(next) => {
+            const href =
+              next === 'live'
+                ? eventLiveHref(selectedEventId, prefix)
+                : next === 'report'
+                  ? eventReportHref(selectedEventId, prefix)
+                  : eventOverviewHref(selectedEventId, prefix)
+            router.replace(href)
+          }}
           onDeleted={() => {
             setEvents((prev) => prev.filter((e) => e.id !== selectedEventId))
             router.push(`${prefix}/events`)
@@ -306,7 +326,17 @@ const TIMING_BADGE: Record<EventTiming, [string, Tone]> = {
   unscheduled: ['Unscheduled', 'info'],
 }
 
-function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () => void }) {
+function EventDetail({
+  eventId,
+  activeTab,
+  onTabChange,
+  onDeleted,
+}: {
+  eventId: string
+  activeTab: EventDetailTab
+  onTabChange: (tab: EventDetailTab) => void
+  onDeleted: () => void
+}) {
   const { token } = useAuth()
   const api = useApi()
   const prefix = useDemoPrefix()
@@ -450,6 +480,12 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
   const availableGiveaways = allGiveaways.filter((g) => !linkedGiveawayIds.has(g.id))
 
   const [timingLabel, timingTone] = TIMING_BADGE[eventTiming(event)]
+  const liveHot = isOngoing(event) || isStartingSoon(event)
+  const detailTabs: Array<{ key: EventDetailTab; label: string; dot?: boolean }> = [
+    { key: 'overview', label: 'Overview' },
+    { key: 'live', label: 'Live Console', dot: liveHot },
+    { key: 'report', label: 'Report' },
+  ]
 
   return (
     <div className="space-y-6">
@@ -457,12 +493,57 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
         crumbs={['Workspace', { label: 'Events', href: `${prefix}/events` }, event.name]}
         title={event.name}
         subtitle={event.description || undefined}
-        actions={<Badge tone={timingTone}>{timingLabel}</Badge>}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={timingTone}>{timingLabel}</Badge>
+            {activeTab !== 'live' && liveHot && (
+              <button
+                type="button"
+                onClick={() => onTabChange('live')}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600/20 px-3 py-1.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-600/30"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                Open Live Console
+              </button>
+            )}
+          </div>
+        }
       />
+
+      <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm print:hidden" role="tablist" aria-label="Event workspace" onKeyDown={rovingKeys}>
+        {detailTabs.map((t, i) => (
+          <button
+            key={t.key}
+            id={`event-detail-tab-${t.key}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t.key}
+            tabIndex={rovingTabIndex(activeTab === t.key, i, true)}
+            onClick={() => onTabChange(t.key)}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${activeTab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
+          >
+            {t.dot && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />}
+            {t.label}
+          </button>
+        ))}
+      </div>
 
       {error && <p className="text-sm text-red-400">{error}</p>}
 
-      {/* Edit form */}
+      {activeTab === 'live' && (
+        <EventLiveConsole eventId={eventId} onLinkSpace={() => onTabChange('overview')} />
+      )}
+
+      {activeTab === 'report' && (
+        <EventReportView event={event} />
+      )}
+
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Assistant Shows prep checklist surfaced at the top of Event Overview */}
+          <EventShowChecklist eventId={eventId} />
+
+          {/* Edit form */}
       <form onSubmit={handleUpdate} className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
         <h2 className="text-lg font-semibold">Edit Event</h2>
         <input aria-label="Event name"
@@ -573,15 +654,11 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
 
       <ListOnWhatsOn eventId={eventId} />
 
-      <EventShowChecklist eventId={eventId} />
-
-      <EventAttendance event={event} api={api} />
-
-      {/* Linked giveaways */}
+      {/* Linked drops */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold mb-3">Linked Giveaways</h2>
+        <h2 className="text-lg font-semibold mb-3">Linked Drops</h2>
         {(event.giveawayLinks || []).length === 0 ? (
-          <p className="text-sm text-gray-500">No giveaways linked to this event.</p>
+          <p className="text-sm text-gray-500">No drops linked to this event.</p>
         ) : (
           <ul className="space-y-2 mb-4">
             {(event.giveawayLinks || []).map((link: any) => (
@@ -603,12 +680,12 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
 
         {availableGiveaways.length > 0 && (
           <div className="flex gap-2">
-            <select aria-label="Giveaway to link"
+            <select aria-label="Drop to link"
               value={linkGiveawayId}
               onChange={(e) => setLinkGiveawayId(e.target.value)}
               className="flex-1 rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400 border border-gray-800"
             >
-              <option value="">Select a giveaway to link...</option>
+              <option value="">Select a drop to link...</option>
               {availableGiveaways.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -620,7 +697,7 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
               disabled={!linkGiveawayId || linkingGiveaway}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
             >
-              {linkingGiveaway ? 'Linking...' : 'Link Giveaway'}
+              {linkingGiveaway ? 'Linking...' : 'Link Drop'}
             </button>
           </div>
         )}
@@ -654,6 +731,8 @@ function EventDetail({ eventId, onDeleted }: { eventId: string; onDeleted: () =>
           </div>
         )}
       </div>
+        </div>
+      )}
     </div>
   )
 }

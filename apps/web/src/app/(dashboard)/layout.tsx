@@ -17,6 +17,7 @@ import { TermsGate } from '@/components/TermsGate'
 import { PrivacyGate } from '@/components/PrivacyGate'
 import { MobileNavDrawer } from '@/components/MobileNavDrawer'
 import { PillarTabs } from '@/components/PillarTabs'
+import { LiveEventPill } from '@/components/events/LiveEventPill'
 import Link from 'next/link'
 import { BrandMark } from '@/components/BrandMark'
 import { NotificationBell } from '@/components/NotificationBell'
@@ -315,7 +316,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         )}
         {!scenePass && !locked && (
-          <PillarTabs pathname={pathname} beatsOn={beatsOn} trial={trial} onLocked={(href, label) => askSignUp(`nav:${href}`, label)} />
+          <>
+            <LiveEventPill />
+            <PillarTabs pathname={pathname} beatsOn={beatsOn} trial={trial} onLocked={(href, label) => askSignUp(`nav:${href}`, label)} />
+          </>
         )}
         {locked ? (
           <div className="mx-auto mt-10 max-w-md text-center">

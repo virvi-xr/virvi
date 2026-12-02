@@ -73,18 +73,25 @@ export function useSceneRoom(sceneId: string | null, token: string | null) {
   return { room, connected, sendUpdate, changePreset, sendMessage }
 }
 
+export interface CommandCenterWorld {
+  sceneId: string
+  sceneName: string
+  /** LIV-88; absent from a server that predates it. */
+  sceneThumbnailUrl?: string | null
+  platform: string | null
+  deploymentStatus: string | null
+  deploymentType?: string | null
+  visitorCount: number
+  activePreset: string | null
+  /** IA-4 (LIV-263): human-readable active preset name & pickers for presets/elements. */
+  activePresetName?: string | null
+  presets?: Array<{ id: string; name: string }>
+  elements?: Array<{ id: string; name: string; type: string; enabled: boolean }>
+}
+
 export interface CommandCenterStatus {
   eventId: string | null
-  worlds: Array<{
-    sceneId: string
-    sceneName: string
-    /** LIV-88; absent from a server that predates it. */
-    sceneThumbnailUrl?: string | null
-    platform: string | null
-    deploymentStatus: string | null
-    visitorCount: number
-    activePreset: string | null
-  }>
+  worlds: CommandCenterWorld[]
   aggregate: {
     totalVisitors: number
     worldCount: number

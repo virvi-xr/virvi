@@ -28,6 +28,8 @@ export type VenueEvent =
   | { type: 'raffle_draw'; sceneId: string; draw: PublicDraw }
   /** A scene state key was set or deleted (LIV-158). */
   | { type: 'state_changed'; sceneId: string; key: string; value: unknown; deleted: boolean }
+  /** A live announcement broadcast from the event console (IA-4 / LIV-263). */
+  | { type: 'broadcast_message'; sceneId: string; text: string; color?: string; fontSize?: number }
 
 /** A preset was created, renamed or deleted (the list editors see; switching the live one is preset_changed). */
 export type PresetsChange =

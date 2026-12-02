@@ -1251,9 +1251,9 @@ function useRealApi() {
 
     // Command Center
     getCommandCenterStatus: (eventId: string) =>
-      apiFetch<{ event: any; worlds: any[]; aggregate: { worldCount: number; deployedCount: number } }>(`/api/command-center/${eventId}/status`),
+      apiFetch<{ event: any; worlds: import('./colyseus').CommandCenterWorld[]; aggregate: { totalVisitors?: number; worldCount: number; deployedCount: number } }>(`/api/command-center/${eventId}/status`),
     broadcastToEvent: (eventId: string, data: { action: Record<string, unknown>; targetScenes?: string[] | 'all' }) =>
-      apiFetch<{ dispatched: number; sceneIds: string[] }>(`/api/command-center/${eventId}/broadcast`, { method: 'POST', body: JSON.stringify(data) }),
+      apiFetch<{ dispatched: number; sceneIds: string[]; appliedScenes?: string[] }>(`/api/command-center/${eventId}/broadcast`, { method: 'POST', body: JSON.stringify(data) }),
 
     // Assistant (LIV-155). The streaming calls (send a message, approve a plan) go through assistant/sse.ts instead.
     getAssistantStatus: () => apiFetch<import('@virvixr/shared').AssistantAccess>('/api/assistant/status'),
@@ -1271,6 +1271,7 @@ function useRealApi() {
     // Events
     getEvents: () => apiFetch<{ events: any[] }>('/api/events'),
     getEventAttendance: (id: string) => apiFetch<EventAttendanceReport>(`/api/events/${encodeURIComponent(id)}/attendance`),
+    getEventReport: (id: string) => apiFetch<import('./command-center').EventReport>(`/api/events/${encodeURIComponent(id)}/report`),
     getEvent: (id: string) => apiFetch<{ event: any; presetSchedules?: import('./event-presets').EventPresetSchedule[]; scenePresets?: import('./event-presets').ScenePresetOption[]; showings?: import('./event-presets').EventShowing[] }>(`/api/events/${id}`),
     createEvent: (data: { name: string; description?: string; startTime?: string; endTime?: string; timezone?: string }) =>
       apiFetch<{ event: any }>('/api/events', { method: 'POST', userAction: true, body: JSON.stringify(data) }),

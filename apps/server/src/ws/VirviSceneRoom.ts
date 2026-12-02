@@ -78,6 +78,13 @@ export function roomsForScene(sceneId: string): VirviSceneRoom[] {
   return [...(roomsByScene.get(sceneId) ?? [])]
 }
 
+/** Live non-host visitor sessions connected to active rooms for a scene on this process. */
+export function liveSceneRoomVisitors(sceneId: string): number {
+  let total = 0
+  for (const room of roomsByScene.get(sceneId) ?? []) total += room.liveVisitorCount()
+  return total
+}
+
 /** Ends every lapsed AR hold and tells the scene's editors. Runs every 30 s; exported so tests can pass their own `now`. */
 export function runDraftSweep(now = Date.now()): void {
   for (const { sceneId, sk } of sweepExpired(now)) {
@@ -735,6 +742,15 @@ export class VirviSceneRoom extends Room {
     this.lastAccess.delete(client.sessionId)
   }
 
+  /** Count non-host visitor sessions currently connected to this room. */
+  liveVisitorCount(): number {
+    let count = 0
+    for (const meta of this.clientMeta.values()) {
+      if (meta.clientType !== 'host') count++
+    }
+    return count
+  }
+
   onDispose() {
     VirviSceneRoom.activeRoomCount--
     console.log(`[VirviSceneRoom] Disposed (scene: ${this.sceneId}, active rooms: ${VirviSceneRoom.activeRoomCount})`)
@@ -900,6 +916,16 @@ export class VirviSceneRoom extends Room {
       }
       if (e.type === 'raffle_draw') {
         this.broadcast('raffle_draw', e.draw)
+        return
+      }
+      if (e.type === 'broadcast_message') {
+        this.broadcast('scene_moderator_message', {
+          message: e.text,
+          text: e.text,
+          ...(e.color ? { color: e.color } : {}),
+          ...(typeof e.fontSize === 'number' ? { fontSize: e.fontSize } : {}),
+        })
+        this.broadcast('virvi_notice', { kind: 'announcement', text: e.text })
         return
       }
       this.accessGeneration++

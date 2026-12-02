@@ -13,16 +13,10 @@ import { createRequire } from 'node:module'
 const _require = createRequire(import.meta.url)
 const { Room } = _require('colyseus') as any
 type Client = any
-import { and, eq } from 'drizzle-orm'
-import { liveScene } from '../scenes/live.js'
+import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import {
-  events,
-  eventSceneLinks,
-  scenes,
-  sceneDeployments,
-} from '../db/schema.js'
-import { dispatchPlatformCallbacks } from '../integrations/platform-hooks.js'
+import { events, eventSceneLinks } from '../db/schema.js'
+import { dispatchCrossWorldAction, eventWorldsStatus } from '../realtime/cross-world.js'
 import { verifySessionToken } from '../auth/tokens.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { type Actor } from '../auth/actor.js'
@@ -35,17 +29,6 @@ interface JoinOptions {
   eventId?: string
   userId?: string
   [key: string]: unknown
-}
-
-interface WorldStatus {
-  sceneId: string
-  sceneName: string
-  /** The scene's thumbnail (LIV-88), null when it has none. */
-  sceneThumbnailUrl: string | null
-  platform: string | null
-  deploymentStatus: string | null
-  visitorCount: number
-  activePreset: string | null
 }
 
 export class VirviCommandCenterRoom extends Room {
@@ -93,26 +76,25 @@ export class VirviCommandCenterRoom extends Room {
           .from(eventSceneLinks)
           .where(eq(eventSceneLinks.eventId, this.eventId))
 
-        const sceneIds = await accessibleSceneIds(actor, links.map((l) => l.sceneId))
-        const action = message.action || message.data
-
-        // Fan out to HTTP callbacks for each scene
-        // (WebSocket-connected scenes receive updates through their own rooms;
-        //  this handles non-WS platforms like Second Life)
-        for (const sceneId of sceneIds) {
-          dispatchPlatformCallbacks(sceneId, {
-            action: 'cross_world_update',
-            eventId: this.eventId,
-            ...action,
-          }).catch(() => {})
+        let sceneIds = await accessibleSceneIds(actor, links.map((l) => l.sceneId))
+        if (Array.isArray(message.targetScenes)) {
+          const allowed = new Set(message.targetScenes.filter((id: unknown): id is string => typeof id === 'string'))
+          sceneIds = sceneIds.filter((id) => allowed.has(id))
         }
+        const action = (message.action || message.data || {}) as Record<string, unknown>
+
+        // Fan out to live Colyseus VirviSceneRooms (DCL, Hyperfy, AR) via the venue bus
+        // AND to HTTP platform callbacks (Second Life / custom webhooks).
+        const { appliedScenes } = await dispatchCrossWorldAction(this.eventId, sceneIds, action)
 
         // Broadcast confirmation back to all command center clients
         this.broadcast('cross_world_dispatched', {
           eventId: this.eventId,
           targetScenes: sceneIds,
+          appliedScenes,
           action,
         })
+        await this.broadcastStatus()
       } catch (err) {
         console.error('[VirviCommandCenter] Error dispatching cross-world update:', err)
         client.send('error', { message: 'Failed to dispatch cross-world update' })
@@ -158,51 +140,13 @@ export class VirviCommandCenterRoom extends Room {
     if (this.clients.length === 0) return
 
     try {
-      let worldStatuses: WorldStatus[] = []
-
-      if (this.eventId) {
-        // Event-scoped: get scenes linked to this event
-        const links = await db
-          .select({
-            sceneId: scenes.id,
-            sceneName: scenes.name,
-            sceneThumbnailUrl: scenes.thumbnailUrl,
-            activePreset: scenes.activePresetId,
-          })
-          .from(eventSceneLinks)
-          .innerJoin(scenes, eq(eventSceneLinks.sceneId, scenes.id))
-          .where(and(eq(eventSceneLinks.eventId, this.eventId), liveScene()))
-
-        worldStatuses = await Promise.all(
-          links.map(async (link) => {
-            // Get latest deployment for this scene
-            const deployment = await db.query.sceneDeployments.findFirst({
-              where: eq(sceneDeployments.sceneId, link.sceneId),
-              orderBy: (d, { desc }) => [desc(d.createdAt)],
-            })
-
-            return {
-              sceneId: link.sceneId,
-              sceneName: link.sceneName,
-              sceneThumbnailUrl: link.sceneThumbnailUrl,
-              platform: deployment?.platform || null,
-              deploymentStatus: deployment?.status || null,
-              visitorCount: 0, // TODO: count from active Colyseus room clients
-              activePreset: link.activePreset,
-            }
-          }),
-        )
-      }
-
-      const aggregate = {
-        totalVisitors: worldStatuses.reduce((sum, w) => sum + w.visitorCount, 0),
-        worldCount: worldStatuses.length,
-        deployedCount: worldStatuses.filter((w) => w.deploymentStatus === 'deployed').length,
-      }
+      const { worlds, aggregate } = this.eventId
+        ? await eventWorldsStatus(this.eventId)
+        : { worlds: [], aggregate: { totalVisitors: 0, worldCount: 0, deployedCount: 0 } }
 
       this.broadcast('command_center_status', {
         eventId: this.eventId || null,
-        worlds: worldStatuses,
+        worlds,
         aggregate,
         timestamp: Date.now(),
       })

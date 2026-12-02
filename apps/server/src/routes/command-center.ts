@@ -6,17 +6,11 @@
  */
 
 import { FastifyInstance } from 'fastify'
-import { and, eq } from 'drizzle-orm'
-import { liveScene } from '../scenes/live.js'
+import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import {
-  events,
-  eventSceneLinks,
-  scenes,
-  sceneDeployments,
-} from '../db/schema.js'
+import { events, eventSceneLinks } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
-import { dispatchPlatformCallbacks } from '../integrations/platform-hooks.js'
+import { dispatchCrossWorldAction, eventWorldsStatus } from '../realtime/cross-world.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
 
@@ -45,36 +39,7 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: 'Event not found' })
       }
 
-      // Get all scenes linked to event with latest deployment
-      const links = await db
-        .select({
-          sceneId: scenes.id,
-          sceneName: scenes.name,
-          sceneThumbnailUrl: scenes.thumbnailUrl,
-          activePreset: scenes.activePresetId,
-        })
-        .from(eventSceneLinks)
-        .innerJoin(scenes, eq(eventSceneLinks.sceneId, scenes.id))
-        .where(and(eq(eventSceneLinks.eventId, eventId), liveScene()))
-
-      const worlds = await Promise.all(
-        links.map(async (link) => {
-          const deployment = await db.query.sceneDeployments.findFirst({
-            where: eq(sceneDeployments.sceneId, link.sceneId),
-            orderBy: (d, { desc }) => [desc(d.createdAt)],
-          })
-
-          return {
-            sceneId: link.sceneId,
-            sceneName: link.sceneName,
-            sceneThumbnailUrl: link.sceneThumbnailUrl,
-            platform: deployment?.platform || null,
-            deploymentStatus: deployment?.status || null,
-            deploymentType: deployment?.deploymentType || null,
-            activePreset: link.activePreset,
-          }
-        }),
-      )
+      const { worlds, aggregate } = await eventWorldsStatus(eventId)
 
       return reply.send({
         event: {
@@ -84,10 +49,7 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
           endTime: event.endTime,
         },
         worlds,
-        aggregate: {
-          worldCount: worlds.length,
-          deployedCount: worlds.filter((w) => w.deploymentStatus === 'deployed').length,
-        },
+        aggregate,
       })
     },
   )
@@ -133,20 +95,13 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
         sceneIds = sceneIds.filter((id) => (body.targetScenes as string[]).includes(id))
       }
 
-      // Fan out to all targeted scenes via HTTP callbacks
-      const dispatched = await Promise.allSettled(
-        sceneIds.map((sceneId) =>
-          dispatchPlatformCallbacks(sceneId, {
-            action: 'cross_world_update',
-            eventId,
-            ...body.action,
-          }),
-        ),
-      )
+      // Fan out to live Colyseus scene rooms (DCL/Hyperfy/AR) AND HTTP callbacks (Second Life)
+      const { appliedScenes } = await dispatchCrossWorldAction(eventId, sceneIds, body.action)
 
       return reply.send({
         dispatched: sceneIds.length,
         sceneIds,
+        appliedScenes,
       })
     },
   )

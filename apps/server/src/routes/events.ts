@@ -1,13 +1,30 @@
 import type { FastifyInstance } from 'fastify'
-import { eq, and, inArray, gte, lt, isNull, or, sql } from 'drizzle-orm'
+import { eq, and, inArray, gte, lt, lte, isNull, isNotNull, or, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { analyticsScenes, analyticsSessions, events, eventSceneLinks, eventGiveawayLinks, giveaways, locationSetups, scenePresets, scenes } from '../db/schema.js'
+import {
+  adEvents,
+  analyticsScenes,
+  analyticsSessions,
+  beatClaims,
+  beatScenes,
+  events,
+  eventSceneLinks,
+  eventGiveawayLinks,
+  giveawayClaims,
+  giveaways,
+  locationSetups,
+  raffleDraws,
+  raffles,
+  sceneElements,
+  scenePresets,
+  scenes,
+} from '../db/schema.js'
 import { eventAttendance, type AttendanceSession } from '../analytics/event-attendance.js'
 import { dropEventSchedules, eventPresetSchedules, syncEventSchedules } from '../scenes/preset-schedules.js'
 import { eventShowings, releaseEventShowings, syncEventShowings } from '../scenes/showings.js'
 import { authenticate } from '../middleware/auth.js'
 import { getSceneAccess, hasScope, isFullAccess } from '../auth/permissions.js'
-import { actorFromClaims } from '../auth/actor.js'
+import { actorFromClaims, type Actor } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
 
 interface CreateEventBody {
@@ -28,6 +45,60 @@ interface UpdateEventBody {
 
 /** Who may read and change an event: its owner, or an admin (the rule every event route uses). */
 export const mayUseEvent = (event: { ownerId: string }, user: { id: string; role: string }) => event.ownerId === user.id || user.role === 'admin'
+
+async function loadEventAttendance(
+  eventId: string,
+  from: Date,
+  to: Date,
+  actor: Actor,
+) {
+  if (to <= from) return eventAttendance(from, from, [], 0)
+  const linked = await db
+    .select({ id: scenes.id })
+    .from(eventSceneLinks)
+    .innerJoin(scenes, eq(scenes.id, eventSceneLinks.sceneId))
+    .where(and(eq(eventSceneLinks.eventId, eventId), isNull(scenes.deletedAt)))
+  const readable: string[] = []
+  for (const { id } of linked) if (hasScope(await getSceneAccess(actor, id), 'analytics.view')) readable.push(id)
+  const tenures = readable.length
+    ? await db
+        .select({ setup: locationSetups, title: analyticsScenes.title, worldName: analyticsScenes.worldName, locationKey: analyticsScenes.locationKey })
+        .from(locationSetups)
+        .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
+        .where(and(inArray(locationSetups.virviSceneId, readable), lt(locationSetups.startedAt, to), or(isNull(locationSetups.endedAt), gte(locationSetups.endedAt, from))))
+    : []
+
+  const sessions: AttendanceSession[] = []
+  for (const t of tenures) {
+    const until = t.setup.endedAt && t.setup.endedAt < to ? t.setup.endedAt : to
+    const rows = await db
+      .select()
+      .from(analyticsSessions)
+      .where(and(
+        eq(analyticsSessions.sceneId, t.setup.analyticsSceneId),
+        gte(analyticsSessions.startedAt, t.setup.startedAt),
+        lt(analyticsSessions.startedAt, until),
+        sql`coalesce(${analyticsSessions.endedAt}, ${analyticsSessions.lastSeenAt}) >= ${from.toISOString()}::timestamptz`,
+      ))
+      .limit(50_000)
+    const location = t.title || t.worldName || t.locationKey
+    for (const r of rows) {
+      const end = r.endedAt ?? r.lastSeenAt
+      sessions.push({
+        location,
+        visitorKey: r.visitorHash,
+        visitorId: r.visitorHash.slice(0, 16),
+        displayName: r.displayName,
+        wallet: r.wallet,
+        verified: r.verified,
+        isGuest: r.isGuest,
+        startedAt: r.startedAt,
+        endAt: end < until ? end : until,
+      })
+    }
+  }
+  return eventAttendance(from, to, sessions, new Set(tenures.map((t) => t.setup.analyticsSceneId)).size)
+}
 
 export default async function eventRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
@@ -119,55 +190,182 @@ export default async function eventRoutes(app: FastifyInstance) {
     const from = event.startTime
     const now = new Date()
     const to = event.endTime < now ? event.endTime : now
-    if (to <= from) return reply.send(eventAttendance(from, from, [], 0))
+    return reply.send(await loadEventAttendance(eventId, from, to, actorFromClaims(request.user)))
+  })
 
-    // Only scenes whose analytics the caller can read, and only the setup tenures of those scenes (as the analytics pages do)
+  // ── GET /api/events/:eventId/report — post-event summary (IA-4 / LIV-263) ─
+
+  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/report', async (request, reply) => {
+    const { eventId } = request.params
+    if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+    const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
+    if (!event) return reply.status(404).send({ error: 'Event not found' })
+    if (!mayUseEvent(event, request.user)) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+
     const actor = actorFromClaims(request.user)
-    const linked = await db
-      .select({ id: scenes.id })
+    const linkedSpaces = await db
+      .select({ id: scenes.id, name: scenes.name, activePresetId: scenes.activePresetId })
       .from(eventSceneLinks)
       .innerJoin(scenes, eq(scenes.id, eventSceneLinks.sceneId))
       .where(and(eq(eventSceneLinks.eventId, eventId), isNull(scenes.deletedAt)))
-    const readable: string[] = []
-    for (const { id } of linked) if (hasScope(await getSceneAccess(actor, id), 'analytics.view')) readable.push(id)
-    const tenures = readable.length
-      ? await db
-          .select({ setup: locationSetups, title: analyticsScenes.title, worldName: analyticsScenes.worldName, locationKey: analyticsScenes.locationKey })
-          .from(locationSetups)
-          .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
-          .where(and(inArray(locationSetups.virviSceneId, readable), lt(locationSetups.startedAt, to), or(isNull(locationSetups.endedAt), gte(locationSetups.endedAt, from))))
-      : []
+    const spaceIds = linkedSpaces.map((s) => s.id)
+    const activePresetIds = linkedSpaces.map((s) => s.activePresetId).filter((id): id is string => !!id)
 
-    const sessions: AttendanceSession[] = []
-    for (const t of tenures) {
-      const until = t.setup.endedAt && t.setup.endedAt < to ? t.setup.endedAt : to
-      const rows = await db
-        .select()
-        .from(analyticsSessions)
-        .where(and(
-          eq(analyticsSessions.sceneId, t.setup.analyticsSceneId),
-          gte(analyticsSessions.startedAt, t.setup.startedAt),
-          lt(analyticsSessions.startedAt, until),
-          sql`coalesce(${analyticsSessions.endedAt}, ${analyticsSessions.lastSeenAt}) >= ${from.toISOString()}::timestamptz`,
-        ))
-        .limit(50_000)
-      const location = t.title || t.worldName || t.locationKey
-      for (const r of rows) {
-        const end = r.endedAt ?? r.lastSeenAt
-        sessions.push({
-          location,
-          visitorKey: r.visitorHash,
-          visitorId: r.visitorHash.slice(0, 16),
-          displayName: r.displayName,
-          wallet: r.wallet,
-          verified: r.verified,
-          isGuest: r.isGuest,
-          startedAt: r.startedAt,
-          endAt: end < until ? end : until,
-        })
+    const now = new Date()
+    const windowReady = !!(event.startTime && event.endTime)
+    const from = event.startTime ?? null
+    const to = event.endTime ? (event.endTime < now ? event.endTime : now) : null
+
+    const attendance =
+      from && to
+        ? await loadEventAttendance(eventId, from, to, actor)
+        : null
+
+    const byLocationMap = new Map<string, number>()
+    if (attendance) {
+      for (const a of attendance.attendees) {
+        byLocationMap.set(a.location, (byLocationMap.get(a.location) ?? 0) + 1)
       }
     }
-    return reply.send(eventAttendance(from, to, sessions, new Set(tenures.map((t) => t.setup.analyticsSceneId)).size))
+
+    // BEAT claims on linked scenes (during window when set)
+    let beatClaimsCount = 0
+    if (spaceIds.length > 0) {
+      const linkedBeats = await db
+        .select({ beatId: beatScenes.beatId })
+        .from(beatScenes)
+        .where(inArray(beatScenes.sceneId, spaceIds))
+      const beatIds = [...new Set(linkedBeats.map((b) => b.beatId))]
+      if (beatIds.length > 0) {
+        const conds = [
+          inArray(beatClaims.beatId, beatIds),
+          or(inArray(beatClaims.status, ['claimed', 'minting', 'minted', 'waiting']), isNotNull(beatClaims.claimedAt)),
+        ]
+        if (from && to && to > from) {
+          conds.push(sql`coalesce(${beatClaims.claimedAt}, ${beatClaims.createdAt}) >= ${from.toISOString()}::timestamptz`)
+          conds.push(sql`coalesce(${beatClaims.claimedAt}, ${beatClaims.createdAt}) <= ${to.toISOString()}::timestamptz`)
+        }
+        const [{ n }] = await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(beatClaims)
+          .where(and(...conds))
+        beatClaimsCount = Number(n ?? 0)
+      }
+    }
+
+    // Drop / Giveaway claims linked to this event
+    let dropClaimsCount = 0
+    const linkedGiveaways = await db
+      .select({ giveawayId: eventGiveawayLinks.giveawayId })
+      .from(eventGiveawayLinks)
+      .where(eq(eventGiveawayLinks.eventId, eventId))
+    const giveawayIds = linkedGiveaways.map((g) => g.giveawayId)
+    if (giveawayIds.length > 0) {
+      const conds = [
+        inArray(giveawayClaims.giveawayId, giveawayIds),
+        or(inArray(giveawayClaims.status, ['waiting', 'minting', 'sent']), isNotNull(giveawayClaims.claimedAt)),
+      ]
+      if (from && to && to > from) {
+        conds.push(sql`coalesce(${giveawayClaims.claimedAt}, ${giveawayClaims.createdAt}) >= ${from.toISOString()}::timestamptz`)
+        conds.push(sql`coalesce(${giveawayClaims.claimedAt}, ${giveawayClaims.createdAt}) <= ${to.toISOString()}::timestamptz`)
+      }
+      const [{ n }] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(giveawayClaims)
+        .where(and(...conds))
+      dropClaimsCount = Number(n ?? 0)
+    }
+
+    // Raffles drawn & winners on linked scenes
+    let rafflesDrawn = 0
+    let raffleWinners = 0
+    if (spaceIds.length > 0) {
+      const conds = [inArray(raffles.sceneId, spaceIds)]
+      if (from && to && to > from) {
+        conds.push(gte(raffleDraws.drawnAt, from))
+        conds.push(lte(raffleDraws.drawnAt, to))
+      }
+      const draws = await db
+        .select({ winnerEntryIds: raffleDraws.winnerEntryIds })
+        .from(raffleDraws)
+        .innerJoin(raffles, eq(raffles.id, raffleDraws.raffleId))
+        .where(and(...conds))
+      rafflesDrawn = draws.length
+      raffleWinners = draws.reduce((sum, d) => sum + (d.winnerEntryIds?.length ?? 0), 0)
+    }
+
+    // Ad impressions on linked scenes
+    let adImpressions = 0
+    let verifiedAdImpressions = 0
+    if (spaceIds.length > 0) {
+      const conds = [inArray(adEvents.sceneId, spaceIds)]
+      if (from && to && to > from) {
+        conds.push(gte(adEvents.occurredAt, from))
+        conds.push(lte(adEvents.occurredAt, to))
+      }
+      const [row] = await db
+        .select({
+          total: sql<number>`count(*)::int`,
+          verified: sql<number>`count(*) filter (where ${adEvents.verified})::int`,
+        })
+        .from(adEvents)
+        .where(and(...conds))
+      adImpressions = Number(row?.total ?? 0)
+      verifiedAdImpressions = Number(row?.verified ?? 0)
+    }
+
+    // Whether any linked scene has an ad_space element placed on its active preset
+    let hasAdSpaces = false
+    if (activePresetIds.length > 0) {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(sceneElements)
+        .where(and(inArray(sceneElements.presetId, activePresetIds), eq(sceneElements.type, 'ad_space')))
+      hasAdSpaces = Number(row?.n ?? 0) > 0
+    }
+
+    return reply.send({
+      event: {
+        id: event.id,
+        name: event.name,
+        description: event.description,
+        startTime: event.startTime,
+        endTime: event.endTime,
+        timezone: event.timezone,
+      },
+      windowReady,
+      spaces: linkedSpaces.map((s) => ({ id: s.id, name: s.name })),
+      hasAdSpaces,
+      attendance: attendance
+        ? {
+            locations: attendance.locations,
+            visitors: attendance.totals.visitors,
+            verifiedVisitors: attendance.totals.verifiedVisitors,
+            peakConcurrent: attendance.totals.peakConcurrent,
+            avgSecondsPresent: attendance.totals.avgSecondsPresent,
+            byLocation: [...byLocationMap.entries()].map(([location, visitors]) => ({ location, visitors })),
+          }
+        : {
+            locations: 0,
+            visitors: 0,
+            verifiedVisitors: 0,
+            peakConcurrent: 0,
+            avgSecondsPresent: 0,
+            byLocation: [],
+          },
+      rewards: {
+        beatClaims: beatClaimsCount,
+        dropClaims: dropClaimsCount,
+        rafflesDrawn,
+        raffleWinners,
+      },
+      ads: {
+        impressions: adImpressions,
+        verifiedImpressions: verifiedAdImpressions,
+      },
+    })
   })
 
   // ── PUT /api/events/:eventId — update event ──────────────────────────────
