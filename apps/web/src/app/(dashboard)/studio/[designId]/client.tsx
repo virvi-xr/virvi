@@ -7,10 +7,11 @@ import { useAuth } from '@/lib/auth'
 import { useStudioRoom } from '@/lib/colyseus'
 import { Badge, PageHeader, RowMenu, Skeleton } from '@/components/ui'
 import {
-  designBadge, designChoice, designIdFromPath, designKindLabel, designTabTitle, nextPoll, paymentBanner, refreshDue, refusalMessage, reloadsOn, selectionCategories, wornState,
+  designBadge, designChoice, designIdFromPath, designKindLabel, designTabTitle, nextPoll, paidSummary, paymentBanner, refreshDue, refusalMessage, reloadsOn, selectionCategories, wornState,
   type Quote, type Refusal, type Step, type StudioDetail, type StudioEvent, type StudioSet, type StudioUsage, type WornState,
 } from '@/lib/studio'
 import { designControls, supportBanner } from '@/lib/studio-support'
+import { PostFinalizeNextSteps } from '@/components/studio/PostFinalizeNextSteps'
 import Conversation from './Conversation'
 import Preview from './Preview'
 import Finalize, { EmoteChecklist } from './Finalize'
@@ -215,8 +216,8 @@ export default function StudioDesignPage() {
           step={step} onStep={setStep} emoteTarget={emoteTarget} worn={worn} viewOnly={!controls.act}
           finalizeStep={detail.design.kind === 'scene'
             ? <p className="p-4 text-sm text-gray-300">{detail.support
-              ? 'Each piece finalized goes into the owner’s 3D Models, private to them, ready to place in a scene.'
-              : 'Each piece you finalize goes into your 3D Models, private to you, ready to place in a scene.'}</p>
+              ? 'Each piece finalized goes into the owner’s Library, private to them, ready to place in a space.'
+              : 'Each piece you finalize goes into your Library, private to you, ready to place in a space.'}</p>
             : <div className="p-4"><EmoteChecklist designId={designId} detail={detail} worn={worn} onOpen={openEmote} /></div>}>
           {controls.act && (
             <Finalize designId={designId} kind={d.kind} quote={quote} busy={detail.activeJob?.type === 'prompt'}
@@ -226,6 +227,13 @@ export default function StudioDesignPage() {
           {/* The wall toggle is the owner's alone, like the design menu */}
           <PaidRevisions designId={designId} pieces={detail.pieces} wall={controls.designMenu ? detail.wall : undefined}
             onChanged={reload} kind={detail.design.kind} support={!!detail.support} act={controls.act} />
+          <PostFinalizeNextSteps
+            kind={d.kind}
+            sceneShape={d.sceneShape}
+            designName={d.name}
+            readyCount={paidSummary(detail.pieces).ready}
+            support={!!detail.support}
+          />
         </Preview>
       </div>
     </div>

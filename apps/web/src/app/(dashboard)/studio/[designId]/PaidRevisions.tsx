@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { Badge, PrimaryButton } from '@/components/ui'
 import {
@@ -177,7 +178,7 @@ function PaidRevision({ designId, category, f, onChanged, scene, mine, act }: { 
             <Badge tone="success">{f.report.status === 'waived' ? 'Waived' : 'Refunded'}</Badge>
           )}
           {actions.packaging && <span className="text-gray-400">Packaging…</span>}
-          {actions.download && scene && mine && <a href="/assets" className="text-blue-300 underline">In your 3D Models</a>}
+          {actions.download && scene && mine && <Link href="/library?tab=mine&type=model" className="text-blue-300 underline">In your Library</Link>}
           {actions.download && <PrimaryButton type="button" disabled={busy} onClick={download}>Download</PrimaryButton>}
           {actions.retry && act && <PrimaryButton type="button" disabled={busy} onClick={retry}>Try again</PrimaryButton>}
           {mine && actions.report === 'open' && !reporting && refunded === null && (

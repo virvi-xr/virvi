@@ -10,6 +10,7 @@ import { isNoAccess } from '@/lib/analytics/view'
 import { loadLayout } from '@/lib/analytics/layout-fetch'
 import { csvFileName, timeseriesCsv } from '@/lib/analytics/csv'
 import { StatCard } from '@/components/analytics/StatCard'
+import { AdSpacePrompt } from '@/components/analytics/AdSpacePrompt'
 import { TimeSeriesChart } from '@/components/analytics/TimeSeriesChart'
 import { BarList } from '@/components/analytics/BarList'
 import { ParcelMap } from '@/components/analytics/ParcelMap'
@@ -233,6 +234,16 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
           <StatCard label="Avg. time" value={s ? formatDuration(s.dwellAvgSec) : '…'} />
         </div>
       )}
+
+      {/* 2b. Monetization nudge (C -> D): shown only on manageable live scenes with real traffic and no Ad Spaces */}
+      <AdSpacePrompt
+        virviSceneId={location.virviSceneId}
+        canManage={location.canManage}
+        ended={ended}
+        uniqueVisitors={s?.uniqueVisitors}
+        layoutStatus={layout.status}
+        layout={layout.data}
+      />
 
       {/* 3. Visitors over time */}
       <Section

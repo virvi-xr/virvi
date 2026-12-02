@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { useApi, type WizardCatalog, type WizardOptions } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { canAdvance, initialState, wizardReducer, type WizardState, type WizardStep } from '@/lib/wizard/state'
+import { parseNewSpacePrefill } from '@/lib/conversion-bridges'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/wizard/draft'
 import { emptyMemory, wizardErrorMessage, type RunMemory } from '@/lib/wizard/run'
 import { plotLabel } from '@/lib/wizard/helpers'
@@ -68,6 +69,15 @@ export default function NewScenePage() {
   const memory = useRef<RunMemory>(emptyMemory())
   const roomPreview = useRoomSetPreview(state.roomSet, dispatch)
   const locked = running || !!memory.current.sceneId
+
+  // Pre-fill the space name when arriving from Design Studio (?name=...)
+  const prefilled = useRef(false)
+  useEffect(() => {
+    if (prefilled.current || state.name.trim()) return
+    prefilled.current = true
+    const name = parseNewSpacePrefill(window.location.search)
+    if (name) dispatch({ type: 'setName', name })
+  }, [state.name])
 
   // A trial's wizard lives in this browser until it signs up or deploys: kept half a second after the last change (not on
   // every drag step), and gone once a run has made the scene (the server has it then). Signing up hands it to the account;

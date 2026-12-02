@@ -49,6 +49,7 @@ import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
 import { LockIcon } from '@/components/icons'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
+import { sceneTabFromParam } from '@/lib/conversion-bridges'
 import { FallbackStreamsField } from '@/components/streaming/FallbackStreamsField'
 
 
@@ -1588,7 +1589,10 @@ export default function SceneEditorPage() {
   const [scene, setScene] = useState<Scene | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [activeTab, setActiveTab] = useState<TabKey>('video')
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const requested = sceneTabFromParam(searchParams.get('tab'), TABS.map((t) => t.key), 'video')
+    return sceneTabLocked(requested, trial) ? 'video' : requested
+  })
   // The Code tab (LIV-256) shows only where the code API answers (site admins while it's tried out)
   const [codeOpen, setCodeOpen] = useState(false)
   useEffect(() => {

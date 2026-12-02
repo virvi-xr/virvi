@@ -4,7 +4,7 @@ import { presetDisplayName } from '@/lib/presets'
 import { useApi, useDemoPrefix } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useSearchParams, useRouter } from 'next/navigation'
-import { useEffect, useState, Suspense } from 'react'
+import { useEffect, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
 import { EventShowChecklist } from '@/components/assistant/ShowChecklist'
 import EventAttendance from '@/components/EventAttendance'
@@ -12,6 +12,7 @@ import { ArrowUpRightIcon, CalendarIcon, ChevronDownIcon, PlusIcon } from '@/com
 import { Badge, EmptyState, InlineDescription, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, Skeleton, type Tone } from '@/components/ui'
 import { countLabel, plural } from '@/lib/format'
 import { dateParts, eventTiming, listEvents, type EventFilter, type EventSort, type EventTiming } from '@/lib/events'
+import { parseEventCreatePrefill } from '@/lib/conversion-bridges'
 import { Discover } from '@/components/events/Discover'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { LinkedListings } from '@/components/events/LinkedListings'
@@ -56,6 +57,17 @@ function EventsContent() {
   const [newStart, setNewStart] = useState('')
   const [newEnd, setNewEnd] = useState('')
   const [newTz, setNewTz] = useState('UTC')
+  const appliedPrefill = useRef(false)
+
+  useEffect(() => {
+    if (appliedPrefill.current) return
+    const prefill = parseEventCreatePrefill(searchParams)
+    if (!prefill) return
+    appliedPrefill.current = true
+    setShowCreate(true)
+    if (prefill.name) setNewName(prefill.name)
+    if (prefill.description) setNewDesc(prefill.description)
+  }, [searchParams])
 
   useEffect(() => {
     if (!token) return
@@ -174,9 +186,12 @@ function EventsContent() {
               <input type="text" value={newTz} onChange={(e) => setNewTz(e.target.value)} placeholder="UTC" className={inputClass} />
             </label>
           </div>
-          <div className="flex gap-2">
-            <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">Create</button>
-            <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-2">
+              <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">Create</button>
+              <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+            </div>
+            <p className="text-xs text-gray-400">Once created, you can attach a Drop, link a space, and list it on What&apos;s On.</p>
           </div>
         </form>
       )}
