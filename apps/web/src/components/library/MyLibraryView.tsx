@@ -1,0 +1,586 @@
+'use client'
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import { fileToBase64, isGlbAsset, mediaContentType, uploadErrorMessage, useApi } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
+import { creditLine, licenseLabel } from '@/lib/catalog'
+import { formatBytes, formatDuration, plural } from '@/lib/format'
+import { visibilityLabel } from '@/lib/asset-views'
+import {
+  formatTriangles,
+  libraryHref,
+  modelNameFromFile,
+  routeUploadFiles,
+  storageQuotaInfo,
+  UNIVERSAL_UPLOAD_ACCEPT,
+  UNIVERSAL_UPLOAD_RULES,
+  type MyLibraryFilter,
+} from '@/lib/library'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
+import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, TrashIcon, UploadIcon } from '@/components/icons'
+import { CaptionsPanel } from '@/components/media/CaptionsPanel'
+import { RoomAssetDialog } from '@/app/(dashboard)/assets/RoomAssetDialog'
+
+const VIEW_KEY = 'virvi.library.mine.view'
+
+type MediaKind = 'image' | 'video' | 'other'
+function mediaKind(asset: { contentType: string }): MediaKind {
+  if (asset.contentType?.startsWith('image/')) return 'image'
+  if (asset.contentType?.startsWith('video/')) return 'video'
+  return 'other'
+}
+
+function typeBadge(asset: { contentType?: string; filename?: string }): string {
+  const ext = asset.filename?.includes('.') ? asset.filename.split('.').pop() : asset.contentType?.split('/')[1]
+  return (ext ?? 'file').toUpperCase()
+}
+
+type UnifiedItem =
+  | { kind: 'media'; id: string; sortKey: string; name: string; media: any }
+  | { kind: 'model'; id: string; sortKey: string; name: string; model: any; savedOnly?: boolean }
+
+function useCopyUrl(url?: string) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    if (!url) return
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {}
+  }
+  return [copied, copy] as const
+}
+
+function useArmed(action: () => void) {
+  const [armed, setArmed] = useState(false)
+  useEffect(() => {
+    if (!armed) return
+    const t = setTimeout(() => setArmed(false), 3000)
+    return () => clearTimeout(t)
+  }, [armed])
+  return [armed, () => (armed ? action() : setArmed(true))] as const
+}
+
+const FILTER_TABS: { value: MyLibraryFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'media', label: 'Images & Video' },
+  { value: 'models', label: '3D Models' },
+  { value: 'studio', label: 'From Studio' },
+  { value: 'saved', label: 'Saved' },
+]
+
+export function MyLibraryView({
+  filter,
+  onFilterChange,
+  savedIds,
+  onToggleSave,
+  onBrowseCatalog,
+}: {
+  filter: MyLibraryFilter
+  onFilterChange: (f: MyLibraryFilter) => void
+  savedIds: string[]
+  onToggleSave: (id: string) => void
+  onBrowseCatalog: () => void
+}) {
+  const { token } = useAuth()
+  const api = useApi()
+  const [media, setMedia] = useState<any[]>([])
+  const [myModels, setMyModels] = useState<any[]>([])
+  const [studioModels, setStudioModels] = useState<any[]>([])
+  const [savedModels, setSavedModels] = useState<any[]>([])
+  const [usage, setUsage] = useState<{ usedBytes: number; limitBytes: number | null } | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [uploading, setUploading] = useState(false)
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [showRoomAsset, setShowRoomAsset] = useState(false)
+  const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const refreshUsage = () => {
+    api.getBillingUsage()
+      .then((d) => setUsage({ usedBytes: Number(d.usage?.storageBytes ?? 0), limitBytes: d.limits?.storageBytes ?? null }))
+      .catch(() => {})
+  }
+
+  useEffect(() => {
+    if (!token) return
+    let alive = true
+    setLoading(true)
+    Promise.all([
+      api.getMedia().then((d) => d.assets ?? [], () => []),
+      api.getAssets({ mine: 'uploads', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
+      api.getAssets({ mine: 'studio', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
+    ]).then(([m, u, s]) => {
+      if (!alive) return
+      setMedia(m)
+      setMyModels(u)
+      setStudioModels(s)
+      setLoading(false)
+    })
+    refreshUsage()
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token])
+
+  // Load saved Catalog items (only when user has bookmarks)
+  useEffect(() => {
+    if (!token || savedIds.length === 0) {
+      setSavedModels([])
+      return
+    }
+    let alive = true
+    Promise.all(savedIds.slice(0, 48).map((id) => api.getAsset(id).then((d) => d.asset, () => null)))
+      .then((list) => { if (alive) setSavedModels(list.filter(Boolean)) })
+    return () => { alive = false }
+  }, [token, savedIds, api])
+
+  const uploadFiles = async (fileList: File[]) => {
+    if (fileList.length === 0) return
+    const { media: mediaFiles, models: modelFiles } = routeUploadFiles(fileList)
+    setError(null)
+    setUploadStatus(null)
+    setUploading(true)
+    const uploadedParts: string[] = []
+    try {
+      for (const file of mediaFiles) {
+        const base64 = await fileToBase64(file)
+        const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+        setMedia((prev) => [asset, ...prev])
+        uploadedParts.push(file.name)
+      }
+      for (const file of modelFiles) {
+        const base64 = await fileToBase64(file)
+        const { asset } = await api.uploadAsset({
+          name: modelNameFromFile(file.name),
+          fileData: base64,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+        })
+        setMyModels((prev) => [asset, ...prev])
+        uploadedParts.push(file.name)
+      }
+      if (uploadedParts.length > 0) {
+        setUploadStatus(`Uploaded ${plural(uploadedParts.length, 'file')} to My Library.`)
+        refreshUsage()
+      }
+    } catch (err: any) {
+      setError('Upload failed: ' + uploadErrorMessage(err))
+    } finally {
+      setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const handleDeleteMedia = async (assetId: string) => {
+    setError(null)
+    try {
+      await api.deleteMedia(assetId)
+      setMedia((prev) => prev.filter((a) => a.id !== assetId))
+      refreshUsage()
+    } catch (err: any) {
+      setError(err?.body?.error === 'in_use_by_beat'
+        ? "This image is the artwork of a BEAT that is paid for or running, so it can't be deleted until that BEAT has ended."
+        : 'Delete failed: ' + (err.message || 'Unknown error'))
+    }
+  }
+
+  const handleDeleteModel = async (assetId: string) => {
+    setError(null)
+    try {
+      await api.deleteAsset(assetId)
+      setMyModels((prev) => prev.filter((a) => a.id !== assetId))
+      setStudioModels((prev) => prev.filter((a) => a.id !== assetId))
+      refreshUsage()
+    } catch (err: any) {
+      setError('Delete failed: ' + (err.message || 'Unknown error'))
+    }
+  }
+
+  const setCaptions = (assetId: string, captions: any[]) =>
+    setMedia((prev) => prev.map((a) => (a.id === assetId ? { ...a, captions } : a)))
+
+  const allModelsById = new Map<string, any>()
+  for (const m of [...myModels, ...studioModels]) allModelsById.set(m.id, m)
+
+  const itemsForFilter = (): UnifiedItem[] => {
+    const mediaItems: UnifiedItem[] = media.map((a) => ({
+      kind: 'media', id: `media:${a.id}`, sortKey: a.createdAt ?? '', name: a.filename ?? '', media: a,
+    }))
+    const uploadModelItems: UnifiedItem[] = myModels.map((m) => ({
+      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m,
+    }))
+    const studioItems: UnifiedItem[] = studioModels.map((m) => ({
+      kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m,
+    }))
+    const savedItems: UnifiedItem[] = savedModels.map((m) => ({
+      kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m, savedOnly: true,
+    }))
+
+    if (filter === 'media') return mediaItems
+    if (filter === 'models') return uploadModelItems
+    if (filter === 'studio') return studioItems
+    if (filter === 'saved') return savedItems
+
+    const seenModelIds = new Set<string>()
+    const combined: UnifiedItem[] = [...mediaItems]
+    for (const m of [...allModelsById.values()]) {
+      seenModelIds.add(m.id)
+      combined.push({ kind: 'model', id: `model:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m })
+    }
+    for (const m of savedModels) {
+      if (!seenModelIds.has(m.id)) {
+        combined.push({ kind: 'model', id: `saved:${m.id}`, sortKey: m.createdAt ?? '', name: m.name ?? '', model: m, savedOnly: true })
+      }
+    }
+    return combined.sort((a, b) => b.sortKey.localeCompare(a.sortKey))
+  }
+
+  const allItems = itemsForFilter()
+  const q = query.trim().toLowerCase()
+  const shown = q ? allItems.filter((item) => item.name.toLowerCase().includes(q)) : allItems
+  const counts: Record<MyLibraryFilter, number> = {
+    all: media.length + allModelsById.size + savedModels.filter((m) => !allModelsById.has(m.id)).length,
+    media: media.length,
+    models: myModels.length,
+    studio: studioModels.length,
+    saved: savedModels.length,
+  }
+  const quota = usage ? storageQuotaInfo(usage.usedBytes, usage.limitBytes) : null
+
+  return (
+    <div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept={UNIVERSAL_UPLOAD_ACCEPT}
+        className="hidden"
+        onChange={(e) => { if (e.target.files) void uploadFiles(Array.from(e.target.files)) }}
+      />
+
+      {/* Universal drag-and-drop uploader + unified storage meter */}
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false) }}
+        onDrop={(e) => {
+          e.preventDefault()
+          setDragging(false)
+          if (e.dataTransfer.files?.length) void uploadFiles(Array.from(e.dataTransfer.files))
+        }}
+        className={`mb-6 rounded-lg border border-dashed p-4 transition-colors ${dragging ? 'border-accent bg-accent/10' : 'border-gray-800 bg-gray-900/70'}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-800 text-accent">
+              <UploadIcon size={18} />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-white">Drop images, videos, or .glb 3D models here</p>
+              <p className="mt-0.5 text-xs text-gray-400">{UNIVERSAL_UPLOAD_RULES}. Uploads are private to you.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRoomAsset(true)}
+              className="rounded-md border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:border-gray-600 hover:bg-white/[0.04]"
+            >
+              From room scan
+            </button>
+            <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+              <PlusIcon size={16} /> {uploading ? 'Uploading…' : 'Upload files'}
+            </PrimaryButton>
+          </div>
+        </div>
+
+        {quota && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800/80 pt-3 text-xs text-gray-400">
+            <span>
+              Storage used: <strong className="font-medium text-gray-200">{quota.usedLabel}</strong> of {quota.limitLabel}
+              {quota.pct !== null ? ` (${quota.pct}%)` : ''}
+            </span>
+            {quota.pct !== null && (
+              <div className="h-1.5 w-36 overflow-hidden rounded-full bg-gray-800" aria-hidden="true">
+                <div
+                  className={`h-full rounded-full ${quota.tone === 'full' ? 'bg-red-500' : quota.tone === 'warn' ? 'bg-amber-400' : 'bg-accent'}`}
+                  style={{ width: `${quota.pct}%` }}
+                />
+              </div>
+            )}
+            <span className="text-gray-500">Catalog packs and saved bookmarks use zero storage.</span>
+          </div>
+        )}
+      </div>
+
+      {showRoomAsset && (
+        <RoomAssetDialog
+          onClose={() => setShowRoomAsset(false)}
+          onCreated={(asset) => {
+            setMyModels((prev) => [asset, ...prev])
+            setShowRoomAsset(false)
+            refreshUsage()
+          }}
+        />
+      )}
+
+      {uploadStatus && <p role="status" className="mb-4 text-sm text-emerald-300">{uploadStatus}</p>}
+      {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
+
+      {/* Filter pills + search + view toggle */}
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <div className="inline-flex flex-wrap rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Filter My Library" onKeyDown={rovingKeys}>
+          {FILTER_TABS.map(({ value, label }, i) => {
+            const on = filter === value
+            return (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                tabIndex={rovingTabIndex(on, i, true)}
+                onClick={() => onFilterChange(value)}
+                className={`rounded px-3 py-1.5 transition-colors ${on ? 'bg-white/[0.07] text-white' : 'text-gray-400 hover:text-white'}`}
+              >
+                {label} <span className="ml-1 tabular-nums text-xs opacity-70">{counts[value]}</span>
+              </button>
+            )
+          })}
+        </div>
+        <SearchField value={query} onChange={setQuery} placeholder="Search My Library…" label="Search My Library" />
+        <div className="ml-auto flex items-center gap-3">
+          {!loading && <span className="text-sm text-gray-400">{plural(shown.length, 'item')}</span>}
+          <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, 'Grid view'], ['list', ListIcon, 'List view']]} />
+        </div>
+      </div>
+
+      {loading ? (
+        <Skeleton rows={4} className="h-24" />
+      ) : shown.length === 0 ? (
+        q ? (
+          <p className="py-12 text-center text-gray-500">Nothing in My Library matches “{query}”.</p>
+        ) : filter === 'saved' ? (
+          <EmptyState
+            icon={<LayersIcon size={40} />}
+            title="No saved Catalog models yet"
+            body="Bookmark open-source pack items or community models in the Catalog to keep them handy here — using zero storage."
+            action={<PrimaryButton onClick={onBrowseCatalog}>Browse Catalog</PrimaryButton>}
+          />
+        ) : filter === 'studio' ? (
+          <EmptyState
+            icon={<CubeIcon size={40} />}
+            title="No Design Studio models yet"
+            body="Buildings, furniture, and pieces you finalize in Design Studio automatically appear here."
+            action={<Link href="/studio" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">Open Design Studio</Link>}
+          />
+        ) : (
+          <EmptyState
+            icon={<MediaIcon size={40} />}
+            title="Your library is empty"
+            body="Upload images, videos, or .glb 3D models above — or browse free open-source packs in the Catalog."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> Upload files</PrimaryButton>
+                <button type="button" onClick={onBrowseCatalog} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
+                  Browse Catalog
+                </button>
+              </div>
+            }
+          />
+        )
+      ) : view === 'grid' ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {shown.map((item) =>
+            item.kind === 'media' ? (
+              <MediaCard
+                key={item.id}
+                asset={item.media}
+                onDelete={() => handleDeleteMedia(item.media.id)}
+                onCaptions={(c) => setCaptions(item.media.id, c)}
+              />
+            ) : (
+              <ModelCard
+                key={item.id}
+                asset={item.model}
+                savedOnly={item.savedOnly}
+                onUnsave={() => onToggleSave(item.model.id)}
+                onDelete={() => handleDeleteModel(item.model.id)}
+              />
+            ),
+          )}
+        </div>
+      ) : (
+        <div className="rounded-lg border border-gray-800 bg-gray-900">
+          {shown.map((item, i) =>
+            item.kind === 'media' ? (
+              <MediaRow
+                key={item.id}
+                asset={item.media}
+                first={i === 0}
+                onDelete={() => handleDeleteMedia(item.media.id)}
+                onCaptions={(c) => setCaptions(item.media.id, c)}
+              />
+            ) : (
+              <ModelRow
+                key={item.id}
+                asset={item.model}
+                first={i === 0}
+                savedOnly={item.savedOnly}
+                onUnsave={() => onToggleSave(item.model.id)}
+                onDelete={() => handleDeleteModel(item.model.id)}
+              />
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+  const [copied, copy] = useCopyUrl(asset.publicUrl)
+  const [armed, del] = useArmed(onDelete)
+  const [captionsOpen, setCaptionsOpen] = useState(false)
+  const kind = mediaKind(asset)
+  const video = kind === 'video'
+  const length = formatDuration(asset.metadata?.duration)
+  const details = [formatBytes(asset.sizeBytes), length].filter(Boolean).join(' · ')
+  return (
+    <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
+      <div className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
+        {kind === 'image' && asset.publicUrl ? (
+          <img src={asset.publicUrl} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex flex-col items-center text-gray-500">
+            {isGlbAsset(asset) ? <CubeIcon size={40} strokeWidth={1.2} /> : <MediaIcon size={40} strokeWidth={1.2} />}
+            <span className="mt-2 text-xs uppercase tracking-wider text-gray-400">{typeBadge(asset)}</span>
+          </div>
+        )}
+        <span className="absolute left-3 top-3 rounded border border-gray-600 bg-gray-950/75 px-2 py-0.5 font-mono text-[11px] text-gray-200">{typeBadge(asset)}</span>
+      </div>
+      <div className="flex-1 p-3.5">
+        <p className="truncate text-sm font-semibold text-white" title={asset.filename}>{asset.filename}</p>
+        <p className="mt-0.5 text-xs text-gray-400">{details}</p>
+        {video && (
+          <button type="button" onClick={() => setCaptionsOpen((o) => !o)} aria-expanded={captionsOpen}
+            className="mt-2 text-xs text-blue-300 underline underline-offset-2">
+            {(asset.captions ?? []).length ? `Captions (${asset.captions.length})` : 'Captions'}
+          </button>
+        )}
+      </div>
+      {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
+      <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
+        <button type="button" onClick={copy} disabled={!asset.publicUrl}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800 disabled:opacity-50">
+          {copied ? <CheckIcon size={14} className="text-blue-300" /> : <CopyIcon size={14} />} {copied ? 'Copied' : 'Copy URL'}
+        </button>
+        <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
+          <TrashIcon size={14} /> {armed ? 'Confirm' : 'Delete'}
+        </button>
+      </footer>
+    </article>
+  )
+}
+
+function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+  const [copied, copy] = useCopyUrl(asset.publicUrl)
+  const [captionsOpen, setCaptionsOpen] = useState(false)
+  const kind = mediaKind(asset)
+  const video = kind === 'video'
+  const length = formatDuration(asset.metadata?.duration)
+  return (
+    <div className={first ? '' : 'border-t border-gray-800'}>
+      <div className="flex items-center gap-4 px-4 py-3">
+        <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
+          {kind === 'image' && asset.publicUrl ? <img src={asset.publicUrl} alt="" className="h-full w-full object-cover" /> : <MediaIcon size={20} />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-white" title={asset.filename}>{asset.filename}</p>
+          <p className="truncate text-xs text-gray-500">{[formatBytes(asset.sizeBytes), asset.contentType, length].filter(Boolean).join(' · ')}</p>
+        </div>
+        <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
+        <RowMenu label={`Actions for ${asset.filename}`} items={[
+          { label: copied ? 'Copied' : 'Copy URL', onSelect: copy },
+          ...(video ? [{ label: captionsOpen ? 'Hide captions' : 'Captions', onSelect: () => setCaptionsOpen((o) => !o) }] : []),
+          { label: 'Delete file', onSelect: onDelete, danger: true, confirm: 'Click again to delete' },
+        ]} />
+      </div>
+      {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
+    </div>
+  )
+}
+
+function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+  const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
+  const [armed, del] = useArmed(onDelete)
+  const license = licenseLabel(asset.license)
+  return (
+    <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
+      <Link href={href} className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
+        {asset.thumbnailUrl ? (
+          <img src={asset.thumbnailUrl} alt={asset.name} className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex flex-col items-center text-gray-500">
+            <CubeIcon size={40} strokeWidth={1.2} />
+            <span className="mt-2 text-xs uppercase tracking-wider text-gray-400">GLB</span>
+          </div>
+        )}
+        <span className="absolute left-3 top-3 rounded border border-gray-600 bg-gray-950/75 px-2 py-0.5 font-mono text-[11px] text-gray-200">3D</span>
+      </Link>
+      <div className="flex-1 p-3.5">
+        <div className="flex items-start justify-between gap-2">
+          <Link href={href} className="truncate text-sm font-semibold text-white hover:text-blue-300" title={asset.name}>{asset.name}</Link>
+          {savedOnly ? <Badge tone="info">Saved</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{visibilityLabel(asset)}</Badge>}
+        </div>
+        <p className="mt-1 text-xs text-gray-400">
+          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, license].filter(Boolean).join(' · ')}
+        </p>
+        {asset.pack && <p className="mt-0.5 truncate text-xs text-gray-500">{creditLine(asset)}</p>}
+      </div>
+      <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
+        <Link href={href} className="flex flex-1 items-center justify-center rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800">
+          Open &amp; add to space
+        </Link>
+        {savedOnly ? (
+          <button type="button" onClick={onUnsave} className="rounded-md px-2.5 py-1.5 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">
+            Unsave
+          </button>
+        ) : (
+          <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
+            <TrashIcon size={14} /> {armed ? 'Confirm' : 'Delete'}
+          </button>
+        )}
+      </footer>
+    </article>
+  )
+}
+
+function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any; first: boolean; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+  const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
+  return (
+    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'}`}>
+      <Link href={href} tabIndex={-1} aria-hidden="true" className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
+        {asset.thumbnailUrl ? <img src={asset.thumbnailUrl} alt="" className="h-full w-full object-cover" /> : <CubeIcon size={20} />}
+      </Link>
+      <div className="min-w-0 flex-1">
+        <p className="flex items-center gap-2">
+          <Link href={href} className="truncate font-medium text-white hover:text-blue-300">{asset.name}</Link>
+          {savedOnly ? <Badge tone="info">Saved</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{visibilityLabel(asset)}</Badge>}
+        </p>
+        <p className="truncate text-xs text-gray-500">
+          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
+        </p>
+      </div>
+      <RowMenu label={`Actions for ${asset.name}`} items={[
+        { label: 'Open details', onSelect: () => { window.location.assign(href) } },
+        ...(savedOnly
+          ? [{ label: 'Remove from Saved', onSelect: onUnsave }]
+          : [{ label: 'Delete model', onSelect: onDelete, danger: true, confirm: 'Click again to delete' }]),
+      ]} />
+    </div>
+  )
+}

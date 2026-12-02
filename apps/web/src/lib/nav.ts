@@ -13,8 +13,8 @@ export const NAV_PARENT: Record<string, string> = {
   '/rewards': '/drops',
   '/giveaways': '/drops',
   '/beats': '/drops',
-  '/library': '/media',
-  '/assets': '/media',
+  '/media': '/library',
+  '/assets': '/library',
 }
 
 /** `pathname` is `base` or a page under it (a whole path segment: /sync is not under /sy). */
@@ -45,19 +45,13 @@ const EVENTS_TABS: PillarTab[] = [
   { label: 'Streaming', href: '/streaming' },
 ]
 
-const LIBRARY_TABS: PillarTab[] = [
-  { label: 'Images & Video', href: '/media' },
-  { label: '3D Models & Catalog', href: '/assets' },
-]
-
 const SPACES_TOP = new Set(['/scenes', '/sync', '/import', '/ar-apps'])
 const EVENTS_TOP = new Set(['/events', '/demo/events', '/command-center', '/streaming'])
 const REWARDS_TOP = new Set(['/drops', '/demo/drops', '/beats'])
-const LIBRARY_TOP = new Set(['/media', '/assets'])
 
 /**
  * Horizontal sub-tabs shown at the top of a pillar's top-level pages (LIV-260).
- * Returns null on detail/editor sub-routes (e.g. `/scenes/<id>`, `/scenes/new`, `/beats/new`) and on single-view pillars.
+ * Returns null on detail/editor sub-routes (e.g. `/scenes/<id>`, `/scenes/new`, `/beats/new`) and on pillars with own tabs (`/studio`, `/library`).
  */
 export function pillarTabsFor(pathname: string, opts: { beatsOn?: boolean } = {}): PillarTabsGroup | null {
   const p = stripTrailing(pathname)
@@ -68,6 +62,5 @@ export function pillarTabsFor(pathname: string, opts: { beatsOn?: boolean } = {}
     if (opts.beatsOn) tabs.push({ label: 'BEATs', href: '/beats' })
     return tabs.length > 1 ? { label: 'Rewards', tabs } : null
   }
-  if (LIBRARY_TOP.has(p)) return { label: 'Library', tabs: LIBRARY_TABS }
   return null
 }

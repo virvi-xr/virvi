@@ -21,9 +21,9 @@ describe('navActive', () => {
     for (const p of ['/drops', '/rewards', '/giveaways', '/beats', '/beats/abc']) expect(navActive(p, '/drops'), p).toBe(true)
     expect(navActive('/demo/drops', '/demo/drops')).toBe(true)
   })
-  it('highlights Library on media, library and assets', () => {
-    for (const p of ['/media', '/library', '/assets']) expect(navActive(p, '/media'), p).toBe(true)
-    expect(navActive('/drops', '/media')).toBe(false)
+  it('highlights Library on library, media and assets', () => {
+    for (const p of ['/library', '/media', '/assets']) expect(navActive(p, '/library'), p).toBe(true)
+    expect(navActive('/drops', '/library')).toBe(false)
   })
 })
 
@@ -37,9 +37,6 @@ describe('pillarTabsFor', () => {
     expect(pillarTabsFor('/events')?.tabs.map((t) => t.href)).toEqual(['/events', '/command-center', '/streaming'])
     expect(pillarTabsFor('/command-center')?.label).toBe('Events')
     expect(pillarTabsFor('/streaming')?.label).toBe('Events')
-
-    expect(pillarTabsFor('/media')?.tabs.map((t) => t.href)).toEqual(['/media', '/assets'])
-    expect(pillarTabsFor('/assets')?.label).toBe('Library')
   })
 
   it('shows Rewards tabs only when BEATs are available', () => {
@@ -49,7 +46,7 @@ describe('pillarTabsFor', () => {
     expect(pillarTabsFor('/beats/new', { beatsOn: true })).toBeNull()
   })
 
-  it('returns null on single-view pillars and studio (which has StudioTabs)', () => {
-    for (const p of ['/studio', '/analytics', '/settings', '/admin', '/collection']) expect(pillarTabsFor(p), p).toBeNull()
+  it('returns null on single-view pillars and pillars with their own tabs (/studio, /library)', () => {
+    for (const p of ['/studio', '/library', '/analytics', '/settings', '/admin', '/collection']) expect(pillarTabsFor(p), p).toBeNull()
   })
 })

@@ -1,18 +1,23 @@
 'use client'
-// The media library picker (Images & Video, or your 3D Models when picking a model), shared by the scene editor and BEATs.
+// Unified Library picker (My Library | Catalog for 3D models; My Library for images/video/audio), shared by Scene Editor and BEATs (LIV-261).
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
+import type { CatalogPack } from '@virvixr/shared'
 import { fileToBase64, isGlbAsset, mediaContentType, uploadErrorMessage, type useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
-import { ASSET_LIBRARY, MEDIA_LIBRARY, asPickerModel, modelPickerQuery } from '@/lib/libraries'
-import { SearchField, Skeleton } from '@/components/ui'
+import { asPickerModel, modelPickerQuery } from '@/lib/libraries'
+import { creditLine } from '@/lib/catalog'
+import { formatTriangles, modelNameFromFile, type LibraryTab } from '@/lib/library'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import { SearchField, SelectField, Skeleton } from '@/components/ui'
 import { askSceneSignUp } from '@/components/TrialLock'
 import { sceneTabLocked, TRIAL_LOCK_LABELS } from '@/lib/trial-scene'
 import { useDialog } from '@/lib/use-dialog'
 
 const useTrial = () => !!useAuth().user?.trial
 
-/** A trial has no Images & Video (GET /api/media is account-only): opening a picker opens the sign-up sheet instead and
+/** A trial has no account Library (GET /api/media is account-only): opening a picker opens the sign-up sheet instead and
  *  closes, so pickers reached from other parts (a click action's sound) never fetch it either. */
 export function MediaPicker(props: Parameters<typeof LibraryPicker>[0]) {
   const trial = useTrial()
@@ -37,14 +42,16 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const dialog = useDialog(true, onClose)
-  // Picking a model lists your 3D Models (LIV-132); everything else lists Images & Video
-  const modelsOnly = !!accept && accept.split(',').every(t => ['.glb', 'model/gltf-binary'].includes(t.trim().toLowerCase()))
+  const modelsOnly = !!accept && accept.split(',').every((t) => ['.glb', 'model/gltf-binary'].includes(t.trim().toLowerCase()))
 
-  // `accept` is a comma-separated list like an <input accept>: "image/*", "model/gltf-binary", ".glb".
-  // GLBs match by content type or by a .glb filename (old uploads may be stored as octet-stream).
+  // Mirror the unified Library's My Library | Catalog tabs when picking 3D models
+  const [tab, setTab] = useState<LibraryTab>('mine')
+  const [packs, setPacks] = useState<CatalogPack[]>([])
+  const [pack, setPack] = useState('')
+
   const matchesAccept = (a: any) => {
     if (!accept) return true
-    return accept.split(',').map(t => t.trim().toLowerCase()).filter(Boolean).some(t => {
+    return accept.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean).some((t) => {
       if (t === '.glb' || t === 'model/gltf-binary') return isGlbAsset(a)
       if (t.startsWith('.')) return !!a.filename?.toLowerCase().endsWith(t)
       if (t.endsWith('/*')) return !!a.contentType?.startsWith(t.slice(0, -1))
@@ -52,36 +59,66 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
     })
   }
 
-  // Your 3D Models come a page at a time, newest first, with a search box, so every one of them can be reached
   const [search, setSearch] = useState('')
   const [total, setTotal] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
-  const loadModels = (offset: number) =>
-    api.getAssets(modelPickerQuery(search, offset)).then(data => {
+
+  const loadModels = (offset: number) => {
+    const query =
+      tab === 'mine'
+        ? modelPickerQuery(search, offset)
+        : {
+            scope: 'public',
+            limit: '48',
+            offset: String(offset),
+            ...(search.trim() ? { q: search.trim() } : {}),
+            ...(pack ? { pack } : {}),
+          }
+    return api.getAssets(query).then((data) => {
       setTotal(data.total)
-      return data.assets.map(asPickerModel)
+      return data.assets.map((a: any) => ({
+        ...asPickerModel(a),
+        thumbnailUrl: a.thumbnailUrl ?? null,
+        triangleCount: a.triangleCount ?? null,
+        pack: a.pack ?? null,
+        author: a.author ?? null,
+      }))
     })
+  }
+
+  useEffect(() => {
+    if (!modelsOnly) return
+    api.getCatalogPacks().then((d) => setPacks((d.packs ?? []).filter((p) => p.enabled)), () => {})
+  }, [modelsOnly, api])
 
   useEffect(() => {
     if (modelsOnly) return
-    api.getMedia().then(data => {
+    api.getMedia().then((data) => {
       setAssets(data.assets.filter(matchesAccept))
       setLoading(false)
     }).catch(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
     if (!modelsOnly) return
     let live = true
+    setLoading(true)
     const t = setTimeout(() => {
-      loadModels(0).then(list => { if (live) { setAssets(list); setLoading(false) } }).catch(() => { if (live) setLoading(false) })
+      loadModels(0)
+        .then((list) => { if (live) { setAssets(list); setLoading(false) } })
+        .catch(() => { if (live) setLoading(false) })
     }, search ? 250 : 0)
     return () => { live = false; clearTimeout(t) }
-  }, [search])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelsOnly, tab, search, pack])
 
   const loadMore = () => {
     setLoadingMore(true)
-    loadModels(assets.length).then(list => setAssets(prev => [...prev, ...list])).catch(() => {}).finally(() => setLoadingMore(false))
+    loadModels(assets.length)
+      .then((list) => setAssets((prev) => [...prev, ...list]))
+      .catch(() => {})
+      .finally(() => setLoadingMore(false))
   }
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -91,8 +128,19 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
     setUploadError('')
     try {
       const base64 = await fileToBase64(file)
-      const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
-      setAssets(prev => [asset, ...prev])
+      if (modelsOnly) {
+        const { asset } = await api.uploadAsset({
+          name: modelNameFromFile(file.name),
+          fileData: base64,
+          contentType: 'model/gltf-binary',
+          filename: file.name,
+        })
+        setAssets((prev) => [asPickerModel(asset), ...prev])
+        setTotal((t) => t + 1)
+      } else {
+        const { asset } = await api.uploadMedia(file.name, mediaContentType(file), base64)
+        setAssets((prev) => [asset, ...prev])
+      }
     } catch (err: any) {
       console.error('Upload failed:', err)
       setUploadError(uploadErrorMessage(err))
@@ -103,39 +151,104 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="media-picker-title" className="w-full max-w-2xl max-h-[80vh] rounded-lg border border-gray-700 bg-gray-900 shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="media-picker-title" className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-lg border border-gray-700 bg-gray-900 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-800 px-4 py-3">
-          <h3 id="media-picker-title" className="font-semibold">{modelsOnly ? `Your ${ASSET_LIBRARY.name}` : MEDIA_LIBRARY.name}</h3>
+          <h3 id="media-picker-title" className="font-semibold">{modelsOnly ? 'Library · 3D Models' : 'My Library'}</h3>
           <div className="flex items-center gap-2">
-            {!modelsOnly && <label className={`rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-500 transition-colors cursor-pointer ${uploading ? 'opacity-50 pointer-events-none' : ''}`}>
-              {uploading ? 'Uploading...' : 'Upload New'}
-              <input ref={fileRef} type="file" accept={accept} onChange={handleUpload} className="hidden" />
-            </label>}
-            <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-white text-lg px-2">&times;</button>
+            {(!modelsOnly || tab === 'mine') && (
+              <label className={`cursor-pointer rounded bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-500 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
+                {uploading ? 'Uploading…' : modelsOnly ? 'Upload GLB' : 'Upload New'}
+                <input ref={fileRef} type="file" accept={modelsOnly ? '.glb' : accept} onChange={handleUpload} className="hidden" />
+              </label>
+            )}
+            <button type="button" onClick={onClose} aria-label="Close" className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>
           </div>
         </div>
+
+        {modelsOnly && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-gray-800 px-4 py-2.5">
+            <div role="tablist" aria-label="Model source" onKeyDown={rovingKeys} className="inline-flex rounded-md border border-gray-800 p-0.5 text-xs">
+              {([['mine', 'My Library'], ['catalog', 'Catalog']] as const).map(([val, label], i) => {
+                const on = tab === val
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    tabIndex={rovingTabIndex(on, i, true)}
+                    onClick={() => setTab(val)}
+                    className={`rounded px-3 py-1 font-medium transition-colors ${on ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="min-w-40 flex-1">
+              <SearchField
+                value={search}
+                onChange={setSearch}
+                placeholder={tab === 'mine' ? 'Search My Library…' : 'Search Catalog packs…'}
+                label={tab === 'mine' ? 'Search My Library' : 'Search Catalog packs'}
+              />
+            </div>
+            {tab === 'catalog' && packs.length > 0 && (
+              <SelectField value={pack} onChange={setPack} label="Pack" className="w-40">
+                <option value="">All Packs</option>
+                {packs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </SelectField>
+            )}
+          </div>
+        )}
+
         {uploadError && <p className="px-4 pt-3 text-xs text-red-400">{uploadError}</p>}
-        {modelsOnly && <div className="px-4 pt-3"><SearchField value={search} onChange={setSearch} placeholder="Search your models..." label="Search your models" /></div>}
+
         <div className="flex-1 overflow-y-auto p-4">
           {loading ? (
             <Skeleton rows={2} className="h-12" />
           ) : assets.length === 0 ? (
-            <p className="text-gray-500 text-sm text-center py-8">{modelsOnly ? (search.trim() ? 'No models match your search.' : 'No models in your 3D Models yet. Use Upload GLB to add one.') : 'No images or video yet. Upload one above.'}</p>
+            <div className="py-8 text-center">
+              <p className="text-sm text-gray-400">
+                {modelsOnly
+                  ? search.trim()
+                    ? 'No models match your search.'
+                    : tab === 'mine'
+                      ? 'No 3D models in My Library yet. Upload a .glb above or browse the Catalog tab.'
+                      : 'No Catalog models available.'
+                  : 'No images or video yet. Upload one above.'}
+              </p>
+              {modelsOnly && tab === 'catalog' && search.trim() && (
+                <Link href="/studio?kind=building" onClick={onClose} className="mt-3 inline-block text-xs text-blue-300 underline underline-offset-2">
+                  Can&apos;t find it? Build it in Design Studio →
+                </Link>
+              )}
+            </div>
           ) : (
             <div className="grid grid-cols-3 gap-3">
               {assets.map((asset: any) => (
-                <button key={asset.id} onClick={() => { onSelect(asset.publicUrl, asset); onClose() }}
-                  className="rounded-lg border border-gray-700 bg-gray-800 overflow-hidden hover:border-blue-500 transition-colors text-left group">
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => { onSelect(asset.publicUrl, asset); onClose() }}
+                  className="group overflow-hidden rounded-lg border border-gray-700 bg-gray-800 text-left transition-colors hover:border-blue-500"
+                >
                   {asset.contentType?.startsWith('image/') ? (
-                    <img src={asset.publicUrl} alt={asset.filename}
-                      className="w-full h-24 object-cover" />
+                    <img src={asset.publicUrl} alt={asset.filename} className="h-24 w-full object-cover" />
+                  ) : asset.thumbnailUrl ? (
+                    <img src={asset.thumbnailUrl} alt={asset.filename} className="h-24 w-full object-cover" loading="lazy" />
                   ) : (
-                    <div className="w-full h-24 flex items-center justify-center text-gray-500 text-2xl">
+                    <div className="flex h-24 w-full items-center justify-center text-2xl text-gray-500">
                       {isGlbAsset(asset) ? 'GLB' : asset.contentType?.startsWith('video/') ? 'V' : asset.contentType?.startsWith('audio/') ? 'A' : 'F'}
                     </div>
                   )}
                   <div className="px-2 py-1.5">
-                    <p className="text-xs text-gray-300 truncate">{asset.filename}</p>
+                    <p className="truncate text-xs text-gray-200">{asset.filename}</p>
+                    {modelsOnly && (asset.triangleCount != null || asset.pack) && (
+                      <p className="truncate text-[11px] text-gray-500">
+                        {[asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </div>
                 </button>
               ))}
