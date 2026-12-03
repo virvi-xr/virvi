@@ -305,6 +305,49 @@ function formatPublicBinding(b: typeof identityBindings.$inferSelect) {
 
 // ── 1. Identity Creation Ceremony (Requires Fresh WebAuthn UV) ──────────────
 
+export type AuthenticatorPreference = 'any' | 'security_key' | 'platform'
+
+function parseAuthenticatorPreference(raw: unknown): AuthenticatorPreference {
+  if (raw === 'security_key' || raw === 'platform') return raw
+  return 'any'
+}
+
+function buildRegistrationSelection(pref: AuthenticatorPreference): {
+  authenticatorSelection: {
+    authenticatorAttachment?: 'cross-platform' | 'platform'
+    residentKey: 'discouraged' | 'preferred' | 'required'
+    userVerification: 'required'
+  }
+  hints?: Array<'security-key' | 'client-device' | 'hybrid'>
+} {
+  if (pref === 'security_key') {
+    return {
+      authenticatorSelection: {
+        authenticatorAttachment: 'cross-platform',
+        residentKey: 'discouraged',
+        userVerification: 'required',
+      },
+      hints: ['security-key'],
+    }
+  }
+  if (pref === 'platform') {
+    return {
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        residentKey: 'preferred',
+        userVerification: 'required',
+      },
+      hints: ['client-device'],
+    }
+  }
+  return {
+    authenticatorSelection: {
+      residentKey: 'preferred',
+      userVerification: 'required',
+    },
+  }
+}
+
 export async function startIdentityCreation(params: {
   userId: string
   handle: unknown
@@ -312,6 +355,7 @@ export async function startIdentityCreation(params: {
   bio?: unknown
   avatarUrl?: unknown
   credentialLabel?: unknown
+  authenticatorPreference?: unknown
 }) {
   const checked = validateHandle(params.handle)
   if (!checked.ok) {
@@ -360,6 +404,8 @@ export async function startIdentityCreation(params: {
     canonicalJson({ domain: CREATE_DOMAIN, nonce, actionContext }),
   )
 
+  const pref = parseAuthenticatorPreference(params.authenticatorPreference)
+  const selection = buildRegistrationSelection(pref)
   const options = await generateRegistrationOptions({
     rpName: config.proof.rpName,
     rpID: config.proof.rpId,
@@ -369,12 +415,10 @@ export async function startIdentityCreation(params: {
     challenge: challengeBytes,
     attestationType: 'none',
     supportedAlgorithmIDs: [...ALLOWED_COSE_ALGS],
-    authenticatorSelection: {
-      residentKey: 'preferred',
-      userVerification: 'required',
-    },
+    authenticatorSelection: selection.authenticatorSelection,
     timeout: CEREMONY_TTL_MS,
   })
+  const optionsWithHints = selection.hints ? { ...options, hints: selection.hints } : options
 
   const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
   const [ceremony] = await db
@@ -393,7 +437,7 @@ export async function startIdentityCreation(params: {
   return {
     ceremonyId: ceremony.id,
     expiresAt: expiresAt.toISOString(),
-    options,
+    options: optionsWithHints,
   }
 }
 
@@ -706,14 +750,22 @@ export async function startStepUp(params: {
     }
   }
 
-  const allowedCreds = params.excludeCredentialId
-    ? activeCreds.filter((c) => c.id !== params.excludeCredentialId)
+  // Anti-self-lockout: revoking a credential MUST be authorized by a DIFFERENT active credential
+  // so the controller mathematically proves live possession of a remaining usable key first.
+  const excludedId =
+    params.action === 'credential_revoke'
+      ? params.targetCredentialId
+      : params.excludeCredentialId
+  const allowedCreds = excludedId
+    ? activeCreds.filter((c) => c.id !== excludedId)
     : activeCreds
   if (allowedCreds.length === 0) {
     throw new ProofError(
       409,
-      'no_independent_credential',
-      'No second active credential is available for multi-factor step-up',
+      params.action === 'credential_revoke' ? 'last_active_credential' : 'no_independent_credential',
+      params.action === 'credential_revoke'
+        ? 'Cannot revoke the last active credential on an identity. Enroll another credential first.'
+        : 'No second active credential is available for multi-factor step-up',
     )
   }
 
@@ -809,6 +861,16 @@ export async function finishStepUp(params: {
 
   if (!cred) {
     throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
+  }
+  if (
+    ceremony.actionContext.action === 'credential_revoke' &&
+    ceremony.actionContext.targetCredentialId === cred.id
+  ) {
+    throw new ProofError(
+      409,
+      'cannot_self_revoke_credential',
+      'To prevent accidental lockout, revoking a credential must be authorized by a different active signing credential on this identity.',
+    )
   }
 
   let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
@@ -1087,6 +1149,7 @@ export async function startCredentialEnrollment(params: {
   identityId: string
   stepUpToken: string
   label?: unknown
+  authenticatorPreference?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
@@ -1133,12 +1196,17 @@ export async function startCredentialEnrollment(params: {
     canonicalJson({ domain: ENROLL_DOMAIN, identityUrn: identity.urn, nonce, actionContext }),
   )
 
+  const pref = parseAuthenticatorPreference(params.authenticatorPreference)
+  const selection = buildRegistrationSelection(pref)
+  // Use a unique per-credential WebAuthn user.id (<=64 bytes) so password managers like 1Password
+  // or iCloud Keychain NEVER overwrite the identity's existing Genesis Passkey if they intercept enrollment.
+  const enrollUserId = `${identity.id}:${randomBytes(8).toString('hex')}`
   const options = await generateRegistrationOptions({
     rpName: config.proof.rpName,
     rpID: config.proof.rpId,
-    userID: new TextEncoder().encode(identity.urn),
-    userName: identity.handle,
-    userDisplayName: identity.displayName,
+    userID: new TextEncoder().encode(enrollUserId),
+    userName: `${identity.handle} (${label})`,
+    userDisplayName: `${identity.displayName} — ${label}`,
     challenge: challengeBytes,
     attestationType: 'none',
     supportedAlgorithmIDs: [...ALLOWED_COSE_ALGS],
@@ -1146,12 +1214,10 @@ export async function startCredentialEnrollment(params: {
       id: c.credentialId,
       transports: (c.transports as AuthenticatorTransportFuture[]) || undefined,
     })),
-    authenticatorSelection: {
-      residentKey: 'preferred',
-      userVerification: 'required',
-    },
+    authenticatorSelection: selection.authenticatorSelection,
     timeout: CEREMONY_TTL_MS,
   })
+  const optionsWithHints = selection.hints ? { ...options, hints: selection.hints } : options
 
   const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
   const [ceremony] = await db
@@ -1170,7 +1236,7 @@ export async function startCredentialEnrollment(params: {
   return {
     ceremonyId: ceremony.id,
     expiresAt: expiresAt.toISOString(),
-    options,
+    options: optionsWithHints,
   }
 }
 
@@ -1363,6 +1429,14 @@ export async function revokeCredential(params: {
       expectedAction: 'credential_revoke',
       expectedTargetCredentialId: params.credentialId,
     })
+
+    if (stepUp.authorizingCredentialId === target.id) {
+      throw new ProofError(
+        409,
+        'cannot_self_revoke_credential',
+        'To prevent accidental lockout, revoking a credential must be authorized by a different active signing credential on this identity.',
+      )
+    }
 
     const now = new Date()
     const [revoked] = await tx

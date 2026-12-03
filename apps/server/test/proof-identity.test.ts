@@ -381,10 +381,14 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       method: 'POST',
       url: `/api/proof/identities/${created.identity.id}/credentials/enroll/options`,
       headers: { authorization: `Bearer ${jwt}` },
-      payload: { stepUpToken, label: 'YubiKey 5C' },
+      payload: { stepUpToken, label: 'YubiKey 5C', authenticatorPreference: 'security_key' },
     })
     expect(enrollOptsRes.statusCode).toBe(200)
     const enrollOpts = enrollOptsRes.json()
+    // Hardware security key preference sets cross-platform + security-key hint + distinct user.id so password managers never overwrite genesis key
+    expect(enrollOpts.options.authenticatorSelection?.authenticatorAttachment).toBe('cross-platform')
+    expect(enrollOpts.options.hints).toEqual(['security-key'])
+    expect(enrollOpts.options.user.id).not.toBe(Buffer.from(created.identity.urn, 'utf8').toString('base64url'))
 
     const yubikey = new SoftwareAuthenticator({ backupEligible: false, backupState: false, initialCounter: 5 })
     const ykReg = yubikey.createRegistrationResponse({
@@ -407,6 +411,34 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     expect(enrolled.credential.authorizedByCredentialId).toBe(created.credential.id)
     expect(enrolled.event.seq).toBe(2)
     expect(enrolled.event.prevEventHash).toBe(created.event.eventHash)
+
+    // 5b. Anti-self-lockout: revoking syncedPasskey CANNOT be authorized by syncedPasskey itself!
+    const selfRevokeOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${created.identity.id}/step-up/options`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { action: 'credential_revoke', targetCredentialId: created.credential.id },
+      })
+    ).json()
+    // allowCredentials excludes the target credential so browsers only offer remaining active keys
+    expect(selfRevokeOpt.options.allowCredentials.map((c: { id: string }) => c.id)).toEqual([yubikey.credentialId])
+    const selfRevokeAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: selfRevokeOpt.ceremonyId,
+        response: syncedPasskey.createAuthenticationResponse({
+          challenge: selfRevokeOpt.options.challenge,
+          origin,
+          rpId,
+          uv: true,
+        }),
+      },
+    })
+    expect(selfRevokeAttempt.statusCode).toBe(409)
+    expect(selfRevokeAttempt.json().error).toBe('cannot_self_revoke_credential')
 
     // 6. Step-up using the YubiKey and revoke the first synced passkey
     const suRevoke = await stepUp(jwt, created.identity.id, yubikey, 'credential_revoke', created.credential.id)

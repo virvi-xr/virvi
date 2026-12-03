@@ -568,9 +568,17 @@ export function listMyIdentities(token: string): Promise<{ identities: ManagedPr
   return proofJson('/api/proof/me/identities', { headers: authHeader(token) })
 }
 
+export type AuthenticatorPreference = 'any' | 'security_key' | 'platform'
+
 export async function createIdentityWithWebAuthn(
   token: string,
-  input: { handle: string; displayName: string; bio?: string; credentialLabel?: string },
+  input: {
+    handle: string
+    displayName: string
+    bio?: string
+    credentialLabel?: string
+    authenticatorPreference?: AuthenticatorPreference
+  },
 ) {
   const started = await proofJson<{
     ceremonyId: string
@@ -721,6 +729,7 @@ export async function enrollAdditionalCredential(
   token: string,
   identityId: string,
   label: string,
+  authenticatorPreference: AuthenticatorPreference = 'security_key',
 ) {
   const stepUp = await performStepUp(token, identityId, 'credential_enroll')
 
@@ -730,7 +739,7 @@ export async function enrollAdditionalCredential(
   }>(`/api/proof/identities/${encodeURIComponent(identityId)}/credentials/enroll/options`, {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, label }),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, label, authenticatorPreference }),
   })
 
   const attestation = await startRegistration({ optionsJSON: started.options })

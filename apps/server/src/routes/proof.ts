@@ -271,6 +271,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       bio?: unknown
       avatarUrl?: unknown
       credentialLabel?: unknown
+      authenticatorPreference?: unknown
     }
   }>(
     '/identities/create/options',
@@ -285,6 +286,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           bio: body.bio,
           avatarUrl: body.avatarUrl,
           credentialLabel: body.credentialLabel,
+          authenticatorPreference: body.authenticatorPreference,
         })
         return reply.send(result)
       } catch (err) {
@@ -376,7 +378,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { stepUpToken?: string; label?: unknown }
+    Body: { stepUpToken?: string; label?: unknown; authenticatorPreference?: unknown }
   }>(
     '/identities/:id/credentials/enroll/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -391,6 +393,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           identityId: request.params.id,
           stepUpToken: body.stepUpToken ?? '',
           label: body.label,
+          authenticatorPreference: body.authenticatorPreference,
         })
         return reply.send(result)
       } catch (err) {

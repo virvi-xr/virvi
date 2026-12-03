@@ -20,6 +20,7 @@ import {
   startExternalBindingWithStepUp,
   storageClassLabel,
   updateIdentityProfileWithStepUp,
+  type AuthenticatorPreference,
   type BindingKind,
   type ManagedProofIdentity,
 } from '@/lib/proof'
@@ -41,11 +42,13 @@ export default function ProofManagePage() {
   const [displayName, setDisplayName] = useState('')
   const [bio, setBio] = useState('')
   const [credentialLabel, setCredentialLabel] = useState('Primary Passkey')
+  const [createAuthPref, setCreateAuthPref] = useState<AuthenticatorPreference>('any')
   const [creating, setCreating] = useState(false)
 
   // Per-identity action state
   const [busyId, setBusyId] = useState<string | null>(null)
   const [newKeyLabels, setNewKeyLabels] = useState<Record<string, string>>({})
+  const [newKeyPrefs, setNewKeyPrefs] = useState<Record<string, AuthenticatorPreference>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDisplayName, setEditDisplayName] = useState('')
   const [editBio, setEditBio] = useState('')
@@ -133,6 +136,7 @@ export default function ProofManagePage() {
         displayName: displayName.trim(),
         bio: bio.trim(),
         credentialLabel: credentialLabel.trim() || 'Primary Passkey',
+        authenticatorPreference: createAuthPref,
       })
       setHandle('')
       setDisplayName('')
@@ -149,12 +153,14 @@ export default function ProofManagePage() {
 
   async function handleEnrollKey(identityId: string) {
     if (!token) return
-    const label = (newKeyLabels[identityId] || '').trim() || 'Backup Passkey / Security Key'
+    const pref = newKeyPrefs[identityId] ?? 'security_key'
+    const defaultLabel = pref === 'security_key' ? 'Hardware Security Key (YubiKey)' : 'Additional Passkey'
+    const label = (newKeyLabels[identityId] || '').trim() || defaultLabel
     setBusyId(identityId)
     setError(null)
     setNotice(null)
     try {
-      await enrollAdditionalCredential(token, identityId, label)
+      await enrollAdditionalCredential(token, identityId, label, pref)
       setNewKeyLabels((prev) => ({ ...prev, [identityId]: '' }))
       setNotice(`Enrolled "${label}" after fresh WebAuthn verification and recorded it in the SHA-384 continuity log.`)
       await refresh()
@@ -766,7 +772,8 @@ export default function ProofManagePage() {
                         >
                           <p className="text-xs text-red-200">
                             Revoking <strong>{revokeTarget.label}</strong> is permanent and recorded in your public
-                            continuity log. Fresh WebAuthn verification from an active credential is required.
+                            continuity log. To prevent accidental lockout, you must authorize this revocation using{' '}
+                            <strong>one of your OTHER active signing credentials</strong> (not the key being revoked).
                           </p>
                           <div>
                             <label htmlFor={`revoke-reason-${ident.id}`} className="block text-xs text-gray-300">
@@ -802,13 +809,36 @@ export default function ProofManagePage() {
                       )}
 
                       {/* Add Another Credential */}
-                      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
-                        <div className="flex-1">
+                      <div className="mt-4 grid gap-2 sm:grid-cols-[220px_1fr_auto] sm:items-end">
+                        <div>
+                          <label
+                            htmlFor={`new-key-type-${ident.id}`}
+                            className="block text-xs font-medium text-gray-300"
+                          >
+                            Authenticator Type
+                          </label>
+                          <select
+                            id={`new-key-type-${ident.id}`}
+                            value={newKeyPrefs[ident.id] ?? 'security_key'}
+                            onChange={(e) =>
+                              setNewKeyPrefs((prev) => ({
+                                ...prev,
+                                [ident.id]: e.target.value as AuthenticatorPreference,
+                              }))
+                            }
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
+                          >
+                            <option value="security_key">Hardware Security Key (YubiKey / USB / NFC)</option>
+                            <option value="platform">This Device (Touch ID / Face ID / Hello)</option>
+                            <option value="any">Any Passkey / Password Manager</option>
+                          </select>
+                        </div>
+                        <div>
                           <label
                             htmlFor={`new-key-label-${ident.id}`}
                             className="block text-xs font-medium text-gray-300"
                           >
-                            Enroll Additional Passkey or FIDO2 Security Key
+                            Key Label
                           </label>
                           <input
                             id={`new-key-label-${ident.id}`}
@@ -831,6 +861,11 @@ export default function ProofManagePage() {
                           {isBusy ? 'Follow authenticator prompt…' : 'Step-Up & Enroll Key'}
                         </button>
                       </div>
+                      <p className="mt-1.5 text-[11px] text-gray-500">
+                        Tip: Selecting <strong>Hardware Security Key</strong> tells your browser to target plugged-in
+                        USB/NFC keys (like YubiKey) directly instead of password manager extensions, and Virvi assigns a
+                        separate credential slot so existing passkeys are never overwritten.
+                      </p>
                     </div>
 
                     {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}
@@ -1238,19 +1273,36 @@ export default function ProofManagePage() {
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="create-cred-label" className="block text-xs font-medium text-gray-300">
-                    Initial Signing Key Label
-                  </label>
-                  <input
-                    id="create-cred-label"
-                    type="text"
-                    maxLength={80}
-                    value={credentialLabel}
-                    onChange={(e) => setCredentialLabel(e.target.value)}
-                    placeholder="MacBook Touch ID / iPhone Face ID / YubiKey 5C"
-                    className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
-                  />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="create-cred-type" className="block text-xs font-medium text-gray-300">
+                      Genesis Authenticator Type
+                    </label>
+                    <select
+                      id="create-cred-type"
+                      value={createAuthPref}
+                      onChange={(e) => setCreateAuthPref(e.target.value as AuthenticatorPreference)}
+                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                    >
+                      <option value="any">Any Passkey / Security Key (Default)</option>
+                      <option value="security_key">Hardware Security Key (YubiKey / USB / NFC)</option>
+                      <option value="platform">This Device (Touch ID / Face ID / Windows Hello)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="create-cred-label" className="block text-xs font-medium text-gray-300">
+                      Initial Signing Key Label
+                    </label>
+                    <input
+                      id="create-cred-label"
+                      type="text"
+                      maxLength={80}
+                      value={credentialLabel}
+                      onChange={(e) => setCredentialLabel(e.target.value)}
+                      placeholder="MacBook Touch ID / iPhone Face ID / YubiKey 5C"
+                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
+                    />
+                  </div>
                 </div>
 
                 <button
