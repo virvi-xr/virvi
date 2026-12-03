@@ -7,6 +7,8 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import {
   ProofError,
+  attachCompromisedBindingToBeatReissue,
+  completeExternalBinding,
   completeLiveChallengeResponse,
   completeQuickProof,
   createLiveChallenge,
@@ -18,8 +20,11 @@ import {
   getPublicKeyManifest,
   getPublicProfile,
   listUserIdentities,
+  reportCompromisedBinding,
   revokeCredential,
+  revokeExternalBinding,
   startCredentialEnrollment,
+  startExternalBinding,
   startIdentityCreation,
   startLiveChallengeResponse,
   startQuickProof,
@@ -299,7 +304,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { action?: StepUpAction; targetCredentialId?: string }
+    Body: { action?: StepUpAction; targetCredentialId?: string; targetBindingId?: string }
   }>(
     '/identities/:id/step-up/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -314,6 +319,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           identityId: request.params.id,
           action: body.action as StepUpAction,
           targetCredentialId: body.targetCredentialId,
+          targetBindingId: body.targetBindingId,
         })
         return reply.send(result)
       } catch (err) {
@@ -503,6 +509,147 @@ export default async function proofRoutes(app: FastifyInstance) {
           response: body.response as AuthenticationResponseJSON,
         })
         return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  // ── External Account Bindings & Compromised Wallet Reports (LIV-271) ────
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; kind?: unknown; target?: unknown }
+  }>(
+    '/identities/:id/bindings/start',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await startExternalBinding({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          kind: body.kind,
+          target: body.target,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { ceremonyId?: string; stepUpToken?: string; signature?: string; message?: string; proofUrl?: string }
+  }>(
+    '/identities/:id/bindings/complete',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await completeExternalBinding({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          stepUpToken: body.stepUpToken ?? '',
+          signature: typeof body.signature === 'string' ? body.signature : undefined,
+          message: typeof body.message === 'string' ? body.message : undefined,
+          proofUrl: typeof body.proofUrl === 'string' ? body.proofUrl : undefined,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; bindingId: string }
+    Body: { stepUpToken?: string; reason?: unknown }
+  }>(
+    '/identities/:id/bindings/:bindingId/revoke',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.bindingId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or binding not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokeExternalBinding({
+          userId: request.user.id,
+          identityId: request.params.id,
+          bindingId: request.params.bindingId,
+          stepUpToken: body.stepUpToken ?? '',
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; bindingId: string }
+    Body: { stepUpToken?: string; note?: unknown; beatReissueRequestId?: string }
+  }>(
+    '/identities/:id/bindings/:bindingId/compromise',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.bindingId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or binding not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const beatReissueRequestId =
+          typeof body.beatReissueRequestId === 'string' && UUID_RE.test(body.beatReissueRequestId)
+            ? body.beatReissueRequestId
+            : undefined
+        const result = await reportCompromisedBinding({
+          userId: request.user.id,
+          identityId: request.params.id,
+          bindingId: request.params.bindingId,
+          stepUpToken: body.stepUpToken ?? '',
+          note: body.note,
+          beatReissueRequestId,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; bindingId: string }
+    Body: { beatReissueRequestId?: string }
+  }>(
+    '/identities/:id/bindings/:bindingId/attach-beat-reissue',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.bindingId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or binding not found' })
+      }
+      const reqId = request.body?.beatReissueRequestId
+      if (!reqId || !UUID_RE.test(reqId)) {
+        return reply.status(400).send({ error: 'invalid_input', message: 'Valid beatReissueRequestId is required' })
+      }
+      try {
+        const result = await attachCompromisedBindingToBeatReissue({
+          userId: request.user.id,
+          identityId: request.params.id,
+          bindingId: request.params.bindingId,
+          beatReissueRequestId: reqId,
+        })
+        return reply.send(result)
       } catch (err) {
         return handleProofError(err, reply)
       }

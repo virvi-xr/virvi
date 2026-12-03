@@ -33,10 +33,39 @@ export interface PublicProofCredential {
   createdAt: string
 }
 
+export type BindingKind = 'ethereum' | 'dns' | 'website' | 'github' | 'discord' | 'x'
+
+export interface PublicProofBinding {
+  id: string
+  kind: BindingKind
+  externalId: string
+  displayLabel: string
+  status: 'active' | 'revoked' | 'compromised' | 'disputed'
+  verificationMethod: string
+  anchorsGenesisFingerprint: boolean
+  disputeReason: string | null
+  disputedAgainstBindingId: string | null
+  authorizedByCredentialId: string | null
+  verifiedAt: string
+  revokedAt: string | null
+  compromisedAt: string | null
+  compromiseNote: string | null
+  createdAt: string
+}
+
 export interface PublicProofEvent {
   id: string
   seq: number
-  eventType: 'identity_created' | 'credential_enrolled' | 'credential_revoked' | 'profile_updated' | 'incident_notice'
+  eventType:
+    | 'identity_created'
+    | 'credential_enrolled'
+    | 'credential_revoked'
+    | 'profile_updated'
+    | 'incident_notice'
+    | 'binding_added'
+    | 'binding_revoked'
+    | 'binding_compromised'
+    | 'binding_disputed'
   actorCredentialId: string | null
   targetCredentialId: string | null
   payload: Record<string, unknown>
@@ -69,8 +98,12 @@ export interface PublicProofProfile {
     deviceBoundCredentialCount: number
     syncedCredentialCount: number
     revokedCredentialCount: number
+    incidentCount?: number
+    disputedBindingCount?: number
+    compromisedBindingCount?: number
   }
   credentials: PublicProofCredential[]
+  bindings?: PublicProofBinding[]
   continuityLog: PublicProofEvent[]
   manifestUrl: string
 }
@@ -88,6 +121,7 @@ export interface ManagedProofIdentity {
   createdAt: string
   updatedAt: string
   credentials: PublicProofCredential[]
+  bindings?: PublicProofBinding[]
   continuityLog: PublicProofEvent[]
   chainIntegrity: { valid: boolean; checkedCount: number; brokenAtSeq: number | null }
 }
@@ -469,8 +503,15 @@ export async function createIdentityWithWebAuthn(
 export async function performStepUp(
   token: string,
   identityId: string,
-  action: 'credential_enroll' | 'credential_revoke' | 'profile_update',
-  targetCredentialId?: string,
+  action:
+    | 'credential_enroll'
+    | 'credential_revoke'
+    | 'profile_update'
+    | 'binding_add'
+    | 'binding_revoke'
+    | 'binding_compromise',
+  targetId?: string,
+  targetKind: 'credential' | 'binding' = 'credential',
 ): Promise<{ stepUpToken: string; credentialId: string; expiresAt: string }> {
   const started = await proofJson<{
     ceremonyId: string
@@ -478,7 +519,11 @@ export async function performStepUp(
   }>(`/api/proof/identities/${encodeURIComponent(identityId)}/step-up/options`, {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ action, ...(targetCredentialId ? { targetCredentialId } : {}) }),
+    body: JSON.stringify({
+      action,
+      ...(targetId && targetKind === 'credential' ? { targetCredentialId: targetId } : {}),
+      ...(targetId && targetKind === 'binding' ? { targetBindingId: targetId } : {}),
+    }),
   })
 
   const assertion = await startAuthentication({ optionsJSON: started.options })
@@ -491,6 +536,83 @@ export async function performStepUp(
       body: JSON.stringify({ ceremonyId: started.ceremonyId, response: assertion }),
     },
   )
+}
+
+export async function startExternalBindingWithStepUp(
+  token: string,
+  identityId: string,
+  kind: BindingKind,
+  target: string,
+): Promise<{
+  stepUpToken: string
+  ceremonyId: string
+  kind: BindingKind
+  externalId: string
+  displayLabel: string
+  nonce: string
+  expiresAt: string
+  instructions: Record<string, unknown>
+}> {
+  const stepUp = await performStepUp(token, identityId, 'binding_add')
+  const started = await proofJson<{
+    ceremonyId: string
+    kind: BindingKind
+    externalId: string
+    displayLabel: string
+    nonce: string
+    expiresAt: string
+    instructions: Record<string, unknown>
+  }>(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/start`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, kind, target }),
+  })
+  return { ...started, stepUpToken: stepUp.stepUpToken }
+}
+
+export function completeExternalBinding(
+  token: string,
+  identityId: string,
+  input: { ceremonyId: string; stepUpToken: string; signature?: string; message?: string; proofUrl?: string },
+): Promise<{ binding: PublicProofBinding; event: PublicProofEvent; disputed: boolean }> {
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/complete`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify(input),
+  })
+}
+
+export async function revokeBindingWithStepUp(
+  token: string,
+  identityId: string,
+  bindingId: string,
+  reason: string,
+) {
+  const stepUp = await performStepUp(token, identityId, 'binding_revoke', bindingId, 'binding')
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/${encodeURIComponent(bindingId)}/revoke`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason }),
+  })
+}
+
+export async function reportCompromisedBindingWithStepUp(
+  token: string,
+  identityId: string,
+  bindingId: string,
+  note: string,
+  beatReissueRequestId?: string,
+) {
+  const stepUp = await performStepUp(token, identityId, 'binding_compromise', bindingId, 'binding')
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/${encodeURIComponent(bindingId)}/compromise`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({
+      stepUpToken: stepUp.stepUpToken,
+      note,
+      ...(beatReissueRequestId ? { beatReissueRequestId } : {}),
+    }),
+  })
 }
 
 export async function enrollAdditionalCredential(
@@ -598,5 +720,30 @@ export function eventLabel(eventType: PublicProofEvent['eventType']): string {
       return 'Profile metadata updated'
     case 'incident_notice':
       return 'Security incident notice recorded'
+    case 'binding_added':
+      return 'External account bound'
+    case 'binding_revoked':
+      return 'External account unbound / revoked'
+    case 'binding_compromised':
+      return 'Compromised external account reported'
+    case 'binding_disputed':
+      return 'Disputed external account claim logged'
+  }
+}
+
+export function bindingKindLabel(kind: BindingKind): string {
+  switch (kind) {
+    case 'ethereum':
+      return 'Ethereum Wallet (SIWE)'
+    case 'dns':
+      return 'Domain DNS TXT'
+    case 'website':
+      return 'Website .well-known'
+    case 'github':
+      return 'GitHub'
+    case 'discord':
+      return 'Discord'
+    case 'x':
+      return 'X (Twitter)'
   }
 }

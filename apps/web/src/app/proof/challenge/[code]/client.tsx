@@ -42,6 +42,9 @@ export default function LiveChallengeClient() {
   // Client-side independent verification state once fulfilled
   const [verification, setVerification] = useState<VerificationResult | null>(null)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
+  const [incidentCount, setIncidentCount] = useState(0)
+  const [disputedBindingCount, setDisputedBindingCount] = useState(0)
+  const [compromisedBindingCount, setCompromisedBindingCount] = useState(0)
   const [trustPinned, setTrustPinned] = useState(false)
   const [trustAlerts, setTrustAlerts] = useState<TrustBookAlert[]>([])
 
@@ -60,6 +63,15 @@ export default function LiveChallengeClient() {
       })
       setVerification(res)
       setCheckedAt(new Date().toISOString())
+      setIncidentCount(
+        (manifest.continuityLog ?? []).filter((e) => e.eventType === 'incident_notice').length,
+      )
+      setDisputedBindingCount(
+        (manifest.bindings ?? []).filter((b) => b.status === 'disputed').length,
+      )
+      setCompromisedBindingCount(
+        (manifest.bindings ?? []).filter((b) => b.status === 'compromised').length,
+      )
       const tb = evaluateTrustBook({
         urn: manifest.identity.urn,
         handle: manifest.identity.handle,
@@ -348,6 +360,9 @@ export default function LiveChallengeClient() {
                   checkedAt={checkedAt}
                   challengeMatch={challenge.proof?.challenge === challenge.nonce ? 'matched' : 'mismatch'}
                   recipientMatch={challenge.context?.recipient ? 'matched' : 'not_checked'}
+                  incidentCount={incidentCount}
+                  disputedBindingCount={disputedBindingCount}
+                  compromisedBindingCount={compromisedBindingCount}
                   trustBookPinned={trustPinned}
                   trustBookAlerts={trustAlerts}
                 />

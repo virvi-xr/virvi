@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -21,13 +21,30 @@ import {
 } from '@virvixr/proof-verify'
 import { db } from '../db/connection.js'
 import {
+  beatReissueRequests,
   identities,
+  identityBindings,
   identityChallenges,
   identityCredentials,
   identityProofArtifacts,
   identitySecurityEvents,
   identityWebauthnCeremonies,
+  userAuthMethods,
 } from '../db/schema.js'
+import {
+  buildSiweBindingMessage,
+  expectedDnsTxtValue,
+  expectedSocialProofToken,
+  normalizeDomain,
+  normalizeEthereumAddress,
+  normalizeSocialHandle,
+  verifyDnsTxtBinding,
+  verifyGitHubGistBinding,
+  verifySiweBindingSignature,
+  verifyWellKnownWebsiteBinding,
+  verifyXPostBinding,
+  type BindingKind,
+} from './bindings.js'
 import { config } from '../config.js'
 import {
   CREATE_DOMAIN,
@@ -51,8 +68,15 @@ import { isIdentityUrn, validateHandle } from './handles.js'
 
 const CEREMONY_TTL_MS = 5 * 60_000
 const STEP_UP_TOKEN_TTL_MS = 5 * 60_000
+const BINDING_CHALLENGE_TTL_MS = 15 * 60_000
 
-export type StepUpAction = 'credential_enroll' | 'credential_revoke' | 'profile_update'
+export type StepUpAction =
+  | 'credential_enroll'
+  | 'credential_revoke'
+  | 'profile_update'
+  | 'binding_add'
+  | 'binding_revoke'
+  | 'binding_compromise'
 
 export class ProofError extends Error {
   constructor(
@@ -134,7 +158,16 @@ async function appendSecurityEvent(
   params: {
     identityId: string
     identityUrn: string
-    eventType: 'identity_created' | 'credential_enrolled' | 'credential_revoked' | 'profile_updated' | 'incident_notice'
+    eventType:
+      | 'identity_created'
+      | 'credential_enrolled'
+      | 'credential_revoked'
+      | 'profile_updated'
+      | 'incident_notice'
+      | 'binding_added'
+      | 'binding_revoked'
+      | 'binding_compromised'
+      | 'binding_disputed'
     actorCredentialId: string | null
     targetCredentialId: string | null
     payload: Record<string, unknown>
@@ -219,6 +252,26 @@ function formatPublicEvent(e: typeof identitySecurityEvents.$inferSelect) {
     eventHash: e.eventHash,
     occurredAt: e.occurredAt.toISOString(),
     hasAssertion: e.assertion !== null,
+  }
+}
+
+function formatPublicBinding(b: typeof identityBindings.$inferSelect) {
+  return {
+    id: b.id,
+    kind: b.kind,
+    externalId: b.externalId,
+    displayLabel: b.displayLabel,
+    status: b.status,
+    verificationMethod: b.verificationMethod,
+    anchorsGenesisFingerprint: b.anchorsGenesisFingerprint,
+    disputeReason: b.disputeReason,
+    disputedAgainstBindingId: b.disputedAgainstBindingId,
+    authorizedByCredentialId: b.authorizedByCredentialId,
+    verifiedAt: b.verifiedAt.toISOString(),
+    revokedAt: b.revokedAt ? b.revokedAt.toISOString() : null,
+    compromisedAt: b.compromisedAt ? b.compromisedAt.toISOString() : null,
+    compromiseNote: b.compromiseNote,
+    createdAt: b.createdAt.toISOString(),
   }
 }
 
@@ -516,8 +569,18 @@ export async function startStepUp(params: {
   identityId: string
   action: StepUpAction
   targetCredentialId?: string
+  targetBindingId?: string
 }) {
-  if (!['credential_enroll', 'credential_revoke', 'profile_update'].includes(params.action)) {
+  if (
+    ![
+      'credential_enroll',
+      'credential_revoke',
+      'profile_update',
+      'binding_add',
+      'binding_revoke',
+      'binding_compromise',
+    ].includes(params.action)
+  ) {
     throw new ProofError(400, 'invalid_action', 'Unsupported step-up action')
   }
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
@@ -553,11 +616,28 @@ export async function startStepUp(params: {
     }
   }
 
+  if (params.action === 'binding_revoke' || params.action === 'binding_compromise') {
+    if (!params.targetBindingId) {
+      throw new ProofError(400, 'invalid_input', `targetBindingId is required for ${params.action}`)
+    }
+    const [b] = await db
+      .select({ id: identityBindings.id })
+      .from(identityBindings)
+      .where(
+        and(eq(identityBindings.id, params.targetBindingId), eq(identityBindings.identityId, identity.id)),
+      )
+      .limit(1)
+    if (!b) {
+      throw new ProofError(404, 'binding_not_found', 'Target binding not found on this identity')
+    }
+  }
+
   const nonce = randomBytes(32).toString('base64url')
   const actionContext: Record<string, unknown> = {
     action: params.action,
     identityUrn: identity.urn,
     ...(params.targetCredentialId ? { targetCredentialId: params.targetCredentialId } : {}),
+    ...(params.targetBindingId ? { targetBindingId: params.targetBindingId } : {}),
   }
   const challengeBytes = sha384Bytes(
     canonicalJson({ domain: STEP_UP_DOMAIN, nonce, actionContext }),
@@ -721,6 +801,7 @@ async function consumeStepUpToken(
     stepUpToken: string
     expectedAction: StepUpAction
     expectedTargetCredentialId?: string
+    expectedTargetBindingId?: string
   },
 ) {
   if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
@@ -757,6 +838,12 @@ async function consumeStepUpToken(
     row.actionContext.targetCredentialId !== params.expectedTargetCredentialId
   ) {
     throw new ProofError(403, 'step_up_target_mismatch', 'Step-up authorization does not match the target credential')
+  }
+  if (
+    params.expectedTargetBindingId &&
+    row.actionContext.targetBindingId !== params.expectedTargetBindingId
+  ) {
+    throw new ProofError(403, 'step_up_target_mismatch', 'Step-up authorization does not match the target binding')
   }
   return {
     authorizingCredentialId: row.stepUpCredentialId,
@@ -1175,6 +1262,7 @@ export async function listUserIdentities(userId: string) {
     createdAt: string
     updatedAt: string
     credentials: ReturnType<typeof formatPublicCredential>[]
+    bindings: ReturnType<typeof formatPublicBinding>[]
     continuityLog: ReturnType<typeof formatPublicEvent>[]
     chainIntegrity: ReturnType<typeof verifyEventChain>
   }> = []
@@ -1184,6 +1272,11 @@ export async function listUserIdentities(userId: string) {
       .from(identityCredentials)
       .where(eq(identityCredentials.identityId, row.id))
       .orderBy(identityCredentials.createdAt)
+    const bindings = await db
+      .select()
+      .from(identityBindings)
+      .where(eq(identityBindings.identityId, row.id))
+      .orderBy(desc(identityBindings.createdAt))
     const events = await db
       .select()
       .from(identitySecurityEvents)
@@ -1203,6 +1296,7 @@ export async function listUserIdentities(userId: string) {
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       credentials: creds.map(formatPublicCredential),
+      bindings: bindings.map(formatPublicBinding),
       continuityLog: events.map(formatPublicEvent),
       chainIntegrity: chain,
     })
@@ -1239,6 +1333,12 @@ export async function getPublicProfile(handleOrUrn: string) {
     .where(eq(identityCredentials.identityId, row.id))
     .orderBy(identityCredentials.createdAt)
 
+  const bindings = await db
+    .select()
+    .from(identityBindings)
+    .where(eq(identityBindings.identityId, row.id))
+    .orderBy(desc(identityBindings.createdAt))
+
   const events = await db
     .select()
     .from(identitySecurityEvents)
@@ -1247,6 +1347,7 @@ export async function getPublicProfile(handleOrUrn: string) {
 
   const chain = verifyEventChain(row.urn, events)
   const formattedCreds = creds.map(formatPublicCredential)
+  const formattedBindings = bindings.map(formatPublicBinding)
   const activeCount = formattedCreds.filter((c) => c.status === 'active').length
   const deviceBoundCount = formattedCreds.filter(
     (c) => c.status === 'active' && c.storageClass === 'device_bound',
@@ -1254,6 +1355,9 @@ export async function getPublicProfile(handleOrUrn: string) {
   const syncedCount = formattedCreds.filter(
     (c) => c.status === 'active' && c.storageClass === 'synced',
   ).length
+  const incidentCount = events.filter((e) => e.eventType === 'incident_notice').length
+  const disputedBindingCount = formattedBindings.filter((b) => b.status === 'disputed').length
+  const compromisedBindingCount = formattedBindings.filter((b) => b.status === 'compromised').length
 
   return {
     issuer: config.proof.issuer,
@@ -1278,8 +1382,12 @@ export async function getPublicProfile(handleOrUrn: string) {
       deviceBoundCredentialCount: deviceBoundCount,
       syncedCredentialCount: syncedCount,
       revokedCredentialCount: formattedCreds.length - activeCount,
+      incidentCount,
+      disputedBindingCount,
+      compromisedBindingCount,
     },
     credentials: formattedCreds,
+    bindings: formattedBindings,
     continuityLog: events.map(formatPublicEvent),
     manifestUrl: `${config.proof.issuer}/api/proof/profiles/${encodeURIComponent(row.handle)}/manifest.json`,
   }
@@ -1297,6 +1405,7 @@ export async function getPublicKeyManifest(handleOrUrn: string) {
     identity: profile.identity,
     continuity: profile.continuity,
     credentials: profile.credentials,
+    bindings: profile.bindings,
     continuityLog: profile.continuityLog,
   }
 }
@@ -2117,6 +2226,8 @@ export async function verifyProofServerAssisted(params: {
 
   const incidentCount =
     profile?.continuityLog.filter((e) => e.eventType === 'incident_notice').length ?? 0
+  const disputedBindingCount = profile?.continuity.disputedBindingCount ?? 0
+  const compromisedBindingCount = profile?.continuity.compromisedBindingCount ?? 0
 
   return {
     checkedAt: new Date().toISOString(),
@@ -2136,7 +2247,695 @@ export async function verifyProofServerAssisted(params: {
           continuityChainValid: profile.continuity.chainValid,
           eventCount: profile.continuity.eventCount,
           incidentCount,
+          disputedBindingCount,
+          compromisedBindingCount,
         }
       : null,
   }
+}
+
+// ── 10. External Bindings, Compromised Wallets & BEAT Reissue Link (LIV-271) ─
+
+const VALID_BINDING_KINDS = new Set<BindingKind>(['ethereum', 'dns', 'website', 'github', 'discord', 'x'])
+
+export async function startExternalBinding(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+  kind: unknown
+  target: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
+    throw new ProofError(
+      403,
+      'step_up_required',
+      'Fresh WebAuthn user verification (step-up) from an enrolled credential is required to bind an external account',
+    )
+  }
+
+  // Pre-verify step-up token is active & scoped to binding_add (consumed atomically on complete)
+  const tokenHash = sha384Hex(params.stepUpToken)
+  const [stepUpRow] = await db
+    .select()
+    .from(identityWebauthnCeremonies)
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.stepUpTokenHash, tokenHash),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'step_up'),
+        isNull(identityWebauthnCeremonies.stepUpConsumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .limit(1)
+
+  if (!stepUpRow || stepUpRow.actionContext.action !== 'binding_add') {
+    throw new ProofError(403, 'step_up_invalid_or_expired', 'Valid step-up authorization for binding_add is required')
+  }
+
+  if (typeof params.kind !== 'string' || !VALID_BINDING_KINDS.has(params.kind as BindingKind)) {
+    throw new ProofError(400, 'invalid_binding_kind', 'Supported binding kinds: ethereum, dns, website, github, discord, x')
+  }
+  const kind = params.kind as BindingKind
+
+  let normalized: { externalId: string; displayLabel: string }
+  try {
+    if (kind === 'ethereum') {
+      normalized = normalizeEthereumAddress(params.target)
+    } else if (kind === 'dns' || kind === 'website') {
+      normalized = normalizeDomain(params.target)
+    } else if (kind === 'discord') {
+      // Discord verifies against the user's own OAuth-verified Discord link on their Virvi account
+      const oauthLinks = await db
+        .select()
+        .from(userAuthMethods)
+        .where(and(eq(userAuthMethods.userId, params.userId), eq(userAuthMethods.type, 'oauth')))
+      const discordLink = oauthLinks.find((m) => m.identifier.startsWith('discord:'))
+      if (!discordLink) {
+        throw new ProofError(
+          409,
+          'discord_not_linked',
+          'Link your Discord account via OAuth in Virvi Account Settings first so Virvi can verify ownership',
+        )
+      }
+      const discordId = discordLink.identifier.slice('discord:'.length)
+      const meta = (discordLink.metadata ?? {}) as { username?: string }
+      normalized = {
+        externalId: discordId.toLowerCase(),
+        displayLabel: meta.username || discordId,
+      }
+    } else {
+      normalized = normalizeSocialHandle(kind, params.target)
+    }
+  } catch (err) {
+    if (err instanceof ProofError) throw err
+    throw new ProofError(400, 'invalid_target', err instanceof Error ? err.message : 'Invalid binding target')
+  }
+
+  const nonce = randomBytes(32).toString('base64url')
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + BINDING_CHALLENGE_TTL_MS)
+  const shortFp = formatShortFingerprint(identity.genesisFingerprint)
+
+  let instructions: Record<string, unknown>
+  let expectedMessage: string | undefined
+
+  if (kind === 'ethereum') {
+    expectedMessage = buildSiweBindingMessage({
+      domain: config.proof.rpId,
+      address: normalized.displayLabel,
+      uri: config.proof.issuer,
+      identityUrn: identity.urn,
+      shortGenesisFingerprint: shortFp,
+      nonce,
+      issuedAtIso: now.toISOString(),
+      expirationTimeIso: expiresAt.toISOString(),
+    })
+    instructions = {
+      method: 'siwe_eip4361',
+      siweMessage: expectedMessage,
+      address: normalized.displayLabel,
+      note: 'Sign this exact EIP-4361 message with your Ethereum wallet. Wallet signatures never authorize Virvi Proof operations by themselves.',
+    }
+  } else if (kind === 'dns') {
+    const txtValue = expectedDnsTxtValue({
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      nonce,
+    })
+    instructions = {
+      method: 'dns_txt',
+      recordType: 'TXT',
+      host: `_virvi-proof.${normalized.externalId}`,
+      value: txtValue,
+      note: 'Publishing this TXT record verifies domain ownership AND anchors your SHA-384 Genesis Fingerprint out-of-band.',
+    }
+  } else if (kind === 'website') {
+    const wellKnownDoc = {
+      version: 1,
+      identity: identity.urn,
+      handle: identity.handle,
+      genesisFingerprint: identity.genesisFingerprint,
+      challenge: nonce,
+    }
+    instructions = {
+      method: 'well_known_json',
+      url: `https://${normalized.externalId}/.well-known/virvi-proof.json`,
+      json: wellKnownDoc,
+      note: 'Serve this JSON over HTTPS to verify domain ownership AND anchor your SHA-384 Genesis Fingerprint out-of-band.',
+    }
+  } else if (kind === 'discord') {
+    instructions = {
+      method: 'discord_oauth',
+      discordId: normalized.externalId,
+      displayLabel: normalized.displayLabel,
+      note: 'Verified directly against your OAuth-linked Discord account on Virvi.',
+    }
+  } else {
+    const token = expectedSocialProofToken(identity.urn, nonce)
+    instructions = {
+      method: kind === 'github' ? 'github_gist' : 'x_post',
+      token,
+      note:
+        kind === 'github'
+          ? `Create a public GitHub Gist under "${normalized.displayLabel}" containing "${token}" and submit the gist URL.`
+          : `Publish a public X post from "${normalized.displayLabel}" containing "${token}" and submit the post URL.`,
+    }
+  }
+
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'binding_verify',
+      challengeHash: sha384Hex(`binding:${identity.id}:${nonce}`),
+      challenge: nonce,
+      actionContext: {
+        kind,
+        externalId: normalized.externalId,
+        displayLabel: normalized.displayLabel,
+        ...(expectedMessage ? { expectedMessage } : {}),
+      },
+      expiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    kind,
+    externalId: normalized.externalId,
+    displayLabel: normalized.displayLabel,
+    nonce,
+    expiresAt: expiresAt.toISOString(),
+    instructions,
+  }
+}
+
+export async function completeExternalBinding(params: {
+  userId: string
+  identityId: string
+  ceremonyId: string
+  stepUpToken: string
+  signature?: string
+  message?: string
+  proofUrl?: string
+}) {
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'binding_verify'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .returning()
+
+  if (!ceremony) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'External binding ceremony expired or already used')
+  }
+
+  const ctx = ceremony.actionContext as {
+    kind: BindingKind
+    externalId: string
+    displayLabel: string
+    expectedMessage?: string
+  }
+
+  let verificationMethod: 'siwe_eip4361' | 'dns_txt' | 'well_known_json' | 'github_gist' | 'discord_oauth' | 'x_post'
+  let proofEvidence: Record<string, unknown> = {}
+  let anchorsGenesisFingerprint = false
+
+  if (ctx.kind === 'ethereum') {
+    verificationMethod = 'siwe_eip4361'
+    const check = verifySiweBindingSignature({
+      expectedMessage: ctx.expectedMessage ?? '',
+      expectedAddress: ctx.displayLabel,
+      submittedMessage: params.message,
+      signature: params.signature ?? '',
+    })
+    if (!check.ok) {
+      throw new ProofError(400, 'siwe_verification_failed', check.error)
+    }
+    proofEvidence = {
+      message: ctx.expectedMessage,
+      signature: params.signature,
+      recoveredAddress: check.recoveredAddress,
+    }
+  } else if (ctx.kind === 'dns') {
+    verificationMethod = 'dns_txt'
+    const check = await verifyDnsTxtBinding({
+      domain: ctx.externalId,
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      nonce: ceremony.challenge,
+    })
+    if (!check.ok) {
+      throw new ProofError(400, 'dns_verification_failed', check.error)
+    }
+    anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
+    proofEvidence = { host: `_virvi-proof.${ctx.externalId}`, record: check.record }
+  } else if (ctx.kind === 'website') {
+    verificationMethod = 'well_known_json'
+    const check = await verifyWellKnownWebsiteBinding({
+      domain: ctx.externalId,
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      nonce: ceremony.challenge,
+    })
+    if (!check.ok) {
+      throw new ProofError(400, 'website_verification_failed', check.error)
+    }
+    anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
+    proofEvidence = { url: check.url }
+  } else if (ctx.kind === 'github') {
+    verificationMethod = 'github_gist'
+    const check = await verifyGitHubGistBinding({
+      username: ctx.displayLabel,
+      gistUrl: params.proofUrl ?? '',
+      identityUrn: identity.urn,
+      nonce: ceremony.challenge,
+    })
+    if (!check.ok) {
+      throw new ProofError(400, 'github_verification_failed', check.error)
+    }
+    proofEvidence = { gistUrl: check.verifiedUrl }
+  } else if (ctx.kind === 'x') {
+    verificationMethod = 'x_post'
+    const check = await verifyXPostBinding({
+      username: ctx.displayLabel.replace(/^@/, ''),
+      postUrl: params.proofUrl ?? '',
+      identityUrn: identity.urn,
+      nonce: ceremony.challenge,
+    })
+    if (!check.ok) {
+      throw new ProofError(400, 'x_verification_failed', check.error)
+    }
+    proofEvidence = { postUrl: check.verifiedUrl }
+  } else {
+    verificationMethod = 'discord_oauth'
+    const [discordLink] = await db
+      .select()
+      .from(userAuthMethods)
+      .where(
+        and(
+          eq(userAuthMethods.userId, params.userId),
+          eq(userAuthMethods.type, 'oauth'),
+          eq(userAuthMethods.identifier, `discord:${ctx.externalId}`),
+        ),
+      )
+      .limit(1)
+    if (!discordLink) {
+      throw new ProofError(409, 'discord_not_linked', 'Discord OAuth link is no longer present on your Virvi account')
+    }
+    proofEvidence = { provider: 'discord', identifier: discordLink.identifier }
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    // Consume WebAuthn UV step-up token atomically (dual-proof requirement!)
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'binding_add',
+    })
+
+    // Check for any existing active, compromised, or disputed binding on ANOTHER identity
+    // NEVER silently reassign or erase prior ownership/compromise history!
+    const [conflict] = await tx
+      .select()
+      .from(identityBindings)
+      .where(
+        and(
+          eq(identityBindings.kind, ctx.kind),
+          eq(identityBindings.externalId, ctx.externalId),
+          ne(identityBindings.identityId, identity.id),
+          inArray(identityBindings.status, ['active', 'compromised', 'disputed']),
+        ),
+      )
+      .orderBy(desc(identityBindings.createdAt))
+      .limit(1)
+
+    const isDisputed = Boolean(conflict)
+    const status = isDisputed ? ('disputed' as const) : ('active' as const)
+    const disputeReason = conflict
+      ? conflict.status === 'compromised'
+        ? 'This external account was reported COMPROMISED by another established Virvi Proof identity. Ownership is disputed and was not silently transferred.'
+        : 'This external account is already bound to another established Virvi Proof identity. Ownership is disputed and was not silently transferred.'
+      : null
+
+    const now = new Date()
+    const [binding] = await tx
+      .insert(identityBindings)
+      .values({
+        identityId: identity.id,
+        kind: ctx.kind,
+        externalId: ctx.externalId,
+        displayLabel: ctx.displayLabel,
+        status,
+        verificationMethod,
+        proofEvidence,
+        anchorsGenesisFingerprint,
+        disputeReason,
+        disputedAgainstBindingId: conflict?.id ?? null,
+        authorizedByCredentialId: stepUp.authorizingCredentialId,
+        verifiedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: isDisputed ? 'binding_disputed' : 'binding_added',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        bindingId: binding.id,
+        kind: binding.kind,
+        externalId: binding.externalId,
+        displayLabel: binding.displayLabel,
+        status: binding.status,
+        verificationMethod: binding.verificationMethod,
+        anchorsGenesisFingerprint: binding.anchorsGenesisFingerprint,
+        ...(conflict ? { disputedAgainstBindingId: conflict.id, conflictStatus: conflict.status } : {}),
+      },
+      assertion: stepUp.assertion,
+      occurredAt: now,
+    })
+
+    return {
+      binding: formatPublicBinding(binding),
+      event: formatPublicEvent(event),
+      disputed: isDisputed,
+    }
+  })
+}
+
+export async function revokeExternalBinding(params: {
+  userId: string
+  identityId: string
+  bindingId: string
+  stepUpToken: string
+  reason?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const [target] = await tx
+      .select()
+      .from(identityBindings)
+      .where(and(eq(identityBindings.id, params.bindingId), eq(identityBindings.identityId, identity.id)))
+      .limit(1)
+    if (!target) {
+      throw new ProofError(404, 'binding_not_found', 'Binding not found on this identity')
+    }
+    if (target.status === 'revoked' || target.status === 'compromised') {
+      throw new ProofError(409, 'binding_already_inactive', `Binding is already ${target.status}`)
+    }
+
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'binding_revoke',
+      expectedTargetBindingId: params.bindingId,
+    })
+
+    const now = new Date()
+    const [updated] = await tx
+      .update(identityBindings)
+      .set({
+        status: 'revoked',
+        revokedAt: now,
+        compromiseNote: reason,
+        revokedByCredentialId: stepUp.authorizingCredentialId,
+        updatedAt: now,
+      })
+      .where(eq(identityBindings.id, target.id))
+      .returning()
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'binding_revoked',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        bindingId: updated.id,
+        kind: updated.kind,
+        externalId: updated.externalId,
+        displayLabel: updated.displayLabel,
+        reason,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: now,
+    })
+
+    return {
+      binding: formatPublicBinding(updated),
+      event: formatPublicEvent(event),
+    }
+  })
+}
+
+export async function reportCompromisedBinding(params: {
+  userId: string
+  identityId: string
+  bindingId: string
+  stepUpToken: string
+  note?: unknown
+  beatReissueRequestId?: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const note =
+    cleanText(params.note, 500, 'note', false) ||
+    'Authenticated controller reported this external wallet/account as compromised.'
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const [target] = await tx
+      .select()
+      .from(identityBindings)
+      .where(and(eq(identityBindings.id, params.bindingId), eq(identityBindings.identityId, identity.id)))
+      .limit(1)
+    if (!target) {
+      throw new ProofError(404, 'binding_not_found', 'Binding not found on this identity')
+    }
+
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'binding_compromise',
+      expectedTargetBindingId: params.bindingId,
+    })
+
+    const now = new Date()
+    const [updated] = await tx
+      .update(identityBindings)
+      .set({
+        status: 'compromised',
+        compromisedAt: now,
+        compromiseNote: note,
+        revokedAt: target.revokedAt ?? now,
+        revokedByCredentialId: stepUp.authorizingCredentialId,
+        updatedAt: now,
+      })
+      .where(eq(identityBindings.id, target.id))
+      .returning()
+
+    const compEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'binding_compromised',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        bindingId: updated.id,
+        kind: updated.kind,
+        externalId: updated.externalId,
+        displayLabel: updated.displayLabel,
+        reportClassification: 'authenticated_controller_report',
+        note,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: now,
+    })
+
+    const incidentEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'incident_notice',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        category: 'compromised_external_account',
+        kind: updated.kind,
+        displayLabel: updated.displayLabel,
+        bindingId: updated.id,
+        disclaimer: 'Authenticated report signed by the established Virvi Proof identity controller (not independently adjudicated proof of theft).',
+        note,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: new Date(now.getTime() + 1),
+    })
+
+    let attachedBeatReissueId: string | null = null
+    if (params.beatReissueRequestId && updated.kind === 'ethereum') {
+      attachedBeatReissueId = await attachEvidenceToBeatReissueTx(tx, {
+        userId: params.userId,
+        identity,
+        binding: updated,
+        securityEvent: compEvent,
+        beatReissueRequestId: params.beatReissueRequestId,
+        now,
+      })
+    }
+
+    return {
+      binding: formatPublicBinding(updated),
+      events: [formatPublicEvent(compEvent), formatPublicEvent(incidentEvent)],
+      attachedBeatReissueId,
+      disclaimer:
+        'Published as an authenticated report from your established Virvi Proof identity. Historical binding records are preserved.',
+    }
+  })
+}
+
+async function attachEvidenceToBeatReissueTx(
+  tx: DbTx,
+  params: {
+    userId: string
+    identity: typeof identities.$inferSelect
+    binding: typeof identityBindings.$inferSelect
+    securityEvent: typeof identitySecurityEvents.$inferSelect
+    beatReissueRequestId: string
+    now: Date
+  },
+): Promise<string> {
+  const [req] = await tx
+    .select()
+    .from(beatReissueRequests)
+    .where(
+      and(
+        eq(beatReissueRequests.id, params.beatReissueRequestId),
+        eq(beatReissueRequests.userId, params.userId),
+      ),
+    )
+    .limit(1)
+  if (!req) {
+    throw new ProofError(404, 'beat_reissue_not_found', 'BEAT reissue request not found for your account')
+  }
+  if (req.oldWallet.toLowerCase() !== params.binding.externalId.toLowerCase()) {
+    throw new ProofError(
+      400,
+      'wallet_mismatch',
+      'Compromised binding address does not match the BEAT reissue request oldWallet',
+    )
+  }
+  const evidence = {
+    version: 1,
+    classification: 'authenticated_controller_report',
+    identityUrn: params.identity.urn,
+    handle: params.identity.handle,
+    genesisFingerprint: params.identity.genesisFingerprint,
+    bindingId: params.binding.id,
+    wallet: params.binding.displayLabel,
+    securityEventId: params.securityEvent.id,
+    securityEventSeq: params.securityEvent.seq,
+    securityEventHash: params.securityEvent.eventHash,
+    authorizingCredentialRef: params.securityEvent.actorCredentialId
+      ? `cred_${params.securityEvent.actorCredentialId}`
+      : null,
+    reportedAt: params.binding.compromisedAt?.toISOString() ?? params.now.toISOString(),
+    compromiseNote: params.binding.compromiseNote,
+  }
+  const auditEntry = {
+    at: params.now.toISOString(),
+    by: params.userId,
+    action: 'attached_virvi_proof_report',
+    note: `Virvi Proof identity ${params.identity.urn} (@${params.identity.handle}), event #${params.securityEvent.seq}`,
+  }
+  await tx
+    .update(beatReissueRequests)
+    .set({
+      proofEvidence: evidence,
+      audit: sql`${beatReissueRequests.audit} || ${JSON.stringify([auditEntry])}::jsonb`,
+      updatedAt: params.now,
+    })
+    .where(eq(beatReissueRequests.id, req.id))
+  return req.id
+}
+
+export async function attachCompromisedBindingToBeatReissue(params: {
+  userId: string
+  identityId: string
+  bindingId: string
+  beatReissueRequestId: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  return db.transaction(async (tx) => {
+    const [binding] = await tx
+      .select()
+      .from(identityBindings)
+      .where(
+        and(
+          eq(identityBindings.id, params.bindingId),
+          eq(identityBindings.identityId, identity.id),
+          eq(identityBindings.kind, 'ethereum'),
+          eq(identityBindings.status, 'compromised'),
+        ),
+      )
+      .limit(1)
+    if (!binding) {
+      throw new ProofError(
+        404,
+        'compromised_binding_not_found',
+        'No compromised Ethereum wallet binding found with that ID on this identity',
+      )
+    }
+    const [ev] = await tx
+      .select()
+      .from(identitySecurityEvents)
+      .where(
+        and(
+          eq(identitySecurityEvents.identityId, identity.id),
+          eq(identitySecurityEvents.eventType, 'binding_compromised'),
+        ),
+      )
+      .orderBy(desc(identitySecurityEvents.seq))
+      .limit(1)
+    if (!ev) {
+      throw new ProofError(409, 'event_not_found', 'Signed compromise event not found')
+    }
+    const attachedId = await attachEvidenceToBeatReissueTx(tx, {
+      userId: params.userId,
+      identity,
+      binding,
+      securityEvent: ev,
+      beatReissueRequestId: params.beatReissueRequestId,
+      now: new Date(),
+    })
+    return { attachedBeatReissueId: attachedId, bindingId: binding.id }
+  })
 }

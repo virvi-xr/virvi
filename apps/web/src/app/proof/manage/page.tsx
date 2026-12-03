@@ -5,16 +5,22 @@ import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import {
   attestationLabel,
+  bindingKindLabel,
   checkHandleAvailability,
+  completeExternalBinding,
   createIdentityWithWebAuthn,
   enrollAdditionalCredential,
   eventLabel,
   generateQuickProof,
   listMyIdentities,
   publicManifestDownloadUrl,
+  reportCompromisedBindingWithStepUp,
+  revokeBindingWithStepUp,
   revokeCredentialWithStepUp,
+  startExternalBindingWithStepUp,
   storageClassLabel,
   updateIdentityProfileWithStepUp,
+  type BindingKind,
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { VirviProofV1 } from '@virvixr/proof-verify'
@@ -57,6 +63,27 @@ export default function ProofManagePage() {
     replayNotice: string
   } | null>(null)
   const [copiedQuick, setCopiedQuick] = useState<string | null>(null)
+
+  // External bindings state (LIV-271)
+  const [bindKind, setBindKind] = useState<Record<string, BindingKind>>({})
+  const [bindTarget, setBindTarget] = useState<Record<string, string>>({})
+  const [pendingBind, setPendingBind] = useState<{
+    identityId: string
+    stepUpToken: string
+    ceremonyId: string
+    kind: BindingKind
+    displayLabel: string
+    instructions: Record<string, unknown>
+  } | null>(null)
+  const [bindProofInput, setBindProofInput] = useState('')
+  const [compromiseTarget, setCompromiseTarget] = useState<{
+    identityId: string
+    bindingId: string
+    label: string
+    kind: BindingKind
+  } | null>(null)
+  const [compromiseNote, setCompromiseNote] = useState('')
+  const [compromiseReissueId, setCompromiseReissueId] = useState('')
 
   const refresh = useCallback(async () => {
     if (!token) return
@@ -228,6 +255,124 @@ export default function ProofManagePage() {
     a.download = `virvi-proof-${proof.handle || proof.proofId}.virviproof.json`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  async function handleStartBinding(e: FormEvent, identityId: string) {
+    e.preventDefault()
+    if (!token) return
+    const kind = bindKind[identityId] ?? 'ethereum'
+    const target = (bindTarget[identityId] ?? '').trim()
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const started = await startExternalBindingWithStepUp(token, identityId, kind, target)
+      setPendingBind({
+        identityId,
+        stepUpToken: started.stepUpToken,
+        ceremonyId: started.ceremonyId,
+        kind: started.kind,
+        displayLabel: started.displayLabel,
+        instructions: started.instructions,
+      })
+      setBindProofInput('')
+      setNotice(`WebAuthn verified! Complete the ${bindingKindLabel(started.kind)} proof step below.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start external binding')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleSignSiweInWallet() {
+    if (!pendingBind || pendingBind.kind !== 'ethereum') return
+    const eth = (window as unknown as { ethereum?: { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> } }).ethereum
+    if (!eth) {
+      setError('No browser Ethereum wallet detected — sign the SIWE message externally and paste the 0x signature below.')
+      return
+    }
+    try {
+      const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+      const msg = String(pendingBind.instructions.siweMessage || '')
+      const sig = (await eth.request({ method: 'personal_sign', params: [msg, accounts[0]] })) as string
+      setBindProofInput(sig)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wallet signing cancelled')
+    }
+  }
+
+  async function handleCompleteBinding(e: FormEvent) {
+    e.preventDefault()
+    if (!token || !pendingBind) return
+    setBusyId(pendingBind.identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await completeExternalBinding(token, pendingBind.identityId, {
+        ceremonyId: pendingBind.ceremonyId,
+        stepUpToken: pendingBind.stepUpToken,
+        ...(pendingBind.kind === 'ethereum'
+          ? { signature: bindProofInput.trim(), message: String(pendingBind.instructions.siweMessage || '') }
+          : {}),
+        ...(pendingBind.kind === 'github' || pendingBind.kind === 'x'
+          ? { proofUrl: bindProofInput.trim() }
+          : {}),
+      })
+      setPendingBind(null)
+      setBindProofInput('')
+      setNotice(
+        res.disputed
+          ? `Recorded DISPUTED binding for ${res.binding.displayLabel}: another established identity already claims or reported this account compromised.`
+          : `Verified and bound ${res.binding.displayLabel} to your Virvi Proof identity.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify external account binding')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleRevokeBinding(identityId: string, bindingId: string, label: string) {
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await revokeBindingWithStepUp(token, identityId, bindingId, 'Unbound by identity controller')
+      setNotice(`Unbound ${label} after fresh WebAuthn verification (historical record preserved).`)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke binding')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleConfirmCompromise(e: FormEvent) {
+    e.preventDefault()
+    if (!token || !compromiseTarget) return
+    setBusyId(compromiseTarget.identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await reportCompromisedBindingWithStepUp(
+        token,
+        compromiseTarget.identityId,
+        compromiseTarget.bindingId,
+        compromiseNote.trim() || 'Controller reported wallet/account compromised',
+        compromiseReissueId.trim() || undefined,
+      )
+      setNotice(`Published signed Compromised Account Report for ${compromiseTarget.label}.`)
+      setCompromiseTarget(null)
+      setCompromiseNote('')
+      setCompromiseReissueId('')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to publish compromised report')
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -685,6 +830,298 @@ export default function ProofManagePage() {
                           {isBusy ? 'Follow authenticator prompt…' : 'Step-Up & Enroll Key'}
                         </button>
                       </div>
+                    </div>
+
+                    {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}
+                    <div className="mt-6 border-t border-gray-800 pt-5">
+                      <h4 className="text-sm font-semibold text-white">
+                        External Account Bindings ({ident.bindings?.length ?? 0})
+                      </h4>
+                      <p className="mt-1 text-xs text-gray-400">
+                        Bind an Ethereum wallet (SIWE), domain (DNS TXT or .well-known JSON — anchors your Genesis
+                        Fingerprint out-of-band), GitHub, Discord, or X. External accounts can never hijack or authorize
+                        your Virvi Proof identity.
+                      </p>
+
+                      {(ident.bindings?.length ?? 0) > 0 && (
+                        <div className="mt-3 space-y-2">
+                          {ident.bindings!.map((b) => (
+                            <div
+                              key={b.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-800 bg-gray-950/60 p-3 text-xs"
+                            >
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-white">{bindingKindLabel(b.kind)}</span>
+                                  <span className="font-mono text-blue-300 break-all">{b.displayLabel}</span>
+                                  <span
+                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                      b.status === 'active'
+                                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                        : b.status === 'compromised'
+                                          ? 'bg-red-950 text-red-300 border border-red-800'
+                                          : b.status === 'disputed'
+                                            ? 'bg-amber-950 text-amber-300 border border-amber-800'
+                                            : 'bg-gray-800 text-gray-400'
+                                    }`}
+                                  >
+                                    {b.status}
+                                  </span>
+                                  {b.anchorsGenesisFingerprint && (
+                                    <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
+                                      Genesis Anchored
+                                    </span>
+                                  )}
+                                </div>
+                                {b.disputeReason && <p className="mt-1 text-amber-300">{b.disputeReason}</p>}
+                                {b.status === 'compromised' && b.compromiseNote && (
+                                  <p className="mt-1 text-red-300">{b.compromiseNote}</p>
+                                )}
+                              </div>
+                              {(b.status === 'active' || b.status === 'disputed') && (
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleRevokeBinding(ident.id, b.id, b.displayLabel)}
+                                    className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
+                                  >
+                                    Unbind
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setCompromiseTarget({
+                                        identityId: ident.id,
+                                        bindingId: b.id,
+                                        label: b.displayLabel,
+                                        kind: b.kind,
+                                      })
+                                      setCompromiseNote('')
+                                      setCompromiseReissueId('')
+                                    }}
+                                    className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
+                                  >
+                                    Report Compromised
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {compromiseTarget && compromiseTarget.identityId === ident.id && (
+                        <form
+                          onSubmit={handleConfirmCompromise}
+                          className="mt-3 space-y-3 rounded-xl border border-red-800 bg-red-950/30 p-4 text-xs"
+                        >
+                          <p className="text-red-200">
+                            Publish a signed <strong>Compromised Account Report</strong> for{' '}
+                            <code className="font-mono">{compromiseTarget.label}</code>. Historical association is
+                            preserved, a security incident notice is added to your continuity log, and any future
+                            claim by another identity enters a visible <code>disputed</code> state.
+                          </p>
+                          <div>
+                            <label htmlFor={`comp-note-${ident.id}`} className="block text-gray-300">
+                              Incident Note (publicly visible)
+                            </label>
+                            <input
+                              id={`comp-note-${ident.id}`}
+                              type="text"
+                              maxLength={500}
+                              value={compromiseNote}
+                              onChange={(e) => setCompromiseNote(e.target.value)}
+                              placeholder="e.g. Wallet private key compromised on Dec 3; do not trust signatures from this address"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          {compromiseTarget.kind === 'ethereum' && (
+                            <div>
+                              <label htmlFor={`comp-reissue-${ident.id}`} className="block text-gray-300">
+                                Optional BEAT Reissue Request ID (attaches this signed report as admin evidence)
+                              </label>
+                              <input
+                                id={`comp-reissue-${ident.id}`}
+                                type="text"
+                                value={compromiseReissueId}
+                                onChange={(e) => setCompromiseReissueId(e.target.value)}
+                                placeholder="Optional UUID of your open BEAT reissue request"
+                                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-white"
+                              />
+                            </div>
+                          )}
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              disabled={isBusy}
+                              className="rounded-lg bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                            >
+                              {isBusy ? 'Verifying key…' : 'Verify Key & Publish Compromised Report'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCompromiseTarget(null)}
+                              className="rounded-lg bg-gray-800 px-3.5 py-1.5 text-gray-300 hover:bg-gray-700"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      <form
+                        onSubmit={(e) => handleStartBinding(e, ident.id)}
+                        className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr_auto] sm:items-end"
+                      >
+                        <div>
+                          <label htmlFor={`bind-kind-${ident.id}`} className="block text-xs text-gray-300">
+                            Account Type
+                          </label>
+                          <select
+                            id={`bind-kind-${ident.id}`}
+                            value={bindKind[ident.id] ?? 'ethereum'}
+                            onChange={(e) =>
+                              setBindKind((prev) => ({ ...prev, [ident.id]: e.target.value as BindingKind }))
+                            }
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
+                          >
+                            <option value="ethereum">Ethereum Wallet (SIWE)</option>
+                            <option value="dns">Domain DNS TXT</option>
+                            <option value="website">Website .well-known</option>
+                            <option value="github">GitHub (Public Gist)</option>
+                            <option value="discord">Discord (Linked OAuth)</option>
+                            <option value="x">X / Twitter Post</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor={`bind-target-${ident.id}`} className="block text-xs text-gray-300">
+                            Address, Domain, or Username
+                          </label>
+                          <input
+                            id={`bind-target-${ident.id}`}
+                            type="text"
+                            value={bindTarget[ident.id] ?? ''}
+                            onChange={(e) => setBindTarget((prev) => ({ ...prev, [ident.id]: e.target.value }))}
+                            placeholder={
+                              (bindKind[ident.id] ?? 'ethereum') === 'ethereum'
+                                ? '0x...'
+                                : (bindKind[ident.id] ?? 'ethereum') === 'dns' ||
+                                    (bindKind[ident.id] ?? 'ethereum') === 'website'
+                                  ? 'example.com'
+                                  : (bindKind[ident.id] ?? 'ethereum') === 'discord'
+                                    ? '(Uses your linked Discord OAuth)'
+                                    : 'username'
+                            }
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="rounded-lg border border-blue-700 bg-blue-950/60 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60 disabled:opacity-50"
+                        >
+                          Step-Up &amp; Start Binding
+                        </button>
+                      </form>
+
+                      {pendingBind && pendingBind.identityId === ident.id && (
+                        <form
+                          onSubmit={handleCompleteBinding}
+                          className="mt-3 space-y-3 rounded-xl border border-blue-800 bg-blue-950/20 p-4 text-xs"
+                        >
+                          <p className="font-semibold text-blue-200">
+                            Complete {bindingKindLabel(pendingBind.kind)} verification for{' '}
+                            <code>{pendingBind.displayLabel}</code>
+                          </p>
+                          <p className="text-gray-300">{String(pendingBind.instructions.note || '')}</p>
+
+                          {pendingBind.kind === 'ethereum' && (
+                            <>
+                              <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-gray-300">
+                                {String(pendingBind.instructions.siweMessage || '')}
+                              </pre>
+                              <button
+                                type="button"
+                                onClick={handleSignSiweInWallet}
+                                className="rounded bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+                              >
+                                Sign SIWE Message with Browser Wallet
+                              </button>
+                              <div>
+                                <label htmlFor={`bind-sig-${ident.id}`} className="block text-gray-300">
+                                  Ethereum Signature (0x…)
+                                </label>
+                                <input
+                                  id={`bind-sig-${ident.id}`}
+                                  type="text"
+                                  required
+                                  value={bindProofInput}
+                                  onChange={(e) => setBindProofInput(e.target.value)}
+                                  placeholder="0x..."
+                                  className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white"
+                                />
+                              </div>
+                            </>
+                          )}
+
+                          {pendingBind.kind === 'dns' && (
+                            <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-blue-300">
+                              {`Host: ${String(pendingBind.instructions.host || '')}\nType: TXT\nValue: ${String(pendingBind.instructions.value || '')}`}
+                            </pre>
+                          )}
+
+                          {pendingBind.kind === 'website' && (
+                            <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-blue-300">
+                              {`URL: ${String(pendingBind.instructions.url || '')}\n\n${JSON.stringify(pendingBind.instructions.json, null, 2)}`}
+                            </pre>
+                          )}
+
+                          {(pendingBind.kind === 'github' || pendingBind.kind === 'x') && (
+                            <>
+                              <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-blue-300">
+                                {String(pendingBind.instructions.token || '')}
+                              </pre>
+                              <div>
+                                <label htmlFor={`bind-url-${ident.id}`} className="block text-gray-300">
+                                  {pendingBind.kind === 'github' ? 'Public GitHub Gist URL' : 'Public X Post URL'}
+                                </label>
+                                <input
+                                  id={`bind-url-${ident.id}`}
+                                  type="url"
+                                  required
+                                  value={bindProofInput}
+                                  onChange={(e) => setBindProofInput(e.target.value)}
+                                  placeholder={
+                                    pendingBind.kind === 'github'
+                                      ? 'https://gist.github.com/username/...'
+                                      : 'https://x.com/username/status/...'
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white"
+                                />
+                              </div>
+                            </>
+                          )}
+
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              disabled={isBusy}
+                              className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                            >
+                              {isBusy ? 'Verifying…' : 'Verify & Complete Binding'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingBind(null)}
+                              className="rounded-lg bg-gray-800 px-3 py-1.5 text-gray-300 hover:bg-gray-700"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
                     </div>
 
                     {/* Recent Continuity Events */}

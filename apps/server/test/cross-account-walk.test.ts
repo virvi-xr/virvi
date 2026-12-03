@@ -13,7 +13,7 @@ import {
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
-  identities, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
+  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -256,10 +256,14 @@ async function fixtures() {
     challengeCode: 'b-challenge-code-1234567890', identityId: bProofIdentity.id, purpose: 'identity-verification', nonce: 'n'.repeat(43),
     expiresAt: new Date(Date.now() + 300_000), retainUntil: new Date(Date.now() + 86_400_000),
   }).returning()
+  const [bProofBinding] = await db.insert(identityBindings).values({
+    identityId: bProofIdentity.id, kind: 'ethereum', externalId: b.wallet!.toLowerCase(), displayLabel: b.wallet!,
+    verificationMethod: 'siwe_eip4361', status: 'active',
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -688,6 +692,12 @@ const CASES: Case[] = [
   { route: 'PATCH /api/proof/identities/:id', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}`, body: () => ({ stepUpToken: 'fake', displayName: 'Pwned' }) },
   { route: 'POST /api/proof/challenges/:challengeCode/options', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/options`, body: () => ({}) },
   { route: 'POST /api/proof/challenges/:challengeCode/respond', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/respond`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
+  // Virvi Proof External Bindings (LIV-271): A cannot start, complete, revoke, compromise, or attach BEAT reissue on B's bindings
+  { route: 'POST /api/proof/identities/:id/bindings/start', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/start`, body: () => ({ stepUpToken: 'fake', kind: 'ethereum', target: '0x0000000000000000000000000000000000000001' }) },
+  { route: 'POST /api/proof/identities/:id/bindings/complete', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/complete`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', signature: '0x1234' }) },
+  { route: 'POST /api/proof/identities/:id/bindings/:bindingId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'POST /api/proof/identities/:id/bindings/:bindingId/compromise', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/compromise`, body: () => ({ stepUpToken: 'fake', note: 'pwn' }) },
+  { route: 'POST /api/proof/identities/:id/bindings/:bindingId/attach-beat-reissue', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/attach-beat-reissue`, body: (f) => ({ beatReissueRequestId: f.reissueRequest.id }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -754,7 +764,7 @@ const TABLES = [
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
-  identities, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
+  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))

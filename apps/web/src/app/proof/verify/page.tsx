@@ -27,6 +27,8 @@ export default function ProofVerifyPage() {
   const [registryFreshness, setRegistryFreshness] = useState<'live' | 'offline_manifest' | 'unrecognized_identity'>('live')
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [incidentCount, setIncidentCount] = useState(0)
+  const [disputedBindingCount, setDisputedBindingCount] = useState(0)
+  const [compromisedBindingCount, setCompromisedBindingCount] = useState(0)
   const [recipientMatch, setRecipientMatch] = useState<'matched' | 'mismatch' | 'not_checked'>('not_checked')
   const [challengeMatch, setChallengeMatch] = useState<'matched' | 'mismatch' | 'not_checked'>('not_checked')
   const [trustPinned, setTrustPinned] = useState(false)
@@ -100,6 +102,12 @@ export default function ProofVerifyPage() {
         setCheckedAt(new Date().toISOString())
         setIncidentCount(
           (manifest?.continuityLog ?? []).filter((e) => e.eventType === 'incident_notice').length,
+        )
+        setDisputedBindingCount(
+          (manifest?.bindings ?? []).filter((b) => b.status === 'disputed').length,
+        )
+        setCompromisedBindingCount(
+          (manifest?.bindings ?? []).filter((b) => b.status === 'compromised').length,
         )
 
         const cleanExpChal = expChallenge.trim()
@@ -246,6 +254,8 @@ export default function ProofVerifyPage() {
               recipientMatch={recipientMatch}
               challengeMatch={challengeMatch}
               incidentCount={incidentCount}
+              disputedBindingCount={disputedBindingCount}
+              compromisedBindingCount={compromisedBindingCount}
               trustBookPinned={trustPinned}
               trustBookAlerts={trustAlerts}
             />

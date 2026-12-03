@@ -30,6 +30,8 @@ export interface VerificationReportProps {
   recipientMatch?: 'matched' | 'mismatch' | 'not_checked'
   challengeMatch?: 'matched' | 'mismatch' | 'not_checked'
   incidentCount?: number
+  disputedBindingCount?: number
+  compromisedBindingCount?: number
   trustBookPinned?: boolean
   trustBookAlerts?: TrustBookAlert[]
 }
@@ -41,6 +43,8 @@ export default function VerificationReport({
   recipientMatch = 'not_checked',
   challengeMatch = 'not_checked',
   incidentCount = 0,
+  disputedBindingCount = 0,
+  compromisedBindingCount = 0,
   trustBookPinned = false,
   trustBookAlerts = [],
 }: VerificationReportProps) {
@@ -163,19 +167,25 @@ export default function VerificationReport({
             : 'neutral',
     },
     {
-      label: 'Continuity & Incidents',
+      label: 'Continuity, Incidents & Bindings',
       value:
         result.details?.manifestChainValid === false
           ? 'SHA-384 Log Chain Broken'
-          : incidentCount > 0
-            ? `${incidentCount} Security Incident Notice(s)`
+          : incidentCount > 0 || disputedBindingCount > 0 || compromisedBindingCount > 0
+            ? [
+                incidentCount > 0 ? `${incidentCount} incident(s)` : null,
+                compromisedBindingCount > 0 ? `${compromisedBindingCount} compromised wallet/account(s)` : null,
+                disputedBindingCount > 0 ? `${disputedBindingCount} disputed binding(s)` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
             : result.details?.manifestChainValid === true
               ? 'SHA-384 Log Verified · 0 incidents'
               : 'No continuity log attached',
       tone:
         result.details?.manifestChainValid === false
           ? 'bad'
-          : incidentCount > 0
+          : incidentCount > 0 || disputedBindingCount > 0 || compromisedBindingCount > 0
             ? 'warn'
             : result.details?.manifestChainValid === true
               ? 'ok'

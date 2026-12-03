@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
   attestationLabel,
+  bindingKindLabel,
   createLiveChallenge,
   evaluateTrustBook,
   eventLabel,
@@ -504,6 +505,83 @@ export default function ProofProfileClient() {
                         Revoked {c.revokedAt ? new Date(c.revokedAt).toLocaleString() : '—'}
                         {c.revokeReason ? ` · Reason: ${c.revokeReason}` : ''}
                       </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Verified External Accounts, Out-of-Band Anchors & Compromised Account Notices (LIV-271) */}
+            {(profile.bindings?.length ?? 0) > 0 && (
+              <section className="mt-8">
+                <h2 className="text-lg font-semibold text-white">
+                  External Account Bindings ({profile.bindings!.length})
+                </h2>
+                <p className="mt-1 text-xs text-gray-400">
+                  External accounts are associated with — never controlling — this persistent identity. A compromised
+                  wallet or social account cannot sign proofs or alter Virvi Proof credentials.
+                </p>
+                <div className="mt-3 space-y-2.5">
+                  {profile.bindings!.map((b) => (
+                    <div
+                      key={b.id}
+                      className={`rounded-xl border p-4 text-xs ${
+                        b.status === 'compromised'
+                          ? 'border-red-800 bg-red-950/40 text-red-100'
+                          : b.status === 'disputed'
+                            ? 'border-amber-700 bg-amber-950/40 text-amber-100'
+                            : b.status === 'revoked'
+                              ? 'border-gray-800 bg-gray-900/30 text-gray-400'
+                              : 'border-gray-800 bg-gray-900/60 text-gray-200'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-white">{bindingKindLabel(b.kind)}</span>
+                          <span className="font-mono text-blue-300 break-all">{b.displayLabel}</span>
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              b.status === 'active'
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                : b.status === 'compromised'
+                                  ? 'bg-red-900 text-red-100 border border-red-700'
+                                  : b.status === 'disputed'
+                                    ? 'bg-amber-900 text-amber-100 border border-amber-700'
+                                    : 'bg-gray-800 text-gray-400'
+                            }`}
+                          >
+                            {b.status}
+                          </span>
+                          {b.anchorsGenesisFingerprint && b.status === 'active' && (
+                            <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] font-medium text-blue-200 border border-blue-800">
+                              Genesis Fingerprint Anchored Out-of-Band
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-gray-400">
+                          Verified {new Date(b.verifiedAt).toLocaleDateString()}
+                        </span>
+                      </div>
+
+                      {b.status === 'compromised' && (
+                        <p className="mt-2 leading-relaxed text-red-200">
+                          <strong>Authenticated Compromised Account Report</strong> (signed by this identity&apos;s
+                          enrolled Virvi Proof key on{' '}
+                          {b.compromisedAt ? new Date(b.compromisedAt).toLocaleString() : '—'} — controller report, not
+                          independently adjudicated theft): {b.compromiseNote}
+                        </p>
+                      )}
+                      {b.status === 'disputed' && b.disputeReason && (
+                        <p className="mt-2 leading-relaxed text-amber-200">
+                          <strong>Disputed Claim:</strong> {b.disputeReason}
+                        </p>
+                      )}
+                      {b.status === 'revoked' && (
+                        <p className="mt-1.5 text-gray-400">
+                          Unbound {b.revokedAt ? new Date(b.revokedAt).toLocaleString() : '—'}
+                          {b.compromiseNote ? ` · ${b.compromiseNote}` : ''}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -30,6 +30,8 @@ export default function ShortProofVerifyClient() {
   const [result, setResult] = useState<VerificationResult | null>(null)
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [incidentCount, setIncidentCount] = useState(0)
+  const [disputedBindingCount, setDisputedBindingCount] = useState(0)
+  const [compromisedBindingCount, setCompromisedBindingCount] = useState(0)
   const [trustPinned, setTrustPinned] = useState(false)
   const [trustAlerts, setTrustAlerts] = useState<TrustBookAlert[]>([])
 
@@ -56,6 +58,12 @@ export default function ShortProofVerifyClient() {
         setCheckedAt(new Date().toISOString())
         setIncidentCount(
           (manifest.continuityLog ?? []).filter((e) => e.eventType === 'incident_notice').length,
+        )
+        setDisputedBindingCount(
+          (manifest.bindings ?? []).filter((b) => b.status === 'disputed').length,
+        )
+        setCompromisedBindingCount(
+          (manifest.bindings ?? []).filter((b) => b.status === 'compromised').length,
         )
         const tb = evaluateTrustBook({
           urn: manifest.identity.urn,
@@ -116,6 +124,8 @@ export default function ShortProofVerifyClient() {
               registryFreshness="live"
               checkedAt={checkedAt}
               incidentCount={incidentCount}
+              disputedBindingCount={disputedBindingCount}
+              compromisedBindingCount={compromisedBindingCount}
               trustBookPinned={trustPinned}
               trustBookAlerts={trustAlerts}
             />

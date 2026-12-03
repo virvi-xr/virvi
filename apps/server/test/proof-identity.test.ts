@@ -4,10 +4,12 @@ import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import { decodeProofFragment, verifyProof, type PublicKeyManifestV1 } from '@virvixr/proof-verify'
 import { eq } from 'drizzle-orm'
+import { Wallet } from 'ethers'
 import { db } from '../src/db/connection.js'
-import { identitySecurityEvents } from '../src/db/schema.js'
+import { beatReissueRequests, identitySecurityEvents } from '../src/db/schema.js'
 import { assertProofConfig, config, proofConfigFrom } from '../src/config.js'
 import { redactPairingCode } from '../src/app.js'
+import { setBindingExternalIo } from '../src/proof/bindings.js'
 import { canonicalJson, verifyEventChain } from '../src/proof/canonical.js'
 import { validateHandle } from '../src/proof/handles.js'
 import { resetDb } from './helpers/db.js'
@@ -821,5 +823,323 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     })
     expect(serverVerifyMismatch.statusCode).toBe(200)
     expect(serverVerifyMismatch.json().recipientMatch).toBe('mismatch')
+  })
+
+  it('verifies SIWE, DNS TXT & Website Genesis anchoring, Compromised Wallet Reports with BEAT Reissue evidence, and Disputed Binding conflict detection (LIV-271)', async () => {
+    try {
+      const alice = await createUser()
+      const bob = await createUser()
+      const aliceJwt = tokenFor(alice)
+      const bobJwt = tokenFor(bob)
+      const aliceKey = new SoftwareAuthenticator({ backupEligible: false, backupState: false, initialCounter: 1 })
+      const bobKey = new SoftwareAuthenticator({ backupEligible: true, backupState: true })
+
+      const aliceId = (await createIdentity(aliceJwt, aliceKey, 'bind-alice', 'Bind Alice')).identity
+      const bobId = (await createIdentity(bobJwt, bobKey, 'bind-bob', 'Bind Bob')).identity
+
+      // Helper for fresh WebAuthn UV step-up targeting either a binding action or specific bindingId
+      async function bindingStepUp(
+        jwt: string,
+        key: SoftwareAuthenticator,
+        identityId: string,
+        action: 'binding_add' | 'binding_revoke' | 'binding_compromise',
+        targetBindingId?: string,
+      ): Promise<string> {
+        const optRes = await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${identityId}/step-up/options`,
+          headers: { authorization: `Bearer ${jwt}` },
+          payload: { action, targetBindingId },
+        })
+        expect(optRes.statusCode).toBe(200)
+        const { ceremonyId, options } = optRes.json()
+        const response = key.createAuthenticationResponse({ challenge: options.challenge, origin, rpId, uv: true })
+        const verRes = await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${identityId}/step-up/verify`,
+          headers: { authorization: `Bearer ${jwt}` },
+          payload: { ceremonyId, response },
+        })
+        expect(verRes.statusCode).toBe(200)
+        return verRes.json().stepUpToken as string
+      }
+
+      // 1. Unauthorized binding attempt without fresh WebAuthn step-up is rejected (403)
+      const ethWallet = Wallet.createRandom()
+      const noStepUp = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { kind: 'ethereum', target: ethWallet.address },
+      })
+      expect(noStepUp.statusCode).toBe(403)
+
+      // 2. Dual-proof SIWE (EIP-4361) Ethereum wallet binding
+      const addToken = await bindingStepUp(aliceJwt, aliceKey, aliceId.id, 'binding_add')
+      const startSiwe = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { stepUpToken: addToken, kind: 'ethereum', target: ethWallet.address },
+      })
+      expect(startSiwe.statusCode).toBe(200)
+      const siweChallenge = startSiwe.json()
+      expect(siweChallenge.instructions.siweMessage).toContain(aliceId.urn)
+      expect(siweChallenge.instructions.siweMessage).toContain(ethWallet.address)
+
+      // 2a. Wrong wallet signature is rejected without consuming valid ownership
+      const wrongWallet = Wallet.createRandom()
+      const badSig = await wrongWallet.signMessage(siweChallenge.instructions.siweMessage)
+      const badComplete = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: {
+          ceremonyId: siweChallenge.ceremonyId,
+          stepUpToken: addToken,
+          signature: badSig,
+          message: siweChallenge.instructions.siweMessage,
+        },
+      })
+      expect(badComplete.statusCode).toBe(400)
+      expect(badComplete.json().error).toBe('siwe_verification_failed')
+
+      // 2b. Fresh start + tampered SIWE message is rejected
+      const addToken2 = await bindingStepUp(aliceJwt, aliceKey, aliceId.id, 'binding_add')
+      const startSiwe2 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+          headers: { authorization: `Bearer ${aliceJwt}` },
+          payload: { stepUpToken: addToken2, kind: 'ethereum', target: ethWallet.address },
+        })
+      ).json()
+      const tamperedMsg = (startSiwe2.instructions.siweMessage as string).replace(aliceId.urn, bobId.urn)
+      const tamperedSig = await ethWallet.signMessage(tamperedMsg)
+      const tamperedRes = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: {
+          ceremonyId: startSiwe2.ceremonyId,
+          stepUpToken: addToken2,
+          signature: tamperedSig,
+          message: tamperedMsg,
+        },
+      })
+      expect(tamperedRes.statusCode).toBe(400)
+
+      // 2c. Valid SIWE signature binds wallet cleanly & appends SHA-384 binding_added event
+      const addToken3 = await bindingStepUp(aliceJwt, aliceKey, aliceId.id, 'binding_add')
+      const startSiwe3 = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+          headers: { authorization: `Bearer ${aliceJwt}` },
+          payload: { stepUpToken: addToken3, kind: 'ethereum', target: ethWallet.address },
+        })
+      ).json()
+      const goodSig = await ethWallet.signMessage(startSiwe3.instructions.siweMessage)
+      const boundWalletRes = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: {
+          ceremonyId: startSiwe3.ceremonyId,
+          stepUpToken: addToken3,
+          signature: goodSig,
+          message: startSiwe3.instructions.siweMessage,
+        },
+      })
+      expect(boundWalletRes.statusCode).toBe(201)
+      const aliceWalletBinding = boundWalletRes.json().binding
+      expect(aliceWalletBinding.status).toBe('active')
+      expect(aliceWalletBinding.externalId).toBe(ethWallet.address.toLowerCase())
+      expect(boundWalletRes.json().disputed).toBe(false)
+
+      // 3. DNS TXT + Website /.well-known/virvi-proof.json Genesis Fingerprint out-of-band anchoring
+      const dnsToken = await bindingStepUp(aliceJwt, aliceKey, aliceId.id, 'binding_add')
+      const startDns = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+          headers: { authorization: `Bearer ${aliceJwt}` },
+          payload: { stepUpToken: dnsToken, kind: 'dns', target: 'alice-studio.example' },
+        })
+      ).json()
+
+      const webToken = await bindingStepUp(aliceJwt, aliceKey, aliceId.id, 'binding_add')
+      const startWeb = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${aliceId.id}/bindings/start`,
+          headers: { authorization: `Bearer ${aliceJwt}` },
+          payload: { stepUpToken: webToken, kind: 'website', target: 'https://alice-studio.example' },
+        })
+      ).json()
+
+      setBindingExternalIo({
+        resolveTxt: async (host) => {
+          if (host === '_virvi-proof.alice-studio.example') {
+            return [[startDns.instructions.value]]
+          }
+          return []
+        },
+        fetchPublicText: async (url) => {
+          if (url === 'https://alice-studio.example/.well-known/virvi-proof.json') {
+            return {
+              status: 200,
+              text: JSON.stringify(startWeb.instructions.json),
+            }
+          }
+          return { status: 404, text: '' }
+        },
+      })
+
+      const dnsComplete = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { ceremonyId: startDns.ceremonyId, stepUpToken: dnsToken },
+      })
+      expect(dnsComplete.statusCode).toBe(201)
+      expect(dnsComplete.json().binding.anchorsGenesisFingerprint).toBe(true)
+
+      const webComplete = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { ceremonyId: startWeb.ceremonyId, stepUpToken: webToken },
+      })
+      expect(webComplete.statusCode).toBe(201)
+      expect(webComplete.json().binding.anchorsGenesisFingerprint).toBe(true)
+
+      // 4. Compromised Wallet Report + BEAT Reissue cryptographic evidence attachment
+      const freshWallet = Wallet.createRandom()
+      const [reissueReq] = await db
+        .insert(beatReissueRequests)
+        .values({
+          userId: alice.id,
+          oldWallet: ethWallet.address.toLowerCase(),
+          newWallet: freshWallet.address.toLowerCase(),
+          reason: 'Drainer stole seed phrase; proving continuity with Virvi Proof passkey',
+          status: 'pending',
+        })
+        .returning()
+
+      const compToken = await bindingStepUp(
+        aliceJwt,
+        aliceKey,
+        aliceId.id,
+        'binding_compromise',
+        aliceWalletBinding.id,
+      )
+      const compRes = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${aliceId.id}/bindings/${aliceWalletBinding.id}/compromise`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: {
+          stepUpToken: compToken,
+          note: 'Wallet seed compromised on 2026-12-03; do not trust signatures from this address.',
+          beatReissueRequestId: reissueReq.id,
+        },
+      })
+      expect(compRes.statusCode).toBe(200)
+      expect(compRes.json().binding.status).toBe('compromised')
+      expect(compRes.json().attachedBeatReissueId).toBe(reissueReq.id)
+
+      // Verify BEAT reissue request now stores cryptographic Virvi Proof evidence
+      const [updatedReissue] = await db
+        .select()
+        .from(beatReissueRequests)
+        .where(eq(beatReissueRequests.id, reissueReq.id))
+      expect(updatedReissue.proofEvidence).toMatchObject({
+        classification: 'authenticated_controller_report',
+        identityUrn: aliceId.urn,
+        handle: 'bind-alice',
+        genesisFingerprint: aliceId.genesisFingerprint,
+        bindingId: aliceWalletBinding.id,
+      })
+
+      // 5. Disputed Binding Conflict: Attacker (Bob) holding the stolen Ethereum key tries to bind the SAME wallet
+      //    Result: Alice's compromised binding is NEVER overwritten/reassigned; Bob gets `disputed` status!
+      const bobAddToken = await bindingStepUp(bobJwt, bobKey, bobId.id, 'binding_add')
+      const bobStartSiwe = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${bobId.id}/bindings/start`,
+          headers: { authorization: `Bearer ${bobJwt}` },
+          payload: { stepUpToken: bobAddToken, kind: 'ethereum', target: ethWallet.address },
+        })
+      ).json()
+      const stolenWalletSig = await ethWallet.signMessage(bobStartSiwe.instructions.siweMessage)
+      const bobComplete = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${bobId.id}/bindings/complete`,
+        headers: { authorization: `Bearer ${bobJwt}` },
+        payload: {
+          ceremonyId: bobStartSiwe.ceremonyId,
+          stepUpToken: bobAddToken,
+          signature: stolenWalletSig,
+          message: bobStartSiwe.instructions.siweMessage,
+        },
+      })
+      expect(bobComplete.statusCode).toBe(201)
+      expect(bobComplete.json().disputed).toBe(true)
+      expect(bobComplete.json().binding.status).toBe('disputed')
+      expect(bobComplete.json().binding.disputedAgainstBindingId).toBe(aliceWalletBinding.id)
+
+      // 6. Public profiles & manifests preserve both Alice's compromised wallet history and Bob's disputed warning,
+      //    and both SHA-384 continuity chains remain 100% valid
+      const alicePub = (
+        await app.inject({ method: 'GET', url: '/api/proof/profiles/bind-alice' })
+      ).json()
+      expect(alicePub.continuity.chainValid).toBe(true)
+      expect(alicePub.continuity.compromisedBindingCount).toBe(1)
+      expect(alicePub.continuity.incidentCount).toBeGreaterThanOrEqual(1)
+      expect(alicePub.bindings.find((b: { id: string }) => b.id === aliceWalletBinding.id).status).toBe('compromised')
+
+      const bobPub = (
+        await app.inject({ method: 'GET', url: '/api/proof/profiles/bind-bob' })
+      ).json()
+      expect(bobPub.continuity.chainValid).toBe(true)
+      expect(bobPub.continuity.disputedBindingCount).toBe(1)
+
+      // 7. Quick proof signed by Bob surfaces `disputedBindingCount: 1` in server-assisted verification
+      const bobQuickOpt = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/proof/quick/options',
+          headers: { authorization: `Bearer ${bobJwt}` },
+          payload: { identityId: bobId.id },
+        })
+      ).json()
+      const bobQuickAssert = bobKey.createAuthenticationResponse({
+        challenge: bobQuickOpt.options.challenge,
+        origin,
+        rpId,
+        uv: true,
+      })
+      const bobProof = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/proof/quick/complete',
+          headers: { authorization: `Bearer ${bobJwt}` },
+          payload: { ceremonyId: bobQuickOpt.ceremonyId, response: bobQuickAssert },
+        })
+      ).json().proof
+
+      const bobServerVerify = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/proof/proofs/verify',
+          payload: { proof: bobProof },
+        })
+      ).json()
+      expect(bobServerVerify.identity.disputedBindingCount).toBe(1)
+      expect(bobServerVerify.verification.overallStatus).toBe('valid')
+    } finally {
+      setBindingExternalIo(null)
+    }
   })
 })

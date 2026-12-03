@@ -3639,6 +3639,8 @@ export const beatReissueRequests = pgTable('beat_reissue_requests', {
   reviewNote: text('review_note'),
   // Admin actions and system notes, oldest first: { at, by, action, note? }
   audit: jsonb('audit').$type<ReissueAudit[]>().notNull().default(sql`'[]'::jsonb`),
+  /** Optional Virvi Proof signed compromised-wallet report attached as cryptographic continuity evidence (LIV-271). */
+  proofEvidence: jsonb('proof_evidence').$type<Record<string, unknown>>(),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   proposedAt: timestamp('proposed_at', { withTimezone: true }),
   doneAt: timestamp('done_at', { withTimezone: true }),
@@ -3915,7 +3917,17 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
   id: uuid('id').primaryKey().defaultRandom(),
   identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
   seq: integer('seq').notNull(),
-  eventType: text('event_type').$type<'identity_created' | 'credential_enrolled' | 'credential_revoked' | 'profile_updated' | 'incident_notice'>().notNull(),
+  eventType: text('event_type').$type<
+    | 'identity_created'
+    | 'credential_enrolled'
+    | 'credential_revoked'
+    | 'profile_updated'
+    | 'incident_notice'
+    | 'binding_added'
+    | 'binding_revoked'
+    | 'binding_compromised'
+    | 'binding_disputed'
+  >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
@@ -3935,7 +3947,7 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'cascade' }),
-  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof' | 'live_challenge'>().notNull(),
+  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof' | 'live_challenge' | 'binding_verify'>().notNull(),
   challengeHash: text('challenge_hash').notNull().unique(),
   challenge: text('challenge').notNull(),
   actionContext: jsonb('action_context').$type<Record<string, unknown>>().notNull().default({}),
@@ -4000,4 +4012,41 @@ export const identityChallenges = pgTable('identity_challenges', {
 }, (t) => ({
   identityIdx: index('identity_challenges_identity_idx').on(t.identityId, t.createdAt),
   retainIdx: index('identity_challenges_retain_idx').on(t.retainUntil),
+}))
+
+/**
+ * External account & domain bindings for Virvi Proof identities (LIV-271).
+ *
+ * A wallet or external account is NEVER an identity or signing credential:
+ * - Creating/revoking/reporting a binding requires fresh WebAuthn UV from the identity.
+ * - Historical rows are preserved (never silently deleted).
+ * - Claiming an external account already bound or reported compromised by another
+ *   identity enters an explicit `disputed` state rather than silently reassigning ownership.
+ */
+export const identityBindings = pgTable('identity_bindings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'ethereum' | 'dns' | 'website' | 'github' | 'discord' | 'x'>().notNull(),
+  /** Canonical normalized identifier (lowercase 0x wallet, lowercase domain, or lowercase handle/ID). */
+  externalId: text('external_id').notNull(),
+  /** Checksummed wallet address, domain, or display handle. */
+  displayLabel: text('display_label').notNull(),
+  status: text('status').$type<'active' | 'revoked' | 'compromised' | 'disputed'>().notNull().default('active'),
+  verificationMethod: text('verification_method').$type<'siwe_eip4361' | 'dns_txt' | 'well_known_json' | 'github_gist' | 'discord_oauth' | 'x_post'>().notNull(),
+  proofEvidence: jsonb('proof_evidence').$type<Record<string, unknown>>().notNull().default({}),
+  /** True when DNS TXT or /.well-known/virvi-proof.json also anchors the identity's SHA-384 Genesis Fingerprint out-of-band. */
+  anchorsGenesisFingerprint: boolean('anchors_genesis_fingerprint').notNull().default(false),
+  disputeReason: text('dispute_reason'),
+  disputedAgainstBindingId: uuid('disputed_against_binding_id'),
+  authorizedByCredentialId: uuid('authorized_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  compromisedAt: timestamp('compromised_at', { withTimezone: true }),
+  compromiseNote: text('compromise_note'),
+  revokedByCredentialId: uuid('revoked_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_bindings_identity_idx').on(t.identityId, t.createdAt),
+  kindExternalIdx: index('identity_bindings_kind_external_idx').on(t.kind, t.externalId),
 }))

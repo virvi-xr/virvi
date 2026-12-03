@@ -73,6 +73,20 @@ export interface PublicKeyManifestEvent {
   occurredAt: string
 }
 
+export interface PublicKeyManifestBinding {
+  id: string
+  kind: string
+  externalId: string
+  displayLabel?: string | null
+  status: 'active' | 'revoked' | 'compromised' | 'disputed'
+  anchorsGenesisFingerprint?: boolean
+  verifiedAt: string
+  revokedAt?: string | null
+  compromisedAt?: string | null
+  compromiseNote?: string | null
+  disputedAgainstBindingId?: string | null
+}
+
 export interface PublicKeyManifestV1 {
   manifestVersion: 1
   hashAlgorithm: string
@@ -87,6 +101,7 @@ export interface PublicKeyManifestV1 {
     createdAt: string
   }
   credentials: PublicKeyManifestCredential[]
+  bindings?: PublicKeyManifestBinding[]
   continuityLog?: PublicKeyManifestEvent[]
 }
 
