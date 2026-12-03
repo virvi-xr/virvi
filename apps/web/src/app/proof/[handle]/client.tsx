@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import {
   attestationLabel,
   bindingKindLabel,
@@ -202,7 +203,14 @@ export default function ProofProfileClient() {
               </div>
             )}
 
-            <header className="mt-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-8">
+            <header className="mt-6 overflow-hidden rounded-2xl border border-gray-800 bg-gray-900/70">
+              <ProfileBannerAvatar
+                displayName={profile.identity.displayName}
+                handle={profile.identity.handle}
+                avatarUrl={profile.identity.avatarUrl}
+                bannerUrl={profile.identity.bannerUrl}
+              />
+              <div className="px-6 pb-6 pt-4 sm:px-8 sm:pb-8">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -440,6 +448,7 @@ export default function ProofProfileClient() {
                   </button>
                 </form>
               )}
+              </div>
             </header>
 
             {/* Active Public Signing Keys */}
@@ -649,6 +658,25 @@ export default function ProofProfileClient() {
                 ))}
               </ol>
             </section>
+
+            {/* Free for Everyone CTA */}
+            <aside className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-900/70 bg-emerald-950/20 px-6 py-5">
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  Virvi Proof is free for everyone.
+                </p>
+                <p className="mt-0.5 text-xs text-gray-400">
+                  Claim your own persistent cryptographic identity with passkeys or a YubiKey — no paid plan, wallet, or
+                  extra hardware required.
+                </p>
+              </div>
+              <Link
+                href="/proof/manage/"
+                className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+              >
+                Create your free Virvi Proof →
+              </Link>
+            </aside>
           </>
         )}
       </div>

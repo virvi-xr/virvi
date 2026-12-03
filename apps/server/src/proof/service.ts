@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
+import { createStorage } from '../storage/index.js'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -137,20 +139,29 @@ function cleanText(raw: unknown, maxLen: number, fieldName: string, required = f
   return trimmed
 }
 
-function cleanAvatarUrl(raw: unknown): string | null {
+function cleanImageUrl(raw: unknown, fieldName = 'avatarUrl'): string | null {
   if (raw === undefined || raw === null || raw === '') return null
-  if (typeof raw !== 'string') throw new ProofError(400, 'invalid_input', 'avatarUrl must be a string')
+  if (typeof raw !== 'string') throw new ProofError(400, 'invalid_input', `${fieldName} must be a string`)
   const trimmed = raw.trim()
   if (!trimmed) return null
-  if (trimmed.length > 1024) throw new ProofError(400, 'invalid_input', 'avatarUrl is too long')
+  if (trimmed.length > 1024) throw new ProofError(400, 'invalid_input', `${fieldName} is too long`)
+  // Allow same-origin /uploads/ URLs produced by local storage mode (no traversal)
+  const localUploadsPrefix = `${config.publicUrl.replace(/\/+$/, '')}/uploads/`
+  if (
+    (trimmed.startsWith('/uploads/') || trimmed.startsWith(localUploadsPrefix)) &&
+    !trimmed.includes('..') &&
+    !/[\s<>"']/.test(trimmed)
+  ) {
+    return trimmed
+  }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new ProofError(400, 'invalid_input', 'avatarUrl must be a valid https:// URL')
+    throw new ProofError(400, 'invalid_input', `${fieldName} must be a valid https:// URL`)
   }
   if (parsed.protocol !== 'https:') {
-    throw new ProofError(400, 'invalid_input', 'avatarUrl must use https://')
+    throw new ProofError(400, 'invalid_input', `${fieldName} must use https://`)
   }
   return parsed.toString()
 }
@@ -354,6 +365,7 @@ export async function startIdentityCreation(params: {
   displayName: unknown
   bio?: unknown
   avatarUrl?: unknown
+  bannerUrl?: unknown
   credentialLabel?: unknown
   authenticatorPreference?: unknown
 }) {
@@ -363,7 +375,8 @@ export async function startIdentityCreation(params: {
   }
   const displayName = cleanText(params.displayName, 80, 'displayName', true)
   const bio = cleanText(params.bio, 500, 'bio', false)
-  const avatarUrl = cleanAvatarUrl(params.avatarUrl)
+  const avatarUrl = cleanImageUrl(params.avatarUrl, 'avatarUrl')
+  const bannerUrl = cleanImageUrl(params.bannerUrl, 'bannerUrl')
   const credentialLabel = cleanText(params.credentialLabel, 80, 'credentialLabel', false) || 'Primary Passkey'
 
   // Enforce per-account cap and handle uniqueness before creating a ceremony
@@ -398,6 +411,7 @@ export async function startIdentityCreation(params: {
     displayName,
     bio,
     avatarUrl,
+    bannerUrl,
     credentialLabel,
   }
   const challengeBytes = sha384Bytes(
@@ -522,6 +536,7 @@ export async function finishIdentityCreation(params: {
     displayName: string
     bio: string
     avatarUrl: string | null
+    bannerUrl?: string | null
     credentialLabel: string
   }
 
@@ -544,6 +559,7 @@ export async function finishIdentityCreation(params: {
           displayName: ctx.displayName,
           bio: ctx.bio,
           avatarUrl: ctx.avatarUrl,
+          bannerUrl: ctx.bannerUrl ?? null,
           genesisFingerprint,
           status: 'active',
           createdAt: now,
@@ -1482,6 +1498,7 @@ export async function updateIdentityProfile(params: {
   displayName?: unknown
   bio?: unknown
   avatarUrl?: unknown
+  bannerUrl?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   const displayName =
@@ -1490,7 +1507,9 @@ export async function updateIdentityProfile(params: {
       : identity.displayName
   const bio = params.bio !== undefined ? cleanText(params.bio, 500, 'bio', false) : identity.bio
   const avatarUrl =
-    params.avatarUrl !== undefined ? cleanAvatarUrl(params.avatarUrl) : identity.avatarUrl
+    params.avatarUrl !== undefined ? cleanImageUrl(params.avatarUrl, 'avatarUrl') : identity.avatarUrl
+  const bannerUrl =
+    params.bannerUrl !== undefined ? cleanImageUrl(params.bannerUrl, 'bannerUrl') : identity.bannerUrl
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
@@ -1505,7 +1524,7 @@ export async function updateIdentityProfile(params: {
     const now = new Date()
     const [updated] = await tx
       .update(identities)
-      .set({ displayName, bio, avatarUrl, updatedAt: now })
+      .set({ displayName, bio, avatarUrl, bannerUrl, updatedAt: now })
       .where(eq(identities.id, identity.id))
       .returning()
 
@@ -1519,6 +1538,7 @@ export async function updateIdentityProfile(params: {
         displayName: updated.displayName,
         bioChanged: bio !== identity.bio,
         avatarChanged: avatarUrl !== identity.avatarUrl,
+        bannerChanged: bannerUrl !== identity.bannerUrl,
       },
       assertion: stepUp.assertion,
       occurredAt: now,
@@ -1532,6 +1552,7 @@ export async function updateIdentityProfile(params: {
         displayName: updated.displayName,
         bio: updated.bio,
         avatarUrl: updated.avatarUrl,
+        bannerUrl: updated.bannerUrl,
         genesisFingerprint: updated.genesisFingerprint,
         shortGenesisFingerprint: formatShortFingerprint(updated.genesisFingerprint),
         status: updated.status,
@@ -1541,6 +1562,68 @@ export async function updateIdentityProfile(params: {
       event: formatPublicEvent(event),
     }
   })
+}
+
+const MAX_PROOF_MEDIA_BYTES = 5 * 1024 * 1024 // 5 MB raw upload cap
+
+/**
+ * Validates, strips EXIF/GPS metadata, resizes, and uploads a Virvi Proof profile avatar or banner
+ * to Virvi's public storage (R2 or local uploads). Rejects SVGs and non-raster inputs cleanly.
+ */
+export async function uploadIdentityMedia(params: {
+  userId: string
+  identityId: string
+  kind: unknown
+  fileData: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (params.kind !== 'avatar' && params.kind !== 'banner') {
+    throw new ProofError(400, 'invalid_media_kind', 'kind must be "avatar" or "banner"')
+  }
+  if (typeof params.fileData !== 'string' || !params.fileData.trim()) {
+    throw new ProofError(400, 'invalid_image', 'fileData (base64 image) is required')
+  }
+  // Support either pure base64 or data:image/...;base64,... URLs
+  const stripped = params.fileData.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+  const raw = Buffer.from(stripped, 'base64')
+  if (raw.length === 0 || raw.length > MAX_PROOF_MEDIA_BYTES) {
+    throw new ProofError(413, 'image_too_large', 'Image must be a valid file under 5 MB')
+  }
+
+  let webpBuffer: Buffer
+  let width: number
+  let height: number
+  try {
+    const meta = await sharp(raw, { limitInputPixels: 40_000_000 }).metadata()
+    if (!meta.format || !['jpeg', 'png', 'webp', 'avif', 'gif'].includes(meta.format)) {
+      throw new ProofError(415, 'unsupported_image_format', 'Only PNG, JPEG, WebP, GIF, or AVIF images are supported')
+    }
+    const targetW = params.kind === 'avatar' ? 400 : 1500
+    const targetH = params.kind === 'avatar' ? 400 : 500
+    // sharp strips EXIF/GPS/XMP by default when `.withMetadata()` is NOT called — privacy safe!
+    webpBuffer = await sharp(raw, { limitInputPixels: 40_000_000 })
+      .rotate()
+      .resize(targetW, targetH, { fit: 'cover', position: 'centre' })
+      .webp({ quality: params.kind === 'avatar' ? 85 : 84 })
+      .toBuffer()
+    width = targetW
+    height = targetH
+  } catch (err) {
+    if (err instanceof ProofError) throw err
+    throw new ProofError(400, 'invalid_image', 'Could not decode image file')
+  }
+
+  const storage = createStorage()
+  const key = `proof-media/${identity.id}/${params.kind}-${randomUUID()}.webp`
+  const url = await storage.upload(key, webpBuffer, 'image/webp')
+
+  return {
+    url,
+    kind: params.kind,
+    width,
+    height,
+    bytes: webpBuffer.length,
+  }
 }
 
 // ── 6. Queries: My Identities, Public Profile, Downloadable Manifest ───────
@@ -1559,6 +1642,7 @@ export async function listUserIdentities(userId: string) {
     displayName: string
     bio: string
     avatarUrl: string | null
+    bannerUrl: string | null
     genesisFingerprint: string
     shortGenesisFingerprint: string
     status: 'active' | 'locked' | 'retired'
@@ -1609,6 +1693,7 @@ export async function listUserIdentities(userId: string) {
       displayName: row.displayName,
       bio: row.bio,
       avatarUrl: row.avatarUrl,
+      bannerUrl: row.bannerUrl,
       genesisFingerprint: row.genesisFingerprint,
       shortGenesisFingerprint: formatShortFingerprint(row.genesisFingerprint),
       status: row.status,
@@ -1712,6 +1797,7 @@ export async function getPublicProfile(handleOrUrn: string) {
       displayName: row.displayName,
       bio: row.bio,
       avatarUrl: row.avatarUrl,
+      bannerUrl: row.bannerUrl,
       genesisFingerprint: row.genesisFingerprint,
       shortGenesisFingerprint: formatShortFingerprint(row.genesisFingerprint),
       status: row.status,

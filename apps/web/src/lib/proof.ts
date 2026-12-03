@@ -167,6 +167,7 @@ export interface PublicProofProfile {
     displayName: string
     bio: string
     avatarUrl: string | null
+    bannerUrl?: string | null
     genesisFingerprint: string
     shortGenesisFingerprint: string
     status: 'active' | 'locked' | 'retired'
@@ -204,6 +205,7 @@ export interface ManagedProofIdentity {
   displayName: string
   bio: string
   avatarUrl: string | null
+  bannerUrl?: string | null
   genesisFingerprint: string
   shortGenesisFingerprint: string
   status: 'active' | 'locked' | 'retired'
@@ -779,7 +781,7 @@ export async function revokeCredentialWithStepUp(
 export async function updateIdentityProfileWithStepUp(
   token: string,
   identityId: string,
-  updates: { displayName: string; bio: string },
+  updates: { displayName: string; bio: string; avatarUrl?: string | null; bannerUrl?: string | null },
 ) {
   const stepUp = await performStepUp(token, identityId, 'profile_update')
 
@@ -791,6 +793,28 @@ export async function updateIdentityProfileWithStepUp(
       body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, ...updates }),
     },
   )
+}
+
+export async function uploadIdentityMedia(
+  token: string,
+  identityId: string,
+  kind: 'avatar' | 'banner',
+  file: File,
+): Promise<{ url: string; kind: 'avatar' | 'banner'; width: number; height: number; bytes: number }> {
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Image must be 5 MB or smaller')
+  }
+  const fileData = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('Could not read image file'))
+    reader.readAsDataURL(file)
+  })
+  return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/media`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ kind, fileData }),
+  })
 }
 
 export function storageClassLabel(sc: CredentialStorageClass): string {

@@ -700,6 +700,7 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/credentials/enroll/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', response: { id: 'x', response: {} } }) },
   { route: 'POST /api/proof/identities/:id/credentials/:credentialId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofCred.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
   { route: 'PATCH /api/proof/identities/:id', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}`, body: () => ({ stepUpToken: 'fake', displayName: 'Pwned' }) },
+  { route: 'POST /api/proof/identities/:id/media', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/media`, body: () => ({ kind: 'avatar', fileData: 'AAAA' }) },
   { route: 'POST /api/proof/challenges/:challengeCode/options', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/options`, body: () => ({}) },
   { route: 'POST /api/proof/challenges/:challengeCode/respond', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/respond`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
   // Virvi Proof External Bindings (LIV-271): A cannot start, complete, revoke, compromise, or attach BEAT reissue on B's bindings

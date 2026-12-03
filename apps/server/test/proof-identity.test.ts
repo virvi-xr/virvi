@@ -494,6 +494,57 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     expect(pubByUrn.statusCode).toBe(200)
     expect(pubByUrn.json().identity.handle).toBe('unknower')
 
+    // 8b. Avatar & banner media upload: rejects SVG/HTML, accepts raster PNG → EXIF-stripped WebP, and saves via step-up
+    const svgReject = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/media`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        kind: 'avatar',
+        fileData: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64'),
+      },
+    })
+    expect([400, 415]).toContain(svgReject.statusCode)
+
+    // Tiny valid 1x1 PNG
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII='
+    const avatarUpload = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/media`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { kind: 'avatar', fileData: `data:image/png;base64,${tinyPngBase64}` },
+    })
+    expect(avatarUpload.statusCode).toBe(201)
+    expect(avatarUpload.json().width).toBe(400)
+    expect(avatarUpload.json().height).toBe(400)
+
+    const bannerUpload = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/media`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { kind: 'banner', fileData: tinyPngBase64 },
+    })
+    expect(bannerUpload.statusCode).toBe(201)
+    expect(bannerUpload.json().width).toBe(1500)
+    expect(bannerUpload.json().height).toBe(500)
+
+    const suProfile = await stepUp(jwt, created.identity.id, yubikey, 'profile_update')
+    expect(suProfile.statusCode).toBe(200)
+    const patchMedia = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${created.identity.id}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        stepUpToken: suProfile.body.stepUpToken,
+        avatarUrl: avatarUpload.json().url,
+        bannerUrl: bannerUpload.json().url,
+      },
+    })
+    expect(patchMedia.statusCode).toBe(200)
+    expect(patchMedia.json().identity.avatarUrl).toBe(avatarUpload.json().url)
+    expect(patchMedia.json().identity.bannerUrl).toBe(bannerUpload.json().url)
+
     // 9. Public downloadable key manifest works without auth
     const manifestRes = await app.inject({
       method: 'GET',
@@ -505,7 +556,7 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       manifestVersion: 1,
       hashAlgorithm: 'SHA-384',
       identity: { urn: created.identity.urn, handle: 'unknower' },
-      continuity: { chainValid: true, eventCount: 3 },
+      continuity: { chainValid: true, eventCount: 4 },
     })
 
     // 10. Tampering with a stored continuity event breaks SHA-384 chain verification

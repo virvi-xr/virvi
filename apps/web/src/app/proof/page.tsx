@@ -78,15 +78,21 @@ export default function ProofLandingPage() {
         </div>
 
         <header className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-10">
-          <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-            Virvi Proof · Cryptographic Identity &amp; Continuity
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+              Virvi Proof · Cryptographic Identity &amp; Continuity
+            </p>
+            <span className="rounded-full border border-emerald-700/80 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+              Free for everyone
+            </span>
+          </div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
             Your identity. Your keys. Your proof.
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-gray-300">
             Prove you control an established digital identity using passkeys or FIDO2 hardware keys — without relying on
-            a single wallet, email address, social account, or centralized provider.
+            a single wallet, email address, social account, or centralized provider. Virvi Proof is completely free for
+            everyone: no subscription, cryptocurrency wallet, or special hardware required.
           </p>
 
           <form onSubmit={handleLookup} className="mt-6 flex flex-col gap-3 sm:flex-row">

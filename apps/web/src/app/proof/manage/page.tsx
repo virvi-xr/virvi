@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import {
@@ -20,11 +20,13 @@ import {
   startExternalBindingWithStepUp,
   storageClassLabel,
   updateIdentityProfileWithStepUp,
+  uploadIdentityMedia,
   type AuthenticatorPreference,
   type BindingKind,
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { VirviProofV1 } from '@virvixr/proof-verify'
+import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 
 export default function ProofManagePage() {
@@ -52,6 +54,9 @@ export default function ProofManagePage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDisplayName, setEditDisplayName] = useState('')
   const [editBio, setEditBio] = useState('')
+  const [editAvatarUrl, setEditAvatarUrl] = useState('')
+  const [editBannerUrl, setEditBannerUrl] = useState('')
+  const [uploadingMedia, setUploadingMedia] = useState<'avatar' | 'banner' | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
   const [revokeReason, setRevokeReason] = useState('')
   const [quickOpenId, setQuickOpenId] = useState<string | null>(null)
@@ -205,14 +210,40 @@ export default function ProofManagePage() {
       await updateIdentityProfileWithStepUp(token, identityId, {
         displayName: editDisplayName.trim(),
         bio: editBio.trim(),
+        avatarUrl: editAvatarUrl.trim() || null,
+        bannerUrl: editBannerUrl.trim() || null,
       })
       setEditingId(null)
-      setNotice('Profile updated after fresh WebAuthn user verification.')
+      setNotice('Profile, avatar, and banner updated after fresh WebAuthn user verification.')
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update profile')
     } finally {
       setBusyId(null)
+    }
+  }
+
+  async function handleMediaUpload(
+    identityId: string,
+    kind: 'avatar' | 'banner',
+    e: ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file || !token) return
+    setUploadingMedia(kind)
+    setError(null)
+    try {
+      const uploaded = await uploadIdentityMedia(token, identityId, kind, file)
+      if (kind === 'avatar') setEditAvatarUrl(uploaded.url)
+      else setEditBannerUrl(uploaded.url)
+      setNotice(
+        `Uploaded ${kind} (${uploaded.width}×${uploaded.height} WebP, EXIF metadata stripped). Click "Verify Key & Save Profile" below to publish it.`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Unable to upload ${kind}`)
+    } finally {
+      setUploadingMedia(null)
     }
   }
 
@@ -395,11 +426,17 @@ export default function ProofManagePage() {
         </div>
 
         <header className="mt-6">
-          <h1 className="text-3xl font-bold tracking-tight text-white">Manage Virvi Proof Identities</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-3xl font-bold tracking-tight text-white">Manage Virvi Proof Identities</h1>
+            <span className="rounded-full border border-emerald-700/80 bg-emerald-950/70 px-3 py-0.5 text-xs font-semibold text-emerald-300">
+              Free for everyone
+            </span>
+          </div>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-400">
-            Create pseudonymous or public identities backed by passkeys or FIDO2 security keys. Your Virvi session lets
-            you view this dashboard, while every sensitive action requires fresh biometric or PIN verification from an
-            enrolled signing key.
+            Virvi Proof is free for everyone — no subscription, wallet, or paid plan required. Create pseudonymous or
+            public identities backed by passkeys or FIDO2 security keys. Your Virvi session lets you view this
+            dashboard, while every sensitive action requires fresh biometric or PIN verification from an enrolled
+            signing key.
           </p>
         </header>
 
@@ -463,8 +500,16 @@ export default function ProofManagePage() {
                 return (
                   <article
                     key={ident.id}
-                    className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6"
+                    className="overflow-hidden rounded-2xl border border-gray-800 bg-gray-900/70"
                   >
+                    <ProfileBannerAvatar
+                      displayName={ident.displayName}
+                      handle={ident.handle}
+                      avatarUrl={ident.avatarUrl}
+                      bannerUrl={ident.bannerUrl}
+                      compact
+                    />
+                    <div className="px-6 pb-6 pt-3">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -521,6 +566,8 @@ export default function ProofManagePage() {
                               setEditingId(ident.id)
                               setEditDisplayName(ident.displayName)
                               setEditBio(ident.bio)
+                              setEditAvatarUrl(ident.avatarUrl ?? '')
+                              setEditBannerUrl(ident.bannerUrl ?? '')
                             }
                           }}
                           className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800"
@@ -655,11 +702,103 @@ export default function ProofManagePage() {
                     {editingId === ident.id && (
                       <form
                         onSubmit={(e) => handleSaveProfile(e, ident.id)}
-                        className="mt-4 space-y-3 rounded-xl border border-gray-800 bg-gray-950/70 p-4"
+                        className="mt-4 space-y-4 rounded-xl border border-gray-800 bg-gray-950/70 p-4"
                       >
                         <p className="text-xs text-gray-400">
-                          Saving changes requires fresh biometric/PIN verification from an enrolled signing key.
+                          Customize your profile banner, circular avatar, display name, and biography. Uploaded images
+                          are automatically resized to WebP with all EXIF/GPS metadata stripped. Saving requires fresh
+                          biometric/PIN verification from an enrolled signing key.
                         </p>
+
+                        {/* Live Banner + Avatar Circle Preview */}
+                        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900/60 pb-3">
+                          <ProfileBannerAvatar
+                            displayName={editDisplayName || ident.displayName}
+                            handle={ident.handle}
+                            avatarUrl={editAvatarUrl || null}
+                            bannerUrl={editBannerUrl || null}
+                            compact
+                          />
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor={`edit-avatar-${ident.id}`} className="text-xs font-medium text-gray-300">
+                                Avatar Circle (400×400)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <label className="cursor-pointer rounded border border-blue-700 bg-blue-950/60 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-900/60">
+                                  {uploadingMedia === 'avatar' ? 'Uploading…' : 'Upload Image'}
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                                    disabled={uploadingMedia !== null}
+                                    onChange={(e) => handleMediaUpload(ident.id, 'avatar', e)}
+                                    className="hidden"
+                                  />
+                                </label>
+                                {editAvatarUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditAvatarUrl('')}
+                                    className="text-[11px] text-gray-400 hover:text-red-300"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <input
+                              id={`edit-avatar-${ident.id}`}
+                              type="url"
+                              maxLength={1024}
+                              value={editAvatarUrl}
+                              onChange={(e) => setEditAvatarUrl(e.target.value)}
+                              placeholder="https://... or upload an image"
+                              className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <label htmlFor={`edit-banner-${ident.id}`} className="text-xs font-medium text-gray-300">
+                                Profile Banner (1500×500)
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <label className="cursor-pointer rounded border border-blue-700 bg-blue-950/60 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-900/60">
+                                  {uploadingMedia === 'banner' ? 'Uploading…' : 'Upload Image'}
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                                    disabled={uploadingMedia !== null}
+                                    onChange={(e) => handleMediaUpload(ident.id, 'banner', e)}
+                                    className="hidden"
+                                  />
+                                </label>
+                                {editBannerUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditBannerUrl('')}
+                                    className="text-[11px] text-gray-400 hover:text-red-300"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <input
+                              id={`edit-banner-${ident.id}`}
+                              type="url"
+                              maxLength={1024}
+                              value={editBannerUrl}
+                              onChange={(e) => setEditBannerUrl(e.target.value)}
+                              placeholder="https://... or upload a banner"
+                              className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
+                            />
+                          </div>
+                        </div>
+
                         <div>
                           <label htmlFor={`edit-name-${ident.id}`} className="block text-xs font-medium text-gray-300">
                             Display Name
@@ -689,7 +828,7 @@ export default function ProofManagePage() {
                         </div>
                         <button
                           type="submit"
-                          disabled={isBusy}
+                          disabled={isBusy || uploadingMedia !== null}
                           className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                         >
                           {isBusy ? 'Verifying with key…' : 'Verify Key & Save Profile'}
@@ -1192,6 +1331,7 @@ export default function ProofManagePage() {
                           </li>
                         ))}
                       </ul>
+                    </div>
                     </div>
                   </article>
                 )

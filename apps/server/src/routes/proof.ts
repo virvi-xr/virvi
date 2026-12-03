@@ -41,6 +41,7 @@ import {
   startStepUp,
   updateIdentityProfile,
   updateSecurityPolicy,
+  uploadIdentityMedia,
   verifyProofServerAssisted,
   type StepUpAction,
 } from '../proof/service.js'
@@ -270,6 +271,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       displayName?: unknown
       bio?: unknown
       avatarUrl?: unknown
+      bannerUrl?: unknown
       credentialLabel?: unknown
       authenticatorPreference?: unknown
     }
@@ -285,6 +287,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           displayName: body.displayName,
           bio: body.bio,
           avatarUrl: body.avatarUrl,
+          bannerUrl: body.bannerUrl,
           credentialLabel: body.credentialLabel,
           authenticatorPreference: body.authenticatorPreference,
         })
@@ -456,7 +459,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.patch<{
     Params: { id: string }
-    Body: { stepUpToken?: string; displayName?: unknown; bio?: unknown; avatarUrl?: unknown }
+    Body: { stepUpToken?: string; displayName?: unknown; bio?: unknown; avatarUrl?: unknown; bannerUrl?: unknown }
   }>(
     '/identities/:id',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -473,8 +476,38 @@ export default async function proofRoutes(app: FastifyInstance) {
           displayName: body.displayName,
           bio: body.bio,
           avatarUrl: body.avatarUrl,
+          bannerUrl: body.bannerUrl,
         })
         return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { kind?: unknown; fileData?: unknown }
+  }>(
+    '/identities/:id/media',
+    {
+      preHandler: [requireInteractiveAccount],
+      config: { rateLimit: CEREMONY_RATE_LIMIT },
+      bodyLimit: 7 * 1024 * 1024,
+    },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await uploadIdentityMedia({
+          userId: request.user.id,
+          identityId: request.params.id,
+          kind: body.kind,
+          fileData: body.fileData,
+        })
+        return reply.status(201).send(result)
       } catch (err) {
         return handleProofError(err, reply)
       }

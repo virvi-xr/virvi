@@ -3868,6 +3868,7 @@ export const identities = pgTable('identities', {
   handle: text('handle').notNull().unique(),
   displayName: text('display_name').notNull(),
   avatarUrl: text('avatar_url'),
+  bannerUrl: text('banner_url'),
   bio: text('bio').notNull().default(''),
   /** SHA-384 hex digest over canonical genesis record (urn + genesis public key + createdAt). */
   genesisFingerprint: text('genesis_fingerprint').notNull(),
