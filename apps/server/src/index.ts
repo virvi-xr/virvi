@@ -3,7 +3,7 @@ const _require = createRequire(import.meta.url)
 const { Server: ColyseusServer } = _require('colyseus') as any
 const { WebSocketTransport } = _require('@colyseus/ws-transport') as any
 import { startTimedRuleSweep } from './rules/sweep.js'
-import { config, assertProductionSecrets, assertScalableRedis, roomsDistributed } from './config.js'
+import { config, assertProductionSecrets, assertScalableRedis, assertProofConfig, roomsDistributed } from './config.js'
 import { startHookCrons } from './integrations/platform-hooks.js'
 import { defineRooms } from './ws/registry.js'
 import { runMigrations } from './db/migrate.js'
@@ -42,6 +42,7 @@ async function main() {
   installProcessErrorHandlers()
   assertProductionSecrets({ mode: config.mode, nodeEnv: process.env.NODE_ENV, jwtSecret: config.jwtSecret })
   assertScalableRedis({ mode: config.mode, redisUrl: config.redisUrl })
+  assertProofConfig({ mode: config.mode, proof: config.proof })
   console.log(`[virvi-server] Starting in "${config.mode}" mode`)
 
   // ── Auto-migrate ─────────────────────────────────────────────────────────

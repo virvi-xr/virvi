@@ -1,0 +1,545 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto'
+import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import { eq } from 'drizzle-orm'
+import { db } from '../src/db/connection.js'
+import { identitySecurityEvents } from '../src/db/schema.js'
+import { assertProofConfig, config, proofConfigFrom } from '../src/config.js'
+import { canonicalJson, verifyEventChain } from '../src/proof/canonical.js'
+import { validateHandle } from '../src/proof/handles.js'
+import { resetDb } from './helpers/db.js'
+import { createUser, testApp, tokenFor } from './helpers/factories.js'
+
+/**
+ * Real ES256 (P-256) software WebAuthn authenticator simulator for end-to-end tests.
+ * Produces real COSE public keys, valid authenticatorData flags (UP, UV, BE, BS, AT),
+ * CBOR attestationObjects, and real ECDSA P-256 signatures verified by @simplewebauthn/server.
+ */
+class SoftwareAuthenticator {
+  readonly credentialIdBytes: Buffer
+  readonly credentialId: string
+  readonly privateKey: ReturnType<typeof generateKeyPairSync>['privateKey']
+  readonly publicKeyCose: Buffer
+  readonly aaguid: Buffer
+  readonly backupEligible: boolean
+  readonly backupState: boolean
+  counter: number
+
+  constructor(opts: {
+    backupEligible?: boolean
+    backupState?: boolean
+    initialCounter?: number
+    aaguid?: Buffer
+  } = {}) {
+    this.credentialIdBytes = randomBytes(32)
+    this.credentialId = isoBase64URL.fromBuffer(new Uint8Array(this.credentialIdBytes))
+    this.backupEligible = opts.backupEligible ?? false
+    this.backupState = opts.backupState ?? false
+    this.counter = opts.initialCounter ?? 0
+    this.aaguid = opts.aaguid ?? Buffer.alloc(16, 0x11)
+
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    this.privateKey = privateKey
+    const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string }
+    const x = Buffer.from(jwk.x, 'base64url')
+    const y = Buffer.from(jwk.y, 'base64url')
+
+    // COSE_Key map for EC2 / ES256 / P-256
+    const coseMap = new Map<number, unknown>([
+      [1, 2], // kty: EC2
+      [3, -7], // alg: ES256
+      [-1, 1], // crv: P-256
+      [-2, new Uint8Array(x)],
+      [-3, new Uint8Array(y)],
+    ])
+    this.publicKeyCose = Buffer.from(isoCBOR.encode(coseMap))
+  }
+
+  private buildFlags(opts: { uv: boolean; at?: boolean }): number {
+    let flags = 0x01 // UP
+    if (opts.uv) flags |= 0x04 // UV
+    if (this.backupEligible) flags |= 0x08 // BE
+    if (this.backupState) flags |= 0x10 // BS
+    if (opts.at) flags |= 0x40 // AT
+    return flags
+  }
+
+  createRegistrationResponse(params: {
+    challenge: string
+    origin: string
+    rpId: string
+    uv?: boolean
+    transports?: string[]
+  }): RegistrationResponseJSON {
+    const rpIdHash = createHash('sha256').update(params.rpId).digest()
+    const flags = Buffer.from([this.buildFlags({ uv: params.uv ?? true, at: true })])
+    const signCount = Buffer.alloc(4)
+    signCount.writeUInt32BE(this.counter, 0)
+    const credIdLen = Buffer.alloc(2)
+    credIdLen.writeUInt16BE(this.credentialIdBytes.length, 0)
+
+    const authData = Buffer.concat([
+      rpIdHash,
+      flags,
+      signCount,
+      this.aaguid,
+      credIdLen,
+      this.credentialIdBytes,
+      this.publicKeyCose,
+    ])
+
+    const attestationObject = Buffer.from(
+      isoCBOR.encode(
+        new Map<string, unknown>([
+          ['fmt', 'none'],
+          ['attStmt', new Map()],
+          ['authData', new Uint8Array(authData)],
+        ]),
+      ),
+    )
+
+    const clientDataJSON = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.create',
+        challenge: params.challenge,
+        origin: params.origin,
+        crossOrigin: false,
+      }),
+    )
+
+    return {
+      id: this.credentialId,
+      rawId: this.credentialId,
+      type: 'public-key',
+      clientExtensionResults: {},
+      response: {
+        attestationObject: isoBase64URL.fromBuffer(new Uint8Array(attestationObject)),
+        clientDataJSON: isoBase64URL.fromBuffer(new Uint8Array(clientDataJSON)),
+        transports: (params.transports ?? ['internal']) as RegistrationResponseJSON['response']['transports'],
+      },
+    }
+  }
+
+  createAuthenticationResponse(params: {
+    challenge: string
+    origin: string
+    rpId: string
+    uv?: boolean
+    counterOverride?: number
+  }): AuthenticationResponseJSON {
+    if (params.counterOverride !== undefined) {
+      this.counter = params.counterOverride
+    } else if (!this.backupEligible) {
+      this.counter += 1
+    }
+
+    const rpIdHash = createHash('sha256').update(params.rpId).digest()
+    const flags = Buffer.from([this.buildFlags({ uv: params.uv ?? true, at: false })])
+    const signCount = Buffer.alloc(4)
+    signCount.writeUInt32BE(this.counter, 0)
+    const authData = Buffer.concat([rpIdHash, flags, signCount])
+
+    const clientDataJSON = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge: params.challenge,
+        origin: params.origin,
+        crossOrigin: false,
+      }),
+    )
+    const clientDataHash = createHash('sha256').update(clientDataJSON).digest()
+    const signedData = Buffer.concat([authData, clientDataHash])
+    const signature = cryptoSign('sha256', signedData, this.privateKey)
+
+    return {
+      id: this.credentialId,
+      rawId: this.credentialId,
+      type: 'public-key',
+      clientExtensionResults: {},
+      response: {
+        authenticatorData: isoBase64URL.fromBuffer(new Uint8Array(authData)),
+        clientDataJSON: isoBase64URL.fromBuffer(new Uint8Array(clientDataJSON)),
+        signature: isoBase64URL.fromBuffer(new Uint8Array(signature)),
+      },
+    }
+  }
+}
+
+describe('Virvi Proof PR-1: config, handles, canonicalization', () => {
+  it('validates RP ID and expected origins fail-closed in cloud and scalable modes', () => {
+    const cloud = proofConfigFrom({}, 'cloud', 'https://virvi.io', 'https://api.virvi.io')
+    expect(cloud.rpId).toBe('virvi.io')
+    expect(cloud.expectedOrigins).toEqual(['https://virvi.io', 'https://api.virvi.io'])
+    expect(() => assertProofConfig({ mode: 'cloud', proof: cloud })).not.toThrow()
+
+    const badLocal = proofConfigFrom({ PROOF_RP_ID: 'localhost' }, 'cloud', 'http://localhost:3010', 'http://localhost:3010')
+    expect(() => assertProofConfig({ mode: 'cloud', proof: badLocal })).toThrow(/registered domain/)
+
+    const badOrigin = proofConfigFrom(
+      { PROOF_RP_ID: 'virvi.io', PROOF_EXPECTED_ORIGINS: 'https://evil.example' },
+      'cloud',
+      'https://virvi.io',
+      'https://api.virvi.io',
+    )
+    expect(() => assertProofConfig({ mode: 'cloud', proof: badOrigin })).toThrow(/does not match PROOF_RP_ID/)
+
+    const badHttp = proofConfigFrom(
+      { PROOF_RP_ID: 'virvi.io', PROOF_EXPECTED_ORIGINS: 'http://virvi.io' },
+      'scalable',
+      'https://virvi.io',
+      'https://api.virvi.io',
+    )
+    expect(() => assertProofConfig({ mode: 'scalable', proof: badHttp })).toThrow(/https:\/\//)
+  })
+
+  it('enforces strict ASCII handles and blocks homoglyphs and reserved names', () => {
+    expect(validateHandle('unknower')).toEqual({ ok: true, handle: 'unknower' })
+    expect(validateHandle('Steven-W')).toEqual({ ok: true, handle: 'steven-w' })
+
+    // Unicode confusable (Cyrillic 'о' in 'unknоwer')
+    expect(validateHandle('unkn\u043ewer').ok).toBe(false)
+    // Consecutive hyphens, leading/trailing hyphens, too short
+    expect(validateHandle('ab').ok).toBe(false)
+    expect(validateHandle('-abc').ok).toBe(false)
+    expect(validateHandle('abc-').ok).toBe(false)
+    expect(validateHandle('ab--cd').ok).toBe(false)
+    // Reserved handles
+    for (const reserved of ['admin', 'virvi', 'manage', 'proof', 'api', 'security', 'root']) {
+      expect(validateHandle(reserved).ok, reserved).toBe(false)
+    }
+  })
+
+  it('produces deterministic RFC 8785 canonical JSON', () => {
+    const a = canonicalJson({ b: 2, a: [3, { z: true, a: null }] })
+    const b = canonicalJson({ a: [3, { a: null, z: true }], b: 2 })
+    expect(a).toBe(b)
+    expect(a).toBe('{"a":[3,{"a":null,"z":true}],"b":2}')
+  })
+})
+
+describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & public profiles', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  const origin = config.proof.expectedOrigins[0]
+  const rpId = config.proof.rpId
+
+  beforeEach(async () => {
+    await resetDb()
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    await app.close()
+  })
+
+  async function createIdentity(jwt: string, authn: SoftwareAuthenticator, handle = 'unknower', displayName = 'Unknower') {
+    const optRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { handle, displayName, bio: 'Creator of Virvi', credentialLabel: 'iPhone Passkey' },
+    })
+    expect(optRes.statusCode).toBe(200)
+    const { ceremonyId, options } = optRes.json()
+
+    const response = authn.createRegistrationResponse({
+      challenge: options.challenge,
+      origin,
+      rpId,
+      uv: true,
+    })
+
+    const verRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/verify',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId, response },
+    })
+    expect(verRes.statusCode).toBe(201)
+    return verRes.json()
+  }
+
+  async function stepUp(
+    jwt: string,
+    identityId: string,
+    authn: SoftwareAuthenticator,
+    action: 'credential_enroll' | 'credential_revoke' | 'profile_update',
+    targetCredentialId?: string,
+    opts?: { uv?: boolean; counterOverride?: number },
+  ) {
+    const optRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { action, ...(targetCredentialId ? { targetCredentialId } : {}) },
+    })
+    if (optRes.statusCode !== 200) return { statusCode: optRes.statusCode, body: optRes.json() }
+    const { ceremonyId, options } = optRes.json()
+
+    const response = authn.createAuthenticationResponse({
+      challenge: options.challenge,
+      origin,
+      rpId,
+      uv: opts?.uv ?? true,
+      counterOverride: opts?.counterOverride,
+    })
+
+    const verRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId, response },
+    })
+    return { statusCode: verRes.statusCode, body: verRes.json(), ceremonyId, response }
+  }
+
+  it('creates a pseudonymous identity with synced passkey, enrolls a device-bound key with step-up, revokes the first, and serves verified public manifest', async () => {
+    const user = await createUser({ email: 'private@example.com', wallet: '0x00000000000000000000000000000000000000aa' })
+    const jwt = tokenFor(user)
+
+    // 1. Check handle availability publicly (no auth)
+    const availBefore = await app.inject({ method: 'GET', url: '/api/proof/handle-available?handle=unknower' })
+    expect(availBefore.statusCode).toBe(200)
+    expect(availBefore.headers['cache-control']).toBe('no-store')
+    expect(availBefore.json()).toMatchObject({ available: true, valid: true, handle: 'unknower' })
+
+    // 2. Register genesis synced passkey (BE=true, BS=true)
+    const syncedPasskey = new SoftwareAuthenticator({ backupEligible: true, backupState: true })
+    const created = await createIdentity(jwt, syncedPasskey, 'unknower', 'Unknower')
+    expect(created.identity.urn).toMatch(/^urn:virvi:identity:/)
+    expect(created.identity.genesisFingerprint).toHaveLength(96) // SHA-384 hex
+    expect(created.credential.storageClass).toBe('synced')
+    expect(created.credential.backupEligible).toBe(true)
+    expect(created.credential.backupState).toBe(true)
+    expect(created.credential.algorithm).toBe('ES256')
+    expect(created.credential.publicKeyJwk).toMatchObject({ kty: 'EC', crv: 'P-256', alg: 'ES256' })
+    expect(created.event.seq).toBe(1)
+    expect(created.event.prevEventHash).toBeNull()
+
+    // 3. Stolen session JWT alone CANNOT enroll, revoke, or edit profile
+    const enrollNoStepUp = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/enroll/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { label: 'Attacker Key' },
+    })
+    expect(enrollNoStepUp.statusCode).toBe(403)
+    expect(enrollNoStepUp.json().error).toBe('step_up_required')
+
+    const revokeNoStepUp = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/${created.credential.id}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { reason: 'hijack' },
+    })
+    // Last active credential check OR step-up check refuses it
+    expect([403, 409]).toContain(revokeNoStepUp.statusCode)
+
+    const patchNoStepUp = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${created.identity.id}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { displayName: 'Impersonator' },
+    })
+    expect(patchNoStepUp.statusCode).toBe(403)
+    expect(patchNoStepUp.json().error).toBe('step_up_required')
+
+    // 4. Cannot start revoke step-up for the last active credential
+    const lastKeyStepUp = await stepUp(jwt, created.identity.id, syncedPasskey, 'credential_revoke', created.credential.id)
+    expect(lastKeyStepUp.statusCode).toBe(409)
+    expect(lastKeyStepUp.body.error).toBe('last_active_credential')
+
+    // 5. Step-up with synced passkey (counter stays 0) & enroll a device-bound YubiKey (BE=false, BS=false)
+    const suEnroll = await stepUp(jwt, created.identity.id, syncedPasskey, 'credential_enroll')
+    expect(suEnroll.statusCode).toBe(200)
+    const { stepUpToken } = suEnroll.body
+
+    // Replaying the same step-up ceremony must fail
+    const replayStepUp = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId: suEnroll.ceremonyId, response: suEnroll.response },
+    })
+    expect(replayStepUp.statusCode).toBe(410)
+
+    // Using credential_enroll step-up token for profile_update must fail
+    const wrongAction = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${created.identity.id}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken, displayName: 'Wrong Action' },
+    })
+    expect(wrongAction.statusCode).toBe(403)
+    expect(wrongAction.json().error).toBe('step_up_action_mismatch')
+
+    const enrollOptsRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/enroll/options`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken, label: 'YubiKey 5C' },
+    })
+    expect(enrollOptsRes.statusCode).toBe(200)
+    const enrollOpts = enrollOptsRes.json()
+
+    const yubikey = new SoftwareAuthenticator({ backupEligible: false, backupState: false, initialCounter: 5 })
+    const ykReg = yubikey.createRegistrationResponse({
+      challenge: enrollOpts.options.challenge,
+      origin,
+      rpId,
+      uv: true,
+      transports: ['usb', 'nfc'],
+    })
+
+    const enrollVerify = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/enroll/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId: enrollOpts.ceremonyId, stepUpToken, response: ykReg },
+    })
+    expect(enrollVerify.statusCode).toBe(201)
+    const enrolled = enrollVerify.json()
+    expect(enrolled.credential.storageClass).toBe('device_bound')
+    expect(enrolled.credential.authorizedByCredentialId).toBe(created.credential.id)
+    expect(enrolled.event.seq).toBe(2)
+    expect(enrolled.event.prevEventHash).toBe(created.event.eventHash)
+
+    // 6. Step-up using the YubiKey and revoke the first synced passkey
+    const suRevoke = await stepUp(jwt, created.identity.id, yubikey, 'credential_revoke', created.credential.id)
+    expect(suRevoke.statusCode).toBe(200)
+
+    // Trying to revoke the YubiKey using a token bound to the synced passkey must fail
+    const wrongTarget = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/${enrolled.credential.id}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: suRevoke.body.stepUpToken, reason: 'wrong target' },
+    })
+    expect(wrongTarget.statusCode).toBe(403)
+    expect(wrongTarget.json().error).toBe('step_up_target_mismatch')
+
+    const revokedRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/credentials/${created.credential.id}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: suRevoke.body.stepUpToken, reason: 'Moved to hardware key' },
+    })
+    expect(revokedRes.statusCode).toBe(200)
+    expect(revokedRes.json().credential.status).toBe('revoked')
+    expect(revokedRes.json().event.seq).toBe(3)
+    expect(revokedRes.json().event.prevEventHash).toBe(enrolled.event.eventHash)
+
+    // 7. Device-bound counter regression must be detected and rejected
+    const clonedStepUp = await stepUp(jwt, created.identity.id, yubikey, 'profile_update', undefined, {
+      counterOverride: 6, // same as current counter (was incremented to 6 during revoke step-up)
+    })
+    expect(clonedStepUp.statusCode).toBe(409)
+    expect(clonedStepUp.body.error).toBe('counter_regression')
+
+    // 8. Public profile lookup by handle AND by immutable URN works without auth & leaks zero private fields
+    const pubByHandle = await app.inject({ method: 'GET', url: '/api/proof/profiles/unknower' })
+    expect(pubByHandle.statusCode).toBe(200)
+    expect(pubByHandle.headers['cache-control']).toBe('no-store')
+    const profileBody = pubByHandle.json()
+    expect(profileBody.identity.urn).toBe(created.identity.urn)
+    expect(profileBody.continuity.chainValid).toBe(true)
+    expect(profileBody.continuity.eventCount).toBe(3)
+    expect(profileBody.continuity.activeCredentialCount).toBe(1)
+    expect(profileBody.continuity.deviceBoundCredentialCount).toBe(1)
+    expect(profileBody.continuity.revokedCredentialCount).toBe(1)
+    expect(JSON.stringify(profileBody)).not.toContain(user.id)
+    expect(JSON.stringify(profileBody)).not.toContain('private@example.com')
+    expect(JSON.stringify(profileBody)).not.toContain('0x00000000000000000000000000000000000000aa')
+
+    const pubByUrn = await app.inject({
+      method: 'GET',
+      url: `/api/proof/profiles/${encodeURIComponent(created.identity.urn)}`,
+    })
+    expect(pubByUrn.statusCode).toBe(200)
+    expect(pubByUrn.json().identity.handle).toBe('unknower')
+
+    // 9. Public downloadable key manifest works without auth
+    const manifestRes = await app.inject({
+      method: 'GET',
+      url: '/api/proof/profiles/unknower/manifest.json?download=1',
+    })
+    expect(manifestRes.statusCode).toBe(200)
+    expect(manifestRes.headers['content-disposition']).toContain('virvi-proof-unknower.manifest.json')
+    expect(manifestRes.json()).toMatchObject({
+      manifestVersion: 1,
+      hashAlgorithm: 'SHA-384',
+      identity: { urn: created.identity.urn, handle: 'unknower' },
+      continuity: { chainValid: true, eventCount: 3 },
+    })
+
+    // 10. Tampering with a stored continuity event breaks SHA-384 chain verification
+    const rows = await db
+      .select()
+      .from(identitySecurityEvents)
+      .where(eq(identitySecurityEvents.identityId, created.identity.id))
+    expect(verifyEventChain(created.identity.urn, rows).valid).toBe(true)
+
+    await db
+      .update(identitySecurityEvents)
+      .set({ payload: { tampered: true } })
+      .where(eq(identitySecurityEvents.id, rows[1].id))
+
+    const tamperedProfile = await app.inject({ method: 'GET', url: '/api/proof/profiles/unknower' })
+    expect(tamperedProfile.json().continuity.chainValid).toBe(false)
+    expect(tamperedProfile.json().continuity.brokenAtSeq).toBe(2)
+  })
+
+  it('rejects registrations and step-ups without User Verification (UV=false) and enforces cross-account isolation', async () => {
+    const alice = await createUser()
+    const bob = await createUser()
+    const aliceJwt = tokenFor(alice)
+    const bobJwt = tokenFor(bob)
+
+    // Registration with UV=false must be rejected
+    const optRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/options',
+      headers: { authorization: `Bearer ${aliceJwt}` },
+      payload: { handle: 'alice-key', displayName: 'Alice' },
+    })
+    const { ceremonyId, options } = optRes.json()
+    const key = new SoftwareAuthenticator({ backupEligible: false, backupState: false })
+    const noUvReg = key.createRegistrationResponse({
+      challenge: options.challenge,
+      origin,
+      rpId,
+      uv: false,
+    })
+    const rejectRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/verify',
+      headers: { authorization: `Bearer ${aliceJwt}` },
+      payload: { ceremonyId, response: noUvReg },
+    })
+    expect([400, 403]).toContain(rejectRes.statusCode)
+
+    // Valid UV=true registration succeeds
+    const created = await createIdentity(aliceJwt, key, 'alice-key', 'Alice')
+
+    // Step-up with UV=false must be rejected
+    const noUvStepUp = await stepUp(aliceJwt, created.identity.id, key, 'profile_update', undefined, { uv: false })
+    expect([400, 403]).toContain(noUvStepUp.statusCode)
+
+    // Cross-account: Bob cannot view or mutate Alice's identity
+    const bobList = await app.inject({
+      method: 'GET',
+      url: '/api/proof/me/identities',
+      headers: { authorization: `Bearer ${bobJwt}` },
+    })
+    expect(bobList.statusCode).toBe(200)
+    expect(bobList.json().identities).toEqual([])
+
+    const bobStepUp = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${created.identity.id}/step-up/options`,
+      headers: { authorization: `Bearer ${bobJwt}` },
+      payload: { action: 'profile_update' },
+    })
+    expect(bobStepUp.statusCode).toBe(404)
+  })
+})

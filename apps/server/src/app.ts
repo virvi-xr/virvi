@@ -71,6 +71,7 @@ import adSpacesRoutes from './routes/ad-spaces.js'
 import advertiserLeadRoutes from './routes/advertiser-leads.js'
 import summitSignupRoutes from './routes/summit-signups.js'
 import welcomeBackRoutes from './routes/welcome-back.js'
+import proofRoutes from './routes/proof.js'
 import venueRoutes from './routes/venues.js'
 import publicVenueRoutes from './routes/public-venues.js'
 import ingestRoutes from './routes/ingest.js'
@@ -347,6 +348,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(advertiserLeadRoutes)
   await app.register(summitSignupRoutes)
   await app.register(welcomeBackRoutes)
+  await app.register(proofRoutes, { prefix: '/api/proof' })
   await app.register(venueRoutes)
   await app.register(publicVenueRoutes)
   await app.register(ingestRoutes)
@@ -552,6 +554,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     // Headset pairing approval links (/pair/headset/<code>): own page at pair/headset/_/
     app.get('/pair/headset/:code', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
     app.get('/pair/headset/:code/', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
+
+    // Virvi Proof public profiles (/proof/<handle>, LIV-268): one exported page for every handle at proof/_/,
+    // while /proof/ is the landing page and /proof/manage/ is the authenticated credential manager.
+    const proofPage = (request: { params: unknown }, reply: { sendFile: (f: string) => unknown }) => {
+      const h = (request.params as { handle?: string }).handle
+      if (!h || h === 'index.html') return reply.sendFile('proof/index.html')
+      if (h === 'index.txt') return reply.sendFile('proof/index.txt')
+      if (h === 'manage') return reply.sendFile('proof/manage/index.html')
+      return reply.sendFile('proof/_/index.html')
+    }
+    app.get('/proof/:handle', proofPage)
+    app.get('/proof/:handle/', proofPage)
 
     // Hyperfy pairing approval links (/pair/<code>): same single page, at pair/_/ (the API lives under /api/hyperfy/pair)
     app.get('/pair/:code', (_request, reply) => reply.sendFile('pair/_/index.html'))

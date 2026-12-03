@@ -1,0 +1,615 @@
+'use client'
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import Link from 'next/link'
+import { useAuth } from '@/lib/auth'
+import {
+  attestationLabel,
+  checkHandleAvailability,
+  createIdentityWithWebAuthn,
+  enrollAdditionalCredential,
+  eventLabel,
+  listMyIdentities,
+  publicManifestDownloadUrl,
+  revokeCredentialWithStepUp,
+  storageClassLabel,
+  updateIdentityProfileWithStepUp,
+  type ManagedProofIdentity,
+} from '@/lib/proof'
+
+export default function ProofManagePage() {
+  const { user, token, loading: authLoading } = useAuth()
+  const [identities, setIdentities] = useState<ManagedProofIdentity[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  // Create identity form
+  const [handle, setHandle] = useState('')
+  const [handleStatus, setHandleStatus] = useState<{ checking: boolean; available?: boolean; reason?: string | null }>({
+    checking: false,
+  })
+  const [displayName, setDisplayName] = useState('')
+  const [bio, setBio] = useState('')
+  const [credentialLabel, setCredentialLabel] = useState('Primary Passkey')
+  const [creating, setCreating] = useState(false)
+
+  // Per-identity action state
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [newKeyLabels, setNewKeyLabels] = useState<Record<string, string>>({})
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDisplayName, setEditDisplayName] = useState('')
+  const [editBio, setEditBio] = useState('')
+  const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
+  const [revokeReason, setRevokeReason] = useState('')
+
+  const refresh = useCallback(async () => {
+    if (!token) return
+    setLoading(true)
+    setError(null)
+    try {
+      const data = await listMyIdentities(token)
+      setIdentities(data.identities)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Virvi Proof identities')
+    } finally {
+      setLoading(false)
+    }
+  }, [token])
+
+  useEffect(() => {
+    if (!authLoading && token && user && !user.trial) {
+      void refresh()
+    }
+  }, [authLoading, token, user, refresh])
+
+  useEffect(() => {
+    const clean = handle.trim()
+    if (!clean) {
+      setHandleStatus({ checking: false })
+      return
+    }
+    const timer = setTimeout(() => {
+      setHandleStatus({ checking: true })
+      checkHandleAvailability(clean)
+        .then((res) => setHandleStatus({ checking: false, available: res.available, reason: res.reason }))
+        .catch(() => setHandleStatus({ checking: false }))
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [handle])
+
+  async function handleCreateIdentity(e: FormEvent) {
+    e.preventDefault()
+    if (!token) return
+    setCreating(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const created = await createIdentityWithWebAuthn(token, {
+        handle: handle.trim(),
+        displayName: displayName.trim(),
+        bio: bio.trim(),
+        credentialLabel: credentialLabel.trim() || 'Primary Passkey',
+      })
+      setHandle('')
+      setDisplayName('')
+      setBio('')
+      setCredentialLabel('Primary Passkey')
+      setNotice(`Identity @${created.identity.handle} created with genesis signing key.`)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create identity')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  async function handleEnrollKey(identityId: string) {
+    if (!token) return
+    const label = (newKeyLabels[identityId] || '').trim() || 'Backup Passkey / Security Key'
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await enrollAdditionalCredential(token, identityId, label)
+      setNewKeyLabels((prev) => ({ ...prev, [identityId]: '' }))
+      setNotice(`Enrolled "${label}" after fresh WebAuthn verification and recorded it in the SHA-384 continuity log.`)
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to enroll credential')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleConfirmRevoke(e: FormEvent) {
+    e.preventDefault()
+    if (!token || !revokeTarget) return
+    setBusyId(revokeTarget.identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await revokeCredentialWithStepUp(
+        token,
+        revokeTarget.identityId,
+        revokeTarget.credentialId,
+        revokeReason.trim() || 'Revoked by identity controller',
+      )
+      setNotice(`Revoked "${revokeTarget.label}" and appended a signed revocation event to the continuity log.`)
+      setRevokeTarget(null)
+      setRevokeReason('')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke credential')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleSaveProfile(e: FormEvent, identityId: string) {
+    e.preventDefault()
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await updateIdentityProfileWithStepUp(token, identityId, {
+        displayName: editDisplayName.trim(),
+        bio: editBio.trim(),
+      })
+      setEditingId(null)
+      setNotice('Profile updated after fresh WebAuthn user verification.')
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update profile')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
+      <div className="mx-auto max-w-4xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
+            ← Virvi Proof
+          </Link>
+          <Link href="/settings/" className="text-sm text-gray-400 hover:text-white">
+            Virvi Account Settings
+          </Link>
+        </div>
+
+        <header className="mt-6">
+          <h1 className="text-3xl font-bold tracking-tight text-white">Manage Virvi Proof Identities</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-400">
+            Create pseudonymous or public identities backed by passkeys or FIDO2 security keys. Your Virvi session lets
+            you view this dashboard, while every sensitive action requires fresh biometric or PIN verification from an
+            enrolled signing key.
+          </p>
+        </header>
+
+        {authLoading && (
+          <div className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-sm text-gray-400">
+            Checking session…
+          </div>
+        )}
+
+        {!authLoading && (!user || !token || user.trial) && (
+          <div className="mt-8 rounded-xl border border-gray-800 bg-gray-900/70 p-6">
+            <h2 className="text-lg font-semibold text-white">Sign in to manage identities</h2>
+            <p className="mt-2 text-sm text-gray-400">
+              Anyone can view public profiles and download key manifests without an account. Sign in to a Virvi account
+              to register or manage your own Virvi Proof identities.
+            </p>
+            <Link
+              href="/signin/?next=/proof/manage/"
+              className="mt-4 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Sign in to Virvi
+            </Link>
+          </div>
+        )}
+
+        {!authLoading && user && token && !user.trial && (
+          <>
+            {error && (
+              <div
+                role="alert"
+                className="mt-6 rounded-xl border border-red-800 bg-red-950/60 p-4 text-sm text-red-200"
+              >
+                {error}
+              </div>
+            )}
+            {notice && (
+              <div
+                role="status"
+                className="mt-6 rounded-xl border border-emerald-800 bg-emerald-950/50 p-4 text-sm text-emerald-200"
+              >
+                {notice}
+              </div>
+            )}
+
+            {/* Existing Identities */}
+            <section className="mt-8 space-y-6">
+              <h2 className="text-lg font-semibold text-white">
+                Your Identities {loading ? '…' : `(${identities.length})`}
+              </h2>
+
+              {!loading && identities.length === 0 && (
+                <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-6 text-sm text-gray-400">
+                  You have not created a Virvi Proof identity yet. Use the form below to register your first persistent
+                  identity with Face ID, Touch ID, Windows Hello, an Android passkey, or a hardware security key.
+                </div>
+              )}
+
+              {identities.map((ident) => {
+                const activeCreds = ident.credentials.filter((c) => c.status === 'active')
+                const isBusy = busyId === ident.id
+                return (
+                  <article
+                    key={ident.id}
+                    className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-xl font-bold text-white">{ident.displayName}</h3>
+                          <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 font-mono text-xs text-gray-300">
+                            @{ident.handle}
+                          </span>
+                          <span className="rounded-full border border-emerald-800 bg-emerald-950 px-2 py-0.5 text-[11px] text-emerald-300">
+                            {ident.chainIntegrity.valid ? 'SHA-384 Chain OK' : 'Chain Warning'}
+                          </span>
+                        </div>
+                        {ident.bio && <p className="mt-2 text-sm text-gray-300">{ident.bio}</p>}
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-gray-400">
+                          <span>{ident.urn}</span>
+                          <span className="text-blue-300">{ident.shortGenesisFingerprint}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Link
+                          href={`/proof/${encodeURIComponent(ident.handle)}/`}
+                          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-700"
+                        >
+                          View Public Profile
+                        </Link>
+                        <a
+                          href={publicManifestDownloadUrl(ident.handle)}
+                          className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800"
+                        >
+                          Manifest JSON
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingId === ident.id) {
+                              setEditingId(null)
+                            } else {
+                              setEditingId(ident.id)
+                              setEditDisplayName(ident.displayName)
+                              setEditBio(ident.bio)
+                            }
+                          }}
+                          className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800"
+                        >
+                          {editingId === ident.id ? 'Cancel Edit' : 'Edit Profile'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {editingId === ident.id && (
+                      <form
+                        onSubmit={(e) => handleSaveProfile(e, ident.id)}
+                        className="mt-4 space-y-3 rounded-xl border border-gray-800 bg-gray-950/70 p-4"
+                      >
+                        <p className="text-xs text-gray-400">
+                          Saving changes requires fresh biometric/PIN verification from an enrolled signing key.
+                        </p>
+                        <div>
+                          <label htmlFor={`edit-name-${ident.id}`} className="block text-xs font-medium text-gray-300">
+                            Display Name
+                          </label>
+                          <input
+                            id={`edit-name-${ident.id}`}
+                            type="text"
+                            required
+                            maxLength={80}
+                            value={editDisplayName}
+                            onChange={(e) => setEditDisplayName(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor={`edit-bio-${ident.id}`} className="block text-xs font-medium text-gray-300">
+                            Biography
+                          </label>
+                          <textarea
+                            id={`edit-bio-${ident.id}`}
+                            rows={2}
+                            maxLength={500}
+                            value={editBio}
+                            onChange={(e) => setEditBio(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {isBusy ? 'Verifying with key…' : 'Verify Key & Save Profile'}
+                        </button>
+                      </form>
+                    )}
+
+                    {/* Enrolled Credentials */}
+                    <div className="mt-6">
+                      <h4 className="text-sm font-semibold text-white">
+                        Signing Credentials ({activeCreds.length} active)
+                      </h4>
+                      <p className="mt-1 text-xs text-gray-400">
+                        Enroll a second independent key (e.g. a hardware security key or separate device-bound key)
+                        before rotating or revoking. Two devices sharing one synced passkey are not independent factors.
+                      </p>
+
+                      <div className="mt-3 space-y-2">
+                        {ident.credentials.map((c) => (
+                          <div
+                            key={c.id}
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/60 p-3.5"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`text-sm font-medium ${
+                                    c.status === 'revoked' ? 'text-gray-500 line-through' : 'text-white'
+                                  }`}
+                                >
+                                  {c.label}
+                                </span>
+                                {c.isGenesis && (
+                                  <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
+                                    Genesis
+                                  </span>
+                                )}
+                                <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+                                  {storageClassLabel(c.storageClass)}
+                                </span>
+                                <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[10px] text-gray-300">
+                                  {c.algorithm}
+                                </span>
+                                {c.status === 'revoked' && (
+                                  <span className="rounded bg-red-950 px-2 py-0.5 text-[10px] text-red-300 border border-red-900">
+                                    Revoked
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 font-mono text-[11px] text-gray-400">
+                                {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
+                              </p>
+                            </div>
+                            {c.status === 'active' && (
+                              <button
+                                type="button"
+                                disabled={isBusy || activeCreds.length <= 1}
+                                title={
+                                  activeCreds.length <= 1
+                                    ? 'Enroll another active credential before revoking the last one'
+                                    : 'Revoke this signing credential'
+                                }
+                                onClick={() => {
+                                  setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
+                                  setRevokeReason('')
+                                }}
+                                className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                {activeCreds.length <= 1 ? 'Last Active Key' : 'Revoke'}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {revokeTarget && revokeTarget.identityId === ident.id && (
+                        <form
+                          onSubmit={handleConfirmRevoke}
+                          className="mt-3 space-y-3 rounded-xl border border-red-900/80 bg-red-950/30 p-4"
+                        >
+                          <p className="text-xs text-red-200">
+                            Revoking <strong>{revokeTarget.label}</strong> is permanent and recorded in your public
+                            continuity log. Fresh WebAuthn verification from an active credential is required.
+                          </p>
+                          <div>
+                            <label htmlFor={`revoke-reason-${ident.id}`} className="block text-xs text-gray-300">
+                              Revocation Reason (publicly logged)
+                            </label>
+                            <input
+                              id={`revoke-reason-${ident.id}`}
+                              type="text"
+                              maxLength={240}
+                              value={revokeReason}
+                              onChange={(e) => setRevokeReason(e.target.value)}
+                              placeholder="e.g. Lost device, routine rotation, compromised key"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="submit"
+                              disabled={isBusy}
+                              className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                            >
+                              {isBusy ? 'Verifying…' : 'Verify Key & Permanently Revoke'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRevokeTarget(null)}
+                              className="rounded-lg bg-gray-800 px-3.5 py-1.5 text-xs text-gray-300 hover:bg-gray-700"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {/* Add Another Credential */}
+                      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <div className="flex-1">
+                          <label
+                            htmlFor={`new-key-label-${ident.id}`}
+                            className="block text-xs font-medium text-gray-300"
+                          >
+                            Enroll Additional Passkey or FIDO2 Security Key
+                          </label>
+                          <input
+                            id={`new-key-label-${ident.id}`}
+                            type="text"
+                            maxLength={80}
+                            value={newKeyLabels[ident.id] ?? ''}
+                            onChange={(e) =>
+                              setNewKeyLabels((prev) => ({ ...prev, [ident.id]: e.target.value }))
+                            }
+                            placeholder="e.g. YubiKey 5C Nano, Work Laptop Touch ID"
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleEnrollKey(ident.id)}
+                          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {isBusy ? 'Follow authenticator prompt…' : 'Step-Up & Enroll Key'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Recent Continuity Events */}
+                    <div className="mt-6 border-t border-gray-800 pt-4">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+                        Recent Continuity Events ({ident.continuityLog.length})
+                      </h4>
+                      <ul className="mt-2 space-y-1 text-xs text-gray-400">
+                        {ident.continuityLog.slice(-5).reverse().map((ev) => (
+                          <li key={ev.id} className="flex flex-wrap justify-between gap-2">
+                            <span>
+                              #{ev.seq} · {eventLabel(ev.eventType)}
+                            </span>
+                            <span className="font-mono text-[11px] text-gray-500">
+                              {new Date(ev.occurredAt).toLocaleString()}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </article>
+                )
+              })}
+            </section>
+
+            {/* Create New Identity Form */}
+            <section className="mt-10 rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
+              <h2 className="text-lg font-semibold text-white">Create a New Virvi Proof Identity</h2>
+              <p className="mt-1 text-sm text-gray-400">
+                Pseudonymous identities are supported — legal names are never required. Your browser will prompt you to
+                create a passkey or tap a hardware security key with biometric/PIN verification.
+              </p>
+
+              <form onSubmit={handleCreateIdentity} className="mt-5 space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="create-handle" className="block text-xs font-medium text-gray-300">
+                      Unique Handle (ASCII lowercase, 3–32 chars)
+                    </label>
+                    <input
+                      id="create-handle"
+                      type="text"
+                      required
+                      minLength={3}
+                      maxLength={32}
+                      value={handle}
+                      onChange={(e) => setHandle(e.target.value)}
+                      placeholder="unknower"
+                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-sm text-white placeholder-gray-500"
+                    />
+                    {handle.trim() && (
+                      <p
+                        className={`mt-1 text-xs ${
+                          handleStatus.checking
+                            ? 'text-gray-400'
+                            : handleStatus.available
+                              ? 'text-emerald-400'
+                              : 'text-red-400'
+                        }`}
+                      >
+                        {handleStatus.checking
+                          ? 'Checking availability…'
+                          : handleStatus.available
+                            ? `Available → virvi.io/proof/${handle.trim().toLowerCase()}`
+                            : handleStatus.reason || 'Unavailable'}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="create-display-name" className="block text-xs font-medium text-gray-300">
+                      Display Name
+                    </label>
+                    <input
+                      id="create-display-name"
+                      type="text"
+                      required
+                      maxLength={80}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Unknower"
+                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="create-bio" className="block text-xs font-medium text-gray-300">
+                    Optional Biography
+                  </label>
+                  <textarea
+                    id="create-bio"
+                    rows={2}
+                    maxLength={500}
+                    value={bio}
+                    onChange={(e) => setBio(e.target.value)}
+                    placeholder="Builder, creator, or organization context (publicly visible)."
+                    className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="create-cred-label" className="block text-xs font-medium text-gray-300">
+                    Initial Signing Key Label
+                  </label>
+                  <input
+                    id="create-cred-label"
+                    type="text"
+                    maxLength={80}
+                    value={credentialLabel}
+                    onChange={(e) => setCredentialLabel(e.target.value)}
+                    placeholder="MacBook Touch ID / iPhone Face ID / YubiKey 5C"
+                    className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={creating || handleStatus.available === false}
+                  className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  {creating ? 'Registering passkey / security key…' : 'Create Identity & Enroll Genesis Key'}
+                </button>
+              </form>
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  )
+}

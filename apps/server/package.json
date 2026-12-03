@@ -33,6 +33,7 @@
     "@fastify/swagger-ui": "^6.1.5",
     "@gltf-transform/core": "4.2.1",
     "@gltf-transform/functions": "4.2.1",
+    "@simplewebauthn/server": "13.3.3",
     "@virvixr/shared": "workspace:*",
     "bcryptjs": "^2.4.3",
     "colyseus": "^0.15.26",

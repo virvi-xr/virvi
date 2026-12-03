@@ -1,0 +1,319 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import { eq } from 'drizzle-orm'
+import { db } from '../db/connection.js'
+import { identities } from '../db/schema.js'
+import { authenticate } from '../middleware/auth.js'
+import { validateHandle } from '../proof/handles.js'
+import {
+  ProofError,
+  finishCredentialEnrollment,
+  finishIdentityCreation,
+  finishStepUp,
+  getPublicKeyManifest,
+  getPublicProfile,
+  listUserIdentities,
+  revokeCredential,
+  startCredentialEnrollment,
+  startIdentityCreation,
+  startStepUp,
+  updateIdentityProfile,
+  type StepUpAction,
+} from '../proof/service.js'
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const CEREMONY_RATE_LIMIT = { max: 20, timeWindow: '1 minute' }
+const PUBLIC_LOOKUP_RATE_LIMIT = { max: 60, timeWindow: '1 minute' }
+
+async function requireInteractiveAccount(request: FastifyRequest, reply: FastifyReply) {
+  await authenticate(request, reply)
+  if (reply.sent) return
+  const u = request.user
+  if (!u || u.kind !== 'account' || u.guest || u.viaApiKey || u.readOnlyKey) {
+    return reply.status(403).send({
+      error: 'account_session_required',
+      message: 'Virvi Proof identity management requires an interactive Virvi account session',
+    })
+  }
+}
+
+function handleProofError(err: unknown, reply: FastifyReply) {
+  if (err instanceof ProofError) {
+    return reply.status(err.statusCode).send({ error: err.code, message: err.message })
+  }
+  throw err
+}
+
+export default async function proofRoutes(app: FastifyInstance) {
+  // Never allow proxies or browsers to cache dynamic identity, key, or ceremony responses
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'no-store')
+    return payload
+  })
+
+  // ── Public Endpoints (No Auth Required) ─────────────────────────────────
+
+  app.get<{ Querystring: { handle?: string } }>(
+    '/handle-available',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const check = validateHandle(request.query.handle)
+      if (!check.ok) {
+        return reply.send({ available: false, valid: false, reason: check.error })
+      }
+      const [existing] = await db
+        .select({ id: identities.id })
+        .from(identities)
+        .where(eq(identities.handle, check.handle))
+        .limit(1)
+      return reply.send({
+        available: !existing,
+        valid: true,
+        handle: check.handle,
+        reason: existing ? 'That handle is already claimed' : null,
+      })
+    },
+  )
+
+  app.get<{ Params: { handleOrUrn: string } }>(
+    '/profiles/:handleOrUrn',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const profile = await getPublicProfile(request.params.handleOrUrn)
+      if (!profile) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Virvi Proof identity not found' })
+      }
+      return reply.send(profile)
+    },
+  )
+
+  app.get<{ Params: { handleOrUrn: string }; Querystring: { download?: string } }>(
+    '/profiles/:handleOrUrn/manifest.json',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const manifest = await getPublicKeyManifest(request.params.handleOrUrn)
+      if (!manifest) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Virvi Proof identity not found' })
+      }
+      if (request.query.download === '1' || request.query.download === 'true') {
+        const safeHandle = manifest.identity.handle.replace(/[^a-z0-9-]/g, '')
+        reply.header('Content-Disposition', `attachment; filename="virvi-proof-${safeHandle}.manifest.json"`)
+      }
+      return reply.type('application/json; charset=utf-8').send(manifest)
+    },
+  )
+
+  // ── Authenticated Management Endpoints ──────────────────────────────────
+  // A Virvi account session lets you view your identities and initiate WebAuthn ceremonies,
+  // but EVERY creation, credential enrollment, revocation, and profile change requires fresh
+  // WebAuthn User Verification (UV) — a stolen session JWT alone can never mutate an identity.
+
+  app.get('/me/identities', { preHandler: [requireInteractiveAccount] }, async (request, reply) => {
+    const items = await listUserIdentities(request.user.id)
+    return reply.send({ identities: items })
+  })
+
+  app.post<{
+    Body: {
+      handle?: unknown
+      displayName?: unknown
+      bio?: unknown
+      avatarUrl?: unknown
+      credentialLabel?: unknown
+    }
+  }>(
+    '/identities/create/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {}
+        const result = await startIdentityCreation({
+          userId: request.user.id,
+          handle: body.handle,
+          displayName: body.displayName,
+          bio: body.bio,
+          avatarUrl: body.avatarUrl,
+          credentialLabel: body.credentialLabel,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: { ceremonyId?: string; response?: RegistrationResponseJSON }
+  }>(
+    '/identities/create/verify',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {}
+        const result = await finishIdentityCreation({
+          userId: request.user.id,
+          ceremonyId: body.ceremonyId ?? '',
+          response: body.response as RegistrationResponseJSON,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { action?: StepUpAction; targetCredentialId?: string }
+  }>(
+    '/identities/:id/step-up/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await startStepUp({
+          userId: request.user.id,
+          identityId: request.params.id,
+          action: body.action as StepUpAction,
+          targetCredentialId: body.targetCredentialId,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { ceremonyId?: string; response?: AuthenticationResponseJSON }
+  }>(
+    '/identities/:id/step-up/verify',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await finishStepUp({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          response: body.response as AuthenticationResponseJSON,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; label?: unknown }
+  }>(
+    '/identities/:id/credentials/enroll/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await startCredentialEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          label: body.label,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { ceremonyId?: string; stepUpToken?: string; response?: RegistrationResponseJSON }
+  }>(
+    '/identities/:id/credentials/enroll/verify',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await finishCredentialEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          stepUpToken: body.stepUpToken ?? '',
+          response: body.response as RegistrationResponseJSON,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; credentialId: string }
+    Body: { stepUpToken?: string; reason?: unknown }
+  }>(
+    '/identities/:id/credentials/:credentialId/revoke',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.credentialId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or credential not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokeCredential({
+          userId: request.user.id,
+          identityId: request.params.id,
+          credentialId: request.params.credentialId,
+          stepUpToken: body.stepUpToken ?? '',
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.patch<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; displayName?: unknown; bio?: unknown; avatarUrl?: unknown }
+  }>(
+    '/identities/:id',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await updateIdentityProfile({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          displayName: body.displayName,
+          bio: body.bio,
+          avatarUrl: body.avatarUrl,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+}

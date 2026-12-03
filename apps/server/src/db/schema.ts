@@ -3851,3 +3851,102 @@ export const welcomeBackInvites = pgTable('welcome_back_invites', {
   redeemedIdx: index('welcome_back_invites_redeemed_idx').on(t.redeemedByUserId),
   createdIdx: index('welcome_back_invites_created_idx').on(t.createdAt),
 }))
+
+// ── Virvi Proof: Persistent Cryptographic Identities & Continuity (LIV-268) ──
+// Separates persistent digital identity from replaceable signing credentials,
+// external account bindings, and Virvi login sessions. Uses SHA-384 hash chains
+// and unbounded text/jsonb key/assertion columns for post-quantum crypto-agility.
+
+export const identities = pgTable('identities', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Immutable persistent identifier: `urn:virvi:identity:<uuid>`. */
+  urn: text('urn').notNull().unique(),
+  ownerUserId: uuid('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** Strict lowercase ASCII handle (`^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$`). */
+  handle: text('handle').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  avatarUrl: text('avatar_url'),
+  bio: text('bio').notNull().default(''),
+  /** SHA-384 hex digest over canonical genesis record (urn + genesis public key + createdAt). */
+  genesisFingerprint: text('genesis_fingerprint').notNull(),
+  status: text('status').$type<'active' | 'locked' | 'retired'>().notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerIdx: index('identities_owner_idx').on(t.ownerUserId),
+}))
+
+export const identityCredentials = pgTable('identity_credentials', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  /** Base64url WebAuthn credential ID (or future standalone key ID). */
+  credentialId: text('credential_id').notNull().unique(),
+  label: text('label').notNull(),
+  kind: text('kind').$type<'webauthn' | 'ed25519' | 'ml_dsa_87' | 'hybrid_ed25519_mldsa87'>().notNull().default('webauthn'),
+  algorithm: text('algorithm').notNull(),
+  /** Unbounded base64url public key material (COSE for WebAuthn; supports 2-5 KB PQ keys). */
+  publicKeyCose: text('public_key_cose').notNull(),
+  /** Standard JWK representation for independent verification & public key manifests. */
+  publicKeyJwk: jsonb('public_key_jwk').$type<Record<string, unknown>>(),
+  /** SHA-384 hex digest of `publicKeyCose`. */
+  keyFingerprint: text('key_fingerprint').notNull(),
+  aaguid: text('aaguid').notNull().default('00000000-0000-0000-0000-000000000000'),
+  backupEligible: boolean('backup_eligible').notNull().default(false),
+  backupState: boolean('backup_state').notNull().default(false),
+  /** Derived strictly from authenticator BE/BS flags, never from user self-reporting. */
+  storageClass: text('storage_class').$type<'device_bound' | 'synced' | 'unknown'>().notNull().default('unknown'),
+  attestationType: text('attestation_type').$type<'none' | 'self' | 'basic' | 'attca' | 'hardware_verified' | 'unknown'>().notNull().default('none'),
+  transports: text('transports').array().notNull().default(sql`'{}'::text[]`),
+  signCount: integer('sign_count').notNull().default(0),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  isGenesis: boolean('is_genesis').notNull().default(false),
+  authorizedByCredentialId: uuid('authorized_by_credential_id'),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokeReason: text('revoke_reason'),
+  revokedByCredentialId: uuid('revoked_by_credential_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_credentials_identity_idx').on(t.identityId),
+  identityStatusIdx: index('identity_credentials_identity_status_idx').on(t.identityId, t.status),
+}))
+
+export const identitySecurityEvents = pgTable('identity_security_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  eventType: text('event_type').$type<'identity_created' | 'credential_enrolled' | 'credential_revoked' | 'profile_updated' | 'incident_notice'>().notNull(),
+  actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+  /** Preserved WebAuthn or PQ/hybrid cryptographic assertion authorizing this event. */
+  assertion: jsonb('assertion').$type<Record<string, unknown>>(),
+  /** SHA-384 hex digest of the preceding event (`null` for `seq = 1`). */
+  prevEventHash: text('prev_event_hash'),
+  /** SHA-384 hex digest over canonical event envelope + `prevEventHash`. */
+  eventHash: text('event_hash').notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identitySeqUq: uniqueIndex('identity_security_events_identity_seq_uq').on(t.identityId, t.seq),
+  identityIdx: index('identity_security_events_identity_idx').on(t.identityId, t.occurredAt),
+}))
+
+export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'cascade' }),
+  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll'>().notNull(),
+  challengeHash: text('challenge_hash').notNull().unique(),
+  challenge: text('challenge').notNull(),
+  actionContext: jsonb('action_context').$type<Record<string, unknown>>().notNull().default({}),
+  /** Set on verified `step_up` ceremonies; atomically consumed by the bound sensitive action. */
+  stepUpTokenHash: text('step_up_token_hash').unique(),
+  stepUpCredentialId: uuid('step_up_credential_id'),
+  stepUpAssertion: jsonb('step_up_assertion').$type<Record<string, unknown>>(),
+  stepUpConsumedAt: timestamp('step_up_consumed_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  userIdx: index('identity_webauthn_ceremonies_user_idx').on(t.userId, t.expiresAt),
+}))

@@ -12,7 +12,8 @@ import {
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
-  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions } from '../src/db/schema.js'
+  assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
+  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -244,10 +245,17 @@ async function fixtures() {
   }).returning()
   const [aShow] = await db.insert(assistantShows).values({ userId: a.id, title: 'A show', items: [{ id: crypto.randomUUID(), kind: 'raffle', label: 'Raffle', ref: {} }] }).returning()
   const [bWebhook] = await db.insert(webhooks).values({ userId: b.id, url: 'https://example.com/hook', events: ['deployment.finished'], salt: 'x' }).returning()
+  const bProofId = crypto.randomUUID()
+  const [bProofIdentity] = await db.insert(identities).values({
+    id: bProofId, urn: `urn:virvi:identity:${bProofId}`, ownerUserId: b.id, handle: 'b-proof-id', displayName: 'B Identity', genesisFingerprint: 'a'.repeat(96),
+  }).returning()
+  const [bProofCred] = await db.insert(identityCredentials).values({
+    identityId: bProofIdentity.id, credentialId: 'b-cred-1', label: 'B Key', algorithm: 'ES256', publicKeyCose: 'AAAA', keyFingerprint: 'b'.repeat(96), isGenesis: true,
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -667,10 +675,19 @@ const CASES: Case[] = [
   { route: 'GET /api/ad-spaces/:elementId/report', url: (f) => `/api/ad-spaces/${f.adSpace.id}/report` },
   { route: 'PUT /api/ad-spaces/:elementId/content', url: (f) => `/api/ad-spaces/${f.adSpace.id}/content`, body: () => ({ content: 'all' }) },
   { route: 'PUT /api/ad-spaces/:elementId/approvals/:adId', url: (f) => `/api/ad-spaces/${f.adSpace.id}/approvals/${AD_ID}`, body: () => ({ decision: 'approved' }) },
+  // Virvi Proof (LIV-268): A cannot step up, enroll, revoke, or edit B's identity
+  { route: 'POST /api/proof/identities/:id/step-up/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/options`, body: () => ({ action: 'profile_update' }) },
+  { route: 'POST /api/proof/identities/:id/step-up/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
+  { route: 'POST /api/proof/identities/:id/credentials/enroll/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/options`, body: () => ({ stepUpToken: 'fake', label: 'A key' }) },
+  { route: 'POST /api/proof/identities/:id/credentials/enroll/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', response: { id: 'x', response: {} } }) },
+  { route: 'POST /api/proof/identities/:id/credentials/:credentialId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofCred.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'PATCH /api/proof/identities/:id', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}`, body: () => ({ stepUpToken: 'fake', displayName: 'Pwned' }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
+  'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
+  'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
   'GET /api/public/events/:id': "public: one listing from a public source (a platform's calendar or an admin-shared one), owned by no account; private calendars' listings are 404 (LIV-244)",
@@ -729,6 +746,7 @@ const TABLES = [
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
+  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))

@@ -1,0 +1,409 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import {
+  attestationLabel,
+  eventLabel,
+  fetchPublicProfile,
+  loadPinnedIdentities,
+  pinIdentity,
+  publicManifestDownloadUrl,
+  storageClassLabel,
+  unpinIdentity,
+  type PinnedIdentity,
+  type PublicProofProfile,
+} from '@/lib/proof'
+
+function extractHandleFromLocation(): string {
+  if (typeof window === 'undefined') return ''
+  const parts = window.location.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  if (parts[0] === 'proof' && parts[1] && parts[1] !== '_') {
+    try {
+      return decodeURIComponent(parts[1])
+    } catch {
+      return parts[1]
+    }
+  }
+  return ''
+}
+
+export default function ProofProfileClient() {
+  const [lookupKey, setLookupKey] = useState('')
+  const [profile, setProfile] = useState<PublicProofProfile | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [pinned, setPinned] = useState<PinnedIdentity | null>(null)
+  const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [expandedKeyId, setExpandedKeyId] = useState<string | null>(null)
+
+  useEffect(() => {
+    const key = extractHandleFromLocation()
+    setLookupKey(key)
+    if (!key) {
+      setLoading(false)
+      setError('No identity handle or URN specified.')
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    fetchPublicProfile(key)
+      .then((data) => {
+        if (cancelled) return
+        setProfile(data)
+        const existing = loadPinnedIdentities().find((p) => p.urn === data.identity.urn) ?? null
+        setPinned(existing)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : 'Unable to load identity profile')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function copyValue(label: string, value: string) {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return
+    navigator.clipboard.writeText(value).then(() => {
+      setCopiedField(label)
+      setTimeout(() => setCopiedField((prev) => (prev === label ? null : prev)), 2000)
+    }).catch(() => {})
+  }
+
+  function togglePin() {
+    if (!profile) return
+    if (pinned) {
+      unpinIdentity(profile.identity.urn)
+      setPinned(null)
+    } else {
+      const next = pinIdentity({
+        urn: profile.identity.urn,
+        handle: profile.identity.handle,
+        displayName: profile.identity.displayName,
+        genesisFingerprint: profile.identity.genesisFingerprint,
+        shortGenesisFingerprint: profile.identity.shortGenesisFingerprint,
+      })
+      setPinned(next.find((p) => p.urn === profile.identity.urn) ?? null)
+    }
+  }
+
+  const pinMismatch =
+    pinned !== null &&
+    profile !== null &&
+    pinned.genesisFingerprint !== profile.identity.genesisFingerprint
+
+  const activeCreds = profile?.credentials.filter((c) => c.status === 'active') ?? []
+  const revokedCreds = profile?.credentials.filter((c) => c.status === 'revoked') ?? []
+
+  return (
+    <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
+      <div className="mx-auto max-w-4xl">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
+            ← Virvi Proof
+          </Link>
+          <Link
+            href="/proof/manage/"
+            className="text-sm font-medium text-blue-400 hover:text-blue-300"
+          >
+            Manage your identity
+          </Link>
+        </div>
+
+        {loading && (
+          <div className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
+            Loading cryptographic identity profile…
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="mt-8 rounded-2xl border border-red-900/60 bg-red-950/30 p-8">
+            <h1 className="text-xl font-semibold text-white">Identity not found</h1>
+            <p className="mt-2 text-sm text-red-200">{error}</p>
+            {lookupKey && (
+              <p className="mt-2 font-mono text-xs text-gray-400">Looked up: {lookupKey}</p>
+            )}
+            <Link
+              href="/proof/"
+              className="mt-5 inline-block rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
+            >
+              Search another handle or ID
+            </Link>
+          </div>
+        )}
+
+        {!loading && profile && (
+          <>
+            {pinMismatch && (
+              <div
+                role="alert"
+                className="mt-6 rounded-xl border border-red-500 bg-red-950/70 p-4 text-sm text-red-100"
+              >
+                <strong className="font-semibold">Warning: Genesis Fingerprint mismatch!</strong> The identity returned
+                for this URN does not match the SHA-384 Genesis Fingerprint you previously pinned in this browser. Do
+                not trust this profile until verified out-of-band.
+              </div>
+            )}
+
+            <header className="mt-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-8">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="text-2xl font-bold text-white sm:text-3xl">
+                      {profile.identity.displayName}
+                    </h1>
+                    <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 font-mono text-xs text-gray-300">
+                      @{profile.identity.handle}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        profile.continuity.chainValid
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : 'bg-red-950 text-red-300 border border-red-800'
+                      }`}
+                    >
+                      {profile.continuity.chainValid ? 'SHA-384 Log Verified' : 'Log Integrity Warning'}
+                    </span>
+                  </div>
+                  {profile.identity.bio && (
+                    <p className="mt-3 max-w-2xl text-sm leading-relaxed text-gray-300">
+                      {profile.identity.bio}
+                    </p>
+                  )}
+                  <p className="mt-3 text-xs text-gray-400">
+                    Established {new Date(profile.identity.createdAt).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'long',
+                      day: 'numeric',
+                    })}{' '}
+                    · Issuer <code className="text-gray-300">{profile.issuer}</code> · RP ID{' '}
+                    <code className="text-gray-300">{profile.rpId}</code>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={togglePin}
+                    className={`rounded-lg border px-3.5 py-2 text-xs font-semibold ${
+                      pinned
+                        ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/60'
+                        : 'border-gray-700 bg-gray-800 text-white hover:bg-gray-700'
+                    }`}
+                  >
+                    {pinned ? '✓ Pinned in Browser' : 'Pin Persistent ID'}
+                  </button>
+                  <a
+                    href={publicManifestDownloadUrl(profile.identity.handle)}
+                    className="rounded-lg border border-blue-700 bg-blue-950/60 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
+                  >
+                    Download Public Key Manifest (JSON)
+                  </a>
+                </div>
+              </div>
+
+              <dl className="mt-6 grid gap-3 rounded-xl border border-gray-800 bg-gray-950/80 p-4 sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
+                    Persistent Identity Identifier (Immutable)
+                  </dt>
+                  <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-white">
+                    <span className="break-all">{profile.identity.urn}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyValue('urn', profile.identity.urn)}
+                      className="shrink-0 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+                    >
+                      {copiedField === 'urn' ? 'Copied' : 'Copy'}
+                    </button>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
+                    Genesis Fingerprint (SHA-384)
+                  </dt>
+                  <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-blue-300">
+                    <span title={profile.identity.genesisFingerprint}>
+                      {profile.identity.shortGenesisFingerprint}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyValue('fp', profile.identity.genesisFingerprint)}
+                      className="shrink-0 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
+                    >
+                      {copiedField === 'fp' ? 'Copied' : 'Copy full SHA-384'}
+                    </button>
+                  </dd>
+                </div>
+              </dl>
+
+              {/* Proof verification & live challenge CTAs (honest phase disclosure) */}
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-gray-800 bg-gray-950/50 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-white">Request Live Identity Proof</h2>
+                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-400">
+                      Arriving in PR-2
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Generate a single-use 256-bit challenge bound to your conversation so{' '}
+                    <strong className="text-gray-200">@{profile.identity.handle}</strong> can prove live key control.
+                  </p>
+                </div>
+                <div className="rounded-xl border border-gray-800 bg-gray-950/50 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-white">Verify an Existing Proof</h2>
+                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-400">
+                      Arriving in PR-3
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Paste or upload a signed Virvi Proof JSON artifact to independently verify its signature against
+                    this identity&apos;s public keys.
+                  </p>
+                </div>
+              </div>
+            </header>
+
+            {/* Active Public Signing Keys */}
+            <section className="mt-8">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-lg font-semibold text-white">
+                  Active Public Signing Keys ({activeCreds.length})
+                </h2>
+                <p className="text-xs text-gray-400">
+                  {profile.continuity.deviceBoundCredentialCount} device-bound ·{' '}
+                  {profile.continuity.syncedCredentialCount} synced passkey
+                </p>
+              </div>
+              <p className="mt-1 text-xs text-gray-400">
+                Storage class is derived strictly from WebAuthn authenticator flags (BE/BS). Two devices sharing a
+                synced passkey are not treated as independent security factors.
+              </p>
+
+              <div className="mt-4 space-y-3">
+                {activeCreds.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border border-gray-800 bg-gray-900/60 p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white">{c.label}</span>
+                        {c.isGenesis && (
+                          <span className="rounded bg-blue-950 px-2 py-0.5 text-[11px] font-medium text-blue-300 border border-blue-800">
+                            Genesis Key
+                          </span>
+                        )}
+                        <span
+                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                            c.storageClass === 'device_bound'
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                              : 'bg-amber-950 text-amber-300 border border-amber-800'
+                          }`}
+                        >
+                          {storageClassLabel(c.storageClass)}
+                        </span>
+                        <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[11px] text-gray-300">
+                          {c.algorithm}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedKeyId(expandedKeyId === c.id ? null : c.id)}
+                        className="text-xs text-blue-400 hover:text-blue-300"
+                      >
+                        {expandedKeyId === c.id ? 'Hide JWK' : 'Inspect JWK'}
+                      </button>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-gray-400">
+                      <span>Ref: {c.reference}</span>
+                      <span>Key FP: {c.shortKeyFingerprint}</span>
+                      <span>{attestationLabel(c.attestationType)}</span>
+                      <span>Added {new Date(c.createdAt).toLocaleDateString()}</span>
+                    </div>
+                    {expandedKeyId === c.id && c.publicKeyJwk && (
+                      <pre className="mt-3 overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-gray-300">
+                        {JSON.stringify(c.publicKeyJwk, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Revoked Keys */}
+            {revokedCreds.length > 0 && (
+              <section className="mt-8">
+                <h2 className="text-lg font-semibold text-white">
+                  Revoked Credentials ({revokedCreds.length})
+                </h2>
+                <div className="mt-3 space-y-2">
+                  {revokedCreds.map((c) => (
+                    <div
+                      key={c.id}
+                      className="rounded-xl border border-gray-800/80 bg-gray-900/30 p-4 text-sm text-gray-400"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-gray-300 line-through">{c.label}</span>
+                        <span className="rounded bg-red-950 px-2 py-0.5 text-[11px] text-red-300 border border-red-900">
+                          Revoked
+                        </span>
+                        <span className="font-mono text-xs">{c.shortKeyFingerprint}</span>
+                      </div>
+                      <p className="mt-1 text-xs">
+                        Revoked {c.revokedAt ? new Date(c.revokedAt).toLocaleString() : '—'}
+                        {c.revokeReason ? ` · Reason: ${c.revokeReason}` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Continuity & Security Event Log */}
+            <section className="mt-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-white">
+                  Identity Continuity Log ({profile.continuityLog.length})
+                </h2>
+                <span className="font-mono text-xs text-gray-400">
+                  Append-only · {profile.continuity.hashAlgorithm} hash chain
+                </span>
+              </div>
+              <ol className="mt-3 space-y-2">
+                {profile.continuityLog.map((ev) => (
+                  <li
+                    key={ev.id}
+                    className="rounded-xl border border-gray-800 bg-gray-900/40 p-4 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-white">
+                        #{ev.seq} · {eventLabel(ev.eventType)}
+                      </span>
+                      <span className="text-gray-400">
+                        {new Date(ev.occurredAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="mt-2 font-mono text-[11px] text-gray-400 break-all">
+                      <div>Event SHA-384: {ev.eventHash.slice(0, 32)}…</div>
+                      {ev.prevEventHash && (
+                        <div>Prev SHA-384: {ev.prevEventHash.slice(0, 32)}…</div>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </>
+        )}
+      </div>
+    </main>
+  )
+}

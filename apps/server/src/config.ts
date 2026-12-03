@@ -441,6 +441,109 @@ export function parcelList(raw: string | undefined | null): string[] {
   return (raw ?? '').split(/[;\s]+/).map((p) => p.trim()).filter((p) => /^-?\d+,-?\d+$/.test(p))
 }
 
+export interface ProofConfig {
+  rpId: string
+  rpName: string
+  expectedOrigins: string[]
+  issuer: string
+  maxIdentitiesPerUser: number
+}
+
+function originOf(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null
+  try {
+    const u = new URL(raw.trim())
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    return u.origin
+  } catch {
+    return null
+  }
+}
+
+function hostMatchesRpId(hostname: string, rpId: string): boolean {
+  const h = hostname.toLowerCase()
+  const r = rpId.toLowerCase()
+  return h === r || h.endsWith(`.${r}`)
+}
+
+function isIpLiteral(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')
+}
+
+/**
+ * Virvi Proof WebAuthn Relying Party configuration (LIV-268).
+ * Canonical production RP ID is `virvi.io` (configured via `PROOF_RP_ID`, defaulting to `WEB_APP_URL` / `PUBLIC_URL` host).
+ */
+export function proofConfigFrom(
+  e: Record<string, string | undefined>,
+  m: VirviMode,
+  webAppUrl: string,
+  publicUrl: string,
+): ProofConfig {
+  const webOrigin = originOf(webAppUrl) ?? 'http://localhost:3010'
+  const pubOrigin = originOf(publicUrl) ?? webOrigin
+  const derivedHost = new URL(webOrigin).hostname.toLowerCase()
+  const defaultRpId =
+    m === 'cloud' && derivedHost.startsWith('api.') && derivedHost.split('.').length >= 3
+      ? derivedHost.slice(4)
+      : derivedHost
+
+  const rpId = (e.PROOF_RP_ID?.trim().toLowerCase() || defaultRpId).replace(/\.$/, '')
+  const rpName = e.PROOF_RP_NAME?.trim() || 'Virvi Proof'
+  const issuer = (e.PROOF_ISSUER?.trim() || webOrigin).replace(/\/+$/, '')
+
+  const rawOrigins = e.PROOF_EXPECTED_ORIGINS
+    ? e.PROOF_EXPECTED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
+    : Array.from(new Set([webOrigin, pubOrigin]))
+
+  const expectedOrigins: string[] = []
+  for (const raw of rawOrigins) {
+    const o = originOf(raw)
+    if (!o) throw new Error(`PROOF_EXPECTED_ORIGINS contains invalid origin: ${raw}`)
+    if (!expectedOrigins.includes(o)) expectedOrigins.push(o)
+  }
+
+  return {
+    rpId,
+    rpName,
+    expectedOrigins,
+    issuer,
+    maxIdentitiesPerUser: positiveInt(e.PROOF_MAX_IDENTITIES_PER_USER, 5),
+  }
+}
+
+/** Fail-closed WebAuthn Relying Party validation for cloud/scalable production deployments. */
+export function assertProofConfig(opts: { mode: VirviMode; proof: ProofConfig }): void {
+  const { rpId, expectedOrigins } = opts.proof
+  if (!rpId || !/^[a-z0-9.-]+$/.test(rpId)) {
+    throw new Error(`PROOF_RP_ID is invalid: ${rpId || '(empty)'}`)
+  }
+  if (expectedOrigins.length === 0) {
+    throw new Error('PROOF_EXPECTED_ORIGINS must include at least one valid origin')
+  }
+  if (opts.mode === 'cloud' || opts.mode === 'scalable') {
+    if (rpId === 'localhost' || isIpLiteral(rpId) || !rpId.includes('.')) {
+      throw new Error(`PROOF_RP_ID must be a registered domain in ${opts.mode} mode (got ${rpId})`)
+    }
+    for (const origin of expectedOrigins) {
+      const u = new URL(origin)
+      if (u.protocol !== 'https:') {
+        throw new Error(`PROOF_EXPECTED_ORIGINS must use https:// in ${opts.mode} mode (got ${origin})`)
+      }
+      if (!hostMatchesRpId(u.hostname, rpId)) {
+        throw new Error(`PROOF_EXPECTED_ORIGINS entry ${origin} does not match PROOF_RP_ID ${rpId}`)
+      }
+    }
+  } else {
+    for (const origin of expectedOrigins) {
+      const u = new URL(origin)
+      if (!hostMatchesRpId(u.hostname, rpId)) {
+        throw new Error(`PROOF_EXPECTED_ORIGINS entry ${origin} does not match PROOF_RP_ID ${rpId}`)
+      }
+    }
+  }
+}
+
 export const config = {
   mode,
 
@@ -742,4 +845,12 @@ export const config = {
   dashboardDir: env('DASHBOARD_DIR') || './dashboard',
   /** The built docs site (apps/docs, Starlight with base /docs), served at /docs. Missing → no docs routes. */
   docsDir: env('DOCS_DIR') || './apps/docs/dist',
+
+  // ── Virvi Proof (LIV-268) ───────────────────────────────────────────────
+  proof: proofConfigFrom(
+    process.env,
+    mode,
+    env('WEB_APP_URL') || env('PUBLIC_URL') || 'http://localhost:3010',
+    env('PUBLIC_URL') || 'http://localhost:3010',
+  ),
 } as const
