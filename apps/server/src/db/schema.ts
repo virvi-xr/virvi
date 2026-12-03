@@ -3935,7 +3935,7 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'cascade' }),
-  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll'>().notNull(),
+  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof'>().notNull(),
   challengeHash: text('challenge_hash').notNull().unique(),
   challenge: text('challenge').notNull(),
   actionContext: jsonb('action_context').$type<Record<string, unknown>>().notNull().default({}),
@@ -3949,4 +3949,27 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   userIdx: index('identity_webauthn_ceremonies_user_idx').on(t.userId, t.expiresAt),
+}))
+
+/**
+ * Opt-in high-entropy short-link references to full signed Virvi Proof v1 JSON artifacts (LIV-269).
+ * The short code is ONLY a reference to fetch the signed artifact; verification always runs
+ * mathematically against the full artifact + trusted public key manifest.
+ */
+export const identityProofArtifacts = pgTable('identity_proof_artifacts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** High-entropy (>=132-bit) URL-safe reference code. */
+  shortCode: text('short_code').notNull().unique(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  proofId: text('proof_id').notNull(),
+  mode: text('mode').$type<'quick' | 'live'>().notNull(),
+  /** Full Virvi Proof v1 JSON artifact (unbounded jsonb for PQ/hybrid co-signatures). */
+  artifact: jsonb('artifact').$type<Record<string, unknown>>().notNull(),
+  proofExpiresAt: timestamp('proof_expires_at', { withTimezone: true }).notNull(),
+  /** Short link retention expiry (24h after proof expiry so expired proofs can still be inspected). */
+  retainUntil: timestamp('retain_until', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_proof_artifacts_identity_idx').on(t.identityId, t.createdAt),
+  retainIdx: index('identity_proof_artifacts_retain_idx').on(t.retainUntil),
 }))

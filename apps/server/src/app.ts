@@ -556,12 +556,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/pair/headset/:code/', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
 
     // Virvi Proof public profiles (/proof/<handle>, LIV-268): one exported page for every handle at proof/_/,
-    // while /proof/ is the landing page and /proof/manage/ is the authenticated credential manager.
+    // while /proof/ is the landing page, /proof/manage/ is the credential manager, and /proof/verify/ is the offline verifier.
     const proofPage = (request: { params: unknown }, reply: { sendFile: (f: string) => unknown }) => {
       const h = (request.params as { handle?: string }).handle
       if (!h || h === 'index.html') return reply.sendFile('proof/index.html')
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
+      if (h === 'verify') return reply.sendFile('proof/verify/index.html')
       return reply.sendFile('proof/_/index.html')
     }
     app.get('/proof/:handle', proofPage)

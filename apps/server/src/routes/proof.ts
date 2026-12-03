@@ -7,15 +7,18 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import {
   ProofError,
+  completeQuickProof,
   finishCredentialEnrollment,
   finishIdentityCreation,
   finishStepUp,
+  getProofArtifactByShortCode,
   getPublicKeyManifest,
   getPublicProfile,
   listUserIdentities,
   revokeCredential,
   startCredentialEnrollment,
   startIdentityCreation,
+  startQuickProof,
   startStepUp,
   updateIdentityProfile,
   type StepUpAction,
@@ -101,6 +104,21 @@ export default async function proofRoutes(app: FastifyInstance) {
         reply.header('Content-Disposition', `attachment; filename="virvi-proof-${safeHandle}.manifest.json"`)
       }
       return reply.type('application/json; charset=utf-8').send(manifest)
+    },
+  )
+
+  app.get<{ Params: { shortCode: string } }>(
+    '/artifacts/:shortCode',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const artifact = await getProofArtifactByShortCode(request.params.shortCode)
+      if (!artifact) {
+        return reply.status(404).send({
+          error: 'artifact_not_found',
+          message: 'Proof reference link not found or expired',
+        })
+      }
+      return reply.send(artifact)
     },
   )
 
@@ -311,6 +329,64 @@ export default async function proofRoutes(app: FastifyInstance) {
           avatarUrl: body.avatarUrl,
         })
         return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  // ── Quick Proof Issuance (LIV-269, Fresh WebAuthn UV Required) ──────────
+
+  app.post<{
+    Body: {
+      identityId?: string
+      purpose?: unknown
+      platform?: unknown
+      recipient?: unknown
+      description?: unknown
+      ttlSeconds?: unknown
+      createShortLink?: unknown
+    }
+  }>(
+    '/quick/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      const body = request.body ?? {}
+      if (!body.identityId || !UUID_RE.test(body.identityId)) {
+        return reply.status(400).send({ error: 'invalid_input', message: 'Valid identityId is required' })
+      }
+      try {
+        const result = await startQuickProof({
+          userId: request.user.id,
+          identityId: body.identityId,
+          purpose: body.purpose,
+          platform: body.platform,
+          recipient: body.recipient,
+          description: body.description,
+          ttlSeconds: body.ttlSeconds,
+          createShortLink: body.createShortLink,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: { ceremonyId?: string; response?: AuthenticationResponseJSON }
+  }>(
+    '/quick/complete',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {}
+        const result = await completeQuickProof({
+          userId: request.user.id,
+          ceremonyId: body.ceremonyId ?? '',
+          response: body.response as AuthenticationResponseJSON,
+        })
+        return reply.status(201).send(result)
       } catch (err) {
         return handleProofError(err, reply)
       }

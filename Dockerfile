@@ -19,6 +19,7 @@ COPY apps/web/package.json apps/web/
 COPY apps/streaming/package.json apps/streaming/
 COPY apps/docs/package.json apps/docs/
 COPY packages/shared/package.json packages/shared/
+COPY packages/proof-verify/package.json packages/proof-verify/
 COPY packages/core/package.json packages/core/
 COPY packages/client/package.json packages/client/
 COPY packages/hud/package.json packages/hud/

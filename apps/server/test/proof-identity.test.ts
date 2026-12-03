@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto'
 import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import { decodeProofFragment, verifyProof, type PublicKeyManifestV1 } from '@virvixr/proof-verify'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { identitySecurityEvents } from '../src/db/schema.js'
@@ -541,5 +542,123 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       payload: { action: 'profile_update' },
     })
     expect(bobStepUp.statusCode).toBe(404)
+  })
+
+  it('issues a Quick Proof v1 artifact with fresh UV, verifies it 100% offline with @virvixr/proof-verify, and serves opt-in short links', async () => {
+    const user = await createUser()
+    const jwt = tokenFor(user)
+    const key = new SoftwareAuthenticator({ backupEligible: false, backupState: false, initialCounter: 1 })
+    const created = await createIdentity(jwt, key, 'quick-signer', 'Quick Signer')
+
+    // 1. Start Quick Proof ceremony with bound recipient/platform/context and opt-in short link
+    const optRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/quick/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        identityId: created.identity.id,
+        recipient: 'alice@example.com',
+        platform: 'decentraland',
+        description: 'Confirming event host identity',
+        ttlSeconds: 300,
+        createShortLink: true,
+      },
+    })
+    expect(optRes.statusCode).toBe(200)
+    const { ceremonyId, options } = optRes.json()
+
+    // 2. Sign with fresh UV=true
+    const assertion = key.createAuthenticationResponse({
+      challenge: options.challenge,
+      origin,
+      rpId,
+      uv: true,
+    })
+
+    const completeRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/quick/complete',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId, response: assertion },
+    })
+    expect(completeRes.statusCode).toBe(201)
+    const issued = completeRes.json()
+    expect(issued.proof.version).toBe(1)
+    expect(issued.proof.mode).toBe('quick')
+    expect(issued.proof.identity).toBe(created.identity.urn)
+    expect(issued.proof.context).toEqual({
+      platform: 'decentraland',
+      recipient: 'alice@example.com',
+      description: 'Confirming event host identity',
+    })
+    expect(issued.shortCode).toMatch(/^[A-Za-z0-9_-]{20,}$/)
+    expect(issued.shareUrl).toContain(`/proof/verify/?code=${issued.shortCode}`)
+    expect(issued.fragmentUrl).toContain('#proof=')
+
+    // 3. Replaying the same Quick Proof ceremony must fail (atomic consumption)
+    const replay = await app.inject({
+      method: 'POST',
+      url: '/api/proof/quick/complete',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId, response: assertion },
+    })
+    expect(replay.statusCode).toBe(410)
+
+    // 4. Fetch the downloaded manifest & verify the proof 100% offline via @virvixr/proof-verify
+    const manifestRes = await app.inject({
+      method: 'GET',
+      url: '/api/proof/profiles/quick-signer/manifest.json',
+    })
+    expect(manifestRes.statusCode).toBe(200)
+    const manifest = manifestRes.json() as PublicKeyManifestV1
+
+    const offlineActive = await verifyProof(issued.proof, {
+      manifest,
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+    })
+    expect(offlineActive.overallStatus).toBe('valid')
+    expect(offlineActive.cryptographicallyValid).toBe(true)
+    expect(offlineActive.details?.manifestChainValid).toBe(true)
+
+    // 5. Self-contained #proof= fragment decodes and verifies identically offline
+    const hashPart = issued.fragmentUrl.slice(issued.fragmentUrl.indexOf('#proof='))
+    const decodedJson = decodeProofFragment(hashPart)
+    const offlineFromFragment = await verifyProof(decodedJson, {
+      manifest,
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+    })
+    expect(offlineFromFragment.overallStatus).toBe('valid')
+
+    // 6. Expired proof reports "Authentic signature · Expired", NOT invalid
+    const offlineExpired = await verifyProof(issued.proof, {
+      manifest,
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+      nowSeconds: issued.proof.expiresAt + 600,
+    })
+    expect(offlineExpired.overallStatus).toBe('valid_expired')
+    expect(offlineExpired.cryptographicallyValid).toBe(true)
+    expect(offlineExpired.headline).toBe('Authentic signature · Expired')
+
+    // 7. Modifying any bound claim invalidates the offline verification
+    const tampered = { ...issued.proof, context: { ...issued.proof.context, recipient: 'mallory' } }
+    const offlineTampered = await verifyProof(tampered, {
+      manifest,
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+    })
+    expect(offlineTampered.overallStatus).toBe('invalid')
+    expect(offlineTampered.errorCode).toBe('CHALLENGE_MISMATCH')
+
+    // 8. Public short-link reference returns the full signed artifact without auth
+    const shortRes = await app.inject({
+      method: 'GET',
+      url: `/api/proof/artifacts/${issued.shortCode}`,
+    })
+    expect(shortRes.statusCode).toBe(200)
+    expect(shortRes.headers['cache-control']).toBe('no-store')
+    expect(shortRes.json().proof).toEqual(issued.proof)
   })
 })

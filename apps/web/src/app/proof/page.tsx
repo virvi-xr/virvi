@@ -29,12 +29,20 @@ export default function ProofLandingPage() {
           <Link href="/" className="text-sm text-gray-400 hover:text-white">
             ← Back to Virvi
           </Link>
-          <Link
-            href="/proof/manage/"
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-          >
-            Create or Manage Identity
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/proof/verify/"
+              className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800"
+            >
+              Verify a Proof
+            </Link>
+            <Link
+              href="/proof/manage/"
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              Create or Manage Identity
+            </Link>
+          </div>
         </div>
 
         <header className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-10">

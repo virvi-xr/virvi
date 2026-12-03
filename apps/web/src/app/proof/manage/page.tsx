@@ -9,6 +9,7 @@ import {
   createIdentityWithWebAuthn,
   enrollAdditionalCredential,
   eventLabel,
+  generateQuickProof,
   listMyIdentities,
   publicManifestDownloadUrl,
   revokeCredentialWithStepUp,
@@ -16,6 +17,7 @@ import {
   updateIdentityProfileWithStepUp,
   type ManagedProofIdentity,
 } from '@/lib/proof'
+import type { VirviProofV1 } from '@virvixr/proof-verify'
 
 export default function ProofManagePage() {
   const { user, token, loading: authLoading } = useAuth()
@@ -42,6 +44,19 @@ export default function ProofManagePage() {
   const [editBio, setEditBio] = useState('')
   const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
   const [revokeReason, setRevokeReason] = useState('')
+  const [quickOpenId, setQuickOpenId] = useState<string | null>(null)
+  const [quickRecipient, setQuickRecipient] = useState('')
+  const [quickPlatform, setQuickPlatform] = useState('')
+  const [quickDescription, setQuickDescription] = useState('')
+  const [quickCreateShortLink, setQuickCreateShortLink] = useState(false)
+  const [quickOutput, setQuickOutput] = useState<{
+    identityId: string
+    proof: VirviProofV1
+    fragmentUrl: string
+    shareUrl: string | null
+    replayNotice: string
+  } | null>(null)
+  const [copiedQuick, setCopiedQuick] = useState<string | null>(null)
 
   const refresh = useCallback(async () => {
     if (!token) return
@@ -167,6 +182,54 @@ export default function ProofManagePage() {
     }
   }
 
+  async function handleGenerateQuickProof(e: FormEvent, identityId: string) {
+    e.preventDefault()
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const issued = await generateQuickProof(token, {
+        identityId,
+        recipient: quickRecipient.trim() || undefined,
+        platform: quickPlatform.trim() || undefined,
+        description: quickDescription.trim() || undefined,
+        ttlSeconds: 300,
+        createShortLink: quickCreateShortLink,
+      })
+      setQuickOutput({
+        identityId,
+        proof: issued.proof,
+        fragmentUrl: issued.fragmentUrl,
+        shareUrl: issued.shareUrl,
+        replayNotice: issued.replayNotice,
+      })
+      setNotice('Signed Quick Proof (valid 5 minutes) with fresh WebAuthn user verification.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate Quick Proof')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  function copyQuickValue(key: string, text: string) {
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedQuick(key)
+      setTimeout(() => setCopiedQuick((prev) => (prev === key ? null : prev)), 2000)
+    }).catch(() => {})
+  }
+
+  function downloadProofFile(proof: VirviProofV1) {
+    const blob = new Blob([JSON.stringify(proof, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `virvi-proof-${proof.handle || proof.proofId}.virviproof.json`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-4xl">
@@ -268,6 +331,23 @@ export default function ProofManagePage() {
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (quickOpenId === ident.id) {
+                              setQuickOpenId(null)
+                            } else {
+                              setQuickOpenId(ident.id)
+                              setQuickRecipient('')
+                              setQuickPlatform('')
+                              setQuickDescription('')
+                              setQuickCreateShortLink(false)
+                            }
+                          }}
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                        >
+                          {quickOpenId === ident.id ? 'Close Quick Proof' : 'Generate Quick Proof'}
+                        </button>
                         <Link
                           href={`/proof/${encodeURIComponent(ident.handle)}/`}
                           className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-700"
@@ -297,6 +377,128 @@ export default function ProofManagePage() {
                         </button>
                       </div>
                     </div>
+
+                    {quickOpenId === ident.id && (
+                      <form
+                        onSubmit={(e) => handleGenerateQuickProof(e, ident.id)}
+                        className="mt-4 space-y-3 rounded-xl border border-blue-900/70 bg-blue-950/20 p-4"
+                      >
+                        <div>
+                          <h4 className="text-sm font-semibold text-white">Generate Quick Proof (5-minute validity)</h4>
+                          <p className="mt-1 text-xs text-amber-300">
+                            Heads up: Quick Proofs are replayable by anyone holding the artifact during its 5-minute
+                            window. For live conversation confirmation, use a Live Challenge Proof.
+                          </p>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor={`qp-recipient-${ident.id}`} className="block text-xs text-gray-300">
+                              Optional Recipient
+                            </label>
+                            <input
+                              id={`qp-recipient-${ident.id}`}
+                              type="text"
+                              maxLength={160}
+                              value={quickRecipient}
+                              onChange={(e) => setQuickRecipient(e.target.value)}
+                              placeholder="e.g. @alice on Discord"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor={`qp-platform-${ident.id}`} className="block text-xs text-gray-300">
+                              Optional Platform
+                            </label>
+                            <input
+                              id={`qp-platform-${ident.id}`}
+                              type="text"
+                              maxLength={64}
+                              value={quickPlatform}
+                              onChange={(e) => setQuickPlatform(e.target.value)}
+                              placeholder="e.g. decentraland, discord, email"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label htmlFor={`qp-desc-${ident.id}`} className="block text-xs text-gray-300">
+                            Optional Context Note (cryptographically bound to signature)
+                          </label>
+                          <input
+                            id={`qp-desc-${ident.id}`}
+                            type="text"
+                            maxLength={240}
+                            value={quickDescription}
+                            onChange={(e) => setQuickDescription(e.target.value)}
+                            placeholder="e.g. Confirming my identity for event partnership"
+                            className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                          />
+                        </div>
+                        <label className="flex items-center gap-2 text-xs text-gray-300">
+                          <input
+                            type="checkbox"
+                            checked={quickCreateShortLink}
+                            onChange={(e) => setQuickCreateShortLink(e.target.checked)}
+                            className="rounded border-gray-600"
+                          />
+                          Also create an opt-in short verification link (reference only; self-contained #proof= link is always included)
+                        </label>
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {isBusy ? 'Sign with passkey / security key…' : 'Sign Quick Proof with Key'}
+                        </button>
+                      </form>
+                    )}
+
+                    {quickOutput && quickOutput.identityId === ident.id && (
+                      <div className="mt-4 space-y-3 rounded-xl border border-emerald-800/80 bg-emerald-950/20 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-emerald-300">
+                            Signed Virvi Proof v1 Ready (expires{' '}
+                            {new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString()})
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => copyQuickValue('json', JSON.stringify(quickOutput.proof, null, 2))}
+                              className="rounded bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-gray-700"
+                            >
+                              {copiedQuick === 'json' ? 'Copied JSON' : 'Copy JSON'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => downloadProofFile(quickOutput.proof)}
+                              className="rounded bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-gray-700"
+                            >
+                              Download .virviproof.json
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => copyQuickValue('frag', quickOutput.fragmentUrl)}
+                              className="rounded bg-blue-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-600"
+                            >
+                              {copiedQuick === 'frag' ? 'Copied #proof= Link' : 'Copy Self-Contained Link'}
+                            </button>
+                            {quickOutput.shareUrl && (
+                              <button
+                                type="button"
+                                onClick={() => copyQuickValue('short', quickOutput.shareUrl!)}
+                                className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-600"
+                              >
+                                {copiedQuick === 'short' ? 'Copied Short Link' : 'Copy Short Link'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-amber-200">{quickOutput.replayNotice}</p>
+                        <pre className="max-h-48 overflow-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-gray-300">
+                          {JSON.stringify(quickOutput.proof, null, 2)}
+                        </pre>
+                      </div>
+                    )}
 
                     {editingId === ident.id && (
                       <form

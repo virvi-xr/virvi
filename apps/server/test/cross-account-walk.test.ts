@@ -13,7 +13,7 @@ import {
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
-  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies } from '../src/db/schema.js'
+  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -688,6 +688,7 @@ const CASES: Case[] = [
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
+  'GET /api/proof/artifacts/:shortCode': 'the high-entropy (>=132-bit) short code is the reference to fetch an opt-in signed proof artifact (LIV-269)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
   'GET /api/public/events/:id': "public: one listing from a public source (a platform's calendar or an admin-shared one), owned by no account; private calendars' listings are 404 (LIV-244)",
@@ -746,7 +747,7 @@ const TABLES = [
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
-  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies,
+  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))

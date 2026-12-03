@@ -10,10 +10,20 @@ import {
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server'
 import { isoBase64URL } from '@simplewebauthn/server/helpers'
+import {
+  base64UrlToBytes,
+  computeProofChallengeV1,
+  encodeProofFragment,
+  verifyProof,
+  type PublicKeyManifestV1,
+  type VirviProofContext,
+  type VirviProofV1,
+} from '@virvixr/proof-verify'
 import { db } from '../db/connection.js'
 import {
   identities,
   identityCredentials,
+  identityProofArtifacts,
   identitySecurityEvents,
   identityWebauthnCeremonies,
 } from '../db/schema.js'
@@ -1278,7 +1288,7 @@ export async function getPublicKeyManifest(handleOrUrn: string) {
   const profile = await getPublicProfile(handleOrUrn)
   if (!profile) return null
   return {
-    manifestVersion: 1,
+    manifestVersion: 1 as const,
     hashAlgorithm: 'SHA-384',
     issuer: profile.issuer,
     rpId: profile.rpId,
@@ -1287,5 +1297,298 @@ export async function getPublicKeyManifest(handleOrUrn: string) {
     continuity: profile.continuity,
     credentials: profile.credentials,
     continuityLog: profile.continuityLog,
+  }
+}
+
+// ── 7. Quick Proof Issuance & Opt-In Short-Link References (LIV-269) ───────
+
+const QUICK_PROOF_DEFAULT_TTL_S = 300 // 5 minutes
+const QUICK_PROOF_MIN_TTL_S = 60
+const QUICK_PROOF_MAX_TTL_S = 900 // 15 minutes
+const ARTIFACT_RETAIN_AFTER_EXPIRY_MS = 24 * 3600_000
+
+export async function startQuickProof(params: {
+  userId: string
+  identityId: string
+  purpose?: unknown
+  platform?: unknown
+  recipient?: unknown
+  description?: unknown
+  ttlSeconds?: unknown
+  createShortLink?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const activeCreds = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.status, 'active'),
+        eq(identityCredentials.kind, 'webauthn'),
+      ),
+    )
+
+  if (activeCreds.length === 0) {
+    throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials')
+  }
+
+  const purpose = cleanText(params.purpose, 64, 'purpose', false) || 'identity-verification'
+  const platform = cleanText(params.platform, 64, 'platform', false)
+  const recipient = cleanText(params.recipient, 160, 'recipient', false)
+  const description = cleanText(params.description, 240, 'description', false)
+
+  let ttlSeconds = QUICK_PROOF_DEFAULT_TTL_S
+  if (params.ttlSeconds !== undefined && params.ttlSeconds !== null) {
+    const n = Number(params.ttlSeconds)
+    if (!Number.isInteger(n) || n < QUICK_PROOF_MIN_TTL_S || n > QUICK_PROOF_MAX_TTL_S) {
+      throw new ProofError(
+        400,
+        'invalid_input',
+        `ttlSeconds must be an integer between ${QUICK_PROOF_MIN_TTL_S} and ${QUICK_PROOF_MAX_TTL_S}`,
+      )
+    }
+    ttlSeconds = n
+  }
+
+  const context: VirviProofContext | undefined =
+    platform || recipient || description
+      ? {
+          ...(platform ? { platform } : {}),
+          ...(recipient ? { recipient } : {}),
+          ...(description ? { description } : {}),
+        }
+      : undefined
+
+  const issuedAt = Math.floor(Date.now() / 1000)
+  const notBefore = issuedAt
+  const expiresAt = issuedAt + ttlSeconds
+  const proofId = randomUUID()
+  const challenge = randomBytes(32).toString('base64url') // 256-bit random nonce
+
+  const proofClaims = {
+    version: 1 as const,
+    mode: 'quick' as const,
+    issuer: config.proof.issuer,
+    rpId: config.proof.rpId,
+    identity: identity.urn,
+    handle: identity.handle,
+    purpose,
+    proofId,
+    challenge,
+    issuedAt,
+    notBefore,
+    expiresAt,
+    ...(context ? { context } : {}),
+    signatureType: 'webauthn' as const,
+  }
+
+  const canonicalChallengeB64 = await computeProofChallengeV1(proofClaims)
+  const challengeBytes = base64UrlToBytes(canonicalChallengeB64)
+
+  const options = await generateAuthenticationOptions({
+    rpID: config.proof.rpId,
+    challenge: challengeBytes,
+    userVerification: 'required',
+    timeout: CEREMONY_TTL_MS,
+    allowCredentials: activeCreds.map((c) => ({
+      id: c.credentialId,
+      transports: (c.transports as AuthenticatorTransportFuture[]) || undefined,
+    })),
+  })
+
+  const ceremonyExpiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'quick_proof',
+      challengeHash: sha384Hex(options.challenge),
+      challenge: options.challenge,
+      actionContext: {
+        proofClaims,
+        createShortLink: params.createShortLink === true,
+      },
+      expiresAt: ceremonyExpiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    expiresAt: ceremonyExpiresAt.toISOString(),
+    proofPreview: proofClaims,
+    options,
+  }
+}
+
+export async function completeQuickProof(params: {
+  userId: string
+  ceremonyId: string
+  response: AuthenticationResponseJSON
+}) {
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
+    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
+  }
+
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.purpose, 'quick_proof'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .returning()
+
+  if (!ceremony || !ceremony.identityId) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Quick Proof ceremony expired or already used')
+  }
+
+  const [cred] = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, ceremony.identityId),
+        eq(identityCredentials.credentialId, params.response.id),
+        eq(identityCredentials.status, 'active'),
+      ),
+    )
+    .limit(1)
+
+  if (!cred) {
+    throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
+  }
+
+  let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+  try {
+    verification = await verifyAuthenticationResponse({
+      response: params.response,
+      expectedChallenge: ceremony.challenge,
+      expectedOrigin: config.proof.expectedOrigins,
+      expectedRPID: config.proof.rpId,
+      requireUserVerification: true,
+      credential: {
+        id: cred.credentialId,
+        publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
+        counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
+        transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
+      },
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
+    if (/counter/i.test(msg)) {
+      throw new ProofError(409, 'counter_regression', msg)
+    }
+    throw new ProofError(400, 'webauthn_verification_failed', msg)
+  }
+
+  if (!verification.verified || !verification.authenticationInfo.userVerified) {
+    throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+  }
+
+  const counterCheck = validateSignCount({
+    storageClass: cred.storageClass,
+    previousCount: cred.signCount,
+    newCount: verification.authenticationInfo.newCounter,
+  })
+  if (!counterCheck.ok) {
+    throw new ProofError(409, 'counter_regression', counterCheck.error)
+  }
+
+  await db
+    .update(identityCredentials)
+    .set({ signCount: counterCheck.nextCount, lastUsedAt: new Date() })
+    .where(eq(identityCredentials.id, cred.id))
+
+  const ctx = ceremony.actionContext as {
+    proofClaims: Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+    createShortLink: boolean
+  }
+
+  const proof: VirviProofV1 = {
+    ...ctx.proofClaims,
+    credentialId: `cred_${cred.id}`,
+    keyFingerprint: cred.keyFingerprint,
+    assertion: {
+      authenticatorData: params.response.response.authenticatorData,
+      clientDataJSON: params.response.response.clientDataJSON,
+      signature: params.response.response.signature,
+      ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
+    },
+  }
+
+  // Self-verify the assembled artifact using our standalone offline verifier before returning
+  const manifest = await getPublicKeyManifest(proof.identity)
+  if (!manifest) {
+    throw new ProofError(404, 'identity_not_found', 'Identity manifest not found')
+  }
+  const selfCheck = await verifyProof(proof, {
+    manifest: manifest as unknown as PublicKeyManifestV1,
+    expectedOrigins: config.proof.expectedOrigins,
+    expectedRpId: config.proof.rpId,
+  })
+  if (!selfCheck.cryptographicallyValid) {
+    throw new ProofError(
+      500,
+      'proof_self_check_failed',
+      `Issued proof failed independent cryptographic verification: ${selfCheck.errorCode}`,
+    )
+  }
+
+  const fragmentUrl = `${config.proof.issuer}/proof/verify/#proof=${encodeProofFragment(proof)}`
+  let shortCode: string | null = null
+  let shareUrl: string | null = null
+
+  if (ctx.createShortLink) {
+    // 136 bits of CSPRNG entropy (23 base64url chars) — reference only, never the proof itself
+    shortCode = randomBytes(17).toString('base64url')
+    const proofExpiresAt = new Date(proof.expiresAt * 1000)
+    const retainUntil = new Date(proofExpiresAt.getTime() + ARTIFACT_RETAIN_AFTER_EXPIRY_MS)
+    await db.insert(identityProofArtifacts).values({
+      shortCode,
+      identityId: ceremony.identityId,
+      proofId: proof.proofId,
+      mode: proof.mode,
+      artifact: proof as unknown as Record<string, unknown>,
+      proofExpiresAt,
+      retainUntil,
+    })
+    shareUrl = `${config.proof.issuer}/proof/verify/?code=${encodeURIComponent(shortCode)}`
+  }
+
+  return {
+    proof,
+    fragmentUrl,
+    shortCode,
+    shareUrl,
+    replayNotice:
+      'Quick Proofs are replayable by anyone holding the artifact during their validity window. For live conversation confirmation, use a Live Challenge Proof.',
+  }
+}
+
+export async function getProofArtifactByShortCode(shortCode: string) {
+  const clean = shortCode.trim()
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) return null
+  const [row] = await db
+    .select()
+    .from(identityProofArtifacts)
+    .where(and(eq(identityProofArtifacts.shortCode, clean), gt(identityProofArtifacts.retainUntil, new Date())))
+    .limit(1)
+  if (!row) return null
+  return {
+    shortCode: row.shortCode,
+    mode: row.mode,
+    proof: row.artifact as unknown as VirviProofV1,
+    createdAt: row.createdAt.toISOString(),
+    retainUntil: row.retainUntil.toISOString(),
   }
 }

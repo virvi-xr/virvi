@@ -248,7 +248,7 @@ export default function ProofProfileClient() {
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-white">Request Live Identity Proof</h2>
                     <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-400">
-                      Arriving in PR-2
+                      Arriving in PR-3
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
@@ -256,16 +256,20 @@ export default function ProofProfileClient() {
                     <strong className="text-gray-200">@{profile.identity.handle}</strong> can prove live key control.
                   </p>
                 </div>
-                <div className="rounded-xl border border-gray-800 bg-gray-950/50 p-4">
+                <div className="rounded-xl border border-blue-900/60 bg-blue-950/20 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-white">Verify an Existing Proof</h2>
-                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-400">
-                      Arriving in PR-3
-                    </span>
+                    <Link
+                      href="/proof/verify/"
+                      className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
+                    >
+                      Open Verifier
+                    </Link>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                    Paste or upload a signed Virvi Proof JSON artifact to independently verify its signature against
-                    this identity&apos;s public keys.
+                    Paste or upload a signed <code className="text-blue-300">.virviproof.json</code> artifact to
+                    independently verify its WebAuthn signature in your browser (or 100% offline with the downloaded
+                    manifest).
                   </p>
                 </div>
               </div>

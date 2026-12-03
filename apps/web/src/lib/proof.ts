@@ -2,6 +2,7 @@
 
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
+import type { PublicKeyManifestV1, VirviProofV1 } from '@virvixr/proof-verify'
 import { API_URL } from './config'
 
 export type CredentialStorageClass = 'device_bound' | 'synced' | 'unknown'
@@ -157,6 +158,56 @@ function authHeader(token: string): Record<string, string> {
 
 export function fetchPublicProfile(handleOrUrn: string): Promise<PublicProofProfile> {
   return proofJson<PublicProofProfile>(`/api/proof/profiles/${encodeURIComponent(handleOrUrn)}`)
+}
+
+export function fetchPublicManifest(handleOrUrn: string): Promise<PublicKeyManifestV1> {
+  return proofJson<PublicKeyManifestV1>(`/api/proof/profiles/${encodeURIComponent(handleOrUrn)}/manifest.json`)
+}
+
+export function fetchProofArtifactByShortCode(shortCode: string): Promise<{
+  shortCode: string
+  mode: 'quick' | 'live'
+  proof: VirviProofV1
+  createdAt: string
+  retainUntil: string
+}> {
+  return proofJson(`/api/proof/artifacts/${encodeURIComponent(shortCode)}`)
+}
+
+export async function generateQuickProof(
+  token: string,
+  input: {
+    identityId: string
+    purpose?: string
+    platform?: string
+    recipient?: string
+    description?: string
+    ttlSeconds?: number
+    createShortLink?: boolean
+  },
+): Promise<{
+  proof: VirviProofV1
+  fragmentUrl: string
+  shortCode: string | null
+  shareUrl: string | null
+  replayNotice: string
+}> {
+  const started = await proofJson<{
+    ceremonyId: string
+    options: PublicKeyCredentialRequestOptionsJSON
+  }>('/api/proof/quick/options', {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify(input),
+  })
+
+  const assertion = await startAuthentication({ optionsJSON: started.options })
+
+  return proofJson('/api/proof/quick/complete', {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ ceremonyId: started.ceremonyId, response: assertion }),
+  })
 }
 
 export function checkHandleAvailability(handle: string): Promise<{

@@ -31,6 +31,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @virvixr/shared build
+      - run: pnpm --filter @virvixr/proof-verify build
+      - run: pnpm --filter @virvixr/proof-verify test
       - run: pnpm --filter @virvixr/web typecheck
       - run: pnpm --filter @virvixr/server typecheck
       - run: pnpm --filter @virvixr/web test

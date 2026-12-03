@@ -1,0 +1,42 @@
+export {
+  MAX_PROOF_BYTES,
+  PROOF_V1_CHALLENGE_DOMAIN,
+  PROOF_V1_EVENT_DOMAIN,
+  base64UrlToBytes,
+  bytesToBase64Url,
+  bytesToHex,
+  canonicalJson,
+  constantTimeEqual,
+  sha256,
+  sha384,
+  sha384Base64Url,
+  sha384Hex,
+  utf8Decode,
+  utf8Encode,
+} from './canonical.js'
+export { derToRawEcdsa, rawEcdsaToDer } from './der.js'
+export {
+  computeProofChallengeV1,
+  decodeProofFragment,
+  encodeProofFragment,
+  verifyManifestEventChain,
+  verifyProof,
+} from './verify.js'
+export type {
+  AllowedVerificationAlgorithm,
+  CredentialAuthStatus,
+  OverallVerificationStatus,
+  ProofErrorCode,
+  ProofMode,
+  ProofSignatureType,
+  PublicKeyManifestCredential,
+  PublicKeyManifestEvent,
+  PublicKeyManifestV1,
+  TemporalStatus,
+  VerificationResult,
+  VerifyProofOptions,
+  VirviProofContext,
+  VirviProofHybridSignature,
+  VirviProofV1,
+  VirviProofWebAuthnAssertion,
+} from './types.js'
