@@ -1,18 +1,21 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import {
   attestationLabel,
+  createLiveChallenge,
+  evaluateTrustBook,
   eventLabel,
   fetchPublicProfile,
-  loadPinnedIdentities,
   pinIdentity,
   publicManifestDownloadUrl,
   storageClassLabel,
   unpinIdentity,
   type PinnedIdentity,
   type PublicProofProfile,
+  type TrustBookAlert,
 } from '@/lib/proof'
 
 function extractHandleFromLocation(): string {
@@ -29,13 +32,22 @@ function extractHandleFromLocation(): string {
 }
 
 export default function ProofProfileClient() {
+  const router = useRouter()
   const [lookupKey, setLookupKey] = useState('')
   const [profile, setProfile] = useState<PublicProofProfile | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState<PinnedIdentity | null>(null)
+  const [trustAlerts, setTrustAlerts] = useState<TrustBookAlert[]>([])
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [expandedKeyId, setExpandedKeyId] = useState<string | null>(null)
+  const [showChallengeForm, setShowChallengeForm] = useState(false)
+  const [challengeRecipient, setChallengeRecipient] = useState('')
+  const [challengePlatform, setChallengePlatform] = useState('')
+  const [challengeDescription, setChallengeDescription] = useState('')
+  const [challengeTtl, setChallengeTtl] = useState('300')
+  const [creatingChallenge, setCreatingChallenge] = useState(false)
+  const [challengeError, setChallengeError] = useState<string | null>(null)
 
   useEffect(() => {
     const key = extractHandleFromLocation()
@@ -52,8 +64,16 @@ export default function ProofProfileClient() {
       .then((data) => {
         if (cancelled) return
         setProfile(data)
-        const existing = loadPinnedIdentities().find((p) => p.urn === data.identity.urn) ?? null
-        setPinned(existing)
+        const tb = evaluateTrustBook({
+          urn: data.identity.urn,
+          handle: data.identity.handle,
+          genesisFingerprint: data.identity.genesisFingerprint,
+          activeKeyFingerprints: data.credentials
+            .filter((c) => c.status === 'active')
+            .map((c) => c.keyFingerprint),
+        })
+        setPinned(tb.pinned)
+        setTrustAlerts(tb.alerts)
       })
       .catch((err) => {
         if (cancelled) return
@@ -80,22 +100,44 @@ export default function ProofProfileClient() {
     if (pinned) {
       unpinIdentity(profile.identity.urn)
       setPinned(null)
+      setTrustAlerts([])
     } else {
+      const activeKeyFingerprints = profile.credentials
+        .filter((c) => c.status === 'active')
+        .map((c) => c.keyFingerprint)
       const next = pinIdentity({
         urn: profile.identity.urn,
         handle: profile.identity.handle,
         displayName: profile.identity.displayName,
         genesisFingerprint: profile.identity.genesisFingerprint,
         shortGenesisFingerprint: profile.identity.shortGenesisFingerprint,
+        knownKeyFingerprints: activeKeyFingerprints,
+        lastEventCount: profile.continuity.eventCount,
       })
       setPinned(next.find((p) => p.urn === profile.identity.urn) ?? null)
+      setTrustAlerts([])
     }
   }
 
-  const pinMismatch =
-    pinned !== null &&
-    profile !== null &&
-    pinned.genesisFingerprint !== profile.identity.genesisFingerprint
+  async function handleRequestLiveProof(e: FormEvent) {
+    e.preventDefault()
+    if (!profile) return
+    setCreatingChallenge(true)
+    setChallengeError(null)
+    try {
+      const created = await createLiveChallenge({
+        target: profile.identity.urn,
+        recipient: challengeRecipient.trim() || undefined,
+        platform: challengePlatform.trim() || undefined,
+        description: challengeDescription.trim() || undefined,
+        ttlSeconds: Number(challengeTtl) || 300,
+      })
+      router.push(`/proof/challenge/${encodeURIComponent(created.challengeCode)}/`)
+    } catch (err) {
+      setChallengeError(err instanceof Error ? err.message : 'Unable to create live challenge')
+      setCreatingChallenge(false)
+    }
+  }
 
   const activeCreds = profile?.credentials.filter((c) => c.status === 'active') ?? []
   const revokedCreds = profile?.credentials.filter((c) => c.status === 'revoked') ?? []
@@ -139,14 +181,23 @@ export default function ProofProfileClient() {
 
         {!loading && profile && (
           <>
-            {pinMismatch && (
-              <div
-                role="alert"
-                className="mt-6 rounded-xl border border-red-500 bg-red-950/70 p-4 text-sm text-red-100"
-              >
-                <strong className="font-semibold">Warning: Genesis Fingerprint mismatch!</strong> The identity returned
-                for this URN does not match the SHA-384 Genesis Fingerprint you previously pinned in this browser. Do
-                not trust this profile until verified out-of-band.
+            {trustAlerts.length > 0 && (
+              <div role="alert" className="mt-6 space-y-2">
+                {trustAlerts.map((alert, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-xl border p-4 text-sm ${
+                      alert.severity === 'critical'
+                        ? 'border-red-500 bg-red-950/70 text-red-100'
+                        : 'border-amber-600 bg-amber-950/60 text-amber-100'
+                    }`}
+                  >
+                    <strong className="font-semibold">
+                      {alert.severity === 'critical' ? 'Trust Book Alert: ' : 'Trust Book Notice: '}
+                    </strong>
+                    {alert.message}
+                  </div>
+                ))}
               </div>
             )}
 
@@ -242,17 +293,22 @@ export default function ProofProfileClient() {
                 </div>
               </dl>
 
-              {/* Proof verification & live challenge CTAs (honest phase disclosure) */}
+              {/* Live Proof request & Proof verification CTAs */}
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-gray-800 bg-gray-950/50 p-4">
+                <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-white">Request Live Identity Proof</h2>
-                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-400">
-                      Arriving in PR-3
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowChallengeForm((v) => !v)}
+                      className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                    >
+                      {showChallengeForm ? 'Close' : 'Start Live Challenge'}
+                    </button>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                    Generate a single-use 256-bit challenge bound to your conversation so{' '}
+                    Recommended for active conversations — no Virvi account required. Generate a single-use 256-bit
+                    challenge bound to your conversation so{' '}
                     <strong className="text-gray-200">@{profile.identity.handle}</strong> can prove live key control.
                   </p>
                 </div>
@@ -273,6 +329,89 @@ export default function ProofProfileClient() {
                   </p>
                 </div>
               </div>
+
+              {showChallengeForm && (
+                <form
+                  onSubmit={handleRequestLiveProof}
+                  className="mt-4 space-y-3 rounded-xl border border-emerald-800/70 bg-gray-950/80 p-4"
+                >
+                  <p className="text-xs text-gray-300">
+                    Fill in your conversation context so <strong>@{profile.identity.handle}</strong> sees exactly who
+                    is asking and where (anti-relay protection).
+                  </p>
+                  {challengeError && (
+                    <p role="alert" className="text-xs text-red-400">
+                      {challengeError}
+                    </p>
+                  )}
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="live-recipient" className="block text-xs text-gray-300">
+                        Your Name / Handle
+                      </label>
+                      <input
+                        id="live-recipient"
+                        type="text"
+                        maxLength={160}
+                        value={challengeRecipient}
+                        onChange={(e) => setChallengeRecipient(e.target.value)}
+                        placeholder="e.g. @alice"
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="live-platform" className="block text-xs text-gray-300">
+                        Platform
+                      </label>
+                      <input
+                        id="live-platform"
+                        type="text"
+                        maxLength={64}
+                        value={challengePlatform}
+                        onChange={(e) => setChallengePlatform(e.target.value)}
+                        placeholder="Discord, Decentraland, Call…"
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="live-ttl" className="block text-xs text-gray-300">
+                        Challenge Expiry
+                      </label>
+                      <select
+                        id="live-ttl"
+                        value={challengeTtl}
+                        onChange={(e) => setChallengeTtl(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                      >
+                        <option value="180">3 minutes</option>
+                        <option value="300">5 minutes (default)</option>
+                        <option value="600">10 minutes</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="live-desc" className="block text-xs text-gray-300">
+                      Conversation Context (cryptographically bound to the proof)
+                    </label>
+                    <input
+                      id="live-desc"
+                      type="text"
+                      maxLength={240}
+                      value={challengeDescription}
+                      onChange={(e) => setChallengeDescription(e.target.value)}
+                      placeholder="e.g. Confirming identity in our Discord DM before transfer"
+                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={creatingChallenge}
+                    className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    {creatingChallenge ? 'Creating 256-bit challenge…' : 'Generate Live Challenge Link'}
+                  </button>
+                </form>
+              )}
             </header>
 
             {/* Active Public Signing Keys */}

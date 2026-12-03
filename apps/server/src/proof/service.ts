@@ -22,6 +22,7 @@ import {
 import { db } from '../db/connection.js'
 import {
   identities,
+  identityChallenges,
   identityCredentials,
   identityProofArtifacts,
   identitySecurityEvents,
@@ -1590,5 +1591,552 @@ export async function getProofArtifactByShortCode(shortCode: string) {
     proof: row.artifact as unknown as VirviProofV1,
     createdAt: row.createdAt.toISOString(),
     retainUntil: row.retainUntil.toISOString(),
+  }
+}
+
+// ── 8. Live Challenge-Response Proofs (LIV-270) ────────────────────────────
+
+const LIVE_CHALLENGE_DEFAULT_TTL_S = 300 // 5 minutes
+const LIVE_CHALLENGE_MIN_TTL_S = 60
+const LIVE_CHALLENGE_MAX_TTL_S = 900 // 15 minutes
+const LIVE_CHALLENGE_RETAIN_AFTER_EXPIRY_MS = 24 * 3600_000
+
+export async function createLiveChallenge(params: {
+  target: unknown
+  purpose?: unknown
+  platform?: unknown
+  recipient?: unknown
+  description?: unknown
+  ttlSeconds?: unknown
+}) {
+  const targetStr = cleanText(params.target, 128, 'target', true)
+  const identity = await resolvePublicIdentity(targetStr)
+  if (!identity) {
+    throw new ProofError(404, 'identity_not_found', 'Target Virvi Proof identity not found')
+  }
+
+  const activeCreds = await db
+    .select({ id: identityCredentials.id })
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.status, 'active'),
+        eq(identityCredentials.kind, 'webauthn'),
+      ),
+    )
+    .limit(1)
+  if (activeCreds.length === 0) {
+    throw new ProofError(409, 'no_active_credentials', 'Target identity has no active signing credentials')
+  }
+
+  const purpose = cleanText(params.purpose, 64, 'purpose', false) || 'identity-verification'
+  const platform = cleanText(params.platform, 64, 'platform', false)
+  const recipient = cleanText(params.recipient, 160, 'recipient', false)
+  const description = cleanText(params.description, 240, 'description', false)
+
+  let ttlSeconds = LIVE_CHALLENGE_DEFAULT_TTL_S
+  if (params.ttlSeconds !== undefined && params.ttlSeconds !== null) {
+    const n = Number(params.ttlSeconds)
+    if (!Number.isInteger(n) || n < LIVE_CHALLENGE_MIN_TTL_S || n > LIVE_CHALLENGE_MAX_TTL_S) {
+      throw new ProofError(
+        400,
+        'invalid_input',
+        `ttlSeconds must be an integer between ${LIVE_CHALLENGE_MIN_TTL_S} and ${LIVE_CHALLENGE_MAX_TTL_S}`,
+      )
+    }
+    ttlSeconds = n
+  }
+
+  const context: VirviProofContext = {
+    ...(platform ? { platform } : {}),
+    ...(recipient ? { recipient } : {}),
+    ...(description ? { description } : {}),
+  }
+
+  const challengeCode = randomBytes(17).toString('base64url') // >=136-bit URL reference
+  const nonce = randomBytes(32).toString('base64url') // 256-bit CSPRNG challenge nonce
+  const now = new Date()
+  const expiresAt = new Date(now.getTime() + ttlSeconds * 1000)
+  const retainUntil = new Date(expiresAt.getTime() + LIVE_CHALLENGE_RETAIN_AFTER_EXPIRY_MS)
+
+  const [row] = await db
+    .insert(identityChallenges)
+    .values({
+      challengeCode,
+      identityId: identity.id,
+      purpose,
+      nonce,
+      context,
+      status: 'pending',
+      expiresAt,
+      retainUntil,
+      createdAt: now,
+    })
+    .returning()
+
+  return {
+    challengeCode: row.challengeCode,
+    status: 'pending' as const,
+    target: {
+      urn: identity.urn,
+      handle: identity.handle,
+      displayName: identity.displayName,
+      genesisFingerprint: identity.genesisFingerprint,
+      shortGenesisFingerprint: formatShortFingerprint(identity.genesisFingerprint),
+    },
+    purpose: row.purpose,
+    nonce: row.nonce,
+    context: row.context,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    challengeUrl: `${config.proof.issuer}/proof/challenge/${encodeURIComponent(row.challengeCode)}/`,
+    pollUrl: `/api/proof/challenges/${encodeURIComponent(row.challengeCode)}`,
+  }
+}
+
+export async function getLiveChallenge(challengeCode: string) {
+  const clean = challengeCode.trim()
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) return null
+
+  const [row] = await db
+    .select()
+    .from(identityChallenges)
+    .where(and(eq(identityChallenges.challengeCode, clean), gt(identityChallenges.retainUntil, new Date())))
+    .limit(1)
+  if (!row) return null
+
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(eq(identities.id, row.identityId))
+    .limit(1)
+  if (!identity) return null
+
+  const now = Date.now()
+  const effectiveStatus: 'pending' | 'fulfilled' | 'expired' =
+    row.status === 'fulfilled'
+      ? 'fulfilled'
+      : row.expiresAt.getTime() <= now
+        ? 'expired'
+        : 'pending'
+
+  const proof = (row.proofArtifact as unknown as VirviProofV1 | null) ?? null
+  return {
+    challengeCode: row.challengeCode,
+    status: effectiveStatus,
+    target: {
+      id: identity.id,
+      urn: identity.urn,
+      handle: identity.handle,
+      displayName: identity.displayName,
+      genesisFingerprint: identity.genesisFingerprint,
+      shortGenesisFingerprint: formatShortFingerprint(identity.genesisFingerprint),
+    },
+    purpose: row.purpose,
+    nonce: row.nonce,
+    context: row.context,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    fulfilledAt: row.consumedAt ? row.consumedAt.toISOString() : null,
+    proof,
+    proofShortCode: row.proofShortCode,
+    fragmentUrl: proof ? `${config.proof.issuer}/proof/verify/#proof=${encodeProofFragment(proof)}` : null,
+    verifyUrl: row.proofShortCode
+      ? `${config.proof.issuer}/proof/v/${encodeURIComponent(row.proofShortCode)}/`
+      : null,
+  }
+}
+
+export async function startLiveChallengeResponse(params: {
+  userId: string
+  challengeCode: string
+}) {
+  const clean = params.challengeCode.trim()
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) {
+    throw new ProofError(404, 'challenge_not_found', 'Challenge not found')
+  }
+
+  const [challenge] = await db
+    .select()
+    .from(identityChallenges)
+    .where(eq(identityChallenges.challengeCode, clean))
+    .limit(1)
+  if (!challenge) {
+    throw new ProofError(404, 'challenge_not_found', 'Challenge not found')
+  }
+
+  const [identity] = await db
+    .select()
+    .from(identities)
+    .where(eq(identities.id, challenge.identityId))
+    .limit(1)
+  if (!identity || identity.ownerUserId !== params.userId) {
+    throw new ProofError(
+      403,
+      'challenge_identity_mismatch',
+      'This live challenge is scoped to a different Virvi Proof identity that your account does not control',
+    )
+  }
+
+  if (challenge.consumedAt || challenge.status === 'fulfilled') {
+    throw new ProofError(409, 'challenge_already_used', 'This live challenge has already been fulfilled')
+  }
+  if (challenge.expiresAt.getTime() <= Date.now()) {
+    throw new ProofError(410, 'challenge_expired', 'This live challenge has expired')
+  }
+
+  const activeCreds = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.status, 'active'),
+        eq(identityCredentials.kind, 'webauthn'),
+      ),
+    )
+  if (activeCreds.length === 0) {
+    throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials')
+  }
+
+  const issuedAt = Math.floor(Date.now() / 1000)
+  const notBefore = issuedAt
+  const expiresAt = Math.max(issuedAt + 60, Math.floor(challenge.expiresAt.getTime() / 1000))
+  const proofId = randomUUID()
+  const hasContext = Object.keys(challenge.context ?? {}).length > 0
+
+  const proofClaims = {
+    version: 1 as const,
+    mode: 'live' as const,
+    issuer: config.proof.issuer,
+    rpId: config.proof.rpId,
+    identity: identity.urn,
+    handle: identity.handle,
+    purpose: challenge.purpose,
+    proofId,
+    challenge: challenge.nonce,
+    issuedAt,
+    notBefore,
+    expiresAt,
+    ...(hasContext ? { context: challenge.context } : {}),
+    signatureType: 'webauthn' as const,
+  }
+
+  const canonicalChallengeB64 = await computeProofChallengeV1(proofClaims)
+  const challengeBytes = base64UrlToBytes(canonicalChallengeB64)
+
+  const options = await generateAuthenticationOptions({
+    rpID: config.proof.rpId,
+    challenge: challengeBytes,
+    userVerification: 'required',
+    timeout: Math.min(CEREMONY_TTL_MS, Math.max(30_000, challenge.expiresAt.getTime() - Date.now())),
+    allowCredentials: activeCreds.map((c) => ({
+      id: c.credentialId,
+      transports: (c.transports as AuthenticatorTransportFuture[]) || undefined,
+    })),
+  })
+
+  const ceremonyExpiresAt = new Date(Math.min(Date.now() + CEREMONY_TTL_MS, challenge.expiresAt.getTime()))
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'live_challenge',
+      challengeHash: sha384Hex(options.challenge),
+      challenge: options.challenge,
+      actionContext: {
+        challengeCode: challenge.challengeCode,
+        challengeId: challenge.id,
+        proofClaims,
+      },
+      expiresAt: ceremonyExpiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    challengeCode: challenge.challengeCode,
+    expiresAt: ceremonyExpiresAt.toISOString(),
+    proofPreview: proofClaims,
+    options,
+  }
+}
+
+export async function completeLiveChallengeResponse(params: {
+  userId: string
+  challengeCode: string
+  ceremonyId: string
+  response: AuthenticationResponseJSON
+}) {
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
+    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
+  }
+
+  const cleanCode = params.challengeCode.trim()
+  const [challengeRow] = await db
+    .select({ id: identityChallenges.id, identityId: identityChallenges.identityId })
+    .from(identityChallenges)
+    .where(eq(identityChallenges.challengeCode, cleanCode))
+    .limit(1)
+  if (!challengeRow) {
+    throw new ProofError(404, 'challenge_not_found', 'Challenge not found')
+  }
+  const [targetIdentity] = await db
+    .select({ ownerUserId: identities.ownerUserId })
+    .from(identities)
+    .where(eq(identities.id, challengeRow.identityId))
+    .limit(1)
+  if (!targetIdentity || targetIdentity.ownerUserId !== params.userId) {
+    throw new ProofError(
+      403,
+      'challenge_identity_mismatch',
+      'This live challenge belongs to a different Virvi Proof identity',
+    )
+  }
+
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.purpose, 'live_challenge'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .returning()
+
+  if (!ceremony || !ceremony.identityId) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Signing ceremony expired or already used')
+  }
+
+  const ctx = ceremony.actionContext as {
+    challengeCode: string
+    challengeId: string
+    proofClaims: Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+  }
+  if (ctx.challengeCode !== cleanCode) {
+    throw new ProofError(403, 'challenge_mismatch', 'Signing ceremony does not match this live challenge')
+  }
+
+  const [cred] = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, ceremony.identityId),
+        eq(identityCredentials.credentialId, params.response.id),
+        eq(identityCredentials.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!cred) {
+    throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
+  }
+
+  let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+  try {
+    verification = await verifyAuthenticationResponse({
+      response: params.response,
+      expectedChallenge: ceremony.challenge,
+      expectedOrigin: config.proof.expectedOrigins,
+      expectedRPID: config.proof.rpId,
+      requireUserVerification: true,
+      credential: {
+        id: cred.credentialId,
+        publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
+        counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
+        transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
+      },
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
+    if (/counter/i.test(msg)) {
+      throw new ProofError(409, 'counter_regression', msg)
+    }
+    throw new ProofError(400, 'webauthn_verification_failed', msg)
+  }
+
+  if (!verification.verified || !verification.authenticationInfo.userVerified) {
+    throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+  }
+
+  const counterCheck = validateSignCount({
+    storageClass: cred.storageClass,
+    previousCount: cred.signCount,
+    newCount: verification.authenticationInfo.newCounter,
+  })
+  if (!counterCheck.ok) {
+    throw new ProofError(409, 'counter_regression', counterCheck.error)
+  }
+
+  const proof: VirviProofV1 = {
+    ...ctx.proofClaims,
+    credentialId: `cred_${cred.id}`,
+    keyFingerprint: cred.keyFingerprint,
+    assertion: {
+      authenticatorData: params.response.response.authenticatorData,
+      clientDataJSON: params.response.response.clientDataJSON,
+      signature: params.response.response.signature,
+      ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
+    },
+  }
+
+  // Self-verify assembled Live Proof mathematically before consuming the challenge
+  const manifest = await getPublicKeyManifest(proof.identity)
+  if (!manifest) {
+    throw new ProofError(404, 'identity_not_found', 'Identity manifest not found')
+  }
+  const selfCheck = await verifyProof(proof, {
+    manifest: manifest as unknown as PublicKeyManifestV1,
+    expectedOrigins: config.proof.expectedOrigins,
+    expectedRpId: config.proof.rpId,
+    expectedChallenge: proof.challenge,
+    expectedIdentity: proof.identity,
+  })
+  if (!selfCheck.cryptographicallyValid) {
+    throw new ProofError(
+      500,
+      'proof_self_check_failed',
+      `Issued live proof failed cryptographic self-check: ${selfCheck.errorCode}`,
+    )
+  }
+
+  const shortCode = randomBytes(17).toString('base64url')
+  const now = new Date()
+  const proofExpiresAt = new Date(proof.expiresAt * 1000)
+  const retainUntil = new Date(proofExpiresAt.getTime() + ARTIFACT_RETAIN_AFTER_EXPIRY_MS)
+
+  // Atomic single-use challenge consumption (race-safe under concurrent requests)
+  const [consumed] = await db
+    .update(identityChallenges)
+    .set({
+      status: 'fulfilled',
+      consumedAt: now,
+      proofArtifact: proof as unknown as Record<string, unknown>,
+      proofShortCode: shortCode,
+      fulfilledByCredentialId: cred.id,
+    })
+    .where(
+      and(
+        eq(identityChallenges.id, ctx.challengeId),
+        eq(identityChallenges.identityId, ceremony.identityId),
+        isNull(identityChallenges.consumedAt),
+        gt(identityChallenges.expiresAt, now),
+      ),
+    )
+    .returning()
+
+  if (!consumed) {
+    const [existing] = await db
+      .select({ consumedAt: identityChallenges.consumedAt, expiresAt: identityChallenges.expiresAt })
+      .from(identityChallenges)
+      .where(eq(identityChallenges.id, ctx.challengeId))
+      .limit(1)
+    if (existing?.consumedAt) {
+      throw new ProofError(409, 'challenge_already_used', 'This live challenge was already consumed')
+    }
+    throw new ProofError(410, 'challenge_expired', 'This live challenge has expired')
+  }
+
+  await db
+    .update(identityCredentials)
+    .set({ signCount: counterCheck.nextCount, lastUsedAt: now })
+    .where(eq(identityCredentials.id, cred.id))
+
+  await db.insert(identityProofArtifacts).values({
+    shortCode,
+    identityId: ceremony.identityId,
+    proofId: proof.proofId,
+    mode: 'live',
+    artifact: proof as unknown as Record<string, unknown>,
+    proofExpiresAt,
+    retainUntil,
+  })
+
+  return {
+    challengeCode: consumed.challengeCode,
+    status: 'fulfilled' as const,
+    proof,
+    shortCode,
+    fragmentUrl: `${config.proof.issuer}/proof/verify/#proof=${encodeProofFragment(proof)}`,
+    verifyUrl: `${config.proof.issuer}/proof/v/${encodeURIComponent(shortCode)}/`,
+  }
+}
+
+// ── 9. Server-Assisted Live Proof Verification (LIV-270) ───────────────────
+
+export async function verifyProofServerAssisted(params: {
+  proof: string | VirviProofV1
+  expectedChallenge?: string
+  expectedIdentity?: string
+  expectedRecipient?: string
+}) {
+  let rawIdentity: string | null = null
+  try {
+    const parsed = typeof params.proof === 'string' ? JSON.parse(params.proof) : params.proof
+    if (parsed && typeof parsed === 'object' && typeof (parsed as { identity?: unknown }).identity === 'string') {
+      rawIdentity = (parsed as { identity: string }).identity
+    }
+  } catch {
+    // Let verifyProof return INVALID_JSON
+  }
+
+  const profile = rawIdentity ? await getPublicProfile(rawIdentity) : null
+  const manifest = rawIdentity ? await getPublicKeyManifest(rawIdentity) : null
+
+  const verification = await verifyProof(params.proof, {
+    manifest: (manifest as unknown as PublicKeyManifestV1) ?? undefined,
+    expectedOrigins: config.proof.expectedOrigins,
+    expectedRpId: config.proof.rpId,
+    expectedChallenge: params.expectedChallenge?.trim() || undefined,
+    expectedIdentity: params.expectedIdentity?.trim() || undefined,
+  })
+
+  const expectedRecipient = params.expectedRecipient?.trim()
+  const actualRecipient = verification.proof?.context?.recipient?.trim()
+  const recipientMatch: 'matched' | 'mismatch' | 'not_checked' = !expectedRecipient
+    ? 'not_checked'
+    : actualRecipient && actualRecipient.toLowerCase() === expectedRecipient.toLowerCase()
+      ? 'matched'
+      : 'mismatch'
+
+  const expectedChallenge = params.expectedChallenge?.trim()
+  const challengeMatch: 'matched' | 'mismatch' | 'not_checked' = !expectedChallenge
+    ? 'not_checked'
+    : verification.proof?.challenge === expectedChallenge
+      ? 'matched'
+      : 'mismatch'
+
+  const incidentCount =
+    profile?.continuityLog.filter((e) => e.eventType === 'incident_notice').length ?? 0
+
+  return {
+    checkedAt: new Date().toISOString(),
+    registryFreshness: manifest ? ('live' as const) : ('unrecognized_identity' as const),
+    verification,
+    recipientMatch,
+    challengeMatch,
+    identity: profile
+      ? {
+          urn: profile.identity.urn,
+          handle: profile.identity.handle,
+          displayName: profile.identity.displayName,
+          genesisFingerprint: profile.identity.genesisFingerprint,
+          shortGenesisFingerprint: profile.identity.shortGenesisFingerprint,
+          status: profile.identity.status,
+          createdAt: profile.identity.createdAt,
+          continuityChainValid: profile.continuity.chainValid,
+          eventCount: profile.continuity.eventCount,
+          incidentCount,
+        }
+      : null,
   }
 }

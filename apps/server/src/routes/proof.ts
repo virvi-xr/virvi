@@ -7,10 +7,13 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import {
   ProofError,
+  completeLiveChallengeResponse,
   completeQuickProof,
+  createLiveChallenge,
   finishCredentialEnrollment,
   finishIdentityCreation,
   finishStepUp,
+  getLiveChallenge,
   getProofArtifactByShortCode,
   getPublicKeyManifest,
   getPublicProfile,
@@ -18,9 +21,11 @@ import {
   revokeCredential,
   startCredentialEnrollment,
   startIdentityCreation,
+  startLiveChallengeResponse,
   startQuickProof,
   startStepUp,
   updateIdentityProfile,
+  verifyProofServerAssisted,
   type StepUpAction,
 } from '../proof/service.js'
 
@@ -119,6 +124,117 @@ export default async function proofRoutes(app: FastifyInstance) {
         })
       }
       return reply.send(artifact)
+    },
+  )
+
+  // ── Live Challenge-Response & Public Verification (LIV-270) ─────────────
+
+  app.post<{
+    Body: {
+      target?: unknown
+      purpose?: unknown
+      platform?: unknown
+      recipient?: unknown
+      description?: unknown
+      ttlSeconds?: unknown
+    }
+  }>(
+    '/challenges',
+    { config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {}
+        const result = await createLiveChallenge({
+          target: body.target,
+          purpose: body.purpose,
+          platform: body.platform,
+          recipient: body.recipient,
+          description: body.description,
+          ttlSeconds: body.ttlSeconds,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { challengeCode: string } }>(
+    '/challenges/:challengeCode',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      reply.header('Referrer-Policy', 'no-referrer')
+      const challenge = await getLiveChallenge(request.params.challengeCode)
+      if (!challenge) {
+        return reply.status(404).send({
+          error: 'challenge_not_found',
+          message: 'Live challenge not found or expired',
+        })
+      }
+      return reply.send(challenge)
+    },
+  )
+
+  app.post<{ Params: { challengeCode: string } }>(
+    '/challenges/:challengeCode/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await startLiveChallengeResponse({
+          userId: request.user.id,
+          challengeCode: request.params.challengeCode,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { challengeCode: string }
+    Body: { ceremonyId?: string; response?: AuthenticationResponseJSON }
+  }>(
+    '/challenges/:challengeCode/respond',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const body = request.body ?? {}
+        const result = await completeLiveChallengeResponse({
+          userId: request.user.id,
+          challengeCode: request.params.challengeCode,
+          ceremonyId: body.ceremonyId ?? '',
+          response: body.response as AuthenticationResponseJSON,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: {
+      proof?: unknown
+      expectedChallenge?: string
+      expectedIdentity?: string
+      expectedRecipient?: string
+    }
+  }>(
+    '/proofs/verify',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const body = request.body ?? {}
+      if (body.proof === undefined || body.proof === null) {
+        return reply.status(400).send({ error: 'invalid_input', message: 'proof is required' })
+      }
+      const result = await verifyProofServerAssisted({
+        proof: body.proof as string,
+        expectedChallenge: typeof body.expectedChallenge === 'string' ? body.expectedChallenge : undefined,
+        expectedIdentity: typeof body.expectedIdentity === 'string' ? body.expectedIdentity : undefined,
+        expectedRecipient: typeof body.expectedRecipient === 'string' ? body.expectedRecipient : undefined,
+      })
+      return reply.send(result)
     },
   )
 

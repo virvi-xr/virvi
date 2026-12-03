@@ -1,18 +1,50 @@
 'use client'
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { loadPinnedIdentities, unpinIdentity, type PinnedIdentity } from '@/lib/proof'
+import {
+  exportTrustBookJson,
+  importTrustBookJson,
+  loadPinnedIdentities,
+  unpinIdentity,
+  type PinnedIdentity,
+} from '@/lib/proof'
 
 export default function ProofLandingPage() {
   const router = useRouter()
   const [query, setQuery] = useState('')
   const [pinned, setPinned] = useState<PinnedIdentity[]>([])
+  const [trustBookMsg, setTrustBookMsg] = useState<string | null>(null)
 
   useEffect(() => {
     setPinned(loadPinnedIdentities())
   }, [])
+
+  function handleExportTrustBook() {
+    const blob = new Blob([exportTrustBookJson()], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'virvi-proof-trust-book.json'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  function handleImportTrustBook(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    file
+      .text()
+      .then((text) => {
+        const merged = importTrustBookJson(text)
+        setPinned(merged)
+        setTrustBookMsg(`Imported Trust Book (${merged.length} pinned identities).`)
+      })
+      .catch((err) => {
+        setTrustBookMsg(err instanceof Error ? err.message : 'Invalid Trust Book JSON file')
+      })
+  }
 
   function handleLookup(e: FormEvent) {
     e.preventDefault()
@@ -80,16 +112,42 @@ export default function ProofLandingPage() {
           </form>
         </header>
 
-        {pinned.length > 0 && (
-          <section className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold text-white">Your Pinned Trusted Identities</h2>
-              <span className="text-xs text-gray-400">Stored locally in this browser</span>
+        <section className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold text-white">Your Browser Trust Book ({pinned.length})</h2>
+              <p className="mt-1 text-xs text-gray-400">
+                Pin immutable identity URNs, SHA-384 genesis fingerprints, and known key sets locally so lookalike
+                handles or unexpected key changes trigger an alert immediately.
+              </p>
             </div>
-            <p className="mt-1 text-sm text-gray-400">
-              Pinned identities track immutable identity URNs and SHA-384 genesis fingerprints so you never have to rely
-              on mutable display names or handles alone.
+            <div className="flex flex-wrap gap-2">
+              {pinned.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportTrustBook}
+                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+                >
+                  Export Trust Book JSON
+                </button>
+              )}
+              <label className="cursor-pointer rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800">
+                Import Trust Book JSON
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportTrustBook}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+          {trustBookMsg && <p className="mt-2 text-xs text-blue-300">{trustBookMsg}</p>}
+          {pinned.length === 0 ? (
+            <p className="mt-4 text-xs text-gray-500">
+              No identities pinned yet. Open any public Virvi Proof profile and click &ldquo;Pin Persistent ID&rdquo;.
             </p>
+          ) : (
             <ul className="mt-4 divide-y divide-gray-800">
               {pinned.map((p) => (
                 <li key={p.urn} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -124,8 +182,8 @@ export default function ProofLandingPage() {
                 </li>
               ))}
             </ul>
-          </section>
-        )}
+          )}
+        </section>
 
         <section className="mt-8 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-5">

@@ -3935,7 +3935,7 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'cascade' }),
-  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof'>().notNull(),
+  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof' | 'live_challenge'>().notNull(),
   challengeHash: text('challenge_hash').notNull().unique(),
   challenge: text('challenge').notNull(),
   actionContext: jsonb('action_context').$type<Record<string, unknown>>().notNull().default({}),
@@ -3972,4 +3972,32 @@ export const identityProofArtifacts = pgTable('identity_proof_artifacts', {
 }, (t) => ({
   identityIdx: index('identity_proof_artifacts_identity_idx').on(t.identityId, t.createdAt),
   retainIdx: index('identity_proof_artifacts_retain_idx').on(t.retainUntil),
+}))
+
+/**
+ * Live Challenge-Response requests for Virvi Proof (LIV-270).
+ * Recipients require no Virvi account to create or inspect a challenge.
+ * Challenges are single-use, atomically consumed, scoped to one identity & purpose,
+ * and carry >=256 bits of CSPRNG nonce bound into the signed proof artifact.
+ */
+export const identityChallenges = pgTable('identity_challenges', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** High-entropy (>=136-bit) URL-safe challenge reference code (redacted in HTTP logs). */
+  challengeCode: text('challenge_code').notNull().unique(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  purpose: text('purpose').notNull().default('identity-verification'),
+  /** >=256-bit CSPRNG nonce bound into VirviProofV1.challenge. */
+  nonce: text('nonce').notNull(),
+  context: jsonb('context').$type<{ platform?: string; recipient?: string; description?: string; url?: string }>().notNull().default({}),
+  status: text('status').$type<'pending' | 'fulfilled' | 'expired'>().notNull().default('pending'),
+  proofArtifact: jsonb('proof_artifact').$type<Record<string, unknown>>(),
+  proofShortCode: text('proof_short_code'),
+  fulfilledByCredentialId: uuid('fulfilled_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  retainUntil: timestamp('retain_until', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_challenges_identity_idx').on(t.identityId, t.createdAt),
+  retainIdx: index('identity_challenges_retain_idx').on(t.retainUntil),
 }))

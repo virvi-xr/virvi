@@ -98,7 +98,65 @@ export interface PinnedIdentity {
   displayName: string
   genesisFingerprint: string
   shortGenesisFingerprint: string
+  knownKeyFingerprints?: string[]
+  lastEventCount?: number
   pinnedAt: string
+}
+
+export interface TrustBookAlert {
+  severity: 'critical' | 'warning'
+  code: 'genesis_mismatch' | 'lookalike_handle' | 'new_keys_detected'
+  message: string
+}
+
+export interface LiveChallengeData {
+  challengeCode: string
+  status: 'pending' | 'fulfilled' | 'expired'
+  target: {
+    id?: string
+    urn: string
+    handle: string
+    displayName: string
+    genesisFingerprint: string
+    shortGenesisFingerprint: string
+  }
+  purpose: string
+  nonce: string
+  context: {
+    platform?: string
+    recipient?: string
+    description?: string
+    url?: string
+  }
+  expiresAt: string
+  createdAt: string
+  fulfilledAt?: string | null
+  challengeUrl?: string
+  pollUrl?: string
+  proof?: VirviProofV1 | null
+  proofShortCode?: string | null
+  fragmentUrl?: string | null
+  verifyUrl?: string | null
+}
+
+export interface ServerAssistedVerifyResponse {
+  checkedAt: string
+  registryFreshness: 'live' | 'unrecognized_identity'
+  verification: import('@virvixr/proof-verify').VerificationResult
+  recipientMatch: 'matched' | 'mismatch' | 'not_checked'
+  challengeMatch: 'matched' | 'mismatch' | 'not_checked'
+  identity: {
+    urn: string
+    handle: string
+    displayName: string
+    genesisFingerprint: string
+    shortGenesisFingerprint: string
+    status: string
+    createdAt: string
+    continuityChainValid: boolean
+    eventCount: number
+    incidentCount: number
+  } | null
 }
 
 const PINNED_STORAGE_KEY = 'virvi_proof_pinned_identities_v1'
@@ -137,6 +195,103 @@ export function unpinIdentity(urn: string): PinnedIdentity[] {
   return next
 }
 
+export function exportTrustBookJson(): string {
+  return JSON.stringify(
+    {
+      format: 'virvi-proof-trust-book-v1',
+      exportedAt: new Date().toISOString(),
+      pinnedIdentities: loadPinnedIdentities(),
+    },
+    null,
+    2,
+  )
+}
+
+export function importTrustBookJson(raw: string): PinnedIdentity[] {
+  const parsed = JSON.parse(raw) as { pinnedIdentities?: unknown }
+  const list = Array.isArray(parsed) ? parsed : parsed?.pinnedIdentities
+  if (!Array.isArray(list)) {
+    throw new Error('Invalid Trust Book JSON format')
+  }
+  const existing = loadPinnedIdentities()
+  const byUrn = new Map<string, PinnedIdentity>(existing.map((p) => [p.urn, p]))
+  for (const item of list) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as PinnedIdentity).urn === 'string' &&
+      typeof (item as PinnedIdentity).genesisFingerprint === 'string'
+    ) {
+      const p = item as PinnedIdentity
+      byUrn.set(p.urn, {
+        urn: p.urn,
+        handle: String(p.handle || ''),
+        displayName: String(p.displayName || p.handle || p.urn),
+        genesisFingerprint: p.genesisFingerprint,
+        shortGenesisFingerprint: p.shortGenesisFingerprint || p.genesisFingerprint.slice(0, 16),
+        knownKeyFingerprints: Array.isArray(p.knownKeyFingerprints) ? p.knownKeyFingerprints : undefined,
+        lastEventCount: typeof p.lastEventCount === 'number' ? p.lastEventCount : undefined,
+        pinnedAt: typeof p.pinnedAt === 'string' ? p.pinnedAt : new Date().toISOString(),
+      })
+    }
+  }
+  const merged = Array.from(byUrn.values())
+  savePinnedIdentities(merged)
+  return merged
+}
+
+/**
+ * Checks a live identity / manifest against the user's browser-local Trust Book.
+ * Flags genesis mismatches, lookalike handle collisions (same handle, different URN),
+ * and unexpected newly enrolled keys since the identity was pinned.
+ */
+export function evaluateTrustBook(input: {
+  urn: string
+  handle: string
+  genesisFingerprint: string
+  activeKeyFingerprints?: string[]
+}): { pinned: PinnedIdentity | null; alerts: TrustBookAlert[] } {
+  const list = loadPinnedIdentities()
+  const alerts: TrustBookAlert[] = []
+  const byUrn = list.find((p) => p.urn.toLowerCase() === input.urn.toLowerCase()) ?? null
+  const byHandle = list.find(
+    (p) =>
+      p.handle.toLowerCase() === input.handle.toLowerCase() &&
+      p.urn.toLowerCase() !== input.urn.toLowerCase(),
+  )
+
+  if (byHandle) {
+    alerts.push({
+      severity: 'critical',
+      code: 'lookalike_handle',
+      message: `Handle "@${input.handle}" is pinned in your Trust Book under a DIFFERENT persistent identity (${byHandle.urn}, ${byHandle.shortGenesisFingerprint}). Possible handle transfer or impersonation!`,
+    })
+  }
+
+  if (byUrn) {
+    if (byUrn.genesisFingerprint.toLowerCase() !== input.genesisFingerprint.toLowerCase()) {
+      alerts.push({
+        severity: 'critical',
+        code: 'genesis_mismatch',
+        message: 'Genesis Fingerprint does NOT match your pinned Trust Book record for this URN!',
+      })
+    }
+    if (byUrn.knownKeyFingerprints && input.activeKeyFingerprints) {
+      const knownSet = new Set(byUrn.knownKeyFingerprints)
+      const unseen = input.activeKeyFingerprints.filter((fp) => !knownSet.has(fp))
+      if (unseen.length > 0) {
+        alerts.push({
+          severity: 'warning',
+          code: 'new_keys_detected',
+          message: `${unseen.length} active signing key(s) were added since you pinned this identity. Review the continuity log and re-pin if expected.`,
+        })
+      }
+    }
+  }
+
+  return { pinned: byUrn, alerts }
+}
+
 async function proofJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     ...init,
@@ -172,6 +327,65 @@ export function fetchProofArtifactByShortCode(shortCode: string): Promise<{
   retainUntil: string
 }> {
   return proofJson(`/api/proof/artifacts/${encodeURIComponent(shortCode)}`)
+}
+
+export function createLiveChallenge(input: {
+  target: string
+  purpose?: string
+  platform?: string
+  recipient?: string
+  description?: string
+  ttlSeconds?: number
+}): Promise<LiveChallengeData> {
+  return proofJson('/api/proof/challenges', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function fetchLiveChallenge(challengeCode: string): Promise<LiveChallengeData> {
+  return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}`)
+}
+
+export async function respondToLiveChallenge(
+  token: string,
+  challengeCode: string,
+): Promise<{
+  challengeCode: string
+  status: 'fulfilled'
+  proof: VirviProofV1
+  shortCode: string
+  fragmentUrl: string
+  verifyUrl: string
+}> {
+  const started = await proofJson<{
+    ceremonyId: string
+    options: PublicKeyCredentialRequestOptionsJSON
+  }>(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/options`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({}),
+  })
+
+  const assertion = await startAuthentication({ optionsJSON: started.options })
+
+  return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/respond`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ ceremonyId: started.ceremonyId, response: assertion }),
+  })
+}
+
+export function verifyProofWithServer(input: {
+  proof: string | VirviProofV1
+  expectedChallenge?: string
+  expectedIdentity?: string
+  expectedRecipient?: string
+}): Promise<ServerAssistedVerifyResponse> {
+  return proofJson('/api/proof/proofs/verify', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
 }
 
 export async function generateQuickProof(

@@ -8,24 +8,40 @@ import {
   type PublicKeyManifestV1,
   type VerificationResult,
 } from '@virvixr/proof-verify'
+import VerificationReport from '@/components/proof/VerificationReport'
 import {
+  evaluateTrustBook,
   fetchProofArtifactByShortCode,
   fetchPublicManifest,
-  loadPinnedIdentities,
+  type TrustBookAlert,
 } from '@/lib/proof'
 
 export default function ProofVerifyPage() {
   const [proofText, setProofText] = useState('')
   const [manifestText, setManifestText] = useState('')
   const [useOfflineManifest, setUseOfflineManifest] = useState(false)
+  const [expectedChallenge, setExpectedChallenge] = useState('')
+  const [expectedRecipient, setExpectedRecipient] = useState('')
   const [verifying, setVerifying] = useState(false)
   const [result, setResult] = useState<VerificationResult | null>(null)
+  const [registryFreshness, setRegistryFreshness] = useState<'live' | 'offline_manifest' | 'unrecognized_identity'>('live')
+  const [checkedAt, setCheckedAt] = useState<string | null>(null)
+  const [incidentCount, setIncidentCount] = useState(0)
+  const [recipientMatch, setRecipientMatch] = useState<'matched' | 'mismatch' | 'not_checked'>('not_checked')
+  const [challengeMatch, setChallengeMatch] = useState<'matched' | 'mismatch' | 'not_checked'>('not_checked')
+  const [trustPinned, setTrustPinned] = useState(false)
+  const [trustAlerts, setTrustAlerts] = useState<TrustBookAlert[]>([])
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [pinWarning, setPinWarning] = useState<string | null>(null)
   const [sourceNote, setSourceNote] = useState<string | null>(null)
 
   const runVerification = useCallback(
-    async (rawProof: string, offlineMode: boolean, rawManifest: string) => {
+    async (
+      rawProof: string,
+      offlineMode: boolean,
+      rawManifest: string,
+      expChallenge: string,
+      expRecipient: string,
+    ) => {
       const trimmed = rawProof.trim()
       if (!trimmed) {
         setResult(null)
@@ -34,7 +50,8 @@ export default function ProofVerifyPage() {
       }
       setVerifying(true)
       setLoadError(null)
-      setPinWarning(null)
+      setTrustAlerts([])
+      setTrustPinned(false)
       try {
         let parsedId: string | null = null
         try {
@@ -60,37 +77,60 @@ export default function ProofVerifyPage() {
             setVerifying(false)
             return
           }
+          setRegistryFreshness('offline_manifest')
         } else if (parsedId) {
           try {
             manifest = await fetchPublicManifest(parsedId)
-          } catch (err) {
-            setResult(null)
-            setLoadError(
-              err instanceof Error
-                ? `Could not fetch identity public key manifest: ${err.message}`
-                : 'Could not fetch identity public key manifest',
-            )
-            setVerifying(false)
-            return
+            setRegistryFreshness('live')
+          } catch {
+            setRegistryFreshness('unrecognized_identity')
+            manifest = undefined
           }
         }
 
         const verified = await verifyProof(trimmed, {
           manifest,
+          expectedChallenge: expChallenge.trim() || undefined,
           expectedOrigins:
             typeof window !== 'undefined' && manifest?.issuer
               ? Array.from(new Set([manifest.issuer, window.location.origin]))
               : undefined,
         })
         setResult(verified)
+        setCheckedAt(new Date().toISOString())
+        setIncidentCount(
+          (manifest?.continuityLog ?? []).filter((e) => e.eventType === 'incident_notice').length,
+        )
+
+        const cleanExpChal = expChallenge.trim()
+        setChallengeMatch(
+          !cleanExpChal
+            ? 'not_checked'
+            : verified.proof?.challenge === cleanExpChal
+              ? 'matched'
+              : 'mismatch',
+        )
+        const cleanExpRec = expRecipient.trim()
+        const actualRec = verified.proof?.context?.recipient?.trim()
+        setRecipientMatch(
+          !cleanExpRec
+            ? 'not_checked'
+            : actualRec && actualRec.toLowerCase() === cleanExpRec.toLowerCase()
+              ? 'matched'
+              : 'mismatch',
+        )
 
         if (verified.proof && manifest) {
-          const pinned = loadPinnedIdentities().find((p) => p.urn === verified.proof!.identity)
-          if (pinned && pinned.genesisFingerprint !== manifest.identity.genesisFingerprint) {
-            setPinWarning(
-              'Warning: The Genesis Fingerprint of this identity does not match the fingerprint you previously pinned in this browser!',
-            )
-          }
+          const tb = evaluateTrustBook({
+            urn: manifest.identity.urn,
+            handle: manifest.identity.handle,
+            genesisFingerprint: manifest.identity.genesisFingerprint,
+            activeKeyFingerprints: manifest.credentials
+              .filter((c) => c.status === 'active')
+              .map((c) => c.keyFingerprint),
+          })
+          setTrustPinned(tb.pinned !== null)
+          setTrustAlerts(tb.alerts)
         }
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Verification failed unexpectedly')
@@ -111,7 +151,7 @@ export default function ProofVerifyPage() {
         const pretty = JSON.stringify(JSON.parse(decoded), null, 2)
         setProofText(pretty)
         setSourceNote('Loaded from self-contained #proof= URL fragment (never sent to Virvi servers).')
-        void runVerification(pretty, false, '')
+        void runVerification(pretty, false, '', '', '')
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Could not decode #proof= URL fragment')
       }
@@ -129,7 +169,7 @@ export default function ProofVerifyPage() {
           setSourceNote(
             'Loaded full signed JSON artifact from short reference link. Cryptographic verification ran locally in your browser.',
           )
-          return runVerification(pretty, false, '')
+          return runVerification(pretty, false, '', '', '')
         })
         .catch((err) => {
           setLoadError(err instanceof Error ? err.message : 'Short verification link not found or expired')
@@ -158,15 +198,8 @@ export default function ProofVerifyPage() {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    void runVerification(proofText, useOfflineManifest, manifestText)
+    void runVerification(proofText, useOfflineManifest, manifestText, expectedChallenge, expectedRecipient)
   }
-
-  const badgeStyles =
-    result?.overallStatus === 'valid'
-      ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200'
-      : result?.overallStatus === 'valid_expired' || result?.overallStatus === 'valid_not_yet_valid'
-        ? 'border-amber-700 bg-amber-950/60 text-amber-200'
-        : 'border-red-800 bg-red-950/60 text-red-200'
 
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
@@ -198,12 +231,6 @@ export default function ProofVerifyPage() {
           </div>
         )}
 
-        {pinWarning && (
-          <div role="alert" className="mt-4 rounded-xl border border-red-500 bg-red-950/70 p-4 text-sm text-red-100">
-            <strong>{pinWarning}</strong>
-          </div>
-        )}
-
         {loadError && (
           <div role="alert" className="mt-4 rounded-xl border border-red-800 bg-red-950/60 p-4 text-sm text-red-200">
             {loadError}
@@ -211,87 +238,18 @@ export default function ProofVerifyPage() {
         )}
 
         {result && (
-          <section className={`mt-6 rounded-2xl border p-6 ${badgeStyles}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-bold">{result.headline}</h2>
-              <span className="rounded-full bg-black/30 px-3 py-1 font-mono text-xs">
-                {result.cryptographicallyValid ? 'CRYPTOGRAPHICALLY AUTHENTIC' : result.errorCode || 'INVALID'}
-              </span>
-            </div>
-
-            {result.errorMessage && (
-              <p className="mt-2 text-sm opacity-90">{result.errorMessage}</p>
-            )}
-
-            {result.warnings.length > 0 && (
-              <ul className="mt-3 list-disc space-y-1 pl-5 text-xs opacity-90">
-                {result.warnings.map((w, idx) => (
-                  <li key={idx}>{w}</li>
-                ))}
-              </ul>
-            )}
-
-            {result.proof && (
-              <dl className="mt-5 grid gap-3 rounded-xl bg-black/30 p-4 text-xs sm:grid-cols-2">
-                <div>
-                  <dt className="text-gray-400">Persistent Identity</dt>
-                  <dd className="mt-0.5 font-mono text-white break-all">
-                    <Link
-                      href={`/proof/${encodeURIComponent(result.proof.identity)}/`}
-                      className="underline hover:text-blue-300"
-                    >
-                      {result.proof.identity}
-                    </Link>
-                    {result.proof.handle ? ` (@${result.proof.handle})` : ''}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-gray-400">Proof Mode &amp; Purpose</dt>
-                  <dd className="mt-0.5 text-white">
-                    {result.proof.mode === 'live' ? 'Live Challenge Proof' : 'Quick Proof'} ·{' '}
-                    <code className="text-blue-300">{result.proof.purpose}</code>
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-gray-400">Issued / Expires</dt>
-                  <dd className="mt-0.5 text-white">
-                    {new Date(result.proof.issuedAt * 1000).toLocaleString()} →{' '}
-                    {new Date(result.proof.expiresAt * 1000).toLocaleString()}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-gray-400">Signing Credential</dt>
-                  <dd className="mt-0.5 font-mono text-white">
-                    {result.details?.credentialLabel ? `${result.details.credentialLabel} · ` : ''}
-                    {result.details?.algorithm ?? 'WebAuthn'} ·{' '}
-                    {result.details?.storageClass === 'device_bound'
-                      ? 'Device-Bound'
-                      : result.details?.storageClass === 'synced'
-                        ? 'Synced Passkey'
-                        : 'Unknown'}
-                  </dd>
-                </div>
-                {result.proof.context?.recipient && (
-                  <div>
-                    <dt className="text-gray-400">Recipient</dt>
-                    <dd className="mt-0.5 text-white">{result.proof.context.recipient}</dd>
-                  </div>
-                )}
-                {result.proof.context?.platform && (
-                  <div>
-                    <dt className="text-gray-400">Platform</dt>
-                    <dd className="mt-0.5 text-white">{result.proof.context.platform}</dd>
-                  </div>
-                )}
-                {result.proof.context?.description && (
-                  <div className="sm:col-span-2">
-                    <dt className="text-gray-400">Bound Context Description</dt>
-                    <dd className="mt-0.5 text-white">{result.proof.context.description}</dd>
-                  </div>
-                )}
-              </dl>
-            )}
-          </section>
+          <div className="mt-6">
+            <VerificationReport
+              result={result}
+              registryFreshness={registryFreshness}
+              checkedAt={checkedAt}
+              recipientMatch={recipientMatch}
+              challengeMatch={challengeMatch}
+              incidentCount={incidentCount}
+              trustBookPinned={trustPinned}
+              trustBookAlerts={trustAlerts}
+            />
+          </div>
         )}
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-5 rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
@@ -315,9 +273,38 @@ export default function ProofVerifyPage() {
               rows={8}
               value={proofText}
               onChange={(e) => setProofText(e.target.value)}
-              placeholder='Paste Virvi Proof v1 JSON here ({"version":1,"mode":"quick",...})'
+              placeholder='Paste Virvi Proof v1 JSON here ({"version":1,"mode":"live",...})'
               className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-950 p-3 font-mono text-xs text-white placeholder-gray-500"
             />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="expected-challenge-input" className="block text-xs font-medium text-gray-300">
+                Optional Expected Challenge Nonce
+              </label>
+              <input
+                id="expected-challenge-input"
+                type="text"
+                value={expectedChallenge}
+                onChange={(e) => setExpectedChallenge(e.target.value)}
+                placeholder="Verify proof answers a specific challenge nonce"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="expected-recipient-input" className="block text-xs font-medium text-gray-300">
+                Optional Expected Recipient
+              </label>
+              <input
+                id="expected-recipient-input"
+                type="text"
+                value={expectedRecipient}
+                onChange={(e) => setExpectedRecipient(e.target.value)}
+                placeholder="e.g. @alice (flags recipient mismatch)"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
+              />
+            </div>
           </div>
 
           <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">

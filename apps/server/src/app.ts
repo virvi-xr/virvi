@@ -134,6 +134,8 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/app-signed-in\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
     .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
+    // Virvi Proof challenge codes and short proof reference codes (LIV-270)
+    .replace(/^(\/(?:api\/proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'
@@ -567,6 +569,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     }
     app.get('/proof/:handle', proofPage)
     app.get('/proof/:handle/', proofPage)
+    // Virvi Proof live challenges (/proof/challenge/<code>) & short verification links (/proof/v/<code>, LIV-270)
+    app.get('/proof/challenge/:code', (_request, reply) => reply.sendFile('proof/challenge/_/index.html'))
+    app.get('/proof/challenge/:code/', (_request, reply) => reply.sendFile('proof/challenge/_/index.html'))
+    app.get('/proof/v/:code', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
+    app.get('/proof/v/:code/', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
 
     // Hyperfy pairing approval links (/pair/<code>): same single page, at pair/_/ (the API lives under /api/hyperfy/pair)
     app.get('/pair/:code', (_request, reply) => reply.sendFile('pair/_/index.html'))

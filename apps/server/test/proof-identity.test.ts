@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { identitySecurityEvents } from '../src/db/schema.js'
 import { assertProofConfig, config, proofConfigFrom } from '../src/config.js'
+import { redactPairingCode } from '../src/app.js'
 import { canonicalJson, verifyEventChain } from '../src/proof/canonical.js'
 import { validateHandle } from '../src/proof/handles.js'
 import { resetDb } from './helpers/db.js'
@@ -660,5 +661,165 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     expect(shortRes.statusCode).toBe(200)
     expect(shortRes.headers['cache-control']).toBe('no-store')
     expect(shortRes.json().proof).toEqual(issued.proof)
+  })
+
+  it('supports unauthenticated Live Challenge-Response, atomic single-use race safety, server-assisted verify, and URL log redaction (LIV-270)', async () => {
+    // Log redaction check for sensitive challenge/short-link codes
+    expect(redactPairingCode('/api/proof/challenges/abc123SECRET')).toBe('/api/proof/challenges/:code')
+    expect(redactPairingCode('/api/proof/artifacts/xyz789SECRET')).toBe('/api/proof/artifacts/:code')
+    expect(redactPairingCode('/proof/challenge/abc123SECRET/')).toBe('/proof/challenge/:code/')
+    expect(redactPairingCode('/proof/v/xyz789SECRET/')).toBe('/proof/v/:code/')
+
+    const alice = await createUser()
+    const bob = await createUser()
+    const aliceJwt = tokenFor(alice)
+    const bobJwt = tokenFor(bob)
+    const aliceKey = new SoftwareAuthenticator({ backupEligible: true, backupState: true })
+    const created = await createIdentity(aliceJwt, aliceKey, 'live-alice', 'Live Alice')
+
+    // 1. Unauthenticated recipient creates a Live Challenge targeting Alice
+    const chalRes = await app.inject({
+      method: 'POST',
+      url: '/api/proof/challenges',
+      payload: {
+        target: 'live-alice',
+        purpose: 'identity-verification',
+        platform: 'discord',
+        recipient: 'bob-recipient',
+        description: 'Confirming identity before sponsor wire',
+        ttlSeconds: 300,
+      },
+    })
+    expect(chalRes.statusCode).toBe(201)
+    expect(chalRes.headers['cache-control']).toBe('no-store')
+    const chal = chalRes.json()
+    expect(chal.status).toBe('pending')
+    expect(chal.nonce.length).toBeGreaterThanOrEqual(43) // >= 256 bits
+    expect(chal.challengeUrl).toContain(`/proof/challenge/${chal.challengeCode}/`)
+
+    // 2. Unauthenticated GET returns Referrer-Policy: no-referrer & pending status
+    const pollBefore = await app.inject({
+      method: 'GET',
+      url: `/api/proof/challenges/${chal.challengeCode}`,
+    })
+    expect(pollBefore.statusCode).toBe(200)
+    expect(pollBefore.headers['referrer-policy']).toBe('no-referrer')
+    expect(pollBefore.headers['cache-control']).toBe('no-store')
+    expect(pollBefore.json().status).toBe('pending')
+
+    // 3. Bob (who does not own Alice's identity) cannot fulfill Alice's challenge
+    const bobOpt = await app.inject({
+      method: 'POST',
+      url: `/api/proof/challenges/${chal.challengeCode}/options`,
+      headers: { authorization: `Bearer ${bobJwt}` },
+    })
+    expect(bobOpt.statusCode).toBe(403)
+    expect(bobOpt.json().error).toBe('challenge_identity_mismatch')
+
+    // 4. Concurrency race test: two simultaneous respond attempts — EXACTLY ONE succeeds (201), the other gets 409
+    const opt1 = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/challenges/${chal.challengeCode}/options`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+      })
+    ).json()
+    const opt2 = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/challenges/${chal.challengeCode}/options`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+      })
+    ).json()
+
+    const resp1 = aliceKey.createAuthenticationResponse({ challenge: opt1.options.challenge, origin, rpId, uv: true })
+    const resp2 = aliceKey.createAuthenticationResponse({ challenge: opt2.options.challenge, origin, rpId, uv: true })
+
+    const [r1, r2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/api/proof/challenges/${chal.challengeCode}/respond`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { ceremonyId: opt1.ceremonyId, response: resp1 },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/proof/challenges/${chal.challengeCode}/respond`,
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { ceremonyId: opt2.ceremonyId, response: resp2 },
+      }),
+    ])
+
+    const statuses = [r1.statusCode, r2.statusCode].sort()
+    expect(statuses).toEqual([201, 409])
+    const winner = (r1.statusCode === 201 ? r1 : r2).json()
+    expect(winner.status).toBe('fulfilled')
+    expect(winner.proof.mode).toBe('live')
+    expect(winner.proof.challenge).toBe(chal.nonce)
+    expect(winner.verifyUrl).toContain(`/proof/v/${winner.shortCode}/`)
+
+    // 5. Recipient polls without auth and independently verifies offline against manifest + nonce
+    const pollAfter = await app.inject({
+      method: 'GET',
+      url: `/api/proof/challenges/${chal.challengeCode}`,
+    })
+    expect(pollAfter.statusCode).toBe(200)
+    expect(pollAfter.json().status).toBe('fulfilled')
+    const returnedProof = pollAfter.json().proof
+
+    const manifest = (
+      await app.inject({ method: 'GET', url: '/api/proof/profiles/live-alice/manifest.json' })
+    ).json() as PublicKeyManifestV1
+
+    const verified = await verifyProof(returnedProof, {
+      manifest,
+      expectedChallenge: chal.nonce,
+      expectedIdentity: created.identity.urn,
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+    })
+    expect(verified.overallStatus).toBe('valid')
+    expect(verified.cryptographicallyValid).toBe(true)
+
+    // Wrong expectedChallenge is rejected cleanly
+    const wrongChal = await verifyProof(returnedProof, {
+      manifest,
+      expectedChallenge: 'wrong-nonce-' + 'x'.repeat(32),
+      expectedOrigins: config.proof.expectedOrigins,
+      expectedRpId: config.proof.rpId,
+    })
+    expect(wrongChal.overallStatus).toBe('invalid')
+    expect(wrongChal.errorCode).toBe('CHALLENGE_MISMATCH')
+
+    // 6. Server-assisted verification returns live freshness, recipientMatch, and challengeMatch
+    const serverVerifyOk = await app.inject({
+      method: 'POST',
+      url: '/api/proof/proofs/verify',
+      payload: {
+        proof: returnedProof,
+        expectedChallenge: chal.nonce,
+        expectedIdentity: created.identity.urn,
+        expectedRecipient: 'bob-recipient',
+      },
+    })
+    expect(serverVerifyOk.statusCode).toBe(200)
+    expect(serverVerifyOk.json()).toMatchObject({
+      registryFreshness: 'live',
+      recipientMatch: 'matched',
+      challengeMatch: 'matched',
+      verification: { overallStatus: 'valid', cryptographicallyValid: true },
+      identity: { urn: created.identity.urn, handle: 'live-alice', continuityChainValid: true, incidentCount: 0 },
+    })
+
+    const serverVerifyMismatch = await app.inject({
+      method: 'POST',
+      url: '/api/proof/proofs/verify',
+      payload: {
+        proof: returnedProof,
+        expectedRecipient: 'different-person',
+      },
+    })
+    expect(serverVerifyMismatch.statusCode).toBe(200)
+    expect(serverVerifyMismatch.json().recipientMatch).toBe('mismatch')
   })
 })

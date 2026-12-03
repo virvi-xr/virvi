@@ -13,7 +13,7 @@ import {
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
-  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
+  identities, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -252,10 +252,14 @@ async function fixtures() {
   const [bProofCred] = await db.insert(identityCredentials).values({
     identityId: bProofIdentity.id, credentialId: 'b-cred-1', label: 'B Key', algorithm: 'ES256', publicKeyCose: 'AAAA', keyFingerprint: 'b'.repeat(96), isGenesis: true,
   }).returning()
+  const [bProofChallenge] = await db.insert(identityChallenges).values({
+    challengeCode: 'b-challenge-code-1234567890', identityId: bProofIdentity.id, purpose: 'identity-verification', nonce: 'n'.repeat(43),
+    expiresAt: new Date(Date.now() + 300_000), retainUntil: new Date(Date.now() + 86_400_000),
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -682,6 +686,8 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/credentials/enroll/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', response: { id: 'x', response: {} } }) },
   { route: 'POST /api/proof/identities/:id/credentials/:credentialId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofCred.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
   { route: 'PATCH /api/proof/identities/:id', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}`, body: () => ({ stepUpToken: 'fake', displayName: 'Pwned' }) },
+  { route: 'POST /api/proof/challenges/:challengeCode/options', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/options`, body: () => ({}) },
+  { route: 'POST /api/proof/challenges/:challengeCode/respond', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/respond`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -689,6 +695,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
   'GET /api/proof/artifacts/:shortCode': 'the high-entropy (>=132-bit) short code is the reference to fetch an opt-in signed proof artifact (LIV-269)',
+  'GET /api/proof/challenges/:challengeCode': 'the high-entropy (>=136-bit) challenge code is the auth for recipients and signers to poll public challenge state (LIV-270)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
   'GET /api/public/events/:id': "public: one listing from a public source (a platform's calendar or an admin-shared one), owned by no account; private calendars' listings are 404 (LIV-244)",
@@ -747,7 +754,7 @@ const TABLES = [
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
-  identities, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
+  identities, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))
