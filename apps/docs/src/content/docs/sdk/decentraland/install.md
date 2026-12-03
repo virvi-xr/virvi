@@ -18,6 +18,29 @@ npx @virvixr/dcl install
 
 Version 2 is a rewrite and isn't compatible with the 0.x (SDK 6) API.
 
+## Moving from vlm-dcl
+
+Virvi was called Virtual Land Manager (VLM) until October 2026, and its package was `vlm-dcl`. That package is no longer updated, and the server it connects to (`api.vlm.gg`) is gone, so a scene that uses it can't reach Virvi. If your scene, or an agent working on it, installed `vlm-dcl`, switch it to `@virvixr/dcl`:
+
+```bash
+npm uninstall vlm-dcl
+npm install @virvixr/dcl
+npx @virvixr/dcl install
+```
+
+Then change `from 'vlm-dcl'` to `from '@virvixr/dcl'` and rename what you import. Nothing else in your code changes.
+
+| vlm-dcl | @virvixr/dcl |
+|---|---|
+| `createVLM` | `createVirvi` |
+| `startVLMAnalytics`, `stopVLMAnalytics` | `startVirviAnalytics`, `stopVirviAnalytics` |
+| `startVLMManager` | `startVirviManager` |
+| `VLMSmartItem`, `VLMSmartItemProps`, `VLMManagerOptions` | `VirviSmartItem`, `VirviSmartItemProps`, `VirviManagerOptions` |
+| Types `VLM`, `VLMInitConfig`, `VLMStorage` | `Virvi`, `VirviInitConfig`, `VirviStorage` |
+| CLI `vlm-dcl install`, `vlm-dcl sync` | `virvi-dcl install`, `virvi-dcl sync` (or `npx @virvixr/dcl …`) |
+
+A scene added with **Import** on the Scenes page is switched for you.
+
 ## Basic usage
 
 ```typescript

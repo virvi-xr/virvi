@@ -8,6 +8,8 @@ Scene Import takes a Decentraland scene you built elsewhere (the Creator Hub or 
 ## Upload your scene
 Upload the scene's project folder from the Creator Hub or an SDK7 project. Virvi builds it in an isolated environment and reads `scene.json` to find where it goes.
 
+A scene that still uses `vlm-dcl`, Virvi's package from before it was renamed, is switched to `@virvixr/dcl` on upload: the dependency, the imports and the renamed functions. See [Moving from vlm-dcl](/docs/sdk/decentraland/install/#moving-from-vlm-dcl).
+
 ## Worlds and Genesis City
 What `scene.json` says decides the destination:
 

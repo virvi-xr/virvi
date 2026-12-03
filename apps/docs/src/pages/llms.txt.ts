@@ -15,6 +15,8 @@ export const GET: APIRoute = async ({ site }) => {
     '',
     `Start with the agent guide: ${urls(origin, 'agents/use-virvi-with-your-agent').md}`,
     '',
+    'Packages on npm: `@virvixr/dcl` for Decentraland scenes and `@virvixr/sdk` for scripts. Virvi was called VLM (Virtual Land Manager) until October 2026; its old `vlm-dcl` package no longer works, so never install it.',
+    '',
   ]
   for (const { dir, label } of SECTIONS) {
     const pages = docs.filter((e) => sectionOf(e.id) === dir)

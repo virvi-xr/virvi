@@ -217,3 +217,26 @@ describe('installVirvi', () => {
     })
   })
 })
+
+describe('installVirvi on a scene that uses the old vlm-dcl package', () => {
+  it('moves imports, names, the dependency and CLI scripts to @virvixr/dcl, without a second createVirvi', async () => {
+    const pk = JSON.stringify({ name: 's', scripts: { sync: 'vlm-dcl sync', other: 'my-vlm-dcl-x' }, dependencies: { 'vlm-dcl': '^2.4.0', keep: '1.0.0' } }, null, 2)
+    const main = "import { createVLM, type VLM } from 'vlm-dcl'\nlet vlm: VLM\nexport async function main() {\n  vlm = await createVLM()\n}\n"
+    const script = "import { startVLMManager, VLMSmartItem } from \"vlm-dcl\"\nexport class S { item?: VLMSmartItem; start(e: any) { startVLMManager(e) } }\n"
+    const r = await installVirvi(folder({ 'package.json': pk, 'src/index.ts': main, 'assets/scene/Scripts/VLMManager.ts': script }))
+    const p = JSON.parse(text(r.files, 'package.json'))
+    expect(p.dependencies).toEqual({ keep: '1.0.0', '@virvixr/dcl': VIRVI_DCL_RANGE })
+    expect(p.scripts).toEqual({ sync: 'virvi-dcl sync', other: 'my-vlm-dcl-x' })
+    expect(text(r.files, 'src/index.ts')).toBe("import { createVirvi, type Virvi } from '@virvixr/dcl'\nlet vlm: Virvi\nexport async function main() {\n  vlm = await createVirvi()\n}\n")
+    expect(text(r.files, 'assets/scene/Scripts/VLMManager.ts')).toBe("import { startVirviManager, VirviSmartItem } from \"@virvixr/dcl\"\nexport class S { item?: VirviSmartItem; start(e: any) { startVirviManager(e) } }\n")
+    expect(r.alreadyInstalled).toBe(true)
+    expect(r.changed.sort()).toEqual(['assets/scene/Scripts/VLMManager.ts', 'images/virvi/hud-v.png', 'package.json', 'src/index.ts'])
+  })
+
+  it('leaves files that only mention VLM without importing vlm-dcl alone', async () => {
+    const other = "// VLM was here\nexport const VLM = 1\n"
+    const r = await installVirvi(folder({ 'package.json': pkg(), 'src/index.ts': 'export function main() {}\n', 'src/other.ts': other }))
+    expect(text(r.files, 'src/other.ts')).toBe(other)
+    expect(r.changed).not.toContain('src/other.ts')
+  })
+})

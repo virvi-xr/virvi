@@ -2,6 +2,8 @@
 
 A platform for managing metaverse presence across multiple virtual worlds from a single interface. One person can deploy worlds, run live events, place 3D assets, control video streams, and monitor analytics across Decentraland, Hyperfy, and any future platform.
 
+**Adding Virvi to a Decentraland scene?** Install [`@virvixr/dcl`](https://www.npmjs.com/package/@virvixr/dcl) and follow [Decentraland Setup](https://virvi.io/docs/sdk/decentraland/install/). Virvi was called VLM (Virtual Land Manager) until October 2026; the old `vlm-dcl` package no longer works.
+
 ## What It Does
 
 - **Web dashboard** — configure scene elements (video screens, images, 3D models, sounds, widgets) with position, rotation, scale, and behavior

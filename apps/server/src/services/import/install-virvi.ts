@@ -205,6 +205,51 @@ const lower = (a: Version, b: Version) => {
   return false
 }
 
+/** Virvi's package before the rename (Virtual Land Manager). It talks to api.vlm.gg, which no longer answers. */
+export const OLD_PACKAGE = 'vlm-dcl'
+
+/** vlm-dcl's exports and the @virvixr/dcl names they became. */
+export const OLD_NAMES: ReadonlyArray<[string, string]> = [
+  ['createVLM', 'createVirvi'],
+  ['startVLMAnalytics', 'startVirviAnalytics'],
+  ['stopVLMAnalytics', 'stopVirviAnalytics'],
+  ['startVLMManager', 'startVirviManager'],
+  ['VLMSmartItemProps', 'VirviSmartItemProps'],
+  ['VLMSmartItem', 'VirviSmartItem'],
+  ['VLMManagerOptions', 'VirviManagerOptions'],
+  ['VLMInitConfig', 'VirviInitConfig'],
+  ['VLMStorage', 'VirviStorage'],
+  ['VLM', 'Virvi'],
+]
+
+/**
+ * A source that imports vlm-dcl, moved to @virvixr/dcl: the module name in quotes and vlm-dcl's export names, wherever
+ * they appear in that file. Null when the file doesn't import vlm-dcl.
+ */
+export function fromOldPackage(src: string): string | null {
+  const m = maskSource(src)
+  const imports = importStatements(src, m).some((st) => st.specifier === OLD_PACKAGE)
+  const quoted = new RegExp(`(['"\`])${OLD_PACKAGE}\\1`, 'g')
+  const required = new RegExp(`(?:require|import)\\s*\\(\\s*['"\`]${OLD_PACKAGE}['"\`]`).test(src)
+  if (!imports && !required) return null
+  let out = src.replace(quoted, `$1${PACKAGE}$1`)
+  for (const [from, to] of OLD_NAMES) out = out.replace(new RegExp(`(?<![\\w$])${from}(?![\\w$])`, 'g'), to)
+  return out
+}
+
+/** package.json scripts that ran vlm-dcl's CLI, which @virvixr/dcl calls virvi-dcl. */
+function renameOldCli(pkg: Record<string, unknown>): boolean {
+  const scripts = pkg.scripts
+  if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return false
+  let edited = false
+  for (const [k, v] of Object.entries(scripts as Record<string, unknown>)) {
+    if (typeof v !== 'string') continue
+    const next = v.replace(/(?<![\w@/.-])vlm-dcl(?![\w.-])/g, 'virvi-dcl')
+    if (next !== v) { (scripts as Record<string, unknown>)[k] = next; edited = true }
+  }
+  return edited
+}
+
 function withDependency(pkgText: string | undefined): string | null {
   let pkg: Record<string, unknown> = {}
   if (pkgText !== undefined) {
@@ -215,6 +260,8 @@ function withDependency(pkgText: string | undefined): string | null {
   }
   const want = minVersion(VIRVI_DCL_RANGE)!
   const obj = (k: string) => (pkg[k] && typeof pkg[k] === 'object' && !Array.isArray(pkg[k]) ? (pkg[k] as Record<string, unknown>) : undefined)
+  let edited = renameOldCli(pkg)
+  for (const o of ['dependencies', 'devDependencies'].map(obj)) if (o && OLD_PACKAGE in o) { delete o[OLD_PACKAGE]; edited = true }
   const holders = ['dependencies', 'devDependencies'].map(obj).filter((o): o is Record<string, unknown> => !!o && PACKAGE in o)
   if (holders.length === 0) {
     const deps = obj('dependencies')
@@ -222,7 +269,6 @@ function withDependency(pkgText: string | undefined): string | null {
     else pkg.dependencies = { [PACKAGE]: VIRVI_DCL_RANGE }
     return JSON.stringify(pkg, null, 2) + '\n'
   }
-  let edited = false
   for (const h of holders) {
     const have = typeof h[PACKAGE] === 'string' ? minVersion(h[PACKAGE] as string) : null
     if (have && !lower(have, want)) continue
@@ -274,7 +320,7 @@ function withCreateVirvi(src: string): string | null {
 
 /**
  * Edits an uploaded scene so it runs Virvi: the `@virvixr/dcl` dependency, `void createVirvi()` first in `main()`,
- * and the HUD icon. A scene that already starts Virvi (virviPresent) gets no code edit, only the dependency range and
+ * and the HUD icon. A scene on the old `vlm-dcl` package is moved to `@virvixr/dcl` first (imports, names, dependency). A scene that already starts Virvi (virviPresent) gets no code edit, only the dependency range and
  * the icon, and `alreadyInstalled`. Returns a new file map (the input is untouched) and the edited paths.
  */
 export async function installVirvi(folder: SceneFolder): Promise<{ files: Map<string, Uint8Array>; changed: string[]; alreadyInstalled: boolean }> {
@@ -286,6 +332,13 @@ export async function installVirvi(folder: SceneFolder): Promise<{ files: Map<st
 
   const mainPath = MAIN_FILES.find((p) => files.has(p))
   if (!mainPath) throw new ImportError(422, 'no_main', 'The scene has no src/index.ts to add Virvi to.')
+  for (const [path, bytes] of files) {
+    if (!SOURCE_FILE.test(path)) continue
+    let text: string
+    try { text = strict.decode(bytes) } catch { continue }
+    const moved = fromOldPackage(text)
+    if (moved !== null && moved !== text) { files.set(path, enc.encode(moved)); changed.push(path) }
+  }
   let source: string
   try { source = strict.decode(files.get(mainPath)!) } catch { throw new ImportError(422, 'bad_source_encoding', `${mainPath} is not valid UTF-8 text.`) }
   const sources = new Map<string, string>()
@@ -296,7 +349,7 @@ export async function installVirvi(folder: SceneFolder): Promise<{ files: Map<st
   const pkgBytes = files.get('package.json')
   const pkgText = withDependency(pkgBytes && dec.decode(pkgBytes))
   if (pkgText !== null) { files.set('package.json', enc.encode(pkgText)); changed.push('package.json') }
-  if (edited !== null) { files.set(mainPath, enc.encode(edited)); changed.push(mainPath) }
+  if (edited !== null) { files.set(mainPath, enc.encode(edited)); if (!changed.includes(mainPath)) changed.push(mainPath) }
 
   const icon = (await runtimeFiles()).get(HUD_ICON)
   if (!icon) throw new Error(`Runtime is missing ${HUD_ICON}`)
