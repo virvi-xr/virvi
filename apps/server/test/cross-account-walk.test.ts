@@ -13,7 +13,7 @@ import {
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
-  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts } from '../src/db/schema.js'
+  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests } from '../src/db/schema.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -260,10 +260,20 @@ async function fixtures() {
     identityId: bProofIdentity.id, kind: 'ethereum', externalId: b.wallet!.toLowerCase(), displayLabel: b.wallet!,
     verificationMethod: 'siwe_eip4361', status: 'active',
   }).returning()
+  const [bProofRecoveryMethod] = await db.insert(identityRecoveryMethods).values({
+    identityId: bProofIdentity.id, kind: 'offline_root_key', label: 'B Recovery Kit', algorithm: 'Ed25519',
+    publicKeyJwk: { kty: 'OKP', crv: 'Ed25519', x: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' },
+    keyFingerprint: 'c'.repeat(96), status: 'active',
+  }).returning()
+  const [bProofRecoveryRequest] = await db.insert(identityRecoveryRequests).values({
+    identityId: bProofIdentity.id, recoveryMethodId: bProofRecoveryMethod.id, initiatedByUserId: b.id,
+    status: 'pending_hold', reason: 'B lost device', challengeNonce: 'r'.repeat(43), recoverySignature: {},
+    holdHours: 48, executableAt: new Date(Date.now() + 48 * H), expiresAt: new Date(Date.now() + 120 * H),
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -698,6 +708,18 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/compromise', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/compromise`, body: () => ({ stepUpToken: 'fake', note: 'pwn' }) },
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/attach-beat-reissue', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/attach-beat-reissue`, body: (f) => ({ beatReissueRequestId: f.reissueRequest.id }) },
+  // Virvi Proof Security Policy, Offline Recovery & Portability Export (LIV-272)
+  { route: 'PATCH /api/proof/identities/:id/policy', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/policy`, body: () => ({ stepUpToken: 'fake', recoveryHoldHours: 24 }) },
+  { route: 'POST /api/proof/identities/:id/incidents', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/incidents`, body: () => ({ stepUpToken: 'fake', title: 'pwn', description: 'pwn' }) },
+  { route: 'POST /api/proof/identities/:id/recovery-methods/start', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery-methods/start`, body: () => ({ stepUpToken: 'fake' }) },
+  { route: 'POST /api/proof/identities/:id/recovery-methods/complete', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery-methods/complete`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', algorithm: 'Ed25519', publicKeyJwk: {}, signature: 'x' }) },
+  { route: 'POST /api/proof/identities/:id/recovery-methods/:methodId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery-methods/${f.bProofRecoveryMethod.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'POST /api/proof/identities/:id/recovery/challenge', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/challenge`, body: (f) => ({ recoveryMethodId: f.bProofRecoveryMethod.id }) },
+  { route: 'POST /api/proof/identities/:id/recovery/initiate', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/initiate`, body: () => ({ ceremonyId: crypto.randomUUID(), signature: 'x' }) },
+  { route: 'POST /api/proof/identities/:id/recovery/:requestId/object', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/object`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/options`, body: () => ({ signature: 'x' }) },
+  { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
+  { route: 'GET /api/proof/identities/:id/export.zip', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/export.zip` },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -764,7 +786,7 @@ const TABLES = [
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
-  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts,
+  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))

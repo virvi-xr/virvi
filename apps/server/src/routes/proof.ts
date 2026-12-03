@@ -11,25 +11,36 @@ import {
   completeExternalBinding,
   completeLiveChallengeResponse,
   completeQuickProof,
+  completeRecoveryMethodEnrollment,
   createLiveChallenge,
+  exportIdentityArchive,
   finishCredentialEnrollment,
   finishIdentityCreation,
+  finishRecoveryCompletion,
   finishStepUp,
   getLiveChallenge,
   getProofArtifactByShortCode,
   getPublicKeyManifest,
   getPublicProfile,
+  initiateTimeDelayedRecovery,
   listUserIdentities,
+  objectToRecoveryRequest,
+  publishIncidentNotice,
   reportCompromisedBinding,
   revokeCredential,
   revokeExternalBinding,
+  revokeRecoveryMethod,
   startCredentialEnrollment,
   startExternalBinding,
   startIdentityCreation,
   startLiveChallengeResponse,
   startQuickProof,
+  startRecoveryChallenge,
+  startRecoveryCompletion,
+  startRecoveryMethodEnrollment,
   startStepUp,
   updateIdentityProfile,
+  updateSecurityPolicy,
   verifyProofServerAssisted,
   type StepUpAction,
 } from '../proof/service.js'
@@ -304,7 +315,14 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { action?: StepUpAction; targetCredentialId?: string; targetBindingId?: string }
+    Body: {
+      action?: StepUpAction
+      targetCredentialId?: string
+      targetBindingId?: string
+      targetRecoveryMethodId?: string
+      targetRecoveryRequestId?: string
+      excludeCredentialId?: string
+    }
   }>(
     '/identities/:id/step-up/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -320,6 +338,9 @@ export default async function proofRoutes(app: FastifyInstance) {
           action: body.action as StepUpAction,
           targetCredentialId: body.targetCredentialId,
           targetBindingId: body.targetBindingId,
+          targetRecoveryMethodId: body.targetRecoveryMethodId,
+          targetRecoveryRequestId: body.targetRecoveryRequestId,
+          excludeCredentialId: body.excludeCredentialId,
         })
         return reply.send(result)
       } catch (err) {
@@ -650,6 +671,316 @@ export default async function proofRoutes(app: FastifyInstance) {
           beatReissueRequestId: reqId,
         })
         return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  // ── Security Policies, Offline Recovery Kit, Time-Delayed Recovery & Portability Export (LIV-272) ──
+
+  app.patch<{
+    Params: { id: string }
+    Body: {
+      stepUpToken?: string
+      secondStepUpToken?: string
+      requireMultiFactorForPolicyChanges?: unknown
+      requireMultiFactorForHighAssurance?: unknown
+      recoveryHoldHours?: unknown
+      notifyOnSecurityEvents?: unknown
+    }
+  }>(
+    '/identities/:id/policy',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await updateSecurityPolicy({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          secondStepUpToken: typeof body.secondStepUpToken === 'string' ? body.secondStepUpToken : undefined,
+          requireMultiFactorForPolicyChanges: body.requireMultiFactorForPolicyChanges,
+          requireMultiFactorForHighAssurance: body.requireMultiFactorForHighAssurance,
+          recoveryHoldHours: body.recoveryHoldHours,
+          notifyOnSecurityEvents: body.notifyOnSecurityEvents,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; title?: unknown; description?: unknown }
+  }>(
+    '/identities/:id/incidents',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await publishIncidentNotice({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          title: body.title,
+          description: body.description,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string }
+  }>(
+    '/identities/:id/recovery-methods/start',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await startRecoveryMethodEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: request.body?.stepUpToken ?? '',
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: {
+      ceremonyId?: string
+      stepUpToken?: string
+      secondStepUpToken?: string
+      label?: unknown
+      algorithm?: unknown
+      publicKeyJwk?: unknown
+      signature?: unknown
+      pqAlgorithm?: unknown
+      pqPublicKey?: unknown
+    }
+  }>(
+    '/identities/:id/recovery-methods/complete',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await completeRecoveryMethodEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          stepUpToken: body.stepUpToken ?? '',
+          secondStepUpToken: typeof body.secondStepUpToken === 'string' ? body.secondStepUpToken : undefined,
+          label: body.label,
+          algorithm: body.algorithm,
+          publicKeyJwk: body.publicKeyJwk,
+          signature: body.signature,
+          pqAlgorithm: body.pqAlgorithm,
+          pqPublicKey: body.pqPublicKey,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; methodId: string }
+    Body: { stepUpToken?: string; secondStepUpToken?: string; reason?: unknown }
+  }>(
+    '/identities/:id/recovery-methods/:methodId/revoke',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.methodId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or recovery method not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokeRecoveryMethod({
+          userId: request.user.id,
+          identityId: request.params.id,
+          methodId: request.params.methodId,
+          stepUpToken: body.stepUpToken ?? '',
+          secondStepUpToken: typeof body.secondStepUpToken === 'string' ? body.secondStepUpToken : undefined,
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { recoveryMethodId?: string }
+  }>(
+    '/identities/:id/recovery/challenge',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      const methodId = request.body?.recoveryMethodId ?? ''
+      if (!UUID_RE.test(methodId)) {
+        return reply.status(404).send({ error: 'recovery_method_not_found', message: 'Valid recoveryMethodId is required' })
+      }
+      try {
+        const result = await startRecoveryChallenge({
+          userId: request.user.id,
+          identityId: request.params.id,
+          recoveryMethodId: methodId,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: { ceremonyId?: string; signature?: unknown; reason?: unknown }
+  }>(
+    '/identities/:id/recovery/initiate',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await initiateTimeDelayedRecovery({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          signature: body.signature,
+          reason: body.reason,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; requestId: string }
+    Body: { stepUpToken?: string; reason?: unknown }
+  }>(
+    '/identities/:id/recovery/:requestId/object',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.requestId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or recovery request not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await objectToRecoveryRequest({
+          userId: request.user.id,
+          identityId: request.params.id,
+          requestId: request.params.requestId,
+          stepUpToken: body.stepUpToken ?? '',
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; requestId: string }
+    Body: { signature?: unknown; label?: unknown }
+  }>(
+    '/identities/:id/recovery/:requestId/complete/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.requestId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or recovery request not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await startRecoveryCompletion({
+          userId: request.user.id,
+          identityId: request.params.id,
+          requestId: request.params.requestId,
+          signature: body.signature,
+          label: body.label,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; requestId: string }
+    Body: { ceremonyId?: string; response?: RegistrationResponseJSON }
+  }>(
+    '/identities/:id/recovery/:requestId/complete/verify',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.requestId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or recovery request not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await finishRecoveryCompletion({
+          userId: request.user.id,
+          identityId: request.params.id,
+          requestId: request.params.requestId,
+          ceremonyId: body.ceremonyId ?? '',
+          response: body.response as RegistrationResponseJSON,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/export.zip',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const { filename, zipBuffer } = await exportIdentityArchive({
+          userId: request.user.id,
+          identityId: request.params.id,
+        })
+        return reply
+          .type('application/zip')
+          .header('Content-Disposition', `attachment; filename="${filename}"`)
+          .header('Cache-Control', 'private, no-store')
+          .send(zipBuffer)
       } catch (err) {
         return handleProofError(err, reply)
       }

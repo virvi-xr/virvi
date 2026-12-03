@@ -27,10 +27,27 @@ import {
   identityChallenges,
   identityCredentials,
   identityProofArtifacts,
+  identityRecoveryMethods,
+  identityRecoveryRequests,
   identitySecurityEvents,
+  identitySecurityPolicies,
   identityWebauthnCeremonies,
   userAuthMethods,
+  users,
 } from '../db/schema.js'
+import {
+  DEFAULT_RECOVERY_HOLD_HOURS,
+  MAX_RECOVERY_HOLD_HOURS,
+  MIN_RECOVERY_HOLD_HOURS,
+  analyzeIndependentFactors,
+  areCredentialsIndependent,
+  buildIdentityExportZip,
+  dispatchProofSecurityAlert,
+  validateRecoveryPublicKeyJwk,
+  verifyRecoveryKeySignature,
+  type RecoveryKeyAlgorithm,
+  type RecoverySigningEnvelope,
+} from './recovery.js'
 import {
   buildSiweBindingMessage,
   expectedDnsTxtValue,
@@ -77,6 +94,11 @@ export type StepUpAction =
   | 'binding_add'
   | 'binding_revoke'
   | 'binding_compromise'
+  | 'policy_update'
+  | 'recovery_method_add'
+  | 'recovery_method_revoke'
+  | 'recovery_object'
+  | 'incident_publish'
 
 export class ProofError extends Error {
   constructor(
@@ -168,6 +190,12 @@ async function appendSecurityEvent(
       | 'binding_revoked'
       | 'binding_compromised'
       | 'binding_disputed'
+      | 'policy_updated'
+      | 'recovery_method_added'
+      | 'recovery_method_revoked'
+      | 'recovery_initiated'
+      | 'recovery_objected'
+      | 'recovery_completed'
     actorCredentialId: string | null
     targetCredentialId: string | null
     payload: Record<string, unknown>
@@ -570,6 +598,9 @@ export async function startStepUp(params: {
   action: StepUpAction
   targetCredentialId?: string
   targetBindingId?: string
+  targetRecoveryMethodId?: string
+  targetRecoveryRequestId?: string
+  excludeCredentialId?: string
 }) {
   if (
     ![
@@ -579,6 +610,11 @@ export async function startStepUp(params: {
       'binding_add',
       'binding_revoke',
       'binding_compromise',
+      'policy_update',
+      'recovery_method_add',
+      'recovery_method_revoke',
+      'recovery_object',
+      'incident_publish',
     ].includes(params.action)
   ) {
     throw new ProofError(400, 'invalid_action', 'Unsupported step-up action')
@@ -632,12 +668,63 @@ export async function startStepUp(params: {
     }
   }
 
+  if (params.action === 'recovery_method_revoke') {
+    if (!params.targetRecoveryMethodId) {
+      throw new ProofError(400, 'invalid_input', 'targetRecoveryMethodId is required for recovery_method_revoke')
+    }
+    const [m] = await db
+      .select({ id: identityRecoveryMethods.id })
+      .from(identityRecoveryMethods)
+      .where(
+        and(
+          eq(identityRecoveryMethods.id, params.targetRecoveryMethodId),
+          eq(identityRecoveryMethods.identityId, identity.id),
+        ),
+      )
+      .limit(1)
+    if (!m) {
+      throw new ProofError(404, 'recovery_method_not_found', 'Target recovery method not found on this identity')
+    }
+  }
+
+  if (params.action === 'recovery_object') {
+    if (!params.targetRecoveryRequestId) {
+      throw new ProofError(400, 'invalid_input', 'targetRecoveryRequestId is required for recovery_object')
+    }
+    const [r] = await db
+      .select({ id: identityRecoveryRequests.id })
+      .from(identityRecoveryRequests)
+      .where(
+        and(
+          eq(identityRecoveryRequests.id, params.targetRecoveryRequestId),
+          eq(identityRecoveryRequests.identityId, identity.id),
+        ),
+      )
+      .limit(1)
+    if (!r) {
+      throw new ProofError(404, 'recovery_request_not_found', 'Target recovery request not found on this identity')
+    }
+  }
+
+  const allowedCreds = params.excludeCredentialId
+    ? activeCreds.filter((c) => c.id !== params.excludeCredentialId)
+    : activeCreds
+  if (allowedCreds.length === 0) {
+    throw new ProofError(
+      409,
+      'no_independent_credential',
+      'No second active credential is available for multi-factor step-up',
+    )
+  }
+
   const nonce = randomBytes(32).toString('base64url')
   const actionContext: Record<string, unknown> = {
     action: params.action,
     identityUrn: identity.urn,
     ...(params.targetCredentialId ? { targetCredentialId: params.targetCredentialId } : {}),
     ...(params.targetBindingId ? { targetBindingId: params.targetBindingId } : {}),
+    ...(params.targetRecoveryMethodId ? { targetRecoveryMethodId: params.targetRecoveryMethodId } : {}),
+    ...(params.targetRecoveryRequestId ? { targetRecoveryRequestId: params.targetRecoveryRequestId } : {}),
   }
   const challengeBytes = sha384Bytes(
     canonicalJson({ domain: STEP_UP_DOMAIN, nonce, actionContext }),
@@ -648,7 +735,7 @@ export async function startStepUp(params: {
     challenge: challengeBytes,
     userVerification: 'required',
     timeout: CEREMONY_TTL_MS,
-    allowCredentials: activeCreds.map((c) => ({
+    allowCredentials: allowedCreds.map((c) => ({
       id: c.credentialId,
       transports: (c.transports as AuthenticatorTransportFuture[]) || undefined,
     })),
@@ -802,6 +889,8 @@ async function consumeStepUpToken(
     expectedAction: StepUpAction
     expectedTargetCredentialId?: string
     expectedTargetBindingId?: string
+    expectedTargetRecoveryMethodId?: string
+    expectedTargetRecoveryRequestId?: string
   },
 ) {
   if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
@@ -845,9 +934,149 @@ async function consumeStepUpToken(
   ) {
     throw new ProofError(403, 'step_up_target_mismatch', 'Step-up authorization does not match the target binding')
   }
+  if (
+    params.expectedTargetRecoveryMethodId &&
+    row.actionContext.targetRecoveryMethodId !== params.expectedTargetRecoveryMethodId
+  ) {
+    throw new ProofError(
+      403,
+      'step_up_target_mismatch',
+      'Step-up authorization does not match the target recovery method',
+    )
+  }
+  if (
+    params.expectedTargetRecoveryRequestId &&
+    row.actionContext.targetRecoveryRequestId !== params.expectedTargetRecoveryRequestId
+  ) {
+    throw new ProofError(
+      403,
+      'step_up_target_mismatch',
+      'Step-up authorization does not match the target recovery request',
+    )
+  }
   return {
     authorizingCredentialId: row.stepUpCredentialId,
     assertion: row.stepUpAssertion ?? null,
+  }
+}
+
+async function loadIdentityPolicy(identityId: string, executor: typeof db | DbTx = db) {
+  const [row] = await executor
+    .select()
+    .from(identitySecurityPolicies)
+    .where(eq(identitySecurityPolicies.identityId, identityId))
+    .limit(1)
+  return {
+    requireMultiFactorForPolicyChanges: row?.requireMultiFactorForPolicyChanges ?? false,
+    requireMultiFactorForHighAssurance: row?.requireMultiFactorForHighAssurance ?? false,
+    recoveryHoldHours: row?.recoveryHoldHours ?? DEFAULT_RECOVERY_HOLD_HOURS,
+    notifyOnSecurityEvents: row?.notifyOnSecurityEvents ?? true,
+    updatedAt: row?.updatedAt?.toISOString() ?? null,
+  }
+}
+
+function formatPublicRecoveryMethod(m: typeof identityRecoveryMethods.$inferSelect) {
+  return {
+    id: m.id,
+    kind: m.kind,
+    label: m.label,
+    algorithm: m.algorithm,
+    publicKeyJwk: m.publicKeyJwk,
+    keyFingerprint: m.keyFingerprint,
+    shortKeyFingerprint: formatShortFingerprint(m.keyFingerprint),
+    pqAlgorithm: m.pqAlgorithm,
+    pqPublicKey: m.pqPublicKey,
+    status: m.status,
+    lastUsedAt: m.lastUsedAt?.toISOString() ?? null,
+    revokedAt: m.revokedAt?.toISOString() ?? null,
+    revokeReason: m.revokeReason,
+    createdAt: m.createdAt.toISOString(),
+  }
+}
+
+function formatPublicRecoveryRequest(r: typeof identityRecoveryRequests.$inferSelect) {
+  return {
+    id: r.id,
+    recoveryMethodId: r.recoveryMethodId,
+    status: r.status,
+    reason: r.reason,
+    holdHours: r.holdHours,
+    executableAt: r.executableAt.toISOString(),
+    expiresAt: r.expiresAt.toISOString(),
+    objectedAt: r.objectedAt?.toISOString() ?? null,
+    objectionReason: r.objectionReason,
+    completedAt: r.completedAt?.toISOString() ?? null,
+    enrolledCredentialId: r.enrolledCredentialId,
+    createdAt: r.createdAt.toISOString(),
+  }
+}
+
+async function consumePolicyAwareStepUps(
+  tx: DbTx,
+  params: {
+    userId: string
+    identityId: string
+    stepUpToken: string
+    secondStepUpToken?: string
+    expectedAction: StepUpAction
+    expectedTargetRecoveryMethodId?: string
+    requireMultiFactor: boolean
+  },
+) {
+  const first = await consumeStepUpToken(tx, {
+    userId: params.userId,
+    identityId: params.identityId,
+    stepUpToken: params.stepUpToken,
+    expectedAction: params.expectedAction,
+    expectedTargetRecoveryMethodId: params.expectedTargetRecoveryMethodId,
+  })
+  if (!params.requireMultiFactor) {
+    return {
+      authorizingCredentialId: first.authorizingCredentialId,
+      secondCredentialId: null as string | null,
+      assertion: first.assertion,
+    }
+  }
+  if (!params.secondStepUpToken || typeof params.secondStepUpToken !== 'string') {
+    throw new ProofError(
+      403,
+      'multi_factor_required',
+      'This identity policy requires approval from two independent signing credentials for policy and recovery changes',
+    )
+  }
+  const second = await consumeStepUpToken(tx, {
+    userId: params.userId,
+    identityId: params.identityId,
+    stepUpToken: params.secondStepUpToken,
+    expectedAction: params.expectedAction,
+    expectedTargetRecoveryMethodId: params.expectedTargetRecoveryMethodId,
+  })
+  const creds = await tx
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, params.identityId),
+        inArray(identityCredentials.id, [first.authorizingCredentialId, second.authorizingCredentialId]),
+      ),
+    )
+  const c1 = creds.find((c) => c.id === first.authorizingCredentialId)
+  const c2 = creds.find((c) => c.id === second.authorizingCredentialId)
+  if (!c1 || !c2 || !areCredentialsIndependent(c1, c2)) {
+    throw new ProofError(
+      409,
+      'factors_not_independent',
+      'The two approving credentials are not independent factors (two synced passkeys from the same provider/AAGUID do not satisfy multi-factor policy)',
+    )
+  }
+  return {
+    authorizingCredentialId: first.authorizingCredentialId,
+    secondCredentialId: second.authorizingCredentialId,
+    assertion: {
+      multiFactor: true,
+      primary: first.assertion,
+      secondary: second.assertion,
+    },
   }
 }
 
@@ -1261,8 +1490,12 @@ export async function listUserIdentities(userId: string) {
     status: 'active' | 'locked' | 'retired'
     createdAt: string
     updatedAt: string
+    policy: Awaited<ReturnType<typeof loadIdentityPolicy>>
+    factorIndependence: ReturnType<typeof analyzeIndependentFactors>
     credentials: ReturnType<typeof formatPublicCredential>[]
     bindings: ReturnType<typeof formatPublicBinding>[]
+    recoveryMethods: ReturnType<typeof formatPublicRecoveryMethod>[]
+    recoveryRequests: ReturnType<typeof formatPublicRecoveryRequest>[]
     continuityLog: ReturnType<typeof formatPublicEvent>[]
     chainIntegrity: ReturnType<typeof verifyEventChain>
   }> = []
@@ -1277,11 +1510,23 @@ export async function listUserIdentities(userId: string) {
       .from(identityBindings)
       .where(eq(identityBindings.identityId, row.id))
       .orderBy(desc(identityBindings.createdAt))
+    const recoveryMethods = await db
+      .select()
+      .from(identityRecoveryMethods)
+      .where(eq(identityRecoveryMethods.identityId, row.id))
+      .orderBy(desc(identityRecoveryMethods.createdAt))
+    const recoveryRequests = await db
+      .select()
+      .from(identityRecoveryRequests)
+      .where(eq(identityRecoveryRequests.identityId, row.id))
+      .orderBy(desc(identityRecoveryRequests.createdAt))
     const events = await db
       .select()
       .from(identitySecurityEvents)
       .where(eq(identitySecurityEvents.identityId, row.id))
       .orderBy(identitySecurityEvents.seq)
+    const policy = await loadIdentityPolicy(row.id)
+    const factorIndependence = analyzeIndependentFactors(creds, recoveryMethods)
     const chain = verifyEventChain(row.urn, events)
     result.push({
       id: row.id,
@@ -1295,8 +1540,12 @@ export async function listUserIdentities(userId: string) {
       status: row.status,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      policy,
+      factorIndependence,
       credentials: creds.map(formatPublicCredential),
       bindings: bindings.map(formatPublicBinding),
+      recoveryMethods: recoveryMethods.map(formatPublicRecoveryMethod),
+      recoveryRequests: recoveryRequests.map(formatPublicRecoveryRequest),
       continuityLog: events.map(formatPublicEvent),
       chainIntegrity: chain,
     })
@@ -1339,15 +1588,36 @@ export async function getPublicProfile(handleOrUrn: string) {
     .where(eq(identityBindings.identityId, row.id))
     .orderBy(desc(identityBindings.createdAt))
 
+  const recoveryMethods = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(eq(identityRecoveryMethods.identityId, row.id))
+    .orderBy(desc(identityRecoveryMethods.createdAt))
+
+  const pendingRecoveryRows = await db
+    .select()
+    .from(identityRecoveryRequests)
+    .where(
+      and(
+        eq(identityRecoveryRequests.identityId, row.id),
+        eq(identityRecoveryRequests.status, 'pending_hold'),
+      ),
+    )
+    .orderBy(desc(identityRecoveryRequests.createdAt))
+    .limit(1)
+
   const events = await db
     .select()
     .from(identitySecurityEvents)
     .where(eq(identitySecurityEvents.identityId, row.id))
     .orderBy(identitySecurityEvents.seq)
 
+  const policy = await loadIdentityPolicy(row.id)
+  const factorIndependence = analyzeIndependentFactors(creds, recoveryMethods)
   const chain = verifyEventChain(row.urn, events)
   const formattedCreds = creds.map(formatPublicCredential)
   const formattedBindings = bindings.map(formatPublicBinding)
+  const formattedRecoveryMethods = recoveryMethods.map(formatPublicRecoveryMethod)
   const activeCount = formattedCreds.filter((c) => c.status === 'active').length
   const deviceBoundCount = formattedCreds.filter(
     (c) => c.status === 'active' && c.storageClass === 'device_bound',
@@ -1373,6 +1643,9 @@ export async function getPublicProfile(handleOrUrn: string) {
       status: row.status,
       createdAt: row.createdAt.toISOString(),
     },
+    policy,
+    factorIndependence,
+    pendingRecoveryHold: pendingRecoveryRows[0] ? formatPublicRecoveryRequest(pendingRecoveryRows[0]) : null,
     continuity: {
       hashAlgorithm: 'SHA-384',
       eventCount: events.length,
@@ -1381,6 +1654,8 @@ export async function getPublicProfile(handleOrUrn: string) {
       activeCredentialCount: activeCount,
       deviceBoundCredentialCount: deviceBoundCount,
       syncedCredentialCount: syncedCount,
+      independentFactorCount: factorIndependence.independentFactorCount,
+      hasOfflineRecoveryKit: factorIndependence.hasOfflineRecoveryKit,
       revokedCredentialCount: formattedCreds.length - activeCount,
       incidentCount,
       disputedBindingCount,
@@ -1388,6 +1663,7 @@ export async function getPublicProfile(handleOrUrn: string) {
     },
     credentials: formattedCreds,
     bindings: formattedBindings,
+    recoveryMethods: formattedRecoveryMethods,
     continuityLog: events.map(formatPublicEvent),
     manifestUrl: `${config.proof.issuer}/api/proof/profiles/${encodeURIComponent(row.handle)}/manifest.json`,
   }
@@ -1403,9 +1679,11 @@ export async function getPublicKeyManifest(handleOrUrn: string) {
     rpId: profile.rpId,
     exportedAt: new Date().toISOString(),
     identity: profile.identity,
+    policy: profile.policy,
     continuity: profile.continuity,
     credentials: profile.credentials,
     bindings: profile.bindings,
+    recoveryMethods: profile.recoveryMethods,
     continuityLog: profile.continuityLog,
   }
 }
@@ -2938,4 +3216,1287 @@ export async function attachCompromisedBindingToBeatReissue(params: {
     })
     return { attachedBeatReissueId: attachedId, bindingId: binding.id }
   })
+}
+
+// ── 10. Security Policies, Offline Recovery Kit, Time-Delayed Recovery & Portability Export (LIV-272) ──
+
+let recoveryNowOverride: (() => Date) | null = null
+export function setProofRecoveryClock(fn: (() => Date) | null): void {
+  recoveryNowOverride = fn
+}
+function recoveryNow(): Date {
+  return recoveryNowOverride ? recoveryNowOverride() : new Date()
+}
+
+async function getUserEmail(userId: string): Promise<string | null> {
+  const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1)
+  return u?.email ?? null
+}
+
+export async function updateSecurityPolicy(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+  secondStepUpToken?: string
+  requireMultiFactorForPolicyChanges?: unknown
+  requireMultiFactorForHighAssurance?: unknown
+  recoveryHoldHours?: unknown
+  notifyOnSecurityEvents?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+
+  const currentPolicy = await loadIdentityPolicy(identity.id)
+  const nextRequireMfaPolicy =
+    typeof params.requireMultiFactorForPolicyChanges === 'boolean'
+      ? params.requireMultiFactorForPolicyChanges
+      : currentPolicy.requireMultiFactorForPolicyChanges
+  const nextRequireMfaHighAssurance =
+    typeof params.requireMultiFactorForHighAssurance === 'boolean'
+      ? params.requireMultiFactorForHighAssurance
+      : currentPolicy.requireMultiFactorForHighAssurance
+  const nextNotify =
+    typeof params.notifyOnSecurityEvents === 'boolean'
+      ? params.notifyOnSecurityEvents
+      : currentPolicy.notifyOnSecurityEvents
+
+  let nextHoldHours = currentPolicy.recoveryHoldHours
+  if (params.recoveryHoldHours !== undefined && params.recoveryHoldHours !== null) {
+    const n = Number(params.recoveryHoldHours)
+    if (!Number.isInteger(n) || n < MIN_RECOVERY_HOLD_HOURS || n > MAX_RECOVERY_HOLD_HOURS) {
+      throw new ProofError(
+        400,
+        'invalid_input',
+        `recoveryHoldHours must be an integer between ${MIN_RECOVERY_HOLD_HOURS} and ${MAX_RECOVERY_HOLD_HOURS}`,
+      )
+    }
+    nextHoldHours = n
+  }
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const existingPolicy = await loadIdentityPolicy(identity.id, tx)
+    const creds = await tx
+      .select()
+      .from(identityCredentials)
+      .where(eq(identityCredentials.identityId, identity.id))
+    const recoveryMethods = await tx
+      .select()
+      .from(identityRecoveryMethods)
+      .where(eq(identityRecoveryMethods.identityId, identity.id))
+    const factorSummary = analyzeIndependentFactors(creds, recoveryMethods)
+
+    if ((nextRequireMfaPolicy || nextRequireMfaHighAssurance) && !factorSummary.canEnableMultiFactor) {
+      throw new ProofError(
+        409,
+        'insufficient_independent_factors',
+        factorSummary.collapsedSyncedWarning
+          ? `Cannot enable multi-factor policy: ${factorSummary.collapsedSyncedWarning} Enroll a device-bound key or a passkey from a distinct sync provider first.`
+          : 'Cannot enable multi-factor policy without at least 2 independent active signing credentials (two synced passkeys from the same provider/AAGUID count as 1 factor).',
+      )
+    }
+
+    const stepUps = await consumePolicyAwareStepUps(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      secondStepUpToken: params.secondStepUpToken,
+      expectedAction: 'policy_update',
+      requireMultiFactor: existingPolicy.requireMultiFactorForPolicyChanges,
+    })
+
+    const now = recoveryNow()
+    await tx
+      .insert(identitySecurityPolicies)
+      .values({
+        identityId: identity.id,
+        requireMultiFactorForPolicyChanges: nextRequireMfaPolicy,
+        requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
+        recoveryHoldHours: nextHoldHours,
+        notifyOnSecurityEvents: nextNotify,
+        updatedByCredentialId: stepUps.authorizingCredentialId,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: identitySecurityPolicies.identityId,
+        set: {
+          requireMultiFactorForPolicyChanges: nextRequireMfaPolicy,
+          requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
+          recoveryHoldHours: nextHoldHours,
+          notifyOnSecurityEvents: nextNotify,
+          updatedByCredentialId: stepUps.authorizingCredentialId,
+          updatedAt: now,
+        },
+      })
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'policy_updated',
+      actorCredentialId: stepUps.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        requireMultiFactorForPolicyChanges: nextRequireMfaPolicy,
+        requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
+        recoveryHoldHours: nextHoldHours,
+        notifyOnSecurityEvents: nextNotify,
+        secondAuthorizingCredentialId: stepUps.secondCredentialId,
+      },
+      assertion: stepUps.assertion,
+      occurredAt: now,
+    })
+
+    return {
+      policy: {
+        requireMultiFactorForPolicyChanges: nextRequireMfaPolicy,
+        requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
+        recoveryHoldHours: nextHoldHours,
+        notifyOnSecurityEvents: nextNotify,
+        updatedAt: now.toISOString(),
+      },
+      factorIndependence: factorSummary,
+      event: formatPublicEvent(event),
+    }
+  })
+
+  if (out.policy.notifyOnSecurityEvents) {
+    const email = await getUserEmail(params.userId)
+    await dispatchProofSecurityAlert({
+      userId: params.userId,
+      userEmail: email,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      event: 'policy_updated',
+      headline: 'Security policy updated',
+      detail: `Recovery hold window: ${out.policy.recoveryHoldHours}h · Multi-factor policy changes: ${out.policy.requireMultiFactorForPolicyChanges ? 'enabled' : 'disabled'}.`,
+      manageUrl: `${config.proof.issuer}/proof/manage/`,
+    })
+  }
+
+  return out
+}
+
+export async function startRecoveryMethodEnrollment(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
+    throw new ProofError(403, 'step_up_required', 'Fresh WebAuthn user verification is required to register an Offline Recovery Kit')
+  }
+
+  const tokenHash = sha384Hex(params.stepUpToken)
+  const [stepUpRow] = await db
+    .select()
+    .from(identityWebauthnCeremonies)
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.stepUpTokenHash, tokenHash),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'step_up'),
+        isNull(identityWebauthnCeremonies.stepUpConsumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .limit(1)
+  if (!stepUpRow || stepUpRow.actionContext.action !== 'recovery_method_add') {
+    throw new ProofError(403, 'step_up_invalid_or_expired', 'Valid step-up authorization for recovery_method_add is required')
+  }
+
+  const nonce = randomBytes(32).toString('base64url')
+  const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'recovery_enroll_kit',
+      challengeHash: sha384Hex(`recovery_enroll:${identity.id}:${nonce}`),
+      challenge: nonce,
+      actionContext: { stepUpCeremonyId: stepUpRow.id },
+      expiresAt,
+    })
+    .returning()
+
+  const envelope: RecoverySigningEnvelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'register_recovery_kit',
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    challenge: nonce,
+  }
+
+  return {
+    ceremonyId: ceremony.id,
+    challenge: nonce,
+    envelope,
+    expiresAt: expiresAt.toISOString(),
+  }
+}
+
+export async function completeRecoveryMethodEnrollment(params: {
+  userId: string
+  identityId: string
+  ceremonyId: string
+  stepUpToken: string
+  secondStepUpToken?: string
+  label?: unknown
+  algorithm: unknown
+  publicKeyJwk: unknown
+  signature: unknown
+  pqAlgorithm?: unknown
+  pqPublicKey?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  const label = cleanText(params.label, 80, 'label', false) || 'Offline Recovery Kit'
+  if (typeof params.signature !== 'string' || !params.signature.trim()) {
+    throw new ProofError(400, 'invalid_signature', 'Proof-of-possession signature from the Offline Recovery Key is required')
+  }
+
+  let validatedKey: ReturnType<typeof validateRecoveryPublicKeyJwk>
+  try {
+    validatedKey = validateRecoveryPublicKeyJwk({
+      algorithm: params.algorithm,
+      publicKeyJwk: params.publicKeyJwk,
+      pqAlgorithm: params.pqAlgorithm,
+      pqPublicKey: params.pqPublicKey,
+    })
+  } catch (err) {
+    throw new ProofError(400, 'invalid_recovery_key', err instanceof Error ? err.message : 'Invalid recovery public key')
+  }
+
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'recovery_enroll_kit'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .returning()
+  if (!ceremony) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery kit enrollment challenge expired or already used')
+  }
+
+  const envelope: RecoverySigningEnvelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'register_recovery_kit',
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    challenge: ceremony.challenge,
+  }
+  const sigValid = verifyRecoveryKeySignature({
+    algorithm: validatedKey.algorithm,
+    publicKeyJwk: validatedKey.publicKeyJwk,
+    envelope,
+    signatureBase64Url: params.signature.trim(),
+  })
+  if (!sigValid) {
+    throw new ProofError(
+      400,
+      'invalid_recovery_signature',
+      'Offline recovery key proof-of-possession signature did not verify against the supplied public key',
+    )
+  }
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const existingPolicy = await loadIdentityPolicy(identity.id, tx)
+    const stepUps = await consumePolicyAwareStepUps(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      secondStepUpToken: params.secondStepUpToken,
+      expectedAction: 'recovery_method_add',
+      requireMultiFactor: existingPolicy.requireMultiFactorForPolicyChanges,
+    })
+
+    const [dup] = await tx
+      .select({ id: identityRecoveryMethods.id })
+      .from(identityRecoveryMethods)
+      .where(
+        and(
+          eq(identityRecoveryMethods.identityId, identity.id),
+          eq(identityRecoveryMethods.keyFingerprint, validatedKey.keyFingerprint),
+        ),
+      )
+      .limit(1)
+    if (dup) {
+      throw new ProofError(409, 'recovery_key_exists', 'This Offline Recovery Key is already registered on this identity')
+    }
+
+    const now = recoveryNow()
+    const [created] = await tx
+      .insert(identityRecoveryMethods)
+      .values({
+        identityId: identity.id,
+        kind: 'offline_root_key',
+        label,
+        algorithm: validatedKey.algorithm,
+        publicKeyJwk: validatedKey.publicKeyJwk,
+        keyFingerprint: validatedKey.keyFingerprint,
+        pqAlgorithm: validatedKey.pqAlgorithm,
+        pqPublicKey: validatedKey.pqPublicKey,
+        status: 'active',
+        authorizedByCredentialId: stepUps.authorizingCredentialId,
+        createdAt: now,
+      })
+      .returning()
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'recovery_method_added',
+      actorCredentialId: stepUps.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        recoveryMethodId: created.id,
+        label: created.label,
+        algorithm: created.algorithm,
+        keyFingerprint: created.keyFingerprint,
+        pqAlgorithm: created.pqAlgorithm,
+      },
+      assertion: stepUps.assertion,
+      occurredAt: now,
+    })
+
+    return {
+      recoveryMethod: formatPublicRecoveryMethod(created),
+      event: formatPublicEvent(event),
+      notifyEnabled: existingPolicy.notifyOnSecurityEvents,
+    }
+  })
+
+  if (out.notifyEnabled) {
+    const email = await getUserEmail(params.userId)
+    await dispatchProofSecurityAlert({
+      userId: params.userId,
+      userEmail: email,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      event: 'recovery_method_added',
+      headline: 'Offline Recovery Kit registered',
+      detail: `A domain-independent ${out.recoveryMethod.algorithm} Offline Recovery Kit ("${out.recoveryMethod.label}", fingerprint ${out.recoveryMethod.shortKeyFingerprint}) was added to your identity.`,
+      manageUrl: `${config.proof.issuer}/proof/manage/`,
+    })
+  }
+
+  return {
+    recoveryMethod: out.recoveryMethod,
+    event: out.event,
+  }
+}
+
+export async function revokeRecoveryMethod(params: {
+  userId: string
+  identityId: string
+  methodId: string
+  stepUpToken: string
+  secondStepUpToken?: string
+  reason?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const [target] = await tx
+      .select()
+      .from(identityRecoveryMethods)
+      .where(
+        and(
+          eq(identityRecoveryMethods.id, params.methodId),
+          eq(identityRecoveryMethods.identityId, identity.id),
+        ),
+      )
+      .limit(1)
+    if (!target) {
+      throw new ProofError(404, 'recovery_method_not_found', 'Recovery method not found on this identity')
+    }
+    if (target.status === 'revoked') {
+      throw new ProofError(409, 'already_revoked', 'Recovery method is already revoked')
+    }
+
+    // Never allow revoking recovery methods while a recovery hold is active
+    const [pendingReq] = await tx
+      .select({ id: identityRecoveryRequests.id })
+      .from(identityRecoveryRequests)
+      .where(
+        and(
+          eq(identityRecoveryRequests.identityId, identity.id),
+          eq(identityRecoveryRequests.status, 'pending_hold'),
+        ),
+      )
+      .limit(1)
+    if (pendingReq) {
+      throw new ProofError(
+        409,
+        'recovery_in_progress',
+        'Object to and freeze the pending recovery request first before revoking recovery methods',
+      )
+    }
+
+    // Prevent simultaneous bulk replacement/removal of all recovery methods within 24h
+    const now = recoveryNow()
+    const dayAgo = new Date(now.getTime() - 24 * 3600_000)
+    const [recentRevocation] = await tx
+      .select({ id: identityRecoveryMethods.id })
+      .from(identityRecoveryMethods)
+      .where(
+        and(
+          eq(identityRecoveryMethods.identityId, identity.id),
+          eq(identityRecoveryMethods.status, 'revoked'),
+          gt(identityRecoveryMethods.revokedAt, dayAgo),
+        ),
+      )
+      .limit(1)
+    if (recentRevocation) {
+      throw new ProofError(
+        429,
+        'recovery_replacement_cooldown',
+        'To prevent simultaneous replacement of all recovery methods, at most one recovery method may be revoked every 24 hours.',
+      )
+    }
+
+    const existingPolicy = await loadIdentityPolicy(identity.id, tx)
+    const stepUps = await consumePolicyAwareStepUps(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      secondStepUpToken: params.secondStepUpToken,
+      expectedAction: 'recovery_method_revoke',
+      expectedTargetRecoveryMethodId: target.id,
+      requireMultiFactor: existingPolicy.requireMultiFactorForPolicyChanges,
+    })
+
+    const [updated] = await tx
+      .update(identityRecoveryMethods)
+      .set({
+        status: 'revoked',
+        revokedAt: now,
+        revokeReason: reason,
+        revokedByCredentialId: stepUps.authorizingCredentialId,
+      })
+      .where(eq(identityRecoveryMethods.id, target.id))
+      .returning()
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'recovery_method_revoked',
+      actorCredentialId: stepUps.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        recoveryMethodId: updated.id,
+        label: updated.label,
+        keyFingerprint: updated.keyFingerprint,
+        reason,
+      },
+      assertion: stepUps.assertion,
+      occurredAt: now,
+    })
+
+    return {
+      recoveryMethod: formatPublicRecoveryMethod(updated),
+      event: formatPublicEvent(event),
+      notifyEnabled: existingPolicy.notifyOnSecurityEvents,
+    }
+  })
+
+  if (out.notifyEnabled) {
+    const email = await getUserEmail(params.userId)
+    await dispatchProofSecurityAlert({
+      userId: params.userId,
+      userEmail: email,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      event: 'recovery_method_revoked',
+      headline: 'Offline Recovery Kit revoked',
+      detail: `Recovery kit "${out.recoveryMethod.label}" (${out.recoveryMethod.shortKeyFingerprint}) was revoked. Reason: ${reason}`,
+      manageUrl: `${config.proof.issuer}/proof/manage/`,
+    })
+  }
+
+  return { recoveryMethod: out.recoveryMethod, event: out.event }
+}
+
+export async function startRecoveryChallenge(params: {
+  userId: string
+  identityId: string
+  recoveryMethodId: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const [method] = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(
+      and(
+        eq(identityRecoveryMethods.id, params.recoveryMethodId),
+        eq(identityRecoveryMethods.identityId, identity.id),
+        eq(identityRecoveryMethods.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!method) {
+    throw new ProofError(
+      404,
+      'recovery_method_not_found',
+      'Active registered Offline Recovery Kit not found on this identity',
+    )
+  }
+
+  const nonce = randomBytes(32).toString('base64url')
+  const now = recoveryNow()
+  const expiresAt = new Date(now.getTime() + CEREMONY_TTL_MS)
+
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'recovery_challenge',
+      challengeHash: sha384Hex(`recovery_challenge:${identity.id}:${nonce}`),
+      challenge: nonce,
+      actionContext: { recoveryMethodId: method.id },
+      expiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    recoveryMethodId: method.id,
+    algorithm: method.algorithm,
+    challenge: nonce,
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    expiresAt: expiresAt.toISOString(),
+  }
+}
+
+export async function initiateTimeDelayedRecovery(params: {
+  userId: string
+  identityId: string
+  ceremonyId: string
+  signature: unknown
+  reason?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (typeof params.signature !== 'string' || !params.signature.trim()) {
+    throw new ProofError(
+      403,
+      'recovery_signature_required',
+      'A cryptographic signature from a registered Offline Recovery Root Key is required. Ordinary email password resets or wallet signatures cannot initiate identity recovery.',
+    )
+  }
+  const signature = params.signature.trim()
+  const reason = cleanText(params.reason, 400, 'reason', false) || 'Lost access to existing signing credentials'
+
+  const now = recoveryNow()
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'recovery_challenge'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, now),
+      ),
+    )
+    .returning()
+  if (!ceremony) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery challenge expired or already used')
+  }
+
+  const recoveryMethodId = ceremony.actionContext.recoveryMethodId as string
+  const [method] = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(
+      and(
+        eq(identityRecoveryMethods.id, recoveryMethodId),
+        eq(identityRecoveryMethods.identityId, identity.id),
+        eq(identityRecoveryMethods.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!method) {
+    throw new ProofError(404, 'recovery_method_not_found', 'Active Offline Recovery Kit not found')
+  }
+
+  const envelope: RecoverySigningEnvelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'initiate_recovery',
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    challenge: ceremony.challenge,
+    recoveryMethodId: method.id,
+    reason,
+  }
+  const verified = verifyRecoveryKeySignature({
+    algorithm: method.algorithm as RecoveryKeyAlgorithm,
+    publicKeyJwk: method.publicKeyJwk,
+    envelope,
+    signatureBase64Url: params.signature.trim(),
+  })
+  if (!verified) {
+    throw new ProofError(
+      403,
+      'invalid_recovery_signature',
+      'Offline Recovery Root Key signature verification failed',
+    )
+  }
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const [existingPending] = await tx
+      .select({ id: identityRecoveryRequests.id })
+      .from(identityRecoveryRequests)
+      .where(
+        and(
+          eq(identityRecoveryRequests.identityId, identity.id),
+          eq(identityRecoveryRequests.status, 'pending_hold'),
+        ),
+      )
+      .limit(1)
+    if (existingPending) {
+      throw new ProofError(409, 'recovery_already_pending', 'A time-delayed recovery hold is already active on this identity')
+    }
+
+    const policy = await loadIdentityPolicy(identity.id, tx)
+    const holdHours = policy.recoveryHoldHours
+    const executableAt = new Date(now.getTime() + holdHours * 3600_000)
+    const expiresAt = new Date(executableAt.getTime() + 72 * 3600_000)
+    const recoverySignature = {
+      algorithm: method.algorithm,
+      keyFingerprint: method.keyFingerprint,
+      envelope,
+      signature,
+    }
+
+    const [requestRow] = await tx
+      .insert(identityRecoveryRequests)
+      .values({
+        identityId: identity.id,
+        recoveryMethodId: method.id,
+        initiatedByUserId: params.userId,
+        status: 'pending_hold',
+        reason,
+        challengeNonce: ceremony.challenge,
+        recoverySignature,
+        holdHours,
+        executableAt,
+        expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+
+    await tx
+      .update(identityRecoveryMethods)
+      .set({ lastUsedAt: now })
+      .where(eq(identityRecoveryMethods.id, method.id))
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'recovery_initiated',
+      actorCredentialId: null,
+      targetCredentialId: null,
+      payload: {
+        recoveryRequestId: requestRow.id,
+        recoveryMethodId: method.id,
+        recoveryKeyFingerprint: method.keyFingerprint,
+        holdHours,
+        executableAt: executableAt.toISOString(),
+        reason,
+      },
+      assertion: recoverySignature,
+      occurredAt: now,
+    })
+
+    return {
+      recoveryRequest: formatPublicRecoveryRequest(requestRow),
+      event: formatPublicEvent(event),
+    }
+  })
+
+  // Always dispatch immediate alert on recovery initiation (even if optional alerts are muted)
+  const email = await getUserEmail(params.userId)
+  await dispatchProofSecurityAlert({
+    userId: params.userId,
+    userEmail: email,
+    identityUrn: identity.urn,
+    handle: identity.handle,
+    event: 'recovery_initiated',
+    headline: `URGENT: Time-delayed recovery initiated (${out.recoveryRequest.holdHours}h hold)`,
+    detail: `Offline Recovery Kit "${method.label}" initiated recovery. Completion is blocked until ${out.recoveryRequest.executableAt}. If this was not you, freeze it immediately with any existing passkey or hardware key.`,
+    manageUrl: `${config.proof.issuer}/proof/manage/`,
+  })
+
+  return out
+}
+
+export async function objectToRecoveryRequest(params: {
+  userId: string
+  identityId: string
+  requestId: string
+  stepUpToken: string
+  reason?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const reason =
+    cleanText(params.reason, 400, 'reason', false) ||
+    'Unauthorized recovery attempt frozen by existing authorized credential'
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const [reqRow] = await tx
+      .select()
+      .from(identityRecoveryRequests)
+      .where(
+        and(
+          eq(identityRecoveryRequests.id, params.requestId),
+          eq(identityRecoveryRequests.identityId, identity.id),
+        ),
+      )
+      .limit(1)
+    if (!reqRow) {
+      throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
+    }
+    if (reqRow.status !== 'pending_hold') {
+      throw new ProofError(409, 'recovery_not_pending', `Recovery request is already ${reqRow.status}`)
+    }
+
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'recovery_object',
+      expectedTargetRecoveryRequestId: reqRow.id,
+    })
+
+    const now = recoveryNow()
+    const [updated] = await tx
+      .update(identityRecoveryRequests)
+      .set({
+        status: 'frozen_objected',
+        objectedAt: now,
+        objectedByCredentialId: stepUp.authorizingCredentialId,
+        objectionReason: reason,
+        updatedAt: now,
+      })
+      .where(eq(identityRecoveryRequests.id, reqRow.id))
+      .returning()
+
+    const objEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'recovery_objected',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        recoveryRequestId: updated.id,
+        recoveryMethodId: updated.recoveryMethodId,
+        reason,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: now,
+    })
+
+    const incidentEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'incident_notice',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        category: 'recovery_objection_freeze',
+        recoveryRequestId: updated.id,
+        note: reason,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: new Date(now.getTime() + 1),
+    })
+
+    return {
+      recoveryRequest: formatPublicRecoveryRequest(updated),
+      events: [formatPublicEvent(objEvent), formatPublicEvent(incidentEvent)],
+    }
+  })
+
+  const email = await getUserEmail(params.userId)
+  await dispatchProofSecurityAlert({
+    userId: params.userId,
+    userEmail: email,
+    identityUrn: identity.urn,
+    handle: identity.handle,
+    event: 'recovery_objected',
+    headline: 'Recovery request FROZEN by authorized credential',
+    detail: `Pending recovery request ${out.recoveryRequest.id} was immediately frozen and aborted. Consider revoking the Offline Recovery Kit if it was compromised.`,
+    manageUrl: `${config.proof.issuer}/proof/manage/`,
+  })
+
+  return out
+}
+
+export async function startRecoveryCompletion(params: {
+  userId: string
+  identityId: string
+  requestId: string
+  signature: unknown
+  label?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (typeof params.signature !== 'string' || !params.signature.trim()) {
+    throw new ProofError(403, 'recovery_signature_required', 'Offline Recovery Root Key signature is required to complete recovery')
+  }
+  const label = cleanText(params.label, 80, 'label', false) || 'Recovered Passkey / Security Key'
+
+  const [reqRow] = await db
+    .select()
+    .from(identityRecoveryRequests)
+    .where(
+      and(
+        eq(identityRecoveryRequests.id, params.requestId),
+        eq(identityRecoveryRequests.identityId, identity.id),
+      ),
+    )
+    .limit(1)
+  if (!reqRow) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
+  }
+  if (reqRow.status !== 'pending_hold') {
+    throw new ProofError(409, 'recovery_not_pending', `Recovery request cannot be completed (status: ${reqRow.status})`)
+  }
+
+  const now = recoveryNow()
+  if (now < reqRow.executableAt) {
+    throw new ProofError(
+      425,
+      'recovery_hold_active',
+      `Recovery security hold is still active until ${reqRow.executableAt.toISOString()}`,
+    )
+  }
+  if (now >= reqRow.expiresAt) {
+    await db
+      .update(identityRecoveryRequests)
+      .set({ status: 'expired', updatedAt: now })
+      .where(eq(identityRecoveryRequests.id, reqRow.id))
+    throw new ProofError(410, 'recovery_expired', 'Recovery completion window expired; initiate a new recovery request')
+  }
+
+  const [method] = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(
+      and(
+        eq(identityRecoveryMethods.id, reqRow.recoveryMethodId),
+        eq(identityRecoveryMethods.identityId, identity.id),
+        eq(identityRecoveryMethods.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!method) {
+    throw new ProofError(409, 'recovery_method_revoked', 'The recovery method for this request is no longer active')
+  }
+
+  const envelope: RecoverySigningEnvelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'complete_recovery',
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    challenge: reqRow.challengeNonce,
+    recoveryMethodId: method.id,
+    recoveryRequestId: reqRow.id,
+  }
+  const verified = verifyRecoveryKeySignature({
+    algorithm: method.algorithm as RecoveryKeyAlgorithm,
+    publicKeyJwk: method.publicKeyJwk,
+    envelope,
+    signatureBase64Url: params.signature.trim(),
+  })
+  if (!verified) {
+    throw new ProofError(403, 'invalid_recovery_signature', 'Offline Recovery Root Key completion signature is invalid')
+  }
+
+  const existingCreds = await db
+    .select({
+      credentialId: identityCredentials.credentialId,
+      transports: identityCredentials.transports,
+    })
+    .from(identityCredentials)
+    .where(eq(identityCredentials.identityId, identity.id))
+
+  const nonce = randomBytes(32).toString('base64url')
+  const actionContext = {
+    label,
+    recoveryRequestId: reqRow.id,
+    recoveryMethodId: method.id,
+    completionSignature: {
+      algorithm: method.algorithm,
+      keyFingerprint: method.keyFingerprint,
+      envelope,
+      signature: params.signature.trim(),
+    },
+  }
+  const challengeBytes = sha384Bytes(
+    canonicalJson({ domain: ENROLL_DOMAIN, identityUrn: identity.urn, nonce, recoveryRequestId: reqRow.id }),
+  )
+
+  const options = await generateRegistrationOptions({
+    rpName: config.proof.rpName,
+    rpID: config.proof.rpId,
+    userID: new TextEncoder().encode(identity.urn),
+    userName: identity.handle,
+    userDisplayName: identity.displayName,
+    challenge: challengeBytes,
+    attestationType: 'none',
+    supportedAlgorithmIDs: [...ALLOWED_COSE_ALGS],
+    excludeCredentials: existingCreds.map((c) => ({
+      id: c.credentialId,
+      transports: (c.transports as AuthenticatorTransportFuture[]) || undefined,
+    })),
+    authenticatorSelection: {
+      residentKey: 'preferred',
+      userVerification: 'required',
+    },
+    timeout: CEREMONY_TTL_MS,
+  })
+
+  const expiresAt = new Date(now.getTime() + CEREMONY_TTL_MS)
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'recovery_complete',
+      challengeHash: sha384Hex(options.challenge),
+      challenge: options.challenge,
+      actionContext,
+      expiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    expiresAt: expiresAt.toISOString(),
+    options,
+  }
+}
+
+export async function finishRecoveryCompletion(params: {
+  userId: string
+  identityId: string
+  requestId: string
+  ceremonyId: string
+  response: RegistrationResponseJSON
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
+    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
+  }
+
+  const now = recoveryNow()
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: now })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'recovery_complete'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, now),
+      ),
+    )
+    .returning()
+  if (!ceremony || ceremony.actionContext.recoveryRequestId !== params.requestId) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery completion ceremony expired or invalid')
+  }
+
+  let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>
+  try {
+    verification = await verifyRegistrationResponse({
+      response: params.response,
+      expectedChallenge: ceremony.challenge,
+      expectedOrigin: config.proof.expectedOrigins,
+      expectedRPID: config.proof.rpId,
+      requireUserVerification: true,
+    })
+  } catch (err) {
+    throw new ProofError(
+      400,
+      'webauthn_verification_failed',
+      err instanceof Error ? err.message : 'WebAuthn recovery credential verification failed',
+    )
+  }
+  if (!verification.verified || !verification.registrationInfo || !verification.registrationInfo.userVerified) {
+    throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+  }
+
+  const info = verification.registrationInfo
+  let parsedKey: ReturnType<typeof parseCosePublicKey>
+  try {
+    parsedKey = parseCosePublicKey(info.credential.publicKey)
+  } catch (err) {
+    throw new ProofError(400, 'unsupported_algorithm', err instanceof Error ? err.message : 'Unsupported key algorithm')
+  }
+
+  const publicKeyCose = isoBase64URL.fromBuffer(info.credential.publicKey)
+  const keyFingerprint = sha384Hex(publicKeyCose)
+  const storage = classifyStorageClass({
+    credentialDeviceType: info.credentialDeviceType,
+    credentialBackedUp: info.credentialBackedUp,
+  })
+  const attestationType = classifyAttestationType(info.fmt)
+  const label = (ceremony.actionContext.label as string) || 'Recovered Passkey'
+  const completionSig = (ceremony.actionContext.completionSignature as Record<string, unknown>) ?? null
+
+  const out = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    // Re-check request status inside the lock so a last-second objection freeze ALWAYS wins!
+    const [reqRow] = await tx
+      .select()
+      .from(identityRecoveryRequests)
+      .where(
+        and(
+          eq(identityRecoveryRequests.id, params.requestId),
+          eq(identityRecoveryRequests.identityId, identity.id),
+        ),
+      )
+      .limit(1)
+    if (!reqRow || reqRow.status !== 'pending_hold') {
+      throw new ProofError(409, 'recovery_not_pending', 'Recovery request was frozen, completed, or cancelled')
+    }
+    if (now < reqRow.executableAt) {
+      throw new ProofError(425, 'recovery_hold_active', 'Recovery hold window has not elapsed yet')
+    }
+
+    const [credential] = await tx
+      .insert(identityCredentials)
+      .values({
+        identityId: identity.id,
+        credentialId: info.credential.id,
+        label,
+        kind: 'webauthn',
+        algorithm: parsedKey.algorithm,
+        publicKeyCose,
+        publicKeyJwk: parsedKey.jwk,
+        keyFingerprint,
+        aaguid: info.aaguid || '00000000-0000-0000-0000-000000000000',
+        backupEligible: storage.backupEligible,
+        backupState: storage.backupState,
+        storageClass: storage.storageClass,
+        attestationType,
+        transports: (params.response.response.transports ?? []) as string[],
+        signCount: info.credential.counter ?? 0,
+        status: 'active',
+        isGenesis: false,
+        authorizedByCredentialId: null,
+        createdAt: now,
+      })
+      .returning()
+
+    const [updatedReq] = await tx
+      .update(identityRecoveryRequests)
+      .set({
+        status: 'completed',
+        completedAt: now,
+        enrolledCredentialId: credential.id,
+        updatedAt: now,
+      })
+      .where(eq(identityRecoveryRequests.id, reqRow.id))
+      .returning()
+
+    const recEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'recovery_completed',
+      actorCredentialId: null,
+      targetCredentialId: credential.id,
+      payload: {
+        recoveryRequestId: updatedReq.id,
+        recoveryMethodId: updatedReq.recoveryMethodId,
+        enrolledCredentialRef: `cred_${credential.id}`,
+        keyFingerprint: credential.keyFingerprint,
+      },
+      assertion: completionSig,
+      occurredAt: now,
+    })
+
+    const enrollEvent = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'credential_enrolled',
+      actorCredentialId: null,
+      targetCredentialId: credential.id,
+      payload: {
+        viaRecoveryRequestId: updatedReq.id,
+        label: credential.label,
+        algorithm: credential.algorithm,
+        keyFingerprint: credential.keyFingerprint,
+        storageClass: credential.storageClass,
+      },
+      assertion: sanitizeRegistrationAssertion(params.response),
+      occurredAt: new Date(now.getTime() + 1),
+    })
+
+    return {
+      recoveryRequest: formatPublicRecoveryRequest(updatedReq),
+      credential: formatPublicCredential(credential),
+      events: [formatPublicEvent(recEvent), formatPublicEvent(enrollEvent)],
+    }
+  })
+
+  const email = await getUserEmail(params.userId)
+  await dispatchProofSecurityAlert({
+    userId: params.userId,
+    userEmail: email,
+    identityUrn: identity.urn,
+    handle: identity.handle,
+    event: 'recovery_completed',
+    headline: 'Time-delayed recovery completed — new credential enrolled',
+    detail: `Recovery completed after the security hold window. New credential "${out.credential.label}" (${out.credential.shortKeyFingerprint}) is now active.`,
+    manageUrl: `${config.proof.issuer}/proof/manage/`,
+  })
+
+  return out
+}
+
+export async function publishIncidentNotice(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+  title: unknown
+  description: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const title = cleanText(params.title, 120, 'title', true)
+  const description = cleanText(params.description, 600, 'description', true)
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'incident_publish',
+    })
+
+    const now = recoveryNow()
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'incident_notice',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: null,
+      payload: {
+        category: 'controller_security_notice',
+        title,
+        note: description,
+      },
+      assertion: stepUp.assertion,
+      occurredAt: now,
+    })
+
+    return { event: formatPublicEvent(event) }
+  })
+}
+
+export async function exportIdentityArchive(params: { userId: string; identityId: string }) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const profile = await getPublicProfile(identity.urn)
+  const manifest = await getPublicKeyManifest(identity.urn)
+  if (!profile || !manifest) {
+    throw new ProofError(404, 'identity_not_found', 'Identity not found')
+  }
+
+  const events = await db
+    .select()
+    .from(identitySecurityEvents)
+    .where(eq(identitySecurityEvents.identityId, identity.id))
+    .orderBy(identitySecurityEvents.seq)
+
+  const bindings = await db
+    .select()
+    .from(identityBindings)
+    .where(eq(identityBindings.identityId, identity.id))
+    .orderBy(desc(identityBindings.createdAt))
+
+  const recoveryMethods = await db
+    .select()
+    .from(identityRecoveryMethods)
+    .where(eq(identityRecoveryMethods.identityId, identity.id))
+    .orderBy(desc(identityRecoveryMethods.createdAt))
+
+  const recoveryRequests = await db
+    .select()
+    .from(identityRecoveryRequests)
+    .where(eq(identityRecoveryRequests.identityId, identity.id))
+    .orderBy(desc(identityRecoveryRequests.createdAt))
+
+  const proofRows = await db
+    .select()
+    .from(identityProofArtifacts)
+    .where(eq(identityProofArtifacts.identityId, identity.id))
+    .orderBy(desc(identityProofArtifacts.createdAt))
+
+  const exportedAt = new Date().toISOString()
+  const zipBuffer = buildIdentityExportZip({
+    exportedAt,
+    issuer: config.proof.issuer,
+    profile: profile as unknown as Record<string, unknown>,
+    manifest: manifest as unknown as Record<string, unknown>,
+    securityEvents: events.map((e) => ({
+      seq: e.seq,
+      eventType: e.eventType,
+      actorCredentialRef: e.actorCredentialId ? `cred_${e.actorCredentialId}` : null,
+      targetCredentialRef: e.targetCredentialId ? `cred_${e.targetCredentialId}` : null,
+      payload: e.payload,
+      assertion: e.assertion,
+      prevEventHash: e.prevEventHash,
+      eventHash: e.eventHash,
+      occurredAt: e.occurredAt.toISOString(),
+    })),
+    bindings: bindings.map(formatPublicBinding),
+    recoveryMethods: recoveryMethods.map(formatPublicRecoveryMethod),
+    recoveryRequests: recoveryRequests.map(formatPublicRecoveryRequest),
+    proofs: proofRows.map((p) => ({
+      proofId: p.proofId,
+      mode: p.mode,
+      artifact: p.artifact,
+    })),
+  })
+
+  return {
+    filename: `virvi-proof-${identity.handle}-export.zip`,
+    zipBuffer,
+  }
 }

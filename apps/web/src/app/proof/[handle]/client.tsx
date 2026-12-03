@@ -221,6 +221,17 @@ export default function ProofProfileClient() {
                     >
                       {profile.continuity.chainValid ? 'SHA-384 Log Verified' : 'Log Integrity Warning'}
                     </span>
+                    {typeof profile.continuity.independentFactorCount === 'number' && (
+                      <span className="rounded-full border border-blue-800 bg-blue-950/60 px-2.5 py-0.5 text-xs font-medium text-blue-200">
+                        {profile.continuity.independentFactorCount} Independent Factor
+                        {profile.continuity.independentFactorCount === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {profile.continuity.hasOfflineRecoveryKit && (
+                      <span className="rounded-full border border-purple-800 bg-purple-950/60 px-2.5 py-0.5 text-xs font-medium text-purple-200">
+                        Offline Recovery Root Key
+                      </span>
+                    )}
                   </div>
                   {profile.identity.bio && (
                     <p className="mt-3 max-w-2xl text-sm leading-relaxed text-gray-300">
@@ -293,6 +304,22 @@ export default function ProofProfileClient() {
                   </dd>
                 </div>
               </dl>
+
+              {profile.pendingRecoveryHold && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-xl border-2 border-red-700 bg-red-950/60 p-4 text-xs text-red-100"
+                >
+                  <p className="font-bold uppercase tracking-wide text-red-200">
+                    Active Time-Delayed Recovery Hold ({profile.pendingRecoveryHold.holdHours}h)
+                  </p>
+                  <p className="mt-1">
+                    A domain-independent Offline Recovery Kit initiated recovery for this identity. Completion is held
+                    until <strong>{new Date(profile.pendingRecoveryHold.executableAt).toLocaleString()}</strong> so any
+                    existing authorized credential can freeze it if unauthorized. Exercise extra caution until resolved.
+                  </p>
+                </div>
+              )}
 
               {/* Live Proof request & Proof verification CTAs */}
               <div className="mt-5 grid gap-3 sm:grid-cols-2">

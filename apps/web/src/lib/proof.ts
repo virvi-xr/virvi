@@ -2,7 +2,7 @@
 
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
-import type { PublicKeyManifestV1, VirviProofV1 } from '@virvixr/proof-verify'
+import { bytesToBase64Url, canonicalJson, type PublicKeyManifestV1, type VirviProofV1 } from '@virvixr/proof-verify'
 import { API_URL } from './config'
 
 export type CredentialStorageClass = 'device_bound' | 'synced' | 'unknown'
@@ -53,6 +53,83 @@ export interface PublicProofBinding {
   createdAt: string
 }
 
+export interface IdentitySecurityPolicy {
+  requireMultiFactorForPolicyChanges: boolean
+  requireMultiFactorForHighAssurance: boolean
+  recoveryHoldHours: number
+  notifyOnSecurityEvents: boolean
+  updatedAt: string | null
+}
+
+export interface IndependentFactorBucket {
+  bucketId: string
+  kind: 'device_bound_key' | 'synced_ecosystem' | 'offline_recovery_kit'
+  label: string
+  credentialIds: string[]
+  warning: string | null
+}
+
+export interface FactorIndependenceSummary {
+  independentFactorCount: number
+  activeCredentialCount: number
+  activeRecoveryMethodCount: number
+  deviceBoundCredentialCount: number
+  syncedCredentialCount: number
+  hasDeviceBoundKey: boolean
+  hasOfflineRecoveryKit: boolean
+  canEnableMultiFactor: boolean
+  collapsedSyncedWarning: string | null
+  bootstrapRecommendation: string | null
+  buckets: IndependentFactorBucket[]
+}
+
+export interface PublicRecoveryMethod {
+  id: string
+  kind: 'offline_root_key'
+  label: string
+  algorithm: 'Ed25519' | 'ES384' | 'ES256'
+  publicKeyJwk: Record<string, unknown>
+  keyFingerprint: string
+  shortKeyFingerprint: string
+  pqAlgorithm: string | null
+  pqPublicKey: string | null
+  status: 'active' | 'revoked'
+  lastUsedAt: string | null
+  revokedAt: string | null
+  revokeReason: string | null
+  createdAt: string
+}
+
+export interface PublicRecoveryRequest {
+  id: string
+  recoveryMethodId: string
+  status: 'pending_hold' | 'frozen_objected' | 'completed' | 'cancelled' | 'expired'
+  reason: string
+  holdHours: number
+  executableAt: string
+  expiresAt: string
+  objectedAt: string | null
+  objectionReason: string | null
+  completedAt: string | null
+  enrolledCredentialId: string | null
+  createdAt: string
+}
+
+export interface OfflineRecoveryKitFile {
+  format: 'virvi-proof-offline-recovery-kit-v1'
+  warning: string
+  identityUrn: string
+  handle: string
+  genesisFingerprint: string
+  recoveryMethodId: string
+  label: string
+  algorithm: 'ES384' | 'ES256' | 'Ed25519'
+  keyFingerprint: string
+  createdAt: string
+  publicKeyJwk: Record<string, unknown>
+  privateKeyJwk: Record<string, unknown>
+}
+
 export interface PublicProofEvent {
   id: string
   seq: number
@@ -66,6 +143,12 @@ export interface PublicProofEvent {
     | 'binding_revoked'
     | 'binding_compromised'
     | 'binding_disputed'
+    | 'policy_updated'
+    | 'recovery_method_added'
+    | 'recovery_method_revoked'
+    | 'recovery_initiated'
+    | 'recovery_objected'
+    | 'recovery_completed'
   actorCredentialId: string | null
   targetCredentialId: string | null
   payload: Record<string, unknown>
@@ -89,6 +172,9 @@ export interface PublicProofProfile {
     status: 'active' | 'locked' | 'retired'
     createdAt: string
   }
+  policy?: IdentitySecurityPolicy
+  factorIndependence?: FactorIndependenceSummary
+  pendingRecoveryHold?: PublicRecoveryRequest | null
   continuity: {
     hashAlgorithm: string
     eventCount: number
@@ -97,6 +183,8 @@ export interface PublicProofProfile {
     activeCredentialCount: number
     deviceBoundCredentialCount: number
     syncedCredentialCount: number
+    independentFactorCount?: number
+    hasOfflineRecoveryKit?: boolean
     revokedCredentialCount: number
     incidentCount?: number
     disputedBindingCount?: number
@@ -104,6 +192,7 @@ export interface PublicProofProfile {
   }
   credentials: PublicProofCredential[]
   bindings?: PublicProofBinding[]
+  recoveryMethods?: PublicRecoveryMethod[]
   continuityLog: PublicProofEvent[]
   manifestUrl: string
 }
@@ -120,8 +209,12 @@ export interface ManagedProofIdentity {
   status: 'active' | 'locked' | 'retired'
   createdAt: string
   updatedAt: string
+  policy?: IdentitySecurityPolicy
+  factorIndependence?: FactorIndependenceSummary
   credentials: PublicProofCredential[]
   bindings?: PublicProofBinding[]
+  recoveryMethods?: PublicRecoveryMethod[]
+  recoveryRequests?: PublicRecoveryRequest[]
   continuityLog: PublicProofEvent[]
   chainIntegrity: { valid: boolean; checkedCount: number; brokenAtSeq: number | null }
 }
@@ -509,9 +602,15 @@ export async function performStepUp(
     | 'profile_update'
     | 'binding_add'
     | 'binding_revoke'
-    | 'binding_compromise',
+    | 'binding_compromise'
+    | 'policy_update'
+    | 'recovery_method_add'
+    | 'recovery_method_revoke'
+    | 'recovery_object'
+    | 'incident_publish',
   targetId?: string,
-  targetKind: 'credential' | 'binding' = 'credential',
+  targetKind: 'credential' | 'binding' | 'recovery_method' | 'recovery_request' = 'credential',
+  excludeCredentialId?: string,
 ): Promise<{ stepUpToken: string; credentialId: string; expiresAt: string }> {
   const started = await proofJson<{
     ceremonyId: string
@@ -523,6 +622,9 @@ export async function performStepUp(
       action,
       ...(targetId && targetKind === 'credential' ? { targetCredentialId: targetId } : {}),
       ...(targetId && targetKind === 'binding' ? { targetBindingId: targetId } : {}),
+      ...(targetId && targetKind === 'recovery_method' ? { targetRecoveryMethodId: targetId } : {}),
+      ...(targetId && targetKind === 'recovery_request' ? { targetRecoveryRequestId: targetId } : {}),
+      ...(excludeCredentialId ? { excludeCredentialId } : {}),
     }),
   })
 
@@ -728,6 +830,18 @@ export function eventLabel(eventType: PublicProofEvent['eventType']): string {
       return 'Compromised external account reported'
     case 'binding_disputed':
       return 'Disputed external account claim logged'
+    case 'policy_updated':
+      return 'Security policy updated'
+    case 'recovery_method_added':
+      return 'Offline Recovery Kit registered'
+    case 'recovery_method_revoked':
+      return 'Offline Recovery Kit revoked'
+    case 'recovery_initiated':
+      return 'Time-delayed recovery initiated'
+    case 'recovery_objected':
+      return 'Recovery request frozen / objected'
+    case 'recovery_completed':
+      return 'Time-delayed recovery completed'
   }
 }
 
@@ -746,4 +860,281 @@ export function bindingKindLabel(kind: BindingKind): string {
     case 'x':
       return 'X (Twitter)'
   }
+}
+
+// ── PR-5: Security Policies, Offline Recovery Kit (Web Crypto), Recovery Hold & Portability Export ──
+
+async function signRecoveryEnvelopeLocally(
+  algorithm: 'ES384' | 'ES256' | 'Ed25519',
+  privateKeyJwk: Record<string, unknown>,
+  envelope: Record<string, unknown>,
+): Promise<string> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('Browser Web Crypto API is required to sign with an Offline Recovery Kit locally')
+  }
+  const data = new TextEncoder().encode(canonicalJson(envelope))
+  if (algorithm === 'Ed25519') {
+    const key = await window.crypto.subtle.importKey('jwk', privateKeyJwk as JsonWebKey, { name: 'Ed25519' }, false, ['sign'])
+    const sig = await window.crypto.subtle.sign('Ed25519', key, data)
+    return bytesToBase64Url(new Uint8Array(sig))
+  }
+  const namedCurve = algorithm === 'ES384' ? 'P-384' : 'P-256'
+  const hash = algorithm === 'ES384' ? 'SHA-384' : 'SHA-256'
+  const key = await window.crypto.subtle.importKey(
+    'jwk',
+    privateKeyJwk as JsonWebKey,
+    { name: 'ECDSA', namedCurve },
+    false,
+    ['sign'],
+  )
+  const sig = await window.crypto.subtle.sign({ name: 'ECDSA', hash }, key, data)
+  return bytesToBase64Url(new Uint8Array(sig))
+}
+
+export async function updateSecurityPolicyWithStepUp(
+  token: string,
+  identity: ManagedProofIdentity,
+  updates: {
+    requireMultiFactorForPolicyChanges?: boolean
+    requireMultiFactorForHighAssurance?: boolean
+    recoveryHoldHours?: number
+    notifyOnSecurityEvents?: boolean
+  },
+) {
+  const first = await performStepUp(token, identity.id, 'policy_update')
+  let secondStepUpToken: string | undefined
+  if (identity.policy?.requireMultiFactorForPolicyChanges) {
+    const second = await performStepUp(token, identity.id, 'policy_update', undefined, 'credential', first.credentialId)
+    secondStepUpToken = second.stepUpToken
+  }
+  return proofJson<{ policy: IdentitySecurityPolicy; factorIndependence: FactorIndependenceSummary }>(
+    `/api/proof/identities/${encodeURIComponent(identity.id)}/policy`,
+    {
+      method: 'PATCH',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        stepUpToken: first.stepUpToken,
+        ...(secondStepUpToken ? { secondStepUpToken } : {}),
+        ...updates,
+      }),
+    },
+  )
+}
+
+export async function generateAndRegisterOfflineRecoveryKit(
+  token: string,
+  identity: ManagedProofIdentity,
+  label: string,
+): Promise<{ recoveryMethod: PublicRecoveryMethod; kitFile: OfflineRecoveryKitFile }> {
+  if (typeof window === 'undefined' || !window.crypto?.subtle) {
+    throw new Error('Browser Web Crypto API is required to generate an Offline Recovery Kit')
+  }
+  // Generate ECDSA P-384 (CNSA 2.0 classical transition floor, universally supported in Web Crypto)
+  const keyPair = await window.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-384' },
+    true,
+    ['sign', 'verify'],
+  )
+  const rawPub = (await window.crypto.subtle.exportKey('jwk', keyPair.publicKey)) as JsonWebKey
+  const rawPriv = (await window.crypto.subtle.exportKey('jwk', keyPair.privateKey)) as JsonWebKey
+  const publicKeyJwk: Record<string, unknown> = { kty: rawPub.kty, crv: rawPub.crv, x: rawPub.x, y: rawPub.y }
+  const privateKeyJwk: Record<string, unknown> = {
+    kty: rawPriv.kty,
+    crv: rawPriv.crv,
+    x: rawPriv.x,
+    y: rawPriv.y,
+    d: rawPriv.d,
+  }
+
+  const first = await performStepUp(token, identity.id, 'recovery_method_add')
+  const started = await proofJson<{
+    ceremonyId: string
+    challenge: string
+    envelope: Record<string, unknown>
+    expiresAt: string
+  }>(`/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/start`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ stepUpToken: first.stepUpToken }),
+  })
+
+  // Sign proof-of-possession locally in browser; private key NEVER leaves browser!
+  const signature = await signRecoveryEnvelopeLocally('ES384', privateKeyJwk, started.envelope)
+
+  let secondStepUpToken: string | undefined
+  if (identity.policy?.requireMultiFactorForPolicyChanges) {
+    const second = await performStepUp(
+      token,
+      identity.id,
+      'recovery_method_add',
+      undefined,
+      'credential',
+      first.credentialId,
+    )
+    secondStepUpToken = second.stepUpToken
+  }
+
+  const res = await proofJson<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/complete`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: started.ceremonyId,
+        stepUpToken: first.stepUpToken,
+        ...(secondStepUpToken ? { secondStepUpToken } : {}),
+        label,
+        algorithm: 'ES384',
+        publicKeyJwk,
+        signature,
+      }),
+    },
+  )
+
+  const kitFile: OfflineRecoveryKitFile = {
+    format: 'virvi-proof-offline-recovery-kit-v1',
+    warning:
+      'KEEP THIS FILE OFFLINE AND SECRET. Virvi NEVER stores privateKeyJwk. Anyone holding this file can initiate a time-delayed recovery of your Virvi Proof identity; losing all WebAuthn credentials AND this file permanently ends identity continuity.',
+    identityUrn: identity.urn,
+    handle: identity.handle,
+    genesisFingerprint: identity.genesisFingerprint,
+    recoveryMethodId: res.recoveryMethod.id,
+    label: res.recoveryMethod.label,
+    algorithm: 'ES384',
+    keyFingerprint: res.recoveryMethod.keyFingerprint,
+    createdAt: res.recoveryMethod.createdAt,
+    publicKeyJwk,
+    privateKeyJwk,
+  }
+
+  return { recoveryMethod: res.recoveryMethod, kitFile }
+}
+
+export async function revokeRecoveryMethodWithStepUp(
+  token: string,
+  identity: ManagedProofIdentity,
+  methodId: string,
+  reason: string,
+) {
+  const first = await performStepUp(token, identity.id, 'recovery_method_revoke', methodId, 'recovery_method')
+  let secondStepUpToken: string | undefined
+  if (identity.policy?.requireMultiFactorForPolicyChanges) {
+    const second = await performStepUp(
+      token,
+      identity.id,
+      'recovery_method_revoke',
+      methodId,
+      'recovery_method',
+      first.credentialId,
+    )
+    secondStepUpToken = second.stepUpToken
+  }
+  return proofJson<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/${encodeURIComponent(methodId)}/revoke`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        stepUpToken: first.stepUpToken,
+        ...(secondStepUpToken ? { secondStepUpToken } : {}),
+        reason,
+      }),
+    },
+  )
+}
+
+export async function initiateTimeDelayedRecoveryWithKit(
+  token: string,
+  identityId: string,
+  kit: OfflineRecoveryKitFile,
+  reason: string,
+) {
+  const chal = await proofJson<{
+    ceremonyId: string
+    recoveryMethodId: string
+    algorithm: 'Ed25519' | 'ES384' | 'ES256'
+    challenge: string
+    identityUrn: string
+    genesisFingerprint: string
+  }>(`/api/proof/identities/${encodeURIComponent(identityId)}/recovery/challenge`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ recoveryMethodId: kit.recoveryMethodId }),
+  })
+
+  const cleanReason = reason.trim() || 'Lost access to existing signing credentials'
+  const envelope = {
+    domain: 'virvi-proof:recovery:v1',
+    action: 'initiate_recovery',
+    identityUrn: chal.identityUrn,
+    genesisFingerprint: chal.genesisFingerprint,
+    challenge: chal.challenge,
+    recoveryMethodId: chal.recoveryMethodId,
+    reason: cleanReason,
+  }
+  const signature = await signRecoveryEnvelopeLocally(chal.algorithm, kit.privateKeyJwk, envelope)
+
+  return proofJson<{ recoveryRequest: PublicRecoveryRequest; event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/recovery/initiate`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: chal.ceremonyId,
+        signature,
+        reason: cleanReason,
+      }),
+    },
+  )
+}
+
+export async function objectToRecoveryRequestWithStepUp(
+  token: string,
+  identityId: string,
+  requestId: string,
+  reason: string,
+) {
+  const stepUp = await performStepUp(token, identityId, 'recovery_object', requestId, 'recovery_request')
+  return proofJson<{ recoveryRequest: PublicRecoveryRequest }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/recovery/${encodeURIComponent(requestId)}/object`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason }),
+    },
+  )
+}
+
+export async function publishIncidentNoticeWithStepUp(
+  token: string,
+  identityId: string,
+  title: string,
+  description: string,
+) {
+  const stepUp = await performStepUp(token, identityId, 'incident_publish')
+  return proofJson<{ event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/incidents`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, title, description }),
+    },
+  )
+}
+
+export async function downloadIdentityExportZip(token: string, identityId: string, handle: string): Promise<void> {
+  const res = await fetch(`${API_URL}/api/proof/identities/${encodeURIComponent(identityId)}/export.zip`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error((data as { message?: string }).message || `Export failed (HTTP ${res.status})`)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `virvi-proof-${handle}-export.zip`
+  a.click()
+  URL.revokeObjectURL(url)
 }

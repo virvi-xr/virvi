@@ -24,6 +24,7 @@ import {
   type ManagedProofIdentity,
 } from '@/lib/proof'
 import type { VirviProofV1 } from '@virvixr/proof-verify'
+import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 
 export default function ProofManagePage() {
   const { user, token, loading: authLoading } = useAuth()
@@ -1123,6 +1124,21 @@ export default function ProofManagePage() {
                         </form>
                       )}
                     </div>
+
+                    {/* Security Policy, Offline Recovery Kit, Incident Notice & Portability Export (LIV-272) */}
+                    {token && (
+                      <div className="mt-6 border-t border-gray-800 pt-5">
+                        <SecurityPolicyPanel
+                          token={token}
+                          identity={ident}
+                          busy={isBusy}
+                          setBusy={(val) => setBusyId(val ? ident.id : null)}
+                          onError={setError}
+                          onNotice={setNotice}
+                          onReload={refresh}
+                        />
+                      </div>
+                    )}
 
                     {/* Recent Continuity Events */}
                     <div className="mt-6 border-t border-gray-800 pt-4">

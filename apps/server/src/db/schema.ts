@@ -3927,6 +3927,12 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
     | 'binding_revoked'
     | 'binding_compromised'
     | 'binding_disputed'
+    | 'policy_updated'
+    | 'recovery_method_added'
+    | 'recovery_method_revoked'
+    | 'recovery_initiated'
+    | 'recovery_objected'
+    | 'recovery_completed'
   >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
@@ -3947,7 +3953,17 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'cascade' }),
-  purpose: text('purpose').$type<'identity_create' | 'step_up' | 'credential_enroll' | 'quick_proof' | 'live_challenge' | 'binding_verify'>().notNull(),
+  purpose: text('purpose').$type<
+    | 'identity_create'
+    | 'step_up'
+    | 'credential_enroll'
+    | 'quick_proof'
+    | 'live_challenge'
+    | 'binding_verify'
+    | 'recovery_enroll_kit'
+    | 'recovery_challenge'
+    | 'recovery_complete'
+  >().notNull(),
   challengeHash: text('challenge_hash').notNull().unique(),
   challenge: text('challenge').notNull(),
   actionContext: jsonb('action_context').$type<Record<string, unknown>>().notNull().default({}),
@@ -4049,4 +4065,78 @@ export const identityBindings = pgTable('identity_bindings', {
 }, (t) => ({
   identityIdx: index('identity_bindings_identity_idx').on(t.identityId, t.createdAt),
   kindExternalIdx: index('identity_bindings_kind_external_idx').on(t.kind, t.externalId),
+}))
+
+/**
+ * Per-identity cryptographic authorization & recovery security policy (LIV-272).
+ * Enforces strict factor independence (two synced passkeys sharing an AAGUID are NOT independent)
+ * and configurable time-delayed recovery holds (default 48 hours).
+ */
+export const identitySecurityPolicies = pgTable('identity_security_policies', {
+  identityId: uuid('identity_id').primaryKey().references(() => identities.id, { onDelete: 'cascade' }),
+  requireMultiFactorForPolicyChanges: boolean('require_multi_factor_for_policy_changes').notNull().default(false),
+  requireMultiFactorForHighAssurance: boolean('require_multi_factor_for_high_assurance').notNull().default(false),
+  /** Minimum hold period in hours before an offline recovery request can enroll a new key (24..168, default 48). */
+  recoveryHoldHours: integer('recovery_hold_hours').notNull().default(48),
+  notifyOnSecurityEvents: boolean('notify_on_security_events').notNull().default(true),
+  updatedByCredentialId: uuid('updated_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Domain-independent Offline Recovery Root Keys registered on an identity (LIV-272).
+ * Generated locally in-browser; Virvi ONLY stores the public key & SHA-384 fingerprint,
+ * never the private key. Includes an optional PQ slot (`pqAlgorithm`, `pqPublicKey`) for CNSA 2.0 ML-DSA-87 agility.
+ */
+export const identityRecoveryMethods = pgTable('identity_recovery_methods', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'offline_root_key'>().notNull().default('offline_root_key'),
+  label: text('label').notNull(),
+  algorithm: text('algorithm').$type<'Ed25519' | 'ES384' | 'ES256'>().notNull(),
+  publicKeyJwk: jsonb('public_key_jwk').$type<Record<string, unknown>>().notNull(),
+  /** SHA-384 hex digest of canonical public key JWK (+ optional PQ public key). */
+  keyFingerprint: text('key_fingerprint').notNull(),
+  /** Optional CNSA 2.0 post-quantum companion key metadata (e.g. ML-DSA-87). */
+  pqAlgorithm: text('pq_algorithm'),
+  pqPublicKey: text('pq_public_key'),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  authorizedByCredentialId: uuid('authorized_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokeReason: text('revoke_reason'),
+  revokedByCredentialId: uuid('revoked_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_recovery_methods_identity_idx').on(t.identityId, t.status),
+  fingerprintUq: uniqueIndex('identity_recovery_methods_identity_fp_uq').on(t.identityId, t.keyFingerprint),
+}))
+
+/**
+ * Time-delayed recovery requests authenticated by a registered Offline Recovery Root Key (LIV-272).
+ * Ordinary email password resets, wallet signatures, or support requests can NEVER create or complete a row here.
+ * Any existing authorized credential can freeze/object immediately during the hold window.
+ */
+export const identityRecoveryRequests = pgTable('identity_recovery_requests', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  recoveryMethodId: uuid('recovery_method_id').notNull().references(() => identityRecoveryMethods.id, { onDelete: 'cascade' }),
+  initiatedByUserId: uuid('initiated_by_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  status: text('status').$type<'pending_hold' | 'frozen_objected' | 'completed' | 'cancelled' | 'expired'>().notNull().default('pending_hold'),
+  reason: text('reason').notNull(),
+  challengeNonce: text('challenge_nonce').notNull(),
+  recoverySignature: jsonb('recovery_signature').$type<Record<string, unknown>>().notNull(),
+  holdHours: integer('hold_hours').notNull().default(48),
+  executableAt: timestamp('executable_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  objectedAt: timestamp('objected_at', { withTimezone: true }),
+  objectedByCredentialId: uuid('objected_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  objectionReason: text('objection_reason'),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  enrolledCredentialId: uuid('enrolled_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_recovery_requests_identity_idx').on(t.identityId, t.status, t.createdAt),
 }))

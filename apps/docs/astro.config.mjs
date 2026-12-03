@@ -45,6 +45,10 @@ export default defineConfig({
           autogenerate: { directory: 'security' },
         },
         {
+          label: 'Virvi Proof',
+          autogenerate: { directory: 'proof' },
+        },
+        {
           label: 'Self-Hosting',
           autogenerate: { directory: 'self-hosting' },
         },
