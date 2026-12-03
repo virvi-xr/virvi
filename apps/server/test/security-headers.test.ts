@@ -1,0 +1,152 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { testApp } from './helpers/factories.js'
+import { config } from '../src/config.js'
+import {
+  API_CSP,
+  HSTS_VALUE,
+  PERMISSIONS_POLICY,
+  WEB_CSP_HTTP,
+  WEB_CSP_HTTPS,
+  isSensitiveReferrerPath,
+  isStrictApiPath,
+} from '../src/middleware/security-headers.js'
+import { buildTrustProxy, isTrustedProxyPeer } from '../src/http/trust-proxy.js'
+
+describe('global HTTP security headers', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+
+  beforeEach(async () => {
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    await app.close()
+  })
+
+  it('applies strict API CSP and baseline hardening headers on API routes', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/health' })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(res.headers['x-frame-options']).toBe('DENY')
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin')
+    expect(res.headers['permissions-policy']).toBe(PERMISSIONS_POLICY)
+    expect(res.headers['content-security-policy']).toBe(API_CSP)
+    expect(res.headers['strict-transport-security']).toBeUndefined()
+  })
+
+  it('uses web CSP on Swagger UI (/api/docs) instead of default-src none', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/docs/' })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(res.headers['x-frame-options']).toBe('DENY')
+    expect(res.headers['content-security-policy']).toBe(WEB_CSP_HTTP)
+  })
+
+  it('uses web CSP on non-API routes and 404 responses', async () => {
+    const res = await app.inject({ method: 'GET', url: '/pricing' })
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(res.headers['x-frame-options']).toBe('DENY')
+    expect(res.headers['referrer-policy']).toBe('strict-origin-when-cross-origin')
+    expect(res.headers['permissions-policy']).toBe(PERMISSIONS_POLICY)
+    expect(res.headers['content-security-policy']).toBe(WEB_CSP_HTTP)
+  })
+
+  it('sets Referrer-Policy: no-referrer on credential, invite, handoff, and proof URLs', async () => {
+    const sensitiveUrls = [
+      '/auth/handoff?code=secret',
+      '/auth/callback?code=oauth&state=123',
+      '/app-signed-in?code=one-time',
+      '/welcome-back?code=VIP123',
+      '/pair/ABCD1234',
+      '/u/upload-code',
+      '/studio/invite/secret-token',
+      '/s/ar-space-code',
+      '/proof/unknower',
+    ]
+
+    for (const url of sensitiveUrls) {
+      const res = await app.inject({ method: 'GET', url })
+      expect(res.headers['referrer-policy'], url).toBe('no-referrer')
+      expect(res.headers['x-frame-options'], url).toBe('DENY')
+      expect(res.headers['x-content-type-options'], url).toBe('nosniff')
+    }
+  })
+
+  it('emits HSTS and HTTPS-only CSP in cloud mode or when PUBLIC_URL is HTTPS', async () => {
+    const saved = { mode: config.mode, publicUrl: config.publicUrl }
+    try {
+      ;(config as { mode: string }).mode = 'cloud'
+      const apiRes = await app.inject({ method: 'GET', url: '/api/health' })
+      expect(apiRes.headers['strict-transport-security']).toBe(HSTS_VALUE)
+      expect(apiRes.headers['content-security-policy']).toBe(API_CSP)
+
+      const webRes = await app.inject({ method: 'GET', url: '/pricing' })
+      expect(webRes.headers['strict-transport-security']).toBe(HSTS_VALUE)
+      expect(webRes.headers['content-security-policy']).toBe(WEB_CSP_HTTPS)
+      expect(webRes.headers['content-security-policy']).not.toContain(' ws:')
+    } finally {
+      ;(config as { mode: string }).mode = saved.mode
+      ;(config as { publicUrl: string }).publicUrl = saved.publicUrl
+    }
+  })
+
+  it('matches path segment boundaries accurately', () => {
+    expect(isStrictApiPath('/api/health')).toBe(true)
+    expect(isStrictApiPath('/api/v1/scenes')).toBe(true)
+    expect(isStrictApiPath('/hook/register')).toBe(true)
+    expect(isStrictApiPath('/oauth/token')).toBe(true)
+    expect(isStrictApiPath('/mcp')).toBe(true)
+    expect(isStrictApiPath('/metrics')).toBe(true)
+    expect(isStrictApiPath('/uploads/avatar.svg')).toBe(true)
+    expect(isStrictApiPath('/api/docs')).toBe(false)
+    expect(isStrictApiPath('/api/docs/static/index.html')).toBe(false)
+    expect(isStrictApiPath('/api-keys')).toBe(false)
+
+    expect(isSensitiveReferrerPath('/s/abc')).toBe(true)
+    expect(isSensitiveReferrerPath('/settings')).toBe(false)
+    expect(isSensitiveReferrerPath('/studio/invite/tok')).toBe(true)
+    expect(isSensitiveReferrerPath('/studio')).toBe(false)
+    expect(isSensitiveReferrerPath('/proof/unknower')).toBe(true)
+    expect(isSensitiveReferrerPath('/proofs')).toBe(false)
+  })
+
+  it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {
+    const trusted = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      remoteAddress: '100.64.0.10',
+      headers: { 'x-forwarded-proto': 'https' },
+    })
+    expect(trusted.headers['strict-transport-security']).toBe(HSTS_VALUE)
+
+    const spoofed = await app.inject({
+      method: 'GET',
+      url: '/api/health',
+      remoteAddress: '203.0.113.55',
+      headers: { 'x-forwarded-proto': 'https' },
+    })
+    expect(spoofed.headers['strict-transport-security']).toBeUndefined()
+  })
+
+  it('validates trusted proxy peers and hop limits', () => {
+    expect(isTrustedProxyPeer('127.0.0.1')).toBe(true)
+    expect(isTrustedProxyPeer('::ffff:127.0.0.1')).toBe(true)
+    expect(isTrustedProxyPeer('10.0.1.5')).toBe(true)
+    expect(isTrustedProxyPeer('172.16.0.2')).toBe(true)
+    expect(isTrustedProxyPeer('192.168.1.1')).toBe(true)
+    expect(isTrustedProxyPeer('100.64.0.42')).toBe(true)
+    expect(isTrustedProxyPeer('fd12::1')).toBe(true)
+    expect(isTrustedProxyPeer('::1')).toBe(true)
+    expect(isTrustedProxyPeer('203.0.113.55')).toBe(false)
+    expect(isTrustedProxyPeer('8.8.8.8')).toBe(false)
+
+    expect(buildTrustProxy(0)).toBe(false)
+    const oneHop = buildTrustProxy(1)
+    expect(typeof oneHop).toBe('function')
+    if (typeof oneHop === 'function') {
+      expect(oneHop('100.64.0.42', 0)).toBe(true)
+      expect(oneHop('203.0.113.55', 0)).toBe(false)
+      expect(oneHop('100.64.0.42', 1)).toBe(false)
+    }
+  })
+})

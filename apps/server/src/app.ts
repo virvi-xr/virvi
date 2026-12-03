@@ -10,8 +10,10 @@ import fastifySwaggerUi from '@fastify/swagger-ui'
 import { randomUUID } from 'node:crypto'
 import { config } from './config.js'
 import { withRawJson } from './http/raw-json.js'
+import { buildTrustProxy } from './http/trust-proxy.js'
 import { isDocsPath, registerDocsSite, sendDocsNotFound } from './http/docs-site.js'
 import { registerJwt } from './middleware/auth.js'
+import { registerSecurityHeaders } from './middleware/security-headers.js'
 import authRoutes from './routes/auth.js'
 import emailVerificationRoutes from './routes/email-verification.js'
 import termsRoutes from './routes/terms.js'
@@ -161,7 +163,7 @@ export interface BuildAppOptions {
 export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger === false ? false : { level: config.logLevel, serializers: { req: serializeReq }, ...(opts.logStream ? { stream: opts.logStream } : {}) },
-    trustProxy: config.trustProxyHops, // request.ip = real client behind the proxy (per-IP ingest limits)
+    trustProxy: buildTrustProxy(config.trustProxyHops), // request.ip = real client behind trusted proxy (per-IP ingest limits)
     genReqId: () => randomUUID(),
     bodyLimit: config.maxUploadSize, // default 100MB, set MAX_UPLOAD_MB to override
     // LIV-39: /api/v1/... is the versioned name for today's API, served by the same routes (and their checks)
@@ -175,6 +177,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     credentials: false,
     exposedHeaders: [REQUEST_ID_HEADER], // the web app joins its error reports to the server's by it
   })
+
+  // Global HTTP security headers (CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy)
+  registerSecurityHeaders(app)
 
   // LIV-66: every response carries its request ID; every 5xx is recorded with it (and the exception behind it)
   app.addHook('onRequest', async (request, reply) => {
@@ -454,7 +459,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       prefix: '/uploads/',
       decorateReply: false,
       // Files are served with the type they were stored as; browsers must not guess another (e.g. HTML from an image)
-      setHeaders: (res) => { res.setHeader('X-Content-Type-Options', 'nosniff') },
+      setHeaders: (reply) => { reply.header('X-Content-Type-Options', 'nosniff') },
     })
   }
 
@@ -497,8 +502,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       root: dashboardPath,
       prefix: '/',
       // The hand-off page URL carries a single-use sign-in code: never leak it via Referer.
-      setHeaders: (res, path) => {
-        if (path.includes('/auth/handoff')) res.setHeader('Referrer-Policy', 'no-referrer')
+      setHeaders: (reply, path) => {
+        if (path.includes('/auth/handoff')) reply.header('Referrer-Policy', 'no-referrer')
       },
     })
 

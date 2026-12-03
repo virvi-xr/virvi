@@ -32,6 +32,13 @@
     "pnpm": ">=9.0.0"
   },
   "pnpm": {
+    "overrides": {
+      "ws@7": "^7.5.14",
+      "ws@8": "^8.23.1",
+      "proxy-addr@2": "^2.0.8",
+      "body-parser@1": "^1.20.9",
+      "qs@6": "^6.16.1"
+    },
     "patchedDependencies": {
       "drizzle-kit@0.31.11": "patches/drizzle-kit@0.31.11.patch"
     }
