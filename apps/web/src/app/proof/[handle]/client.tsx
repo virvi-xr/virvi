@@ -4,6 +4,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
+import { SendKarmaForm } from '@/components/trust/SendKarmaForm'
+import { useAuth } from '@/lib/auth'
 import {
   attestationLabel,
   bindingKindLabel,
@@ -19,6 +21,13 @@ import {
   type PublicProofProfile,
   type TrustBookAlert,
 } from '@/lib/proof'
+import {
+  fetchMyTrustOverview,
+  fetchTrustProfile,
+  trustTierBadgeClasses,
+  type MyTrustOverview,
+  type TrustProfileData,
+} from '@/lib/trust'
 
 function extractHandleFromLocation(): string {
   if (typeof window === 'undefined') return ''
@@ -35,8 +44,13 @@ function extractHandleFromLocation(): string {
 
 export default function ProofProfileClient() {
   const router = useRouter()
+  const { user, token } = useAuth()
   const [lookupKey, setLookupKey] = useState('')
   const [profile, setProfile] = useState<PublicProofProfile | null>(null)
+  const [trustProfile, setTrustProfile] = useState<TrustProfileData | null>(null)
+  const [myTrust, setMyTrust] = useState<MyTrustOverview | null>(null)
+  const [showSendKarma, setShowSendKarma] = useState(false)
+  const [karmaNotice, setKarmaNotice] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [pinned, setPinned] = useState<PinnedIdentity | null>(null)
@@ -76,6 +90,11 @@ export default function ProofProfileClient() {
         })
         setPinned(tb.pinned)
         setTrustAlerts(tb.alerts)
+        fetchTrustProfile(data.identity.handle)
+          .then((tp) => {
+            if (!cancelled) setTrustProfile(tp)
+          })
+          .catch(() => {})
       })
       .catch((err) => {
         if (cancelled) return
@@ -88,6 +107,37 @@ export default function ProofProfileClient() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => {
+    if (!token || !user || user.trial) {
+      setMyTrust(null)
+      return
+    }
+    let cancelled = false
+    fetchMyTrustOverview(token)
+      .then((overview) => {
+        if (!cancelled) setMyTrust(overview)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [token, user])
+
+  async function refreshTrustAfterGift(message: string) {
+    setKarmaNotice(message)
+    setShowSendKarma(false)
+    if (profile) {
+      fetchTrustProfile(profile.identity.handle)
+        .then((tp) => setTrustProfile(tp))
+        .catch(() => {})
+    }
+    if (token && user && !user.trial) {
+      fetchMyTrustOverview(token)
+        .then((overview) => setMyTrust(overview))
+        .catch(() => {})
+    }
+  }
 
   function copyValue(label: string, value: string) {
     if (typeof navigator === 'undefined' || !navigator.clipboard) return
@@ -144,6 +194,15 @@ export default function ProofProfileClient() {
   const activeCreds = profile?.credentials.filter((c) => c.status === 'active') ?? []
   const revokedCreds = profile?.credentials.filter((c) => c.status === 'revoked' && !c.archivedAt) ?? []
   const visibleBindings = (profile?.bindings ?? []).filter((b) => !(b.status === 'revoked' && b.archivedAt))
+  const receivedGifts = (trustProfile?.history ?? []).filter(
+    (entry) => entry.kind === 'karma_gift' && entry.to.id === trustProfile?.identity.id,
+  )
+  const viewerIdentity = myTrust?.hasIdentity ? myTrust.profile : null
+  const isOwnProfile = Boolean(viewerIdentity && trustProfile && viewerIdentity.identity.id === trustProfile.identity.id)
+  const priorPairGifts30d =
+    trustProfile && myTrust?.recentRecipientCounts30d
+      ? (myTrust.recentRecipientCounts30d[trustProfile.identity.id] ?? 0)
+      : 0
 
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
@@ -451,6 +510,195 @@ export default function ProofProfileClient() {
               )}
               </div>
             </header>
+
+            {/* Virvi Trust Reputation (Dharma & Karma) */}
+            {trustProfile && (
+              <section
+                aria-labelledby="profile-reputation-heading"
+                className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-6"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 id="profile-reputation-heading" className="text-lg font-semibold text-white">
+                        Community Reputation (Dharma &amp; Karma)
+                      </h2>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${trustTierBadgeClasses(trustProfile.tier.tier)}`}
+                      >
+                        {trustProfile.tier.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-gray-400">
+                      Peer-earned cross-world trust anchored to this cryptographic identity. Dharma cannot be spent on
+                      yourself; Karma gently decays and recycles 50% back into Dharma.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isOwnProfile && token && viewerIdentity && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSendKarma((v) => !v)}
+                        className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                      >
+                        {showSendKarma ? 'Close Send Karma' : 'Send Karma'}
+                      </button>
+                    )}
+                    {!token && (
+                      <Link
+                        href={`/signin/?next=${encodeURIComponent(`/proof/${profile.identity.handle}/`)}`}
+                        className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 hover:text-white"
+                      >
+                        Sign in to Send Karma
+                      </Link>
+                    )}
+                    {token && !viewerIdentity && myTrust !== null && (
+                      <Link
+                        href="/proof/manage/"
+                        className="rounded-lg border border-blue-800 bg-blue-950/60 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-900/60"
+                      >
+                        Claim Free Proof to Send Karma
+                      </Link>
+                    )}
+                    <Link
+                      href="/trust/reputation/"
+                      className="text-xs font-medium text-blue-300 underline underline-offset-2 hover:text-white"
+                    >
+                      Leaderboard &amp; Rules →
+                    </Link>
+                  </div>
+                </div>
+
+                {karmaNotice && (
+                  <p
+                    role="status"
+                    className="mt-4 rounded-xl border border-emerald-800/80 bg-emerald-950/50 px-3.5 py-2.5 text-xs text-emerald-200"
+                  >
+                    {karmaNotice}
+                  </p>
+                )}
+
+                <dl className="mt-4 grid gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Karma</dt>
+                    <dd className="mt-1 font-mono text-xl font-bold text-emerald-300">
+                      {trustProfile.karma.toFixed(2)}
+                    </dd>
+                    <dd className="mt-0.5 text-[11px] text-gray-400">
+                      {trustProfile.lifetimeKarmaEarned.toFixed(2)} lifetime
+                    </dd>
+                  </div>
+                  <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Unique Endorsers</dt>
+                    <dd className="mt-1 font-mono text-xl font-bold text-white">
+                      {trustProfile.uniqueEndorsersCount}
+                    </dd>
+                    <dd className="mt-0.5 text-[11px] text-gray-400">
+                      {trustProfile.giftsReceivedCount} gift{trustProfile.giftsReceivedCount === 1 ? '' : 's'} received
+                    </dd>
+                  </div>
+                  <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Dharma Budget</dt>
+                    <dd className="mt-1 font-mono text-xl font-bold text-blue-300">
+                      {trustProfile.dharma.toFixed(2)}
+                      <span className="text-xs font-normal text-gray-400"> / {trustProfile.maxDharma}</span>
+                    </dd>
+                    <dd className="mt-0.5 text-[11px] text-gray-400">
+                      {trustProfile.giftsSentCount} recognition{trustProfile.giftsSentCount === 1 ? '' : 's'} sent
+                    </dd>
+                  </div>
+                  <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Verified Signals</dt>
+                    <dd className="mt-1 font-mono text-xl font-bold text-purple-300">
+                      {trustProfile.signals.verifiedSignalsCount}
+                    </dd>
+                    <dd className="mt-0.5 text-[11px] text-gray-400">
+                      {trustProfile.signals.deployedSpacesCount} space{trustProfile.signals.deployedSpacesCount === 1 ? '' : 's'} ·{' '}
+                      {trustProfile.signals.hostedEventsCount} event{trustProfile.signals.hostedEventsCount === 1 ? '' : 's'}
+                    </dd>
+                  </div>
+                </dl>
+
+                {trustProfile.signals.highlights.some((h) => h.verified) && (
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {trustProfile.signals.highlights
+                      .filter((h) => h.verified)
+                      .map((h) => (
+                        <span
+                          key={h.key}
+                          title={h.detail}
+                          className="rounded-full border border-gray-700 bg-gray-800/80 px-2.5 py-1 text-[11px] text-gray-200"
+                        >
+                          ✓ {h.label}: <span className="text-gray-400">{h.detail}</span>
+                        </span>
+                      ))}
+                  </div>
+                )}
+
+                {showSendKarma && !isOwnProfile && token && viewerIdentity && (
+                  <div className="mt-4">
+                    <SendKarmaForm
+                      token={token}
+                      idPrefix="proof-profile-karma"
+                      recipient={{
+                        id: trustProfile.identity.id,
+                        handle: trustProfile.identity.handle,
+                        displayName: trustProfile.identity.displayName,
+                      }}
+                      availableDharma={viewerIdentity.dharma}
+                      eligibleToGift={viewerIdentity.tier.eligibleToGift}
+                      priorPairGifts30d={priorPairGifts30d}
+                      onSuccess={refreshTrustAfterGift}
+                      onCancel={() => setShowSendKarma(false)}
+                    />
+                  </div>
+                )}
+
+                {receivedGifts.length > 0 && (
+                  <div className="mt-5 border-t border-gray-800 pt-4">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+                      Recent Community Recognition
+                    </h3>
+                    <ul className="mt-2.5 space-y-2">
+                      {receivedGifts.slice(0, 5).map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="rounded-xl border border-gray-800/80 bg-gray-950/60 p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {entry.from ? (
+                                <Link
+                                  href={`/proof/${encodeURIComponent(entry.from.handle)}/`}
+                                  className="font-semibold text-blue-300 underline underline-offset-2 hover:text-white"
+                                >
+                                  @{entry.from.handle}
+                                </Link>
+                              ) : (
+                                <span className="font-semibold text-gray-300">Community</span>
+                              )}
+                              <span className="rounded bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300 border border-emerald-800/80">
+                                +{entry.karmaAmount.toFixed(2)} Karma
+                              </span>
+                              <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-300">
+                                {entry.categoryLabel}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-gray-400">
+                              {new Date(entry.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                          {entry.reason && (
+                            <p className="mt-1.5 text-gray-300 leading-relaxed">{entry.reason}</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* Active Public Signing Keys */}
             <section className="mt-8">

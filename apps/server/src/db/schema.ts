@@ -4147,3 +4147,53 @@ export const identityRecoveryRequests = pgTable('identity_recovery_requests', {
 }, (t) => ({
   identityIdx: index('identity_recovery_requests_identity_idx').on(t.identityId, t.status, t.createdAt),
 }))
+
+// ── Virvi Trust Reputation (Dharma & Karma) ──────────────────────────────────
+
+/**
+ * Per-identity virtual reputation state (inspired by Decentraland Trust, expanded cross-metaverse & AR).
+ * Uses lazy deterministic accrual/decay relative to `lastCalculatedAt` so balances never drift and require no 1-min cron.
+ */
+export const trustProfiles = pgTable('trust_profiles', {
+  identityId: uuid('identity_id').primaryKey().references(() => identities.id, { onDelete: 'cascade' }),
+  /** Giving budget (cannot be spent on self; accrues lazily + via Proof-of-Contribution awards, capped at tier maxDharma). */
+  dharmaBalance: doublePrecision('dharma_balance').notNull().default(0),
+  /** Earned community reputation (gained from peer Dharma gifts; decays slowly, recycling 50% back into Dharma). */
+  karmaBalance: doublePrecision('karma_balance').notNull().default(0),
+  lifetimeKarmaEarned: doublePrecision('lifetime_karma_earned').notNull().default(0),
+  lifetimeDharmaGifted: doublePrecision('lifetime_dharma_gifted').notNull().default(0),
+  lifetimeDharmaAwarded: doublePrecision('lifetime_dharma_awarded').notNull().default(0),
+  giftsReceivedCount: integer('gifts_received_count').notNull().default(0),
+  giftsSentCount: integer('gifts_sent_count').notNull().default(0),
+  uniqueEndorsersCount: integer('unique_endorsers_count').notNull().default(0),
+  lastCalculatedAt: timestamp('last_calculated_at', { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  karmaIdx: index('trust_profiles_karma_idx').on(t.karmaBalance),
+}))
+
+/**
+ * Append-only audit log of Karma gifts (peer Dharma -> Karma) and Proof-of-Contribution Dharma awards
+ * (confirmed deployed Spaces, hosted Events in deployed Spaces, BEAT attendance, Virvi Proof security/bindings).
+ */
+export const trustLedgerEvents = pgTable('trust_ledger_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  kind: text('kind').$type<'karma_gift' | 'contribution_award'>().notNull(),
+  fromIdentityId: uuid('from_identity_id').references(() => identities.id, { onDelete: 'set null' }),
+  toIdentityId: uuid('to_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  dharmaAmount: doublePrecision('dharma_amount').notNull(),
+  karmaAmount: doublePrecision('karma_amount').notNull().default(0),
+  effectiveness: doublePrecision('effectiveness').notNull().default(1),
+  category: text('category').notNull().default('general'),
+  reason: text('reason').notNull().default(''),
+  /** Idempotency key for Proof-of-Contribution awards (e.g. hosted_event:<id>, deployed_space:dcl:<id>). */
+  sourceKey: text('source_key'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  toIdx: index('trust_ledger_to_idx').on(t.toIdentityId, t.createdAt),
+  fromIdx: index('trust_ledger_from_idx').on(t.fromIdentityId, t.createdAt),
+  pairIdx: index('trust_ledger_pair_idx').on(t.fromIdentityId, t.toIdentityId, t.createdAt),
+  sourceKeyUq: uniqueIndex('trust_ledger_source_key_uq').on(t.sourceKey).where(sql`${t.sourceKey} IS NOT NULL`),
+}))

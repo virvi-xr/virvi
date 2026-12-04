@@ -194,8 +194,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               Virvi Proof
             </Link>
             <a
+              href="/trust/reputation/"
+              title="Cross-world Dharma & Karma community reputation anchored to Virvi Proof"
+              className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
+            >
+              <span>Reputation</span>
+              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
+            </a>
+            <a
               href="/trust/"
-              title="Virvi Proof, upcoming revenue-sharing split contracts, build transparency & continuity"
+              title="Virvi Proof, reputation, upcoming revenue-sharing split contracts, build transparency & continuity"
               className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
             >
               <span>Trust &amp; Contracts</span>

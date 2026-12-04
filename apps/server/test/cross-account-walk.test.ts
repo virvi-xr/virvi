@@ -731,6 +731,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
   'GET /api/proof/artifacts/:shortCode': 'the high-entropy (>=132-bit) short code is the reference to fetch an opt-in signed proof artifact (LIV-269)',
   'GET /api/proof/challenges/:challengeCode': 'the high-entropy (>=136-bit) challenge code is the auth for recipients and signers to poll public challenge state (LIV-270)',
+  'GET /api/trust/profiles/:handleOrUrn': 'public by design: Virvi Trust Dharma & Karma reputation profile tied to a public Virvi Proof identity (no private user data)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
   'GET /api/public/events/:id': "public: one listing from a public source (a platform's calendar or an admin-shared one), owned by no account; private calendars' listings are 404 (LIV-244)",

@@ -3,9 +3,9 @@ import Link from 'next/link'
 import { ShieldIcon } from '@/components/icons'
 
 export const metadata: Metadata = {
-  title: 'Virvi Trust — Cryptographic Identity, Split Contracts & Verifiable Builds',
+  title: 'Virvi Trust — Cryptographic Identity, Reputation, Split Contracts & Verifiable Builds',
   description:
-    'Everything that makes Virvi verifiable and lock-in-free: free Virvi Proof cryptographic identities, upcoming immutable revenue-sharing split contracts, reproducible builds, and customer-owned backups.',
+    'Everything that makes Virvi verifiable and lock-in-free: free Virvi Proof cryptographic identities, cross-world Dharma & Karma community reputation, upcoming immutable split contracts, reproducible builds, and customer-owned backups.',
 }
 
 const REPO = 'https://github.com/virvi-xr/virvi'
@@ -21,6 +21,9 @@ export default function TrustHubPage() {
           <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
             <Link href="/proof/" className="hover:text-white">
               Virvi Proof
+            </Link>
+            <Link href="/trust/reputation/" className="hover:text-white">
+              Reputation
             </Link>
             <Link href="/transparency/" className="hover:text-white">
               Transparency
@@ -102,7 +105,43 @@ export default function TrustHubPage() {
               </div>
             </article>
 
-            {/* 2. Revenue-Sharing & Split Contracts */}
+            {/* 2. Community Reputation (Dharma & Karma) */}
+            <article className="flex flex-col justify-between rounded-2xl border border-emerald-900/60 bg-gray-900/70 p-6">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-lg font-semibold text-white">Community Reputation (Dharma &amp; Karma)</h3>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                      Live
+                    </span>
+                    <span className="rounded-full border border-purple-800 bg-purple-950/70 px-2.5 py-0.5 text-[11px] font-medium text-purple-200">
+                      Cross-World &amp; AR
+                    </span>
+                  </div>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-gray-300">
+                  A portable, peer-earned trust score tied to Virvi Proof identities across Decentraland, Hyperfy, and
+                  AR. Earn <strong className="text-white">Dharma</strong> (giving budget) by hosting verified events in
+                  deployed Spaces, deploying worlds, attending with BEATs, or securing your identity — then spend it to
+                  recognize others with <strong className="text-white">Karma</strong>.
+                </p>
+                <ul className="mt-4 space-y-1.5 text-xs text-gray-400">
+                  <li>• Dharma can never be spent on yourself; Karma gently decays and recycles 50% back to Dharma</li>
+                  <li>• Anti-collusion pairwise diminishing returns (100% → 75% → 50% → 25% over 30 days)</li>
+                  <li>• Public ledger with category tags, unique endorser counts &amp; verified contribution proofs</li>
+                </ul>
+              </div>
+              <div className="mt-6 flex flex-wrap gap-2.5">
+                <Link
+                  href="/trust/reputation/"
+                  className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                >
+                  Open Reputation &amp; Leaderboard →
+                </Link>
+              </div>
+            </article>
+
+            {/* 3. Revenue-Sharing & Split Contracts */}
             <article className="flex flex-col justify-between rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
