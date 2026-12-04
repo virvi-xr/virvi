@@ -1461,8 +1461,22 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     expect(xInstr.postTemplate).toContain(xInstr.token)
     expect(xInstr.intentUrl).toContain('https://x.com/intent/tweet?text=')
 
-    // X post binding completes via https://publish.x.com/oembed (no 301 from publish.twitter.com)
-    // and rejects spoofed status IDs whose oEmbed author_url does not match the claimed handle.
+    // Pending X binding is persisted and returned by /me/identities so users can resume after signing back in
+    const meWithPending = await app.inject({
+      method: 'GET',
+      url: '/api/proof/me/identities',
+      headers: { authorization: `Bearer ${jwt}` },
+    })
+    expect(meWithPending.statusCode).toBe(200)
+    const pendingList = meWithPending.json().identities[0].pendingBindings as Array<{
+      ceremonyId: string
+      kind: string
+      displayLabel: string
+    }>
+    expect(pendingList.some((p) => p.ceremonyId === xStart.json().ceremonyId && p.kind === 'x')).toBe(true)
+
+    // X post binding completes via https://publish.x.com/oembed (no 301 from publish.twitter.com),
+    // rejects spoofed status IDs without destroying the ceremony, and supports direct existing-post linking.
     let fetchedOembedUrl = ''
     setBindingExternalIo({
       fetchPublicText: async (url) => {
@@ -1502,41 +1516,42 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       expect(spoofed.json().error).toBe('x_verification_failed')
       expect(fetchedOembedUrl).toBe('https://publish.x.com/oembed?url=https%3A%2F%2Fx.com%2Farchive_tester%2Fstatus%2F999999')
 
-      const xBindToken2 = await stepForBinding('binding_add')
-      const xStart2 = await app.inject({
-        method: 'POST',
-        url: `/api/proof/identities/${identityId}/bindings/start`,
-        headers: { authorization: `Bearer ${jwt}` },
-        payload: { stepUpToken: xBindToken2, kind: 'x', target: '@archive_tester' },
-      })
-      expect(xStart2.statusCode).toBe(200)
-      const xToken2 = xStart2.json().instructions.token as string
-      setBindingExternalIo({
-        fetchPublicText: async (url) => {
-          fetchedOembedUrl = url
-          return {
-            status: 200,
-            text: JSON.stringify({
-              url: 'https://x.com/archive_tester/status/1234567890',
-              author_url: 'https://x.com/archive_tester',
-              html: `<blockquote><p>Linking Virvi Proof ${xToken2}</p></blockquote>`,
-            }),
-          }
-        },
-      })
-
-      const okX = await app.inject({
+      // Because failed verification does not burn the ceremony or step-up token,
+      // the user can directly submit their existing X post URL (even without ceremonyId!) and succeed.
+      const okExistingX = await app.inject({
         method: 'POST',
         url: `/api/proof/identities/${identityId}/bindings/complete`,
         headers: { authorization: `Bearer ${jwt}` },
         payload: {
-          ceremonyId: xStart2.json().ceremonyId,
-          stepUpToken: xBindToken2,
+          stepUpToken: xBindToken,
           proofUrl: 'https://mobile.twitter.com/archive_tester/status/1234567890?s=20&t=abc',
         },
       })
-      expect(okX.statusCode).toBe(201)
+      expect(okExistingX.statusCode).toBe(201)
+      expect(okExistingX.json().binding.displayLabel).toBe('@archive_tester')
       expect(fetchedOembedUrl).toBe('https://publish.x.com/oembed?url=https%3A%2F%2Fx.com%2Farchive_tester%2Fstatus%2F1234567890')
+
+      // Replaying the already-completed ceremony or existing post is rejected
+      const replayStep = await stepForBinding('binding_add')
+      const replay = await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/bindings/complete`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          ceremonyId: xStart.json().ceremonyId,
+          stepUpToken: replayStep,
+          proofUrl: 'https://x.com/archive_tester/status/1234567890',
+        },
+      })
+      expect(replay.statusCode).toBe(410)
+
+      // Completed binding is no longer shown in pendingBindings
+      const meAfter = await app.inject({
+        method: 'GET',
+        url: '/api/proof/me/identities',
+        headers: { authorization: `Bearer ${jwt}` },
+      })
+      expect(meAfter.json().identities[0].pendingBindings).toEqual([])
     } finally {
       setBindingExternalIo(null)
     }

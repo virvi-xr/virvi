@@ -58,6 +58,7 @@ import {
   normalizeEthereumAddress,
   normalizeSocialHandle,
   verifyDnsTxtBinding,
+  verifyExistingXPostForIdentity,
   verifyGitHubGistBinding,
   verifySiweBindingSignature,
   verifyWellKnownWebsiteBinding,
@@ -88,6 +89,9 @@ import { isIdentityUrn, validateHandle } from './handles.js'
 const CEREMONY_TTL_MS = 5 * 60_000
 const STEP_UP_TOKEN_TTL_MS = 5 * 60_000
 const BINDING_CHALLENGE_TTL_MS = 15 * 60_000
+const ASYNC_BINDING_CHALLENGE_TTL_MS = 7 * 24 * 60 * 60_000
+const EXISTING_X_POST_LOOKBACK_MS = 30 * 24 * 60 * 60_000
+const RESUMABLE_BINDING_KINDS = new Set<BindingKind>(['x', 'github', 'dns', 'website'])
 
 export type StepUpAction =
   | 'credential_enroll'
@@ -1697,11 +1701,21 @@ export async function listUserIdentities(userId: string) {
     factorIndependence: ReturnType<typeof analyzeIndependentFactors>
     credentials: ReturnType<typeof formatPublicCredential>[]
     bindings: ReturnType<typeof formatPublicBinding>[]
+    pendingBindings: Array<{
+      ceremonyId: string
+      kind: BindingKind
+      externalId: string
+      displayLabel: string
+      createdAt: string
+      expiresAt: string
+      instructions: Record<string, unknown>
+    }>
     recoveryMethods: ReturnType<typeof formatPublicRecoveryMethod>[]
     recoveryRequests: ReturnType<typeof formatPublicRecoveryRequest>[]
     continuityLog: ReturnType<typeof formatPublicEvent>[]
     chainIntegrity: ReturnType<typeof verifyEventChain>
   }> = []
+  const now = new Date()
   for (const row of rows) {
     const creds = await db
       .select()
@@ -1713,6 +1727,63 @@ export async function listUserIdentities(userId: string) {
       .from(identityBindings)
       .where(eq(identityBindings.identityId, row.id))
       .orderBy(desc(identityBindings.createdAt))
+    const pendingCeremonies = await db
+      .select()
+      .from(identityWebauthnCeremonies)
+      .where(
+        and(
+          eq(identityWebauthnCeremonies.userId, userId),
+          eq(identityWebauthnCeremonies.identityId, row.id),
+          eq(identityWebauthnCeremonies.purpose, 'binding_verify'),
+          isNull(identityWebauthnCeremonies.consumedAt),
+          gt(identityWebauthnCeremonies.expiresAt, now),
+        ),
+      )
+      .orderBy(desc(identityWebauthnCeremonies.createdAt))
+
+    const activeBindingKeys = new Set(
+      bindings.filter((b) => b.status === 'active').map((b) => `${b.kind}:${b.externalId.toLowerCase()}`),
+    )
+    const seenPendingKeys = new Set<string>()
+    const pendingBindings: Array<{
+      ceremonyId: string
+      kind: BindingKind
+      externalId: string
+      displayLabel: string
+      createdAt: string
+      expiresAt: string
+      instructions: Record<string, unknown>
+    }> = []
+    for (const c of pendingCeremonies) {
+      const ctx = (c.actionContext ?? {}) as {
+        kind?: BindingKind
+        externalId?: string
+        displayLabel?: string
+        completedBindingId?: string
+      }
+      if (!ctx.kind || !RESUMABLE_BINDING_KINDS.has(ctx.kind) || !ctx.externalId || !ctx.displayLabel) continue
+      if (ctx.completedBindingId) continue
+      const dedupKey = `${ctx.kind}:${ctx.externalId.toLowerCase()}`
+      if (activeBindingKeys.has(dedupKey) || seenPendingKeys.has(dedupKey)) continue
+      seenPendingKeys.add(dedupKey)
+      const built = buildExternalBindingInstructions({
+        identity: row,
+        kind: ctx.kind,
+        normalized: { externalId: ctx.externalId, displayLabel: ctx.displayLabel },
+        nonce: c.challenge,
+        now: c.createdAt,
+        expiresAt: c.expiresAt,
+      })
+      pendingBindings.push({
+        ceremonyId: c.id,
+        kind: ctx.kind,
+        externalId: ctx.externalId,
+        displayLabel: ctx.displayLabel,
+        createdAt: c.createdAt.toISOString(),
+        expiresAt: c.expiresAt.toISOString(),
+        instructions: built.instructions,
+      })
+    }
     const recoveryMethods = await db
       .select()
       .from(identityRecoveryMethods)
@@ -1748,6 +1819,7 @@ export async function listUserIdentities(userId: string) {
       factorIndependence,
       credentials: creds.map(formatPublicCredential),
       bindings: bindings.map(formatPublicBinding),
+      pendingBindings,
       recoveryMethods: recoveryMethods.map(formatPublicRecoveryMethod),
       recoveryRequests: recoveryRequests.map(formatPublicRecoveryRequest),
       continuityLog: events.map(formatPublicEvent),
@@ -2741,6 +2813,106 @@ export async function verifyProofServerAssisted(params: {
 
 const VALID_BINDING_KINDS = new Set<BindingKind>(['ethereum', 'dns', 'website', 'github', 'discord', 'x'])
 
+function buildExternalBindingInstructions(params: {
+  identity: { urn: string; handle: string; genesisFingerprint: string }
+  kind: BindingKind
+  normalized: { externalId: string; displayLabel: string }
+  nonce: string
+  now: Date
+  expiresAt: Date
+}): { instructions: Record<string, unknown>; expectedMessage?: string } {
+  const { identity, kind, normalized, nonce, now, expiresAt } = params
+  const shortFp = formatShortFingerprint(identity.genesisFingerprint)
+
+  if (kind === 'ethereum') {
+    const expectedMessage = buildSiweBindingMessage({
+      domain: config.proof.rpId,
+      address: normalized.displayLabel,
+      uri: config.proof.issuer,
+      identityUrn: identity.urn,
+      shortGenesisFingerprint: shortFp,
+      nonce,
+      issuedAtIso: now.toISOString(),
+      expirationTimeIso: expiresAt.toISOString(),
+    })
+    return {
+      expectedMessage,
+      instructions: {
+        method: 'siwe_eip4361',
+        siweMessage: expectedMessage,
+        address: normalized.displayLabel,
+        note: 'Sign this exact EIP-4361 message with your Ethereum wallet. Wallet signatures never authorize Virvi Proof operations by themselves.',
+      },
+    }
+  }
+  if (kind === 'dns') {
+    const txtValue = expectedDnsTxtValue({
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      nonce,
+    })
+    return {
+      instructions: {
+        method: 'dns_txt',
+        recordType: 'TXT',
+        host: `_virvi-proof.${normalized.externalId}`,
+        value: txtValue,
+        note: 'Publishing this TXT record verifies domain ownership AND anchors your SHA-384 Genesis Fingerprint out-of-band.',
+      },
+    }
+  }
+  if (kind === 'website') {
+    const wellKnownDoc = {
+      version: 1,
+      identity: identity.urn,
+      handle: identity.handle,
+      genesisFingerprint: identity.genesisFingerprint,
+      challenge: nonce,
+    }
+    return {
+      instructions: {
+        method: 'well_known_json',
+        url: `https://${normalized.externalId}/.well-known/virvi-proof.json`,
+        json: wellKnownDoc,
+        note: 'Serve this JSON over HTTPS to verify domain ownership AND anchor your SHA-384 Genesis Fingerprint out-of-band.',
+      },
+    }
+  }
+  if (kind === 'discord') {
+    return {
+      instructions: {
+        method: 'discord_oauth',
+        discordId: normalized.externalId,
+        displayLabel: normalized.displayLabel,
+        note: 'Verified directly against your OAuth-linked Discord account on Virvi.',
+      },
+    }
+  }
+  if (kind === 'github') {
+    const token = expectedSocialProofToken(identity.urn, nonce)
+    return {
+      instructions: {
+        method: 'github_gist',
+        token,
+        note: `Create a public GitHub Gist under "${normalized.displayLabel}" containing "${token}" and submit the gist URL.`,
+      },
+    }
+  }
+  const token = expectedSocialProofToken(identity.urn, nonce)
+  const profileUrl = `${config.proof.issuer}/proof/${encodeURIComponent(identity.handle)}/`
+  const postTemplate = `I'm using Virvi Proof to cryptographically connect my X account to Virvi, which helps me manage my virtual life.\n\n${profileUrl}\n\n${token}`
+  const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(postTemplate)}`
+  return {
+    instructions: {
+      method: 'x_post',
+      token,
+      postTemplate,
+      intentUrl,
+      note: `Post this from "${normalized.displayLabel}" (keep the verification token intact), then paste the published X post URL below. Your challenge stays saved for 7 days if you come back later.`,
+    },
+  }
+}
+
 export async function startExternalBinding(params: {
   userId: string
   identityId: string
@@ -2819,83 +2991,17 @@ export async function startExternalBinding(params: {
 
   const nonce = randomBytes(32).toString('base64url')
   const now = new Date()
-  const expiresAt = new Date(now.getTime() + BINDING_CHALLENGE_TTL_MS)
-  const shortFp = formatShortFingerprint(identity.genesisFingerprint)
+  const ttlMs = RESUMABLE_BINDING_KINDS.has(kind) ? ASYNC_BINDING_CHALLENGE_TTL_MS : BINDING_CHALLENGE_TTL_MS
+  const expiresAt = new Date(now.getTime() + ttlMs)
 
-  let instructions: Record<string, unknown>
-  let expectedMessage: string | undefined
-
-  if (kind === 'ethereum') {
-    expectedMessage = buildSiweBindingMessage({
-      domain: config.proof.rpId,
-      address: normalized.displayLabel,
-      uri: config.proof.issuer,
-      identityUrn: identity.urn,
-      shortGenesisFingerprint: shortFp,
-      nonce,
-      issuedAtIso: now.toISOString(),
-      expirationTimeIso: expiresAt.toISOString(),
-    })
-    instructions = {
-      method: 'siwe_eip4361',
-      siweMessage: expectedMessage,
-      address: normalized.displayLabel,
-      note: 'Sign this exact EIP-4361 message with your Ethereum wallet. Wallet signatures never authorize Virvi Proof operations by themselves.',
-    }
-  } else if (kind === 'dns') {
-    const txtValue = expectedDnsTxtValue({
-      identityUrn: identity.urn,
-      genesisFingerprint: identity.genesisFingerprint,
-      nonce,
-    })
-    instructions = {
-      method: 'dns_txt',
-      recordType: 'TXT',
-      host: `_virvi-proof.${normalized.externalId}`,
-      value: txtValue,
-      note: 'Publishing this TXT record verifies domain ownership AND anchors your SHA-384 Genesis Fingerprint out-of-band.',
-    }
-  } else if (kind === 'website') {
-    const wellKnownDoc = {
-      version: 1,
-      identity: identity.urn,
-      handle: identity.handle,
-      genesisFingerprint: identity.genesisFingerprint,
-      challenge: nonce,
-    }
-    instructions = {
-      method: 'well_known_json',
-      url: `https://${normalized.externalId}/.well-known/virvi-proof.json`,
-      json: wellKnownDoc,
-      note: 'Serve this JSON over HTTPS to verify domain ownership AND anchor your SHA-384 Genesis Fingerprint out-of-band.',
-    }
-  } else if (kind === 'discord') {
-    instructions = {
-      method: 'discord_oauth',
-      discordId: normalized.externalId,
-      displayLabel: normalized.displayLabel,
-      note: 'Verified directly against your OAuth-linked Discord account on Virvi.',
-    }
-  } else if (kind === 'github') {
-    const token = expectedSocialProofToken(identity.urn, nonce)
-    instructions = {
-      method: 'github_gist',
-      token,
-      note: `Create a public GitHub Gist under "${normalized.displayLabel}" containing "${token}" and submit the gist URL.`,
-    }
-  } else {
-    const token = expectedSocialProofToken(identity.urn, nonce)
-    const profileUrl = `${config.proof.issuer}/proof/${encodeURIComponent(identity.handle)}/`
-    const postTemplate = `I'm using Virvi Proof to cryptographically connect my X account to Virvi, which helps me manage my virtual life.\n\n${profileUrl}\n\n${token}`
-    const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(postTemplate)}`
-    instructions = {
-      method: 'x_post',
-      token,
-      postTemplate,
-      intentUrl,
-      note: `Post this from "${normalized.displayLabel}" (keep the verification token intact), then paste the published X post URL below.`,
-    }
-  }
+  const { instructions, expectedMessage } = buildExternalBindingInstructions({
+    identity,
+    kind,
+    normalized,
+    nonce,
+    now,
+    expiresAt,
+  })
 
   const [ceremony] = await db
     .insert(identityWebauthnCeremonies)
@@ -2929,134 +3035,278 @@ export async function startExternalBinding(params: {
 export async function completeExternalBinding(params: {
   userId: string
   identityId: string
-  ceremonyId: string
+  ceremonyId?: string
   stepUpToken: string
   signature?: string
   message?: string
   proofUrl?: string
 }) {
-  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
-    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
-  }
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
 
-  const [ceremony] = await db
-    .update(identityWebauthnCeremonies)
-    .set({ consumedAt: new Date() })
+  if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
+    throw new ProofError(
+      403,
+      'step_up_required',
+      'Fresh WebAuthn user verification (step-up) from an enrolled credential is required to complete an external binding',
+    )
+  }
+
+  // Read-only pre-check so an expired step-up token fails fast (letting the UI refresh WebAuthn)
+  // without consuming the ceremony or performing external HTTP lookups.
+  const preTokenHash = sha384Hex(params.stepUpToken)
+  const [preStepUp] = await db
+    .select({ id: identityWebauthnCeremonies.id, actionContext: identityWebauthnCeremonies.actionContext })
+    .from(identityWebauthnCeremonies)
     .where(
       and(
-        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.stepUpTokenHash, preTokenHash),
         eq(identityWebauthnCeremonies.userId, params.userId),
         eq(identityWebauthnCeremonies.identityId, identity.id),
-        eq(identityWebauthnCeremonies.purpose, 'binding_verify'),
-        isNull(identityWebauthnCeremonies.consumedAt),
+        eq(identityWebauthnCeremonies.purpose, 'step_up'),
+        isNull(identityWebauthnCeremonies.stepUpConsumedAt),
         gt(identityWebauthnCeremonies.expiresAt, new Date()),
       ),
     )
-    .returning()
-
-  if (!ceremony) {
-    throw new ProofError(410, 'ceremony_expired_or_used', 'External binding ceremony expired or already used')
+    .limit(1)
+  if (!preStepUp || preStepUp.actionContext.action !== 'binding_add') {
+    throw new ProofError(403, 'step_up_invalid_or_expired', 'Valid step-up authorization for binding_add is required')
   }
 
-  const ctx = ceremony.actionContext as {
+  const trimmedCeremonyId = typeof params.ceremonyId === 'string' ? params.ceremonyId.trim() : ''
+  const trimmedProofUrl = typeof params.proofUrl === 'string' ? params.proofUrl.trim() : ''
+
+  let ceremony: typeof identityWebauthnCeremonies.$inferSelect
+  let matchedByExistingXPost = false
+  let ctx: {
     kind: BindingKind
     externalId: string
     displayLabel: string
     expectedMessage?: string
+    completedBindingId?: string
   }
-
   let verificationMethod: 'siwe_eip4361' | 'dns_txt' | 'well_known_json' | 'github_gist' | 'discord_oauth' | 'x_post'
   let proofEvidence: Record<string, unknown> = {}
   let anchorsGenesisFingerprint = false
 
-  if (ctx.kind === 'ethereum') {
-    verificationMethod = 'siwe_eip4361'
-    const check = verifySiweBindingSignature({
-      expectedMessage: ctx.expectedMessage ?? '',
-      expectedAddress: ctx.displayLabel,
-      submittedMessage: params.message,
-      signature: params.signature ?? '',
-    })
-    if (!check.ok) {
-      throw new ProofError(400, 'siwe_verification_failed', check.error)
+  if (!trimmedCeremonyId) {
+    // Existing X post link flow: user already published a Virvi Proof X post earlier and came back
+    // later without keeping the original ceremonyId open. Match the post's server-issued nonce.
+    if (!trimmedProofUrl) {
+      throw new ProofError(400, 'invalid_ceremony', 'ceremonyId or an existing X post URL (proofUrl) is required')
     }
-    proofEvidence = {
-      message: ctx.expectedMessage,
-      signature: params.signature,
-      recoveredAddress: check.recoveredAddress,
-    }
-  } else if (ctx.kind === 'dns') {
-    verificationMethod = 'dns_txt'
-    const check = await verifyDnsTxtBinding({
-      domain: ctx.externalId,
+    const existingX = await verifyExistingXPostForIdentity({
+      postUrl: trimmedProofUrl,
       identityUrn: identity.urn,
-      genesisFingerprint: identity.genesisFingerprint,
-      nonce: ceremony.challenge,
     })
-    if (!check.ok) {
-      throw new ProofError(400, 'dns_verification_failed', check.error)
+    if (!existingX.ok) {
+      throw new ProofError(400, 'x_verification_failed', existingX.error)
     }
-    anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
-    proofEvidence = { host: `_virvi-proof.${ctx.externalId}`, record: check.record }
-  } else if (ctx.kind === 'website') {
-    verificationMethod = 'well_known_json'
-    const check = await verifyWellKnownWebsiteBinding({
-      domain: ctx.externalId,
-      identityUrn: identity.urn,
-      genesisFingerprint: identity.genesisFingerprint,
-      nonce: ceremony.challenge,
-    })
-    if (!check.ok) {
-      throw new ProofError(400, 'website_verification_failed', check.error)
-    }
-    anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
-    proofEvidence = { url: check.url }
-  } else if (ctx.kind === 'github') {
-    verificationMethod = 'github_gist'
-    const check = await verifyGitHubGistBinding({
-      username: ctx.displayLabel,
-      gistUrl: params.proofUrl ?? '',
-      identityUrn: identity.urn,
-      nonce: ceremony.challenge,
-    })
-    if (!check.ok) {
-      throw new ProofError(400, 'github_verification_failed', check.error)
-    }
-    proofEvidence = { gistUrl: check.verifiedUrl }
-  } else if (ctx.kind === 'x') {
-    verificationMethod = 'x_post'
-    const check = await verifyXPostBinding({
-      username: ctx.displayLabel.replace(/^@/, ''),
-      postUrl: params.proofUrl ?? '',
-      identityUrn: identity.urn,
-      nonce: ceremony.challenge,
-    })
-    if (!check.ok) {
-      throw new ProofError(400, 'x_verification_failed', check.error)
-    }
-    proofEvidence = { postUrl: check.verifiedUrl }
-  } else {
-    verificationMethod = 'discord_oauth'
-    const [discordLink] = await db
+
+    const lookbackStart = new Date(Date.now() - EXISTING_X_POST_LOOKBACK_MS)
+    const candidateCeremonies = await db
       .select()
-      .from(userAuthMethods)
+      .from(identityWebauthnCeremonies)
       .where(
         and(
-          eq(userAuthMethods.userId, params.userId),
-          eq(userAuthMethods.type, 'oauth'),
-          eq(userAuthMethods.identifier, `discord:${ctx.externalId}`),
+          eq(identityWebauthnCeremonies.userId, params.userId),
+          eq(identityWebauthnCeremonies.identityId, identity.id),
+          eq(identityWebauthnCeremonies.purpose, 'binding_verify'),
+          inArray(identityWebauthnCeremonies.challenge, existingX.nonces),
+          gt(identityWebauthnCeremonies.createdAt, lookbackStart),
+        ),
+      )
+      .orderBy(desc(identityWebauthnCeremonies.createdAt))
+
+    const matched = candidateCeremonies.find((c) => {
+      const actionCtx = (c.actionContext ?? {}) as {
+        kind?: BindingKind
+        externalId?: string
+        completedBindingId?: string
+      }
+      return (
+        actionCtx.kind === 'x' &&
+        actionCtx.externalId?.toLowerCase() === existingX.username &&
+        !actionCtx.completedBindingId
+      )
+    })
+
+    if (!matched) {
+      throw new ProofError(
+        400,
+        'x_verification_failed',
+        `No matching uncompleted Virvi Proof X binding challenge was found for ${existingX.displayLabel} within the last 30 days. Start a new X binding challenge if this post is older or already linked.`,
+      )
+    }
+
+    // Prevent replaying a post/ceremony that already produced a binding
+    const existingXBindings = await db
+      .select({ id: identityBindings.id, proofEvidence: identityBindings.proofEvidence })
+      .from(identityBindings)
+      .where(and(eq(identityBindings.identityId, identity.id), eq(identityBindings.kind, 'x')))
+    const alreadyLinked = existingXBindings.some((b) => {
+      const ev = (b.proofEvidence ?? {}) as { postUrl?: string; ceremonyId?: string }
+      return ev.ceremonyId === matched.id || ev.postUrl?.toLowerCase() === existingX.verifiedUrl.toLowerCase()
+    })
+    if (alreadyLinked) {
+      throw new ProofError(410, 'ceremony_expired_or_used', 'This X post was already used to link an account')
+    }
+
+    ceremony = matched
+    matchedByExistingXPost = true
+    ctx = {
+      ...(matched.actionContext as {
+        kind: BindingKind
+        externalId: string
+        displayLabel: string
+        expectedMessage?: string
+        completedBindingId?: string
+      }),
+      kind: 'x',
+      externalId: existingX.username,
+      displayLabel: existingX.displayLabel,
+    }
+    verificationMethod = 'x_post'
+    proofEvidence = { postUrl: existingX.verifiedUrl, ceremonyId: matched.id }
+  } else {
+    const [found] = await db
+      .select()
+      .from(identityWebauthnCeremonies)
+      .where(
+        and(
+          eq(identityWebauthnCeremonies.id, trimmedCeremonyId),
+          eq(identityWebauthnCeremonies.userId, params.userId),
+          eq(identityWebauthnCeremonies.identityId, identity.id),
+          eq(identityWebauthnCeremonies.purpose, 'binding_verify'),
+          isNull(identityWebauthnCeremonies.consumedAt),
+          gt(identityWebauthnCeremonies.expiresAt, new Date()),
         ),
       )
       .limit(1)
-    if (!discordLink) {
-      throw new ProofError(409, 'discord_not_linked', 'Discord OAuth link is no longer present on your Virvi account')
+
+    if (!found) {
+      throw new ProofError(410, 'ceremony_expired_or_used', 'External binding ceremony expired or already used')
     }
-    proofEvidence = { provider: 'discord', identifier: discordLink.identifier }
+
+    ceremony = found
+    ctx = ceremony.actionContext as {
+      kind: BindingKind
+      externalId: string
+      displayLabel: string
+      expectedMessage?: string
+      completedBindingId?: string
+    }
+
+    if (ctx.completedBindingId) {
+      throw new ProofError(410, 'ceremony_expired_or_used', 'External binding ceremony already completed')
+    }
+
+    if (ctx.kind === 'ethereum') {
+      verificationMethod = 'siwe_eip4361'
+      const check = verifySiweBindingSignature({
+        expectedMessage: ctx.expectedMessage ?? '',
+        expectedAddress: ctx.displayLabel,
+        submittedMessage: params.message,
+        signature: params.signature ?? '',
+      })
+      if (!check.ok) {
+        throw new ProofError(400, 'siwe_verification_failed', check.error)
+      }
+      proofEvidence = {
+        message: ctx.expectedMessage,
+        signature: params.signature,
+        recoveredAddress: check.recoveredAddress,
+        ceremonyId: ceremony.id,
+      }
+    } else if (ctx.kind === 'dns') {
+      verificationMethod = 'dns_txt'
+      const check = await verifyDnsTxtBinding({
+        domain: ctx.externalId,
+        identityUrn: identity.urn,
+        genesisFingerprint: identity.genesisFingerprint,
+        nonce: ceremony.challenge,
+      })
+      if (!check.ok) {
+        throw new ProofError(400, 'dns_verification_failed', check.error)
+      }
+      anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
+      proofEvidence = { host: `_virvi-proof.${ctx.externalId}`, record: check.record, ceremonyId: ceremony.id }
+    } else if (ctx.kind === 'website') {
+      verificationMethod = 'well_known_json'
+      const check = await verifyWellKnownWebsiteBinding({
+        domain: ctx.externalId,
+        identityUrn: identity.urn,
+        genesisFingerprint: identity.genesisFingerprint,
+        nonce: ceremony.challenge,
+      })
+      if (!check.ok) {
+        throw new ProofError(400, 'website_verification_failed', check.error)
+      }
+      anchorsGenesisFingerprint = check.anchorsGenesisFingerprint
+      proofEvidence = { url: check.url, ceremonyId: ceremony.id }
+    } else if (ctx.kind === 'github') {
+      verificationMethod = 'github_gist'
+      const check = await verifyGitHubGistBinding({
+        username: ctx.displayLabel,
+        gistUrl: trimmedProofUrl,
+        identityUrn: identity.urn,
+        nonce: ceremony.challenge,
+      })
+      if (!check.ok) {
+        throw new ProofError(400, 'github_verification_failed', check.error)
+      }
+      proofEvidence = { gistUrl: check.verifiedUrl, ceremonyId: ceremony.id }
+    } else if (ctx.kind === 'x') {
+      verificationMethod = 'x_post'
+      const check = await verifyXPostBinding({
+        username: ctx.displayLabel.replace(/^@/, ''),
+        postUrl: trimmedProofUrl,
+        identityUrn: identity.urn,
+        nonce: ceremony.challenge,
+      })
+      if (!check.ok) {
+        throw new ProofError(400, 'x_verification_failed', check.error)
+      }
+      proofEvidence = { postUrl: check.verifiedUrl, ceremonyId: ceremony.id }
+    } else {
+      verificationMethod = 'discord_oauth'
+      const [discordLink] = await db
+        .select()
+        .from(userAuthMethods)
+        .where(
+          and(
+            eq(userAuthMethods.userId, params.userId),
+            eq(userAuthMethods.type, 'oauth'),
+            eq(userAuthMethods.identifier, `discord:${ctx.externalId}`),
+          ),
+        )
+        .limit(1)
+      if (!discordLink) {
+        throw new ProofError(409, 'discord_not_linked', 'Discord OAuth link is no longer present on your Virvi account')
+      }
+      proofEvidence = { provider: 'discord', identifier: discordLink.identifier, ceremonyId: ceremony.id }
+    }
   }
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    // Atomically claim the binding ceremony so it can only ever succeed once (race-safe)
+    const now = new Date()
+    const [claimedCeremony] = await tx
+      .select()
+      .from(identityWebauthnCeremonies)
+      .where(eq(identityWebauthnCeremonies.id, ceremony.id))
+      .for('update')
+      .limit(1)
+
+    const claimedCtx = (claimedCeremony?.actionContext ?? {}) as { completedBindingId?: string }
+    if (
+      !claimedCeremony ||
+      claimedCtx.completedBindingId ||
+      (!matchedByExistingXPost && claimedCeremony.consumedAt !== null)
+    ) {
+      throw new ProofError(410, 'ceremony_expired_or_used', 'External binding ceremony expired or already used')
+    }
 
     // Consume WebAuthn UV step-up token atomically (dual-proof requirement!)
     const stepUp = await consumeStepUpToken(tx, {
@@ -3090,7 +3340,6 @@ export async function completeExternalBinding(params: {
         : 'This external account is already bound to another established Virvi Proof identity. Ownership is disputed and was not silently transferred.'
       : null
 
-    const now = new Date()
     const [binding] = await tx
       .insert(identityBindings)
       .values({
@@ -3110,6 +3359,14 @@ export async function completeExternalBinding(params: {
         updatedAt: now,
       })
       .returning()
+
+    await tx
+      .update(identityWebauthnCeremonies)
+      .set({
+        consumedAt: claimedCeremony.consumedAt ?? now,
+        actionContext: { ...claimedCeremony.actionContext, completedBindingId: binding.id },
+      })
+      .where(eq(identityWebauthnCeremonies.id, ceremony.id))
 
     const event = await appendSecurityEvent(tx, {
       identityId: identity.id,

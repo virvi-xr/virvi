@@ -378,3 +378,98 @@ export async function verifyXPostBinding(params: {
   }
   return { ok: true, verifiedUrl: canonicalPostUrl }
 }
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Verifies an already-published X post URL without requiring the caller to remember a ceremonyId.
+ * Returns the verified X username (confirmed against oEmbed `author_url`), canonical post URL,
+ * and every `virvi-proof:v1:<identityUrn>:<nonce>` nonce found in the post so the server can
+ * match it against an uncompleted server-issued X binding ceremony for that identity.
+ */
+export async function verifyExistingXPostForIdentity(params: {
+  postUrl: string
+  identityUrn: string
+}): Promise<
+  | { ok: true; username: string; displayLabel: string; verifiedUrl: string; nonces: string[] }
+  | { ok: false; error: string }
+> {
+  let parsed: URL
+  try {
+    parsed = new URL(params.postUrl.trim())
+  } catch {
+    return { ok: false, error: 'Valid https:// X post URL is required' }
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^(?:www|mobile)\./, '')
+  if (parsed.protocol !== 'https:' || (host !== 'x.com' && host !== 'twitter.com')) {
+    return { ok: false, error: 'Post URL must be on https://x.com or https://twitter.com' }
+  }
+  const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  if (segs.length < 3 || segs[1] !== 'status' || !/^\d+$/.test(segs[2])) {
+    return { ok: false, error: 'X post URL must be a public status post (https://x.com/<username>/status/<id>)' }
+  }
+  const urlUsername = segs[0]
+  if (!/^[a-zA-Z0-9_]{1,15}$/.test(urlUsername)) {
+    return { ok: false, error: 'Invalid X username in post URL' }
+  }
+  const canonicalPostUrl = `https://x.com/${urlUsername}/status/${segs[2]}`
+  const oembedUrl = `https://publish.x.com/oembed?url=${encodeURIComponent(canonicalPostUrl)}`
+  let res: BindingHttpFetchResult
+  try {
+    res = await activeIo.fetchPublicText(oembedUrl, 65_536)
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Unable to fetch X post oEmbed' }
+  }
+  if (res.status !== 200) {
+    return { ok: false, error: `X oEmbed returned HTTP ${res.status}` }
+  }
+
+  let trueUsername = urlUsername
+  let bodyToSearch = res.text
+  try {
+    const oembed = JSON.parse(res.text) as { author_url?: unknown; url?: unknown; html?: unknown }
+    const authorSource = typeof oembed.author_url === 'string'
+      ? oembed.author_url
+      : typeof oembed.url === 'string'
+        ? oembed.url
+        : null
+    if (authorSource) {
+      try {
+        const authorParsed = new URL(authorSource)
+        const authorSeg = authorParsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] ?? ''
+        if (!/^[a-zA-Z0-9_]{1,15}$/.test(authorSeg)) {
+          return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+        }
+        trueUsername = authorSeg
+      } catch {
+        return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+      }
+    }
+    if (typeof oembed.html === 'string') {
+      bodyToSearch = `${oembed.html}\n${res.text}`
+    }
+  } catch {
+    // Non-JSON fixture fallback
+  }
+
+  const tokenRe = new RegExp(`virvi-proof:v1:${escapeRegExp(params.identityUrn)}:([A-Za-z0-9_-]{16,128})`, 'gi')
+  const nonces = new Set<string>()
+  for (const match of bodyToSearch.matchAll(tokenRe)) {
+    if (match[1]) nonces.add(match[1])
+  }
+  if (nonces.size === 0) {
+    return {
+      ok: false,
+      error: `X post did not contain a Virvi Proof verification token for ${params.identityUrn}`,
+    }
+  }
+  return {
+    ok: true,
+    username: trueUsername.toLowerCase(),
+    displayLabel: `@${trueUsername}`,
+    verifiedUrl: `https://x.com/${trueUsername}/status/${segs[2]}`,
+    nonces: Array.from(nonces),
+  }
+}

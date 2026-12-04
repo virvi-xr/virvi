@@ -7,7 +7,7 @@ import {
   attestationLabel,
   bindingKindLabel,
   checkHandleAvailability,
-  completeExternalBinding,
+  completeExternalBindingWithAutoStepUp,
   createIdentityWithWebAuthn,
   enrollAdditionalCredential,
   eventLabel,
@@ -81,13 +81,16 @@ export default function ProofManagePage() {
   const [bindTarget, setBindTarget] = useState<Record<string, string>>({})
   const [pendingBind, setPendingBind] = useState<{
     identityId: string
-    stepUpToken: string
+    stepUpToken?: string
     ceremonyId: string
     kind: BindingKind
     displayLabel: string
+    expiresAt?: string
     instructions: Record<string, unknown>
   } | null>(null)
   const [bindProofInput, setBindProofInput] = useState('')
+  const [existingXOpen, setExistingXOpen] = useState<Record<string, boolean>>({})
+  const [existingXUrl, setExistingXUrl] = useState<Record<string, string>>({})
   const [compromiseTarget, setCompromiseTarget] = useState<{
     identityId: string
     bindingId: string
@@ -345,10 +348,12 @@ export default function ProofManagePage() {
         ceremonyId: started.ceremonyId,
         kind: started.kind,
         displayLabel: started.displayLabel,
+        expiresAt: started.expiresAt,
         instructions: started.instructions,
       })
       setBindProofInput('')
       setNotice(`WebAuthn verified! Complete the ${bindingKindLabel(started.kind)} proof step below.`)
+      await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start external binding')
     } finally {
@@ -380,7 +385,7 @@ export default function ProofManagePage() {
     setError(null)
     setNotice(null)
     try {
-      const res = await completeExternalBinding(token, pendingBind.identityId, {
+      const res = await completeExternalBindingWithAutoStepUp(token, pendingBind.identityId, {
         ceremonyId: pendingBind.ceremonyId,
         stepUpToken: pendingBind.stepUpToken,
         ...(pendingBind.kind === 'ethereum'
@@ -400,6 +405,37 @@ export default function ProofManagePage() {
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to verify external account binding')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleLinkExistingXPost(e: FormEvent, identityId: string) {
+    e.preventDefault()
+    if (!token) return
+    const url = (existingXUrl[identityId] ?? '').trim()
+    if (!url) {
+      setError('Paste the URL of the public X post containing your Virvi Proof verification token.')
+      return
+    }
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await completeExternalBindingWithAutoStepUp(token, identityId, {
+        proofUrl: url,
+      })
+      setExistingXUrl((prev) => ({ ...prev, [identityId]: '' }))
+      setExistingXOpen((prev) => ({ ...prev, [identityId]: false }))
+      setPendingBind((prev) => (prev?.identityId === identityId && prev.kind === 'x' ? null : prev))
+      setNotice(
+        res.disputed
+          ? `Recorded DISPUTED binding for ${res.binding.displayLabel}: another established identity already claims or reported this account compromised.`
+          : `Verified and bound ${res.binding.displayLabel} from your existing X post.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify existing X post')
     } finally {
       setBusyId(null)
     }
@@ -1336,6 +1372,105 @@ export default function ProofManagePage() {
                           Step-Up &amp; Start Binding
                         </button>
                       </form>
+
+                      {/* Saved Pending Verifications (resumable across reloads / sign-ins for 7 days) */}
+                      {(ident.pendingBindings ?? []).filter(
+                        (pb) => !(pendingBind && pendingBind.ceremonyId === pb.ceremonyId),
+                      ).length > 0 && (
+                        <div className="mt-3 space-y-2 rounded-xl border border-amber-900/60 bg-amber-950/20 p-3.5 text-xs">
+                          <p className="font-semibold text-amber-200">
+                            Saved Pending Verifications (no new post or token needed)
+                          </p>
+                          <p className="text-[11px] text-gray-300">
+                            Pick up where you left off after posting on X, creating a GitHub Gist, or publishing a DNS/website record.
+                          </p>
+                          <div className="space-y-2">
+                            {(ident.pendingBindings ?? [])
+                              .filter((pb) => !(pendingBind && pendingBind.ceremonyId === pb.ceremonyId))
+                              .map((pb) => (
+                                <div
+                                  key={pb.ceremonyId}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-800/60 bg-gray-950/80 px-3 py-2"
+                                >
+                                  <div>
+                                    <span className="font-semibold text-white">{bindingKindLabel(pb.kind)}</span>{' '}
+                                    <span className="font-mono text-blue-300">{pb.displayLabel}</span>
+                                    <span className="ml-2 text-[11px] text-gray-400">
+                                      Expires {new Date(pb.expiresAt).toLocaleDateString()}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPendingBind({
+                                        identityId: ident.id,
+                                        ceremonyId: pb.ceremonyId,
+                                        kind: pb.kind,
+                                        displayLabel: pb.displayLabel,
+                                        expiresAt: pb.expiresAt,
+                                        instructions: pb.instructions,
+                                      })
+                                      setBindProofInput('')
+                                    }}
+                                    className="rounded-lg bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
+                                  >
+                                    Resume &amp; Enter Link
+                                  </button>
+                                </div>
+                              ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Direct Existing X Post Linker (matches any uncompleted X verification token from the last 30 days) */}
+                      <div className="mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExistingXOpen((prev) => ({ ...prev, [ident.id]: !prev[ident.id] }))
+                          }
+                          className="text-xs font-medium text-blue-300 underline underline-offset-2 hover:text-white"
+                        >
+                          {existingXOpen[ident.id]
+                            ? 'Hide existing X post form'
+                            : 'Already posted your Virvi Proof tweet on X? Paste the link directly →'}
+                        </button>
+                        {existingXOpen[ident.id] && (
+                          <form
+                            onSubmit={(e) => handleLinkExistingXPost(e, ident.id)}
+                            className="mt-2 space-y-2.5 rounded-xl border border-gray-800 bg-gray-950/80 p-3.5 text-xs"
+                          >
+                            <p className="text-gray-300">
+                              If you already posted a tweet containing a Virvi Proof token generated for{' '}
+                              <code className="text-blue-300">@{ident.handle}</code> within the last 30 days, paste its
+                              URL below — no need to generate a new token or post again.
+                            </p>
+                            <div>
+                              <label htmlFor={`existing-x-url-${ident.id}`} className="block text-gray-300">
+                                Existing Public X Post URL
+                              </label>
+                              <input
+                                id={`existing-x-url-${ident.id}`}
+                                type="url"
+                                required
+                                value={existingXUrl[ident.id] ?? ''}
+                                onChange={(e) =>
+                                  setExistingXUrl((prev) => ({ ...prev, [ident.id]: e.target.value }))
+                                }
+                                placeholder="https://x.com/yourhandle/status/..."
+                                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={isBusy}
+                              className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                            >
+                              {isBusy ? 'Verifying X Post…' : 'Verify & Link Existing X Post'}
+                            </button>
+                          </form>
+                        )}
+                      </div>
 
                       {pendingBind && pendingBind.identityId === ident.id && (
                         <form

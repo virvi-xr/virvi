@@ -200,6 +200,16 @@ export interface PublicProofProfile {
   manifestUrl: string
 }
 
+export interface PendingProofBinding {
+  ceremonyId: string
+  kind: BindingKind
+  externalId: string
+  displayLabel: string
+  createdAt: string
+  expiresAt: string
+  instructions: Record<string, unknown>
+}
+
 export interface ManagedProofIdentity {
   id: string
   urn: string
@@ -217,6 +227,7 @@ export interface ManagedProofIdentity {
   factorIndependence?: FactorIndependenceSummary
   credentials: PublicProofCredential[]
   bindings?: PublicProofBinding[]
+  pendingBindings?: PendingProofBinding[]
   recoveryMethods?: PublicRecoveryMethod[]
   recoveryRequests?: PublicRecoveryRequest[]
   continuityLog: PublicProofEvent[]
@@ -687,12 +698,42 @@ export async function startExternalBindingWithStepUp(
 export function completeExternalBinding(
   token: string,
   identityId: string,
-  input: { ceremonyId: string; stepUpToken: string; signature?: string; message?: string; proofUrl?: string },
+  input: { ceremonyId?: string; stepUpToken: string; signature?: string; message?: string; proofUrl?: string },
 ): Promise<{ binding: PublicProofBinding; event: PublicProofEvent; disputed: boolean }> {
   return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/complete`, {
     method: 'POST',
     headers: authHeader(token),
     body: JSON.stringify(input),
+  })
+}
+
+/**
+ * Completes an external binding (either a pending ceremonyId or an already-published X post URL).
+ * Uses `stepUpToken` directly when provided and still valid, and seamlessly prompts for a fresh
+ * WebAuthn `binding_add` step-up if the user returned in a later session or after the 5-minute token expired.
+ */
+export async function completeExternalBindingWithAutoStepUp(
+  token: string,
+  identityId: string,
+  input: { ceremonyId?: string; stepUpToken?: string; signature?: string; message?: string; proofUrl?: string },
+): Promise<{ binding: PublicProofBinding; event: PublicProofEvent; disputed: boolean }> {
+  if (input.stepUpToken) {
+    try {
+      return await completeExternalBinding(token, identityId, {
+        ...input,
+        stepUpToken: input.stepUpToken,
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : ''
+      if (!msg.includes('step-up') && !msg.includes('step_up')) {
+        throw err
+      }
+    }
+  }
+  const freshStepUp = await performStepUp(token, identityId, 'binding_add')
+  return completeExternalBinding(token, identityId, {
+    ...input,
+    stepUpToken: freshStepUp.stepUpToken,
   })
 }
 

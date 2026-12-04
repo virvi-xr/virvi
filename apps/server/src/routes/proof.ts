@@ -643,7 +643,7 @@ export default async function proofRoutes(app: FastifyInstance) {
         const result = await completeExternalBinding({
           userId: request.user.id,
           identityId: request.params.id,
-          ceremonyId: body.ceremonyId ?? '',
+          ceremonyId: typeof body.ceremonyId === 'string' && body.ceremonyId.trim() ? body.ceremonyId.trim() : undefined,
           stepUpToken: body.stepUpToken ?? '',
           signature: typeof body.signature === 'string' ? body.signature : undefined,
           message: typeof body.message === 'string' ? body.message : undefined,
