@@ -6,10 +6,15 @@ import {
   PUSH_SPLIT_WALLET_ABI,
   SPLIT_CHAIN_META,
   SPLITS_NATIVE_TOKEN,
+  WATERFALL_FACTORY_ABI,
+  WATERFALL_MODULE_ABI,
   erc20Interface,
   pushSplitFactoryInterface,
   pushSplitWalletInterface,
   rpcUrlForSplitChain,
+  waterfallFactoryInterface,
+  waterfallModuleInterface,
+  waterfallTokenAddressFor,
   type SplitChain,
   type SplitTokenInfo,
 } from './chains.js'
@@ -36,6 +41,44 @@ export interface DeployPushSplitResult {
   splitHash: string
 }
 
+export interface DeployWaterfallModuleResult {
+  waterfallAddress: string
+  txHash: string
+  blockNumber: number
+}
+
+export interface WaterfallNonPaybackBalance {
+  symbol: string
+  name: string
+  address: string
+  /** ZeroAddress for native currency, ERC-20 address otherwise (arg to recoverNonWaterfallFunds). */
+  waterfallTokenArg: string
+  decimals: number
+  isNative: boolean
+  balanceWei: string
+  formattedBalance: string
+}
+
+export interface WaterfallOnChainState {
+  waterfallAddress: string
+  paybackTokenAddress: string
+  paybackTokenSymbol: string
+  paybackTokenDecimals: number
+  thresholdWei: string
+  formattedThreshold: string
+  distributedFundsWei: string
+  paidBackWei: string
+  formattedPaidBack: string
+  remainingPaybackWei: string
+  formattedRemainingPayback: string
+  progressPercent: number
+  paybackComplete: boolean
+  waitingPaybackWei: string
+  formattedWaitingPayback: string
+  hasWaitingPayback: boolean
+  nonPaybackBalances: WaterfallNonPaybackBalance[]
+}
+
 export interface TokenBalanceView {
   symbol: string
   name: string
@@ -50,7 +93,7 @@ export interface TokenBalanceView {
 }
 
 export interface SplitHistoryEvent {
-  kind: 'incoming' | 'distribution'
+  kind: 'incoming' | 'distribution' | 'waterfall' | 'recovery'
   txHash: string
   blockNumber: number
   timestamp: string | null
@@ -78,6 +121,15 @@ export interface ContractsChainClient {
     splitParams: SplitV2Tuple,
     salt: string,
   ): Promise<DeployPushSplitResult>
+  deployWaterfallModule?(
+    chain: SplitChain,
+    params: {
+      tokenAddress: string
+      splitAddress: string
+      paybackRecipient: string
+      thresholdWei: bigint
+    },
+  ): Promise<DeployWaterfallModuleResult>
   getSplitBalances(
     chain: SplitChain,
     contractAddress: string,
@@ -88,6 +140,30 @@ export interface ContractsChainClient {
     contractAddress: string,
     recipients: readonly Pick<NormalizedSplitRecipient, 'address' | 'inputLabel' | 'percentBps'>[],
     deployBlockNumber?: number | null,
+  ): Promise<SplitHistoryEvent[]>
+  getWaterfallState?(
+    chain: SplitChain,
+    params: {
+      waterfallAddress: string
+      paybackTokenAddress: string
+      paybackTokenSymbol: string
+      paybackTokenDecimals: number
+      thresholdWei: bigint
+      customTokenAddress?: string | null
+    },
+  ): Promise<WaterfallOnChainState>
+  getWaterfallHistory?(
+    chain: SplitChain,
+    params: {
+      waterfallAddress: string
+      paybackRecipient: string
+      paybackInputLabel: string
+      splitAddress: string
+      paybackTokenAddress: string
+      paybackTokenSymbol: string
+      paybackTokenDecimals: number
+      deployBlockNumber?: number | null
+    },
   ): Promise<SplitHistoryEvent[]>
 }
 
@@ -194,6 +270,92 @@ const defaultChainClient: ContractsChainClient = {
       txHash: receipt.hash,
       blockNumber: Number(receipt.blockNumber),
       splitHash: expectedHash,
+    }
+  },
+
+  async deployWaterfallModule(chain, params) {
+    const key = config.contracts.deployerKey
+    if (!key) {
+      throw new ContractsError(
+        503,
+        'deployer_not_configured',
+        'On-chain contract deployment is not configured on this server yet (missing deployer key).',
+      )
+    }
+
+    const meta = SPLIT_CHAIN_META[chain]
+    const provider = getProvider(chain)
+    const wallet = new Wallet(key, provider)
+    const factory = new Contract(meta.waterfallFactoryAddress, WATERFALL_FACTORY_ABI, wallet)
+
+    const tokenArg = params.tokenAddress === ZeroAddress ? ZeroAddress : getAddress(params.tokenAddress)
+    const splitAddr = getAddress(params.splitAddress)
+    const paybackAddr = getAddress(params.paybackRecipient)
+
+    const feeData = await provider.getFeeData()
+    const minTip = BigInt(meta.minPriorityFeeGwei) * GWEI
+    const maxFeeCap = BigInt(meta.maxFeeGwei) * GWEI
+    const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip
+      ? feeData.maxPriorityFeePerGas
+      : minTip
+    const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+    const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip
+      ? feeData.maxFeePerGas
+      : base * 2n + tip
+
+    if (maxFee > maxFeeCap) {
+      throw new ContractsError(
+        503,
+        'gas_too_high',
+        `${meta.label} gas fees are temporarily above our safety cap. Retry deployment in a few minutes.`,
+      )
+    }
+
+    // Immutable 0xSplits WaterfallModule:
+    // - token = payback token (ZeroAddress for native POL/ETH, or ERC-20 address such as Polygon MANA)
+    // - nonWaterfallRecipient = splitAddr (other tokens go straight to the split without counting toward payback)
+    // - recipients = [paybackAddr, splitAddr], thresholds = [thresholdWei]
+    const tx = await factory.createWaterfallModule(
+      tokenArg,
+      splitAddr,
+      [paybackAddr, splitAddr],
+      [params.thresholdWei],
+      {
+        maxPriorityFeePerGas: tip,
+        maxFeePerGas: maxFee,
+      },
+    )
+
+    const receipt = await tx.wait(1)
+    if (!receipt || receipt.status !== 1) {
+      throw new ContractsError(502, 'deploy_reverted', 'The on-chain waterfall deployment transaction reverted.')
+    }
+
+    const createdTopic = waterfallFactoryInterface.getEvent('CreateWaterfallModule')?.topicHash
+    let waterfallAddress: string | null = null
+    for (const log of receipt.logs) {
+      if (
+        log.address.toLowerCase() === meta.waterfallFactoryAddress.toLowerCase() &&
+        (!createdTopic || log.topics[0] === createdTopic) &&
+        log.topics.length >= 2
+      ) {
+        try {
+          waterfallAddress = getAddress('0x' + log.topics[1].slice(-40))
+          break
+        } catch {
+          // continue searching logs
+        }
+      }
+    }
+
+    if (!waterfallAddress) {
+      throw new ContractsError(502, 'deploy_missing_address', 'Waterfall deployment confirmed but no module address was emitted.')
+    }
+
+    return {
+      waterfallAddress,
+      txHash: receipt.hash,
+      blockNumber: Number(receipt.blockNumber),
     }
   },
 
@@ -394,6 +556,301 @@ const defaultChainClient: ContractsChainClient = {
         }
       } catch {
         // ignore individual token log failures
+      }
+    }
+
+    events.sort((a, b) => b.blockNumber - a.blockNumber)
+    return events.slice(0, 50)
+  },
+
+  async getWaterfallState(chain, params) {
+    const meta = SPLIT_CHAIN_META[chain]
+    const provider = getProvider(chain)
+    const wmAddr = getAddress(params.waterfallAddress)
+    const wm = new Contract(wmAddr, WATERFALL_MODULE_ABI, provider)
+    const paybackTokLower = params.paybackTokenAddress.toLowerCase()
+    const isPaybackNative = paybackTokLower === ZeroAddress.toLowerCase()
+
+    let distributedFundsWei = 0n
+    let effectiveThreshold = params.thresholdWei
+    try {
+      const [distRaw, tranches] = await Promise.all([
+        wm.distributedFunds(),
+        wm.getTranches().catch(() => null),
+      ])
+      distributedFundsWei = BigInt(distRaw)
+      if (tranches && Array.isArray(tranches[1]) && tranches[1].length >= 1) {
+        const onChainThreshold = BigInt(tranches[1][0])
+        if (onChainThreshold > 0n) effectiveThreshold = onChainThreshold
+      }
+    } catch {
+      // RPC hiccup: default to 0 distributed so UI still renders safely
+    }
+
+    let waitingPaybackWei = 0n
+    try {
+      waitingPaybackWei = isPaybackNative
+        ? await provider.getBalance(wmAddr)
+        : BigInt(await new Contract(getAddress(params.paybackTokenAddress), ERC20_MIN_ABI, provider).balanceOf(wmAddr))
+    } catch {
+      waitingPaybackWei = 0n
+    }
+
+    const paidBackWei = distributedFundsWei >= effectiveThreshold ? effectiveThreshold : distributedFundsWei
+    const remainingPaybackWei = effectiveThreshold > paidBackWei ? effectiveThreshold - paidBackWei : 0n
+    const progressPercent = effectiveThreshold > 0n
+      ? Number(((paidBackWei * 10_000n) / effectiveThreshold)) / 100
+      : 100
+    const paybackComplete = distributedFundsWei >= effectiveThreshold
+
+    // Check every OTHER tracked token (+ optional custom ERC-20) sitting inside the waterfall module
+    const candidateTokens: SplitTokenInfo[] = [...meta.tokens]
+    if (params.customTokenAddress && /^0x[0-9a-fA-F]{40}$/.test(params.customTokenAddress.trim())) {
+      const customAddr = getAddress(params.customTokenAddress.trim())
+      if (!candidateTokens.some((t) => t.address.toLowerCase() === customAddr.toLowerCase())) {
+        try {
+          const erc = new Contract(customAddr, ERC20_MIN_ABI, provider)
+          const [sym, nm, dec] = await Promise.all([
+            erc.symbol().catch(() => 'TOKEN'),
+            erc.name().catch(() => 'Custom Token'),
+            erc.decimals().catch(() => 18),
+          ])
+          candidateTokens.push({
+            symbol: String(sym).slice(0, 16),
+            name: String(nm).slice(0, 48),
+            address: customAddr,
+            decimals: Number(dec) || 18,
+            isNative: false,
+          })
+        } catch {
+          // ignore malformed custom token
+        }
+      }
+    }
+
+    const nonPaybackBalances: WaterfallNonPaybackBalance[] = []
+    await Promise.all(
+      candidateTokens.map(async (tok) => {
+        const wfTokArg = waterfallTokenAddressFor(tok)
+        if (wfTokArg.toLowerCase() === paybackTokLower) return
+        try {
+          const bal = tok.isNative
+            ? await provider.getBalance(wmAddr)
+            : BigInt(await new Contract(tok.address, ERC20_MIN_ABI, provider).balanceOf(wmAddr))
+          if (bal > 0n) {
+            nonPaybackBalances.push({
+              symbol: tok.symbol,
+              name: tok.name,
+              address: tok.address,
+              waterfallTokenArg: wfTokArg,
+              decimals: tok.decimals,
+              isNative: tok.isNative,
+              balanceWei: bal.toString(),
+              formattedBalance: formatTokenUnits(bal, tok.decimals),
+            })
+          }
+        } catch {
+          // ignore individual token failures
+        }
+      }),
+    )
+
+    return {
+      waterfallAddress: wmAddr,
+      paybackTokenAddress: params.paybackTokenAddress,
+      paybackTokenSymbol: params.paybackTokenSymbol,
+      paybackTokenDecimals: params.paybackTokenDecimals,
+      thresholdWei: effectiveThreshold.toString(),
+      formattedThreshold: formatTokenUnits(effectiveThreshold, params.paybackTokenDecimals),
+      distributedFundsWei: distributedFundsWei.toString(),
+      paidBackWei: paidBackWei.toString(),
+      formattedPaidBack: formatTokenUnits(paidBackWei, params.paybackTokenDecimals),
+      remainingPaybackWei: remainingPaybackWei.toString(),
+      formattedRemainingPayback: formatTokenUnits(remainingPaybackWei, params.paybackTokenDecimals),
+      progressPercent,
+      paybackComplete,
+      waitingPaybackWei: waitingPaybackWei.toString(),
+      formattedWaitingPayback: formatTokenUnits(waitingPaybackWei, params.paybackTokenDecimals),
+      hasWaitingPayback: waitingPaybackWei > 0n,
+      nonPaybackBalances,
+    }
+  },
+
+  async getWaterfallHistory(chain, params) {
+    const meta = SPLIT_CHAIN_META[chain]
+    const provider = getProvider(chain)
+    const wmAddr = getAddress(params.waterfallAddress)
+    const splitAddr = getAddress(params.splitAddress)
+    const paybackAddr = getAddress(params.paybackRecipient)
+
+    const tokenByWfAddr = new Map<string, SplitTokenInfo>()
+    for (const t of meta.tokens) {
+      tokenByWfAddr.set(waterfallTokenAddressFor(t).toLowerCase(), t)
+      tokenByWfAddr.set(t.address.toLowerCase(), t)
+    }
+
+    let latestBlock: number
+    try {
+      latestBlock = await provider.getBlockNumber()
+    } catch {
+      return []
+    }
+
+    const maxLookback = 20_000
+    const fromBlock = params.deployBlockNumber && params.deployBlockNumber > 0
+      ? Math.max(params.deployBlockNumber, Math.max(0, latestBlock - maxLookback))
+      : Math.max(0, latestBlock - maxLookback)
+
+    const events: SplitHistoryEvent[] = []
+    const blockTimestamps = new Map<number, string>()
+
+    async function getBlockIso(blockNum: number): Promise<string | null> {
+      if (blockTimestamps.has(blockNum)) return blockTimestamps.get(blockNum)!
+      try {
+        const blk = await provider.getBlock(blockNum)
+        if (blk?.timestamp) {
+          const iso = new Date(Number(blk.timestamp) * 1000).toISOString()
+          blockTimestamps.set(blockNum, iso)
+          return iso
+        }
+      } catch {
+        // ignore
+      }
+      return null
+    }
+
+    // 1. WaterfallFunds(address[] recipients, uint256[] payouts, uint256 pullFlowFlag)
+    const wfTopic = waterfallModuleInterface.getEvent('WaterfallFunds')!.topicHash
+    try {
+      const logs = await provider.getLogs({
+        address: wmAddr,
+        topics: [wfTopic],
+        fromBlock,
+        toBlock: latestBlock,
+      })
+      for (const l of logs.slice(-40)) {
+        const parsed = waterfallModuleInterface.parseLog({ topics: [...l.topics], data: l.data })
+        if (!parsed) continue
+        const recs = [...parsed.args[0]].map((a: unknown) => getAddress(String(a)))
+        const payoutsRaw = [...parsed.args[1]].map((v: unknown) => BigInt(String(v)))
+        let total = 0n
+        for (const p of payoutsRaw) total += p
+        if (total === 0n) continue
+        const payouts = recs
+          .map((addr, idx) => {
+            const amt = payoutsRaw[idx] ?? 0n
+            const isSplitTarget = addr.toLowerCase() === splitAddr.toLowerCase()
+            const label = isSplitTarget
+              ? 'Downstream Split'
+              : addr.toLowerCase() === paybackAddr.toLowerCase()
+                ? (params.paybackInputLabel || 'Pay-Back Recipient')
+                : ''
+            const bps = total > 0n ? Number((amt * 10_000n) / total) : 0
+            return {
+              address: addr,
+              inputLabel: label,
+              percentBps: bps,
+              amountWei: amt.toString(),
+              formattedAmount: formatTokenUnits(amt, params.paybackTokenDecimals),
+            }
+          })
+          .filter((p) => BigInt(p.amountWei) > 0n)
+
+        events.push({
+          kind: 'waterfall',
+          txHash: l.transactionHash,
+          blockNumber: Number(l.blockNumber),
+          timestamp: await getBlockIso(Number(l.blockNumber)),
+          tokenAddress: params.paybackTokenAddress,
+          tokenSymbol: params.paybackTokenSymbol,
+          tokenDecimals: params.paybackTokenDecimals,
+          amountWei: total.toString(),
+          formattedAmount: formatTokenUnits(total, params.paybackTokenDecimals),
+          payouts,
+        })
+      }
+    } catch {
+      // ignore RPC log scan errors
+    }
+
+    // 2. RecoverNonWaterfallFunds(address nonWaterfallToken, address recipient, uint256 amount)
+    const recTopic = waterfallModuleInterface.getEvent('RecoverNonWaterfallFunds')!.topicHash
+    try {
+      const logs = await provider.getLogs({
+        address: wmAddr,
+        topics: [recTopic],
+        fromBlock,
+        toBlock: latestBlock,
+      })
+      for (const l of logs.slice(-25)) {
+        const parsed = waterfallModuleInterface.parseLog({ topics: [...l.topics], data: l.data })
+        if (!parsed) continue
+        const tokAddr = getAddress(String(parsed.args[0]))
+        const recipientAddr = getAddress(String(parsed.args[1]))
+        const amt = BigInt(parsed.args[2])
+        const tokInfo = tokenByWfAddr.get(tokAddr.toLowerCase()) ?? {
+          symbol: tokAddr === ZeroAddress ? meta.nativeSymbol : 'ERC20',
+          name: 'Token',
+          address: tokAddr,
+          decimals: 18,
+          isNative: tokAddr === ZeroAddress,
+        }
+        events.push({
+          kind: 'recovery',
+          txHash: l.transactionHash,
+          blockNumber: Number(l.blockNumber),
+          timestamp: await getBlockIso(Number(l.blockNumber)),
+          tokenAddress: tokAddr,
+          tokenSymbol: tokInfo.symbol,
+          tokenDecimals: tokInfo.decimals,
+          amountWei: amt.toString(),
+          formattedAmount: formatTokenUnits(amt, tokInfo.decimals),
+          payouts: [
+            {
+              address: recipientAddr,
+              inputLabel: 'Downstream Split (Non-Payback Token)',
+              percentBps: 10_000,
+              amountWei: amt.toString(),
+              formattedAmount: formatTokenUnits(amt, tokInfo.decimals),
+            },
+          ],
+        })
+      }
+    } catch {
+      // ignore
+    }
+
+    // 3. Incoming ERC-20 Transfers to the WaterfallModule address
+    const transferTopic = erc20Interface.getEvent('Transfer')!.topicHash
+    const toTopic = zeroPadValue(wmAddr, 32).toLowerCase()
+    for (const tok of meta.tokens.filter((t) => !t.isNative)) {
+      try {
+        const logs = await provider.getLogs({
+          address: tok.address,
+          topics: [transferTopic, null, toTopic],
+          fromBlock,
+          toBlock: latestBlock,
+        })
+        for (const l of logs.slice(-25)) {
+          const parsed = erc20Interface.parseLog({ topics: [...l.topics], data: l.data })
+          if (!parsed) continue
+          const fromAddr = getAddress(String(parsed.args[0]))
+          const value = BigInt(parsed.args[2])
+          events.push({
+            kind: 'incoming',
+            txHash: l.transactionHash,
+            blockNumber: Number(l.blockNumber),
+            timestamp: await getBlockIso(Number(l.blockNumber)),
+            tokenAddress: tok.address,
+            tokenSymbol: tok.symbol,
+            tokenDecimals: tok.decimals,
+            amountWei: value.toString(),
+            formattedAmount: formatTokenUnits(value, tok.decimals),
+            fromAddress: fromAddr,
+          })
+        }
+      } catch {
+        // ignore
       }
     }
 

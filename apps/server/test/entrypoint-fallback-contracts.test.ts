@@ -6,7 +6,7 @@ import { db } from '../src/db/connection.js'
 /** LIV-164: the revenue-sharing split contract tables in entrypoint.sh match schema.ts column-for-column and index-for-index. */
 function fallbackSql(): string[] {
   const sh = readFileSync(new URL('../entrypoint.sh', import.meta.url), 'utf8')
-  const marker = '// Revenue-sharing split contracts (LIV-164)'
+  const marker = '// Revenue-sharing split & waterfall contracts (LIV-164, LIV-169)'
   const at = sh.indexOf(marker)
   expect(at).toBeGreaterThan(-1)
   const blockEnd = sh.indexOf('} catch(e)', at)

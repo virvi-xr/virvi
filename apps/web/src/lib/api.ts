@@ -1547,10 +1547,18 @@ function useRealApi() {
     resolveContractRecipient: (input: string) =>
       apiFetch<ResolvedRecipientResponse>('/api/contracts/resolve-recipient', { method: 'POST', body: JSON.stringify({ input }) }),
     createSplitContract: (body: {
+      kind?: 'split' | 'waterfall'
       name: string
       description: string
       chain: SplitChain
       recipients: Array<{ address: string; percent: string; inputLabel: string; resolvedSource: 'address' | 'dcl' | 'ens' }>
+      waterfall?: {
+        paybackRecipient: string
+        paybackInputLabel: string
+        paybackResolvedSource: 'address' | 'dcl' | 'ens'
+        paybackToken: string
+        paybackAmount: string
+      }
     }) => apiFetch<{ contract: SplitContractDetail }>('/api/contracts/splits', { method: 'POST', body: JSON.stringify(body) }),
     getSplitContract: (contractId: string) => apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}`),
     getSplitContractChain: (contractId: string, tokenAddr?: string) => {
@@ -1558,12 +1566,18 @@ function useRealApi() {
       return apiFetch<SplitChainStateResponse>(`/api/contracts/splits/${contractId}/chain${qs}`)
     },
     checkoutSplitContract: (contractId: string, body: { method: 'card' | 'credit'; confirmImmutable: boolean }) =>
-      apiFetch<{ kind: 'stripe_redirect'; url: string } | { kind: 'deployed'; contractAddress: string; txHash: string }>(
+      apiFetch<
+        | { kind: 'stripe_redirect'; url: string }
+        | { kind: 'deployed'; contractAddress: string; waterfallAddress?: string | null; primaryAddress?: string; txHash: string }
+      >(
         `/api/contracts/splits/${contractId}/checkout`,
         { method: 'POST', userAction: true, body: JSON.stringify(body) },
       ),
     retrySplitContractDeploy: (contractId: string) =>
-      apiFetch<{ contractAddress: string }>(`/api/contracts/splits/${contractId}/retry-deploy`, { method: 'POST' }),
+      apiFetch<{ contractAddress: string; waterfallAddress?: string | null; primaryAddress?: string }>(
+        `/api/contracts/splits/${contractId}/retry-deploy`,
+        { method: 'POST' },
+      ),
     deleteSplitContract: (contractId: string) =>
       apiFetch<void>(`/api/contracts/splits/${contractId}`, { method: 'DELETE' }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])

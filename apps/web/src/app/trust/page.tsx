@@ -159,11 +159,11 @@ export default function TrustHubPage() {
                   </div>
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-gray-300">
-                  Deploy immutable on-chain split contracts on <strong className="text-white">Polygon</strong> and{' '}
-                  <strong className="text-white">Base</strong> so collaborators, wearable designers, and sponsors get
+                  Deploy immutable on-chain split and waterfall contracts on <strong className="text-white">Polygon</strong>{' '}
+                  and <strong className="text-white">Base</strong> so collaborators, wearable designers, and sponsors get
                   paid automatically without anyone holding funds by hand. Powered by audited{' '}
-                  <strong className="text-white">0xSplits v2.2 PushSplit</strong> with no admin keys and zero Virvi cut
-                  of proceeds.
+                  <strong className="text-white">0xSplits v2.2 PushSplit &amp; Waterfall</strong> with no admin keys and
+                  zero Virvi cut of proceeds.
                 </p>
                 <ul className="mt-4 space-y-1.5 text-xs text-gray-400">
                   <li>
@@ -171,8 +171,8 @@ export default function TrustHubPage() {
                     ENS resolution, exact 2-decimal percentages, QR codes &amp; one-click Distribute
                   </li>
                   <li>
-                    • <strong className="text-gray-200">Pay-Back-Then-Split Waterfalls (Coming next)</strong> — recoup
-                    upfront production costs first, then split profits
+                    • <strong className="text-gray-200">Pay-Back-Then-Split Waterfalls (Live)</strong> — repay upfront
+                    production or sponsorship costs first in MANA, POL, ETH, or USDC, then auto-split all remaining proceeds
                   </li>
                   <li>• Flat $9 deployment (card or Virvi credit) — recipients auto-see splits in their dashboard</li>
                 </ul>

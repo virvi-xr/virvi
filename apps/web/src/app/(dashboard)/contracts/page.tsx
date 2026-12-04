@@ -28,6 +28,7 @@ import {
   type SplitContractDetail,
   type SplitContractSummary,
   type SplitTokenBalance,
+  type WaterfallNonPaybackBalance,
 } from '@/lib/contracts'
 
 interface DraftRecipientRow {
@@ -86,11 +87,21 @@ function ContractsContent() {
 
   // Wizard state
   const [wizardOpen, setWizardOpen] = useState(false)
+  const [wizardKind, setWizardKind] = useState<'split' | 'waterfall'>('split')
   const [wizardStep, setWizardStep] = useState<'edit' | 'review'>('edit')
   const [draftName, setDraftName] = useState('')
   const [draftDescription, setDraftDescription] = useState('')
   const [draftChain, setDraftChain] = useState<SplitChain>('polygon')
   const [rows, setRows] = useState<DraftRecipientRow[]>([makeRow('50'), makeRow('50')])
+  // Waterfall pay-back-first state (LIV-169)
+  const [paybackRawInput, setPaybackRawInput] = useState('')
+  const [paybackAddress, setPaybackAddress] = useState('')
+  const [paybackInputLabel, setPaybackInputLabel] = useState('')
+  const [paybackResolvedSource, setPaybackResolvedSource] = useState<'address' | 'dcl' | 'ens'>('address')
+  const [paybackResolving, setPaybackResolving] = useState(false)
+  const [paybackError, setPaybackError] = useState<string | null>(null)
+  const [paybackToken, setPaybackToken] = useState('MANA')
+  const [paybackAmount, setPaybackAmount] = useState('')
   const [createdDraft, setCreatedDraft] = useState<SplitContractDetail | null>(null)
   const [confirmImmutable, setConfirmImmutable] = useState(false)
 
@@ -225,6 +236,45 @@ function ContractsContent() {
     [config, draftChain],
   )
 
+  // Keep paybackToken valid whenever the user switches chain in Waterfall mode
+  useEffect(() => {
+    if (!selectedChainCfg) return
+    const exists = selectedChainCfg.tokens.some((t) => t.symbol === paybackToken)
+    if (!exists) {
+      const preferred =
+        selectedChainCfg.tokens.find((t) => t.symbol === 'MANA') ??
+        selectedChainCfg.tokens.find((t) => t.symbol === 'USDC') ??
+        selectedChainCfg.tokens[0]
+      if (preferred) setPaybackToken(preferred.symbol)
+    }
+  }, [selectedChainCfg, paybackToken])
+
+  async function resolvePaybackRecipient(overrideInput?: string): Promise<{
+    address: string
+    inputLabel: string
+    resolvedSource: 'address' | 'dcl' | 'ens'
+  } | null> {
+    const raw = (overrideInput ?? paybackRawInput).trim()
+    if (!raw) return null
+    setPaybackResolving(true)
+    setPaybackError(null)
+    try {
+      const res = await api.resolveContractRecipient(raw)
+      setPaybackAddress(res.address)
+      setPaybackInputLabel(res.inputLabel)
+      setPaybackResolvedSource(res.resolvedSource)
+      setPaybackError(null)
+      return res
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not resolve pay-back recipient'
+      setPaybackAddress('')
+      setPaybackError(msg)
+      return null
+    } finally {
+      setPaybackResolving(false)
+    }
+  }
+
   async function resolveRow(rowKey: string, overrideInput?: string) {
     const target = rows.find((r) => r.key === rowKey)
     const raw = (overrideInput ?? target?.rawInput ?? '').trim()
@@ -282,12 +332,38 @@ function ContractsContent() {
     setNotice(null)
 
     if (draftName.trim().length < 2) {
-      setError('Give your split contract a name (at least 2 characters).')
+      setError(`Give your ${wizardKind === 'waterfall' ? 'waterfall' : 'split'} contract a name (at least 2 characters).`)
       return
     }
     if (rows.length < 2 || rows.length > 50) {
       setError('A split must have between 2 and 50 recipients.')
       return
+    }
+
+    // Resolve payback recipient first if in Waterfall mode
+    let resolvedPaybackAddr = paybackAddress
+    let resolvedPaybackLabel = paybackInputLabel
+    let resolvedPaybackSource = paybackResolvedSource
+    if (wizardKind === 'waterfall') {
+      if (!resolvedPaybackAddr && paybackRawInput.trim()) {
+        const res = await resolvePaybackRecipient(paybackRawInput.trim())
+        if (!res) {
+          setError('Resolve the pay-back recipient to a valid 0x wallet address before continuing.')
+          return
+        }
+        resolvedPaybackAddr = res.address
+        resolvedPaybackLabel = res.inputLabel
+        resolvedPaybackSource = res.resolvedSource
+      }
+      if (!resolvedPaybackAddr) {
+        setError('Enter and resolve the recipient who gets paid back first.')
+        return
+      }
+      const cleanAmt = paybackAmount.trim().replace(/,/g, '')
+      if (!/^\d+(?:\.\d+)?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
+        setError(`Enter a positive pay-back amount in ${paybackToken}.`)
+        return
+      }
     }
 
     // Resolve any rows that have rawInput typed but haven't been resolved yet
@@ -328,6 +404,7 @@ function ContractsContent() {
     setBusyAction(true)
     try {
       const res = await api.createSplitContract({
+        kind: wizardKind,
         name: draftName.trim(),
         description: draftDescription.trim(),
         chain: draftChain,
@@ -337,12 +414,23 @@ function ContractsContent() {
           inputLabel: r.inputLabel,
           resolvedSource: r.resolvedSource,
         })),
+        ...(wizardKind === 'waterfall'
+          ? {
+              waterfall: {
+                paybackRecipient: resolvedPaybackAddr,
+                paybackInputLabel: resolvedPaybackLabel,
+                paybackResolvedSource: resolvedPaybackSource,
+                paybackToken,
+                paybackAmount: paybackAmount.trim().replace(/,/g, ''),
+              },
+            }
+          : {}),
       })
       setCreatedDraft(res.contract)
       setConfirmImmutable(false)
       setWizardStep('review')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create split draft')
+      setError(err instanceof Error ? err.message : 'Could not create contract draft')
     } finally {
       setBusyAction(false)
     }
@@ -350,7 +438,7 @@ function ContractsContent() {
 
   async function handleDeploy(contract: SplitContractDetail, method: 'card' | 'credit') {
     if (!confirmImmutable) {
-      setError('Check the confirmation box acknowledging that recipients and percentages can never be changed.')
+      setError('Check the confirmation box acknowledging that this contract can never be changed.')
       return
     }
     setBusyAction(true)
@@ -362,7 +450,10 @@ function ContractsContent() {
         window.location.href = res.url
         return
       }
-      setNotice(`Deployed immutable split contract at ${res.contractAddress}!`)
+      const deployedAddr = res.primaryAddress ?? res.waterfallAddress ?? res.contractAddress
+      setNotice(
+        `Deployed immutable ${contract.kind === 'waterfall' ? 'waterfall' : 'split'} contract at ${deployedAddr}!`,
+      )
       setWizardOpen(false)
       setCreatedDraft(null)
       router.push(`/contracts?id=${contract.id}`)
@@ -380,7 +471,7 @@ function ContractsContent() {
     setNotice(null)
     try {
       const res = await api.retrySplitContractDeploy(contractId)
-      setNotice(`Split contract deployed at ${res.contractAddress}!`)
+      setNotice(`Contract deployed at ${res.primaryAddress ?? res.waterfallAddress ?? res.contractAddress}!`)
       await loadDetail(contractId)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Retry failed')
@@ -394,7 +485,7 @@ function ContractsContent() {
     setError(null)
     try {
       await api.deleteSplitContract(contractId)
-      setNotice('Draft split deleted.')
+      setNotice('Draft contract deleted.')
       router.push('/contracts')
       await loadOverview()
     } catch (err) {
@@ -426,13 +517,65 @@ function ContractsContent() {
     }
   }
 
-  function openNewSplitWizard() {
+  async function handleWaterfallDistribute() {
+    if (!detail?.waterfall?.address || !chainState?.waterfall) return
+    setDistributingToken('waterfall-main')
     setError(null)
     setNotice(null)
+    try {
+      const { txHash } = await sendBrowserDistributeTx({
+        chain: detail.chain,
+        contractAddress: detail.waterfall.address,
+        calldata: chainState.waterfall.distributeCalldata,
+      })
+      setNotice(`Waterfall distribution submitted (${shortAddr(txHash)})! Pay-back progress will update once confirmed on-chain.`)
+      setTimeout(() => {
+        void loadChainState(detail.id, customToken)
+      }, 6000)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit Waterfall Distribute transaction')
+    } finally {
+      setDistributingToken(null)
+    }
+  }
+
+  async function handleRecoverNonPayback(nb: WaterfallNonPaybackBalance) {
+    if (!detail?.waterfall?.address) return
+    setDistributingToken(`recover-${nb.address}`)
+    setError(null)
+    setNotice(null)
+    try {
+      const { txHash } = await sendBrowserDistributeTx({
+        chain: detail.chain,
+        contractAddress: detail.waterfall.address,
+        calldata: nb.recoverCalldata,
+      })
+      setNotice(`Forwarding ${nb.formattedBalance} ${nb.symbol} straight to the downstream split (${shortAddr(txHash)})!`)
+      setTimeout(() => {
+        void loadChainState(detail.id, customToken)
+      }, 6000)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Unable to forward ${nb.symbol} to the split`)
+    } finally {
+      setDistributingToken(null)
+    }
+  }
+
+  function openWizard(kind: 'split' | 'waterfall') {
+    setError(null)
+    setNotice(null)
+    setWizardKind(kind)
     setDraftName('')
     setDraftDescription('')
     setDraftChain('polygon')
     setRows([makeRow('50'), makeRow('50')])
+    setPaybackRawInput('')
+    setPaybackAddress('')
+    setPaybackInputLabel('')
+    setPaybackResolvedSource('address')
+    setPaybackError(null)
+    setPaybackToken('MANA')
+    setPaybackAmount('')
     setCreatedDraft(null)
     setConfirmImmutable(false)
     setWizardStep('edit')
@@ -495,15 +638,29 @@ function ContractsContent() {
                     <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusBadgeClasses(detail.status)}`}>
                       {statusLabel(detail.status)}
                     </span>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                        detail.kind === 'waterfall'
+                          ? 'border-indigo-700/80 bg-indigo-950/70 text-indigo-200'
+                          : 'border-blue-800/80 bg-blue-950/60 text-blue-200'
+                      }`}
+                    >
+                      {detail.kind === 'waterfall' ? 'Pay-Back-Then-Split Waterfall' : 'Beneficiary Split'}
+                    </span>
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-xs font-medium text-gray-200">
                       {detail.chainLabel}
                     </span>
                     <span className="rounded-full border border-cyan-800/80 bg-cyan-950/50 px-2.5 py-0.5 text-xs font-medium text-cyan-200">
-                      0xSplits v2.2 · Immutable · 0% Virvi Cut
+                      0xSplits · Immutable · 0% Virvi Cut
                     </span>
+                    {detail.isPaybackRecipient && (
+                      <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2.5 py-0.5 text-xs font-medium text-amber-200">
+                        Pay-Back First Recipient
+                      </span>
+                    )}
                     {detail.mySharePercent && (
                       <span className="rounded-full border border-purple-700/80 bg-purple-950/60 px-2.5 py-0.5 text-xs font-medium text-purple-200">
-                        Your Share: {detail.mySharePercent}%
+                        Your Split Share: {detail.mySharePercent}%
                       </span>
                     )}
                   </div>
@@ -532,8 +689,11 @@ function ContractsContent() {
               {(detail.status === 'draft' || (detail.status === 'failed' && !detail.canRetryDeploy)) && detail.role !== 'recipient' && (
                 <div className="mt-5 rounded-xl border border-amber-800/70 bg-amber-950/20 p-4 space-y-4">
                   <p className="text-xs leading-relaxed text-amber-200">
-                    <strong>Warning — Immutable once deployed:</strong> Recipients and percentages can never be changed,
-                    and neither Virvi nor you will have an admin key to alter or freeze this split. Deployment fee:{' '}
+                    <strong>Warning — Immutable once deployed:</strong>{' '}
+                    {detail.kind === 'waterfall'
+                      ? 'The pay-back recipient, pay-back amount, pay-back token, and downstream split percentages can never be changed.'
+                      : 'Recipients and percentages can never be changed.'}{' '}
+                    Neither Virvi nor you will have an admin key to alter or freeze this contract. Deployment fee:{' '}
                     <strong className="text-white">{formatUsd(detail.quote.amountCents)}</strong> (Virvi takes 0% of funds received).
                   </p>
                   <label className="flex items-start gap-2.5 text-xs text-gray-200">
@@ -543,7 +703,11 @@ function ContractsContent() {
                       onChange={(e) => setConfirmImmutable(e.target.checked)}
                       className="mt-0.5 rounded border-gray-600 bg-gray-900"
                     />
-                    <span>I have verified every recipient wallet and percentage and understand this split is permanent.</span>
+                    <span>
+                      I have verified every wallet address
+                      {detail.kind === 'waterfall' ? ', the pay-back amount and token,' : ''} and split percentage and
+                      understand this contract is permanent.
+                    </span>
                   </label>
                   <div className="flex flex-wrap gap-2">
                     {detail.quote.isTestnet ? (
@@ -584,18 +748,22 @@ function ContractsContent() {
               )}
 
               {/* Deployed Address, QR Code & Usage Guide */}
-              {detail.status === 'deployed' && detail.contractAddress && (
+              {detail.status === 'deployed' && (detail.primaryAddress ?? detail.contractAddress) && (
                 <div className="mt-6 grid gap-5 lg:grid-cols-[1fr,220px]">
                   <div className="space-y-4">
                     <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                        Split Contract Address ({detail.chainLabel})
+                        {detail.kind === 'waterfall'
+                          ? `Waterfall Payment Address (${detail.chainLabel}) — Send & Point Payouts Here`
+                          : `Split Contract Address (${detail.chainLabel})`}
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                        <code className="break-all font-mono text-sm text-cyan-300">{detail.contractAddress}</code>
+                        <code className="break-all font-mono text-sm text-cyan-300">
+                          {detail.primaryAddress ?? detail.contractAddress}
+                        </code>
                         <button
                           type="button"
-                          onClick={() => copyText(detail.contractAddress!, 'addr')}
+                          onClick={() => copyText((detail.primaryAddress ?? detail.contractAddress)!, 'addr')}
                           className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs font-medium text-gray-200 hover:bg-gray-700"
                         >
                           {copiedKey === 'addr' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
@@ -603,9 +771,9 @@ function ContractsContent() {
                         </button>
                       </div>
                       <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
-                        {detail.explorerAddressUrl && (
+                        {(detail.primaryExplorerUrl ?? detail.explorerAddressUrl) && (
                           <a
-                            href={detail.explorerAddressUrl}
+                            href={(detail.primaryExplorerUrl ?? detail.explorerAddressUrl)!}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2 hover:text-white"
@@ -623,32 +791,86 @@ function ContractsContent() {
                             Verify on Splits.org <ArrowUpRightIcon size={13} />
                           </a>
                         )}
-                        {detail.explorerTxUrl && (
+                        {(detail.waterfall?.explorerTxUrl ?? detail.explorerTxUrl) && (
                           <a
-                            href={detail.explorerTxUrl}
+                            href={(detail.waterfall?.explorerTxUrl ?? detail.explorerTxUrl)!}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-gray-400 underline underline-offset-2 hover:text-white"
                           >
-                            Deploy Tx ({shortAddr(detail.deployTxHash)}) <ArrowUpRightIcon size={13} />
+                            Deploy Tx ({shortAddr(detail.waterfall?.txHash ?? detail.deployTxHash)}) <ArrowUpRightIcon size={13} />
                           </a>
                         )}
                       </div>
+
+                      {detail.kind === 'waterfall' && detail.contractAddress && (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-800/80 pt-3 text-xs text-gray-400">
+                          <div className="min-w-0">
+                            <span className="text-gray-300">Paired Downstream Split:</span>{' '}
+                            <code className="break-all font-mono text-gray-300">{detail.contractAddress}</code>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {detail.explorerAddressUrl && (
+                              <a
+                                href={detail.explorerAddressUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-blue-300 underline underline-offset-2 hover:text-white"
+                              >
+                                Explorer
+                              </a>
+                            )}
+                            {detail.splitSplitsAppUrl && (
+                              <a
+                                href={detail.splitSplitsAppUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-blue-300 underline underline-offset-2 hover:text-white"
+                              >
+                                Splits.org
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4 text-xs text-gray-300">
-                      <h2 className="text-sm font-semibold text-white">How to Use This Split Address</h2>
+                      <h2 className="text-sm font-semibold text-white">
+                        {detail.kind === 'waterfall' ? 'How This Pay-Back-Then-Split Waterfall Works' : 'How to Use This Split Address'}
+                      </h2>
                       <ul className="mt-2 space-y-1.5 text-gray-400">
                         <li>
-                          <strong className="text-gray-200">Decentraland Wearables:</strong> Paste this address into the{' '}
+                          <strong className="text-gray-200">Decentraland Wearables:</strong> Paste{' '}
+                          {detail.kind === 'waterfall' ? 'the Waterfall Payment Address above' : 'this address'} into the{' '}
                           <em>Beneficiary</em> field in the Decentraland Builder so primary sales &amp; royalties route here automatically.
                         </li>
-                        <li>
-                          <strong className="text-gray-200">Donations &amp; Tips:</strong> Share the address or QR code directly, or use it as your scene&apos;s tip jar address.
-                        </li>
-                        <li>
-                          <strong className="text-gray-200">Any {detail.chainLabel} Payout:</strong> Works for marketplace sales, grants, ticket sales, or any ERC-20 / native transfer.
-                        </li>
+                        {detail.kind === 'waterfall' && detail.waterfall ? (
+                          <>
+                            <li>
+                              <strong className="text-gray-200">Pay-Back Threshold:</strong> The first{' '}
+                              <strong className="text-white">
+                                {detail.waterfall.paybackAmountDisplay} {detail.waterfall.paybackTokenSymbol}
+                              </strong>{' '}
+                              goes 100% to {detail.waterfall.paybackInputLabel || shortAddr(detail.waterfall.paybackRecipient)}.
+                              Any payment that crosses the line is split automatically between finishing payback and the downstream split.
+                            </li>
+                            <li>
+                              <strong className="text-gray-200">Other Tokens Skip Pay-Back:</strong> Any token other than{' '}
+                              <strong className="text-white">{detail.waterfall.paybackTokenSymbol}</strong> forwards straight
+                              to the downstream split without counting toward payback.
+                            </li>
+                          </>
+                        ) : (
+                          <>
+                            <li>
+                              <strong className="text-gray-200">Donations &amp; Tips:</strong> Share the address or QR code directly, or use it as your scene&apos;s tip jar address.
+                            </li>
+                            <li>
+                              <strong className="text-gray-200">Any {detail.chainLabel} Payout:</strong> Works for marketplace sales, grants, ticket sales, or any ERC-20 / native transfer.
+                            </li>
+                          </>
+                        )}
                       </ul>
                     </div>
                   </div>
@@ -658,7 +880,7 @@ function ContractsContent() {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={detail.qrCodeDataUrl}
-                        alt={`QR code for split contract ${detail.contractAddress}`}
+                        alt={`QR code for contract ${detail.primaryAddress ?? detail.contractAddress}`}
                         className="h-44 w-44 rounded-lg bg-white p-1.5"
                       />
                       <span className="mt-2 text-[11px] text-gray-400">Scan to send {detail.chainLabel} funds</span>
@@ -668,17 +890,156 @@ function ContractsContent() {
               )}
             </section>
 
+            {/* Waterfall Pay-Back Progress & Distribution Card (LIV-169) */}
+            {detail.status === 'deployed' && detail.kind === 'waterfall' && detail.waterfall && (
+              <section aria-labelledby="waterfall-progress-heading" className="rounded-2xl border border-indigo-900/70 bg-gray-900/70 p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 id="waterfall-progress-heading" className="text-lg font-semibold text-white">
+                        Pay-Back Progress ({detail.waterfall.paybackTokenSymbol})
+                      </h2>
+                      {chainState?.waterfall && (
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            chainState.waterfall.paybackComplete
+                              ? 'border-emerald-700 bg-emerald-950/70 text-emerald-300'
+                              : 'border-indigo-700 bg-indigo-950/70 text-indigo-200'
+                          }`}
+                        >
+                          {chainState.waterfall.paybackComplete
+                            ? 'Pay-Back Complete — Routing 100% to Split'
+                            : `${chainState.waterfall.progressPercent.toFixed(2)}% Paid Back`}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-gray-400">
+                      Read live from the immutable 0xSplits WaterfallModule on {detail.chainLabel}. Anyone can press{' '}
+                      <strong>Distribute Waterfall</strong> to send waiting funds to the pay-back recipient and/or downstream split.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loadingChain}
+                    onClick={() => loadChainState(detail.id, customToken)}
+                    className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                  >
+                    {loadingChain ? 'Refreshing…' : 'Refresh On-Chain'}
+                  </button>
+                </div>
+
+                {chainState?.waterfall ? (
+                  <>
+                    <div className="space-y-2">
+                      <div className="h-3 w-full overflow-hidden rounded-full bg-gray-800">
+                        <div
+                          className={`h-full transition-all ${
+                            chainState.waterfall.paybackComplete ? 'bg-emerald-500' : 'bg-indigo-500'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, chainState.waterfall.progressPercent))}%` }}
+                        />
+                      </div>
+                      <dl className="grid gap-3 sm:grid-cols-4">
+                        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                          <dt className="text-[11px] uppercase text-gray-400">Paid Back So Far</dt>
+                          <dd className="mt-1 font-mono text-base font-bold text-emerald-300">
+                            {chainState.waterfall.formattedPaidBack} {chainState.waterfall.paybackTokenSymbol}
+                          </dd>
+                        </div>
+                        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                          <dt className="text-[11px] uppercase text-gray-400">Remaining to Pay Back</dt>
+                          <dd className="mt-1 font-mono text-base font-bold text-amber-200">
+                            {chainState.waterfall.formattedRemainingPayback} {chainState.waterfall.paybackTokenSymbol}
+                          </dd>
+                        </div>
+                        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                          <dt className="text-[11px] uppercase text-gray-400">Pay-Back Target</dt>
+                          <dd className="mt-1 font-mono text-base font-bold text-white">
+                            {chainState.waterfall.formattedThreshold} {chainState.waterfall.paybackTokenSymbol}
+                          </dd>
+                        </div>
+                        <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
+                          <dt className="text-[11px] uppercase text-gray-400">Waiting in Waterfall</dt>
+                          <dd className="mt-1 font-mono text-base font-bold text-cyan-300">
+                            {chainState.waterfall.formattedWaitingPayback} {chainState.waterfall.paybackTokenSymbol}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/70 p-4">
+                      <div className="text-xs text-gray-300">
+                        <strong className="text-white">Step 1 · Release Waterfall Funds:</strong> Pushes waiting{' '}
+                        {chainState.waterfall.paybackTokenSymbol} to the pay-back recipient (until{' '}
+                        {chainState.waterfall.formattedThreshold} {chainState.waterfall.paybackTokenSymbol} is reached) and
+                        sends any overflow to the downstream split.
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!chainState.waterfall.hasWaitingPayback || distributingToken === 'waterfall-main'}
+                        onClick={() => handleWaterfallDistribute()}
+                        className="shrink-0 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-gray-800 disabled:text-gray-500"
+                      >
+                        {distributingToken === 'waterfall-main'
+                          ? 'Confirm in Wallet…'
+                          : chainState.waterfall.hasWaitingPayback
+                            ? `Distribute Waterfall (${chainState.waterfall.formattedWaitingPayback} ${chainState.waterfall.paybackTokenSymbol})`
+                            : 'Nothing Waiting in Waterfall'}
+                      </button>
+                    </div>
+
+                    {chainState.waterfall.nonPaybackBalances.length > 0 && (
+                      <div className="rounded-xl border border-amber-800/70 bg-amber-950/20 p-4 space-y-3">
+                        <p className="text-xs text-amber-200">
+                          <strong>Non-Payback Tokens Received:</strong> These tokens are not{' '}
+                          {chainState.waterfall.paybackTokenSymbol}, so they do <em>not</em> count toward the pay-back
+                          threshold. Forward them straight to the downstream split below.
+                        </p>
+                        <div className="space-y-2">
+                          {chainState.waterfall.nonPaybackBalances.map((nb) => (
+                            <div
+                              key={nb.address}
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-950/80 p-3"
+                            >
+                              <span className="font-mono text-sm font-bold text-white">
+                                {nb.formattedBalance} {nb.symbol}{' '}
+                                <span className="text-xs font-normal text-gray-400">({nb.name})</span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={distributingToken === `recover-${nb.address}`}
+                                onClick={() => handleRecoverNonPayback(nb)}
+                                className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                              >
+                                {distributingToken === `recover-${nb.address}`
+                                  ? 'Confirm in Wallet…'
+                                  : `Forward ${nb.symbol} to Split`}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-6 text-center text-xs text-gray-400">
+                    Reading live pay-back progress from {detail.chainLabel}…
+                  </div>
+                )}
+              </section>
+            )}
+
             {/* Live Balances & One-Click Distribute */}
             {detail.status === 'deployed' && detail.contractAddress && (
               <section aria-labelledby="split-balances-heading" className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 id="split-balances-heading" className="text-lg font-semibold text-white">
-                      Waiting Balances &amp; Payouts
+                      {detail.kind === 'waterfall' ? 'Downstream Split Balances & Payouts' : 'Waiting Balances & Payouts'}
                     </h2>
                     <p className="mt-0.5 text-xs text-gray-400">
-                      Anyone — creator or recipient — can press <strong>Distribute</strong> to send every recipient their
-                      exact share directly to their wallet in one transaction.
+                      Anyone — creator or recipient — can press <strong>Distribute</strong> to send every split recipient
+                      their exact share directly to their wallet in one transaction.
                     </p>
                   </div>
                   <button
@@ -763,27 +1124,60 @@ function ContractsContent() {
             )}
 
             {/* Recipients Table */}
-            <section aria-labelledby="split-recipients-heading" className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6">
-              <h2 id="split-recipients-heading" className="text-lg font-semibold text-white">
-                Immutable Recipients ({detail.recipients.length})
-              </h2>
-              <div className="mt-4 divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60">
-                {detail.recipients.map((r) => (
-                  <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+            <section aria-labelledby="split-recipients-heading" className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6 space-y-4">
+              {detail.kind === 'waterfall' && detail.waterfall && (
+                <div>
+                  <h2 className="text-lg font-semibold text-white">Stage 1 · Paid Back First</h2>
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-900/70 bg-indigo-950/20 px-4 py-3 text-sm">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        {r.inputLabel && <span className="font-semibold text-white">{r.inputLabel}</span>}
-                        <code className="break-all font-mono text-xs text-gray-300">{r.address}</code>
-                        {r.resolvedSource !== 'address' && (
+                        {detail.waterfall.paybackInputLabel && (
+                          <span className="font-semibold text-white">{detail.waterfall.paybackInputLabel}</span>
+                        )}
+                        <code className="break-all font-mono text-xs text-gray-300">
+                          {detail.waterfall.paybackRecipient}
+                        </code>
+                        {detail.waterfall.paybackResolvedSource !== 'address' && (
                           <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase text-gray-400">
-                            {r.resolvedSource}
+                            {detail.waterfall.paybackResolvedSource}
                           </span>
                         )}
                       </div>
+                      <p className="mt-1 text-xs text-gray-400">
+                        Receives 100% of incoming {detail.waterfall.paybackTokenSymbol} until threshold is met.
+                      </p>
                     </div>
-                    <span className="font-mono text-sm font-bold text-cyan-300">{r.percentDisplay}%</span>
+                    <span className="font-mono text-sm font-bold text-indigo-300">
+                      First {detail.waterfall.paybackAmountDisplay} {detail.waterfall.paybackTokenSymbol}
+                    </span>
                   </div>
-                ))}
+                </div>
+              )}
+
+              <div>
+                <h2 id="split-recipients-heading" className="text-lg font-semibold text-white">
+                  {detail.kind === 'waterfall'
+                    ? `Stage 2 · Split Recipients After Pay-Back (${detail.recipients.length})`
+                    : `Immutable Recipients (${detail.recipients.length})`}
+                </h2>
+                <div className="mt-3 divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60">
+                  {detail.recipients.map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {r.inputLabel && <span className="font-semibold text-white">{r.inputLabel}</span>}
+                          <code className="break-all font-mono text-xs text-gray-300">{r.address}</code>
+                          {r.resolvedSource !== 'address' && (
+                            <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase text-gray-400">
+                              {r.resolvedSource}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-cyan-300">{r.percentDisplay}%</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </section>
 
@@ -794,7 +1188,8 @@ function ContractsContent() {
                   Recent On-Chain Activity
                 </h2>
                 <p className="mt-0.5 text-xs text-gray-400">
-                  Incoming ERC-20 transfers and completed distributions read directly from {detail.chainLabel}.
+                  Incoming ERC-20 transfers{detail.kind === 'waterfall' ? ', waterfall releases,' : ''} and completed
+                  distributions read directly from {detail.chainLabel}.
                 </p>
                 {loadingChain && !chainState ? (
                   <p className="mt-4 text-xs text-gray-400">Loading history…</p>
@@ -812,10 +1207,20 @@ function ContractsContent() {
                               className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
                                 ev.kind === 'distribution'
                                   ? 'border-emerald-700 bg-emerald-950/70 text-emerald-300'
-                                  : 'border-blue-700 bg-blue-950/70 text-blue-300'
+                                  : ev.kind === 'waterfall'
+                                    ? 'border-indigo-700 bg-indigo-950/70 text-indigo-200'
+                                    : ev.kind === 'recovery'
+                                      ? 'border-amber-700 bg-amber-950/70 text-amber-200'
+                                      : 'border-blue-700 bg-blue-950/70 text-blue-300'
                               }`}
                             >
-                              {ev.kind === 'distribution' ? 'Distributed' : 'Received'}
+                              {ev.kind === 'distribution'
+                                ? 'Split Distributed'
+                                : ev.kind === 'waterfall'
+                                  ? 'Waterfall Paid'
+                                  : ev.kind === 'recovery'
+                                    ? 'Forwarded to Split'
+                                    : 'Received'}
                             </span>
                             <span className="font-mono text-sm font-bold text-white">
                               {ev.formattedAmount} {ev.tokenSymbol}
@@ -879,7 +1284,10 @@ function ContractsContent() {
             ← Cancel &amp; back to Contracts
           </button>
           <span className="font-mono text-xs text-gray-400">
-            Step {wizardStep === 'edit' ? '1 of 2 · Configure Split' : '2 of 2 · Immutable Review & Deploy'}
+            Step{' '}
+            {wizardStep === 'edit'
+              ? `1 of 2 · Configure ${wizardKind === 'waterfall' ? 'Waterfall' : 'Split'}`
+              : '2 of 2 · Immutable Review & Deploy'}
           </span>
         </div>
 
@@ -892,17 +1300,31 @@ function ContractsContent() {
         {wizardStep === 'edit' ? (
           <form onSubmit={handleProceedToReview} className="space-y-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6">
             <div>
-              <h1 className="text-2xl font-bold text-white">Create a Revenue Split Contract</h1>
+              <h1 className="text-2xl font-bold text-white">
+                {wizardKind === 'waterfall'
+                  ? 'Create a Pay-Back-Then-Split Waterfall Contract'
+                  : 'Create a Revenue Split Contract'}
+              </h1>
               <p className="mt-1 text-sm text-gray-400">
-                Deploy an immutable 0xSplits v2.2 contract with one shared address that pays every recipient their exact
-                percentage automatically. Virvi takes <strong>0%</strong> of incoming funds.
+                {wizardKind === 'waterfall' ? (
+                  <>
+                    Deploy an immutable 0xSplits <strong>Waterfall + PushSplit</strong> pair that pays one recipient back
+                    up to a fixed amount first, then splits every dollar after that automatically. Virvi takes{' '}
+                    <strong>0%</strong> of incoming funds.
+                  </>
+                ) : (
+                  <>
+                    Deploy an immutable 0xSplits v2.2 contract with one shared address that pays every recipient their
+                    exact percentage automatically. Virvi takes <strong>0%</strong> of incoming funds.
+                  </>
+                )}
               </p>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="split-name" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
-                  Split Name
+                  {wizardKind === 'waterfall' ? 'Contract Name' : 'Split Name'}
                 </label>
                 <input
                   id="split-name"
@@ -911,7 +1333,11 @@ function ContractsContent() {
                   maxLength={120}
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value)}
-                  placeholder="e.g. Cyber Jacket Collab Split"
+                  placeholder={
+                    wizardKind === 'waterfall'
+                      ? 'e.g. Sponsored Cyber Jacket Waterfall'
+                      : 'e.g. Cyber Jacket Collab Split'
+                  }
                   className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3.5 py-2 text-sm text-white placeholder-gray-500"
                 />
               </div>
@@ -944,16 +1370,111 @@ function ContractsContent() {
                 maxLength={400}
                 value={draftDescription}
                 onChange={(e) => setDraftDescription(e.target.value)}
-                placeholder="Wearable beneficiary, event tip jar, or collab revenue share"
+                placeholder={
+                  wizardKind === 'waterfall'
+                    ? 'Recoup wearable publishing/production costs first, then split profits'
+                    : 'Wearable beneficiary, event tip jar, or collab revenue share'
+                }
                 className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3.5 py-2 text-sm text-white placeholder-gray-500"
               />
             </div>
+
+            {/* Stage 1: Pay-Back First (Waterfall only) */}
+            {wizardKind === 'waterfall' && (
+              <div className="space-y-4 rounded-xl border border-indigo-900/70 bg-indigo-950/20 p-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Stage 1 · Pay Back First</h2>
+                  <p className="mt-0.5 text-xs text-gray-400">
+                    Payments in the chosen token go 100% to this recipient until the target amount is reached. Any other
+                    token skips pay-back and forwards straight to the split.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="payback-recipient-input" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
+                    Pay-Back Recipient (0x wallet, Decentraland name, or ENS)
+                  </label>
+                  <div className="mt-1.5 flex gap-2">
+                    <input
+                      id="payback-recipient-input"
+                      type="text"
+                      value={paybackRawInput}
+                      onChange={(e) => {
+                        setPaybackRawInput(e.target.value)
+                        setPaybackAddress('')
+                        setPaybackInputLabel('')
+                        setPaybackError(null)
+                      }}
+                      onBlur={() => {
+                        if (paybackRawInput.trim() && !paybackAddress) void resolvePaybackRecipient()
+                      }}
+                      placeholder="0x… or sponsor.dcl.eth or sponsor.eth"
+                      className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={paybackResolving || !paybackRawInput.trim()}
+                      onClick={() => void resolvePaybackRecipient()}
+                      className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-40"
+                    >
+                      {paybackResolving ? '…' : 'Resolve'}
+                    </button>
+                  </div>
+                  {paybackAddress && (
+                    <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-emerald-300">
+                      <span>✓ Resolved: {paybackAddress}</span>
+                      {paybackInputLabel && <span className="text-gray-400">({paybackInputLabel})</span>}
+                    </p>
+                  )}
+                  {paybackError && <p className="mt-1.5 text-[11px] text-red-300">{paybackError}</p>}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="payback-token" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
+                      Pay-Back Token ({selectedChainCfg?.shortLabel ?? 'Polygon'})
+                    </label>
+                    <select
+                      id="payback-token"
+                      value={paybackToken}
+                      onChange={(e) => setPaybackToken(e.target.value)}
+                      className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                    >
+                      {(selectedChainCfg?.tokens ?? []).map((t) => (
+                        <option key={t.symbol} value={t.symbol}>
+                          {t.symbol} — {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="payback-amount" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
+                      Amount Owed ({paybackToken})
+                    </label>
+                    <input
+                      id="payback-amount"
+                      type="text"
+                      inputMode="decimal"
+                      required={wizardKind === 'waterfall'}
+                      value={paybackAmount}
+                      onChange={(e) => setPaybackAmount(e.target.value)}
+                      placeholder={paybackToken === 'MANA' ? 'e.g. 1100' : 'e.g. 500'}
+                      className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3.5 py-2 font-mono text-sm text-white placeholder-gray-500"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Recipients Editor */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-white">Recipients ({rows.length} / 50)</h2>
+                  <h2 className="text-sm font-semibold text-white">
+                    {wizardKind === 'waterfall'
+                      ? `Stage 2 · Split Proceeds Afterwards (${rows.length} / 50)`
+                      : `Recipients (${rows.length} / 50)`}
+                  </h2>
                   <p className="text-xs text-gray-400">
                     Enter a <code className="text-gray-300">0x</code> address, Decentraland name (<code className="text-gray-300">name.dcl.eth</code>), or ENS name (<code className="text-gray-300">name.eth</code>).
                   </p>
@@ -1078,7 +1599,11 @@ function ContractsContent() {
                 disabled={busyAction || !sumOk}
                 className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
               >
-                {busyAction ? 'Validating…' : 'Review & Confirm Split →'}
+                {busyAction
+                  ? 'Validating…'
+                  : wizardKind === 'waterfall'
+                    ? 'Review & Confirm Waterfall →'
+                    : 'Review & Confirm Split →'}
               </button>
             </div>
           </form>
@@ -1086,33 +1611,85 @@ function ContractsContent() {
           createdDraft && (
             <section className="space-y-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6">
               <div>
-                <h1 className="text-2xl font-bold text-white">Review Immutable Split Contract</h1>
+                <h1 className="text-2xl font-bold text-white">
+                  {createdDraft.kind === 'waterfall'
+                    ? 'Review Immutable Pay-Back-Then-Split Waterfall'
+                    : 'Review Immutable Split Contract'}
+                </h1>
                 <p className="mt-1 text-sm text-gray-400">
-                  Double-check every wallet address and percentage before deploying on{' '}
-                  <strong className="text-white">{createdDraft.chainLabel}</strong>.
+                  Double-check every wallet address
+                  {createdDraft.kind === 'waterfall' ? ', the pay-back amount and token,' : ''} and percentage before
+                  deploying on <strong className="text-white">{createdDraft.chainLabel}</strong>.
                 </p>
               </div>
 
               <div className="rounded-xl border border-amber-700/80 bg-amber-950/30 p-4 text-xs leading-relaxed text-amber-100">
-                <p className="font-bold text-amber-300">Permanent Warning: Recipients &amp; Percentages Can Never Be Changed</p>
+                <p className="font-bold text-amber-300">
+                  {createdDraft.kind === 'waterfall'
+                    ? 'Permanent Warning: Pay-Back Terms & Split Percentages Can Never Be Changed'
+                    : 'Permanent Warning: Recipients & Percentages Can Never Be Changed'}
+                </p>
                 <p className="mt-1">
-                  This deploys an immutable <strong>0xSplits v2.2 PushSplit</strong> via factory{' '}
-                  <code className="text-amber-200">{createdDraft.factoryAddress}</code> with{' '}
-                  <code className="text-amber-200">owner = 0x0000…0000</code>. Neither you nor Virvi can edit, pause,
-                  or redirect payouts after deployment.
+                  {createdDraft.kind === 'waterfall' && createdDraft.waterfall ? (
+                    <>
+                      This deploys an immutable <strong>0xSplits WaterfallModule</strong> (factory{' '}
+                      <code className="text-amber-200">{createdDraft.waterfall.factoryAddress}</code>) paired with an
+                      immutable <strong>0xSplits v2.2 PushSplit</strong> (factory{' '}
+                      <code className="text-amber-200">{createdDraft.factoryAddress}</code>,{' '}
+                      <code className="text-amber-200">owner = 0x0000…0000</code>). Neither you nor Virvi can edit,
+                      pause, or redirect payouts after deployment.
+                    </>
+                  ) : (
+                    <>
+                      This deploys an immutable <strong>0xSplits v2.2 PushSplit</strong> via factory{' '}
+                      <code className="text-amber-200">{createdDraft.factoryAddress}</code> with{' '}
+                      <code className="text-amber-200">owner = 0x0000…0000</code>. Neither you nor Virvi can edit,
+                      pause, or redirect payouts after deployment.
+                    </>
+                  )}
                 </p>
               </div>
 
-              <div className="divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60">
-                {createdDraft.recipients.map((r) => (
-                  <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                    <div>
-                      {r.inputLabel && <span className="mr-2 font-semibold text-white">{r.inputLabel}</span>}
-                      <code className="font-mono text-gray-300">{r.address}</code>
-                    </div>
-                    <span className="font-mono text-sm font-bold text-cyan-300">{r.percentDisplay}%</span>
+              {createdDraft.kind === 'waterfall' && createdDraft.waterfall && (
+                <div className="rounded-xl border border-indigo-900/70 bg-indigo-950/20 p-4 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-indigo-300">
+                      Stage 1 · Paid Back First
+                    </span>
+                    <span className="font-mono text-sm font-bold text-indigo-200">
+                      {createdDraft.waterfall.paybackAmountDisplay} {createdDraft.waterfall.paybackTokenSymbol}
+                    </span>
                   </div>
-                ))}
+                  <div className="text-xs text-gray-300">
+                    {createdDraft.waterfall.paybackInputLabel && (
+                      <span className="mr-2 font-semibold text-white">{createdDraft.waterfall.paybackInputLabel}</span>
+                    )}
+                    <code className="break-all font-mono text-gray-300">{createdDraft.waterfall.paybackRecipient}</code>
+                  </div>
+                  <p className="text-[11px] text-gray-400">
+                    Any payment in a token other than {createdDraft.waterfall.paybackTokenSymbol} skips pay-back and
+                    routes straight to the split below.
+                  </p>
+                </div>
+              )}
+
+              <div>
+                {createdDraft.kind === 'waterfall' && (
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+                    Stage 2 · Split Proceeds After Pay-Back
+                  </p>
+                )}
+                <div className="divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60">
+                  {createdDraft.recipients.map((r) => (
+                    <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                      <div>
+                        {r.inputLabel && <span className="mr-2 font-semibold text-white">{r.inputLabel}</span>}
+                        <code className="font-mono text-gray-300">{r.address}</code>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-cyan-300">{r.percentDisplay}%</span>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <dl className="grid gap-3 sm:grid-cols-3">
@@ -1210,57 +1787,79 @@ function ContractsContent() {
   }
 
   // ── Contracts Hub Overview (/contracts/) ─────────────────────────────────
-  const renderContractCard = (c: SplitContractSummary, showRoleShare = false) => (
-    <div
-      key={c.id}
-      className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-gray-900/60 p-4"
-    >
-      <div className="min-w-0 space-y-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/contracts?id=${c.id}`} className="font-semibold text-white hover:text-blue-300">
-            {c.name}
-          </Link>
-          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusBadgeClasses(c.status)}`}>
-            {statusLabel(c.status)}
-          </span>
-          <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
-            {c.chainLabel}
-          </span>
-          {showRoleShare && c.mySharePercent && (
-            <span className="rounded-full border border-purple-700/80 bg-purple-950/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-200">
-              Your Share: {c.mySharePercent}%
+  const renderContractCard = (c: SplitContractSummary, showRoleShare = false) => {
+    const displayAddr = c.primaryAddress ?? c.contractAddress
+    return (
+      <div
+        key={c.id}
+        className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-gray-900/60 p-4"
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/contracts?id=${c.id}`} className="font-semibold text-white hover:text-blue-300">
+              {c.name}
+            </Link>
+            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusBadgeClasses(c.status)}`}>
+              {statusLabel(c.status)}
             </span>
-          )}
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                c.kind === 'waterfall'
+                  ? 'border-indigo-700/80 bg-indigo-950/70 text-indigo-200'
+                  : 'border-blue-800/80 bg-blue-950/60 text-blue-200'
+              }`}
+            >
+              {c.kind === 'waterfall' ? 'Waterfall' : 'Split'}
+            </span>
+            <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+              {c.chainLabel}
+            </span>
+            {showRoleShare && c.isPaybackRecipient && (
+              <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                Pay-Back Recipient
+              </span>
+            )}
+            {showRoleShare && c.mySharePercent && (
+              <span className="rounded-full border border-purple-700/80 bg-purple-950/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-200">
+                Your Share: {c.mySharePercent}%
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
+            {c.kind === 'waterfall' && c.waterfall && (
+              <span className="text-indigo-200">
+                Pay back {c.waterfall.paybackAmountDisplay} {c.waterfall.paybackTokenSymbol} first →
+              </span>
+            )}
+            <span>{c.recipientsCount} split recipients</span>
+            {displayAddr ? (
+              <code className="font-mono text-cyan-300">{displayAddr}</code>
+            ) : (
+              <span>Not deployed yet</span>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
-          <span>{c.recipientsCount} recipients</span>
-          {c.contractAddress ? (
-            <code className="font-mono text-cyan-300">{c.contractAddress}</code>
-          ) : (
-            <span>Not deployed yet</span>
+        <div className="flex items-center gap-2">
+          {displayAddr && (
+            <button
+              type="button"
+              onClick={() => copyText(displayAddr, c.id)}
+              className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
+            >
+              {copiedKey === c.id ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+              {copiedKey === c.id ? 'Copied' : 'Copy'}
+            </button>
           )}
-        </div>
-      </div>
-      <div className="flex items-center gap-2">
-        {c.contractAddress && (
-          <button
-            type="button"
-            onClick={() => copyText(c.contractAddress!, c.id)}
-            className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
+          <Link
+            href={`/contracts?id=${c.id}`}
+            className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
           >
-            {copiedKey === c.id ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-            {copiedKey === c.id ? 'Copied' : 'Copy'}
-          </button>
-        )}
-        <Link
-          href={`/contracts?id=${c.id}`}
-          className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
-        >
-          Open
-        </Link>
+            Open
+          </Link>
+        </div>
       </div>
-    </div>
-  )
+    )
+  }
 
   return (
     <div className="mx-auto max-w-5xl space-y-8">
@@ -1269,18 +1868,27 @@ function ContractsContent() {
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
             <ContractsIcon size={15} /> Smart Contracts
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-white">Contracts &amp; Revenue Splits</h1>
+          <h1 className="mt-1 text-2xl font-bold text-white">Contracts, Splits &amp; Waterfalls</h1>
           <p className="mt-1 text-sm text-gray-400">
             Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNewSplitWizard}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-        >
-          <PlusIcon size={16} /> New Split Contract
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openWizard('waterfall')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          >
+            <PlusIcon size={16} /> New Waterfall
+          </button>
+          <button
+            type="button"
+            onClick={() => openWizard('split')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+          >
+            <PlusIcon size={16} /> New Split Contract
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -1318,10 +1926,35 @@ function ContractsContent() {
             </div>
             <button
               type="button"
-              onClick={openNewSplitWizard}
+              onClick={() => openWizard('split')}
               className="mt-4 w-full rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
             >
               Create Split Contract →
+            </button>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-indigo-900/70 bg-gray-900/70 p-5">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-800 bg-indigo-950/60 text-indigo-300">
+                  <ShieldIcon size={18} />
+                </span>
+                <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                  {formatUsd(config?.chains.find((c) => !c.testnet)?.quote.amountCents ?? 900)} · 0% Cut
+                </span>
+              </div>
+              <h3 className="mt-3 text-base font-semibold text-white">Pay-Back-Then-Split Waterfall</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                Repay upfront production or sponsorship costs to one recipient first in MANA, POL, ETH, or USDC — then
+                automatically split all proceeds after that.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openWizard('waterfall')}
+              className="mt-4 w-full rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+            >
+              Create Waterfall Contract →
             </button>
           </div>
 
@@ -1348,34 +1981,13 @@ function ContractsContent() {
               Open Virvi BEATs →
             </Link>
           </div>
-
-          <div className="flex flex-col justify-between rounded-2xl border border-gray-800/80 bg-gray-900/40 p-5 opacity-85">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-gray-700 bg-gray-800 text-gray-300">
-                  <ShieldIcon size={18} />
-                </span>
-                <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-[11px] text-gray-400">
-                  Coming Next
-                </span>
-              </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Pay-Back-Then-Split Waterfall</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                Repay upfront production or sponsorship costs to one recipient first, then automatically split all
-                proceeds after that.
-              </p>
-            </div>
-            <span className="mt-4 block w-full rounded-lg border border-gray-800 bg-gray-950/60 px-3.5 py-2 text-center text-xs font-medium text-gray-500">
-              Planned (LIV-169)
-            </span>
-          </div>
         </div>
       </section>
 
-      {/* Created Splits */}
+      {/* Created Splits & Waterfalls */}
       <section aria-labelledby="created-splits-heading">
         <h2 id="created-splits-heading" className="text-lg font-semibold text-white">
-          Your Deployed &amp; Draft Splits ({list?.created.length ?? 0})
+          Your Deployed &amp; Draft Contracts ({list?.created.length ?? 0})
         </h2>
         {loading ? (
           <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
@@ -1383,7 +1995,8 @@ function ContractsContent() {
           </div>
         ) : (list?.created ?? []).length === 0 ? (
           <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
-            No split contracts yet. Click <strong>New Split Contract</strong> above to deploy your first immutable split.
+            No contracts yet. Click <strong>New Split Contract</strong> or <strong>New Waterfall</strong> above to deploy
+            your first immutable contract.
           </div>
         ) : (
           <div className="mt-3 space-y-2.5">
@@ -1392,10 +2005,10 @@ function ContractsContent() {
         )}
       </section>
 
-      {/* Splits Where You're a Recipient */}
+      {/* Contracts Where You're a Recipient */}
       <section aria-labelledby="recipient-splits-heading">
         <h2 id="recipient-splits-heading" className="text-lg font-semibold text-white">
-          Splits Where You&apos;re a Recipient ({list?.receiving.length ?? 0})
+          Contracts Where You&apos;re a Recipient ({list?.receiving.length ?? 0})
         </h2>
         <p className="mt-0.5 text-xs text-gray-400">
           Automatically matched against your linked Virvi wallets and verified Virvi Proof Ethereum bindings.

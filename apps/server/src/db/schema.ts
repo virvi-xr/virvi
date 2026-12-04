@@ -4198,15 +4198,16 @@ export const trustLedgerEvents = pgTable('trust_ledger_events', {
   sourceKeyUq: uniqueIndex('trust_ledger_source_key_uq').on(t.sourceKey).where(sql`${t.sourceKey} IS NOT NULL`),
 }))
 
-// ── Revenue-Sharing Split Contracts (LIV-164) ────────────────────────────────
+// ── Revenue-Sharing Split & Waterfall Contracts (LIV-164, LIV-169) ───────────
 
 /**
- * Immutable 0xSplits v2.2 PushSplit contracts deployed by Virvi on Polygon, Base, or Base Sepolia.
- * No custom Solidity holds user funds; owner is ZeroAddress so neither Virvi nor the creator can alter or freeze splits.
+ * Immutable 0xSplits v2.2 PushSplit (and optional 0xSplits WaterfallModule) contracts deployed by Virvi on Polygon, Base, or Base Sepolia.
+ * No custom Solidity holds user funds; owner is ZeroAddress so neither Virvi nor the creator can alter or freeze splits or waterfalls.
  */
 export const splitContracts = pgTable('split_contracts', {
   id: uuid('id').primaryKey().defaultRandom(),
   ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'split' | 'waterfall'>().notNull().default('split'),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   chain: text('chain').$type<'polygon' | 'base' | 'base-sepolia'>().notNull().default('polygon'),
@@ -4221,11 +4222,26 @@ export const splitContracts = pgTable('split_contracts', {
   deployBlockNumber: integer('deploy_block_number'),
   deployError: text('deploy_error'),
   deployedAt: timestamp('deployed_at', { withTimezone: true }),
+  // Pay-Back-Then-Split Waterfall fields (LIV-169; null/default for plain split contracts)
+  waterfallFactoryAddress: text('waterfall_factory_address'),
+  waterfallAddress: text('waterfall_address'),
+  waterfallTxHash: text('waterfall_tx_hash'),
+  waterfallBlockNumber: integer('waterfall_block_number'),
+  paybackRecipient: text('payback_recipient'),
+  paybackRecipientLower: text('payback_recipient_lower'),
+  paybackInputLabel: text('payback_input_label').notNull().default(''),
+  paybackResolvedSource: text('payback_resolved_source').$type<'address' | 'dcl' | 'ens'>().notNull().default('address'),
+  paybackTokenAddress: text('payback_token_address'),
+  paybackTokenSymbol: text('payback_token_symbol'),
+  paybackTokenDecimals: integer('payback_token_decimals'),
+  paybackAmountWei: text('payback_amount_wei'),
+  paybackAmountDisplay: text('payback_amount_display'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   ownerIdx: index('split_contracts_owner_idx').on(t.ownerId, t.createdAt),
   chainAddrIdx: index('split_contracts_chain_addr_idx').on(t.chain, t.contractAddress),
+  paybackLowerIdx: index('split_contracts_payback_lower_idx').on(t.paybackRecipientLower),
 }))
 
 /** Recipients and exact basis-point shares (sum === 10_000 = 100.00%) of a split contract. */

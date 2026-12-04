@@ -1,13 +1,14 @@
-import { Interface, getAddress } from 'ethers'
+import { Interface, ZeroAddress, getAddress } from 'ethers'
 import { config } from '../config.js'
 
 /**
- * 0xSplits v2.2 audited PushSplit registry & token catalog (LIV-164).
+ * 0xSplits v2.2 audited PushSplit & WaterfallModule registry + token catalog (LIV-164, LIV-169).
  *
- * Official deterministic CREATE3 deployments from 0xSplits/splits-contracts-monorepo
+ * Official deterministic deployments from 0xSplits
  * (verified identical bytecode across Polygon 137, Base 8453, and Base Sepolia 84532):
- * - PushSplitFactoryV2.2: 0x8E8eB0cC6AE34A38B67D5Cf91ACa38f60bc3Ecf4
- * - SplitsWarehouse:      0x8fb66F38cF86A3d5e8768f8F1754A24A6c661Fb8
+ * - PushSplitFactoryV2.2:   0x8E8eB0cC6AE34A38B67D5Cf91ACa38f60bc3Ecf4
+ * - SplitsWarehouse:        0x8fb66F38cF86A3d5e8768f8F1754A24A6c661Fb8
+ * - WaterfallModuleFactory: 0x4Df01754eBd055498C8087b1e9a5c7a9ad19b0F6
  */
 
 export type SplitChain = 'polygon' | 'base' | 'base-sepolia'
@@ -16,8 +17,11 @@ export const SPLIT_CHAINS: readonly SplitChain[] = ['polygon', 'base', 'base-sep
 
 export const PUSH_SPLIT_FACTORY_V2_2 = getAddress('0x8E8eB0cC6AE34A38B67D5Cf91ACa38f60bc3Ecf4')
 export const SPLITS_WAREHOUSE_V2 = getAddress('0x8fb66F38cF86A3d5e8768f8F1754A24A6c661Fb8')
+export const WATERFALL_MODULE_FACTORY = getAddress('0x4Df01754eBd055498C8087b1e9a5c7a9ad19b0F6')
 /** 0xSplits v2 canonical sentinel address for native chain currency (POL / ETH). */
 export const SPLITS_NATIVE_TOKEN = getAddress('0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE')
+/** 0xSplits WaterfallModule canonical sentinel address for native chain currency (POL / ETH). */
+export const WATERFALL_NATIVE_TOKEN = ZeroAddress
 
 export interface SplitTokenInfo {
   symbol: string
@@ -37,6 +41,7 @@ export interface SplitChainMeta {
   explorerUrl: string
   splitsAppNetwork: string
   factoryAddress: string
+  waterfallFactoryAddress: string
   warehouseAddress: string
   minPriorityFeeGwei: number
   maxFeeGwei: number
@@ -54,6 +59,7 @@ export const SPLIT_CHAIN_META: Record<SplitChain, SplitChainMeta> = {
     explorerUrl: 'https://polygonscan.com',
     splitsAppNetwork: 'polygon',
     factoryAddress: PUSH_SPLIT_FACTORY_V2_2,
+    waterfallFactoryAddress: WATERFALL_MODULE_FACTORY,
     warehouseAddress: SPLITS_WAREHOUSE_V2,
     minPriorityFeeGwei: 30,
     maxFeeGwei: 1000,
@@ -75,6 +81,7 @@ export const SPLIT_CHAIN_META: Record<SplitChain, SplitChainMeta> = {
     explorerUrl: 'https://basescan.org',
     splitsAppNetwork: 'base',
     factoryAddress: PUSH_SPLIT_FACTORY_V2_2,
+    waterfallFactoryAddress: WATERFALL_MODULE_FACTORY,
     warehouseAddress: SPLITS_WAREHOUSE_V2,
     minPriorityFeeGwei: 1,
     maxFeeGwei: 100,
@@ -94,6 +101,7 @@ export const SPLIT_CHAIN_META: Record<SplitChain, SplitChainMeta> = {
     explorerUrl: 'https://sepolia.basescan.org',
     splitsAppNetwork: 'baseSepolia',
     factoryAddress: PUSH_SPLIT_FACTORY_V2_2,
+    waterfallFactoryAddress: WATERFALL_MODULE_FACTORY,
     warehouseAddress: SPLITS_WAREHOUSE_V2,
     minPriorityFeeGwei: 1,
     maxFeeGwei: 100,
@@ -120,6 +128,42 @@ export function explorerTxUrl(chain: SplitChain, txHash: string): string {
   return `${SPLIT_CHAIN_META[chain].explorerUrl}/tx/${txHash}`
 }
 
+/** Returns ZeroAddress for native chain currency (WaterfallModule convention), or the checksummed ERC-20 address. */
+export function waterfallTokenAddressFor(tok: SplitTokenInfo): string {
+  return tok.isNative ? WATERFALL_NATIVE_TOKEN : getAddress(tok.address)
+}
+
+/** Matches a supported token on `chain` by symbol (e.g. MANA, POL, USDC) or address (including ZeroAddress / 0xEeee... for native). */
+export function findChainToken(chain: SplitChain, tokenInput: string): SplitTokenInfo | null {
+  const clean = tokenInput.trim()
+  if (!clean) return null
+  const lower = clean.toLowerCase()
+  const tokens = SPLIT_CHAIN_META[chain].tokens
+  for (const t of tokens) {
+    if (t.symbol.toLowerCase() === lower) return t
+    if (t.address.toLowerCase() === lower) return t
+    if (t.isNative && (lower === 'native' || lower === ZeroAddress.toLowerCase())) return t
+  }
+  return null
+}
+
+export const WATERFALL_FACTORY_ABI = [
+  'function wmImpl() external view returns (address)',
+  'function createWaterfallModule(address token, address nonWaterfallRecipient, address[] recipients, uint256[] thresholds) external returns (address wm)',
+  'event CreateWaterfallModule(address indexed waterfallModule, address token, address nonWaterfallRecipient, address[] recipients, uint256[] thresholds)',
+] as const
+
+export const WATERFALL_MODULE_ABI = [
+  'function token() external view returns (address)',
+  'function nonWaterfallRecipient() external view returns (address)',
+  'function distributedFunds() external view returns (uint256)',
+  'function getTranches() external view returns (address[] recipients, uint256[] thresholds)',
+  'function waterfallFunds() external',
+  'function recoverNonWaterfallFunds(address nonWaterfallToken, address recipient) external',
+  'event WaterfallFunds(address[] recipients, uint256[] payouts, uint256 pullFlowFlag)',
+  'event RecoverNonWaterfallFunds(address nonWaterfallToken, address recipient, uint256 amount)',
+] as const
+
 export const PUSH_SPLIT_FACTORY_ABI = [
   'function createSplitDeterministic((address[] recipients, uint256[] allocations, uint256 totalAllocation, uint16 distributionIncentive) _splitParams, address _owner, address _creator, bytes32 _salt) external returns (address split)',
   'function predictDeterministicAddress((address[] recipients, uint256[] allocations, uint256 totalAllocation, uint16 distributionIncentive) _splitParams, address _owner, bytes32 _salt) external view returns (address)',
@@ -145,4 +189,6 @@ export const ERC20_MIN_ABI = [
 
 export const pushSplitFactoryInterface = new Interface(PUSH_SPLIT_FACTORY_ABI)
 export const pushSplitWalletInterface = new Interface(PUSH_SPLIT_WALLET_ABI)
+export const waterfallFactoryInterface = new Interface(WATERFALL_FACTORY_ABI)
+export const waterfallModuleInterface = new Interface(WATERFALL_MODULE_ABI)
 export const erc20Interface = new Interface(ERC20_MIN_ABI)

@@ -1,5 +1,14 @@
-import { AbiCoder, ZeroAddress, getAddress, keccak256 } from 'ethers'
-import { pushSplitFactoryInterface, pushSplitWalletInterface } from './chains.js'
+import { AbiCoder, ZeroAddress, getAddress, keccak256, parseUnits } from 'ethers'
+import {
+  SPLIT_CHAIN_META,
+  findChainToken,
+  pushSplitFactoryInterface,
+  pushSplitWalletInterface,
+  waterfallFactoryInterface,
+  waterfallModuleInterface,
+  waterfallTokenAddressFor,
+  type SplitChain,
+} from './chains.js'
 
 /**
  * Pure validation, allocation math & 0xSplits v2.2 ABI encoding (LIV-164).
@@ -221,4 +230,168 @@ export function formatTokenUnits(raw: bigint, decimals: number, maxFraction = 6)
   if (rem === 0n) return `${neg ? '-' : ''}${whole.toString()}`
   const fracStr = rem.toString().padStart(decimals, '0').slice(0, maxFraction).replace(/0+$/, '')
   return fracStr ? `${neg ? '-' : ''}${whole.toString()}.${fracStr}` : `${neg ? '-' : ''}${whole.toString()}`
+}
+
+// ── Pay-Back-Then-Split Waterfall Validation & Encoding (LIV-169) ────────────
+
+const MAX_TOKEN_AMOUNT_WEI = 10n ** 30n
+
+export interface RawWaterfallInput {
+  paybackRecipient: unknown
+  paybackInputLabel?: unknown
+  paybackResolvedSource?: unknown
+  paybackToken: unknown
+  paybackAmount: unknown
+}
+
+export interface NormalizedWaterfallConfig {
+  paybackRecipient: string
+  paybackRecipientLower: string
+  paybackInputLabel: string
+  paybackResolvedSource: 'address' | 'dcl' | 'ens'
+  /** ZeroAddress for native POL/ETH (WaterfallModule convention), or checksummed ERC-20 address. */
+  paybackTokenAddress: string
+  paybackTokenSymbol: string
+  paybackTokenDecimals: number
+  paybackAmountWei: bigint
+  paybackAmountDisplay: string
+}
+
+/**
+ * Parses a positive decimal token amount into exact integer base units (wei) without float precision loss.
+ */
+export function parsePositiveTokenAmount(
+  rawAmount: unknown,
+  decimals: number,
+  symbol: string,
+): { wei: bigint; display: string } {
+  if (typeof rawAmount !== 'string' && typeof rawAmount !== 'number') {
+    throw new ContractsError(400, 'invalid_payback_amount', `Enter a positive pay-back amount in ${symbol}.`)
+  }
+  const str = (typeof rawAmount === 'number'
+    ? (Number.isFinite(rawAmount) ? rawAmount.toString() : '')
+    : rawAmount.trim().replace(/,/g, '')
+  ).trim()
+
+  if (!/^\d+(?:\.\d+)?$/.test(str)) {
+    throw new ContractsError(
+      400,
+      'invalid_payback_amount',
+      `Invalid pay-back amount "${String(rawAmount)}". Enter a positive number (e.g. 500 or 1250.5).`,
+    )
+  }
+
+  const [, frac = ''] = str.split('.')
+  if (frac.length > decimals) {
+    throw new ContractsError(
+      400,
+      'invalid_payback_amount',
+      `${symbol} supports at most ${decimals} decimal places.`,
+    )
+  }
+
+  let wei: bigint
+  try {
+    wei = parseUnits(str, decimals)
+  } catch {
+    throw new ContractsError(400, 'invalid_payback_amount', `Could not parse pay-back amount "${str}" for ${symbol}.`)
+  }
+
+  if (wei <= 0n) {
+    throw new ContractsError(400, 'invalid_payback_amount', `Pay-back amount must be greater than 0 ${symbol}.`)
+  }
+  if (wei > MAX_TOKEN_AMOUNT_WEI) {
+    throw new ContractsError(400, 'invalid_payback_amount', `Pay-back amount is too large.`)
+  }
+
+  return { wei, display: formatTokenUnits(wei, decimals, decimals) }
+}
+
+/**
+ * Validates the pay-back-first tranche of a Waterfall contract (LIV-169).
+ * Note: the pay-back recipient MAY also appear in the downstream split (e.g. Virvi sponsorship 110% payback -> 20%/80% split).
+ */
+export function validateWaterfallConfig(chain: SplitChain, raw: unknown): NormalizedWaterfallConfig {
+  if (!raw || typeof raw !== 'object') {
+    throw new ContractsError(400, 'invalid_waterfall', 'Provide pay-back recipient, token, and amount for a waterfall contract.')
+  }
+  const input = raw as RawWaterfallInput
+
+  if (typeof input.paybackRecipient !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(input.paybackRecipient.trim())) {
+    throw new ContractsError(
+      400,
+      'invalid_payback_recipient',
+      'Pay-back recipient must be resolved to a valid 0x wallet address before deploying.',
+    )
+  }
+  let paybackRecipient: string
+  try {
+    paybackRecipient = getAddress(input.paybackRecipient.trim())
+  } catch {
+    throw new ContractsError(400, 'invalid_payback_recipient', 'Pay-back recipient has an invalid wallet address.')
+  }
+  if (paybackRecipient === ZeroAddress) {
+    throw new ContractsError(400, 'zero_address', 'Pay-back recipient cannot be the zero address.')
+  }
+
+  if (typeof input.paybackToken !== 'string' || !input.paybackToken.trim()) {
+    throw new ContractsError(400, 'invalid_payback_token', 'Select the token for the pay-back amount.')
+  }
+  const tokenInfo = findChainToken(chain, input.paybackToken)
+  if (!tokenInfo) {
+    const supported = SPLIT_CHAIN_META[chain].tokens.map((t) => t.symbol).join(', ')
+    throw new ContractsError(
+      400,
+      'unsupported_payback_token',
+      `Unsupported pay-back token "${input.paybackToken}" on ${SPLIT_CHAIN_META[chain].label}. Supported: ${supported}.`,
+    )
+  }
+
+  const parsedAmount = parsePositiveTokenAmount(input.paybackAmount, tokenInfo.decimals, tokenInfo.symbol)
+  const rawSource = input.paybackResolvedSource
+  const paybackResolvedSource: 'address' | 'dcl' | 'ens' =
+    rawSource === 'dcl' || rawSource === 'ens' ? rawSource : 'address'
+  const paybackInputLabel =
+    typeof input.paybackInputLabel === 'string' ? input.paybackInputLabel.trim().slice(0, 120) : ''
+
+  return {
+    paybackRecipient,
+    paybackRecipientLower: paybackRecipient.toLowerCase(),
+    paybackInputLabel,
+    paybackResolvedSource,
+    paybackTokenAddress: waterfallTokenAddressFor(tokenInfo),
+    paybackTokenSymbol: tokenInfo.symbol,
+    paybackTokenDecimals: tokenInfo.decimals,
+    paybackAmountWei: parsedAmount.wei,
+    paybackAmountDisplay: parsedAmount.display,
+  }
+}
+
+/** Encodes WaterfallModuleFactory.createWaterfallModule(token, nonWaterfallRecipient, [paybackRecipient, splitAddress], [thresholdWei]). */
+export function encodeCreateWaterfallModule(params: {
+  tokenAddress: string
+  splitAddress: string
+  paybackRecipient: string
+  thresholdWei: bigint
+}): string {
+  const split = getAddress(params.splitAddress)
+  const payback = getAddress(params.paybackRecipient)
+  const token = params.tokenAddress === ZeroAddress ? ZeroAddress : getAddress(params.tokenAddress)
+  return waterfallFactoryInterface.encodeFunctionData('createWaterfallModule', [
+    token,
+    split, // nonWaterfallRecipient: non-payback tokens always route to the downstream split
+    [payback, split],
+    [params.thresholdWei],
+  ])
+}
+
+/** Encodes permissionless WaterfallModule.waterfallFunds() — anyone can trigger distribution. */
+export function encodeWaterfallFunds(): string {
+  return waterfallModuleInterface.encodeFunctionData('waterfallFunds', [])
+}
+
+/** Encodes WaterfallModule.recoverNonWaterfallFunds(nonWaterfallToken, splitAddress) — forwards other tokens straight to the split. */
+export function encodeRecoverNonWaterfallFunds(nonWaterfallTokenAddress: string, splitAddress: string): string {
+  const tok = nonWaterfallTokenAddress === ZeroAddress ? ZeroAddress : getAddress(nonWaterfallTokenAddress)
+  return waterfallModuleInterface.encodeFunctionData('recoverNonWaterfallFunds', [tok, getAddress(splitAddress)])
 }

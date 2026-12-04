@@ -28,6 +28,7 @@ export interface SplitChainConfig {
   explorerUrl: string
   splitsAppNetwork: string
   factoryAddress: string
+  waterfallFactoryAddress?: string
   warehouseAddress: string
   tokens: SplitTokenInfo[]
   quote: SplitDeployQuote
@@ -52,8 +53,28 @@ export interface SplitRecipientView {
   percentDisplay: string
 }
 
+export interface WaterfallMetadataView {
+  factoryAddress: string
+  address: string | null
+  txHash: string | null
+  blockNumber: number | null
+  explorerAddressUrl: string | null
+  explorerTxUrl: string | null
+  splitsAppUrl: string | null
+  paybackRecipient: string
+  paybackInputLabel: string
+  paybackResolvedSource: 'address' | 'dcl' | 'ens'
+  paybackTokenAddress: string
+  paybackTokenSymbol: string
+  paybackTokenDecimals: number
+  paybackAmountWei: string
+  paybackAmountDisplay: string
+  isPaybackRecipient: boolean
+}
+
 export interface SplitContractSummary {
   id: string
+  kind: 'split' | 'waterfall'
   name: string
   description: string
   chain: SplitChain
@@ -63,6 +84,8 @@ export interface SplitContractSummary {
   protocol: string
   factoryAddress: string
   contractAddress: string | null
+  primaryAddress: string | null
+  primaryExplorerUrl: string | null
   splitHash: string | null
   status: 'draft' | 'payment_pending' | 'deploying' | 'deployed' | 'failed'
   distributionIncentive: number
@@ -76,14 +99,17 @@ export interface SplitContractSummary {
   role: 'owner' | 'recipient' | 'both'
   myShareBps: number | null
   mySharePercent: string | null
+  isPaybackRecipient: boolean
   recipientsCount: number
   recipients: SplitRecipientView[]
+  waterfall: WaterfallMetadataView | null
   quote: SplitDeployQuote
 }
 
 export interface SplitContractDetail extends SplitContractSummary {
   qrCodeDataUrl: string | null
   splitsAppUrl: string | null
+  splitSplitsAppUrl: string | null
   canRetryDeploy: boolean
   canDelete: boolean
   splitParams: {
@@ -103,8 +129,41 @@ export interface SplitTokenBalance extends SplitTokenInfo {
   distributeCalldata: string
 }
 
+export interface WaterfallNonPaybackBalance {
+  symbol: string
+  name: string
+  address: string
+  waterfallTokenArg: string
+  decimals: number
+  isNative: boolean
+  balanceWei: string
+  formattedBalance: string
+  recoverCalldata: string
+}
+
+export interface WaterfallOnChainState {
+  waterfallAddress: string
+  paybackTokenAddress: string
+  paybackTokenSymbol: string
+  paybackTokenDecimals: number
+  thresholdWei: string
+  formattedThreshold: string
+  distributedFundsWei: string
+  paidBackWei: string
+  formattedPaidBack: string
+  remainingPaybackWei: string
+  formattedRemainingPayback: string
+  progressPercent: number
+  paybackComplete: boolean
+  waitingPaybackWei: string
+  formattedWaitingPayback: string
+  hasWaitingPayback: boolean
+  distributeCalldata: string
+  nonPaybackBalances: WaterfallNonPaybackBalance[]
+}
+
 export interface SplitHistoryEvent {
-  kind: 'incoming' | 'distribution'
+  kind: 'incoming' | 'distribution' | 'waterfall' | 'recovery'
   txHash: string
   blockNumber: number
   timestamp: string | null
@@ -125,10 +184,13 @@ export interface SplitHistoryEvent {
 }
 
 export interface SplitChainStateResponse {
+  kind: 'split' | 'waterfall'
   contractAddress: string
+  primaryAddress: string
   chain: SplitChain
   chainId: number
   balances: SplitTokenBalance[]
+  waterfall: WaterfallOnChainState | null
   history: SplitHistoryEvent[]
 }
 

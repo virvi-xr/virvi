@@ -84,22 +84,26 @@ export default async function contractsRoutes(app: FastifyInstance) {
     }
   })
 
-  // Create a validated draft split contract (2-50 recipients summing to 100.00%)
+  // Create a validated draft split or pay-back-then-split waterfall contract (2-50 recipients summing to 100.00%)
   app.post('/api/contracts/splits', pre, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as {
+        kind?: unknown
         name?: unknown
         description?: unknown
         chain?: unknown
         recipients?: unknown
+        waterfall?: unknown
       }
       const created = await createDraftSplit(
         request.user.id,
         {
+          kind: body.kind,
           name: body.name,
           description: body.description,
           chain: body.chain,
           recipients: body.recipients,
+          waterfall: body.waterfall,
         },
         request.user.role === 'admin',
       )

@@ -9,17 +9,25 @@ import { ensResolver } from '../src/beats/recipient.js'
 import {
   PUSH_SPLIT_FACTORY_V2_2,
   SPLITS_NATIVE_TOKEN,
+  WATERFALL_MODULE_FACTORY,
   pushSplitFactoryInterface,
   pushSplitWalletInterface,
+  waterfallFactoryInterface,
+  waterfallModuleInterface,
 } from '../src/contracts/chains.js'
 import {
   buildSplitV2Params,
   computeSplitHash,
   encodeCreateImmutablePushSplit,
+  encodeCreateWaterfallModule,
   encodePushDistribute,
+  encodeRecoverNonWaterfallFunds,
+  encodeWaterfallFunds,
   formatTokenUnits,
   parsePercentToBps,
+  parsePositiveTokenAmount,
   validateSplitRecipients,
+  validateWaterfallConfig,
 } from '../src/contracts/validation.js'
 import { resolveSplitRecipientInput, setDclNameResolverForTest } from '../src/contracts/resolver.js'
 import { setContractsChainClientForTest, type ContractsChainClient } from '../src/contracts/chain-client.js'
@@ -29,6 +37,7 @@ const ADDR_A = getAddress('0x1111111111111111111111111111111111111111')
 const ADDR_B = getAddress('0x2222222222222222222222222222222222222222')
 const ADDR_C = getAddress('0x3333333333333333333333333333333333333333')
 const DEPLOYED_SPLIT = getAddress('0x9999999999999999999999999999999999999999')
+const DEPLOYED_WATERFALL = getAddress('0x8888888888888888888888888888888888888888')
 
 describe('contracts/validation — 0xSplits v2.2 math & ABI encoding (LIV-164)', () => {
   it('parses percentages to exact basis points up to 2 decimal places', () => {
@@ -155,11 +164,15 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
   let outsiderToken: string
 
   let shouldFailDeploy = false
+  let shouldFailWaterfallDeploy = false
+  let splitDeployCalls = 0
+  let waterfallDeployCalls = 0
 
   const fakeChain: ContractsChainClient = {
     isDeployerConfigured: () => true,
     deployerAddress: () => ADDR_C,
     async deployImmutablePushSplit(_chain, splitParams, _salt) {
+      splitDeployCalls += 1
       if (shouldFailDeploy) {
         throw new Error('simulated_rpc_failure')
       }
@@ -169,6 +182,76 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
         blockNumber: 123456,
         splitHash: computeSplitHash(splitParams),
       }
+    },
+    async deployWaterfallModule() {
+      waterfallDeployCalls += 1
+      if (shouldFailWaterfallDeploy) {
+        throw new Error('simulated_waterfall_rpc_failure')
+      }
+      return {
+        waterfallAddress: DEPLOYED_WATERFALL,
+        txHash: '0x' + 'de'.repeat(32),
+        blockNumber: 123457,
+      }
+    },
+    async getWaterfallState(_chain, params) {
+      const paidBack = 400_000_000_000_000_000_000n // 400 MANA
+      const remaining = params.thresholdWei > paidBack ? params.thresholdWei - paidBack : 0n
+      const progressPercent = Number((paidBack * 10_000n) / params.thresholdWei) / 100
+      return {
+        waterfallAddress: params.waterfallAddress,
+        paybackTokenAddress: params.paybackTokenAddress,
+        paybackTokenSymbol: params.paybackTokenSymbol,
+        paybackTokenDecimals: params.paybackTokenDecimals,
+        thresholdWei: params.thresholdWei.toString(),
+        formattedThreshold: formatTokenUnits(params.thresholdWei, params.paybackTokenDecimals),
+        distributedFundsWei: paidBack.toString(),
+        paidBackWei: paidBack.toString(),
+        formattedPaidBack: formatTokenUnits(paidBack, params.paybackTokenDecimals),
+        remainingPaybackWei: remaining.toString(),
+        formattedRemainingPayback: formatTokenUnits(remaining, params.paybackTokenDecimals),
+        progressPercent,
+        paybackComplete: false,
+        waitingPaybackWei: '150000000000000000000',
+        formattedWaitingPayback: '150',
+        hasWaitingPayback: true,
+        nonPaybackBalances: [
+          {
+            symbol: 'USDC',
+            name: 'USD Coin',
+            address: getAddress('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'),
+            waterfallTokenArg: getAddress('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'),
+            decimals: 6,
+            isNative: false,
+            balanceWei: '25000000',
+            formattedBalance: '25',
+          },
+        ],
+      }
+    },
+    async getWaterfallHistory(_chain, params) {
+      return [
+        {
+          kind: 'waterfall',
+          txHash: '0x' + 'de'.repeat(32),
+          blockNumber: 123465,
+          timestamp: '2026-12-04T12:05:00.000Z',
+          tokenAddress: params.paybackTokenAddress,
+          tokenSymbol: params.paybackTokenSymbol,
+          tokenDecimals: params.paybackTokenDecimals,
+          amountWei: '400000000000000000000',
+          formattedAmount: '400',
+          payouts: [
+            {
+              address: params.paybackRecipient,
+              inputLabel: params.paybackInputLabel || 'Pay-Back Recipient',
+              percentBps: 10_000,
+              amountWei: '400000000000000000000',
+              formattedAmount: '400',
+            },
+          ],
+        },
+      ]
     },
     async getSplitBalances(_chain, _addr) {
       return [
@@ -245,6 +328,9 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
 
   beforeEach(() => {
     shouldFailDeploy = false
+    shouldFailWaterfallDeploy = false
+    splitDeployCalls = 0
+    waterfallDeployCalls = 0
   })
 
   afterAll(async () => {
@@ -432,5 +518,198 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
     } finally {
       setStripe(null)
     }
+  })
+
+  it('validates waterfall token amounts and encodes immutable WaterfallModule calldata (LIV-169)', () => {
+    const mana = validateWaterfallConfig('polygon', {
+      paybackRecipient: ADDR_C,
+      paybackInputLabel: 'sponsor.dcl.eth',
+      paybackResolvedSource: 'dcl',
+      paybackToken: 'MANA',
+      paybackAmount: '1100',
+    })
+    expect(mana.paybackTokenSymbol).toBe('MANA')
+    expect(mana.paybackTokenDecimals).toBe(18)
+    expect(mana.paybackAmountWei).toBe(1100n * 10n ** 18n)
+    expect(mana.paybackTokenAddress).toBe(getAddress('0xA1c57f48F0Deb89f569dFbE6E2B7f46D33606fD4'))
+
+    const nativePol = validateWaterfallConfig('polygon', {
+      paybackRecipient: ADDR_C,
+      paybackToken: 'POL',
+      paybackAmount: '250.5',
+    })
+    expect(nativePol.paybackTokenAddress).toBe(ZeroAddress)
+    expect(nativePol.paybackAmountWei).toBe(250_500_000_000_000_000_000n)
+
+    expect(() => parsePositiveTokenAmount('0', 6, 'USDC')).toThrow(/greater than 0/i)
+    expect(() => parsePositiveTokenAmount('1.1234567', 6, 'USDC')).toThrow(/at most 6/i)
+    expect(() =>
+      validateWaterfallConfig('base', {
+        paybackRecipient: ADDR_C,
+        paybackToken: 'MANA',
+        paybackAmount: '100',
+      }),
+    ).toThrow(/unsupported pay-back token/i)
+
+    const createData = encodeCreateWaterfallModule({
+      tokenAddress: mana.paybackTokenAddress,
+      splitAddress: DEPLOYED_SPLIT,
+      paybackRecipient: ADDR_C,
+      thresholdWei: mana.paybackAmountWei,
+    })
+    const decodedCreate = waterfallFactoryInterface.decodeFunctionData('createWaterfallModule', createData)
+    expect(decodedCreate[0]).toBe(mana.paybackTokenAddress)
+    expect(decodedCreate[1]).toBe(DEPLOYED_SPLIT) // nonWaterfallRecipient routes other tokens straight to split
+    expect([...decodedCreate[2]]).toEqual([ADDR_C, DEPLOYED_SPLIT])
+    expect([...decodedCreate[3]]).toEqual([1100n * 10n ** 18n])
+
+    expect(encodeWaterfallFunds()).toBe('0x5fb3a113')
+    const recoverData = encodeRecoverNonWaterfallFunds(
+      getAddress('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359'),
+      DEPLOYED_SPLIT,
+    )
+    const decodedRec = waterfallModuleInterface.decodeFunctionData('recoverNonWaterfallFunds', recoverData)
+    expect(decodedRec[1]).toBe(DEPLOYED_SPLIT)
+  })
+
+  it('deploys a pay-back-then-split waterfall, exposes live progress & recovery calldata, and grants visibility to the payback recipient (LIV-169)', async () => {
+    await addCredit(db, ownerId, 2000, 'merge', 'wf-seed', new Date())
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        kind: 'waterfall',
+        name: 'Sponsored Wearable Waterfall',
+        description: 'Pay back 1100 MANA first, then split 80/20',
+        chain: 'polygon',
+        waterfall: {
+          paybackRecipient: ADDR_C,
+          paybackInputLabel: 'virvi.dcl.eth',
+          paybackResolvedSource: 'dcl',
+          paybackToken: 'MANA',
+          paybackAmount: '1100',
+        },
+        recipients: [
+          { address: ADDR_A, percent: '80', inputLabel: 'creator.dcl.eth', resolvedSource: 'dcl' },
+          { address: ADDR_B, percent: '20', inputLabel: 'partner.dcl.eth', resolvedSource: 'dcl' },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const draft = createRes.json().contract
+    expect(draft.kind).toBe('waterfall')
+    expect(draft.waterfall.factoryAddress).toBe(WATERFALL_MODULE_FACTORY)
+    expect(draft.waterfall.paybackTokenSymbol).toBe('MANA')
+    expect(draft.waterfall.paybackAmountDisplay).toBe('1100')
+
+    const deployRes = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${draft.id}/checkout`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { method: 'credit', confirmImmutable: true },
+    })
+    expect(deployRes.statusCode).toBe(200)
+    const deployed = deployRes.json()
+    expect(deployed.kind).toBe('deployed')
+    expect(deployed.contractAddress).toBe(DEPLOYED_SPLIT)
+    expect(deployed.waterfallAddress).toBe(DEPLOYED_WATERFALL)
+    expect(deployed.primaryAddress).toBe(DEPLOYED_WATERFALL)
+
+    // Pay-back-only recipient (ADDR_C = outsiderToken, NOT in downstream split) automatically sees the waterfall!
+    const pbList = await app.inject({
+      method: 'GET',
+      url: '/api/contracts',
+      headers: { authorization: `Bearer ${outsiderToken}` },
+    })
+    expect(pbList.statusCode).toBe(200)
+    const recWf = pbList.json().receiving.find((c: any) => c.id === draft.id)
+    expect(recWf).toBeTruthy()
+    expect(recWf.kind).toBe('waterfall')
+    expect(recWf.isPaybackRecipient).toBe(true)
+    expect(recWf.primaryAddress).toBe(DEPLOYED_WATERFALL)
+
+    // Chain state returns live payback progress, waterfallFunds calldata, non-payback recover calldata, and combined history
+    const chainRes = await app.inject({
+      method: 'GET',
+      url: `/api/contracts/splits/${draft.id}/chain`,
+      headers: { authorization: `Bearer ${outsiderToken}` },
+    })
+    expect(chainRes.statusCode).toBe(200)
+    const chain = chainRes.json()
+    expect(chain.kind).toBe('waterfall')
+    expect(chain.primaryAddress).toBe(DEPLOYED_WATERFALL)
+    expect(chain.waterfall.formattedPaidBack).toBe('400')
+    expect(chain.waterfall.formattedRemainingPayback).toBe('700')
+    expect(chain.waterfall.distributeCalldata).toBe('0x5fb3a113')
+    expect(chain.waterfall.nonPaybackBalances).toHaveLength(1)
+    expect(chain.waterfall.nonPaybackBalances[0].symbol).toBe('USDC')
+    expect(chain.waterfall.nonPaybackBalances[0].recoverCalldata.startsWith('0x52b6eaa0')).toBe(true)
+    expect(chain.history.some((e: any) => e.kind === 'waterfall')).toBe(true)
+    expect(chain.history.some((e: any) => e.kind === 'distribution')).toBe(true)
+  })
+
+  it('recovers idempotently when Step 2 (WaterfallModule) fails after Step 1 (PushSplit) succeeded (LIV-169)', async () => {
+    await addCredit(db, ownerId, 2000, 'merge', 'wf-retry-seed', new Date())
+    const beforeBal = await creditBalance(ownerId)
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        kind: 'waterfall',
+        name: 'Retryable Waterfall',
+        chain: 'polygon',
+        waterfall: {
+          paybackRecipient: ADDR_C,
+          paybackToken: 'USDC',
+          paybackAmount: '500',
+        },
+        recipients: [
+          { address: ADDR_A, percent: '50' },
+          { address: ADDR_B, percent: '50' },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const id = createRes.json().contract.id
+
+    // Step 1 (PushSplit) succeeds, Step 2 (WaterfallModule) fails transiently
+    shouldFailWaterfallDeploy = true
+    const failRes = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/checkout`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { method: 'credit', confirmImmutable: true },
+    })
+    expect(failRes.statusCode).toBe(500)
+    expect(splitDeployCalls).toBe(1)
+    expect(waterfallDeployCalls).toBe(1)
+    // Credit remains paid (Step 1 already landed on-chain) so Retry completes Step 2 without charging again
+    expect(await creditBalance(ownerId)).toBe(beforeBal - 900)
+
+    const detailFailed = await app.inject({
+      method: 'GET',
+      url: `/api/contracts/splits/${id}`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })
+    expect(detailFailed.statusCode).toBe(200)
+    expect(detailFailed.json().contract.canRetryDeploy).toBe(true)
+    expect(detailFailed.json().contract.contractAddress).toBe(DEPLOYED_SPLIT)
+
+    // Retry completes Step 2 ONLY (does NOT re-deploy PushSplit!)
+    shouldFailWaterfallDeploy = false
+    const retryRes = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/retry-deploy`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })
+    expect(retryRes.statusCode).toBe(200)
+    expect(splitDeployCalls).toBe(1)
+    expect(waterfallDeployCalls).toBe(2)
+    expect(retryRes.json().waterfallAddress).toBe(DEPLOYED_WATERFALL)
+    expect(await creditBalance(ownerId)).toBe(beforeBal - 900)
   })
 })

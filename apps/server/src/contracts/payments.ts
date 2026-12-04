@@ -30,15 +30,18 @@ export interface SplitDeployQuote {
   lines: Array<{ label: string; cents: number }>
 }
 
-export function splitDeployQuote(chain: SplitChain): SplitDeployQuote {
+export function splitDeployQuote(chain: SplitChain, kind: 'split' | 'waterfall' = 'split'): SplitDeployQuote {
   const meta = SPLIT_CHAIN_META[chain]
+  const labelPrefix = kind === 'waterfall'
+    ? 'Immutable Pay-Back-Then-Split Waterfall'
+    : 'Immutable 0xSplits v2.2 Split'
   if (meta.testnet) {
     return {
       chain,
       amountCents: 0,
       isTestnet: true,
       virviFeePercent: 0,
-      lines: [{ label: `${meta.label} deploy (free testnet)`, cents: 0 }],
+      lines: [{ label: `${labelPrefix} on ${meta.label} (free testnet)`, cents: 0 }],
     }
   }
   const cents = config.contracts.splitPriceCents
@@ -47,7 +50,7 @@ export function splitDeployQuote(chain: SplitChain): SplitDeployQuote {
     amountCents: cents,
     isTestnet: false,
     virviFeePercent: 0,
-    lines: [{ label: `Immutable 0xSplits v2.2 deploy on ${meta.label} (setup + gas)`, cents }],
+    lines: [{ label: `${labelPrefix} on ${meta.label} (setup + gas)`, cents }],
   }
 }
 
@@ -59,12 +62,23 @@ export interface SplitCheckoutPayer {
 
 export type SplitCheckoutResult =
   | { kind: 'stripe_redirect'; url: string; paymentId: string }
-  | { kind: 'deployed'; contractAddress: string; txHash: string; blockNumber: number; paymentId: string }
+  | {
+      kind: 'deployed'
+      contractAddress: string
+      waterfallAddress: string | null
+      primaryAddress: string
+      txHash: string
+      blockNumber: number
+      paymentId: string
+    }
 
 /**
- * Executes the on-chain 0xSplits v2.2 PushSplitFactoryV2.2 deployment for a paid/test contract row.
- * Uses `createSplitDeterministic` with the row's saved 32-byte salt, so retries are idempotent and never
- * deploy duplicate splits.
+ * Executes the on-chain 0xSplits v2.2 PushSplit (and optional 0xSplits WaterfallModule) deployment
+ * for a paid/test contract row.
+ *
+ * - PushSplit uses `createSplitDeterministic` with the row's saved 32-byte salt (idempotent).
+ * - For waterfall contracts, the PushSplit address is persisted immediately after Step 1 so if Step 2
+ *   (WaterfallModule) encounters a transient RPC error, Retry completes Step 2 without re-deploying the split.
  */
 export async function executeSplitDeployment(contractId: string, now = new Date()) {
   const [contract] = await db
@@ -76,11 +90,19 @@ export async function executeSplitDeployment(contractId: string, now = new Date(
   if (!contract) {
     throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
   }
-  if (contract.status === 'deployed' && contract.contractAddress && contract.deployTxHash) {
+  const isWaterfall = contract.kind === 'waterfall'
+  if (
+    contract.status === 'deployed' &&
+    contract.contractAddress &&
+    contract.deployTxHash &&
+    (!isWaterfall || contract.waterfallAddress)
+  ) {
     return {
       contractAddress: contract.contractAddress,
-      txHash: contract.deployTxHash,
-      blockNumber: contract.deployBlockNumber ?? 0,
+      waterfallAddress: contract.waterfallAddress ?? null,
+      primaryAddress: isWaterfall ? contract.waterfallAddress! : contract.contractAddress,
+      txHash: isWaterfall ? (contract.waterfallTxHash ?? contract.deployTxHash) : contract.deployTxHash,
+      blockNumber: isWaterfall ? (contract.waterfallBlockNumber ?? contract.deployBlockNumber ?? 0) : (contract.deployBlockNumber ?? 0),
       splitHash: contract.splitHash ?? '',
     }
   }
@@ -94,6 +116,9 @@ export async function executeSplitDeployment(contractId: string, now = new Date(
   if (recipients.length < 2) {
     throw new ContractsError(400, 'invalid_recipients', 'Split contract is missing valid recipients.')
   }
+  if (isWaterfall && (!contract.paybackRecipient || !contract.paybackTokenAddress || !contract.paybackAmountWei)) {
+    throw new ContractsError(400, 'invalid_waterfall', 'Waterfall contract is missing pay-back configuration.')
+  }
 
   await db
     .update(splitContracts)
@@ -102,26 +127,85 @@ export async function executeSplitDeployment(contractId: string, now = new Date(
 
   const splitParams = buildSplitV2Params(recipients, contract.distributionIncentive)
   try {
-    const deployed = await contractsChainClient().deployImmutablePushSplit(
-      contract.chain,
-      splitParams,
-      contract.salt,
-    )
+    let splitAddress = contract.contractAddress
+    let splitTxHash = contract.deployTxHash
+    let splitBlockNumber = contract.deployBlockNumber ?? 0
+    let splitHash = contract.splitHash ?? ''
+
+    // Step 1: Deploy immutable PushSplit (skipped if already persisted from an earlier partial waterfall attempt)
+    if (!splitAddress || !splitTxHash) {
+      const deployed = await contractsChainClient().deployImmutablePushSplit(
+        contract.chain,
+        splitParams,
+        contract.salt,
+      )
+      splitAddress = deployed.contractAddress
+      splitTxHash = deployed.txHash
+      splitBlockNumber = deployed.blockNumber
+      splitHash = deployed.splitHash
+
+      if (isWaterfall) {
+        // Persist PushSplit immediately before Step 2 so retries never duplicate the split
+        await db
+          .update(splitContracts)
+          .set({
+            contractAddress: splitAddress,
+            splitHash,
+            deployTxHash: splitTxHash,
+            deployBlockNumber: splitBlockNumber,
+            updatedAt: new Date(),
+          })
+          .where(eq(splitContracts.id, contract.id))
+      }
+    }
+
+    // Step 2 (waterfall only): Deploy immutable 0xSplits WaterfallModule pointing at the PushSplit
+    let waterfallAddress = contract.waterfallAddress ?? null
+    let waterfallTxHash = contract.waterfallTxHash ?? null
+    let waterfallBlockNumber = contract.waterfallBlockNumber ?? null
+
+    if (isWaterfall && !waterfallAddress) {
+      const deployWm = contractsChainClient().deployWaterfallModule
+      if (!deployWm) {
+        throw new ContractsError(503, 'waterfall_unavailable', 'Waterfall deployment client is not configured.')
+      }
+      const wmDeployed = await deployWm(contract.chain, {
+        tokenAddress: contract.paybackTokenAddress!,
+        splitAddress,
+        paybackRecipient: contract.paybackRecipient!,
+        thresholdWei: BigInt(contract.paybackAmountWei!),
+      })
+      waterfallAddress = wmDeployed.waterfallAddress
+      waterfallTxHash = wmDeployed.txHash
+      waterfallBlockNumber = wmDeployed.blockNumber
+    }
+
     const doneAt = new Date()
     await db
       .update(splitContracts)
       .set({
         status: 'deployed',
-        contractAddress: deployed.contractAddress,
-        splitHash: deployed.splitHash,
-        deployTxHash: deployed.txHash,
-        deployBlockNumber: deployed.blockNumber,
+        contractAddress: splitAddress,
+        splitHash,
+        deployTxHash: splitTxHash,
+        deployBlockNumber: splitBlockNumber,
+        waterfallAddress,
+        waterfallTxHash,
+        waterfallBlockNumber,
         deployError: null,
         deployedAt: doneAt,
         updatedAt: doneAt,
       })
       .where(eq(splitContracts.id, contract.id))
-    return deployed
+
+    return {
+      contractAddress: splitAddress,
+      waterfallAddress,
+      primaryAddress: isWaterfall ? waterfallAddress! : splitAddress,
+      txHash: isWaterfall ? (waterfallTxHash ?? splitTxHash) : splitTxHash,
+      blockNumber: isWaterfall ? (waterfallBlockNumber ?? splitBlockNumber) : splitBlockNumber,
+      splitHash,
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'On-chain deployment failed'
     await db
@@ -161,7 +245,7 @@ export async function checkoutAndDeploySplit(
     throw new ContractsError(409, 'deploy_in_progress', 'This split contract is currently deploying on-chain.')
   }
 
-  const quote = splitDeployQuote(contract.chain)
+  const quote = splitDeployQuote(contract.chain, contract.kind)
   if (quote.isTestnet && !payer.admin) {
     throw new ContractsError(403, 'admin_only_testnet', 'Testnet split deployments are restricted to Virvi admins.')
   }
@@ -220,13 +304,21 @@ export async function checkoutAndDeploySplit(
       return {
         kind: 'deployed',
         contractAddress: deployed.contractAddress,
+        waterfallAddress: deployed.waterfallAddress,
+        primaryAddress: deployed.primaryAddress,
         txHash: deployed.txHash,
         blockNumber: deployed.blockNumber,
         paymentId: payment.id,
       }
     } catch (err) {
-      // Automatically refund Virvi credit if immediate deploy failed
-      if (effectiveMethod === 'credit' && quote.amountCents > 0) {
+      // Refund Virvi credit automatically if nothing landed on-chain yet; if Step 1 of a waterfall already
+      // deployed on-chain, keep payment paid so Retry finishes Step 2 without charging twice.
+      const [latest] = await db
+        .select({ contractAddress: splitContracts.contractAddress })
+        .from(splitContracts)
+        .where(eq(splitContracts.id, contract.id))
+        .limit(1)
+      if (effectiveMethod === 'credit' && quote.amountCents > 0 && !latest?.contractAddress) {
         const refundAt = new Date()
         await db.transaction(async (tx) => {
           await addCredit(tx, payer.id, quote.amountCents, 'refund', payment.id, refundAt)
@@ -276,7 +368,11 @@ export async function checkoutAndDeploySplit(
           price_data: {
             currency: 'usd',
             unit_amount: l.cents,
-            product_data: { name: `Virvi Split Contract: ${contract.name}` },
+            product_data: {
+              name: contract.kind === 'waterfall'
+                ? `Virvi Waterfall Contract: ${contract.name}`
+                : `Virvi Split Contract: ${contract.name}`,
+            },
           },
         })),
       metadata,
@@ -322,10 +418,13 @@ export async function retryPaidSplitDeployment(contractId: string, userId: strin
     throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
   }
   if (contract.status === 'deployed') {
+    const isWf = contract.kind === 'waterfall'
     return {
       contractAddress: contract.contractAddress!,
-      txHash: contract.deployTxHash!,
-      blockNumber: contract.deployBlockNumber ?? 0,
+      waterfallAddress: contract.waterfallAddress ?? null,
+      primaryAddress: isWf ? (contract.waterfallAddress ?? contract.contractAddress!) : contract.contractAddress!,
+      txHash: isWf ? (contract.waterfallTxHash ?? contract.deployTxHash!) : contract.deployTxHash!,
+      blockNumber: isWf ? (contract.waterfallBlockNumber ?? contract.deployBlockNumber ?? 0) : (contract.deployBlockNumber ?? 0),
       splitHash: contract.splitHash ?? '',
     }
   }

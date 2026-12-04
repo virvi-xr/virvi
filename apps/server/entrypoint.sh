@@ -885,10 +885,25 @@ if [ -n "$DATABASE_URL" ]; then
         await sql`CREATE INDEX IF NOT EXISTS trust_ledger_from_idx ON trust_ledger_events (from_identity_id, created_at)`;
         await sql`CREATE INDEX IF NOT EXISTS trust_ledger_pair_idx ON trust_ledger_events (from_identity_id, to_identity_id, created_at)`;
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS trust_ledger_source_key_uq ON trust_ledger_events (source_key) WHERE source_key IS NOT NULL`;
-        // Revenue-sharing split contracts (LIV-164); matches splitContracts, splitContractRecipients, splitContractPayments
-        await sql`CREATE TABLE IF NOT EXISTS split_contracts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_id UUID NOT NULL CONSTRAINT split_contracts_owner_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT 'polygon', protocol TEXT NOT NULL DEFAULT '0xsplits-v2.2-push', factory_address TEXT NOT NULL, contract_address TEXT, split_hash TEXT, salt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', distribution_incentive INTEGER NOT NULL DEFAULT 0, deploy_tx_hash TEXT, deploy_block_number INTEGER, deploy_error TEXT, deployed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        // Revenue-sharing split & waterfall contracts (LIV-164, LIV-169); matches splitContracts, splitContractRecipients, splitContractPayments
+        await sql`CREATE TABLE IF NOT EXISTS split_contracts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_id UUID NOT NULL CONSTRAINT split_contracts_owner_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL DEFAULT 'split', name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT 'polygon', protocol TEXT NOT NULL DEFAULT '0xsplits-v2.2-push', factory_address TEXT NOT NULL, contract_address TEXT, split_hash TEXT, salt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', distribution_incentive INTEGER NOT NULL DEFAULT 0, deploy_tx_hash TEXT, deploy_block_number INTEGER, deploy_error TEXT, deployed_at TIMESTAMPTZ, waterfall_factory_address TEXT, waterfall_address TEXT, waterfall_tx_hash TEXT, waterfall_block_number INTEGER, payback_recipient TEXT, payback_recipient_lower TEXT, payback_input_label TEXT NOT NULL DEFAULT '', payback_resolved_source TEXT NOT NULL DEFAULT 'address', payback_token_address TEXT, payback_token_symbol TEXT, payback_token_decimals INTEGER, payback_amount_wei TEXT, payback_amount_display TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'split'`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS waterfall_factory_address TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS waterfall_address TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS waterfall_tx_hash TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS waterfall_block_number INTEGER`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_recipient TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_recipient_lower TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_input_label TEXT NOT NULL DEFAULT ''`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_resolved_source TEXT NOT NULL DEFAULT 'address'`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_token_address TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_token_symbol TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_token_decimals INTEGER`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_amount_wei TEXT`;
+        await sql`ALTER TABLE split_contracts ADD COLUMN IF NOT EXISTS payback_amount_display TEXT`;
         await sql`CREATE INDEX IF NOT EXISTS split_contracts_owner_idx ON split_contracts (owner_id, created_at)`;
         await sql`CREATE INDEX IF NOT EXISTS split_contracts_chain_addr_idx ON split_contracts (chain, contract_address)`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contracts_payback_lower_idx ON split_contracts (payback_recipient_lower)`;
         await sql`CREATE TABLE IF NOT EXISTS split_contract_recipients (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), contract_id UUID NOT NULL CONSTRAINT split_contract_recipients_contract_id_split_contracts_id_fk REFERENCES split_contracts(id) ON DELETE CASCADE, position INTEGER NOT NULL, address TEXT NOT NULL, address_lower TEXT NOT NULL, input_label TEXT NOT NULL DEFAULT '', resolved_source TEXT NOT NULL DEFAULT 'address', percent_bps INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
         await sql`CREATE INDEX IF NOT EXISTS split_contract_recipients_contract_idx ON split_contract_recipients (contract_id, position)`;
         await sql`CREATE INDEX IF NOT EXISTS split_contract_recipients_addr_lower_idx ON split_contract_recipients (address_lower)`;
