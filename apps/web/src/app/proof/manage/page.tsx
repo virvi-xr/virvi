@@ -652,6 +652,8 @@ export default function ProofManagePage() {
 
               {identities.map((ident) => {
                 const activeCreds = ident.credentials.filter((c) => c.status === 'active')
+                const revokedCreds = ident.credentials.filter((c) => c.status !== 'active')
+                const archivedCredCount = revokedCreds.filter((c) => Boolean(c.archivedAt)).length
                 const isBusy = busyId === ident.id
                 return (
                   <article
@@ -996,10 +998,8 @@ export default function ProofManagePage() {
                     <div className="mt-6">
                       <h4 className="text-sm font-semibold text-white">
                         Signing Credentials ({activeCreds.length} active
-                        {ident.credentials.some((c) => c.status === 'revoked' && c.archivedAt)
-                          ? ` · ${ident.credentials.filter((c) => c.status === 'revoked' && c.archivedAt).length} archived`
-                          : ''}
-                        )
+                        {revokedCreds.length > 0 ? ` · ${revokedCreds.length} revoked` : ''}
+                        {archivedCredCount > 0 ? ` · ${archivedCredCount} archived` : ''})
                       </h4>
                       <p className="mt-1 text-xs text-gray-400">
                         Enroll a second independent key (e.g. a hardware security key or separate device-bound key)
@@ -1009,20 +1009,14 @@ export default function ProofManagePage() {
                       </p>
 
                       <div className="mt-3 space-y-2">
-                        {ident.credentials.map((c) => (
+                        {activeCreds.map((c) => (
                           <div
                             key={c.id}
                             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/60 p-3.5"
                           >
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`text-sm font-medium ${
-                                    c.status === 'revoked' ? 'text-gray-500 line-through' : 'text-white'
-                                  }`}
-                                >
-                                  {c.label}
-                                </span>
+                                <span className="text-sm font-medium text-white">{c.label}</span>
                                 {c.isGenesis && (
                                   <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
                                     Genesis
@@ -1034,54 +1028,92 @@ export default function ProofManagePage() {
                                 <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[10px] text-gray-300">
                                   {c.algorithm}
                                 </span>
-                                {c.status === 'revoked' && (
-                                  <span className="rounded bg-red-950 px-2 py-0.5 text-[10px] text-red-300 border border-red-900">
-                                    Revoked
-                                  </span>
-                                )}
-                                {c.status === 'revoked' && c.archivedAt && (
-                                  <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
-                                    Archived (Hidden on Profile)
-                                  </span>
-                                )}
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
                                 {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
                               </p>
                             </div>
-                            {c.status === 'active' ? (
-                              <button
-                                type="button"
-                                disabled={isBusy || activeCreds.length <= 1}
-                                title={
-                                  activeCreds.length <= 1
-                                    ? 'Enroll another active credential before revoking the last one'
-                                    : 'Revoke this signing credential'
-                                }
-                                onClick={() => {
-                                  setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
-                                  setRevokeReason('')
-                                  setRevokeArchive(false)
-                                }}
-                                className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
-                              >
-                                {activeCreds.length <= 1 ? 'Last Active Key' : 'Revoke'}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() =>
-                                  handleToggleCredentialArchive(ident.id, c.id, c.label, !c.archivedAt)
-                                }
-                                className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
-                              >
-                                {c.archivedAt ? 'Show on Profile' : 'Archive'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy || activeCreds.length <= 1}
+                              title={
+                                activeCreds.length <= 1
+                                  ? 'Enroll another active credential before revoking the last one'
+                                  : 'Revoke this signing credential'
+                              }
+                              onClick={() => {
+                                setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
+                                setRevokeReason('')
+                                setRevokeArchive(false)
+                              }}
+                              className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {activeCreds.length <= 1 ? 'Last Active Key' : 'Revoke'}
+                            </button>
                           </div>
                         ))}
                       </div>
+
+                      {revokedCreds.length > 0 && (
+                        <details className="mt-3 rounded-xl border border-gray-800/80 bg-gray-950/40">
+                          <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-medium text-gray-300 hover:text-white">
+                            Revoked &amp; Archived Keys ({revokedCreds.length}
+                            {archivedCredCount > 0 ? ` · ${archivedCredCount} hidden from public profile` : ''})
+                          </summary>
+                          <div className="space-y-2 border-t border-gray-800/80 p-3">
+                            {revokedCreds.map((c) => (
+                              <div
+                                key={c.id}
+                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800/80 bg-gray-950/70 p-3"
+                              >
+                                <div>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-sm font-medium text-gray-400 line-through">
+                                      {c.label}
+                                    </span>
+                                    {c.isGenesis && (
+                                      <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
+                                        Genesis
+                                      </span>
+                                    )}
+                                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+                                      {storageClassLabel(c.storageClass)}
+                                    </span>
+                                    <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[10px] text-gray-300">
+                                      {c.algorithm}
+                                    </span>
+                                    <span className="rounded bg-red-950 px-2 py-0.5 text-[10px] text-red-300 border border-red-900">
+                                      Revoked
+                                    </span>
+                                    {c.archivedAt && (
+                                      <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
+                                        Archived (Hidden on Profile)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 font-mono text-[11px] text-gray-400">
+                                    {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
+                                    {c.revokedAt ? ` · Revoked ${new Date(c.revokedAt).toLocaleDateString()}` : ''}
+                                  </p>
+                                  {c.revokeReason && (
+                                    <p className="mt-0.5 text-[11px] text-gray-400">Reason: {c.revokeReason}</p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleToggleCredentialArchive(ident.id, c.id, c.label, !c.archivedAt)
+                                  }
+                                  className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                                >
+                                  {c.archivedAt ? 'Show on Profile' : 'Archive'}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
 
                       {revokeTarget && revokeTarget.identityId === ident.id && (
                         <form
