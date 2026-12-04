@@ -322,7 +322,7 @@ export async function verifyXPostBinding(params: {
   } catch {
     return { ok: false, error: 'Valid https:// X post URL is required' }
   }
-  const host = parsed.hostname.toLowerCase()
+  const host = parsed.hostname.toLowerCase().replace(/^(?:www|mobile)\./, '')
   if (parsed.protocol !== 'https:' || (host !== 'x.com' && host !== 'twitter.com')) {
     return { ok: false, error: 'Post URL must be on https://x.com or https://twitter.com' }
   }
@@ -330,7 +330,8 @@ export async function verifyXPostBinding(params: {
   if (segs.length < 3 || segs[0].toLowerCase() !== params.username.toLowerCase() || segs[1] !== 'status' || !/^\d+$/.test(segs[2])) {
     return { ok: false, error: `X post URL must be a public status post by @${params.username}` }
   }
-  const oembedUrl = `https://publish.twitter.com/oembed?url=${encodeURIComponent(parsed.toString())}`
+  const canonicalPostUrl = `https://x.com/${segs[0]}/status/${segs[2]}`
+  const oembedUrl = `https://publish.x.com/oembed?url=${encodeURIComponent(canonicalPostUrl)}`
   let res: BindingHttpFetchResult
   try {
     res = await activeIo.fetchPublicText(oembedUrl, 65_536)
@@ -340,9 +341,40 @@ export async function verifyXPostBinding(params: {
   if (res.status !== 200) {
     return { ok: false, error: `X oEmbed returned HTTP ${res.status}` }
   }
+
+  // Parse oEmbed JSON so we verify the true post author (X resolves status IDs regardless of the username in the URL path)
+  let bodyToSearch = res.text
+  try {
+    const oembed = JSON.parse(res.text) as { author_url?: unknown; url?: unknown; html?: unknown }
+    const authorSource = typeof oembed.author_url === 'string'
+      ? oembed.author_url
+      : typeof oembed.url === 'string'
+        ? oembed.url
+        : null
+    if (authorSource) {
+      try {
+        const authorParsed = new URL(authorSource)
+        const authorSeg = authorParsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] ?? ''
+        if (authorSeg.toLowerCase() !== params.username.toLowerCase()) {
+          return {
+            ok: false,
+            error: `X post author (@${authorSeg || 'unknown'}) does not match claimed account @${params.username}`,
+          }
+        }
+      } catch {
+        return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+      }
+    }
+    if (typeof oembed.html === 'string') {
+      bodyToSearch = `${oembed.html}\n${res.text}`
+    }
+  } catch {
+    // Non-JSON fixture fallback
+  }
+
   const token = expectedSocialProofToken(params.identityUrn, params.nonce)
-  if (!res.text.includes(token)) {
+  if (!bodyToSearch.includes(token)) {
     return { ok: false, error: 'X post did not contain the expected Virvi Proof verification token' }
   }
-  return { ok: true, verifiedUrl: parsed.toString() }
+  return { ok: true, verifiedUrl: canonicalPostUrl }
 }
