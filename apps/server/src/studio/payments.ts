@@ -5,7 +5,7 @@ import {
   studioRenders, studioRevisions, users, type PaymentLine,
 } from '../db/schema.js'
 import { config } from '../config.js'
-import { ensureCustomer, getStripe } from '../integrations/stripe.js'
+import { STRIPE_SAAS_TAX_CODE, ensureCustomer, getStripe } from '../integrations/stripe.js'
 import { allocateCredit, chargedCents, dueCentsOf, instantReportsUsed, isVirviAdmin, priceLines, quoteFinalize, QuoteError } from './pricing.js'
 import { addCredit, takeCredit } from './credit.js'
 import { startWorker, type Design } from './designs.js'
@@ -329,7 +329,7 @@ export async function createFinalizeCheckout(
     customer,
     line_items: lines.filter((l) => dueCentsOf(l) > 0).map((l) => ({
       quantity: 1,
-      price_data: { currency: 'usd', unit_amount: dueCentsOf(l), product_data: { name: lineName(l) } },
+      price_data: { currency: 'usd', unit_amount: dueCentsOf(l), product_data: { name: lineName(l), tax_code: STRIPE_SAAS_TAX_CODE } },
     })),
     metadata,
     payment_intent_data: { metadata },
@@ -392,8 +392,8 @@ export async function createTopupCheckout(
     customer,
     // With credit spent, the rest is one line: it needn't divide by the packs
     line_items: held.creditCents > 0
-      ? [{ quantity: 1, price_data: { currency: 'usd', unit_amount: held.dueCents, product_data: { name: `${topupPrompts * packs} Design Studio prompts` } } }]
-      : [{ quantity: packs, price_data: { currency: 'usd', unit_amount: topupCents, product_data: { name: `${topupPrompts} Design Studio prompts` } } }],
+      ? [{ quantity: 1, price_data: { currency: 'usd', unit_amount: held.dueCents, product_data: { name: `${topupPrompts * packs} Design Studio prompts`, tax_code: STRIPE_SAAS_TAX_CODE } } }]
+      : [{ quantity: packs, price_data: { currency: 'usd', unit_amount: topupCents, product_data: { name: `${topupPrompts} Design Studio prompts`, tax_code: STRIPE_SAAS_TAX_CODE } } }],
     metadata,
     payment_intent_data: { metadata },
     success_url: appUrl(`/studio?payment=${pay.id}`),

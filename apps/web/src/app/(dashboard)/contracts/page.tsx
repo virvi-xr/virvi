@@ -436,7 +436,7 @@ function ContractsContent() {
     }
   }
 
-  async function handleDeploy(contract: SplitContractDetail, method: 'card' | 'credit') {
+  async function handleDeploy(contract: SplitContractDetail, method: 'card' | 'credit' | 'admin') {
     if (!confirmImmutable) {
       setError('Check the confirmation box acknowledging that this contract can never be changed.')
       return
@@ -721,6 +721,16 @@ function ContractsContent() {
                       </button>
                     ) : (
                       <>
+                        {config?.isAdmin && (
+                          <button
+                            type="button"
+                            disabled={busyAction || !confirmImmutable || !config?.deployerReady}
+                            onClick={() => handleDeploy(detail, 'admin')}
+                            className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {busyAction ? 'Deploying…' : `Deploy Free on ${detail.chainLabel} (Admin)`}
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyAction || !confirmImmutable || (config?.creditCents ?? 0) < detail.quote.amountCents}
@@ -1745,6 +1755,16 @@ function ContractsContent() {
                     </button>
                   ) : (
                     <>
+                      {config?.isAdmin && (
+                        <button
+                          type="button"
+                          disabled={busyAction || !confirmImmutable || !config?.deployerReady}
+                          onClick={() => handleDeploy(createdDraft, 'admin')}
+                          className="rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                        >
+                          {busyAction ? 'Deploying…' : `Deploy Free on ${createdDraft.chainLabel} (Admin)`}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={

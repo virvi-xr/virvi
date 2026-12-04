@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { splitContractPayments, splitContractRecipients, splitContracts } from '../db/schema.js'
-import { ensureCustomer, getStripe } from '../integrations/stripe.js'
+import { STRIPE_SAAS_TAX_CODE, ensureCustomer, getStripe } from '../integrations/stripe.js'
 import { addCredit, creditBalance, takeCredit } from '../studio/credit.js'
 import { contractsChainClient } from './chain-client.js'
 import { SPLIT_CHAIN_META, type SplitChain } from './chains.js'
@@ -20,7 +20,7 @@ import { ContractsError, buildSplitV2Params } from './validation.js'
 const CHECKOUT_TTL_MS = 31 * 60_000
 const appUrl = (path: string) => `${config.webAppUrl.replace(/\/+$/, '')}${path}`
 
-export type SplitPayMethod = 'card' | 'credit'
+export type SplitPayMethod = 'card' | 'credit' | 'admin'
 
 export interface SplitDeployQuote {
   chain: SplitChain
@@ -249,6 +249,9 @@ export async function checkoutAndDeploySplit(
   if (quote.isTestnet && !payer.admin) {
     throw new ContractsError(403, 'admin_only_testnet', 'Testnet split deployments are restricted to Virvi admins.')
   }
+  if (method === 'admin' && !payer.admin) {
+    throw new ContractsError(403, 'admin_only', 'Free admin deployments are restricted to Virvi admins.')
+  }
   if (!contractsChainClient().isDeployerConfigured()) {
     throw new ContractsError(
       503,
@@ -257,21 +260,24 @@ export async function checkoutAndDeploySplit(
     )
   }
 
-  const effectiveMethod: 'card' | 'credit' | 'test' = quote.isTestnet
+  const effectiveMethod: 'card' | 'credit' | 'test' | 'admin' = quote.isTestnet
     ? 'test'
-    : quote.amountCents === 0
-      ? 'credit'
-      : method
+    : method === 'admin'
+      ? 'admin'
+      : quote.amountCents === 0
+        ? 'credit'
+        : method
 
-  // 1. Free testnet or Virvi Credit path: atomic debit -> deploy -> auto-refund on failure
+  // 1. Free testnet, free Virvi admin deploy, or Virvi Credit path: atomic debit (if credit) -> deploy -> auto-refund on failure
   if (effectiveMethod !== 'card') {
-    if (effectiveMethod === 'credit' && quote.amountCents > 0) {
+    const chargeCents = effectiveMethod === 'credit' ? quote.amountCents : 0
+    if (effectiveMethod === 'credit' && chargeCents > 0) {
       const bal = await creditBalance(payer.id)
-      if (bal < quote.amountCents) {
+      if (bal < chargeCents) {
         throw new ContractsError(
           402,
           'insufficient_credit',
-          `Your Virvi credit balance ($${(bal / 100).toFixed(2)}) doesn't cover the $${(quote.amountCents / 100).toFixed(2)} deployment fee. Pay by card instead.`,
+          `Your Virvi credit balance ($${(bal / 100).toFixed(2)}) doesn't cover the $${(chargeCents / 100).toFixed(2)} deployment fee. Pay by card instead.`,
         )
       }
     }
@@ -283,16 +289,16 @@ export async function checkoutAndDeploySplit(
           contractId: contract.id,
           userId: payer.id,
           method: effectiveMethod,
-          amountCents: quote.amountCents,
+          amountCents: chargeCents,
           status: 'paid',
           paidAt: now,
           createdAt: now,
         })
         .returning()
 
-      if (effectiveMethod === 'credit' && quote.amountCents > 0) {
-        const taken = await takeCredit(tx, payer.id, quote.amountCents, 'contract_split', pay.id, now)
-        if (taken < quote.amountCents) {
+      if (effectiveMethod === 'credit' && chargeCents > 0) {
+        const taken = await takeCredit(tx, payer.id, chargeCents, 'contract_split', pay.id, now)
+        if (taken < chargeCents) {
           throw new ContractsError(402, 'insufficient_credit', 'Insufficient Virvi credit balance.')
         }
       }
@@ -318,10 +324,10 @@ export async function checkoutAndDeploySplit(
         .from(splitContracts)
         .where(eq(splitContracts.id, contract.id))
         .limit(1)
-      if (effectiveMethod === 'credit' && quote.amountCents > 0 && !latest?.contractAddress) {
+      if (effectiveMethod === 'credit' && chargeCents > 0 && !latest?.contractAddress) {
         const refundAt = new Date()
         await db.transaction(async (tx) => {
-          await addCredit(tx, payer.id, quote.amountCents, 'refund', payment.id, refundAt)
+          await addCredit(tx, payer.id, chargeCents, 'refund', payment.id, refundAt)
           await tx
             .update(splitContractPayments)
             .set({ status: 'refunded', refundedAt: refundAt })
@@ -372,6 +378,7 @@ export async function checkoutAndDeploySplit(
               name: contract.kind === 'waterfall'
                 ? `Virvi Waterfall Contract: ${contract.name}`
                 : `Virvi Split Contract: ${contract.name}`,
+              tax_code: STRIPE_SAAS_TAX_CODE,
             },
           },
         })),

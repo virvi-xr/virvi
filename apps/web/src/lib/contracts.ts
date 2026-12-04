@@ -37,6 +37,7 @@ export interface SplitChainConfig {
 export interface ContractsConfigResponse {
   deployerReady: boolean
   cardCheckoutEnabled: boolean
+  isAdmin?: boolean
   creditCents: number
   virviFeePercent: 0
   protocol: string

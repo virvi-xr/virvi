@@ -4,7 +4,7 @@ import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beatPayments, beats, mediaAssets } from '../db/schema.js'
 import { recordJobFailure } from '../errors/record.js'
-import { ensureCustomer, getStripe } from '../integrations/stripe.js'
+import { STRIPE_SAAS_TAX_CODE, ensureCustomer, getStripe } from '../integrations/stripe.js'
 import { createStorage, type StorageProvider } from '../storage/index.js'
 import { addCredit, creditBalance, takeCredit } from '../studio/credit.js'
 import { BeatError } from './errors.js'
@@ -144,7 +144,7 @@ async function checkout(
       mode: 'payment',
       customer,
       line_items: what.quote.lines.filter((l) => l.cents > 0).map((l) => ({
-        quantity: 1, price_data: { currency: 'usd', unit_amount: l.cents, product_data: { name: `BEAT: ${l.label}` } },
+        quantity: 1, price_data: { currency: 'usd', unit_amount: l.cents, product_data: { name: `BEAT: ${l.label}`, tax_code: STRIPE_SAAS_TAX_CODE } },
       })),
       metadata,
       payment_intent_data: { metadata },

@@ -29,6 +29,12 @@ export function setStripe(client: any): void {
  */
 export const STRIPE_API_VERSION = '2026-10-28.endive'
 
+/**
+ * Stripe Tax Code required on inline `price_data.product_data` when Stripe Managed Payments (MoR) is enabled.
+ * `txcd_10103001` = Software as a Service (SaaS) - electronic use; overridable via `STRIPE_TAX_CODE`.
+ */
+export const STRIPE_SAAS_TAX_CODE = process.env.STRIPE_TAX_CODE || 'txcd_10103001'
+
 export async function getStripe(): Promise<any> {
   if (_override) return _override
   if (!config.stripeSecretKey) {

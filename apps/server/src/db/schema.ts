@@ -4267,7 +4267,7 @@ export const splitContractPayments = pgTable('split_contract_payments', {
   id: uuid('id').primaryKey().defaultRandom(),
   contractId: uuid('contract_id').notNull().references(() => splitContracts.id, { onDelete: 'cascade' }),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
-  method: text('method').$type<'card' | 'credit' | 'test'>().notNull(),
+  method: text('method').$type<'card' | 'credit' | 'test' | 'admin'>().notNull(),
   amountCents: integer('amount_cents').notNull(),
   status: text('status').$type<'pending' | 'paid' | 'refunded' | 'expired'>().notNull().default('pending'),
   stripeSessionId: text('stripe_session_id').unique(),

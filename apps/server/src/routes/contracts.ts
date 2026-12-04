@@ -57,6 +57,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
     return {
       deployerReady,
       cardCheckoutEnabled: Boolean(config.billingEnabled && config.stripeSecretKey),
+      isAdmin,
       creditCents,
       virviFeePercent: 0,
       protocol: '0xsplits-v2.2-push',
@@ -164,7 +165,8 @@ export default async function contractsRoutes(app: FastifyInstance) {
           'Confirm that you understand recipients and percentages can never be changed after deployment.',
         )
       }
-      const method: SplitPayMethod = body.method === 'card' ? 'card' : 'credit'
+      const method: SplitPayMethod =
+        body.method === 'card' ? 'card' : body.method === 'admin' ? 'admin' : 'credit'
       const result = await checkoutAndDeploySplit(
         request.params.contractId,
         {

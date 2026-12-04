@@ -4,7 +4,8 @@ import { buildApp } from '../src/app.js'
 import { db } from '../src/db/connection.js'
 import { splitContracts, subscriptions, userAuthMethods, users } from '../src/db/schema.js'
 import { addCredit, creditBalance } from '../src/studio/credit.js'
-import { ensureCustomer, setStripe } from '../src/integrations/stripe.js'
+import { STRIPE_SAAS_TAX_CODE, ensureCustomer, setStripe } from '../src/integrations/stripe.js'
+import { config } from '../src/config.js'
 import { ensResolver } from '../src/beats/recipient.js'
 import {
   PUSH_SPLIT_FACTORY_V2_2,
@@ -711,5 +712,114 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
     expect(waterfallDeployCalls).toBe(2)
     expect(retryRes.json().waterfallAddress).toBe(DEPLOYED_WATERFALL)
     expect(await creditBalance(ownerId)).toBe(beforeBal - 900)
+  })
+
+  it('passes product_data.tax_code required by Stripe Managed Payments on card checkout', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'Card Tax Code Split',
+        chain: 'polygon',
+        recipients: [
+          { address: ADDR_A, percent: '50' },
+          { address: ADDR_B, percent: '50' },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const id = createRes.json().contract.id
+
+    const capturedSessions: any[] = []
+    const prevBilling = config.billingEnabled
+    const prevKey = config.stripeSecretKey
+    ;(config as any).billingEnabled = true
+    ;(config as any).stripeSecretKey = 'sk_test_fake'
+    setStripe({
+      customers: {
+        retrieve: async (cid: string) => ({ id: cid, deleted: false }),
+        create: async () => ({ id: 'cus_card_tax_test' }),
+      },
+      checkout: {
+        sessions: {
+          create: async (params: any) => {
+            capturedSessions.push(params)
+            return { id: 'cs_test_tax_ok', url: 'https://checkout.stripe.com/c/pay/cs_test_tax_ok' }
+          },
+        },
+      },
+    })
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/api/contracts/splits/${id}/checkout`,
+        headers: { authorization: `Bearer ${ownerToken}` },
+        payload: { method: 'card', confirmImmutable: true },
+      })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().kind).toBe('stripe_redirect')
+      expect(capturedSessions).toHaveLength(1)
+      expect(capturedSessions[0].line_items[0].price_data.product_data.tax_code).toBe(STRIPE_SAAS_TAX_CODE)
+      expect(capturedSessions[0].success_url).toContain(`/contracts/?id=${id}`)
+    } finally {
+      setStripe(null)
+      ;(config as any).billingEnabled = prevBilling
+      ;(config as any).stripeSecretKey = prevKey
+    }
+  })
+
+  it('allows Virvi admins to deploy mainnet contracts for free (method: admin) and rejects non-admins with 403', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'Admin Free Split',
+        chain: 'polygon',
+        recipients: [
+          { address: ADDR_A, percent: '50' },
+          { address: ADDR_B, percent: '50' },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const id = createRes.json().contract.id
+
+    // Non-admin rejected with 403
+    const denied = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/checkout`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { method: 'admin', confirmImmutable: true },
+    })
+    expect(denied.statusCode).toBe(403)
+
+    // Admin deploys free without touching credit balance (role is verified from DB by authenticate)
+    await db.update(users).set({ role: 'admin' }).where(eq(users.id, ownerId))
+    try {
+      const adminToken = app.jwt.sign({ id: ownerId, email: 'admin@virvi.test', role: 'admin', kind: 'account' })
+      const beforeBal = await creditBalance(ownerId)
+      const cfgRes = await app.inject({
+        method: 'GET',
+        url: '/api/contracts/config',
+        headers: { authorization: `Bearer ${adminToken}` },
+      })
+      expect(cfgRes.statusCode).toBe(200)
+      expect(cfgRes.json().isAdmin).toBe(true)
+
+      const ok = await app.inject({
+        method: 'POST',
+        url: `/api/contracts/splits/${id}/checkout`,
+        headers: { authorization: `Bearer ${adminToken}` },
+        payload: { method: 'admin', confirmImmutable: true },
+      })
+      expect(ok.statusCode).toBe(200)
+      expect(ok.json().kind).toBe('deployed')
+      expect(ok.json().contractAddress).toBe(DEPLOYED_SPLIT)
+      expect(await creditBalance(ownerId)).toBe(beforeBal)
+    } finally {
+      await db.update(users).set({ role: 'creator' }).where(eq(users.id, ownerId))
+    }
   })
 })

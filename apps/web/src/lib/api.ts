@@ -1565,7 +1565,7 @@ function useRealApi() {
       const qs = tokenAddr?.trim() ? `?token=${encodeURIComponent(tokenAddr.trim())}` : ''
       return apiFetch<SplitChainStateResponse>(`/api/contracts/splits/${contractId}/chain${qs}`)
     },
-    checkoutSplitContract: (contractId: string, body: { method: 'card' | 'credit'; confirmImmutable: boolean }) =>
+    checkoutSplitContract: (contractId: string, body: { method: 'card' | 'credit' | 'admin'; confirmImmutable: boolean }) =>
       apiFetch<
         | { kind: 'stripe_redirect'; url: string }
         | { kind: 'deployed'; contractAddress: string; waterfallAddress?: string | null; primaryAddress?: string; txHash: string }
