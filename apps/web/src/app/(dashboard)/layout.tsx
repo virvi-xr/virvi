@@ -45,7 +45,7 @@ const WORKSPACE_ITEMS: NavItem[] = [
   { href: '/scenes', label: 'Spaces', icon: ScenesIcon, description: 'Scenes, Hyperfy worlds, Sync and AR' },
   { href: '/events', label: 'Events', icon: CalendarIcon, description: 'Events, Live Console and Streaming' },
   { href: '/rewards', label: 'Rewards', icon: GiftIcon, description: 'Drops, BEATs and Live Raffles' },
-  { href: '/contracts', label: 'Contracts', icon: ContractsIcon, description: 'Revenue-sharing split contracts and BEAT tokens' },
+  { href: '/contracts', label: 'Contracts', icon: ContractsIcon, description: 'Revenue-sharing splits, waterfalls and BEAT tokens' },
   { href: '/library', label: 'Library', icon: LayersIcon, description: 'My Library and the open-source Catalog' },
   { href: '/analytics', label: 'Analytics', icon: ChartIcon, description: 'Visitors, heatmaps and ad impressions' },
 ]
@@ -150,17 +150,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const renderSidebarBody = (onNavigate?: () => void) => (
     <>
-      <nav aria-label="Workspace" className="flex-1 overflow-y-auto px-3 py-4">
+      <nav aria-label="Workspace" className="flex-1 overflow-y-auto px-3 py-3">
         {navSections.map((section, i) => (
-          <div key={section.label} className={i > 0 ? 'mt-4 border-t border-gray-800 pt-4' : ''}>
-            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">{section.label}</p>
+          <div key={section.label} className={i > 0 ? 'mt-3 border-t border-gray-800 pt-3' : ''}>
+            <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">{section.label}</p>
             {section.items.map(({ href, label, icon: NavIcon, description }) => {
               const open = trial ? trialNav(href) : { href, demo: false }
               if (!open) {
                 return (
                   <button key={href} type="button" title={description} onClick={() => { onNavigate?.(); askSignUp(`nav:${href}`, label) }}
-                    className="relative mb-0.5 flex w-full items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm text-gray-500 transition-colors hover:bg-white/[0.03] hover:text-gray-300">
-                    <span className="text-gray-600"><NavIcon size={18} /></span>
+                    className="relative mb-0.5 flex w-full items-center gap-3 whitespace-nowrap rounded-md px-3 py-1.5 text-left text-sm text-gray-500 transition-colors hover:bg-white/[0.03] hover:text-gray-300">
+                    <span className="text-gray-600"><NavIcon size={17} /></span>
                     {label}
                     <span className="ml-auto text-gray-600"><LockIcon size={14} /></span>
                     <span className="sr-only">(needs a free account)</span>
@@ -170,9 +170,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               const active = navActive(pathname, open.href)
               return (
                 <Link key={href} href={open.href} title={description} aria-current={active ? 'page' : undefined} onClick={onNavigate}
-                  className={`relative mb-0.5 flex items-center gap-3 whitespace-nowrap rounded-md px-3 py-2 text-sm transition-colors ${active ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
+                  className={`relative mb-0.5 flex items-center gap-3 whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors ${active ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
                   {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent" />}
-                  <span className={active ? 'text-accent' : 'text-gray-500'}><NavIcon size={18} /></span>
+                  <span className={active ? 'text-accent' : 'text-gray-500'}><NavIcon size={17} /></span>
                   {label}
                   {open.demo && <span className="ml-auto rounded border border-gray-700 px-1.5 py-px text-[10px] font-medium uppercase tracking-wider text-gray-400">Demo</span>}
                 </Link>
@@ -181,10 +181,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         ))}
 
-        {/* Trust & Identity: Virvi Proof, split contracts, transparency & continuity */}
+        {/* Identity, Reputation & Personal Collection */}
         {!scenePass && (
-          <div className="mt-4 border-t border-gray-800 pt-4">
-            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Trust</p>
+          <div className="mt-3 border-t border-gray-800 pt-3">
+            <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Identity</p>
             <Link
               href={trial ? '/proof/' : '/proof/manage/'}
               onClick={onNavigate}
@@ -202,56 +202,48 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <span>Reputation</span>
               <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
             </a>
-            <a
-              href="/trust/"
-              title="Virvi Proof, reputation, revenue-sharing split contracts, build transparency & continuity"
-              className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
-            >
-              <span>Trust &amp; Contracts</span>
-              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
-            </a>
-          </div>
-        )}
-
-        {/* Public / Attendee Portal links: kept handy without cluttering primary Creator Workspace */}
-        {!scenePass && (
-          <div className="mt-4 border-t border-gray-800 pt-4">
-            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Portal</p>
             {!trial && (
-              <Link href="/collection" aria-current={navActive(pathname, '/collection') ? 'page' : undefined} onClick={onNavigate}
-                className={`mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${navActive(pathname, '/collection') ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}>
+              <Link
+                href="/collection"
+                aria-current={navActive(pathname, '/collection') ? 'page' : undefined}
+                onClick={onNavigate}
+                title="Your collected wearables, drops and BEATs"
+                className={`mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${navActive(pathname, '/collection') ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}
+              >
                 <span className={navActive(pathname, '/collection') ? 'text-accent' : 'text-gray-500'}><HangerIcon size={16} /></span>
                 My Collection
               </Link>
             )}
-            <a href="/whats-on/" className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
-              <span>What&apos;s on</span>
-              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
-            </a>
-            <a href="/cities/" className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
-              <span>Virvi City</span>
-              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
-            </a>
           </div>
         )}
       </nav>
 
-      {/* Help: always here, whatever the session (LIV-66 §4) */}
-      <div className="border-t border-gray-800 px-3 py-2">
-        <p className="px-3 pb-1 pt-1 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Help</p>
-        <a href={siteLinks().docs} target="_blank" rel="noopener"
-          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
-          <span className="text-gray-500"><BookIcon size={17} /></span>
-          Docs
-        </a>
-        <button type="button" onClick={() => { onNavigate?.(); reporter.openReport() }}
-          className="flex w-full items-center gap-3 rounded-md px-3 py-1.5 text-left text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white">
-          <span className="text-gray-500"><BugIcon size={17} /></span>
-          Report a bug
-        </button>
+      {/* Compact public portal & help utility footer (always visible, whatever the session: LIV-66 §4) */}
+      <div className="border-t border-gray-800 px-4 py-2.5 text-xs text-gray-400 space-y-2">
+        {!scenePass && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <a href="/whats-on/" className="hover:text-white">What&apos;s on</a>
+            <span className="text-gray-700" aria-hidden="true">·</span>
+            <a href="/cities/" className="hover:text-white">Virvi City</a>
+            <span className="text-gray-700" aria-hidden="true">·</span>
+            <a href="/trust/" title="Virvi Trust overview, verifiable builds & continuity" className="hover:text-white">Trust</a>
+          </div>
+        )}
+        <div className="flex items-center gap-4">
+          <a href={siteLinks().docs} target="_blank" rel="noopener"
+            className="inline-flex items-center gap-1.5 text-gray-400 transition-colors hover:text-white">
+            <BookIcon size={14} />
+            Docs
+          </a>
+          <button type="button" onClick={() => { onNavigate?.(); reporter.openReport() }}
+            className="inline-flex items-center gap-1.5 text-gray-400 transition-colors hover:text-white">
+            <BugIcon size={14} />
+            Report a bug
+          </button>
+        </div>
       </div>
-      <div className="flex items-center gap-3 border-t border-gray-800 px-4 py-3 md:px-6">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-gray-800 text-sm font-semibold text-gray-200">
+      <div className="flex items-center gap-3 border-t border-gray-800 px-4 py-2.5 md:px-5">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-gray-800 text-sm font-semibold text-gray-200">
           {(user.displayName || '?').trim().charAt(0).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
