@@ -2,6 +2,10 @@ import { ShieldIcon } from '@/components/icons'
 
 const PILLARS = [
   {
+    title: 'Free cryptographic identity (Virvi Proof)',
+    text: 'Anchor your identity to your own passkeys and hardware security keys, verify live conversations, and check proofs 100% offline.',
+  },
+  {
     title: 'Daily backups to your own storage',
     text: 'Point Virvi at your own S3 or R2 bucket and receive automatic daily snapshots of your scenes, presets, and media.',
   },
@@ -36,19 +40,22 @@ export function TrustStrip() {
             </p>
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
+            <a href="/trust/" className="rounded-md border border-accent/60 bg-accent/10 px-3.5 py-2 font-medium text-white hover:border-accent hover:bg-accent/20">
+              Virvi Trust hub
+            </a>
+            <a href="/proof/" className="rounded-md border border-gray-700 px-3.5 py-2 font-medium text-gray-200 hover:border-accent hover:text-white">
+              Claim free Virvi Proof
+            </a>
             <a href="/transparency/" className="rounded-md border border-gray-700 px-3.5 py-2 font-medium text-gray-200 hover:border-accent hover:text-white">
               Verify live builds
             </a>
             <a href="/continuity/" className="rounded-md border border-gray-700 px-3.5 py-2 font-medium text-gray-200 hover:border-accent hover:text-white">
               Continuity &amp; exit policy
             </a>
-            <a href="/about/" className="rounded-md px-3.5 py-2 text-blue-300 underline underline-offset-2 hover:text-white">
-              Read our story
-            </a>
           </div>
         </div>
 
-        <ul className="mt-8 grid gap-6 md:grid-cols-3">
+        <ul className="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
           {PILLARS.map((p) => (
             <li key={p.title} className="rounded-lg border border-gray-800 bg-gray-950/70 p-5">
               <h3 className="text-sm font-semibold text-white">{p.title}</h3>

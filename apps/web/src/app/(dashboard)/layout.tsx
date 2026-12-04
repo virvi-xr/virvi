@@ -180,6 +180,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         ))}
 
+        {/* Trust & Identity: Virvi Proof, upcoming split contracts, transparency & continuity */}
+        {!scenePass && (
+          <div className="mt-4 border-t border-gray-800 pt-4">
+            <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Trust</p>
+            <Link
+              href={trial ? '/proof/' : '/proof/manage/'}
+              onClick={onNavigate}
+              title="Free cryptographic identity, passkeys, security keys & external account proofs"
+              className="mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
+            >
+              <span className="text-gray-500"><ShieldIcon size={16} /></span>
+              Virvi Proof
+            </Link>
+            <a
+              href="/trust/"
+              title="Virvi Proof, upcoming revenue-sharing split contracts, build transparency & continuity"
+              className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
+            >
+              <span>Trust &amp; Contracts</span>
+              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
+            </a>
+          </div>
+        )}
+
         {/* Public / Attendee Portal links: kept handy without cluttering primary Creator Workspace */}
         {!scenePass && (
           <div className="mt-4 border-t border-gray-800 pt-4">

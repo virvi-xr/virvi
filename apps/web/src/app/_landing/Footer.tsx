@@ -13,6 +13,8 @@ export function Footer({ onAdvertise }: { onAdvertise: () => void }) {
         {discord && <a href={discord} className="hover:text-white">Discord</a>}
         {privacy && <a href={privacy} className="hover:text-white">Privacy</a>}
         <a href={terms} className="hover:text-white">Terms</a>
+        <a href="/trust/" className="hover:text-white">Trust</a>
+        <a href="/proof/" className="hover:text-white">Proof</a>
         <a href="/continuity/" className="hover:text-white">Continuity</a>
         <a href="/transparency/" className="hover:text-white">Transparency</a>
         <a href="/status/" className="hover:text-white">Status</a>

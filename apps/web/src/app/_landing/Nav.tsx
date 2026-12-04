@@ -12,7 +12,8 @@ export function Nav({ onAdvertise, onTry }: { onAdvertise: () => void; onTry: ()
           <a href="/cities/" className="hover:text-white">Virvi City</a>
           <a href="/beat/" className="hover:text-white">BEATs</a>
           <a href="/ar/" className="hover:text-white">AR</a>
-          <a href="/transparency/" className="hover:text-white">Transparency</a>
+          <a href="/proof/" className="hover:text-white">Proof</a>
+          <a href="/trust/" className="hover:text-white">Trust</a>
           <button type="button" onClick={onAdvertise} className="hover:text-white">Advertise</button>
           {docs && <a href={docs} className="hover:text-white">Docs</a>}
         </div>

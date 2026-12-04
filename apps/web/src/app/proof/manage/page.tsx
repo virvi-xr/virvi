@@ -476,9 +476,14 @@ export default function ProofManagePage() {
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
-            ← Virvi Proof
-          </Link>
+          <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
+            <Link href="/proof/" className="hover:text-white">
+              ← Virvi Proof
+            </Link>
+            <Link href="/trust/" className="hover:text-white">
+              Virvi Trust
+            </Link>
+          </div>
           <Link href="/settings/" className="text-sm text-gray-400 hover:text-white">
             Virvi Account Settings
           </Link>

@@ -58,9 +58,14 @@ export default function ProofLandingPage() {
     <main className="min-h-screen bg-gray-950 px-4 py-12 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <Link href="/" className="text-sm text-gray-400 hover:text-white">
-            ← Back to Virvi
-          </Link>
+          <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
+            <Link href="/trust/" className="hover:text-white">
+              ← Virvi Trust
+            </Link>
+            <Link href="/" className="hover:text-white">
+              Virvi Home
+            </Link>
+          </div>
           <div className="flex flex-wrap gap-2">
             <Link
               href="/proof/verify/"
