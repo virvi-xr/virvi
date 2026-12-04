@@ -5,7 +5,7 @@ export interface SummitOffering { id: SummitInterest; name: string; session: str
 export interface SummitTrack {
   id: 'creator' | 'community'
   name: string
-  /** "Wed 3 Feb" */
+  /** "Wed 5 May" */
   shortDay: string
   /** "Wednesday 5 May" */
   day: string
@@ -20,13 +20,13 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
   {
     id: 'creator',
     name: 'Creator track',
-    shortDay: 'Wed 3 Feb',
+    shortDay: 'Wed 5 May',
     day: 'Wednesday 5 May',
     description: 'Make things with AI, run one scene in every world, and step into it in AR.',
     offerings: [
-      { id: 'studio', name: 'Virvi Studio', session: 'Wed 3 Feb · 13:15', blurb: 'AI-built wearables, emotes, buildings and decor. We build them live from your ideas.' },
-      { id: 'sync', name: 'Virvi Sync', session: 'Wed 3 Feb · 14:30', blurb: 'One scene, every world. The Decentraland, Creator Hub, Hyperfy, Quest and Vision Pro HUDs.' },
-      { id: 'ar', name: 'Virvi AR', session: 'Wed 3 Feb · 15:45', blurb: 'Step into a scene in the real studio.' },
+      { id: 'studio', name: 'Virvi Studio', session: 'Wed 5 May · 13:15', blurb: 'AI-built wearables, emotes, buildings and decor. We build them live from your ideas.' },
+      { id: 'sync', name: 'Virvi Sync', session: 'Wed 5 May · 14:30', blurb: 'One scene, every world. The Decentraland, Creator Hub, Hyperfy, Quest and Vision Pro HUDs.' },
+      { id: 'ar', name: 'Virvi AR', session: 'Wed 5 May · 15:45', blurb: 'Step into a scene in the real studio.' },
     ],
     agenda: [
       { time: '11:30', title: 'Worlds open' },
@@ -40,14 +40,14 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
   {
     id: 'community',
     name: 'Community track',
-    shortDay: 'Thu 4 Feb',
+    shortDay: 'Thu 6 May',
     day: 'Thursday 6 May',
     description: 'Bring people together, give them something to keep, and find your city.',
     offerings: [
-      { id: 'events', name: 'Virvi Events', session: 'Thu 4 Feb · 10:15', blurb: 'Venues, live streams on screens, and raffles.' },
-      { id: 'drops', name: 'Virvi Drops', session: 'Thu 4 Feb · 10:15', blurb: 'Giveaways and rewards for showing up.' },
-      { id: 'beat', name: 'Virvi BEAT', session: 'Thu 4 Feb · 11:30', blurb: 'Attendance tokens for any event. Everyone claims one live.' },
-      { id: 'cities', name: 'Virvi Cities', session: 'Thu 4 Feb · 13:30', blurb: 'What’s coming.' },
+      { id: 'events', name: 'Virvi Events', session: 'Thu 6 May · 10:15', blurb: 'Venues, live streams on screens, and raffles.' },
+      { id: 'drops', name: 'Virvi Drops', session: 'Thu 6 May · 10:15', blurb: 'Giveaways and rewards for showing up.' },
+      { id: 'beat', name: 'Virvi BEAT', session: 'Thu 6 May · 11:30', blurb: 'Attendance tokens for any event. Everyone claims one live.' },
+      { id: 'cities', name: 'Virvi Cities', session: 'Thu 6 May · 13:30', blurb: 'What’s coming.' },
     ],
     agenda: [
       { time: '10:00', title: 'Recap' },

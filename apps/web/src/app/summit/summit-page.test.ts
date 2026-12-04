@@ -30,6 +30,7 @@ describe('the Summit page', () => {
     expect(html).toContain('Create once. Live everywhere.')
     expect(html).toContain('Two days, two tracks: Creator on Wednesday, Community on Thursday.')
     expect(html).toContain('Wednesday 5 – Thursday 6 May 2027')
+    expect(html).not.toMatch(/Feb/i)
     expect(html).toContain('Livication Studios, Melbourne, Florida')
     expect(html).toContain('href="#sign-up"')
     expect(html).not.toMatch(/\d+\s+\w+\s+(Street|St\.|Avenue|Ave|Road|Rd|Blvd|Drive|Dr)\b/)
@@ -50,8 +51,8 @@ describe('the Summit page', () => {
       expect(community, name).toContain(name)
       expect(creator, name).not.toContain(name)
     }
-    expect(creator).toMatch(/Virvi AR<\/h4>.*Wed 3 Feb · 15:45/)
-    expect(community).toMatch(/Virvi BEAT<\/h4>.*Thu 4 Feb · 11:30/)
+    expect(creator).toMatch(/Virvi AR<\/h4>.*Wed 5 May · 15:45/)
+    expect(community).toMatch(/Virvi BEAT<\/h4>.*Thu 6 May · 11:30/)
     expect(community).toContain('Attendance tokens for any event. Everyone claims one live.')
     expect(community).toContain('Giveaways and rewards for showing up.')
   })
