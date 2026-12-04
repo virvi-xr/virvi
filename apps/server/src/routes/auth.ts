@@ -96,6 +96,32 @@ function sanitizeLinkReturnTo(raw: unknown): string {
   return trimmed
 }
 
+function sanitizeLinkReturnOrigin(request: FastifyRequest): string {
+  const allowed = new Set<string>()
+  for (const raw of [config.webAppUrl, config.publicUrl, config.proof.issuer, ...config.proof.expectedOrigins]) {
+    if (!raw) continue
+    try {
+      allowed.add(new URL(raw).origin)
+    } catch {
+      // ignore invalid
+    }
+  }
+  const reqOrigin = request.headers.origin
+  if (typeof reqOrigin === 'string') {
+    try {
+      const origin = new URL(reqOrigin).origin
+      if (allowed.has(origin)) return origin
+    } catch {
+      // ignore invalid
+    }
+  }
+  try {
+    return new URL(config.webAppUrl).origin
+  } catch {
+    return config.publicUrl
+  }
+}
+
 function appendQuery(baseUrl: string, path: string, params: Record<string, string>): string {
   const url = new URL(path, baseUrl)
   for (const [k, v] of Object.entries(params)) {
@@ -694,8 +720,9 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.status(501).send({ error: 'Discord OAuth is not configured' })
       }
       const returnTo = sanitizeLinkReturnTo(request.body?.returnTo)
+      const returnOrigin = sanitizeLinkReturnOrigin(request)
       const linkToken = signDiscordLinkToken(
-        { purpose: 'discord_link_start', userId: request.user.id, returnTo },
+        { purpose: 'discord_link_start', userId: request.user.id, returnTo, returnOrigin },
         5 * 60_000,
       )
       return reply.send({
@@ -703,6 +730,29 @@ export default async function authRoutes(app: FastifyInstance) {
       })
     },
   )
+
+  // ── DELETE /api/auth/discord/link — Disconnect Discord from this account ─
+
+  app.delete('/api/auth/discord/link', { preHandler: [authenticate] }, async (request, reply) => {
+    const methods = await db
+      .select({ id: userAuthMethods.id, type: userAuthMethods.type, identifier: userAuthMethods.identifier })
+      .from(userAuthMethods)
+      .where(eq(userAuthMethods.userId, request.user.id))
+
+    const discordMethod = methods.find((m) => m.type === 'oauth' && m.identifier.startsWith('discord:'))
+    if (!discordMethod) {
+      return reply.status(404).send({ error: 'discord_not_linked', message: 'No Discord account is linked.' })
+    }
+    if (methods.length <= 1) {
+      return reply.status(409).send({
+        error: 'last_auth_method',
+        message: 'Discord is the only sign-in method on this account. Add another sign-in method or delete this account in Settings to free up this Discord.',
+      })
+    }
+
+    await db.delete(userAuthMethods).where(eq(userAuthMethods.id, discordMethod.id))
+    return reply.send({ disconnected: true })
+  })
 
   // ── GET /api/auth/discord — Redirect to Discord OAuth consent screen ──────
 
@@ -727,15 +777,19 @@ export default async function authRoutes(app: FastifyInstance) {
     const cookies = [stateCookie(request, state, OAUTH_STATE_TTL_SEC)]
 
     if (request.query.linkToken) {
-      const decoded = verifyDiscordLinkToken<{ purpose?: string; userId?: string; returnTo?: string }>(
-        request.query.linkToken,
-      )
+      const decoded = verifyDiscordLinkToken<{
+        purpose?: string
+        userId?: string
+        returnTo?: string
+        returnOrigin?: string
+      }>(request.query.linkToken)
       if (!decoded || decoded.purpose !== 'discord_link_start' || !decoded.userId) {
-        return reply.redirect(appendQuery(config.publicUrl, '/settings', { discord_error: 'link_expired' }))
+        return reply.redirect(appendQuery(config.webAppUrl, '/settings', { discord_error: 'link_expired' }))
       }
       const returnTo = sanitizeLinkReturnTo(decoded.returnTo)
+      const returnOrigin = typeof decoded.returnOrigin === 'string' && decoded.returnOrigin ? decoded.returnOrigin : config.webAppUrl
       const signedLinkState = signDiscordLinkToken(
-        { purpose: 'discord_link', userId: decoded.userId, state, returnTo },
+        { purpose: 'discord_link', userId: decoded.userId, state, returnTo, returnOrigin },
         10 * 60_000,
       )
       cookies.push(linkStateCookie(request, state, signedLinkState, OAUTH_STATE_TTL_SEC))
@@ -759,15 +813,26 @@ export default async function authRoutes(app: FastifyInstance) {
       const { code, error: oauthError, state } = request.query
 
       // Inspect optional account-link cookie before clearing cookies
-      let linkCtx: { userId: string; returnTo: string } | null = null
+      let linkCtx: { userId: string; returnTo: string; returnOrigin: string } | null = null
       if (state && OAUTH_STATE.test(state)) {
         const rawLinkCookie = readCookie(request, `virvi_oauth_link_${state}`)
         if (rawLinkCookie) {
-          const decoded = verifyDiscordLinkToken<{ purpose?: string; userId?: string; state?: string; returnTo?: string }>(
-            rawLinkCookie,
-          )
+          const decoded = verifyDiscordLinkToken<{
+            purpose?: string
+            userId?: string
+            state?: string
+            returnTo?: string
+            returnOrigin?: string
+          }>(rawLinkCookie)
           if (decoded && decoded.purpose === 'discord_link' && decoded.userId && decoded.state === state) {
-            linkCtx = { userId: decoded.userId, returnTo: sanitizeLinkReturnTo(decoded.returnTo) }
+            linkCtx = {
+              userId: decoded.userId,
+              returnTo: sanitizeLinkReturnTo(decoded.returnTo),
+              returnOrigin:
+                typeof decoded.returnOrigin === 'string' && decoded.returnOrigin
+                  ? decoded.returnOrigin
+                  : config.webAppUrl,
+            }
           }
         }
       }
@@ -784,7 +849,7 @@ export default async function authRoutes(app: FastifyInstance) {
         clearCookies()
         if (linkCtx) {
           return reply.redirect(
-            appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: oauthError || 'missing_code' }),
+            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: oauthError || 'missing_code' }),
           )
         }
         return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
@@ -797,7 +862,7 @@ export default async function authRoutes(app: FastifyInstance) {
       clearCookies()
       if (!stateOk) {
         if (linkCtx) {
-          return reply.redirect(appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'state_mismatch' }))
+          return reply.redirect(appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'state_mismatch' }))
         }
         return reply.redirect(STATE_MISMATCH())
       }
@@ -822,7 +887,7 @@ export default async function authRoutes(app: FastifyInstance) {
           request.log.error({ status: tokenRes.status }, 'Discord token exchange failed')
           if (linkCtx) {
             return reply.redirect(
-              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'token_exchange_failed' }),
+              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'token_exchange_failed' }),
             )
           }
           return reply.redirect(`${config.publicUrl}/auth/callback?error=token_exchange_failed`)
@@ -839,7 +904,7 @@ export default async function authRoutes(app: FastifyInstance) {
           request.log.error({ status: userRes.status }, 'Discord user fetch failed')
           if (linkCtx) {
             return reply.redirect(
-              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'user_fetch_failed' }),
+              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'user_fetch_failed' }),
             )
           }
           return reply.redirect(`${config.publicUrl}/auth/callback?error=user_fetch_failed`)
@@ -872,7 +937,7 @@ export default async function authRoutes(app: FastifyInstance) {
           })
           if (existing && existing.userId !== linkCtx.userId) {
             return reply.redirect(
-              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'already_linked' }),
+              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'already_linked' }),
             )
           }
           if (existing) {
@@ -889,7 +954,7 @@ export default async function authRoutes(app: FastifyInstance) {
             })
           }
           return reply.redirect(
-            appendQuery(config.publicUrl, linkCtx.returnTo, {
+            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, {
               discord_linked: '1',
               discord_user: discordUser.username,
             }),
@@ -913,7 +978,7 @@ export default async function authRoutes(app: FastifyInstance) {
       } catch (err) {
         request.log.error(err, 'Discord OAuth callback error')
         if (linkCtx) {
-          return reply.redirect(appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'oauth_failed' }))
+          return reply.redirect(appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'oauth_failed' }))
         }
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
       }

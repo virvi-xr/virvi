@@ -126,5 +126,36 @@ describe('Discord OAuth account linking', () => {
     })
     expect(bobCb.statusCode).toBe(302)
     expect(bobCb.headers.location).toContain('/settings?discord_error=already_linked')
+
+    // Refuses disconnecting Discord when it is the user's only auth method
+    const blockedUnlink = await app.inject({
+      method: 'DELETE',
+      url: '/api/auth/discord/link',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+    })
+    expect(blockedUnlink.statusCode).toBe(409)
+    expect(blockedUnlink.json().error).toBe('last_auth_method')
+
+    // Once Alice has another sign-in method (email), she can disconnect Discord cleanly
+    await db.insert(userAuthMethods).values({
+      userId: alice.id,
+      type: 'email',
+      identifier: 'alice-discord@example.com',
+      credentialHash: 'hash',
+    })
+    const unlinkRes = await app.inject({
+      method: 'DELETE',
+      url: '/api/auth/discord/link',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+    })
+    expect(unlinkRes.statusCode).toBe(200)
+    expect(unlinkRes.json().disconnected).toBe(true)
+
+    const afterUnlink = await app.inject({
+      method: 'GET',
+      url: '/api/auth/linked-accounts',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+    })
+    expect(afterUnlink.json().discord).toBeNull()
   })
 })

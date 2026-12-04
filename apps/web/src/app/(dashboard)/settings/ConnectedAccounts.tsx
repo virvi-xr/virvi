@@ -5,7 +5,8 @@ import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 
 const DISCORD_ERROR_MESSAGES: Record<string, string> = {
-  already_linked: 'That Discord account is already linked to a different Virvi account.',
+  already_linked:
+    'That Discord account is already linked to a different Virvi account (often from signing in with Discord earlier). Sign into that other account to disconnect Discord or delete the unused account under Settings, then link it here.',
   access_denied: 'Discord linking was cancelled.',
   state_mismatch: 'Your Discord link session expired. Please try again.',
   link_expired: 'Your Discord link session expired. Please try again.',
@@ -79,6 +80,21 @@ export function ConnectedAccounts() {
     }
   }
 
+  async function handleUnlinkDiscord() {
+    setLinking(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.unlinkDiscord()
+      setDiscord(null)
+      setNotice('Discord disconnected from this Virvi account.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to disconnect Discord')
+    } finally {
+      setLinking(false)
+    }
+  }
+
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -120,9 +136,19 @@ export function ConnectedAccounts() {
               )}
             </div>
             {discord ? (
-              <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                Connected
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                  Connected
+                </span>
+                <button
+                  type="button"
+                  disabled={linking}
+                  onClick={handleUnlinkDiscord}
+                  className="rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-gray-300 hover:bg-gray-700 hover:text-white disabled:opacity-50"
+                >
+                  Disconnect
+                </button>
+              </div>
             ) : discordEnabled ? (
               <button
                 type="button"

@@ -804,6 +804,11 @@ function useRealApi() {
         body: JSON.stringify({ returnTo }),
         userAction: true,
       }),
+    unlinkDiscord: () =>
+      apiFetch<{ disconnected: boolean }>('/api/auth/discord/link', {
+        method: 'DELETE',
+        userAction: true,
+      }),
     deleteAccount: (body: { password?: string; confirm?: string }) =>
       apiFetch('/api/auth/account', { method: 'DELETE', body: JSON.stringify(body) }),
 
