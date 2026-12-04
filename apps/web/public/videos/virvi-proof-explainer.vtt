@@ -1,0 +1,43 @@
+WEBVTT
+
+00:00.450 --> 00:06.902
+Your identity should belong to you — not a single social network, email provider, or crypto wallet.
+
+00:06.902 --> 00:12.180
+Introducing Virvi Proof: free cryptographic identity and continuity for everyone.
+
+00:13.183 --> 00:20.113
+Every Virvi Proof profile starts with an immutable persistent ID and a SHA-384 genesis fingerprint.
+
+00:20.113 --> 00:27.323
+Use your real name or stay pseudonymous — no subscription, crypto wallet, or special hardware required.
+
+00:28.283 --> 00:34.106
+Enroll Face ID, Touch ID, Windows Hello, Android passkeys, or hardware keys like a YubiKey.
+
+00:34.106 --> 00:42.233
+Virvi never receives your private keys, and if a device is ever lost, you can rotate or revoke it without losing your identity.
+
+00:43.250 --> 00:49.668
+Every key enrollment, rotation, and revocation appends to a tamper-evident SHA-384 hash chain.
+
+00:49.668 --> 00:57.930
+Add an offline, domain-independent Recovery Kit so you stay in control long term — built post-quantum ready from day one.
+
+00:58.917 --> 01:05.203
+Cryptographically link your accounts across X, GitHub, Discord, Ethereum wallets, and custom domains.
+
+01:05.203 --> 01:12.797
+One verifiable profile proves all of your accounts belong to the same real person — complete with rich link preview cards.
+
+01:13.783 --> 01:19.653
+Need to prove it's really you in a live chat or deal? Sign a one-time challenge or QR code in seconds.
+
+01:19.653 --> 01:26.673
+Pin trusted contacts in your local Browser Trust Book so impersonators or unexpected key changes trigger an instant alert.
+
+01:27.733 --> 01:30.385
+Your identity. Your keys. Your proof.
+
+01:30.385 --> 01:35.903
+Claim your free cryptographic identity in under a minute — at virvi.io/proof.

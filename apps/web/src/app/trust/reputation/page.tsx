@@ -173,7 +173,7 @@ export default function TrustReputationPage() {
               </p>
             </div>
             <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-200">
-              1:56 · HD Video
+              1:58 · HD Video
             </span>
           </div>
           <div className="mt-4 overflow-hidden rounded-xl border border-gray-800 bg-gray-950">

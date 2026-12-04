@@ -123,6 +123,49 @@ export default function ProofLandingPage() {
           </form>
         </header>
 
+        <section
+          aria-labelledby="proof-explainer-heading"
+          className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 id="proof-explainer-heading" className="text-lg font-semibold text-white">
+                How Virvi Proof Works in 2 Minutes
+              </h2>
+              <p className="mt-0.5 text-xs text-gray-400">
+                Persistent URNs, passkeys &amp; YubiKeys, SHA-384 hash-chained continuity, cross-platform bindings, and
+                live proof challenges.
+              </p>
+            </div>
+            <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-200">
+              1:37 · HD Video
+            </span>
+          </div>
+          <div className="mt-4 overflow-hidden rounded-xl border border-gray-800 bg-gray-950">
+            <video
+              controls
+              playsInline
+              preload="metadata"
+              poster="/videos/virvi-proof-poster.webp"
+              aria-label="Virvi Proof 2-minute explainer video"
+              className="aspect-video w-full bg-gray-950"
+            >
+              <source src="/videos/virvi-proof-explainer.mp4" type="video/mp4" />
+              <track
+                kind="captions"
+                src="/videos/virvi-proof-explainer.vtt"
+                srcLang="en"
+                label="English"
+              />
+              Your browser does not support embedded video.{' '}
+              <a href="/videos/virvi-proof-explainer.mp4" className="text-blue-300 underline">
+                Download the explainer MP4
+              </a>
+              .
+            </video>
+          </div>
+        </section>
+
         <section className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
