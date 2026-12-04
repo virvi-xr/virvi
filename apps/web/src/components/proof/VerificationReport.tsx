@@ -238,6 +238,37 @@ export default function VerificationReport({
 
       {result.errorMessage && <p className="mt-2 text-sm opacity-90">{result.errorMessage}</p>}
 
+      {result.cryptographicallyValid && result.temporalStatus === 'expired' && proof && (
+        <div className="mt-4 rounded-xl border border-amber-700/80 bg-black/30 p-4 text-xs leading-relaxed text-amber-100">
+          <p className="font-semibold text-white">
+            What &ldquo;Expired&rdquo; means for this {proof.mode === 'quick' ? 'Quick Proof' : 'Proof'}
+          </p>
+          {proof.mode === 'quick' ? (
+            <p className="mt-1">
+              The cryptographic signature is authentic. A message sent between{' '}
+              <strong className="text-white">{new Date(proof.issuedAt * 1000).toLocaleString()}</strong> and{' '}
+              <strong className="text-white">{new Date(proof.expiresAt * 1000).toLocaleString()}</strong> (matching the
+              bound platform, recipient, and context below) can be trusted as coming from this identity during that
+              window. Because that window has ended, ask for a new proof or start a Live Challenge to confirm live
+              control right now.
+            </p>
+          ) : (
+            <p className="mt-1">
+              The cryptographic signature is authentic and confirms this identity controlled its signing key between{' '}
+              <strong className="text-white">{new Date(proof.issuedAt * 1000).toLocaleString()}</strong> and{' '}
+              <strong className="text-white">{new Date(proof.expiresAt * 1000).toLocaleString()}</strong> for the
+              conversation context below. Because that window has ended, start a new Live Challenge if you need to
+              confirm live control right now.
+            </p>
+          )}
+          {result.credentialStatus === 'revoked_after_issuance' && (
+            <p className="mt-1.5 text-amber-200/90">
+              Note: the signing key was authorized during that window, though it has since been revoked.
+            </p>
+          )}
+        </div>
+      )}
+
       {trustBookAlerts.length > 0 && (
         <div role="alert" className="mt-4 space-y-2">
           {trustBookAlerts.map((a, i) => (
