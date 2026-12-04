@@ -286,11 +286,42 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
       expect(stats.totals.lifetimeKarmaCirculated).toBeCloseTo(3.5, 2)
       expect(stats.totals.contributionAwards).toBe(6)
 
-      // Bob's /api/trust/me confirms his Karma & received gifts
+      // Bob's /api/trust/me confirms his Karma, standing, category breakdown, and received history
       const bobMe = (
         await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${bobJwt}` } })
       ).json()
       expect(bobMe.profile.karma).toBeCloseTo(3.5, 2)
+      expect(bobMe.standing.rank).toBe(1)
+      expect(bobMe.standing.totalIdentities).toBe(3)
+      expect(bobMe.historyReceived).toHaveLength(2)
+      expect(bobMe.historySent).toHaveLength(0)
+      expect(bobMe.karmaByCategory).toEqual([
+        { category: 'wearable_creator', label: 'Wearable / Emote Creator', totalKarma: 2, count: 1 },
+        { category: 'collaboration', label: 'Collaboration', totalKarma: 1.5, count: 1 },
+      ])
+      expect(bobMe.rules.dharmaAccrualPerDay).toBe(TRUST_RULES.dharmaAccrualPerDay)
+
+      // Alice's /api/trust/me reflects sent gifts, contribution awards, quotas, and multi-identity selection
+      const aliceSecondId = await seedProofIdentity(alice.id, 'alice-studio', 'Alice Studio', false)
+      const aliceMeAfter = (
+        await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${aliceJwt}` } })
+      ).json()
+      expect(aliceMeAfter.identities).toHaveLength(2)
+      expect(aliceMeAfter.historySent).toHaveLength(2)
+      expect(aliceMeAfter.historyAwards).toHaveLength(6)
+      expect(aliceMeAfter.quotas.hostedEventsMonthly.used).toBe(1)
+      expect(aliceMeAfter.quotas.beatsMonthly.used).toBe(1)
+      expect(aliceMeAfter.quotas.deployedSpaces.used).toBe(1)
+      expect(aliceMeAfter.quotas.externalBindings.used).toBe(1)
+
+      const aliceStudioMe = (
+        await app.inject({
+          method: 'GET',
+          url: `/api/trust/me?identityId=${aliceSecondId.id}`,
+          headers: { authorization: `Bearer ${aliceJwt}` },
+        })
+      ).json()
+      expect(aliceStudioMe.profile.identity.handle).toBe('alice-studio')
     })
   })
 })

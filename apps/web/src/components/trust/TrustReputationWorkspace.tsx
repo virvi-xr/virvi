@@ -16,7 +16,7 @@ import {
   type TrustStatsData,
 } from '@/lib/trust'
 
-export default function TrustReputationWorkspace({ embedded = false }: { embedded?: boolean }) {
+export default function TrustReputationWorkspace() {
   const { user, token } = useAuth()
   const [stats, setStats] = useState<TrustStatsData | null>(null)
   const [entries, setEntries] = useState<TrustLeaderboardEntry[]>([])
@@ -79,46 +79,38 @@ export default function TrustReputationWorkspace({ embedded = false }: { embedde
   const myIdentityId = myTrust?.profile?.identity.id ?? null
 
   return (
-    <div className={embedded ? 'max-w-5xl' : 'mx-auto max-w-5xl'}>
+    <div className="mx-auto max-w-5xl">
       {/* Top Navigation */}
-      {!embedded && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
-            <Link href="/trust/" className="hover:text-white">
-              ← Virvi Trust
-            </Link>
-            <Link href="/proof/" className="hover:text-white">
-              Virvi Proof
-            </Link>
-          </div>
-          <Link
-            href="/proof/manage/"
-            className="rounded-lg border border-blue-800 bg-blue-950/50 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
-          >
-            Manage Virvi Proof Identity
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
+          <Link href="/trust/" className="hover:text-white">
+            ← Virvi Trust
+          </Link>
+          <Link href="/proof/" className="hover:text-white">
+            Virvi Proof
           </Link>
         </div>
-      )}
+        <Link
+          href={user && !user.trial ? '/identity?tab=reputation' : '/proof/manage/'}
+          className="rounded-lg border border-blue-800 bg-blue-950/50 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
+        >
+          {user && !user.trial ? 'Open Personal Reputation Dashboard' : 'Manage Virvi Proof Identity'}
+        </Link>
+      </div>
 
       {/* Hero */}
-      <header className={`${embedded ? '' : 'mt-6 '}rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-8`}>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-              <ShieldIcon size={15} /> Virvi Trust Reputation
-            </p>
-            <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-              Cross-Metaverse &amp; AR
-            </span>
-          </div>
-          {embedded ? (
-            <h2 className="mt-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Dharma &amp; Karma for the Open Metaverse
-            </h2>
-          ) : (
-            <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-              Dharma &amp; Karma for the Open Metaverse
-            </h1>
-          )}
+      <header className="mt-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-8">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
+            <ShieldIcon size={15} /> Virvi Trust Reputation
+          </p>
+          <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+            Cross-Metaverse &amp; AR
+          </span>
+        </div>
+        <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
+          Dharma &amp; Karma for the Open Metaverse
+        </h1>
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-gray-300">
             Inspired by Decentraland Trust and expanded across every world Virvi supports (Decentraland, Hyperfy, AR,
             and live events). Earn <strong className="text-white">Dharma</strong> (your giving budget) from verified

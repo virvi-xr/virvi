@@ -11,6 +11,7 @@ import {
 interface Props {
   token: string
   idPrefix: string
+  fromIdentityId?: string
   recipient: { id: string; handle: string; displayName: string }
   availableDharma: number
   eligibleToGift: boolean
@@ -24,6 +25,7 @@ const PRESET_AMOUNTS = [0.5, 1, 2, 5]
 export function SendKarmaForm({
   token,
   idPrefix,
+  fromIdentityId,
   recipient,
   availableDharma,
   eligibleToGift,
@@ -63,6 +65,7 @@ export function SendKarmaForm({
     setError(null)
     try {
       const res = await sendKarmaGift(token, {
+        ...(fromIdentityId ? { fromIdentityId } : {}),
         toIdentity: recipient.handle,
         amount: numericAmount,
         category,

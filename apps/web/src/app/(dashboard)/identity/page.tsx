@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { PageHeader, Skeleton } from '@/components/ui'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import ProofManageWorkspace from '@/components/proof/ProofManageWorkspace'
-import TrustReputationWorkspace from '@/components/trust/TrustReputationWorkspace'
+import PersonalReputationWorkspace from '@/components/trust/PersonalReputationWorkspace'
 
 type IdentityTab = 'proof' | 'reputation'
 
@@ -39,10 +39,10 @@ function IdentityHub() {
               Verify a Proof
             </Link>
             <Link
-              href="/proof/"
+              href={tab === 'reputation' ? '/trust/reputation/' : '/proof/'}
               className="rounded-lg border border-gray-800 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-300 hover:border-gray-700 hover:text-white"
             >
-              Public Directory
+              {tab === 'reputation' ? 'Public Leaderboard' : 'Public Directory'}
             </Link>
           </div>
         }
@@ -72,7 +72,11 @@ function IdentityHub() {
         ))}
       </div>
 
-      {tab === 'proof' ? <ProofManageWorkspace embedded /> : <TrustReputationWorkspace embedded />}
+      {tab === 'proof' ? (
+        <ProofManageWorkspace embedded />
+      ) : (
+        <PersonalReputationWorkspace onOpenProofTab={() => switchTab('proof')} />
+      )}
     </div>
   )
 }

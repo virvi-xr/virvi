@@ -1096,46 +1096,178 @@ export async function getTrustStats() {
   }
 }
 
-export async function getMyTrustOverview(userId: string) {
-  const [ident] = await db
-    .select()
+export async function getMyTrustOverview(userId: string, selectedIdentityId?: string) {
+  const ownedIdentities = await db
+    .select({
+      id: identities.id,
+      urn: identities.urn,
+      handle: identities.handle,
+      displayName: identities.displayName,
+      avatarUrl: identities.avatarUrl,
+    })
     .from(identities)
-    .where(eq(identities.ownerUserId, userId))
+    .where(and(eq(identities.ownerUserId, userId), eq(identities.status, 'active')))
     .orderBy(identities.createdAt)
-    .limit(1)
 
-  if (!ident) {
-    return { hasIdentity: false as const, profile: null, newlyAwardedCount: 0, newlyAwardedDharma: 0 }
+  if (ownedIdentities.length === 0) {
+    return {
+      hasIdentity: false as const,
+      identities: [] as Array<{
+        id: string
+        urn: string
+        handle: string
+        displayName: string
+        avatarUrl: string | null
+      }>,
+      profile: null,
+      newlyAwardedCount: 0,
+      newlyAwardedDharma: 0,
+      rules: TRUST_RULES,
+    }
   }
+
+  const ident =
+    selectedIdentityId && UUID_RE.test(selectedIdentityId)
+      ? (ownedIdentities.find((row) => row.id === selectedIdentityId) ?? ownedIdentities[0])
+      : ownedIdentities[0]
 
   const sync = await syncContributionsForIdentity(ident.id)
   const profile = await getTrustProfile(ident.id)
   const windowStart = new Date(Date.now() - TRUST_RULES.pairwiseWindowDays * 86_400_000)
-  const pairRows = await db
-    .select({
-      toIdentityId: trustLedgerEvents.toIdentityId,
-      cnt: sql<number>`count(*)::int`,
-    })
-    .from(trustLedgerEvents)
-    .where(
-      and(
-        eq(trustLedgerEvents.kind, 'karma_gift'),
-        eq(trustLedgerEvents.fromIdentityId, ident.id),
-        gte(trustLedgerEvents.createdAt, windowStart),
+
+  const [
+    pairRows,
+    receivedRows,
+    sentRows,
+    awardRows,
+    categoryRows,
+    recentContributionRows,
+    leaderboard,
+  ] = await Promise.all([
+    db
+      .select({
+        toIdentityId: trustLedgerEvents.toIdentityId,
+        cnt: sql<number>`count(*)::int`,
+      })
+      .from(trustLedgerEvents)
+      .where(
+        and(
+          eq(trustLedgerEvents.kind, 'karma_gift'),
+          eq(trustLedgerEvents.fromIdentityId, ident.id),
+          gte(trustLedgerEvents.createdAt, windowStart),
+        ),
+      )
+      .groupBy(trustLedgerEvents.toIdentityId),
+    db
+      .select()
+      .from(trustLedgerEvents)
+      .where(and(eq(trustLedgerEvents.kind, 'karma_gift'), eq(trustLedgerEvents.toIdentityId, ident.id)))
+      .orderBy(desc(trustLedgerEvents.createdAt))
+      .limit(25),
+    db
+      .select()
+      .from(trustLedgerEvents)
+      .where(and(eq(trustLedgerEvents.kind, 'karma_gift'), eq(trustLedgerEvents.fromIdentityId, ident.id)))
+      .orderBy(desc(trustLedgerEvents.createdAt))
+      .limit(25),
+    db
+      .select()
+      .from(trustLedgerEvents)
+      .where(and(eq(trustLedgerEvents.kind, 'contribution_award'), eq(trustLedgerEvents.toIdentityId, ident.id)))
+      .orderBy(desc(trustLedgerEvents.createdAt))
+      .limit(25),
+    db
+      .select({
+        category: trustLedgerEvents.category,
+        totalKarma: sql<number>`coalesce(sum(${trustLedgerEvents.karmaAmount}), 0)::double precision`,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(trustLedgerEvents)
+      .where(and(eq(trustLedgerEvents.kind, 'karma_gift'), eq(trustLedgerEvents.toIdentityId, ident.id)))
+      .groupBy(trustLedgerEvents.category),
+    db
+      .select({ sourceKey: trustLedgerEvents.sourceKey })
+      .from(trustLedgerEvents)
+      .where(
+        and(
+          eq(trustLedgerEvents.toIdentityId, ident.id),
+          eq(trustLedgerEvents.kind, 'contribution_award'),
+          gte(trustLedgerEvents.createdAt, windowStart),
+        ),
       ),
-    )
-    .groupBy(trustLedgerEvents.toIdentityId)
+    getTrustLeaderboard({ limit: 100 }),
+  ])
+
+  const [historyReceived, historySent, historyAwards] = await Promise.all([
+    formatLedgerRows(receivedRows),
+    formatLedgerRows(sentRows),
+    formatLedgerRows(awardRows),
+  ])
 
   const recentRecipientCounts30d: Record<string, number> = {}
   for (const row of pairRows) {
     recentRecipientCounts30d[row.toIdentityId] = Number(row.cnt)
   }
 
+  const karmaByCategory = categoryRows
+    .map((r) => {
+      const cat = normalizeTrustCategory(r.category)
+      return {
+        category: cat,
+        label: TRUST_GIFT_CATEGORY_LABELS[cat],
+        totalKarma: round4(Number(r.totalKarma ?? 0)),
+        count: Number(r.count ?? 0),
+      }
+    })
+    .filter((r) => r.count > 0)
+    .sort((a, b) => b.totalKarma - a.totalKarma)
+
+  const rankIndex = leaderboard.entries.findIndex((e) => e.id === ident.id)
+  const standing = {
+    rank: rankIndex >= 0 ? rankIndex + 1 : null,
+    totalIdentities: leaderboard.total,
+  }
+
+  const hostedEventsMonthlyUsed = recentContributionRows.filter((r) => r.sourceKey?.startsWith('hosted_event:')).length
+  const beatsMonthlyUsed = recentContributionRows.filter((r) => r.sourceKey?.startsWith('beat_attendance:')).length
+
+  const quotas = {
+    hostedEventsMonthly: {
+      used: hostedEventsMonthlyUsed,
+      cap: TRUST_RULES.awards.hostedEventMonthlyCap,
+      reward: TRUST_RULES.awards.hostedEventInDeployedSpace,
+    },
+    beatsMonthly: {
+      used: beatsMonthlyUsed,
+      cap: TRUST_RULES.awards.beatAttendanceMonthlyCap,
+      reward: TRUST_RULES.awards.beatAttendance,
+    },
+    deployedSpaces: {
+      used: Math.min(TRUST_RULES.awards.deployedSpaceCap, profile?.signals.deployedSpacesCount ?? 0),
+      cap: TRUST_RULES.awards.deployedSpaceCap,
+      reward: TRUST_RULES.awards.deployedSpace,
+    },
+    externalBindings: {
+      used: Math.min(TRUST_RULES.awards.externalBindingCap, profile?.signals.activeBindingsCount ?? 0),
+      cap: TRUST_RULES.awards.externalBindingCap,
+      reward: TRUST_RULES.awards.externalBinding,
+      genesisReward: TRUST_RULES.awards.genesisAnchoredBinding,
+    },
+  }
+
   return {
     hasIdentity: true as const,
+    identities: ownedIdentities,
     profile,
     newlyAwardedCount: sync.newlyAwardedCount,
     newlyAwardedDharma: sync.newlyAwardedDharma,
     recentRecipientCounts30d,
+    standing,
+    karmaByCategory,
+    quotas,
+    historyReceived,
+    historySent,
+    historyAwards,
+    rules: TRUST_RULES,
   }
 }

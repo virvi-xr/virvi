@@ -146,12 +146,52 @@ export interface TrustStatsData {
   recentGifts: TrustLedgerEntry[]
 }
 
+export interface MyTrustIdentityOption {
+  id: string
+  urn: string
+  handle: string
+  displayName: string
+  avatarUrl: string | null
+}
+
+export interface TrustCategorySummary {
+  category: TrustGiftCategory
+  label: string
+  totalKarma: number
+  count: number
+}
+
+export interface TrustQuotaItem {
+  used: number
+  cap: number
+  reward: number
+  genesisReward?: number
+}
+
+export interface MyTrustQuotas {
+  hostedEventsMonthly: TrustQuotaItem
+  beatsMonthly: TrustQuotaItem
+  deployedSpaces: TrustQuotaItem
+  externalBindings: TrustQuotaItem
+}
+
 export interface MyTrustOverview {
   hasIdentity: boolean
+  identities?: MyTrustIdentityOption[]
   profile: TrustProfileData | null
   newlyAwardedCount: number
   newlyAwardedDharma: number
   recentRecipientCounts30d?: Record<string, number>
+  standing?: {
+    rank: number | null
+    totalIdentities: number
+  }
+  karmaByCategory?: TrustCategorySummary[]
+  quotas?: MyTrustQuotas
+  historyReceived?: TrustLedgerEntry[]
+  historySent?: TrustLedgerEntry[]
+  historyAwards?: TrustLedgerEntry[]
+  rules?: TrustStatsData['rules']
 }
 
 async function trustJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -189,23 +229,24 @@ export function fetchTrustProfile(handleOrUrn: string): Promise<TrustProfileData
   return trustJson(`/api/trust/profiles/${encodeURIComponent(handleOrUrn)}`)
 }
 
-export function fetchMyTrustOverview(token: string): Promise<MyTrustOverview> {
-  return trustJson('/api/trust/me', {
+export function fetchMyTrustOverview(token: string, identityId?: string): Promise<MyTrustOverview> {
+  const query = identityId ? `?identityId=${encodeURIComponent(identityId)}` : ''
+  return trustJson(`/api/trust/me${query}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
 }
 
-export function syncMyTrustContributions(token: string): Promise<MyTrustOverview> {
+export function syncMyTrustContributions(token: string, identityId?: string): Promise<MyTrustOverview> {
   return trustJson('/api/trust/sync-contributions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-    body: JSON.stringify({}),
+    body: JSON.stringify(identityId ? { identityId } : {}),
   })
 }
 
 export function sendKarmaGift(
   token: string,
-  input: { toIdentity: string; amount: number; category: TrustGiftCategory; reason: string },
+  input: { fromIdentityId?: string; toIdentity: string; amount: number; category: TrustGiftCategory; reason: string },
 ): Promise<{
   gift: TrustLedgerEntry
   senderDharma: number

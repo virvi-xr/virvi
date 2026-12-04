@@ -11,7 +11,9 @@ import {
 } from '../trust/service.js'
 import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const PUBLIC_RATE_LIMIT = { max: 60, timeWindow: '1 minute' }
 const GIFT_RATE_LIMIT = { max: 20, timeWindow: '1 minute' }
@@ -70,35 +72,66 @@ export default async function trustRoutes(app: FastifyInstance) {
 
   // ── Authenticated Participant Endpoints ───────────────────────────────────
 
-  app.get('/me', { preHandler: [requireInteractiveAccount] }, async (request, reply) => {
-    try {
-      return reply.send(await getMyTrustOverview(request.user.id))
-    } catch (err) {
-      return handleTrustError(err, reply)
-    }
-  })
-
-  app.post('/sync-contributions', { preHandler: [requireInteractiveAccount], config: { rateLimit: GIFT_RATE_LIMIT } }, async (request, reply) => {
-    try {
-      const [ident] = await db
-        .select({ id: identities.id })
-        .from(identities)
-        .where(eq(identities.ownerUserId, request.user.id))
-        .orderBy(identities.createdAt)
-        .limit(1)
-      if (!ident) {
-        return reply.status(404).send({
-          error: 'proof_identity_required',
-          message: 'Create a free Virvi Proof identity first to earn Dharma from contributions.',
-        })
+  app.get<{ Querystring: { identityId?: string } }>(
+    '/me',
+    { preHandler: [requireInteractiveAccount] },
+    async (request, reply) => {
+      try {
+        return reply.send(await getMyTrustOverview(request.user.id, request.query?.identityId))
+      } catch (err) {
+        return handleTrustError(err, reply)
       }
-      const sync = await syncContributionsForIdentity(ident.id)
-      const overview = await getMyTrustOverview(request.user.id)
-      return reply.send({ ...overview, newlyAwardedCount: sync.newlyAwardedCount, newlyAwardedDharma: sync.newlyAwardedDharma })
-    } catch (err) {
-      return handleTrustError(err, reply)
-    }
-  })
+    },
+  )
+
+  app.post<{ Body: { identityId?: string } }>(
+    '/sync-contributions',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: GIFT_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const requestedId = typeof request.body?.identityId === 'string' ? request.body.identityId : undefined
+        let ident: { id: string } | undefined
+        if (requestedId && UUID_RE.test(requestedId)) {
+          const [matched] = await db
+            .select({ id: identities.id })
+            .from(identities)
+            .where(
+              and(
+                eq(identities.id, requestedId),
+                eq(identities.ownerUserId, request.user.id),
+                eq(identities.status, 'active'),
+              ),
+            )
+            .limit(1)
+          ident = matched
+        }
+        if (!ident) {
+          const [fallback] = await db
+            .select({ id: identities.id })
+            .from(identities)
+            .where(and(eq(identities.ownerUserId, request.user.id), eq(identities.status, 'active')))
+            .orderBy(identities.createdAt)
+            .limit(1)
+          ident = fallback
+        }
+        if (!ident) {
+          return reply.status(404).send({
+            error: 'proof_identity_required',
+            message: 'Create a free Virvi Proof identity first to earn Dharma from contributions.',
+          })
+        }
+        const sync = await syncContributionsForIdentity(ident.id)
+        const overview = await getMyTrustOverview(request.user.id, ident.id)
+        return reply.send({
+          ...overview,
+          newlyAwardedCount: sync.newlyAwardedCount,
+          newlyAwardedDharma: sync.newlyAwardedDharma,
+        })
+      } catch (err) {
+        return handleTrustError(err, reply)
+      }
+    },
+  )
 
   app.post<{
     Body: {
