@@ -731,22 +731,28 @@ function ContractsContent() {
                             {busyAction ? 'Deploying…' : `Deploy Free on ${detail.chainLabel} (Admin)`}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          disabled={busyAction || !confirmImmutable || (config?.creditCents ?? 0) < detail.quote.amountCents}
-                          onClick={() => handleDeploy(detail, 'credit')}
-                          className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-                        >
-                          {busyAction
-                            ? 'Deploying…'
-                            : `Deploy with Virvi Credit (${formatUsd(config?.creditCents ?? 0)} available)`}
-                        </button>
+                        {(config?.creditCents ?? 0) > 0 && (
+                          <button
+                            type="button"
+                            disabled={busyAction || !confirmImmutable || (config?.creditCents ?? 0) < detail.quote.amountCents}
+                            onClick={() => handleDeploy(detail, 'credit')}
+                            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {busyAction
+                              ? 'Deploying…'
+                              : `Use Account Credit ($${((config?.creditCents ?? 0) / 100).toFixed(2)} available)`}
+                          </button>
+                        )}
                         {config?.cardCheckoutEnabled && (
                           <button
                             type="button"
                             disabled={busyAction || !confirmImmutable}
                             onClick={() => handleDeploy(detail, 'card')}
-                            className="rounded-lg border border-gray-700 bg-gray-800 px-4 py-2 text-xs font-semibold text-white hover:bg-gray-700 disabled:opacity-50"
+                            className={`rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
+                              config?.isAdmin
+                                ? 'border border-gray-700 bg-gray-800 hover:bg-gray-700'
+                                : 'bg-blue-600 hover:bg-blue-500'
+                            }`}
                           >
                             Pay {formatUsd(detail.quote.amountCents)} by Card (Stripe)
                           </button>
@@ -1765,27 +1771,33 @@ function ContractsContent() {
                           {busyAction ? 'Deploying…' : `Deploy Free on ${createdDraft.chainLabel} (Admin)`}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={
-                          busyAction ||
-                          !confirmImmutable ||
-                          !config?.deployerReady ||
-                          (config?.creditCents ?? 0) < createdDraft.quote.amountCents
-                        }
-                        onClick={() => handleDeploy(createdDraft, 'credit')}
-                        className="rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
-                      >
-                        {busyAction
-                          ? 'Deploying…'
-                          : `Deploy with Virvi Credit (${formatUsd(config?.creditCents ?? 0)} avail)`}
-                      </button>
+                      {(config?.creditCents ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          disabled={
+                            busyAction ||
+                            !confirmImmutable ||
+                            !config?.deployerReady ||
+                            (config?.creditCents ?? 0) < createdDraft.quote.amountCents
+                          }
+                          onClick={() => handleDeploy(createdDraft, 'credit')}
+                          className="rounded-lg bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                        >
+                          {busyAction
+                            ? 'Deploying…'
+                            : `Use Account Credit ($${((config?.creditCents ?? 0) / 100).toFixed(2)} avail)`}
+                        </button>
+                      )}
                       {config?.cardCheckoutEnabled && (
                         <button
                           type="button"
                           disabled={busyAction || !confirmImmutable || !config?.deployerReady}
                           onClick={() => handleDeploy(createdDraft, 'card')}
-                          className="rounded-lg border border-blue-700 bg-blue-950/60 px-4 py-2.5 text-xs font-semibold text-blue-100 hover:bg-blue-900/60 disabled:opacity-50"
+                          className={`rounded-lg px-4 py-2.5 text-xs font-semibold disabled:opacity-50 ${
+                            config?.isAdmin
+                              ? 'border border-blue-700 bg-blue-950/60 text-blue-100 hover:bg-blue-900/60'
+                              : 'bg-blue-600 text-white hover:bg-blue-500'
+                          }`}
                         >
                           Pay {formatUsd(createdDraft.quote.amountCents)} by Card (Stripe)
                         </button>

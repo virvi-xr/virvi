@@ -174,7 +174,7 @@ export default function TrustHubPage() {
                     • <strong className="text-gray-200">Pay-Back-Then-Split Waterfalls (Live)</strong> — repay upfront
                     production or sponsorship costs first in MANA, POL, ETH, or USDC, then auto-split all remaining proceeds
                   </li>
-                  <li>• Flat $9 deployment (card or Virvi credit) — recipients auto-see splits in their dashboard</li>
+                  <li>• Flat $9 deployment (0% Virvi cut on proceeds) — recipients auto-see splits in their dashboard</li>
                 </ul>
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-3">

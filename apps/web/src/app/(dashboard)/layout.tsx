@@ -24,7 +24,7 @@ import { NotificationBell } from '@/components/NotificationBell'
 import { AssistantButton, useAssistantAccess, useAssistantOpenRequest, useAssistantShortcut } from '@/components/assistant/AssistantButton'
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import {
-  ArrowUpRightIcon, BookIcon, BugIcon, CalendarIcon, ChartIcon, ContractsIcon, GearIcon, GiftIcon, HangerIcon, LayersIcon, LockIcon,
+  BookIcon, BugIcon, CalendarIcon, ChartIcon, ContractsIcon, GearIcon, GiftIcon, HangerIcon, IdentityIcon, LayersIcon, LockIcon,
   MenuIcon, ScenesIcon, ShieldIcon, SparkleIcon,
 } from '@/components/icons'
 import { siteLinks } from '@/lib/site'
@@ -46,10 +46,12 @@ const WORKSPACE_ITEMS: NavItem[] = [
   { href: '/events', label: 'Events', icon: CalendarIcon, description: 'Events, Live Console and Streaming' },
   { href: '/rewards', label: 'Rewards', icon: GiftIcon, description: 'Drops, BEATs and Live Raffles' },
   { href: '/contracts', label: 'Contracts', icon: ContractsIcon, description: 'Revenue-sharing splits, waterfalls and BEAT tokens' },
+  { href: '/identity', label: 'Identity', icon: IdentityIcon, description: 'Virvi Proof cryptographic identity and community reputation' },
   { href: '/library', label: 'Library', icon: LayersIcon, description: 'My Library and the open-source Catalog' },
   { href: '/analytics', label: 'Analytics', icon: ChartIcon, description: 'Visitors, heatmaps and ad impressions' },
 ]
 
+const COLLECTION_ITEM: NavItem = { href: '/collection', label: 'My Collection', icon: HangerIcon, description: 'Your collected wearables, drops and BEATs' }
 const SYSTEM_ITEMS: NavItem[] = [{ href: '/settings', label: 'Settings', icon: GearIcon }]
 const ADMIN_ITEM: NavItem = { href: '/admin', label: 'Admin', icon: ShieldIcon }
 
@@ -84,7 +86,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const navSections = useMemo<NavSection[]>(() => {
     if (scenePass) return []
     const workspace = studioOn !== false || trial ? [DESIGN_STUDIO_ITEM, ...WORKSPACE_ITEMS] : WORKSPACE_ITEMS
-    const system = user?.role === 'admin' ? [...SYSTEM_ITEMS, ADMIN_ITEM] : SYSTEM_ITEMS
+    const systemBase = trial ? SYSTEM_ITEMS : [COLLECTION_ITEM, ...SYSTEM_ITEMS]
+    const system = user?.role === 'admin' ? [...systemBase, ADMIN_ITEM] : systemBase
     return [
       { label: 'Workspace', items: workspace },
       { label: 'System', items: system },
@@ -180,53 +183,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             })}
           </div>
         ))}
-
-        {/* Identity, Reputation & Personal Collection */}
-        {!scenePass && (
-          <div className="mt-3 border-t border-gray-800 pt-3">
-            <p className="px-3 pb-1.5 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Identity</p>
-            <Link
-              href={trial ? '/proof/' : '/proof/manage/'}
-              onClick={onNavigate}
-              title="Free cryptographic identity, passkeys, security keys & external account proofs"
-              className="mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
-            >
-              <span className="text-gray-500"><ShieldIcon size={16} /></span>
-              Virvi Proof
-            </Link>
-            <a
-              href="/trust/reputation/"
-              title="Cross-world Dharma & Karma community reputation anchored to Virvi Proof"
-              className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
-            >
-              <span>Reputation</span>
-              <span className="text-gray-600"><ArrowUpRightIcon size={14} /></span>
-            </a>
-            {!trial && (
-              <Link
-                href="/collection"
-                aria-current={navActive(pathname, '/collection') ? 'page' : undefined}
-                onClick={onNavigate}
-                title="Your collected wearables, drops and BEATs"
-                className={`mb-0.5 flex items-center gap-3 rounded-md px-3 py-1.5 text-sm transition-colors ${navActive(pathname, '/collection') ? 'bg-white/[0.05] text-white' : 'text-gray-400 hover:bg-white/[0.03] hover:text-white'}`}
-              >
-                <span className={navActive(pathname, '/collection') ? 'text-accent' : 'text-gray-500'}><HangerIcon size={16} /></span>
-                My Collection
-              </Link>
-            )}
-          </div>
-        )}
       </nav>
 
       {/* Compact public portal & help utility footer (always visible, whatever the session: LIV-66 §4) */}
       <div className="border-t border-gray-800 px-4 py-2.5 text-xs text-gray-400 space-y-2">
         {!scenePass && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <a href="/whats-on/" className="hover:text-white">What&apos;s on</a>
             <span className="text-gray-700" aria-hidden="true">·</span>
             <a href="/cities/" className="hover:text-white">Virvi City</a>
             <span className="text-gray-700" aria-hidden="true">·</span>
-            <a href="/trust/" title="Virvi Trust overview, verifiable builds & continuity" className="hover:text-white">Trust</a>
+            <a href="/trust/" title="Virvi Trust overview, verifiable builds & continuity" className="hover:text-white">Virvi Trust</a>
           </div>
         )}
         <div className="flex items-center gap-4">
