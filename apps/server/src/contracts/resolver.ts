@@ -1,20 +1,47 @@
-import { ZeroAddress, ensNormalize, getAddress } from 'ethers'
-import { ensResolver } from '../beats/recipient.js'
+import { Contract, ZeroAddress, ensNormalize, getAddress } from 'ethers'
+import { ensProvider, ensResolver } from '../beats/recipient.js'
 import { ContractsError } from './validation.js'
 
 /**
  * Resolves a recipient input for a split contract (LIV-164):
  * - Standard 0x EVM wallet address
- * - Decentraland name (e.g. `alice.dcl.eth` or plain `alice` -> tries `alice.dcl.eth` via Ethereum mainnet ENS)
+ * - Decentraland name (e.g. `alice.dcl.eth` or plain `alice` -> on-chain DCLRegistrar `getOwnerOf` + ENS fallback)
  * - ENS name (e.g. `alice.eth`)
  *
- * Uses the same CCIP-Read-disabled Ethereum mainnet ENS provider as BEATs (beats/recipient.ts) so lookups
- * cannot be abused for SSRF, and rejects invisible/zero-width spoofing characters.
+ * Uses pure on-chain Ethereum mainnet RPC calls (CCIP-Read-disabled ENS + Decentraland's DCLRegistrar contract
+ * at `0x2A187453064356c898cAe034EAed119E1663ACb8`) so lookups cannot be abused for SSRF, and rejects
+ * invisible/zero-width spoofing characters.
  */
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
 const INVISIBLE_RE = /[\u00AD\u200B\u2060\uFEFF]/
 const DCL_BARE_NAME_RE = /^[a-zA-Z0-9]{1,15}$/
+const DCL_REGISTRAR_ADDRESS = '0x2A187453064356c898cAe034EAed119E1663ACb8'
+const DCL_REGISTRAR_ABI = ['function getOwnerOf(string _subdomain) view returns (address)']
+
+let _dclResolverOverride: ((subdomain: string) => Promise<string | null>) | null = null
+
+export function setDclNameResolverForTest(fn: ((subdomain: string) => Promise<string | null>) | null): void {
+  _dclResolverOverride = fn
+}
+
+async function resolveDclRegistrarOwner(subdomain: string): Promise<string | null> {
+  if (_dclResolverOverride) return _dclResolverOverride(subdomain)
+  const registrar = new Contract(DCL_REGISTRAR_ADDRESS, DCL_REGISTRAR_ABI, ensProvider())
+  try {
+    const owner = await registrar.getOwnerOf(subdomain)
+    if (typeof owner === 'string' && ADDRESS_RE.test(owner) && owner.toLowerCase() !== ZeroAddress.toLowerCase()) {
+      return getAddress(owner)
+    }
+    return null
+  } catch (err: any) {
+    const msg = `${err?.reason ?? ''} ${err?.shortMessage ?? ''} ${err?.message ?? ''}`.toLowerCase()
+    if (msg.includes('not registered') || err?.code === 'CALL_EXCEPTION') {
+      return null
+    }
+    throw err
+  }
+}
 
 export interface ResolvedRecipientResult {
   address: string
@@ -74,11 +101,23 @@ export async function resolveSplitRecipientInput(rawInput: unknown): Promise<Res
     throw new ContractsError(400, 'invalid_recipient', `"${text}" is not a valid ENS or Decentraland name.`)
   }
 
-  let resolved: string | null
+  let resolved: string | null = null
   try {
     resolved = await ensResolver.resolve(normalizedName)
   } catch {
-    throw new ContractsError(503, 'ens_unavailable', 'Could not resolve that name right now. Try again or paste the 0x address directly.')
+    if (source !== 'dcl') {
+      throw new ContractsError(503, 'ens_unavailable', 'Could not resolve that name right now. Try again or paste the 0x address directly.')
+    }
+  }
+
+  // Decentraland names (*.dcl.eth) live on-chain in Decentraland's DCLRegistrar contract (standard ENS returns null).
+  if ((!resolved || resolved.toLowerCase() === ZeroAddress.toLowerCase()) && source === 'dcl') {
+    const subdomain = normalizedName.slice(0, -'.dcl.eth'.length)
+    try {
+      resolved = await resolveDclRegistrarOwner(subdomain)
+    } catch {
+      throw new ContractsError(503, 'ens_unavailable', 'Could not resolve that Decentraland name right now. Try again or paste the 0x address directly.')
+    }
   }
 
   if (!resolved || resolved.toLowerCase() === ZeroAddress.toLowerCase()) {

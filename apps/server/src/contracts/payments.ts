@@ -18,7 +18,7 @@ import { ContractsError, buildSplitV2Params } from './validation.js'
  */
 
 const CHECKOUT_TTL_MS = 31 * 60_000
-const appUrl = (path: string) => `${config.publicUrl.replace(/\/+$/, '')}${path}`
+const appUrl = (path: string) => `${config.webAppUrl.replace(/\/+$/, '')}${path}`
 
 export type SplitPayMethod = 'card' | 'credit'
 
@@ -286,6 +286,7 @@ export async function checkoutAndDeploySplit(
       expires_at: expiresAt,
     })
   } catch (err) {
+    console.error('[contracts] checkout session failed:', err instanceof Error ? err.message : err)
     await db.delete(splitContractPayments).where(eq(splitContractPayments.id, pay.id))
     throw new ContractsError(502, 'stripe_error', 'Could not start card checkout. Please try again.')
   }

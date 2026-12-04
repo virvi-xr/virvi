@@ -180,9 +180,36 @@ function ContractsContent() {
     if (paymentQuery === 'cancelled') {
       setNotice('Card checkout was cancelled. Your draft split is saved below if you want to finish deploying later.')
     } else if (paymentQuery && selectedId) {
-      setNotice('Payment received — confirming on-chain deployment. Refresh in a few seconds if status is still Deploying.')
+      setNotice('Payment received — confirming on-chain deployment automatically…')
     }
   }, [paymentQuery, selectedId])
+
+  useEffect(() => {
+    if (!selectedId || !detail) return
+    if (detail.status !== 'payment_pending' && detail.status !== 'deploying') return
+    let ticks = 0
+    const timer = window.setInterval(() => {
+      ticks += 1
+      if (ticks > 20) {
+        window.clearInterval(timer)
+        return
+      }
+      void api
+        .getSplitContract(selectedId)
+        .then((res) => {
+          setDetail(res.contract)
+          if (res.contract.status === 'deployed') {
+            setNotice(`Deployed immutable split contract at ${res.contract.contractAddress}!`)
+            void loadChainState(res.contract.id)
+            window.clearInterval(timer)
+          } else if (res.contract.status === 'failed') {
+            window.clearInterval(timer)
+          }
+        })
+        .catch(() => {})
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [selectedId, detail, api, loadChainState])
 
   const totalBps = useMemo(() => {
     let sum = 0

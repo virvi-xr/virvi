@@ -284,7 +284,23 @@ export async function ensureCustomer(userId: string, email: string | null | unde
   const sub = await db.query.subscriptions.findFirst({
     where: eq(subscriptions.userId, userId),
   })
-  if (sub?.stripeCustomerId) return sub.stripeCustomerId
+  if (sub?.stripeCustomerId) {
+    // Verify the stored customer still exists in the active Stripe account/mode (e.g. test->live migration or deleted customer).
+    if (typeof stripe.customers?.retrieve !== 'function') {
+      return sub.stripeCustomerId
+    }
+    try {
+      const existing = await stripe.customers.retrieve(sub.stripeCustomerId)
+      if (!existing?.deleted) return sub.stripeCustomerId
+    } catch (err: any) {
+      const code = err?.code || err?.raw?.code
+      const msg = typeof err?.message === 'string' ? err.message : ''
+      if (code !== 'resource_missing' && !msg.includes('No such customer')) {
+        throw err
+      }
+      console.warn(`[billing] stored Stripe customer ${sub.stripeCustomerId} is missing in current Stripe mode; creating a fresh customer`)
+    }
+  }
 
   const customer = await stripe.customers.create({
     email: email || undefined,

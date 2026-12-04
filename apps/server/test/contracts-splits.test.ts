@@ -2,8 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ZeroAddress, getAddress } from 'ethers'
 import { buildApp } from '../src/app.js'
 import { db } from '../src/db/connection.js'
-import { splitContracts, userAuthMethods, users } from '../src/db/schema.js'
+import { splitContracts, subscriptions, userAuthMethods, users } from '../src/db/schema.js'
 import { addCredit, creditBalance } from '../src/studio/credit.js'
+import { ensureCustomer, setStripe } from '../src/integrations/stripe.js'
 import { ensResolver } from '../src/beats/recipient.js'
 import {
   PUSH_SPLIT_FACTORY_V2_2,
@@ -20,7 +21,7 @@ import {
   parsePercentToBps,
   validateSplitRecipients,
 } from '../src/contracts/validation.js'
-import { resolveSplitRecipientInput } from '../src/contracts/resolver.js'
+import { resolveSplitRecipientInput, setDclNameResolverForTest } from '../src/contracts/resolver.js'
 import { setContractsChainClientForTest, type ContractsChainClient } from '../src/contracts/chain-client.js'
 import { eq } from 'drizzle-orm'
 
@@ -376,5 +377,60 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
       headers: { authorization: `Bearer ${ownerToken}` },
     })
     expect(delRes.statusCode).toBe(204)
+  })
+
+  it('resolves Decentraland .dcl.eth and bare names via on-chain DCLRegistrar fallback when ENS returns null', async () => {
+    const origResolve = ensResolver.resolve
+    ensResolver.resolve = async () => null
+    setDclNameResolverForTest(async (sub) => (sub === 'unknower' ? ADDR_A : null))
+    try {
+      const bare = await resolveSplitRecipientInput('Unknower')
+      expect(bare).toEqual({ address: ADDR_A, inputLabel: 'unknower.dcl.eth', resolvedSource: 'dcl' })
+      const full = await resolveSplitRecipientInput('unknower.dcl.eth')
+      expect(full).toEqual({ address: ADDR_A, inputLabel: 'unknower.dcl.eth', resolvedSource: 'dcl' })
+      await expect(resolveSplitRecipientInput('unknownname.dcl.eth')).rejects.toThrow(/does not resolve/i)
+    } finally {
+      ensResolver.resolve = origResolve
+      setDclNameResolverForTest(null)
+    }
+  })
+
+  it('ensureCustomer self-heals a stale or deleted Stripe customer ID (e.g. test->live switch)', async () => {
+    await db.insert(subscriptions).values({
+      userId: outsiderId,
+      stripeCustomerId: 'cus_stale_test_id',
+      tier: 'studio',
+      status: 'active',
+    })
+    let createdCount = 0
+    setStripe({
+      customers: {
+        retrieve: async (id: string) => {
+          if (id === 'cus_stale_test_id') {
+            const err: any = new Error(`No such customer: '${id}'`)
+            err.code = 'resource_missing'
+            throw err
+          }
+          return { id, deleted: false }
+        },
+        create: async () => {
+          createdCount += 1
+          return { id: 'cus_fresh_live_123' }
+        },
+      },
+    })
+    try {
+      const custId = await ensureCustomer(outsiderId, 'outsider@virvi.test')
+      expect(custId).toBe('cus_fresh_live_123')
+      expect(createdCount).toBe(1)
+      const [row] = await db.select().from(subscriptions).where(eq(subscriptions.userId, outsiderId)).limit(1)
+      expect(row?.stripeCustomerId).toBe('cus_fresh_live_123')
+      // Second call reuses the verified live customer without recreating
+      const second = await ensureCustomer(outsiderId, 'outsider@virvi.test')
+      expect(second).toBe('cus_fresh_live_123')
+      expect(createdCount).toBe(1)
+    } finally {
+      setStripe(null)
+    }
   })
 })
