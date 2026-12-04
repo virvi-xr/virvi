@@ -5,7 +5,7 @@ import { ShieldIcon } from '@/components/icons'
 export const metadata: Metadata = {
   title: 'Virvi Trust — Cryptographic Identity, Reputation, Split Contracts & Verifiable Builds',
   description:
-    'Everything that makes Virvi verifiable and lock-in-free: free Virvi Proof cryptographic identities, cross-world Dharma & Karma community reputation, upcoming immutable split contracts, reproducible builds, and customer-owned backups.',
+    'Everything that makes Virvi verifiable and lock-in-free: free Virvi Proof cryptographic identities, cross-world Dharma & Karma community reputation, immutable 0xSplits v2.2 revenue-sharing split contracts, reproducible builds, and customer-owned backups.',
 }
 
 const REPO = 'https://github.com/virvi-xr/virvi'
@@ -24,6 +24,9 @@ export default function TrustHubPage() {
             </Link>
             <Link href="/trust/reputation/" className="hover:text-white">
               Reputation
+            </Link>
+            <Link href="/contracts/" className="hover:text-white">
+              Split Contracts
             </Link>
             <Link href="/transparency/" className="hover:text-white">
               Transparency
@@ -142,36 +145,52 @@ export default function TrustHubPage() {
             </article>
 
             {/* 3. Revenue-Sharing & Split Contracts */}
-            <article className="flex flex-col justify-between rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
+            <article className="flex flex-col justify-between rounded-2xl border border-indigo-900/60 bg-gray-900/70 p-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-lg font-semibold text-white">Revenue-Sharing &amp; Split Contracts</h3>
-                  <span className="rounded-full border border-amber-800/80 bg-amber-950/60 px-2.5 py-0.5 text-[11px] font-medium text-amber-200">
-                    Coming soon
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                      Live
+                    </span>
+                    <span className="rounded-full border border-indigo-800 bg-indigo-950/70 px-2.5 py-0.5 text-[11px] font-medium text-indigo-200">
+                      0% Virvi Cut
+                    </span>
+                  </div>
                 </div>
                 <p className="mt-3 text-sm leading-relaxed text-gray-300">
-                  Deploy immutable on-chain split and waterfall contracts so collaborators, wearable designers, and
-                  sponsors get paid automatically without anyone holding the money by hand. Built on audited split
-                  protocols (Polygon &amp; Base) with no admin keys and zero Virvi cut of proceeds.
+                  Deploy immutable on-chain split contracts on <strong className="text-white">Polygon</strong> and{' '}
+                  <strong className="text-white">Base</strong> so collaborators, wearable designers, and sponsors get
+                  paid automatically without anyone holding funds by hand. Powered by audited{' '}
+                  <strong className="text-white">0xSplits v2.2 PushSplit</strong> with no admin keys and zero Virvi cut
+                  of proceeds.
                 </p>
                 <ul className="mt-4 space-y-1.5 text-xs text-gray-400">
-                  <li>• Beneficiary Splits — fixed percentage payouts for wearable sales, collabs &amp; tips</li>
-                  <li>• Pay-Back-Then-Split Waterfalls — recoup upfront production costs, then split profits</li>
-                  <li>• Anyone can trigger distribution; immutable recipients once deployed</li>
+                  <li>
+                    • <strong className="text-gray-200">Beneficiary Splits (Live)</strong> — 2–50 recipients, DCL &amp;
+                    ENS resolution, exact 2-decimal percentages, QR codes &amp; one-click Distribute
+                  </li>
+                  <li>
+                    • <strong className="text-gray-200">Pay-Back-Then-Split Waterfalls (Coming next)</strong> — recoup
+                    upfront production costs first, then split profits
+                  </li>
+                  <li>• Flat $9 deployment (card or Virvi credit) — recipients auto-see splits in their dashboard</li>
                 </ul>
               </div>
-              <div className="mt-6 flex flex-wrap items-center gap-3 text-xs">
-                <span className="rounded-lg border border-gray-800 bg-gray-950/80 px-3.5 py-2 text-gray-400">
-                  In development for Polygon &amp; Base
-                </span>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <Link
+                  href="/contracts/"
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                >
+                  Open Split Contracts →
+                </Link>
                 <a
                   href={REPO}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-blue-300 underline underline-offset-2 hover:text-white"
+                  className="text-xs text-blue-300 underline underline-offset-2 hover:text-white"
                 >
-                  Follow open-source progress on GitHub
+                  Inspect open-source code
                 </a>
               </div>
             </article>

@@ -181,7 +181,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         ))}
 
-        {/* Trust & Identity: Virvi Proof, upcoming split contracts, transparency & continuity */}
+        {/* Trust & Identity: Virvi Proof, split contracts, transparency & continuity */}
         {!scenePass && (
           <div className="mt-4 border-t border-gray-800 pt-4">
             <p className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.2em] text-gray-500">Trust</p>
@@ -204,7 +204,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </a>
             <a
               href="/trust/"
-              title="Virvi Proof, reputation, upcoming revenue-sharing split contracts, build transparency & continuity"
+              title="Virvi Proof, reputation, revenue-sharing split contracts, build transparency & continuity"
               className="mb-0.5 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.03] hover:text-white"
             >
               <span>Trust &amp; Contracts</span>
