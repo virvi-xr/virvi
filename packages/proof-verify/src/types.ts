@@ -62,6 +62,7 @@ export interface PublicKeyManifestCredential {
   createdAt: string
   revokedAt?: string | null
   revokeReason?: string | null
+  archivedAt?: string | null
 }
 
 export interface PublicKeyManifestEvent {
@@ -85,6 +86,7 @@ export interface PublicKeyManifestBinding {
   compromisedAt?: string | null
   compromiseNote?: string | null
   disputedAgainstBindingId?: string | null
+  archivedAt?: string | null
 }
 
 export interface PublicKeyManifestV1 {

@@ -30,6 +30,7 @@ export interface PublicProofCredential {
   revokedAt: string | null
   revokeReason: string | null
   revokedByCredentialId: string | null
+  archivedAt?: string | null
   createdAt: string
 }
 
@@ -50,6 +51,7 @@ export interface PublicProofBinding {
   revokedAt: string | null
   compromisedAt: string | null
   compromiseNote: string | null
+  archivedAt?: string | null
   createdAt: string
 }
 
@@ -699,13 +701,30 @@ export async function revokeBindingWithStepUp(
   identityId: string,
   bindingId: string,
   reason: string,
+  archive = false,
 ) {
   const stepUp = await performStepUp(token, identityId, 'binding_revoke', bindingId, 'binding')
   return proofJson(`/api/proof/identities/${encodeURIComponent(identityId)}/bindings/${encodeURIComponent(bindingId)}/revoke`, {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason }),
+    body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason, archive }),
   })
+}
+
+export async function setBindingArchived(
+  token: string,
+  identityId: string,
+  bindingId: string,
+  archived: boolean,
+) {
+  return proofJson<{ binding: PublicProofBinding }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/bindings/${encodeURIComponent(bindingId)}/archive`,
+    {
+      method: 'PATCH',
+      headers: authHeader(token),
+      body: JSON.stringify({ archived }),
+    },
+  )
 }
 
 export async function reportCompromisedBindingWithStepUp(
@@ -765,6 +784,7 @@ export async function revokeCredentialWithStepUp(
   identityId: string,
   credentialId: string,
   reason: string,
+  archive = false,
 ) {
   const stepUp = await performStepUp(token, identityId, 'credential_revoke', credentialId)
 
@@ -773,7 +793,23 @@ export async function revokeCredentialWithStepUp(
     {
       method: 'POST',
       headers: authHeader(token),
-      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason }),
+      body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, reason, archive }),
+    },
+  )
+}
+
+export async function setCredentialArchived(
+  token: string,
+  identityId: string,
+  credentialId: string,
+  archived: boolean,
+) {
+  return proofJson<{ credential: PublicProofCredential }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/${encodeURIComponent(credentialId)}/archive`,
+    {
+      method: 'PATCH',
+      headers: authHeader(token),
+      body: JSON.stringify({ archived }),
     },
   )
 }

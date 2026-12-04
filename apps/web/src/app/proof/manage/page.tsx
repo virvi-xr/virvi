@@ -17,6 +17,8 @@ import {
   reportCompromisedBindingWithStepUp,
   revokeBindingWithStepUp,
   revokeCredentialWithStepUp,
+  setBindingArchived,
+  setCredentialArchived,
   startExternalBindingWithStepUp,
   storageClassLabel,
   updateIdentityProfileWithStepUp,
@@ -59,6 +61,7 @@ export default function ProofManagePage() {
   const [uploadingMedia, setUploadingMedia] = useState<'avatar' | 'banner' | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<{ identityId: string; credentialId: string; label: string } | null>(null)
   const [revokeReason, setRevokeReason] = useState('')
+  const [revokeArchive, setRevokeArchive] = useState(false)
   const [quickOpenId, setQuickOpenId] = useState<string | null>(null)
   const [quickRecipient, setQuickRecipient] = useState('')
   const [quickPlatform, setQuickPlatform] = useState('')
@@ -188,13 +191,44 @@ export default function ProofManagePage() {
         revokeTarget.identityId,
         revokeTarget.credentialId,
         revokeReason.trim() || 'Revoked by identity controller',
+        revokeArchive,
       )
-      setNotice(`Revoked "${revokeTarget.label}" and appended a signed revocation event to the continuity log.`)
+      setNotice(
+        revokeArchive
+          ? `Revoked and archived "${revokeTarget.label}" (hidden from public profile cards; preserved in manifest.json and the SHA-384 continuity log).`
+          : `Revoked "${revokeTarget.label}" and appended a signed revocation event to the continuity log.`,
+      )
       setRevokeTarget(null)
       setRevokeReason('')
+      setRevokeArchive(false)
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to revoke credential')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleToggleCredentialArchive(
+    identityId: string,
+    credentialId: string,
+    label: string,
+    archived: boolean,
+  ) {
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await setCredentialArchived(token, identityId, credentialId, archived)
+      setNotice(
+        archived
+          ? `Archived "${label}" from your public profile cards (still preserved in manifest.json and the SHA-384 continuity log).`
+          : `Restored "${label}" to your public profile's Revoked Credentials section.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update credential archive state')
     } finally {
       setBusyId(null)
     }
@@ -378,10 +412,35 @@ export default function ProofManagePage() {
     setNotice(null)
     try {
       await revokeBindingWithStepUp(token, identityId, bindingId, 'Unbound by identity controller')
-      setNotice(`Unbound ${label} after fresh WebAuthn verification (historical record preserved).`)
+      setNotice(`Unbound ${label} after fresh WebAuthn verification (historical record preserved). You can archive it to hide it from your public profile cards.`)
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to revoke binding')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleToggleBindingArchive(
+    identityId: string,
+    bindingId: string,
+    label: string,
+    archived: boolean,
+  ) {
+    if (!token) return
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      await setBindingArchived(token, identityId, bindingId, archived)
+      setNotice(
+        archived
+          ? `Archived ${label} from your public profile cards (still preserved in manifest.json and the SHA-384 continuity log).`
+          : `Restored ${label} to your public profile's External Account Bindings list.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update binding archive state')
     } finally {
       setBusyId(null)
     }
@@ -839,11 +898,17 @@ export default function ProofManagePage() {
                     {/* Enrolled Credentials */}
                     <div className="mt-6">
                       <h4 className="text-sm font-semibold text-white">
-                        Signing Credentials ({activeCreds.length} active)
+                        Signing Credentials ({activeCreds.length} active
+                        {ident.credentials.some((c) => c.status === 'revoked' && c.archivedAt)
+                          ? ` · ${ident.credentials.filter((c) => c.status === 'revoked' && c.archivedAt).length} archived`
+                          : ''}
+                        )
                       </h4>
                       <p className="mt-1 text-xs text-gray-400">
                         Enroll a second independent key (e.g. a hardware security key or separate device-bound key)
                         before rotating or revoking. Two devices sharing one synced passkey are not independent factors.
+                        Revoked keys can be archived to hide them from your public profile cards while remaining in
+                        manifest.json and the SHA-384 continuity log.
                       </p>
 
                       <div className="mt-3 space-y-2">
@@ -877,12 +942,17 @@ export default function ProofManagePage() {
                                     Revoked
                                   </span>
                                 )}
+                                {c.status === 'revoked' && c.archivedAt && (
+                                  <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
+                                    Archived (Hidden on Profile)
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
                                 {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
                               </p>
                             </div>
-                            {c.status === 'active' && (
+                            {c.status === 'active' ? (
                               <button
                                 type="button"
                                 disabled={isBusy || activeCreds.length <= 1}
@@ -894,10 +964,22 @@ export default function ProofManagePage() {
                                 onClick={() => {
                                   setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
                                   setRevokeReason('')
+                                  setRevokeArchive(false)
                                 }}
                                 className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 {activeCreds.length <= 1 ? 'Last Active Key' : 'Revoke'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handleToggleCredentialArchive(ident.id, c.id, c.label, !c.archivedAt)
+                                }
+                                className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                              >
+                                {c.archivedAt ? 'Show on Profile' : 'Archive'}
                               </button>
                             )}
                           </div>
@@ -928,6 +1010,19 @@ export default function ProofManagePage() {
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
+                          <label className="flex items-start gap-2 text-xs text-gray-300">
+                            <input
+                              type="checkbox"
+                              checked={revokeArchive}
+                              onChange={(e) => setRevokeArchive(e.target.checked)}
+                              className="mt-0.5 rounded border-gray-600 bg-gray-900"
+                            />
+                            <span>
+                              Archive from public profile cards (recommended for routine rotations or replaced passkeys —
+                              leave unchecked if you want visitors to see this revoked device publicly; preserved in
+                              manifest.json and the SHA-384 continuity log either way)
+                            </span>
+                          </label>
                           <div className="flex gap-2">
                             <button
                               type="submit"
@@ -1047,6 +1142,11 @@ export default function ProofManagePage() {
                                       Genesis Anchored
                                     </span>
                                   )}
+                                  {b.status === 'revoked' && b.archivedAt && (
+                                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
+                                      Archived (Hidden on Profile)
+                                    </span>
+                                  )}
                                 </div>
                                 {b.disputeReason && <p className="mt-1 text-amber-300">{b.disputeReason}</p>}
                                 {b.status === 'compromised' && b.compromiseNote && (
@@ -1062,6 +1162,37 @@ export default function ProofManagePage() {
                                     className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
                                   >
                                     Unbind
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setCompromiseTarget({
+                                        identityId: ident.id,
+                                        bindingId: b.id,
+                                        label: b.displayLabel,
+                                        kind: b.kind,
+                                      })
+                                      setCompromiseNote('')
+                                      setCompromiseReissueId('')
+                                    }}
+                                    className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
+                                  >
+                                    Report Compromised
+                                  </button>
+                                </div>
+                              )}
+                              {b.status === 'revoked' && (
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      handleToggleBindingArchive(ident.id, b.id, b.displayLabel, !b.archivedAt)
+                                    }
+                                    className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                                  >
+                                    {b.archivedAt ? 'Show on Profile' : 'Archive'}
                                   </button>
                                   <button
                                     type="button"
@@ -1255,9 +1386,62 @@ export default function ProofManagePage() {
 
                           {(pendingBind.kind === 'github' || pendingBind.kind === 'x') && (
                             <>
-                              <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-blue-300">
-                                {String(pendingBind.instructions.token || '')}
-                              </pre>
+                              {pendingBind.kind === 'x' && typeof pendingBind.instructions.postTemplate === 'string' ? (
+                                <div className="space-y-2">
+                                  <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">
+                                    Ready-to-Post X Template
+                                  </p>
+                                  <pre className="whitespace-pre-wrap break-words rounded-lg border border-gray-800 bg-gray-950 p-3 font-sans text-xs leading-relaxed text-blue-200">
+                                    {pendingBind.instructions.postTemplate}
+                                  </pre>
+                                  <div className="flex flex-wrap gap-2">
+                                    {typeof pendingBind.instructions.intentUrl === 'string' && (
+                                      <a
+                                        href={pendingBind.instructions.intentUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-gray-200"
+                                      >
+                                        Open Pre-Filled Post on X →
+                                      </a>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyQuickValue(
+                                          `x-template-${pendingBind.ceremonyId}`,
+                                          String(pendingBind.instructions.postTemplate || ''),
+                                        )
+                                      }
+                                      className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
+                                    >
+                                      {copiedQuick === `x-template-${pendingBind.ceremonyId}`
+                                        ? 'Copied Post Text'
+                                        : 'Copy Post Text'}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="space-y-2">
+                                  <pre className="overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-blue-300">
+                                    {String(pendingBind.instructions.token || '')}
+                                  </pre>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      copyQuickValue(
+                                        `bind-token-${pendingBind.ceremonyId}`,
+                                        String(pendingBind.instructions.token || ''),
+                                      )
+                                    }
+                                    className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
+                                  >
+                                    {copiedQuick === `bind-token-${pendingBind.ceremonyId}`
+                                      ? 'Copied Token'
+                                      : 'Copy Verification Token'}
+                                  </button>
+                                </div>
+                              )}
                               <div>
                                 <label htmlFor={`bind-url-${ident.id}`} className="block text-gray-300">
                                   {pendingBind.kind === 'github' ? 'Public GitHub Gist URL' : 'Public X Post URL'}

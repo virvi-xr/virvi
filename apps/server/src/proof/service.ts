@@ -275,6 +275,7 @@ function formatPublicCredential(c: typeof identityCredentials.$inferSelect) {
     revokedAt: c.revokedAt ? c.revokedAt.toISOString() : null,
     revokeReason: c.revokeReason,
     revokedByCredentialId: c.revokedByCredentialId,
+    archivedAt: c.archivedAt ? c.archivedAt.toISOString() : null,
     createdAt: c.createdAt.toISOString(),
   }
 }
@@ -310,6 +311,7 @@ function formatPublicBinding(b: typeof identityBindings.$inferSelect) {
     revokedAt: b.revokedAt ? b.revokedAt.toISOString() : null,
     compromisedAt: b.compromisedAt ? b.compromisedAt.toISOString() : null,
     compromiseNote: b.compromiseNote,
+    archivedAt: b.archivedAt ? b.archivedAt.toISOString() : null,
     createdAt: b.createdAt.toISOString(),
   }
 }
@@ -1409,9 +1411,11 @@ export async function revokeCredential(params: {
   credentialId: string
   stepUpToken: string
   reason?: unknown
+  archive?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
+  const archive = params.archive === true
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
@@ -1462,6 +1466,7 @@ export async function revokeCredential(params: {
         revokedAt: now,
         revokeReason: reason,
         revokedByCredentialId: stepUp.authorizingCredentialId,
+        archivedAt: archive ? now : null,
       })
       .where(eq(identityCredentials.id, target.id))
       .returning()
@@ -1487,6 +1492,46 @@ export async function revokeCredential(params: {
       event: formatPublicEvent(event),
     }
   })
+}
+
+export async function setCredentialArchived(params: {
+  userId: string
+  identityId: string
+  credentialId: string
+  archived: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (typeof params.archived !== 'boolean') {
+    throw new ProofError(400, 'invalid_input', 'archived must be a boolean')
+  }
+
+  const [target] = await db
+    .select()
+    .from(identityCredentials)
+    .where(and(eq(identityCredentials.id, params.credentialId), eq(identityCredentials.identityId, identity.id)))
+    .limit(1)
+  if (!target) {
+    throw new ProofError(404, 'credential_not_found', 'Credential not found on this identity')
+  }
+  if (params.archived && target.status !== 'revoked') {
+    throw new ProofError(
+      409,
+      'cannot_archive_active_credential',
+      'Only revoked credentials can be archived from your public profile.',
+    )
+  }
+
+  const [updated] = await db
+    .update(identityCredentials)
+    .set({
+      archivedAt: params.archived ? (target.archivedAt ?? new Date()) : null,
+    })
+    .where(eq(identityCredentials.id, target.id))
+    .returning()
+
+  return {
+    credential: formatPublicCredential(updated),
+  }
 }
 
 // ── 5. Profile Metadata Update (Requires Step-Up) ───────────────────────────
@@ -2831,15 +2876,24 @@ export async function startExternalBinding(params: {
       displayLabel: normalized.displayLabel,
       note: 'Verified directly against your OAuth-linked Discord account on Virvi.',
     }
-  } else {
+  } else if (kind === 'github') {
     const token = expectedSocialProofToken(identity.urn, nonce)
     instructions = {
-      method: kind === 'github' ? 'github_gist' : 'x_post',
+      method: 'github_gist',
       token,
-      note:
-        kind === 'github'
-          ? `Create a public GitHub Gist under "${normalized.displayLabel}" containing "${token}" and submit the gist URL.`
-          : `Publish a public X post from "${normalized.displayLabel}" containing "${token}" and submit the post URL.`,
+      note: `Create a public GitHub Gist under "${normalized.displayLabel}" containing "${token}" and submit the gist URL.`,
+    }
+  } else {
+    const token = expectedSocialProofToken(identity.urn, nonce)
+    const profileUrl = `${config.proof.issuer}/proof/${encodeURIComponent(identity.handle)}/`
+    const postTemplate = `I'm using Virvi Proof to cryptographically connect my X account to Virvi, which helps me manage my virtual life.\n\n${profileUrl}\n\n${token}`
+    const intentUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(postTemplate)}`
+    instructions = {
+      method: 'x_post',
+      token,
+      postTemplate,
+      intentUrl,
+      note: `Post this from "${normalized.displayLabel}" (keep the verification token intact), then paste the published X post URL below.`,
     }
   }
 
@@ -3091,9 +3145,11 @@ export async function revokeExternalBinding(params: {
   bindingId: string
   stepUpToken: string
   reason?: unknown
+  archive?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
+  const archive = params.archive === true
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
@@ -3126,6 +3182,7 @@ export async function revokeExternalBinding(params: {
         revokedAt: now,
         compromiseNote: reason,
         revokedByCredentialId: stepUp.authorizingCredentialId,
+        archivedAt: archive ? now : null,
         updatedAt: now,
       })
       .where(eq(identityBindings.id, target.id))
@@ -3153,6 +3210,55 @@ export async function revokeExternalBinding(params: {
       event: formatPublicEvent(event),
     }
   })
+}
+
+export async function setBindingArchived(params: {
+  userId: string
+  identityId: string
+  bindingId: string
+  archived: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (typeof params.archived !== 'boolean') {
+    throw new ProofError(400, 'invalid_input', 'archived must be a boolean')
+  }
+
+  const [target] = await db
+    .select()
+    .from(identityBindings)
+    .where(and(eq(identityBindings.id, params.bindingId), eq(identityBindings.identityId, identity.id)))
+    .limit(1)
+  if (!target) {
+    throw new ProofError(404, 'binding_not_found', 'Binding not found on this identity')
+  }
+  if (params.archived && target.status !== 'revoked') {
+    if (target.status === 'compromised' || target.status === 'disputed') {
+      throw new ProofError(
+        409,
+        'cannot_archive_security_warning',
+        'Compromised and disputed account warnings cannot be archived from your public profile.',
+      )
+    }
+    throw new ProofError(
+      409,
+      'cannot_archive_active_binding',
+      'Only revoked external bindings can be archived from your public profile.',
+    )
+  }
+
+  const now = new Date()
+  const [updated] = await db
+    .update(identityBindings)
+    .set({
+      archivedAt: params.archived ? (target.archivedAt ?? now) : null,
+      updatedAt: now,
+    })
+    .where(eq(identityBindings.id, target.id))
+    .returning()
+
+  return {
+    binding: formatPublicBinding(updated),
+  }
 }
 
 export async function reportCompromisedBinding(params: {
@@ -3197,6 +3303,7 @@ export async function reportCompromisedBinding(params: {
         compromiseNote: note,
         revokedAt: target.revokedAt ?? now,
         revokedByCredentialId: stepUp.authorizingCredentialId,
+        archivedAt: null,
         updatedAt: now,
       })
       .where(eq(identityBindings.id, target.id))

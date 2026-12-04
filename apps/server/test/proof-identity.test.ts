@@ -1225,4 +1225,240 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
       setBindingExternalIo(null)
     }
   })
+
+  it('archives and restores revoked credentials and routine bindings while blocking archiving of active or compromised items', async () => {
+    const owner = await createUser()
+    const jwt = tokenFor(owner)
+    const key1 = new SoftwareAuthenticator({ backupEligible: true, backupState: true })
+    const key2 = new SoftwareAuthenticator({ backupEligible: false, backupState: false, initialCounter: 1 })
+
+    const created = await createIdentity(jwt, key1, 'archive-tester', 'Archive Tester')
+    const identityId = created.identity.id as string
+    const cred1Id = created.credential.id as string
+
+    // Active credential cannot be archived
+    const archiveActiveCred = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/credentials/${cred1Id}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: true },
+    })
+    expect(archiveActiveCred.statusCode).toBe(409)
+    expect(archiveActiveCred.json().error).toBe('cannot_archive_active_credential')
+
+    // Enroll a second key so key1 can be revoked
+    const enrollStepOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/step-up/options`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { action: 'credential_enroll' },
+      })
+    ).json()
+    const enrollStepToken = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/step-up/verify`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          ceremonyId: enrollStepOpt.ceremonyId,
+          response: key1.createAuthenticationResponse({ challenge: enrollStepOpt.options.challenge, origin, rpId, uv: true }),
+        },
+      })
+    ).json().stepUpToken
+    const enrollOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/credentials/enroll/options`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { stepUpToken: enrollStepToken, label: 'YubiKey 5C', authenticatorPreference: 'security_key' },
+      })
+    ).json()
+    const enrollRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/enroll/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: enrollOpt.ceremonyId,
+        stepUpToken: enrollStepToken,
+        response: key2.createRegistrationResponse({ challenge: enrollOpt.options.challenge, origin, rpId, uv: true }),
+      },
+    })
+    expect(enrollRes.statusCode).toBe(201)
+
+    // Revoke cred1 with archive: true using key2
+    const revStepOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/step-up/options`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { action: 'credential_revoke', targetCredentialId: cred1Id },
+      })
+    ).json()
+    const revStepToken = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/step-up/verify`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          ceremonyId: revStepOpt.ceremonyId,
+          response: key2.createAuthenticationResponse({ challenge: revStepOpt.options.challenge, origin, rpId, uv: true }),
+        },
+      })
+    ).json().stepUpToken
+    const revRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/${cred1Id}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: revStepToken, reason: 'Routine rotation', archive: true },
+    })
+    expect(revRes.statusCode).toBe(200)
+    expect(revRes.json().credential.status).toBe('revoked')
+    expect(revRes.json().credential.archivedAt).toBeTruthy()
+
+    // Public manifest STILL preserves the archived revoked credential for offline verification
+    const manifest = (await app.inject({ method: 'GET', url: '/api/proof/profiles/archive-tester/manifest.json' })).json()
+    const manifestCred1 = manifest.credentials.find((c: { id: string }) => c.id === cred1Id)
+    expect(manifestCred1).toBeTruthy()
+    expect(manifestCred1.status).toBe('revoked')
+    expect(manifestCred1.archivedAt).toBeTruthy()
+
+    // Owner can unarchive and re-archive without another WebAuthn step-up
+    const unarchiveCred = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/credentials/${cred1Id}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: false },
+    })
+    expect(unarchiveCred.statusCode).toBe(200)
+    expect(unarchiveCred.json().credential.archivedAt).toBeNull()
+
+    const rearchiveCred = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/credentials/${cred1Id}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: true },
+    })
+    expect(rearchiveCred.statusCode).toBe(200)
+    expect(rearchiveCred.json().credential.archivedAt).toBeTruthy()
+
+    // Bind an Ethereum wallet to test binding archive rules
+    const stepForBinding = async (
+      action: 'binding_add' | 'binding_revoke' | 'binding_compromise',
+      targetBindingId?: string,
+    ) => {
+      const opt = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${identityId}/step-up/options`,
+          headers: { authorization: `Bearer ${jwt}` },
+          payload: { action, targetBindingId },
+        })
+      ).json()
+      return (
+        await app.inject({
+          method: 'POST',
+          url: `/api/proof/identities/${identityId}/step-up/verify`,
+          headers: { authorization: `Bearer ${jwt}` },
+          payload: {
+            ceremonyId: opt.ceremonyId,
+            response: key2.createAuthenticationResponse({ challenge: opt.options.challenge, origin, rpId, uv: true }),
+          },
+        })
+      ).json().stepUpToken as string
+    }
+
+    const wallet = Wallet.createRandom()
+    const bindStartToken = await stepForBinding('binding_add')
+    const bindStart = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/bindings/start`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { stepUpToken: bindStartToken, kind: 'ethereum', target: wallet.address },
+      })
+    ).json()
+    const bindSig = await wallet.signMessage(bindStart.instructions.siweMessage)
+    const bindDone = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/bindings/complete`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: bindStart.ceremonyId,
+        stepUpToken: bindStartToken,
+        signature: bindSig,
+        message: bindStart.instructions.siweMessage,
+      },
+    })
+    expect(bindDone.statusCode).toBe(201)
+    const bindingId = bindDone.json().binding.id as string
+
+    // Active binding cannot be archived
+    const archiveActiveBinding = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/bindings/${bindingId}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: true },
+    })
+    expect(archiveActiveBinding.statusCode).toBe(409)
+    expect(archiveActiveBinding.json().error).toBe('cannot_archive_active_binding')
+
+    // Revoke binding routinely, then archive it
+    const revokeBindToken = await stepForBinding('binding_revoke', bindingId)
+    const revokeBindRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/bindings/${bindingId}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: revokeBindToken, reason: 'Old wallet retired' },
+    })
+    expect(revokeBindRes.statusCode).toBe(200)
+    expect(revokeBindRes.json().binding.archivedAt).toBeNull()
+
+    const archiveRevokedBinding = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/bindings/${bindingId}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: true },
+    })
+    expect(archiveRevokedBinding.statusCode).toBe(200)
+    expect(archiveRevokedBinding.json().binding.archivedAt).toBeTruthy()
+
+    // Reporting an archived revoked binding as compromised MUST unarchive it automatically
+    const compToken = await stepForBinding('binding_compromise', bindingId)
+    const compRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/bindings/${bindingId}/compromise`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: compToken, note: 'Later discovered wallet seed leaked' },
+    })
+    expect(compRes.statusCode).toBe(200)
+    expect(compRes.json().binding.status).toBe('compromised')
+    expect(compRes.json().binding.archivedAt).toBeNull()
+
+    // Compromised binding can NEVER be archived
+    const archiveCompromised = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}/bindings/${bindingId}/archive`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { archived: true },
+    })
+    expect(archiveCompromised.statusCode).toBe(409)
+    expect(archiveCompromised.json().error).toBe('cannot_archive_security_warning')
+
+    // X post binding provides a ready-to-post tweet template + pre-filled X intent URL
+    const xBindToken = await stepForBinding('binding_add')
+    const xStart = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/bindings/start`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: xBindToken, kind: 'x', target: '@archive_tester' },
+    })
+    expect(xStart.statusCode).toBe(200)
+    const xInstr = xStart.json().instructions
+    expect(xInstr.postTemplate).toContain('cryptographically connect my X account to Virvi')
+    expect(xInstr.postTemplate).toContain('manage my virtual life')
+    expect(xInstr.postTemplate).toContain('/proof/archive-tester/')
+    expect(xInstr.postTemplate).toContain(xInstr.token)
+    expect(xInstr.intentUrl).toContain('https://x.com/intent/tweet?text=')
+  })
 })

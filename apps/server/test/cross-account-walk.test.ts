@@ -699,6 +699,7 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/credentials/enroll/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/options`, body: () => ({ stepUpToken: 'fake', label: 'A key' }) },
   { route: 'POST /api/proof/identities/:id/credentials/enroll/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/enroll/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', response: { id: 'x', response: {} } }) },
   { route: 'POST /api/proof/identities/:id/credentials/:credentialId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofCred.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'PATCH /api/proof/identities/:id/credentials/:credentialId/archive', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofCred.id}/archive`, body: () => ({ archived: true }) },
   { route: 'PATCH /api/proof/identities/:id', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}`, body: () => ({ stepUpToken: 'fake', displayName: 'Pwned' }) },
   { route: 'POST /api/proof/identities/:id/media', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/media`, body: () => ({ kind: 'avatar', fileData: 'AAAA' }) },
   { route: 'POST /api/proof/challenges/:challengeCode/options', url: (f) => `/api/proof/challenges/${f.bProofChallenge.challengeCode}/options`, body: () => ({}) },
@@ -707,6 +708,7 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/bindings/start', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/start`, body: () => ({ stepUpToken: 'fake', kind: 'ethereum', target: '0x0000000000000000000000000000000000000001' }) },
   { route: 'POST /api/proof/identities/:id/bindings/complete', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/complete`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', signature: '0x1234' }) },
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/revoke', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/revoke`, body: () => ({ stepUpToken: 'fake', reason: 'pwn' }) },
+  { route: 'PATCH /api/proof/identities/:id/bindings/:bindingId/archive', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/archive`, body: () => ({ archived: true }) },
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/compromise', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/compromise`, body: () => ({ stepUpToken: 'fake', note: 'pwn' }) },
   { route: 'POST /api/proof/identities/:id/bindings/:bindingId/attach-beat-reissue', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/bindings/${f.bProofBinding.id}/attach-beat-reissue`, body: (f) => ({ beatReissueRequestId: f.reissueRequest.id }) },
   // Virvi Proof Security Policy, Offline Recovery & Portability Export (LIV-272)

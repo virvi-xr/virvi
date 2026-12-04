@@ -30,6 +30,8 @@ import {
   revokeCredential,
   revokeExternalBinding,
   revokeRecoveryMethod,
+  setBindingArchived,
+  setCredentialArchived,
   startCredentialEnrollment,
   startExternalBinding,
   startIdentityCreation,
@@ -433,7 +435,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string; credentialId: string }
-    Body: { stepUpToken?: string; reason?: unknown }
+    Body: { stepUpToken?: string; reason?: unknown; archive?: unknown }
   }>(
     '/identities/:id/credentials/:credentialId/revoke',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -449,6 +451,32 @@ export default async function proofRoutes(app: FastifyInstance) {
           credentialId: request.params.credentialId,
           stepUpToken: body.stepUpToken ?? '',
           reason: body.reason,
+          archive: body.archive,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.patch<{
+    Params: { id: string; credentialId: string }
+    Body: { archived?: unknown }
+  }>(
+    '/identities/:id/credentials/:credentialId/archive',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.credentialId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or credential not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await setCredentialArchived({
+          userId: request.user.id,
+          identityId: request.params.id,
+          credentialId: request.params.credentialId,
+          archived: body.archived,
         })
         return reply.send(result)
       } catch (err) {
@@ -630,7 +658,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string; bindingId: string }
-    Body: { stepUpToken?: string; reason?: unknown }
+    Body: { stepUpToken?: string; reason?: unknown; archive?: unknown }
   }>(
     '/identities/:id/bindings/:bindingId/revoke',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -646,6 +674,32 @@ export default async function proofRoutes(app: FastifyInstance) {
           bindingId: request.params.bindingId,
           stepUpToken: body.stepUpToken ?? '',
           reason: body.reason,
+          archive: body.archive,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.patch<{
+    Params: { id: string; bindingId: string }
+    Body: { archived?: unknown }
+  }>(
+    '/identities/:id/bindings/:bindingId/archive',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.bindingId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or binding not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await setBindingArchived({
+          userId: request.user.id,
+          identityId: request.params.id,
+          bindingId: request.params.bindingId,
+          archived: body.archived,
         })
         return reply.send(result)
       } catch (err) {

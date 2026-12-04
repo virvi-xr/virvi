@@ -142,7 +142,8 @@ export default function ProofProfileClient() {
   }
 
   const activeCreds = profile?.credentials.filter((c) => c.status === 'active') ?? []
-  const revokedCreds = profile?.credentials.filter((c) => c.status === 'revoked') ?? []
+  const revokedCreds = profile?.credentials.filter((c) => c.status === 'revoked' && !c.archivedAt) ?? []
+  const visibleBindings = (profile?.bindings ?? []).filter((b) => !(b.status === 'revoked' && b.archivedAt))
 
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
@@ -548,17 +549,17 @@ export default function ProofProfileClient() {
             )}
 
             {/* Verified External Accounts, Out-of-Band Anchors & Compromised Account Notices (LIV-271) */}
-            {(profile.bindings?.length ?? 0) > 0 && (
+            {visibleBindings.length > 0 && (
               <section className="mt-8">
                 <h2 className="text-lg font-semibold text-white">
-                  External Account Bindings ({profile.bindings!.length})
+                  External Account Bindings ({visibleBindings.length})
                 </h2>
                 <p className="mt-1 text-xs text-gray-400">
                   External accounts are associated with — never controlling — this persistent identity. A compromised
                   wallet or social account cannot sign proofs or alter Virvi Proof credentials.
                 </p>
                 <div className="mt-3 space-y-2.5">
-                  {profile.bindings!.map((b) => (
+                  {visibleBindings.map((b) => (
                     <div
                       key={b.id}
                       className={`rounded-xl border p-4 text-xs ${

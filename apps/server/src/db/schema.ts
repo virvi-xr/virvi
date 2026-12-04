@@ -3908,6 +3908,7 @@ export const identityCredentials = pgTable('identity_credentials', {
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   revokeReason: text('revoke_reason'),
   revokedByCredentialId: uuid('revoked_by_credential_id'),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   identityIdx: index('identity_credentials_identity_idx').on(t.identityId),
@@ -4061,6 +4062,7 @@ export const identityBindings = pgTable('identity_bindings', {
   compromisedAt: timestamp('compromised_at', { withTimezone: true }),
   compromiseNote: text('compromise_note'),
   revokedByCredentialId: uuid('revoked_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  archivedAt: timestamp('archived_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
