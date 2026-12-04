@@ -24,7 +24,7 @@ export function SummitSections() {
     <>
       <section className="mx-auto max-w-6xl px-4 pb-12 pt-10 sm:px-6 md:pt-16">
         <div className="relative corner-notch overflow-hidden rounded-xl border border-blue-700 bg-gradient-to-br from-blue-950 via-gray-900 to-gray-900 p-6 sm:p-10">
-          <p className={eyebrow}>Wednesday 3 – Thursday 4 February 2027</p>
+          <p className={eyebrow}>Wednesday 5 – Thursday 6 May 2027</p>
           <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-6xl">Virvi Launch Summit</h1>
           <p className="mt-4 text-2xl font-medium text-blue-200 sm:text-3xl">Create once. Live everywhere.</p>
           <p className="mt-3 font-medium text-white">Two days, two tracks: Creator on Wednesday, Community on Thursday.</p>

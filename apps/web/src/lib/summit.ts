@@ -7,7 +7,7 @@ export interface SummitTrack {
   name: string
   /** "Wed 3 Feb" */
   shortDay: string
-  /** "Wednesday 3 February" */
+  /** "Wednesday 5 May" */
   day: string
   description: string
   offerings: SummitOffering[]
@@ -21,7 +21,7 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
     id: 'creator',
     name: 'Creator track',
     shortDay: 'Wed 3 Feb',
-    day: 'Wednesday 3 February',
+    day: 'Wednesday 5 May',
     description: 'Make things with AI, run one scene in every world, and step into it in AR.',
     offerings: [
       { id: 'studio', name: 'Virvi Studio', session: 'Wed 3 Feb · 13:15', blurb: 'AI-built wearables, emotes, buildings and decor. We build them live from your ideas.' },
@@ -41,7 +41,7 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
     id: 'community',
     name: 'Community track',
     shortDay: 'Thu 4 Feb',
-    day: 'Thursday 4 February',
+    day: 'Thursday 6 May',
     description: 'Bring people together, give them something to keep, and find your city.',
     offerings: [
       { id: 'events', name: 'Virvi Events', session: 'Thu 4 Feb · 10:15', blurb: 'Venues, live streams on screens, and raffles.' },

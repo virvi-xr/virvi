@@ -84,7 +84,7 @@ export const WELCOME_BACK_DETAILS = {
   founderAlias: 'Also Known As Unknower',
   founderRole: 'Founder, Virvi',
   contactEmail: 'steven@livication.com',
-  summitDates: 'Wed Feb 3 – Thu Feb 4, 2027',
+  summitDates: 'Wed May 5 – Thu May 6, 2027',
   summitLocation: 'Livication Studios · Melbourne, FL',
   defaultTravelUsd: 500,
   defaultDurationMonths: 24,

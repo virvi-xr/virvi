@@ -214,7 +214,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
     // Three perk cards
     const perks = [
       { k: `${duration.toUpperCase()} FREE`, v: `Virvi ${data.tierLabel} Plan`, s: '$0 · no card required' },
-      ...(data.summitVip ? [{ k: 'SUMMIT VIP SEAT', v: 'Feb 3–4, 2027', s: 'Melbourne, FL' }] : []),
+      ...(data.summitVip ? [{ k: 'SUMMIT VIP SEAT', v: 'May 5–6, 2027', s: 'Melbourne, FL' }] : []),
       ...(data.travelReimbursementUsd > 0
         ? [{ k: `$${data.travelReimbursementUsd} TRAVEL`, v: 'Reimbursement', s: 'Flights or hotel' }]
         : []),
@@ -293,7 +293,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
 
     ctx.fillStyle = '#64748b'
     ctx.font = `500 15px ${mono}`
-    ctx.fillText('MELBOURNE, FL · FEB 3–4, 2027', stubCenterX, 816)
+    ctx.fillText('MELBOURNE, FL · MAY 5–6, 2027', stubCenterX, 816)
     ctx.textAlign = 'left'
   } else {
     // ── Square 1200×1200: Top editorial + Bottom perforated ticket bar ──
@@ -341,7 +341,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
     // Three perk cards
     const perks = [
       { k: `${duration.toUpperCase()} FREE`, v: `Virvi ${data.tierLabel}`, s: '$0 · no card' },
-      ...(data.summitVip ? [{ k: 'SUMMIT VIP', v: 'Feb 3–4, 2027', s: 'Melbourne, FL' }] : []),
+      ...(data.summitVip ? [{ k: 'SUMMIT VIP', v: 'May 5–6, 2027', s: 'Melbourne, FL' }] : []),
       ...(data.travelReimbursementUsd > 0
         ? [{ k: `$${data.travelReimbursementUsd} TRAVEL`, v: 'Reimbursed', s: 'Flights / hotel' }]
         : []),
