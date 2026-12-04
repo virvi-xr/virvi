@@ -8,7 +8,7 @@ import { consentSubject } from '../src/analytics/consent.js'
 import { TokenBucketLimiter } from '../src/analytics/limiter.js'
 import { setIngestLimiter } from '../src/routes/ingest.js'
 import { resetDb } from './helpers/db.js'
-import { testApp, createUser, tokenFor } from './helpers/factories.js'
+import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
 import { FakeDclDirectory } from './helpers/fake-dcl.js'
 
 vi.mock('../src/middleware/dcl-auth.js', () => ({
@@ -218,6 +218,73 @@ describe('scene visitor analytics notice', () => {
       await decide('accept')
       expect((await del(WALLET)).json().deleted.consents).toBe(2)
       expect(await db.select().from(analyticsConsents)).toHaveLength(0)
+    })
+  })
+
+  describe('in-scene Privacy button account default & per-scene override', () => {
+    it('resolves per-scene override over account default over built-in default', async () => {
+      const owner = await createUser()
+      const jwt = tokenFor(owner)
+      const { scene } = await createScene(owner)
+
+      // 1. Default before customization
+      const initialDefault = await app.inject({
+        method: 'GET',
+        url: '/api/auth/privacy-button',
+        headers: { authorization: `Bearer ${jwt}` },
+      })
+      expect(initialDefault.statusCode).toBe(200)
+      expect(initialDefault.json()).toEqual({
+        privacyButton: { visible: true, position: 'column', offsetX: 0, offsetY: 0, unit: 'px' },
+        customized: false,
+      })
+
+      // 2. Set account-wide default (bottom-left, -5% X, +4% Y)
+      const setAccount = await app.inject({
+        method: 'PUT',
+        url: '/api/auth/privacy-button',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { privacyButton: { visible: true, position: 'bottom-left', offsetX: 5, offsetY: -4, unit: '%' } },
+      })
+      expect(setAccount.statusCode).toBe(200)
+      expect(setAccount.json().customized).toBe(true)
+
+      // Scene inherits account default on /api/analytics/consent
+      const fromAccount = await app.inject({
+        method: 'GET',
+        url: `/api/analytics/consent?visitorId=${encodeURIComponent(GUEST)}&sceneId=${scene.id}`,
+      })
+      expect(fromAccount.statusCode).toBe(200)
+      expect(fromAccount.json().privacyButton).toEqual({ visible: true, position: 'bottom-left', offsetX: 5, offsetY: -4, unit: '%' })
+
+      // 3. Override on this specific scene (hidden)
+      const setScene = await app.inject({
+        method: 'PUT',
+        url: `/api/scenes/${scene.id}`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { privacyButton: { visible: false, position: 'top-right', offsetX: -12, offsetY: 20, unit: 'px' } },
+      })
+      expect(setScene.statusCode).toBe(200)
+
+      const fromScene = await app.inject({
+        method: 'GET',
+        url: `/api/analytics/consent?visitorId=${encodeURIComponent(GUEST)}&sceneId=${scene.id}`,
+      })
+      expect(fromScene.json().privacyButton).toEqual({ visible: false, position: 'top-right', offsetX: -12, offsetY: 20, unit: 'px' })
+
+      // 4. Clearing scene override (null) falls back to account default again
+      const clearScene = await app.inject({
+        method: 'PUT',
+        url: `/api/scenes/${scene.id}`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { privacyButton: null },
+      })
+      expect(clearScene.statusCode).toBe(200)
+      const afterClear = await app.inject({
+        method: 'GET',
+        url: `/api/analytics/consent?visitorId=${encodeURIComponent(GUEST)}&sceneId=${scene.id}`,
+      })
+      expect(afterClear.json().privacyButton).toEqual({ visible: true, position: 'bottom-left', offsetX: 5, offsetY: -4, unit: '%' })
     })
   })
 })

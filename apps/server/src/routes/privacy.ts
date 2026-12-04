@@ -1,4 +1,8 @@
 import type { FastifyInstance } from 'fastify'
+import { eq } from 'drizzle-orm'
+import { DEFAULT_PRIVACY_BUTTON, normalizePrivacyButtonConfig, validatePrivacyButtonConfig } from '@virvixr/shared'
+import { db } from '../db/connection.js'
+import { users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { BadPrivacyDecisionError, StalePrivacyError, privacyStatus, recordPrivacyDecision } from '../auth/privacy.js'
 
@@ -16,5 +20,45 @@ export default async function privacyRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'stale_version', message: err.message, ...(await privacyStatus(request.user.id)) })
     }
     return reply.send(await privacyStatus(request.user.id))
+  })
+
+  // Account-wide default for the in-scene "Privacy" button (visibility, anchor, px/% offset)
+  app.get('/api/auth/privacy-button', { preHandler: [authenticate] }, async (request, reply) => {
+    const row = await db.query.users.findFirst({
+      where: eq(users.id, request.user.id),
+      columns: { privacyButtonDefault: true },
+    })
+    const customized = row?.privacyButtonDefault !== null && row?.privacyButtonDefault !== undefined
+    return reply.send({
+      privacyButton: customized ? normalizePrivacyButtonConfig(row?.privacyButtonDefault) : { ...DEFAULT_PRIVACY_BUTTON },
+      customized,
+    })
+  })
+
+  app.put<{ Body: { privacyButton?: unknown } }>('/api/auth/privacy-button', { preHandler: [authenticate] }, async (request, reply) => {
+    if (request.user.kind !== 'account' || request.user.guest || request.user.readOnlyKey) {
+      return reply.status(403).send({ error: 'forbidden', message: 'Account session required to update Privacy button default.' })
+    }
+    const raw = request.body?.privacyButton
+    let next: ReturnType<typeof validatePrivacyButtonConfig> | null = null
+    if (raw === null) {
+      next = null
+    } else {
+      next = validatePrivacyButtonConfig(raw)
+      if (!next) {
+        return reply.status(400).send({
+          error: 'bad_privacy_button',
+          message: 'Invalid Privacy button configuration. Check visibility, position, unit (px or %), and offset limits.',
+        })
+      }
+    }
+    await db
+      .update(users)
+      .set({ privacyButtonDefault: next, updatedAt: new Date() })
+      .where(eq(users.id, request.user.id))
+    return reply.send({
+      privacyButton: next ?? { ...DEFAULT_PRIVACY_BUTTON },
+      customized: next !== null,
+    })
   })
 }

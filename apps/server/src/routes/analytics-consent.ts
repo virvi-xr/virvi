@@ -1,12 +1,73 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { isPrivacyDecision, locationKeyFor, validateSceneRef } from '@virvixr/shared'
+import {
+  DEFAULT_PRIVACY_BUTTON,
+  isPrivacyDecision,
+  locationKeyFor,
+  resolvePrivacyButtonConfig,
+  validateSceneRef,
+  type PrivacyButtonConfig,
+} from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { analyticsScenes } from '../db/schema.js'
+import { analyticsScenes, scenes, users } from '../db/schema.js'
 import { hasDclAuthHeaders, verifyDclSignedFetch } from '../middleware/dcl-auth.js'
 import { StaleConsentError, consentStatus, consentSubject, isWalletShaped, recordConsent } from '../analytics/consent.js'
 
 const PLATFORMS = new Set(['decentraland', 'hyperfy', 'ar', 'web'])
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Resolve the effective in-scene Privacy button config (scene override → owner default → built-in default). */
+async function resolveScenePrivacyButton(
+  query: { sceneId?: string; realm?: string; baseParcel?: string; worldName?: string } | undefined,
+  signer: string | null,
+): Promise<PrivacyButtonConfig> {
+  try {
+    let virviSceneId: string | null =
+      typeof query?.sceneId === 'string' && UUID_RE.test(query.sceneId) ? query.sceneId : null
+    let fallbackOwnerId: string | null = null
+
+    if (!virviSceneId && typeof query?.realm === 'string' && query.realm.trim()) {
+      const ref = validateSceneRef({
+        realm: query.realm,
+        ...(typeof query.baseParcel === 'string' && query.baseParcel ? { baseParcel: query.baseParcel } : {}),
+        ...(typeof query.worldName === 'string' && query.worldName ? { worldName: query.worldName } : {}),
+      })
+      if (ref) {
+        const aScene = await db.query.analyticsScenes.findFirst({
+          where: eq(analyticsScenes.locationKey, locationKeyFor(ref, signer)),
+          columns: { virviSceneId: true, claimedByUserId: true },
+        })
+        if (aScene?.virviSceneId) virviSceneId = aScene.virviSceneId
+        if (aScene?.claimedByUserId) fallbackOwnerId = aScene.claimedByUserId
+      }
+    }
+
+    if (virviSceneId) {
+      const sceneRow = await db.query.scenes.findFirst({
+        where: eq(scenes.id, virviSceneId),
+        columns: { privacyButton: true, ownerId: true },
+      })
+      if (sceneRow) {
+        const ownerRow = await db.query.users.findFirst({
+          where: eq(users.id, sceneRow.ownerId),
+          columns: { privacyButtonDefault: true },
+        })
+        return resolvePrivacyButtonConfig(sceneRow.privacyButton, ownerRow?.privacyButtonDefault)
+      }
+    }
+
+    if (fallbackOwnerId) {
+      const ownerRow = await db.query.users.findFirst({
+        where: eq(users.id, fallbackOwnerId),
+        columns: { privacyButtonDefault: true },
+      })
+      return resolvePrivacyButtonConfig(null, ownerRow?.privacyButtonDefault)
+    }
+  } catch {
+    // Non-fatal: fall back to built-in default so consent lookup never fails
+  }
+  return { ...DEFAULT_PRIVACY_BUTTON }
+}
 
 /** The request's verified wallet when it is a valid Decentraland signed fetch, else null (as /api/ingest decides). */
 async function signerOf(request: FastifyRequest): Promise<string | null> {
@@ -33,13 +94,21 @@ export default async function analyticsConsentRoutes(app: FastifyInstance) {
   // warn: keep per-request logs (which include the client IP and the visitor id in the query) out of the logs
   const opts = { logLevel: 'warn' as const }
 
-  app.get<{ Querystring: { visitorId?: string } }>('/api/analytics/consent', opts, async (request, reply) => {
-    const signer = await signerOf(request)
-    const visitorId = visitorIdOf(request.query?.visitorId)
-    if (!signer && !visitorId) return reply.status(400).send({ error: 'visitorId is required' })
-    if (!signer && isWalletShaped(visitorId!)) return reply.status(401).send(signatureRequired)
-    return reply.send(await consentStatus(consentSubject(signer, signer ?? visitorId!)))
-  })
+  app.get<{ Querystring: { visitorId?: string; sceneId?: string; realm?: string; baseParcel?: string; worldName?: string } }>(
+    '/api/analytics/consent',
+    opts,
+    async (request, reply) => {
+      const signer = await signerOf(request)
+      const visitorId = visitorIdOf(request.query?.visitorId)
+      if (!signer && !visitorId) return reply.status(400).send({ error: 'visitorId is required' })
+      if (!signer && isWalletShaped(visitorId!)) return reply.status(401).send(signatureRequired)
+      const hasSceneQuery = Boolean(request.query?.sceneId || request.query?.realm)
+      const status = await consentStatus(consentSubject(signer, signer ?? visitorId!))
+      if (!hasSceneQuery) return reply.send(status)
+      const privacyButton = await resolveScenePrivacyButton(request.query, signer)
+      return reply.send({ ...status, privacyButton })
+    },
+  )
 
   app.post<{ Body: { decision?: unknown; version?: unknown; visitorId?: unknown; scene?: unknown; platform?: unknown } }>(
     '/api/analytics/consent', opts, async (request, reply) => {

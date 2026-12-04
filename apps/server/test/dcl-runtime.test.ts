@@ -12,7 +12,7 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(23)
+    expect(DCL_RUNTIME_VERSION).toBe(24)
   })
 
   it('names Virvi items for analytics (v4)', async () => {
@@ -189,6 +189,13 @@ describe('dcl runtime', () => {
   it('rejects an unknown version', async () => {
     await expect(runtimeFiles(99)).rejects.toThrow()
     await expect(runtimeFiles(0)).rejects.toThrow()
+  })
+
+  it('carries optional & positionable in-scene Privacy button controls (v24)', async () => {
+    const src = Buffer.from((await runtimeFiles()).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('privacyButton')
+    expect(src).toContain('bottom-right')
+    expect(src).toContain('top-left')
   })
 
   it('carries the 2.24.0 batch: click rules, captions and the scene-state store (v23)', async () => {

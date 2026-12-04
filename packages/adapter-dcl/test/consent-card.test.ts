@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { ANALYTICS_CONSENT_TEXT, VISITOR_PRIVACY_URL } from '@virvixr/shared'
+import { ANALYTICS_CONSENT_TEXT, privacyButtonPlacement, VISITOR_PRIVACY_URL } from '@virvixr/shared'
 import { consentAction, consentCardView, type ConsentLike } from '../src/consent/card.js'
 
 const c = (over: Partial<ConsentLike> = {}): ConsentLike => ({ state: 'undecided', open: true, canClose: false, ...over })
@@ -18,8 +18,26 @@ describe('consentCardView', () => {
     expect(ids(v)).toEqual(['accept:Accept', 'decline:Decline'])
   })
 
-  it('after a decision, only a small Privacy entry stays', () => {
+  it('after a decision, only a small Privacy entry stays unless hidden by scene settings', () => {
     for (const state of ['accepted', 'declined'] as const) expect(consentCardView(c({ state, open: false }))).toEqual({ card: null, chip: true })
+    expect(
+      consentCardView(c({ state: 'accepted', open: false, privacyButton: { visible: false, position: 'bottom-left', offsetX: 0, offsetY: 0, unit: 'px' } })),
+    ).toEqual({ card: null, chip: false })
+  })
+
+  it('computes pixel and percentage offsets for pre-selected Privacy button positions', () => {
+    expect(privacyButtonPlacement({ visible: true, position: 'top-left', offsetX: 20, offsetY: 10, unit: 'px' })).toEqual({
+      mode: 'floating',
+      dx: 20,
+      dy: 10,
+      position: { top: 26, left: 36 },
+    })
+    expect(privacyButtonPlacement({ visible: true, position: 'bottom-right', offsetX: -10, offsetY: -5, unit: '%' })).toEqual({
+      mode: 'floating',
+      dx: -192,
+      dy: -54,
+      position: { bottom: 70, right: 208 },
+    })
   })
 
   it('reopened from Privacy: says what was chosen, and can be closed', () => {

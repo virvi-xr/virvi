@@ -9,6 +9,7 @@ import { engine } from '@dcl/sdk/ecs'
 
 type Card = () => ReactEcs.JSX.Element | null
 const cards: { order: number; Card: Card }[] = []
+const standaloneOverlays: Card[] = []
 
 /** Add a card to the column; lower `order` sits higher up. Adding one twice is a no-op. */
 export function addColumnCard(Card: Card, order: number): void {
@@ -17,13 +18,22 @@ export function addColumnCard(Card: Card, order: number): void {
   cards.sort((a, b) => a.order - b.order)
 }
 
+/** Add an independent screen-positioned overlay rendered in the same UI root (e.g. a floating Privacy button). */
+export function addStandaloneOverlay(Overlay: Card): void {
+  if (standaloneOverlays.includes(Overlay)) return
+  standaloneOverlays.push(Overlay)
+}
+
 /** The gap between stacked cards. */
 export const CARD_GAP = 8
 
 function CardColumn() {
   return (
-    <UiEntity uiTransform={{ positionType: 'absolute', position: { right: 12, bottom: 160 }, flexDirection: 'column', alignItems: 'flex-end' }}>
-      {cards.map(({ Card }, i) => <Card key={i} />)}
+    <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute' }}>
+      <UiEntity uiTransform={{ positionType: 'absolute', position: { right: 12, bottom: 160 }, flexDirection: 'column', alignItems: 'flex-end' }}>
+        {cards.map(({ Card }, i) => <Card key={i} />)}
+      </UiEntity>
+      {standaloneOverlays.map((Overlay, i) => <Overlay key={`ov-${i}`} />)}
     </UiEntity>
   )
 }

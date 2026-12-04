@@ -193,6 +193,7 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`ALTER TABLE community_streams ADD COLUMN IF NOT EXISTS outside_seq TEXT\`;
         await sql\`ALTER TABLE community_streams ADD COLUMN IF NOT EXISTS unreachable_reported_at TIMESTAMPTZ\`;
         await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS community_max_rating TEXT NOT NULL DEFAULT 'all'\`;
+        await sql\`ALTER TABLE scenes ADD COLUMN IF NOT EXISTS privacy_button JSONB\`;
         console.log('[virvi-server] community streams ensured');
       } catch(e) { console.log('[virvi-server] community streams:', e.message); }
       // Account backups (LIV-248); matches accountBackups in src/db/schema.ts
@@ -251,6 +252,7 @@ if [ -n "$DATABASE_URL" ]; then
         // Suspended accounts (LIV-34); matches users.suspendedAt and suspendedReason
         await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ\`;
         await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS suspended_reason TEXT\`;
+        await sql\`ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_button_default JSONB\`;
         console.log('[virvi-server] onboarding column ensured');
       } catch(e) { console.log('[virvi-server] onboarding column:', e.message); }
       // Notification settings (LIV-30): the bell's muted notice groups; matches notificationSettings in src/db/schema.ts

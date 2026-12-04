@@ -34,6 +34,7 @@ import { Raffles } from './Raffles'
 import { SceneBeats } from '@/components/beats/SceneBeats'
 import { ArSpaces } from './ArSpaces'
 import { SceneThumbnail } from './SceneThumbnail'
+import { ScenePrivacyButtonPanel } from './ScenePrivacyButtonPanel'
 import { DeleteSceneSection } from './DeleteSceneSection'
 import { RoomSetPanel } from './RoomSetPanel'
 import { sceneHasRoomSet } from '@/lib/room-set'
@@ -109,6 +110,10 @@ interface Scene {
   presets: Preset[]
   /** LIV-83: the caller may delete it (its host, an owner or admin of its organization). */
   canDelete?: boolean
+  /** Per-scene override for the in-scene Privacy button (null = inherit account default). */
+  privacyButton?: import('@virvixr/shared').PrivacyButtonConfig | null
+  /** Owner's account-wide default for the in-scene Privacy button. */
+  accountPrivacyButtonDefault?: import('@virvixr/shared').PrivacyButtonConfig | null
 }
 
 // ---------------------------------------------------------------------------
@@ -2073,11 +2078,18 @@ export default function SceneEditorPage() {
       {/* Code tab: the scene's own code (LIV-256), while it's open to this account */}
       {activeTab === 'code' && codeOpen && <SceneCode sceneId={sceneId} />}
 
-      {/* Settings tab: the scene's thumbnail (LIV-88) */}
+      {/* Settings tab: the scene's thumbnail (LIV-88), Privacy button placement & state */}
       {activeTab === 'settings' && (
         <>
           <SceneThumbnail sceneId={sceneId} url={scene.thumbnailUrl ?? null} source={scene.thumbnailSource ?? null} api={api}
             onChange={(url, source) => setScene(prev => prev && { ...prev, thumbnailUrl: url, thumbnailSource: source })} />
+          <ScenePrivacyButtonPanel
+            sceneId={sceneId}
+            sceneOverride={scene.privacyButton}
+            accountDefault={scene.accountPrivacyButtonDefault}
+            updateScene={(id, data) => api.updateScene(id, data)}
+            onSaved={(nextOverride) => setScene(prev => prev && { ...prev, privacyButton: nextOverride })}
+          />
           <SceneStatePanel sceneId={sceneId} />
           {scene.canDelete && <DeleteSceneSection sceneId={sceneId} />}
         </>

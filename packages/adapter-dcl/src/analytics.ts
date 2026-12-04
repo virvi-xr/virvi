@@ -198,7 +198,7 @@ let shared: Promise<Collector | null> | null = null
  * later calls return the same collector (their options are ignored).
  */
 export function startVirviAnalytics(
-  opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; adapter?: DclAdapter } = {},
+  opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; adapter?: DclAdapter; sceneId?: string } = {},
 ): Promise<Collector | null> {
   if (!shared) {
     shared = start(opts).catch((err) => {
@@ -217,7 +217,7 @@ export async function stopVirviAnalytics(): Promise<void> {
   await collector?.destroy()
 }
 
-async function start(opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; adapter?: DclAdapter }): Promise<Collector | null> {
+async function start(opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; adapter?: DclAdapter; sceneId?: string }): Promise<Collector | null> {
   try {
     const adapter = opts.adapter ?? new DclAdapter()
     const [user, env, scene] = await Promise.all([adapter.getPlatformUser(), adapter.getEnvironment(), getAnalyticsSceneRef()])
@@ -232,6 +232,7 @@ async function start(opts: { env?: 'dev' | 'staging' | 'prod'; apiUrl?: string; 
       request: consentRequestFor(visitorId, (url, init) => adapter.signedOnlyRequest(url, init), (url, init) => transport.request!(url, init)),
       visitorId,
       scene,
+      sceneId: opts.sceneId,
       platform: 'decentraland',
       log: (m) => console.log(m),
     })

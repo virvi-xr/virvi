@@ -6,9 +6,10 @@
  */
 import ReactEcs, { UiEntity, Label } from '@dcl/sdk/react-ecs'
 import { Color4 } from '@dcl/sdk/math'
+import { DEFAULT_PRIVACY_BUTTON, privacyButtonPlacement } from '@virvixr/shared'
 import type { AnalyticsConsent } from '@virvixr/core'
 import { markHudPress } from '../hud/press.js'
-import { addColumnCard, CARD_GAP, mountCardColumn } from '../card-column.js'
+import { addColumnCard, addStandaloneOverlay, CARD_GAP, mountCardColumn } from '../card-column.js'
 import { consentAction, consentCardView, type ConsentAction } from './card.js'
 
 const C = {
@@ -38,6 +39,7 @@ export function mountConsentOverlay(
   mounted = true
   addColumnCard(ConsentCardView, -1)
   addColumnCard(PrivacyEntry, 99)
+  addStandaloneOverlay(FloatingPrivacyEntry)
   mountCardColumn(hud)
 }
 
@@ -101,12 +103,46 @@ export function ConsentCardView() {
   )
 }
 
-/** The small entry that shows the notice again, so a visitor can change their mind. */
+/** The small entry inside the card column (when positioned in 'column' mode). */
 export function PrivacyEntry() {
   if (!consentCardView(ui.consent).chip) return null
+  const cfg = ui.consent?.privacyButton ?? DEFAULT_PRIVACY_BUTTON
+  const placement = privacyButtonPlacement(cfg)
+  if (placement.mode !== 'column') return null
   return (
     <UiEntity
-      uiTransform={{ height: 22, padding: { left: 8, right: 8 }, margin: { top: CARD_GAP }, alignItems: 'center', justifyContent: 'center' }}
+      uiTransform={{
+        height: 22,
+        padding: { left: 8, right: 8 },
+        margin: { top: CARD_GAP },
+        ...(placement.dx !== 0 || placement.dy !== 0 ? { positionType: 'relative', position: { left: placement.dx, top: placement.dy } } : {}),
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+      uiBackground={{ color: C.bg }}
+      onMouseDown={press('reopen')}
+    >
+      <Label value="Privacy" fontSize={TAG_FONT} color={C.textDim} textWrap="nowrap" />
+    </UiEntity>
+  )
+}
+
+/** Floating standalone Privacy button when the creator anchors it outside the right-hand card column. */
+export function FloatingPrivacyEntry() {
+  if (!consentCardView(ui.consent).chip) return null
+  const cfg = ui.consent?.privacyButton ?? DEFAULT_PRIVACY_BUTTON
+  const placement = privacyButtonPlacement(cfg)
+  if (placement.mode !== 'floating' || !placement.position) return null
+  return (
+    <UiEntity
+      uiTransform={{
+        positionType: 'absolute',
+        position: placement.position,
+        height: 22,
+        padding: { left: 8, right: 8 },
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
       uiBackground={{ color: C.bg }}
       onMouseDown={press('reopen')}
     >

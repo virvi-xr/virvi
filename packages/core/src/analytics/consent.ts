@@ -1,4 +1,12 @@
-import { ANALYTICS_CONSENT_VERSION, isPrivacyDecision, type AnalyticsSceneRef, type PrivacyDecision } from '@virvixr/shared'
+import {
+  ANALYTICS_CONSENT_VERSION,
+  DEFAULT_PRIVACY_BUTTON,
+  isPrivacyDecision,
+  validatePrivacyButtonConfig,
+  type AnalyticsSceneRef,
+  type PrivacyButtonConfig,
+  type PrivacyDecision,
+} from '@virvixr/shared'
 import type { TransportResult } from './transport.js'
 
 /**
@@ -31,6 +39,8 @@ export interface AnalyticsConsentOptions {
   request: ConsentRequest
   visitorId: string
   scene: AnalyticsSceneRef
+  /** Optional Virvi scene UUID (when connected via createVirvi) so per-scene Privacy button overrides resolve directly. */
+  sceneId?: string
   platform: string
   /** Test hook for the waits between tries. */
   sleep?: (ms: number) => Promise<void>
@@ -44,6 +54,7 @@ const retryable = (status: number) => status === 0 || status === 429 || status >
 export class AnalyticsConsent implements ConsentGate {
   private _state: ConsentState = 'loading'
   private _open = false
+  private _privacyButton: PrivacyButtonConfig = { ...DEFAULT_PRIVACY_BUTTON }
   private saving = 0
   private chain: Promise<void> = Promise.resolve()
   private listeners = new Set<() => void>()
@@ -56,6 +67,17 @@ export class AnalyticsConsent implements ConsentGate {
 
   get state(): ConsentState {
     return this._state
+  }
+
+  /** Effective visibility & placement for the persistent in-scene "Privacy" reopen button. */
+  get privacyButton(): PrivacyButtonConfig {
+    return this._privacyButton
+  }
+
+  /** Apply an updated Privacy button configuration (e.g. from live scene config or tests). */
+  setPrivacyButton(cfg: PrivacyButtonConfig): void {
+    this._privacyButton = { ...cfg }
+    this.changed()
   }
 
   /** The notice is on screen. */
@@ -86,10 +108,19 @@ export class AnalyticsConsent implements ConsentGate {
   async load(): Promise<void> {
     let decision: PrivacyDecision | null = null
     try {
-      const res = await this.opts.request(`${this.url}?visitorId=${encodeURIComponent(this.opts.visitorId)}`, { method: 'GET' })
-      const body = res.body as { version?: unknown; decision?: unknown } | undefined
-      if (res.status === 200 && body && typeof body === 'object' && body.version === ANALYTICS_CONSENT_VERSION && isPrivacyDecision(body.decision)) {
-        decision = body.decision
+      const params: string[] = [`visitorId=${encodeURIComponent(this.opts.visitorId)}`]
+      if (this.opts.sceneId) params.push(`sceneId=${encodeURIComponent(this.opts.sceneId)}`)
+      if (this.opts.scene?.realm) params.push(`realm=${encodeURIComponent(this.opts.scene.realm)}`)
+      if (this.opts.scene?.baseParcel) params.push(`baseParcel=${encodeURIComponent(this.opts.scene.baseParcel)}`)
+      if (this.opts.scene?.worldName) params.push(`worldName=${encodeURIComponent(this.opts.scene.worldName)}`)
+      const res = await this.opts.request(`${this.url}?${params.join('&')}`, { method: 'GET' })
+      const body = res.body as { version?: unknown; decision?: unknown; privacyButton?: unknown } | undefined
+      if (res.status === 200 && body && typeof body === 'object') {
+        const pb = validatePrivacyButtonConfig(body.privacyButton)
+        if (pb) this._privacyButton = pb
+        if (body.version === ANALYTICS_CONSENT_VERSION && isPrivacyDecision(body.decision)) {
+          decision = body.decision
+        }
       }
     } catch {
       decision = null
@@ -154,7 +185,8 @@ export class AnalyticsConsent implements ConsentGate {
   }
 
   private changed(): void {
-    const now = `${this._state}|${this._open}|${this.sending}`
+    const pb = this._privacyButton
+    const now = `${this._state}|${this._open}|${this.sending}|${pb.visible}:${pb.position}:${pb.offsetX}:${pb.offsetY}:${pb.unit}`
     if (now === this.last) return
     this.last = now
     for (const fn of this.listeners) {

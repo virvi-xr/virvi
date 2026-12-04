@@ -1,4 +1,4 @@
-import { checkClickEvent, checkFrame, checkKioskProperties, FRAMEABLE_TYPES, isCommunityRating, KIOSK_ITEMS_KEY, kioskSettings } from '@virvixr/shared'
+import { checkClickEvent, checkFrame, checkKioskProperties, DEFAULT_PRIVACY_BUTTON, FRAMEABLE_TYPES, isCommunityRating, KIOSK_ITEMS_KEY, kioskSettings, normalizePrivacyButtonConfig, validatePrivacyButtonConfig } from '@virvixr/shared'
 import { runWidgetRules } from '../rules/rules.js'
 import { dclHudStatus, virviDeploysDcl } from '../scenes/hud-version.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -468,8 +468,13 @@ export default async function sceneRoutes(app: FastifyInstance) {
       return reply.send({ scene: { ...rest, presets: await withRoomSets(scene.presets.filter((p) => visible.has(p.id))) } })
     }
 
+    const ownerRow = await db.query.users.findFirst({ where: eq(users.id, scene.ownerId), columns: { privacyButtonDefault: true } })
+    const accountPrivacyButtonDefault = ownerRow?.privacyButtonDefault
+      ? normalizePrivacyButtonConfig(ownerRow.privacyButtonDefault)
+      : { ...DEFAULT_PRIVACY_BUTTON }
+
     // `dclHud`: the Decentraland HUD release the scene runs, whether it is behind (LIV-33) and whether Virvi deploys it (LIV-13); null until a HUD has called
-    return reply.send({ scene: { ...scene, presets: await withRoomSets(scene.presets), canDelete: await mayManageDeletion(actorFromClaims(request.user), scene), editAreas: access.level === 'tenant' ? access.areas ?? [] : null, dclHud: dclHudStatus(scene, undefined, scene.dclHudSeenAt ? await virviDeploysDcl(scene.id) : true) } })
+    return reply.send({ scene: { ...scene, accountPrivacyButtonDefault, presets: await withRoomSets(scene.presets), canDelete: await mayManageDeletion(actorFromClaims(request.user), scene), editAreas: access.level === 'tenant' ? access.areas ?? [] : null, dclHud: dclHudStatus(scene, undefined, scene.dclHudSeenAt ? await virviDeploysDcl(scene.id) : true) } })
   })
 
   // ── PUT /api/scenes/:sceneId — update scene ─────────────────────────────
@@ -481,6 +486,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       const { sceneId } = request.params
       const { name, description, activePresetId } = request.body
       const communityMaxRating = (request.body as { communityMaxRating?: unknown }).communityMaxRating
+      const privacyButton = (request.body as { privacyButton?: unknown }).privacyButton
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
@@ -501,6 +507,21 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (communityMaxRating !== undefined) {
         if (!isCommunityRating(communityMaxRating)) return reply.status(400).send({ error: 'bad_rating', message: 'Choose Everyone, Teen or Mature.' })
         updates.communityMaxRating = communityMaxRating
+      }
+      // Per-scene override for the in-scene Privacy button (null inherits the owner's account default)
+      if (privacyButton !== undefined) {
+        if (privacyButton === null) {
+          updates.privacyButton = null
+        } else {
+          const valid = validatePrivacyButtonConfig(privacyButton)
+          if (!valid) {
+            return reply.status(400).send({
+              error: 'bad_privacy_button',
+              message: 'Invalid Privacy button configuration. Check visibility, position, unit (px or %), and offset limits.',
+            })
+          }
+          updates.privacyButton = valid
+        }
       }
       if (activePresetId !== undefined) {
         // The live preset must be one of this scene's own (rooms and setup load it by id).

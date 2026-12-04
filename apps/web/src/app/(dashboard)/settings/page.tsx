@@ -2,6 +2,7 @@
 import { useApi } from '@/lib/api'
 import { ErrorPromptSetting } from './ErrorPromptSetting'
 import { PrivacySetting } from './PrivacySetting'
+import { ScenePrivacyButtonSetting } from './ScenePrivacyButtonSetting'
 import { ExportData } from './ExportData'
 import { DeleteVisitorData } from './DeleteVisitorData'
 import { AutomaticBackups } from './AutomaticBackups'
@@ -385,6 +386,7 @@ export default function SettingsPage() {
           <EmailVerification />
           <NotificationSettings />
           <PrivacySetting />
+          <ScenePrivacyButtonSetting />
           <ErrorPromptSetting />
           <AssistantActivity />
           <MoveBeats />

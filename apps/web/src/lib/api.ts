@@ -13,7 +13,7 @@ import { reporter } from './errors/reporter'
 import type { ErrorDetail, ErrorSettings, ErrorsOverview, ErrorThresholds } from './errors/admin'
 import { accountRequired, openSignUp, readTextRecovering, sendRecovering, type BlockedCtx } from './trial'
 import { backupPath } from './backup'
-import type { EditArea, Plot, RoomSetOptions } from '@virvixr/shared'
+import type { EditArea, Plot, PrivacyButtonConfig, RoomSetOptions } from '@virvixr/shared'
 import type { RoomNudge } from './room-set'
 import type { MediaNames } from './media-names'
 import type { AuthChain } from '@dcl/crypto'
@@ -781,6 +781,14 @@ function useRealApi() {
     getPrivacyStatus: () => apiFetch<PrivacyStatus>('/api/auth/privacy'),
     decidePrivacy: (decision: PrivacyDecision, via: PrivacyDecisionVia) =>
       apiFetch<PrivacyStatus>('/api/auth/privacy', { method: 'POST', body: JSON.stringify({ decision, version: PRIVACY_NOTICE_VERSION, via }), userAction: true }),
+    // Account-wide default for the in-scene "Privacy" button
+    getPrivacyButtonDefault: () => apiFetch<{ privacyButton: PrivacyButtonConfig; customized: boolean }>('/api/auth/privacy-button'),
+    updatePrivacyButtonDefault: (privacyButton: PrivacyButtonConfig | null) =>
+      apiFetch<{ privacyButton: PrivacyButtonConfig; customized: boolean }>('/api/auth/privacy-button', {
+        method: 'PUT',
+        body: JSON.stringify({ privacyButton }),
+        userAction: true,
+      }),
     /** Whether deleting the account asks for its password or for the typed DELETE. */
     getAccount: () => apiFetch<{ hasPassword: boolean }>('/api/auth/account'),
     deleteAccount: (body: { password?: string; confirm?: string }) =>

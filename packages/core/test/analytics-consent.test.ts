@@ -38,10 +38,25 @@ describe('AnalyticsConsent', () => {
   it('asks the server for the decision, and shows the notice when there is none', async () => {
     const { consent, calls } = rig()
     await consent.load()
-    expect(calls[0]).toMatchObject({ url: 'http://x/api/analytics/consent?visitorId=0xabc', method: 'GET' })
+    expect(calls[0]).toMatchObject({ url: 'http://x/api/analytics/consent?visitorId=0xabc&realm=main&baseParcel=0%2C0', method: 'GET' })
     expect(consent.state).toBe('undecided')
     expect(consent.open).toBe(true)
     expect(consent.sending).toBe(false)
+  })
+
+  it('applies scene Privacy button settings returned by the server', async () => {
+    const { consent } = rig([
+      {
+        status: 200,
+        body: {
+          version: ANALYTICS_CONSENT_VERSION,
+          decision: 'accept',
+          privacyButton: { visible: false, position: 'bottom-left', offsetX: 12, offsetY: -8, unit: '%' },
+        },
+      },
+    ])
+    await consent.load()
+    expect(consent.privacyButton).toEqual({ visible: false, position: 'bottom-left', offsetX: 12, offsetY: -8, unit: '%' })
   })
 
   it('a remembered accept sends at once with no notice; a remembered decline sends nothing', async () => {

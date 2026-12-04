@@ -23,7 +23,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
 import { relations, sql } from 'drizzle-orm'
-import type { VenueRules, Vec3, RoomScanLayout, Plot, RaffleMode, RaffleStatus, BeatChain, BeatLocationType, BeatStatus, BeatClaimStatus, BeatClaimSource, BeatArcKind, ArDevicePurpose, EditArea, BeatReissueStatus, BeatReissueLoss, BeatReissueItemState, BeatReissueFileStatus, GiveawayChain, GiveawayClaimStatus, GiveawayPauseReason, GiveawayMintState, SignInMethod, ShowItem } from '@virvixr/shared'
+import type { VenueRules, Vec3, RoomScanLayout, Plot, RaffleMode, RaffleStatus, BeatChain, BeatLocationType, BeatStatus, BeatClaimStatus, BeatClaimSource, BeatArcKind, ArDevicePurpose, EditArea, BeatReissueStatus, BeatReissueLoss, BeatReissueItemState, BeatReissueFileStatus, GiveawayChain, GiveawayClaimStatus, GiveawayPauseReason, GiveawayMintState, SignInMethod, ShowItem, PrivacyButtonConfig } from '@virvixr/shared'
 import type { PoolEntry } from '../raffles/draw.js'
 
 // ── Enums ────────────────────────────────────────────────────────────────────
@@ -155,6 +155,8 @@ export const users = pgTable('users', {
   /** LIV-34: a site admin suspended the account: it can't sign in or use the API, and its listings leave What's on. */
   suspendedAt: timestamp('suspended_at', { withTimezone: true }),
   suspendedReason: text('suspended_reason'),
+  /** Account-wide default visibility & screen position for the in-scene Privacy button (null = built-in default). */
+  privacyButtonDefault: jsonb('privacy_button_default').$type<PrivacyButtonConfig | null>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -242,6 +244,8 @@ export const scenes = pgTable('scenes', {
   stateWrites: text('state_writes').$type<'staff' | 'everyone'>().notNull().default('staff'),
   /** LIV-163: the highest content rating of community stream its screens may show. */
   communityMaxRating: text('community_max_rating').$type<'all' | 'teen' | 'mature'>().notNull().default('all'),
+  /** Per-scene override for the in-scene Privacy button visibility & screen position (null = inherit account default). */
+  privacyButton: jsonb('privacy_button').$type<PrivacyButtonConfig | null>(),
   dclHudVersion: text('dcl_hud_version'),
   dclHudSeenAt: timestamp('dcl_hud_seen_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
