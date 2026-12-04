@@ -47,6 +47,7 @@ import streamingRoutes from './routes/streaming.js'
 import communityStreamRoutes from './routes/community-streams.js'
 import externalEventRoutes from './routes/external-events.js'
 import publicEventRoutes, { publicEvent, withEventMeta } from './routes/public-events.js'
+import { buildProofProfileCacheVersion, loadProofOgCardInput, withProofProfileMeta } from './proof/og-card.js'
 import sceneCodeRoutes from './routes/scene-code.js'
 import sceneCodeBuildRoutes from './routes/scene-code-build.js'
 import billingRoutes from './routes/billing.js'
@@ -560,14 +561,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/pair/headset/:code/', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))
 
     // Virvi Proof public profiles (/proof/<handle>, LIV-268): one exported page for every handle at proof/_/,
-    // while /proof/ is the landing page, /proof/manage/ is the credential manager, and /proof/verify/ is the offline verifier.
-    const proofPage = (request: { params: unknown }, reply: { sendFile: (f: string) => unknown }) => {
+    // enriched with per-profile Open Graph / Twitter Card / iMessage meta tags & dynamic 1200x630 PNG card.
+    const proofPage = async (
+      request: { params: unknown },
+      reply: { sendFile: (f: string) => unknown; type: (t: string) => { send: (b: string) => unknown } },
+    ) => {
       const h = (request.params as { handle?: string }).handle
       if (!h || h === 'index.html') return reply.sendFile('proof/index.html')
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
       if (h === 'verify') return reply.sendFile('proof/verify/index.html')
-      return reply.sendFile('proof/_/index.html')
+      const file = resolve(dashboardPath, 'proof/_/index.html')
+      const card = existsSync(file) ? await loadProofOgCardInput(h).catch(() => null) : null
+      if (!card) return reply.sendFile('proof/_/index.html')
+      const baseOrigin = config.proof.issuer.replace(/\/$/, '')
+      const encodedHandle = encodeURIComponent(card.handle)
+      const pageUrl = `${baseOrigin}/proof/${encodedHandle}/`
+      const cacheVer = buildProofProfileCacheVersion(card)
+      const ogImageUrl = `${baseOrigin}/api/proof/profiles/${encodedHandle}/og.png?v=${cacheVer}`
+      return reply
+        .type('text/html; charset=utf-8')
+        .send(withProofProfileMeta(readFileSync(file, 'utf8'), card, pageUrl, ogImageUrl))
     }
     app.get('/proof/:handle', proofPage)
     app.get('/proof/:handle/', proofPage)

@@ -79,8 +79,8 @@ RUN find apps/server/src -name '*.ts' -not -path '*/db/schema.ts' -delete 2>/dev
 FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
 WORKDIR /app
 
-# Optional: FFmpeg for HLS streaming support
-RUN apk add --no-cache ffmpeg
+# Optional: FFmpeg for HLS streaming support, plus DejaVu fonts for server-rendered OG profile cards
+RUN apk add --no-cache ffmpeg font-dejavu fontconfig
 
 # Copy the entire built monorepo owned by non-root `node` user (LIV-258)
 COPY --from=builder --chown=node:node /app ./

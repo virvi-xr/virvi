@@ -729,6 +729,7 @@ const CASES: Case[] = [
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
+  'GET /api/proof/profiles/:handleOrUrn/og.png': 'public by design: 1200x630 Open Graph PNG social card for Virvi Proof profiles',
   'GET /api/proof/artifacts/:shortCode': 'the high-entropy (>=132-bit) short code is the reference to fetch an opt-in signed proof artifact (LIV-269)',
   'GET /api/proof/challenges/:challengeCode': 'the high-entropy (>=136-bit) challenge code is the auth for recipients and signers to poll public challenge state (LIV-270)',
   'GET /api/trust/profiles/:handleOrUrn': 'public by design: Virvi Trust Dharma & Karma reputation profile tied to a public Virvi Proof identity (no private user data)',

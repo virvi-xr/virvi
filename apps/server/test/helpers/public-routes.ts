@@ -78,6 +78,7 @@ export const PUBLIC_EXACT = [
   'GET /api/trust/stats', // public: Virvi Trust reputation rules & totals
   'GET /api/trust/leaderboard', // public: Virvi Trust community reputation directory
   'GET /api/trust/profiles/:handleOrUrn', // public: per-identity Virvi Trust Karma/Dharma profile
+  'GET /api/proof/profiles/:handleOrUrn/og.png', // public: 1200x630 Open Graph PNG social card for Virvi Proof profiles
   'GET /api/status', // public status page (LIV-40): component states, uptime and incidents, nothing personal
   'GET /api/transparency', // what this server says it runs (LIV-165): public by design
   'GET /.well-known/security.txt', // security contact (LIV-165)

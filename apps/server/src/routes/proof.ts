@@ -5,6 +5,7 @@ import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
+import { loadProofOgCardInput, renderProofOgCardPng } from '../proof/og-card.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -74,8 +75,11 @@ function handleProofError(err: unknown, reply: FastifyReply) {
 
 export default async function proofRoutes(app: FastifyInstance) {
   // Never allow proxies or browsers to cache dynamic identity, key, or ceremony responses
+  // unless an endpoint explicitly sets its own Cache-Control (e.g. public OG social preview PNG).
   app.addHook('onSend', async (_request, reply, payload) => {
-    reply.header('Cache-Control', 'no-store')
+    if (!reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'no-store')
+    }
     return payload
   })
 
@@ -128,6 +132,22 @@ export default async function proofRoutes(app: FastifyInstance) {
         reply.header('Content-Disposition', `attachment; filename="virvi-proof-${safeHandle}.manifest.json"`)
       }
       return reply.type('application/json; charset=utf-8').send(manifest)
+    },
+  )
+
+  app.get<{ Params: { handleOrUrn: string } }>(
+    '/profiles/:handleOrUrn/og.png',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const cardInput = await loadProofOgCardInput(request.params.handleOrUrn)
+      if (!cardInput) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Virvi Proof identity not found' })
+      }
+      const png = await renderProofOgCardPng(cardInput)
+      return reply
+        .header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
+        .type('image/png')
+        .send(png)
     },
   )
 
