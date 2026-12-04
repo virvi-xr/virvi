@@ -41,6 +41,7 @@ import { PRIVACY_NOTICE_VERSION, type PrivacyDecision, type PrivacyDecisionVia, 
 import type { AdminReissueRequest, ProposedReissueFile, ReissueRequest, SafeBatchPreview } from './reissue'
 import { beatApiPath, sceneBeatsPath, type BeatAvailability, type BeatCheckoutResult, type BeatClaimant, type BeatCollection, type BeatQuote, type PublicBeat, type WalletBeats, type beatBody, type beatEditBody, type payBody } from './beats'
 import type { AdminWelcomeBackInvite, AdminWelcomeBackList, BulkInviteRow, PublicWelcomeBackInvite, WelcomeBackCardStyle, WelcomeBackRsvpStatus } from './welcome-back'
+import type { ContractsConfigResponse, ContractsListResponse, ResolvedRecipientResponse, SplitChain, SplitChainStateResponse, SplitContractDetail } from './contracts'
 
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
 
@@ -1540,5 +1541,30 @@ function useRealApi() {
     getStudioPastPackages: () => apiFetch<PastPackage[]>('/api/studio/past-packages'),
     downloadStudioPastPackage: (entitlementId: string): Promise<{ blob: Blob; filename: string }> =>
       downloadBlob(`/api/studio/past-packages/${entitlementId}/package`, 'package.zip'),
+    // Revenue-sharing split contracts (LIV-164)
+    getContractsConfig: () => apiFetch<ContractsConfigResponse>('/api/contracts/config'),
+    listContracts: () => apiFetch<ContractsListResponse>('/api/contracts'),
+    resolveContractRecipient: (input: string) =>
+      apiFetch<ResolvedRecipientResponse>('/api/contracts/resolve-recipient', { method: 'POST', body: JSON.stringify({ input }) }),
+    createSplitContract: (body: {
+      name: string
+      description: string
+      chain: SplitChain
+      recipients: Array<{ address: string; percent: string; inputLabel: string; resolvedSource: 'address' | 'dcl' | 'ens' }>
+    }) => apiFetch<{ contract: SplitContractDetail }>('/api/contracts/splits', { method: 'POST', body: JSON.stringify(body) }),
+    getSplitContract: (contractId: string) => apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}`),
+    getSplitContractChain: (contractId: string, tokenAddr?: string) => {
+      const qs = tokenAddr?.trim() ? `?token=${encodeURIComponent(tokenAddr.trim())}` : ''
+      return apiFetch<SplitChainStateResponse>(`/api/contracts/splits/${contractId}/chain${qs}`)
+    },
+    checkoutSplitContract: (contractId: string, body: { method: 'card' | 'credit'; confirmImmutable: boolean }) =>
+      apiFetch<{ kind: 'stripe_redirect'; url: string } | { kind: 'deployed'; contractAddress: string; txHash: string }>(
+        `/api/contracts/splits/${contractId}/checkout`,
+        { method: 'POST', userAction: true, body: JSON.stringify(body) },
+      ),
+    retrySplitContractDeploy: (contractId: string) =>
+      apiFetch<{ contractAddress: string }>(`/api/contracts/splits/${contractId}/retry-deploy`, { method: 'POST' }),
+    deleteSplitContract: (contractId: string) =>
+      apiFetch<void>(`/api/contracts/splits/${contractId}`, { method: 'DELETE' }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

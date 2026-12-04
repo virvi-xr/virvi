@@ -885,7 +885,18 @@ if [ -n "$DATABASE_URL" ]; then
         await sql`CREATE INDEX IF NOT EXISTS trust_ledger_from_idx ON trust_ledger_events (from_identity_id, created_at)`;
         await sql`CREATE INDEX IF NOT EXISTS trust_ledger_pair_idx ON trust_ledger_events (from_identity_id, to_identity_id, created_at)`;
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS trust_ledger_source_key_uq ON trust_ledger_events (source_key) WHERE source_key IS NOT NULL`;
-        console.log('[virvi-server] Virvi Proof & Trust tables ensured');
+        // Revenue-sharing split contracts (LIV-164); matches splitContracts, splitContractRecipients, splitContractPayments
+        await sql`CREATE TABLE IF NOT EXISTS split_contracts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_id UUID NOT NULL CONSTRAINT split_contracts_owner_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL DEFAULT 'polygon', protocol TEXT NOT NULL DEFAULT '0xsplits-v2.2-push', factory_address TEXT NOT NULL, contract_address TEXT, split_hash TEXT, salt TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', distribution_incentive INTEGER NOT NULL DEFAULT 0, deploy_tx_hash TEXT, deploy_block_number INTEGER, deploy_error TEXT, deployed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contracts_owner_idx ON split_contracts (owner_id, created_at)`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contracts_chain_addr_idx ON split_contracts (chain, contract_address)`;
+        await sql`CREATE TABLE IF NOT EXISTS split_contract_recipients (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), contract_id UUID NOT NULL CONSTRAINT split_contract_recipients_contract_id_split_contracts_id_fk REFERENCES split_contracts(id) ON DELETE CASCADE, position INTEGER NOT NULL, address TEXT NOT NULL, address_lower TEXT NOT NULL, input_label TEXT NOT NULL DEFAULT '', resolved_source TEXT NOT NULL DEFAULT 'address', percent_bps INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contract_recipients_contract_idx ON split_contract_recipients (contract_id, position)`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contract_recipients_addr_lower_idx ON split_contract_recipients (address_lower)`;
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS split_contract_recipients_contract_addr_uq ON split_contract_recipients (contract_id, address_lower)`;
+        await sql`CREATE TABLE IF NOT EXISTS split_contract_payments (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), contract_id UUID NOT NULL CONSTRAINT split_contract_payments_contract_id_split_contracts_id_fk REFERENCES split_contracts(id) ON DELETE CASCADE, user_id UUID NOT NULL CONSTRAINT split_contract_payments_user_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, method TEXT NOT NULL, amount_cents INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', stripe_session_id TEXT CONSTRAINT split_contract_payments_stripe_session_id_unique UNIQUE, stripe_payment_intent_id TEXT, paid_at TIMESTAMPTZ, refunded_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contract_payments_contract_idx ON split_contract_payments (contract_id, created_at)`;
+        await sql`CREATE INDEX IF NOT EXISTS split_contract_payments_user_idx ON split_contract_payments (user_id, created_at)`;
+        console.log('[virvi-server] Virvi Proof, Trust & Contracts tables ensured');
       } catch(e) { console.log('[virvi-server] Virvi Proof & Trust tables:', e.message); }
       await sql.end();
     })();

@@ -422,6 +422,34 @@ export function beatSettingsFrom(e: Record<string, string | undefined>) {
   }
 }
 
+/**
+ * Contracts & Revenue-Sharing Splits settings (LIV-164).
+ * Reuses BEAT_MINTER_KEY as the deployer wallet when CONTRACTS_DEPLOYER_KEY isn't set separately.
+ * Pricing defaults to $9 (900 cents) on mainnet chains and $0 on Base Sepolia testnet.
+ */
+export function contractsSettingsFrom(e: Record<string, string | undefined>) {
+  const whole = (name: string, def: number) => {
+    const raw = e[name]
+    if (raw === undefined || raw === '') return def
+    if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a whole number`)
+    return Number(raw)
+  }
+  const splitPriceCents = whole('CONTRACT_SPLIT_PRICE_CENTS', 900)
+  const deployerKey = validDeployKey(e.CONTRACTS_DEPLOYER_KEY || e.BEAT_MINTER_KEY, e.CONTRACTS_DEPLOYER_KEY ? 'CONTRACTS_DEPLOYER_KEY' : 'BEAT_MINTER_KEY')
+  const polygonRpc = e.CONTRACTS_RPC_POLYGON || e.POLYGON_RPC_URL || e.BEAT_RPC_POLYGON || 'https://polygon-bor-rpc.publicnode.com'
+  const baseRpc = e.CONTRACTS_RPC_BASE || e.BASE_RPC_URL || 'https://mainnet.base.org'
+  const baseSepoliaRpc = e.CONTRACTS_RPC_BASE_SEPOLIA || e.BASE_SEPOLIA_RPC_URL || 'https://sepolia.base.org'
+  return {
+    splitPriceCents,
+    deployerKey,
+    rpc: {
+      polygon: polygonRpc,
+      base: baseRpc,
+      'base-sepolia': baseSepoliaRpc,
+    },
+  }
+}
+
 /** The first line of a RELEASE file (the deploy stamps the commit SHA there, since `railway up` from a checkout passes
  * no RAILWAY_GIT_COMMIT_SHA); null when it's missing or unreadable. */
 export function readReleaseFile(path: string): string | null {
@@ -729,6 +757,8 @@ export const config = {
   studioMana: manaSettingsFrom(process.env),
   // BEAT attendance tokens (LIV-11): dark unless BEAT_ENABLED=true
   beats: beatSettingsFrom(process.env),
+  // Revenue-sharing split contracts (LIV-164): 0xSplits v2.2 PushSplit on Polygon, Base & Base Sepolia
+  contracts: contractsSettingsFrom(process.env),
   // App Attest for the Virvi app's BEAT claims: only the genuine app on a real iPhone can track or claim
   appAttest: appAttestFrom(process.env),
   // Automatic wearable giveaways (LIV-194): dark unless GIVEAWAY_WALLET_SECRET is set

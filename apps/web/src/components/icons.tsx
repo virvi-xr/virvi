@@ -52,3 +52,5 @@ export const SyncIcon = (p: IconProps) => <Icon {...p}><path d="M20 11a8 8 0 0 0
 export const CityIcon = (p: IconProps) => <Icon {...p}><path d="M3 21h18" /><path d="M5 21V10h5v11M10 21V4h6v17M16 21v-8h3v8" /><path d="M12.5 8h1M12.5 11.5h1M12.5 15h1M7 13.5h1M7 17h1" /></Icon>
 export const BellIcon = (p: IconProps) => <Icon {...p}><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15Z" /><path d="M10 21h4" /></Icon>
 export const MenuIcon = (p: IconProps) => <Icon {...p}><path d="M4 7h16M4 12h16M4 17h16" /></Icon>
+/** A smart contract / revenue split: document with branching share lines. */
+export const ContractsIcon = (p: IconProps) => <Icon {...p}><path d="M6 3h9l4 4v14H6V3Z" /><path d="M15 3v4h4" /><path d="M9 12h6M9 16h3M15 16l2 2m0-4-2 2" /></Icon>

@@ -1,0 +1,262 @@
+'use client'
+
+export type SplitChain = 'polygon' | 'base' | 'base-sepolia'
+
+export interface SplitTokenInfo {
+  symbol: string
+  name: string
+  address: string
+  decimals: number
+  isNative: boolean
+}
+
+export interface SplitDeployQuote {
+  chain: SplitChain
+  amountCents: number
+  isTestnet: boolean
+  virviFeePercent: 0
+  lines: Array<{ label: string; cents: number }>
+}
+
+export interface SplitChainConfig {
+  id: SplitChain
+  chainId: number
+  label: string
+  shortLabel: string
+  testnet: boolean
+  nativeSymbol: string
+  explorerUrl: string
+  splitsAppNetwork: string
+  factoryAddress: string
+  warehouseAddress: string
+  tokens: SplitTokenInfo[]
+  quote: SplitDeployQuote
+}
+
+export interface ContractsConfigResponse {
+  deployerReady: boolean
+  cardCheckoutEnabled: boolean
+  creditCents: number
+  virviFeePercent: 0
+  protocol: string
+  chains: SplitChainConfig[]
+}
+
+export interface SplitRecipientView {
+  id: string
+  position: number
+  address: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+  percentBps: number
+  percentDisplay: string
+}
+
+export interface SplitContractSummary {
+  id: string
+  name: string
+  description: string
+  chain: SplitChain
+  chainId: number
+  chainLabel: string
+  isTestnet: boolean
+  protocol: string
+  factoryAddress: string
+  contractAddress: string | null
+  splitHash: string | null
+  status: 'draft' | 'payment_pending' | 'deploying' | 'deployed' | 'failed'
+  distributionIncentive: number
+  deployTxHash: string | null
+  deployBlockNumber: number | null
+  deployError: string | null
+  deployedAt: string | null
+  createdAt: string
+  explorerAddressUrl: string | null
+  explorerTxUrl: string | null
+  role: 'owner' | 'recipient' | 'both'
+  myShareBps: number | null
+  mySharePercent: string | null
+  recipientsCount: number
+  recipients: SplitRecipientView[]
+  quote: SplitDeployQuote
+}
+
+export interface SplitContractDetail extends SplitContractSummary {
+  qrCodeDataUrl: string | null
+  splitsAppUrl: string | null
+  canRetryDeploy: boolean
+  canDelete: boolean
+  splitParams: {
+    recipients: string[]
+    allocations: string[]
+    totalAllocation: string
+    distributionIncentive: number
+  }
+}
+
+export interface SplitTokenBalance extends SplitTokenInfo {
+  splitBalanceWei: string
+  warehouseBalanceWei: string
+  totalBalanceWei: string
+  formattedBalance: string
+  hasBalance: boolean
+  distributeCalldata: string
+}
+
+export interface SplitHistoryEvent {
+  kind: 'incoming' | 'distribution'
+  txHash: string
+  blockNumber: number
+  timestamp: string | null
+  tokenAddress: string
+  tokenSymbol: string
+  tokenDecimals: number
+  amountWei: string
+  formattedAmount: string
+  fromAddress?: string
+  distributorAddress?: string
+  payouts?: Array<{
+    address: string
+    inputLabel: string
+    percentBps: number
+    amountWei: string
+    formattedAmount: string
+  }>
+}
+
+export interface SplitChainStateResponse {
+  contractAddress: string
+  chain: SplitChain
+  chainId: number
+  balances: SplitTokenBalance[]
+  history: SplitHistoryEvent[]
+}
+
+export interface ContractsListResponse {
+  created: SplitContractSummary[]
+  receiving: SplitContractSummary[]
+  knownWallets: string[]
+}
+
+export interface ResolvedRecipientResponse {
+  address: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+}
+
+export function shortAddr(addr: string | null | undefined): string {
+  if (!addr || addr.length < 12) return addr ?? ''
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`
+}
+
+export function formatUsd(cents: number): string {
+  if (cents <= 0) return 'Free'
+  return `$${(cents / 100).toFixed(2)}`
+}
+
+export function statusBadgeClasses(status: SplitContractSummary['status']): string {
+  switch (status) {
+    case 'deployed':
+      return 'border-emerald-700/80 bg-emerald-950/70 text-emerald-300'
+    case 'deploying':
+    case 'payment_pending':
+      return 'border-blue-700/80 bg-blue-950/70 text-blue-300'
+    case 'failed':
+      return 'border-red-700/80 bg-red-950/70 text-red-300'
+    default:
+      return 'border-gray-700 bg-gray-800/80 text-gray-300'
+  }
+}
+
+export function statusLabel(status: SplitContractSummary['status']): string {
+  switch (status) {
+    case 'deployed':
+      return 'Deployed'
+    case 'deploying':
+      return 'Deploying…'
+    case 'payment_pending':
+      return 'Awaiting Payment'
+    case 'failed':
+      return 'Deploy Failed'
+    default:
+      return 'Draft'
+  }
+}
+
+interface Eip1193Provider {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>
+}
+
+const CHAIN_ADD_PARAMS: Record<SplitChain, {
+  chainId: string
+  chainName: string
+  nativeCurrency: { name: string; symbol: string; decimals: number }
+  rpcUrls: string[]
+  blockExplorerUrls: string[]
+}> = {
+  polygon: {
+    chainId: '0x89',
+    chainName: 'Polygon Mainnet',
+    nativeCurrency: { name: 'POL', symbol: 'POL', decimals: 18 },
+    rpcUrls: ['https://polygon-bor-rpc.publicnode.com'],
+    blockExplorerUrls: ['https://polygonscan.com'],
+  },
+  base: {
+    chainId: '0x2105',
+    chainName: 'Base',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: ['https://mainnet.base.org'],
+    blockExplorerUrls: ['https://basescan.org'],
+  },
+  'base-sepolia': {
+    chainId: '0x14a34',
+    chainName: 'Base Sepolia',
+    nativeCurrency: { name: 'Sepolia Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: ['https://sepolia.base.org'],
+    blockExplorerUrls: ['https://sepolia.basescan.org'],
+  },
+}
+
+/**
+ * Triggers PushSplit.distribute() directly from the caller's connected browser wallet (MetaMask, Rabby, Coinbase Wallet).
+ * Anyone — creator or recipient — can press Distribute; funds can only ever go to the immutable recipients set at deploy.
+ */
+export async function sendBrowserDistributeTx(opts: {
+  chain: SplitChain
+  contractAddress: string
+  calldata: string
+}): Promise<{ txHash: string; from: string }> {
+  const eth = (typeof window !== 'undefined' ? (window as unknown as { ethereum?: Eip1193Provider }).ethereum : undefined)
+  if (!eth) {
+    throw new Error('No browser wallet detected. Install MetaMask, Rabby, or Coinbase Wallet, or use the Splits.org link.')
+  }
+
+  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+  const from = accounts?.[0]
+  if (!from) throw new Error('Connect a wallet to submit the Distribute transaction.')
+
+  const target = CHAIN_ADD_PARAMS[opts.chain]
+  try {
+    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: target.chainId }] })
+  } catch (err: any) {
+    if (err?.code === 4902) {
+      await eth.request({ method: 'wallet_addEthereumChain', params: [target] })
+    } else {
+      throw new Error(`Switch your wallet to ${target.chainName} and try again.`)
+    }
+  }
+
+  const txHash = (await eth.request({
+    method: 'eth_sendTransaction',
+    params: [
+      {
+        from,
+        to: opts.contractAddress,
+        data: opts.calldata,
+        value: '0x0',
+      },
+    ],
+  })) as string
+
+  return { txHash, from }
+}

@@ -13,7 +13,10 @@ import {
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
-  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests } from '../src/db/schema.js'
+  identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
+  splitContracts, splitContractRecipients, splitContractPayments } from '../src/db/schema.js'
+import { PUSH_SPLIT_FACTORY_V2_2 } from '../src/contracts/chains.js'
+import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -270,10 +273,28 @@ async function fixtures() {
     status: 'pending_hold', reason: 'B lost device', challengeNonce: 'r'.repeat(43), recoverySignature: {},
     holdHours: 48, executableAt: new Date(Date.now() + 48 * H), expiresAt: new Date(Date.now() + 120 * H),
   }).returning()
+  const [bSplitContract] = await db.insert(splitContracts).values({
+    ownerId: b.id,
+    name: 'B Collab Split',
+    chain: 'polygon',
+    protocol: '0xsplits-v2.2-push',
+    factoryAddress: PUSH_SPLIT_FACTORY_V2_2,
+    contractAddress: '0x9999999999999999999999999999999999999999',
+    splitHash: '0x' + '11'.repeat(32),
+    salt: '0x' + '22'.repeat(32),
+    status: 'deployed',
+    deployTxHash: '0x' + '33'.repeat(32),
+    deployBlockNumber: 100,
+    deployedAt: new Date(),
+  }).returning()
+  await db.insert(splitContractRecipients).values([
+    { contractId: bSplitContract.id, position: 0, address: '0x1111111111111111111111111111111111111111', addressLower: '0x1111111111111111111111111111111111111111', percentBps: 5000 },
+    { contractId: bSplitContract.id, position: 1, address: '0x2222222222222222222222222222222222222222', addressLower: '0x2222222222222222222222222222222222222222', percentBps: 5000 },
+  ])
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -723,6 +744,12 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/options`, body: () => ({ signature: 'x' }) },
   { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
   { route: 'GET /api/proof/identities/:id/export.zip', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/export.zip` },
+  // Revenue-Sharing Split Contracts (LIV-164): A cannot inspect, checkout, retry, or delete B's split contracts
+  { route: 'GET /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
+  { route: 'GET /api/contracts/splits/:contractId/chain', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/chain` },
+  { route: 'POST /api/contracts/splits/:contractId/checkout', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/checkout`, body: () => ({ method: 'credit', confirmImmutable: true }) },
+  { route: 'POST /api/contracts/splits/:contractId/retry-deploy', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/retry-deploy` },
+  { route: 'DELETE /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -792,6 +819,7 @@ const TABLES = [
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
+  splitContracts, splitContractRecipients, splitContractPayments,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))
@@ -828,6 +856,13 @@ describe('cross-account route walk', () => {
     setDclDirectory(dir)
     const worlds = new FakeWorldsClient()
     setWorldsClient(worlds)
+    setContractsChainClientForTest({
+      isDeployerConfigured: () => true,
+      deployerAddress: () => '0x3333333333333333333333333333333333333333',
+      deployImmutablePushSplit: async () => ({ contractAddress: '0x9999999999999999999999999999999999999999', txHash: '0x' + 'aa'.repeat(32), blockNumber: 1, splitHash: '0x' + 'bb'.repeat(32) }),
+      getSplitBalances: async () => [],
+      getSplitHistory: async () => [],
+    })
     app = await testApp()
     f = await fixtures()
     // The assistant on, for paid plans: A and B both pay (Creator, monthly), so B's own GETs are 200 and A is refused
@@ -864,6 +899,7 @@ describe('cross-account route walk', () => {
     ;(config as any).virviDclParcelDeployKey = prevParcelKey
     setDclDirectory(null)
     setWorldsClient(null)
+    setContractsChainClientForTest(null)
     ;(config as any).assistantEnabled = prevAssistant.enabled
     ;(config as any).assistantAudience = prevAssistant.audience
     ;(config as any).billingEnabled = prevAssistant.billing

@@ -24,7 +24,7 @@ import { NotificationBell } from '@/components/NotificationBell'
 import { AssistantButton, useAssistantAccess, useAssistantOpenRequest, useAssistantShortcut } from '@/components/assistant/AssistantButton'
 import { AssistantPanel } from '@/components/assistant/AssistantPanel'
 import {
-  ArrowUpRightIcon, BookIcon, BugIcon, CalendarIcon, ChartIcon, GearIcon, GiftIcon, HangerIcon, LayersIcon, LockIcon,
+  ArrowUpRightIcon, BookIcon, BugIcon, CalendarIcon, ChartIcon, ContractsIcon, GearIcon, GiftIcon, HangerIcon, LayersIcon, LockIcon,
   MenuIcon, ScenesIcon, ShieldIcon, SparkleIcon,
 } from '@/components/icons'
 import { siteLinks } from '@/lib/site'
@@ -45,6 +45,7 @@ const WORKSPACE_ITEMS: NavItem[] = [
   { href: '/scenes', label: 'Spaces', icon: ScenesIcon, description: 'Scenes, Hyperfy worlds, Sync and AR' },
   { href: '/events', label: 'Events', icon: CalendarIcon, description: 'Events, Live Console and Streaming' },
   { href: '/rewards', label: 'Rewards', icon: GiftIcon, description: 'Drops, BEATs and Live Raffles' },
+  { href: '/contracts', label: 'Contracts', icon: ContractsIcon, description: 'Revenue-sharing split contracts and BEAT tokens' },
   { href: '/library', label: 'Library', icon: LayersIcon, description: 'My Library and the open-source Catalog' },
   { href: '/analytics', label: 'Analytics', icon: ChartIcon, description: 'Visitors, heatmaps and ad impressions' },
 ]

@@ -4197,3 +4197,69 @@ export const trustLedgerEvents = pgTable('trust_ledger_events', {
   pairIdx: index('trust_ledger_pair_idx').on(t.fromIdentityId, t.toIdentityId, t.createdAt),
   sourceKeyUq: uniqueIndex('trust_ledger_source_key_uq').on(t.sourceKey).where(sql`${t.sourceKey} IS NOT NULL`),
 }))
+
+// ── Revenue-Sharing Split Contracts (LIV-164) ────────────────────────────────
+
+/**
+ * Immutable 0xSplits v2.2 PushSplit contracts deployed by Virvi on Polygon, Base, or Base Sepolia.
+ * No custom Solidity holds user funds; owner is ZeroAddress so neither Virvi nor the creator can alter or freeze splits.
+ */
+export const splitContracts = pgTable('split_contracts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  chain: text('chain').$type<'polygon' | 'base' | 'base-sepolia'>().notNull().default('polygon'),
+  protocol: text('protocol').notNull().default('0xsplits-v2.2-push'),
+  factoryAddress: text('factory_address').notNull(),
+  contractAddress: text('contract_address'),
+  splitHash: text('split_hash'),
+  salt: text('salt').notNull(),
+  status: text('status').$type<'draft' | 'payment_pending' | 'deploying' | 'deployed' | 'failed'>().notNull().default('draft'),
+  distributionIncentive: integer('distribution_incentive').notNull().default(0),
+  deployTxHash: text('deploy_tx_hash'),
+  deployBlockNumber: integer('deploy_block_number'),
+  deployError: text('deploy_error'),
+  deployedAt: timestamp('deployed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerIdx: index('split_contracts_owner_idx').on(t.ownerId, t.createdAt),
+  chainAddrIdx: index('split_contracts_chain_addr_idx').on(t.chain, t.contractAddress),
+}))
+
+/** Recipients and exact basis-point shares (sum === 10_000 = 100.00%) of a split contract. */
+export const splitContractRecipients = pgTable('split_contract_recipients', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  contractId: uuid('contract_id').notNull().references(() => splitContracts.id, { onDelete: 'cascade' }),
+  position: integer('position').notNull(),
+  address: text('address').notNull(),
+  addressLower: text('address_lower').notNull(),
+  inputLabel: text('input_label').notNull().default(''),
+  resolvedSource: text('resolved_source').$type<'address' | 'dcl' | 'ens'>().notNull().default('address'),
+  /** 1..10000 where 10000 = 100.00% (multiplied by 100 to get SplitV2Lib 1e6 allocation). */
+  percentBps: integer('percent_bps').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  contractPosIdx: index('split_contract_recipients_contract_idx').on(t.contractId, t.position),
+  addressLowerIdx: index('split_contract_recipients_addr_lower_idx').on(t.addressLower),
+  contractAddrUq: uniqueIndex('split_contract_recipients_contract_addr_uq').on(t.contractId, t.addressLower),
+}))
+
+/** One-off deployment payments (Stripe card checkout, Virvi credit, or free Base Sepolia test deploy). */
+export const splitContractPayments = pgTable('split_contract_payments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  contractId: uuid('contract_id').notNull().references(() => splitContracts.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  method: text('method').$type<'card' | 'credit' | 'test'>().notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  status: text('status').$type<'pending' | 'paid' | 'refunded' | 'expired'>().notNull().default('pending'),
+  stripeSessionId: text('stripe_session_id').unique(),
+  stripePaymentIntentId: text('stripe_payment_intent_id'),
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  refundedAt: timestamp('refunded_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  contractIdx: index('split_contract_payments_contract_idx').on(t.contractId, t.createdAt),
+  userIdx: index('split_contract_payments_user_idx').on(t.userId, t.createdAt),
+}))

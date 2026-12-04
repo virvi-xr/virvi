@@ -370,6 +370,9 @@ export async function handleWebhookEvent(event: any): Promise<void> {
   // BEAT payments (src/beats/payments.ts): sessions tagged metadata kind 'beat'; each handler ignores the other's
   const { handleBeatSession } = await import('../beats/payments.js')
   if (await handleBeatSession(event)) return
+  // Split contract deployments (src/contracts/payments.ts): sessions tagged metadata kind 'contract_split'
+  const { handleContractSplitSession } = await import('../contracts/payments.js')
+  if (await handleContractSplitSession(event)) return
 
   switch (event.type) {
     case 'checkout.session.completed': {
