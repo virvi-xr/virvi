@@ -75,6 +75,59 @@ function stateCookie(request: FastifyRequest, state: string, maxAge: number): st
   return `virvi_oauth_${state}=1; Path=/api/auth; Max-Age=${maxAge}; HttpOnly; ${secure ? 'Secure; SameSite=None' : 'SameSite=Lax'}`
 }
 
+function linkStateCookie(request: FastifyRequest, state: string, value: string, maxAge: number): string {
+  const secure = request.protocol === 'https'
+  return `virvi_oauth_link_${state}=${value}; Path=/api/auth; Max-Age=${maxAge}; HttpOnly; ${secure ? 'Secure; SameSite=None' : 'SameSite=Lax'}`
+}
+
+function readCookie(request: FastifyRequest, name: string): string | null {
+  const prefix = `${name}=`
+  for (const part of (request.headers.cookie ?? '').split(';')) {
+    const trimmed = part.trim()
+    if (trimmed.startsWith(prefix)) return trimmed.slice(prefix.length)
+  }
+  return null
+}
+
+function sanitizeLinkReturnTo(raw: unknown): string {
+  if (typeof raw !== 'string') return '/settings'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || /[\\\r\n]/.test(trimmed)) return '/settings'
+  return trimmed
+}
+
+function appendQuery(baseUrl: string, path: string, params: Record<string, string>): string {
+  const url = new URL(path, baseUrl)
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, v)
+  }
+  return url.toString()
+}
+
+function signDiscordLinkToken(payload: Record<string, unknown>, ttlMs: number): string {
+  const body = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + ttlMs })).toString('base64url')
+  const sig = crypto.createHmac('sha256', `${config.jwtSecret}:discord-link-v1`).update(body).digest('base64url')
+  return `${body}.${sig}`
+}
+
+function verifyDiscordLinkToken<T extends Record<string, unknown>>(token: string): T | null {
+  const dot = token.indexOf('.')
+  if (dot <= 0 || dot === token.length - 1) return null
+  const body = token.slice(0, dot)
+  const sig = token.slice(dot + 1)
+  const expected = crypto.createHmac('sha256', `${config.jwtSecret}:discord-link-v1`).update(body).digest('base64url')
+  const a = Buffer.from(sig)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as T & { exp?: unknown }
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
 /** Whether the callback's `state` is one this browser started (its cookie is present); the cookie is cleared either way. */
 function oauthStateMatches(request: FastifyRequest, reply: FastifyReply, state: string | undefined): boolean {
   if (!state || !OAUTH_STATE.test(state)) return false
@@ -591,9 +644,69 @@ export default async function authRoutes(app: FastifyInstance) {
     })
   })
 
+  // ── GET /api/auth/linked-accounts — OAuth accounts linked to this user ───
+
+  app.get('/api/auth/linked-accounts', { preHandler: [authenticate] }, async (request) => {
+    const methods = await db
+      .select({ identifier: userAuthMethods.identifier, metadata: userAuthMethods.metadata })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'oauth')))
+
+    let discord: { id: string; username: string | null } | null = null
+    let google: { email: string | null } | null = null
+    let apple = false
+
+    for (const m of methods) {
+      const meta = (m.metadata ?? {}) as { username?: unknown; email?: unknown }
+      if (m.identifier.startsWith('discord:')) {
+        discord = {
+          id: m.identifier.slice('discord:'.length),
+          username: typeof meta.username === 'string' && meta.username.trim() ? meta.username.trim() : null,
+        }
+      } else if (m.identifier.startsWith('google:')) {
+        google = {
+          email: typeof meta.email === 'string' && meta.email.trim() ? meta.email.trim() : null,
+        }
+      } else if (m.identifier.startsWith('apple:')) {
+        apple = true
+      }
+    }
+
+    return {
+      discord,
+      google,
+      apple,
+      providers: {
+        google: !!(config.googleClientId && config.googleClientSecret),
+        discord: !!(config.discordClientId && config.discordClientSecret),
+        apple: appleConfigured(),
+      },
+    }
+  })
+
+  // ── POST /api/auth/discord/link/start — Start authenticated Discord link ─
+
+  app.post<{ Body: { returnTo?: unknown } }>(
+    '/api/auth/discord/link/start',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      if (!config.discordClientId || !config.discordClientSecret) {
+        return reply.status(501).send({ error: 'Discord OAuth is not configured' })
+      }
+      const returnTo = sanitizeLinkReturnTo(request.body?.returnTo)
+      const linkToken = signDiscordLinkToken(
+        { purpose: 'discord_link_start', userId: request.user.id, returnTo },
+        5 * 60_000,
+      )
+      return reply.send({
+        url: `/api/auth/discord?linkToken=${encodeURIComponent(linkToken)}`,
+      })
+    },
+  )
+
   // ── GET /api/auth/discord — Redirect to Discord OAuth consent screen ──────
 
-  app.get<{ Querystring: { state?: string } }>('/api/auth/discord', async (request, reply) => {
+  app.get<{ Querystring: { state?: string; linkToken?: string } }>('/api/auth/discord', async (request, reply) => {
     if (!config.discordClientId || !config.discordClientSecret) {
       return reply.status(501).send({ error: 'Discord OAuth is not configured' })
     }
@@ -607,7 +720,29 @@ export default async function authRoutes(app: FastifyInstance) {
       scope: 'identify email',
     })
 
-    params.set('state', startOAuthState(request, reply))
+    const state = OAUTH_STATE.test(request.query.state ?? '')
+      ? request.query.state!
+      : crypto.randomBytes(24).toString('base64url')
+
+    const cookies = [stateCookie(request, state, OAUTH_STATE_TTL_SEC)]
+
+    if (request.query.linkToken) {
+      const decoded = verifyDiscordLinkToken<{ purpose?: string; userId?: string; returnTo?: string }>(
+        request.query.linkToken,
+      )
+      if (!decoded || decoded.purpose !== 'discord_link_start' || !decoded.userId) {
+        return reply.redirect(appendQuery(config.publicUrl, '/settings', { discord_error: 'link_expired' }))
+      }
+      const returnTo = sanitizeLinkReturnTo(decoded.returnTo)
+      const signedLinkState = signDiscordLinkToken(
+        { purpose: 'discord_link', userId: decoded.userId, state, returnTo },
+        10 * 60_000,
+      )
+      cookies.push(linkStateCookie(request, state, signedLinkState, OAUTH_STATE_TTL_SEC))
+    }
+
+    reply.header('set-cookie', cookies)
+    params.set('state', state)
 
     return reply.redirect(`https://discord.com/api/oauth2/authorize?${params.toString()}`)
   })
@@ -623,10 +758,49 @@ export default async function authRoutes(app: FastifyInstance) {
 
       const { code, error: oauthError, state } = request.query
 
+      // Inspect optional account-link cookie before clearing cookies
+      let linkCtx: { userId: string; returnTo: string } | null = null
+      if (state && OAUTH_STATE.test(state)) {
+        const rawLinkCookie = readCookie(request, `virvi_oauth_link_${state}`)
+        if (rawLinkCookie) {
+          const decoded = verifyDiscordLinkToken<{ purpose?: string; userId?: string; state?: string; returnTo?: string }>(
+            rawLinkCookie,
+          )
+          if (decoded && decoded.purpose === 'discord_link' && decoded.userId && decoded.state === state) {
+            linkCtx = { userId: decoded.userId, returnTo: sanitizeLinkReturnTo(decoded.returnTo) }
+          }
+        }
+      }
+
+      const clearCookies = () => {
+        if (!state || !OAUTH_STATE.test(state)) return
+        reply.header('set-cookie', [
+          stateCookie(request, state, 0),
+          linkStateCookie(request, state, '', 0),
+        ])
+      }
+
       if (oauthError || !code) {
+        clearCookies()
+        if (linkCtx) {
+          return reply.redirect(
+            appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: oauthError || 'missing_code' }),
+          )
+        }
         return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
       }
-      if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
+      const stateOk = Boolean(
+        state &&
+          OAUTH_STATE.test(state) &&
+          (request.headers.cookie ?? '').split(';').map((c) => c.trim()).includes(`virvi_oauth_${state}=1`),
+      )
+      clearCookies()
+      if (!stateOk) {
+        if (linkCtx) {
+          return reply.redirect(appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'state_mismatch' }))
+        }
+        return reply.redirect(STATE_MISMATCH())
+      }
 
       const redirectUri = `${config.oauthCallbackUrl}/api/auth/discord/callback`
 
@@ -646,6 +820,11 @@ export default async function authRoutes(app: FastifyInstance) {
 
         if (!tokenRes.ok) {
           request.log.error({ status: tokenRes.status }, 'Discord token exchange failed')
+          if (linkCtx) {
+            return reply.redirect(
+              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'token_exchange_failed' }),
+            )
+          }
           return reply.redirect(`${config.publicUrl}/auth/callback?error=token_exchange_failed`)
         }
 
@@ -658,6 +837,11 @@ export default async function authRoutes(app: FastifyInstance) {
 
         if (!userRes.ok) {
           request.log.error({ status: userRes.status }, 'Discord user fetch failed')
+          if (linkCtx) {
+            return reply.redirect(
+              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'user_fetch_failed' }),
+            )
+          }
           return reply.redirect(`${config.publicUrl}/auth/callback?error=user_fetch_failed`)
         }
 
@@ -673,6 +857,44 @@ export default async function authRoutes(app: FastifyInstance) {
         const email = discordUser.email || null
         const displayName = discordUser.username || 'Discord User'
         const identifier = `discord:${discordUserId}`
+        const metadata = {
+          provider: 'discord',
+          discordUserId,
+          email,
+          username: discordUser.username,
+          avatar: discordUser.avatar,
+        }
+
+        // Account-linking mode: attach Discord OAuth to the currently authenticated Virvi user
+        if (linkCtx) {
+          const existing = await db.query.userAuthMethods.findFirst({
+            where: and(eq(userAuthMethods.type, 'oauth'), eq(userAuthMethods.identifier, identifier)),
+          })
+          if (existing && existing.userId !== linkCtx.userId) {
+            return reply.redirect(
+              appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'already_linked' }),
+            )
+          }
+          if (existing) {
+            await db
+              .update(userAuthMethods)
+              .set({ metadata, updatedAt: new Date() })
+              .where(eq(userAuthMethods.id, existing.id))
+          } else {
+            await db.insert(userAuthMethods).values({
+              userId: linkCtx.userId,
+              type: 'oauth',
+              identifier,
+              metadata,
+            })
+          }
+          return reply.redirect(
+            appendQuery(config.publicUrl, linkCtx.returnTo, {
+              discord_linked: '1',
+              discord_user: discordUser.username,
+            }),
+          )
+        }
 
         const session = await finishOAuth(
           app,
@@ -682,7 +904,7 @@ export default async function authRoutes(app: FastifyInstance) {
             email,
             emailVerified: discordUser.verified === true,
             displayName,
-            metadata: { provider: 'discord', discordUserId, email, username: discordUser.username, avatar: discordUser.avatar },
+            metadata,
           },
         )
 
@@ -690,6 +912,9 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.redirect(await oauthDone(session.user.id, state!))
       } catch (err) {
         request.log.error(err, 'Discord OAuth callback error')
+        if (linkCtx) {
+          return reply.redirect(appendQuery(config.publicUrl, linkCtx.returnTo, { discord_error: 'oauth_failed' }))
+        }
         return reply.redirect(`${config.publicUrl}/auth/callback?error=oauth_failed`)
       }
     },

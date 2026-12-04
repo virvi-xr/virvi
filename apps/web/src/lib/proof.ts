@@ -695,6 +695,24 @@ export async function startExternalBindingWithStepUp(
   return { ...started, stepUpToken: stepUp.stepUpToken }
 }
 
+export function fetchLinkedOAuthAccounts(token: string): Promise<{
+  discord: { id: string; username: string | null } | null
+  google: { email: string | null } | null
+  apple: boolean
+  providers: { discord: boolean; google: boolean; apple: boolean }
+}> {
+  return proofJson('/api/auth/linked-accounts', { headers: authHeader(token) })
+}
+
+export async function startDiscordOAuthLink(token: string, returnTo = '/proof/manage/'): Promise<string> {
+  const res = await proofJson<{ url: string }>('/api/auth/discord/link/start', {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ returnTo }),
+  })
+  return `${API_URL}${res.url}`
+}
+
 export function completeExternalBinding(
   token: string,
   identityId: string,

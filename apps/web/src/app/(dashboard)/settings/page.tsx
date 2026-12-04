@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react'
 import { useDialog } from '@/lib/use-dialog'
 import { LinkedWallets } from './LinkedWallets'
 import { EmailVerification } from './EmailVerification'
+import { ConnectedAccounts } from './ConnectedAccounts'
 import { MoveBeats } from './MoveBeats'
 import { RaffleEntries } from './RaffleEntries'
 import { LinkedHyperfySessions } from './LinkedHyperfySessions'
@@ -384,6 +385,7 @@ export default function SettingsPage() {
           </div>
 
           <EmailVerification />
+          <ConnectedAccounts />
           <NotificationSettings />
           <PrivacySetting />
           <ScenePrivacyButtonSetting />

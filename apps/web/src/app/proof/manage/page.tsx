@@ -11,6 +11,7 @@ import {
   createIdentityWithWebAuthn,
   enrollAdditionalCredential,
   eventLabel,
+  fetchLinkedOAuthAccounts,
   generateQuickProof,
   listMyIdentities,
   publicManifestDownloadUrl,
@@ -19,6 +20,7 @@ import {
   revokeCredentialWithStepUp,
   setBindingArchived,
   setCredentialArchived,
+  startDiscordOAuthLink,
   startExternalBindingWithStepUp,
   storageClassLabel,
   updateIdentityProfileWithStepUp,
@@ -91,6 +93,9 @@ export default function ProofManagePage() {
   const [bindProofInput, setBindProofInput] = useState('')
   const [existingXOpen, setExistingXOpen] = useState<Record<string, boolean>>({})
   const [existingXUrl, setExistingXUrl] = useState<Record<string, string>>({})
+  const [linkedDiscord, setLinkedDiscord] = useState<{ id: string; username: string | null } | null>(null)
+  const [discordOAuthEnabled, setDiscordOAuthEnabled] = useState(false)
+  const [linkingDiscord, setLinkingDiscord] = useState(false)
   const [compromiseTarget, setCompromiseTarget] = useState<{
     identityId: string
     bindingId: string
@@ -330,6 +335,57 @@ export default function ProofManagePage() {
     a.download = `virvi-proof-${proof.handle || proof.proofId}.virviproof.json`
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const linked = params.get('discord_linked')
+    const discordUser = params.get('discord_user')
+    const discordErr = params.get('discord_error')
+    if (linked === '1') {
+      setNotice(
+        discordUser
+          ? `Discord (@${discordUser}) is now linked to your Virvi account! Choose "Discord (Linked OAuth)" below and click Step-Up & Start Binding to attach it to your Virvi Proof identity.`
+          : 'Discord is now linked to your Virvi account! Choose "Discord (Linked OAuth)" below and click Step-Up & Start Binding.',
+      )
+    } else if (discordErr) {
+      setError(
+        discordErr === 'already_linked'
+          ? 'That Discord account is already linked to a different Virvi account.'
+          : `Unable to link Discord (${discordErr}). Please try again.`,
+      )
+    }
+    if (linked || discordErr) {
+      params.delete('discord_linked')
+      params.delete('discord_user')
+      params.delete('discord_error')
+      const qs = params.toString()
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!token) return
+    fetchLinkedOAuthAccounts(token)
+      .then((res) => {
+        setLinkedDiscord(res.discord)
+        setDiscordOAuthEnabled(res.providers.discord)
+      })
+      .catch(() => {})
+  }, [token])
+
+  async function handleLinkDiscordOAuth() {
+    if (!token) return
+    setLinkingDiscord(true)
+    setError(null)
+    try {
+      const url = await startDiscordOAuthLink(token, '/proof/manage/')
+      window.location.href = url
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start Discord OAuth link')
+      setLinkingDiscord(false)
+    }
   }
 
   async function handleStartBinding(e: FormEvent, identityId: string) {
@@ -1366,12 +1422,42 @@ export default function ProofManagePage() {
                         </div>
                         <button
                           type="submit"
-                          disabled={isBusy}
+                          disabled={isBusy || ((bindKind[ident.id] ?? 'ethereum') === 'discord' && !linkedDiscord)}
                           className="rounded-lg border border-blue-700 bg-blue-950/60 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60 disabled:opacity-50"
                         >
                           Step-Up &amp; Start Binding
                         </button>
                       </form>
+
+                      {(bindKind[ident.id] ?? 'ethereum') === 'discord' && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-900/70 bg-indigo-950/30 px-3.5 py-2.5 text-xs">
+                          {linkedDiscord ? (
+                            <p className="text-emerald-200">
+                              ✓ Discord linked to your Virvi account as{' '}
+                              <strong className="font-mono">
+                                {linkedDiscord.username ? `@${linkedDiscord.username}` : linkedDiscord.id}
+                              </strong>
+                              . Click <strong>Step-Up &amp; Start Binding</strong> above to bind it to this Virvi Proof identity.
+                            </p>
+                          ) : (
+                            <>
+                              <p className="text-indigo-200">
+                                Connect your Discord account via OAuth first so Virvi can verify ownership, then you&apos;ll return right here to bind it.
+                              </p>
+                              {discordOAuthEnabled && (
+                                <button
+                                  type="button"
+                                  disabled={linkingDiscord}
+                                  onClick={handleLinkDiscordOAuth}
+                                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                                >
+                                  {linkingDiscord ? 'Redirecting to Discord…' : 'Link Discord Account via OAuth →'}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
 
                       {/* Saved Pending Verifications (resumable across reloads / sign-ins for 7 days) */}
                       {(ident.pendingBindings ?? []).filter(

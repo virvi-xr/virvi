@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { eq, and } from 'drizzle-orm'
+import { db } from '../src/db/connection.js'
+import { userAuthMethods } from '../src/db/schema.js'
+import { config } from '../src/config.js'
+import { resetDb } from './helpers/db.js'
+import { testApp, createUser, tokenFor } from './helpers/factories.js'
+
+describe('Discord OAuth account linking', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  const prevId = config.discordClientId
+  const prevSecret = config.discordClientSecret
+
+  beforeEach(async () => {
+    await resetDb()
+    ;(config as any).discordClientId = 'test-discord-client-id'
+    ;(config as any).discordClientSecret = 'test-discord-client-secret'
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    ;(config as any).discordClientId = prevId
+    ;(config as any).discordClientSecret = prevSecret
+    vi.restoreAllMocks()
+    await app.close()
+  })
+
+  it('links Discord OAuth to an existing account, reports it on /api/auth/linked-accounts, and refuses linking an already-claimed Discord to another account', async () => {
+    const alice = await createUser({ email: 'alice-discord@example.com' })
+    const bob = await createUser({ email: 'bob-discord@example.com' })
+
+    const before = await app.inject({
+      method: 'GET',
+      url: '/api/auth/linked-accounts',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+    })
+    expect(before.statusCode).toBe(200)
+    expect(before.json().discord).toBeNull()
+    expect(before.json().providers.discord).toBe(true)
+
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/discord/link/start',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+      payload: { returnTo: '/proof/manage/' },
+    })
+    expect(startRes.statusCode).toBe(200)
+    const linkUrl = startRes.json().url as string
+    expect(linkUrl).toContain('/api/auth/discord?linkToken=')
+
+    const authRedirect = await app.inject({ method: 'GET', url: linkUrl })
+    expect(authRedirect.statusCode).toBe(302)
+    const loc = new URL(authRedirect.headers.location as string)
+    expect(loc.hostname).toBe('discord.com')
+    const state = loc.searchParams.get('state')!
+    const rawCookies = authRedirect.headers['set-cookie']
+    const cookieHeader = (Array.isArray(rawCookies) ? rawCookies : [rawCookies])
+      .filter(Boolean)
+      .map((c) => String(c).split(';')[0])
+      .join('; ')
+    expect(cookieHeader).toContain(`virvi_oauth_${state}=1`)
+    expect(cookieHeader).toContain(`virvi_oauth_link_${state}=`)
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('discord.com/api/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok-123', token_type: 'Bearer' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.includes('discord.com/api/users/@me')) {
+        return new Response(
+          JSON.stringify({ id: '9988776655', username: 'alice_dcl', email: 'alice@discord.test', verified: true, avatar: null }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+
+    const cbRes = await app.inject({
+      method: 'GET',
+      url: `/api/auth/discord/callback?code=ok-code&state=${encodeURIComponent(state)}`,
+      headers: { cookie: cookieHeader },
+    })
+    expect(cbRes.statusCode).toBe(302)
+    expect(cbRes.headers.location).toContain('/proof/manage/?discord_linked=1')
+    expect(cbRes.headers.location).toContain('discord_user=alice_dcl')
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+    const after = await app.inject({
+      method: 'GET',
+      url: '/api/auth/linked-accounts',
+      headers: { authorization: `Bearer ${tokenFor(alice)}` },
+    })
+    expect(after.statusCode).toBe(200)
+    expect(after.json().discord).toEqual({ id: '9988776655', username: 'alice_dcl' })
+
+    // Verify stored in user_auth_methods for Virvi Proof Discord binding
+    const [method] = await db
+      .select()
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.userId, alice.id), eq(userAuthMethods.identifier, 'discord:9988776655')))
+    expect(method).toBeTruthy()
+
+    // Bob cannot hijack Alice's already-linked Discord account
+    const bobStart = await app.inject({
+      method: 'POST',
+      url: '/api/auth/discord/link/start',
+      headers: { authorization: `Bearer ${tokenFor(bob)}` },
+      payload: { returnTo: '/settings' },
+    })
+    const bobAuth = await app.inject({ method: 'GET', url: bobStart.json().url })
+    const bobState = new URL(bobAuth.headers.location as string).searchParams.get('state')!
+    const bobCookies = (Array.isArray(bobAuth.headers['set-cookie'])
+      ? bobAuth.headers['set-cookie']
+      : [bobAuth.headers['set-cookie']])
+      .filter(Boolean)
+      .map((c) => String(c).split(';')[0])
+      .join('; ')
+
+    const bobCb = await app.inject({
+      method: 'GET',
+      url: `/api/auth/discord/callback?code=ok-code&state=${encodeURIComponent(bobState)}`,
+      headers: { cookie: bobCookies },
+    })
+    expect(bobCb.statusCode).toBe(302)
+    expect(bobCb.headers.location).toContain('/settings?discord_error=already_linked')
+  })
+})

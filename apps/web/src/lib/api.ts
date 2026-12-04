@@ -791,6 +791,19 @@ function useRealApi() {
       }),
     /** Whether deleting the account asks for its password or for the typed DELETE. */
     getAccount: () => apiFetch<{ hasPassword: boolean }>('/api/auth/account'),
+    getLinkedAccounts: () =>
+      apiFetch<{
+        discord: { id: string; username: string | null } | null
+        google: { email: string | null } | null
+        apple: boolean
+        providers: { discord: boolean; google: boolean; apple: boolean }
+      }>('/api/auth/linked-accounts'),
+    startDiscordLink: (returnTo = '/settings') =>
+      apiFetch<{ url: string }>('/api/auth/discord/link/start', {
+        method: 'POST',
+        body: JSON.stringify({ returnTo }),
+        userAction: true,
+      }),
     deleteAccount: (body: { password?: string; confirm?: string }) =>
       apiFetch('/api/auth/account', { method: 'DELETE', body: JSON.stringify(body) }),
 
