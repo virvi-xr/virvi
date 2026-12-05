@@ -28,6 +28,7 @@ import type { NotificationItem } from './notifications'
 import type { InviteLinkView, InviteRole, InviteTarget, MyInvite, PastPackage, StudioInvite } from './studio-people'
 import type { AdminIdeaCounts, PromptIdeas } from './studio-ideas'
 import type { FirstReplyStats } from './studio-wait'
+import type { SponsorshipsOverviewResponse, SponsorshipView } from './sponsorships'
 import type { SceneImportMove, SceneImportView } from '@virvixr/shared'
 import type { ArDeviceKind, ArDeviceSummary, ArPairApprovalInfo, ArFloorView, ArMarkerView, ArSpaceView, AdContent, AdAudience, AdminAd, AdminAdSpace, OwnerAdSpace, OwnerAdSpaceReport, EventAttendanceReport, AdminAdvertiserLead, AdminSummitSignup, AdminSummitSignups, AdminAppLaunchSignups, SummitInPersonStatus, AdReport, AdShape, BeatChain, CatalogPack, HyperfyPairingSummary, HyperfyWorldSummary } from '@virvixr/shared'
 import { overlayDemoApi, type DemoApi } from './demo/store'
@@ -1582,5 +1583,15 @@ function useRealApi() {
       ),
     deleteSplitContract: (contractId: string) =>
       apiFetch<void>(`/api/contracts/splits/${contractId}`, { method: 'DELETE' }),
+    // Creator Project Sponsorships (LIV-168)
+    getSponsorshipsOverview: () => apiFetch<SponsorshipsOverviewResponse>('/api/sponsorships'),
+    createSponsorship: (body: Record<string, unknown>) =>
+      apiFetch<{ sponsorship: SponsorshipView }>('/api/sponsorships', { method: 'POST', body: JSON.stringify(body) }),
+    updateSponsorship: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    reviewSponsorship: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),
+    publishSponsorship: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/publish`, { method: 'POST', body: JSON.stringify(body) }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

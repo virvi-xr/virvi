@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -71,6 +73,12 @@ function ContractsContent() {
   const searchParams = useSearchParams()
   const selectedId = searchParams.get('id')
   const paymentQuery = searchParams.get('payment')
+  const activeTab: 'contracts' | 'sponsorships' =
+    searchParams.get('tab') === 'sponsorships' ? 'sponsorships' : 'contracts'
+
+  const switchTab = (next: 'contracts' | 'sponsorships') => {
+    router.replace(next === 'sponsorships' ? '/contracts?tab=sponsorships' : '/contracts')
+  }
 
   const [config, setConfig] = useState<ContractsConfigResponse | null>(null)
   const [list, setList] = useState<ContractsListResponse | null>(null)
@@ -1894,34 +1902,75 @@ function ContractsContent() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-8">
+    <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
-            <ContractsIcon size={15} /> Smart Contracts
+            <ContractsIcon size={15} /> Smart Contracts &amp; Sponsorships
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-white">Contracts, Splits &amp; Waterfalls</h1>
+          <h1 className="mt-1 text-2xl font-bold text-white">
+            {activeTab === 'sponsorships' ? 'Project Sponsorships' : 'Contracts, Splits & Waterfalls'}
+          </h1>
           <p className="mt-1 text-sm text-gray-400">
-            Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.
+            {activeTab === 'sponsorships'
+              ? 'Apply for Virvi or community sponsorship to fund wearable, emote, scene, and event creation — with proceeds routed transparently on-chain.'
+              : 'Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.'}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openWizard('waterfall')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-          >
-            <PlusIcon size={16} /> New Waterfall
-          </button>
-          <button
-            type="button"
-            onClick={() => openWizard('split')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-          >
-            <PlusIcon size={16} /> New Split Contract
-          </button>
-        </div>
+        {activeTab === 'contracts' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openWizard('waterfall')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            >
+              <PlusIcon size={16} /> New Waterfall
+            </button>
+            <button
+              type="button"
+              onClick={() => openWizard('split')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+            >
+              <PlusIcon size={16} /> New Split Contract
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Primary Tab Bar: Contracts | Sponsorships */}
+      <div
+        className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm"
+        role="tablist"
+        aria-label="Contracts sections"
+        onKeyDown={rovingKeys}
+      >
+        {(
+          [
+            { key: 'contracts', label: 'Contracts' },
+            { key: 'sponsorships', label: 'Sponsorships' },
+          ] as const
+        ).map((t, i) => (
+          <button
+            key={t.key}
+            id={`contracts-tab-${t.key}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t.key}
+            tabIndex={rovingTabIndex(activeTab === t.key, i, true)}
+            onClick={() => switchTab(t.key)}
+            className={`rounded px-3.5 py-1.5 transition-colors ${
+              activeTab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'sponsorships' ? (
+        <SponsorshipsWorkspace availableContracts={list?.created ?? []} />
+      ) : (
+        <div className="space-y-8">
 
       {error && (
         <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
@@ -2058,6 +2107,8 @@ function ContractsContent() {
           </div>
         )}
       </section>
+        </div>
+      )}
     </div>
   )
 }

@@ -26,7 +26,7 @@ describe('entrypoint fallback: split contracts (LIV-164)', () => {
           await db.execute(sql.raw(`SET search_path TO ${S}, public; ${q}`))
         }
       }
-      for (const t of ['split_contracts', 'split_contract_recipients', 'split_contract_payments']) {
+      for (const t of ['split_contracts', 'split_contract_recipients', 'split_contract_payments', 'project_sponsorships']) {
         const cols = (schema: string) =>
           db.execute(
             sql`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = ${schema} AND table_name = ${t} ORDER BY column_name`,

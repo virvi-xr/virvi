@@ -4289,3 +4289,56 @@ export const splitContractPayments = pgTable('split_contract_payments', {
   contractIdx: index('split_contract_payments_contract_idx').on(t.contractId, t.createdAt),
   userIdx: index('split_contract_payments_user_idx').on(t.userId, t.createdAt),
 }))
+
+// ── Creator Project Sponsorships (LIV-168) ──────────────────────────────────
+
+/**
+ * Creator project sponsorship applications & fulfillment records (Virvi today, verified philanthropists next).
+ * Covers Design Studio prompts/finalizations and direct on-chain Decentraland submission fee coverage (never loose MANA handouts).
+ */
+export const projectSponsorships = pgTable('project_sponsorships', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  applicantUserId: uuid('applicant_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  projectType: text('project_type').$type<'wearable' | 'emote' | 'scene' | 'event' | 'other'>().notNull().default('wearable'),
+  platform: text('platform').$type<'decentraland' | 'hyperfy' | 'ar' | 'multi'>().notNull().default('decentraland'),
+  title: text('title').notNull(),
+  concept: text('concept').notNull(),
+  referenceUrls: jsonb('reference_urls').$type<string[]>().notNull().default([]),
+  studioDesignId: uuid('studio_design_id').references(() => studioDesigns.id, { onDelete: 'set null' }),
+  payoutWallet: text('payout_wallet').notNull(),
+  payoutWalletLower: text('payout_wallet_lower').notNull(),
+  payoutInputLabel: text('payout_input_label').notNull().default(''),
+  payoutResolvedSource: text('payout_resolved_source').$type<'address' | 'dcl' | 'ens'>().notNull().default('address'),
+  requestedStudioSupport: boolean('requested_studio_support').notNull().default(true),
+  requestedSubmissionFee: boolean('requested_submission_fee').notNull().default(true),
+  publicPitch: boolean('public_pitch').notNull().default(false),
+  status: text('status').$type<'submitted' | 'in_review' | 'approved' | 'ready_to_publish' | 'published' | 'declined' | 'withdrawn'>().notNull().default('submitted'),
+  sponsorUserId: uuid('sponsor_user_id').references(() => users.id, { onDelete: 'set null' }),
+  sponsorName: text('sponsor_name'),
+  termsModel: text('terms_model').$type<'grant' | 'recoup_then_keep' | 'recoup_then_split'>(),
+  /** Creator's share in basis points after recoupment (10000 = 100.00% for grant / recoup_then_keep). */
+  creatorShareBps: integer('creator_share_bps').notNull().default(10000),
+  approvedPrompts: integer('approved_prompts').notNull().default(0),
+  approvedFinalizations: integer('approved_finalizations').notNull().default(0),
+  coverSubmissionFee: boolean('cover_submission_fee').notNull().default(false),
+  estimatedSubmissionFeeUsdCents: integer('estimated_submission_fee_usd_cents').notNull().default(0),
+  /** Recoupment multiplier percentage (100 = 100% of cost, 110 = 110% of cost). */
+  recoupMultiplierPct: integer('recoup_multiplier_pct').notNull().default(100),
+  creditsGrantedAt: timestamp('credits_granted_at', { withTimezone: true }),
+  termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }),
+  reviewerNote: text('reviewer_note').notNull().default(''),
+  creatorSubmissionNote: text('creator_submission_note').notNull().default(''),
+  splitContractId: uuid('split_contract_id').references(() => splitContracts.id, { onDelete: 'set null' }),
+  publishedCollectionAddress: text('published_collection_address'),
+  publishedMarketplaceUrl: text('published_marketplace_url'),
+  publishTxHash: text('publish_tx_hash'),
+  creatorshipTransferredTxHash: text('creatorship_transferred_tx_hash'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  applicantIdx: index('project_sponsorships_applicant_idx').on(t.applicantUserId, t.createdAt),
+  statusIdx: index('project_sponsorships_status_idx').on(t.status, t.createdAt),
+  publicIdx: index('project_sponsorships_public_idx').on(t.publicPitch, t.status, t.createdAt),
+}))
