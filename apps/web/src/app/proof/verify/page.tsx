@@ -9,6 +9,12 @@ import {
   type VerificationResult,
 } from '@virvixr/proof-verify'
 import VerificationReport from '@/components/proof/VerificationReport'
+import Phase2VerificationCard from '@/components/proof/Phase2VerificationCard'
+import {
+  detectPhase2ArtifactKind,
+  verifyPhase2ArtifactInBrowser,
+  type Phase2BrowserVerificationOutcome,
+} from '@/lib/proof-phase2'
 import {
   evaluateTrustBook,
   fetchProofArtifactByShortCode,
@@ -25,6 +31,7 @@ export default function ProofVerifyPage() {
   const [expectedRecipient, setExpectedRecipient] = useState('')
   const [verifying, setVerifying] = useState(false)
   const [result, setResult] = useState<VerificationResult | null>(null)
+  const [phase2Outcome, setPhase2Outcome] = useState<Phase2BrowserVerificationOutcome | null>(null)
   const [registryFreshness, setRegistryFreshness] = useState<'live' | 'offline_manifest' | 'unrecognized_identity'>('live')
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
   const [incidentCount, setIncidentCount] = useState(0)
@@ -49,6 +56,7 @@ export default function ProofVerifyPage() {
       const trimmed = rawProof.trim()
       if (!trimmed) {
         setResult(null)
+        setPhase2Outcome(null)
         setLoadError('Paste or upload a Virvi Proof JSON artifact first.')
         return
       }
@@ -56,7 +64,34 @@ export default function ProofVerifyPage() {
       setLoadError(null)
       setTrustAlerts([])
       setTrustPinned(false)
+      setPhase2Outcome(null)
       try {
+        const phase2Kind = detectPhase2ArtifactKind(trimmed)
+        if (phase2Kind) {
+          let offlineManifest: PublicKeyManifestV1 | undefined
+          if (offlineMode) {
+            if (!rawManifest.trim()) {
+              setResult(null)
+              setLoadError('Offline mode requires a downloaded Public Key Manifest JSON file.')
+              setVerifying(false)
+              return
+            }
+            try {
+              offlineManifest = JSON.parse(rawManifest) as PublicKeyManifestV1
+            } catch {
+              setResult(null)
+              setLoadError('The supplied Public Key Manifest is not valid JSON.')
+              setVerifying(false)
+              return
+            }
+          }
+          const outcome = await verifyPhase2ArtifactInBrowser(trimmed, { offlineManifest })
+          setResult(null)
+          setPhase2Outcome(outcome)
+          setVerifying(false)
+          return
+        }
+
         let parsedId: string | null = null
         try {
           const obj = JSON.parse(trimmed) as { identity?: unknown }
@@ -255,6 +290,12 @@ export default function ProofVerifyPage() {
           </div>
         )}
 
+        {phase2Outcome && (
+          <div className="mt-6">
+            <Phase2VerificationCard outcome={phase2Outcome} />
+          </div>
+        )}
+
         {result && (
           <div className="mt-6">
             <VerificationReport
@@ -293,7 +334,7 @@ export default function ProofVerifyPage() {
               rows={8}
               value={proofText}
               onChange={(e) => setProofText(e.target.value)}
-              placeholder='Paste Virvi Proof v1 JSON here ({"version":1,"mode":"live",...})'
+              placeholder='Paste a Virvi Proof v1/v2 JSON, AI agent delegated statement, or peer attestation JSON here'
               className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-950 p-3 font-mono text-xs text-white placeholder-gray-500"
             />
           </div>
