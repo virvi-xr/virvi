@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { and, asc, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
 import {
@@ -7,8 +7,10 @@ import {
   identityBindings,
   splitContractPayments,
   splitContractRecipients,
+  splitContractShares,
   splitContracts,
   userAuthMethods,
+  users,
 } from '../db/schema.js'
 import {
   contractsChainClient,
@@ -99,7 +101,10 @@ export interface SplitContractSummary {
   createdAt: string
   explorerAddressUrl: string | null
   explorerTxUrl: string | null
-  role: 'owner' | 'recipient' | 'both'
+  role: 'owner' | 'recipient' | 'both' | 'shared'
+  shareRole: 'viewer' | 'distributor' | null
+  canDistribute: boolean
+  canManageShares: boolean
   myShareBps: number | null
   mySharePercent: string | null
   isPaybackRecipient: boolean
@@ -189,6 +194,7 @@ function formatSummary(
   recipients: Array<typeof splitContractRecipients.$inferSelect>,
   viewerUserId: string,
   viewerWalletsLower: Set<string>,
+  shareRole: 'viewer' | 'distributor' | null = null,
 ): SplitContractSummary {
   const meta = SPLIT_CHAIN_META[row.chain]
   const isOwner = row.ownerId === viewerUserId
@@ -197,7 +203,10 @@ function formatSummary(
     row.kind === 'waterfall' && row.paybackRecipientLower && viewerWalletsLower.has(row.paybackRecipientLower),
   )
   const isRecipient = Boolean(matchedRec) || isPaybackRecipient
-  const role: 'owner' | 'recipient' | 'both' = isOwner && isRecipient ? 'both' : isOwner ? 'owner' : 'recipient'
+  const role: 'owner' | 'recipient' | 'both' | 'shared' =
+    isOwner && isRecipient ? 'both' : isOwner ? 'owner' : isRecipient ? 'recipient' : 'shared'
+  const canDistribute = isOwner || (row.status === 'deployed' && isRecipient) || shareRole === 'distributor'
+  const canManageShares = isOwner
 
   const isWaterfall = row.kind === 'waterfall'
   const primaryAddress = isWaterfall ? row.waterfallAddress : row.contractAddress
@@ -251,6 +260,9 @@ function formatSummary(
     explorerAddressUrl: row.contractAddress ? explorerAddressUrl(row.chain, row.contractAddress) : null,
     explorerTxUrl: row.deployTxHash ? explorerTxUrl(row.chain, row.deployTxHash) : null,
     role,
+    shareRole,
+    canDistribute,
+    canManageShares,
     myShareBps: matchedRec ? matchedRec.percentBps : null,
     mySharePercent: matchedRec ? formatBpsAsPercent(matchedRec.percentBps) : null,
     isPaybackRecipient,
@@ -364,8 +376,9 @@ async function buildDetail(
   viewerUserId: string,
   viewerWalletsLower: Set<string>,
   hasPaidPayment: boolean,
+  shareRole: 'viewer' | 'distributor' | null = null,
 ): Promise<SplitContractDetail> {
-  const summary = formatSummary(contract, recipients, viewerUserId, viewerWalletsLower)
+  const summary = formatSummary(contract, recipients, viewerUserId, viewerWalletsLower, shareRole)
   const splitTuple = buildSplitV2Params(recipients, contract.distributionIncentive)
   const qrTarget = summary.primaryAddress
   const qrCodeDataUrl = qrTarget
@@ -402,16 +415,27 @@ async function buildDetail(
 export async function listContractsForUser(userId: string): Promise<{
   created: SplitContractSummary[]
   receiving: SplitContractSummary[]
+  sharedWithMe: SplitContractSummary[]
   knownWallets: string[]
 }> {
   const knownWallets = await getUserKnownWalletsLower(userId)
   const walletSet = new Set(knownWallets)
 
-  const ownedRows = await db
-    .select()
-    .from(splitContracts)
-    .where(eq(splitContracts.ownerId, userId))
-    .orderBy(desc(splitContracts.createdAt))
+  const [ownedRows, myShareRows] = await Promise.all([
+    db
+      .select()
+      .from(splitContracts)
+      .where(eq(splitContracts.ownerId, userId))
+      .orderBy(desc(splitContracts.createdAt)),
+    db
+      .select()
+      .from(splitContractShares)
+      .where(eq(splitContractShares.userId, userId))
+      .orderBy(desc(splitContractShares.createdAt)),
+  ])
+
+  const shareRoleByContract = new Map<string, 'viewer' | 'distributor'>()
+  for (const s of myShareRows) shareRoleByContract.set(s.contractId, s.role)
 
   let recipientContractIds: string[] = []
   if (knownWallets.length > 0) {
@@ -434,16 +458,27 @@ export async function listContractsForUser(userId: string): Promise<{
   }
 
   const ownedIds = new Set(ownedRows.map((r) => r.id))
-  const extraIds = recipientContractIds.filter((id) => !ownedIds.has(id))
-  const receivingRows = extraIds.length > 0
-    ? await db
-        .select()
-        .from(splitContracts)
-        .where(and(inArray(splitContracts.id, extraIds), eq(splitContracts.status, 'deployed')))
-        .orderBy(desc(splitContracts.deployedAt), desc(splitContracts.createdAt))
-    : []
+  const extraRecIds = recipientContractIds.filter((id) => !ownedIds.has(id))
+  const extraShareIds = myShareRows.map((s) => s.contractId).filter((id) => !ownedIds.has(id))
 
-  const allIds = [...ownedRows.map((r) => r.id), ...receivingRows.map((r) => r.id)]
+  const [receivingRows, sharedRows] = await Promise.all([
+    extraRecIds.length > 0
+      ? db
+          .select()
+          .from(splitContracts)
+          .where(and(inArray(splitContracts.id, extraRecIds), eq(splitContracts.status, 'deployed')))
+          .orderBy(desc(splitContracts.deployedAt), desc(splitContracts.createdAt))
+      : Promise.resolve([]),
+    extraShareIds.length > 0
+      ? db
+          .select()
+          .from(splitContracts)
+          .where(inArray(splitContracts.id, extraShareIds))
+          .orderBy(desc(splitContracts.createdAt))
+      : Promise.resolve([]),
+  ])
+
+  const allIds = [...new Set([...ownedRows.map((r) => r.id), ...receivingRows.map((r) => r.id), ...sharedRows.map((r) => r.id)])]
   const allRecipients = allIds.length > 0
     ? await db
         .select()
@@ -460,7 +495,7 @@ export async function listContractsForUser(userId: string): Promise<{
   }
 
   const created = ownedRows.map((row) =>
-    formatSummary(row, recByContract.get(row.id) ?? [], userId, walletSet),
+    formatSummary(row, recByContract.get(row.id) ?? [], userId, walletSet, null),
   )
 
   // Receiving list includes deployed contracts created by others AND deployed contracts owned by user where user is a split or payback recipient
@@ -474,13 +509,17 @@ export async function listContractsForUser(userId: string): Promise<{
     ),
   ]
   const receiving = receivingCandidates.map((row) =>
-    formatSummary(row, recByContract.get(row.id) ?? [], userId, walletSet),
+    formatSummary(row, recByContract.get(row.id) ?? [], userId, walletSet, shareRoleByContract.get(row.id) ?? null),
   )
 
-  return { created, receiving, knownWallets }
+  const sharedWithMe = sharedRows.map((row) =>
+    formatSummary(row, recByContract.get(row.id) ?? [], userId, walletSet, shareRoleByContract.get(row.id) ?? 'viewer'),
+  )
+
+  return { created, receiving, sharedWithMe, knownWallets }
 }
 
-/** Loads a contract detail if the viewer is the owner, the waterfall payback recipient, OR a listed split recipient (otherwise 404). */
+/** Loads a contract detail if the viewer is the owner, the waterfall payback recipient, a listed split recipient, OR explicitly shared (otherwise 404). */
 export async function getContractDetailForUser(contractId: string, userId: string): Promise<SplitContractDetail> {
   const [contract] = await db
     .select()
@@ -492,12 +531,20 @@ export async function getContractDetailForUser(contractId: string, userId: strin
     throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
   }
 
-  const recipients = await db
-    .select()
-    .from(splitContractRecipients)
-    .where(eq(splitContractRecipients.contractId, contract.id))
-    .orderBy(asc(splitContractRecipients.position))
+  const [recipients, shareRows] = await Promise.all([
+    db
+      .select()
+      .from(splitContractRecipients)
+      .where(eq(splitContractRecipients.contractId, contract.id))
+      .orderBy(asc(splitContractRecipients.position)),
+    db
+      .select()
+      .from(splitContractShares)
+      .where(and(eq(splitContractShares.contractId, contract.id), eq(splitContractShares.userId, userId)))
+      .limit(1),
+  ])
 
+  const shareRole = shareRows[0]?.role ?? null
   const knownWallets = new Set(await getUserKnownWalletsLower(userId))
   const isOwner = contract.ownerId === userId
   const isRecipient =
@@ -505,7 +552,7 @@ export async function getContractDetailForUser(contractId: string, userId: strin
     (Boolean(contract.paybackRecipientLower && knownWallets.has(contract.paybackRecipientLower)) ||
       recipients.some((r) => knownWallets.has(r.addressLower)))
 
-  if (!isOwner && !isRecipient) {
+  if (!isOwner && !isRecipient && !shareRole) {
     throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
   }
 
@@ -519,7 +566,7 @@ export async function getContractDetailForUser(contractId: string, userId: strin
     hasPaidPayment = Boolean(paid)
   }
 
-  return buildDetail(contract, recipients, userId, knownWallets, hasPaidPayment)
+  return buildDetail(contract, recipients, userId, knownWallets, hasPaidPayment, shareRole)
 }
 
 /** Reads live on-chain balances, waterfall progress, distribute/recover calldata, and combined history for a deployed contract. */
@@ -624,4 +671,343 @@ export async function deleteDraftSplitForUser(contractId: string, userId: string
   }
 
   await db.delete(splitContracts).where(eq(splitContracts.id, contract.id))
+}
+
+// ── Collaborator Sharing & Beneficiary Wallet Recommendations ────────────────
+
+export interface ContractShareView {
+  id: string
+  userId: string
+  displayName: string
+  proofHandle: string | null
+  avatarUrl: string | null
+  role: 'viewer' | 'distributor'
+  matchedWallet: string | null
+  createdAt: string
+}
+
+export interface ContractShareRecommendation {
+  userId: string
+  displayName: string
+  proofHandle: string | null
+  avatarUrl: string | null
+  matchedWallet: string
+  recipientLabel: string
+  sharePercentDisplay: string | null
+  isPaybackRecipient: boolean
+  alreadyShared: boolean
+}
+
+const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function loadUserSummaries(userIds: string[]) {
+  const unique = [...new Set(userIds)]
+  if (unique.length === 0) {
+    return new Map<string, { displayName: string; proofHandle: string | null; avatarUrl: string | null }>()
+  }
+  const [userRows, idRows] = await Promise.all([
+    db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, unique)),
+    db
+      .select({
+        ownerUserId: identities.ownerUserId,
+        handle: identities.handle,
+        displayName: identities.displayName,
+        avatarUrl: identities.avatarUrl,
+      })
+      .from(identities)
+      .where(and(inArray(identities.ownerUserId, unique), eq(identities.status, 'active')))
+      .orderBy(asc(identities.createdAt)),
+  ])
+  const idByUser = new Map<string, { handle: string; displayName: string; avatarUrl: string | null }>()
+  for (const r of idRows) {
+    if (!idByUser.has(r.ownerUserId)) idByUser.set(r.ownerUserId, { handle: r.handle, displayName: r.displayName, avatarUrl: r.avatarUrl })
+  }
+  const out = new Map<string, { displayName: string; proofHandle: string | null; avatarUrl: string | null }>()
+  for (const u of userRows) {
+    const idInfo = idByUser.get(u.id)
+    out.set(u.id, {
+      displayName: idInfo?.displayName || u.displayName || (idInfo ? `@${idInfo.handle}` : 'Virvi Member'),
+      proofHandle: idInfo?.handle ?? null,
+      avatarUrl: idInfo?.avatarUrl ?? null,
+    })
+  }
+  return out
+}
+
+/**
+ * Matches beneficiary wallet addresses against Virvi user wallets and active Virvi Proof Ethereum bindings
+ * to recommend collaborators who can be granted access to contract details & distribution controls.
+ */
+export async function recommendCollaboratorsForWallets(
+  wallets: Array<{
+    address: string
+    inputLabel?: string
+    percentBps?: number | null
+    isPaybackRecipient?: boolean
+  }>,
+  opts: { excludeUserIds?: Set<string>; alreadySharedUserIds?: Set<string> } = {},
+): Promise<ContractShareRecommendation[]> {
+  const valid = wallets.filter((w) => ETH_ADDR_RE.test(w.address.trim()))
+  if (valid.length === 0) return []
+
+  const byAddrLower = new Map<string, (typeof valid)[number]>()
+  for (const w of valid) {
+    const low = w.address.trim().toLowerCase()
+    if (!byAddrLower.has(low)) byAddrLower.set(low, w)
+  }
+  const addrList = [...byAddrLower.keys()]
+
+  const [authMatches, bindingMatches] = await Promise.all([
+    db
+      .select({ userId: userAuthMethods.userId, identifier: userAuthMethods.identifier })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`)),
+    db
+      .select({ ownerUserId: identities.ownerUserId, externalId: identityBindings.externalId })
+      .from(identityBindings)
+      .innerJoin(identities, eq(identities.id, identityBindings.identityId))
+      .where(
+        and(
+          eq(identityBindings.kind, 'ethereum'),
+          eq(identityBindings.status, 'active'),
+          eq(identities.status, 'active'),
+          sql`lower(${identityBindings.externalId}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`,
+        ),
+      ),
+  ])
+
+  const exclude = opts.excludeUserIds ?? new Set<string>()
+  const shared = opts.alreadySharedUserIds ?? new Set<string>()
+  const matchedByUser = new Map<string, string>()
+
+  for (const m of bindingMatches) {
+    if (exclude.has(m.ownerUserId)) continue
+    if (!matchedByUser.has(m.ownerUserId)) matchedByUser.set(m.ownerUserId, m.externalId.toLowerCase())
+  }
+  for (const m of authMatches) {
+    if (exclude.has(m.userId)) continue
+    if (!matchedByUser.has(m.userId)) matchedByUser.set(m.userId, m.identifier.toLowerCase())
+  }
+
+  const userIds = [...matchedByUser.keys()]
+  if (userIds.length === 0) return []
+
+  const profiles = await loadUserSummaries(userIds)
+  const recs: ContractShareRecommendation[] = []
+  for (const uid of userIds) {
+    const addrLower = matchedByUser.get(uid)!
+    const meta = byAddrLower.get(addrLower)
+    if (!meta) continue
+    const profile = profiles.get(uid)
+    if (!profile) continue
+    recs.push({
+      userId: uid,
+      displayName: profile.displayName,
+      proofHandle: profile.proofHandle,
+      avatarUrl: profile.avatarUrl,
+      matchedWallet: meta.address,
+      recipientLabel: meta.inputLabel || meta.address,
+      sharePercentDisplay: typeof meta.percentBps === 'number' ? formatBpsAsPercent(meta.percentBps) : null,
+      isPaybackRecipient: Boolean(meta.isPaybackRecipient),
+      alreadyShared: shared.has(uid),
+    })
+  }
+  return recs
+}
+
+export async function listContractSharesForUser(
+  contractId: string,
+  viewerUserId: string,
+): Promise<{
+  canManage: boolean
+  shares: ContractShareView[]
+  recommendations: ContractShareRecommendation[]
+}> {
+  const detail = await getContractDetailForUser(contractId, viewerUserId)
+  const shareRows = await db
+    .select()
+    .from(splitContractShares)
+    .where(eq(splitContractShares.contractId, contractId))
+    .orderBy(asc(splitContractShares.createdAt))
+
+  const profiles = await loadUserSummaries(shareRows.map((s) => s.userId))
+  const shares: ContractShareView[] = shareRows.map((s) => {
+    const p = profiles.get(s.userId)
+    return {
+      id: s.id,
+      userId: s.userId,
+      displayName: p?.displayName ?? 'Virvi Member',
+      proofHandle: p?.proofHandle ?? null,
+      avatarUrl: p?.avatarUrl ?? null,
+      role: s.role,
+      matchedWallet: s.matchedWallet,
+      createdAt: s.createdAt.toISOString(),
+    }
+  })
+
+  if (!detail.canManageShares) {
+    return { canManage: false, shares, recommendations: [] }
+  }
+
+  const [contractRow] = await db
+    .select({ ownerId: splitContracts.ownerId })
+    .from(splitContracts)
+    .where(eq(splitContracts.id, contractId))
+    .limit(1)
+
+  const walletsToCheck: Array<{ address: string; inputLabel?: string; percentBps?: number | null; isPaybackRecipient?: boolean }> = [
+    ...detail.recipients.map((r) => ({
+      address: r.address,
+      inputLabel: r.inputLabel,
+      percentBps: r.percentBps,
+      isPaybackRecipient: false,
+    })),
+  ]
+  if (detail.waterfall?.paybackRecipient) {
+    walletsToCheck.push({
+      address: detail.waterfall.paybackRecipient,
+      inputLabel: detail.waterfall.paybackInputLabel,
+      percentBps: null,
+      isPaybackRecipient: true,
+    })
+  }
+
+  const recommendations = await recommendCollaboratorsForWallets(walletsToCheck, {
+    excludeUserIds: new Set(contractRow ? [contractRow.ownerId] : [viewerUserId]),
+    alreadySharedUserIds: new Set(shareRows.map((s) => s.userId)),
+  })
+
+  return { canManage: true, shares, recommendations }
+}
+
+async function resolveCollaboratorUserId(input: {
+  userId?: unknown
+  identifier?: unknown
+}): Promise<{ userId: string; matchedWallet: string | null }> {
+  if (typeof input.userId === 'string' && UUID_RE.test(input.userId.trim())) {
+    const [u] = await db.select({ id: users.id }).from(users).where(eq(users.id, input.userId.trim())).limit(1)
+    if (!u) throw new ContractsError(404, 'user_not_found', 'That Virvi user could not be found.')
+    return { userId: u.id, matchedWallet: null }
+  }
+
+  const raw = typeof input.identifier === 'string' ? input.identifier.trim() : ''
+  if (!raw) {
+    throw new ContractsError(400, 'collaborator_required', 'Enter a Virvi Proof @handle, wallet address (0x…), or email.')
+  }
+
+  // 1. Wallet address
+  if (ETH_ADDR_RE.test(raw)) {
+    const low = raw.toLowerCase()
+    const [binding] = await db
+      .select({ ownerUserId: identities.ownerUserId })
+      .from(identityBindings)
+      .innerJoin(identities, eq(identities.id, identityBindings.identityId))
+      .where(and(eq(identityBindings.kind, 'ethereum'), eq(identityBindings.status, 'active'), sql`lower(${identityBindings.externalId}) = ${low}`))
+      .limit(1)
+    if (binding) return { userId: binding.ownerUserId, matchedWallet: raw }
+
+    const [auth] = await db
+      .select({ userId: userAuthMethods.userId })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) = ${low}`))
+      .limit(1)
+    if (auth) return { userId: auth.userId, matchedWallet: raw }
+
+    throw new ContractsError(404, 'user_not_found', 'No Virvi account is linked to that wallet address yet.')
+  }
+
+  // 2. Email
+  if (raw.includes('@') && !raw.startsWith('@')) {
+    const [u] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`lower(${users.email}) = ${raw.toLowerCase()}`)
+      .limit(1)
+    if (!u) throw new ContractsError(404, 'user_not_found', 'No Virvi account found for that email address.')
+    return { userId: u.id, matchedWallet: null }
+  }
+
+  // 3. Virvi Proof @handle
+  const handleClean = raw.replace(/^@+/, '').toLowerCase()
+  const [ident] = await db
+    .select({ ownerUserId: identities.ownerUserId })
+    .from(identities)
+    .where(and(sql`lower(${identities.handle}) = ${handleClean}`, eq(identities.status, 'active')))
+    .limit(1)
+  if (ident) return { userId: ident.ownerUserId, matchedWallet: null }
+
+  throw new ContractsError(404, 'user_not_found', `No Virvi Proof profile found for "@${handleClean}".`)
+}
+
+export async function addContractShareForUser(
+  contractId: string,
+  ownerUserId: string,
+  input: { userId?: unknown; identifier?: unknown; role?: unknown; matchedWallet?: unknown },
+): Promise<ContractShareView> {
+  const [contract] = await db
+    .select({ id: splitContracts.id, ownerId: splitContracts.ownerId })
+    .from(splitContracts)
+    .where(eq(splitContracts.id, contractId))
+    .limit(1)
+  if (!contract || contract.ownerId !== ownerUserId) {
+    throw new ContractsError(404, 'contract_not_found', 'Only the contract owner can manage shared access.')
+  }
+
+  const role: 'viewer' | 'distributor' = input.role === 'viewer' ? 'viewer' : 'distributor'
+  const resolved = await resolveCollaboratorUserId(input)
+  if (resolved.userId === ownerUserId) {
+    throw new ContractsError(400, 'cannot_share_with_self', 'You already own this contract.')
+  }
+
+  const matchedWallet =
+    typeof input.matchedWallet === 'string' && ETH_ADDR_RE.test(input.matchedWallet.trim())
+      ? input.matchedWallet.trim()
+      : resolved.matchedWallet
+
+  const [row] = await db
+    .insert(splitContractShares)
+    .values({
+      contractId: contract.id,
+      userId: resolved.userId,
+      role,
+      grantedByUserId: ownerUserId,
+      matchedWallet,
+    })
+    .onConflictDoUpdate({
+      target: [splitContractShares.contractId, splitContractShares.userId],
+      set: { role, ...(matchedWallet ? { matchedWallet } : {}) },
+    })
+    .returning()
+
+  const profiles = await loadUserSummaries([row.userId])
+  const p = profiles.get(row.userId)
+  return {
+    id: row.id,
+    userId: row.userId,
+    displayName: p?.displayName ?? 'Virvi Member',
+    proofHandle: p?.proofHandle ?? null,
+    avatarUrl: p?.avatarUrl ?? null,
+    role: row.role,
+    matchedWallet: row.matchedWallet,
+    createdAt: row.createdAt.toISOString(),
+  }
+}
+
+export async function removeContractShareForUser(
+  contractId: string,
+  ownerUserId: string,
+  targetUserId: string,
+): Promise<void> {
+  const [contract] = await db
+    .select({ id: splitContracts.id, ownerId: splitContracts.ownerId })
+    .from(splitContracts)
+    .where(eq(splitContracts.id, contractId))
+    .limit(1)
+  if (!contract || contract.ownerId !== ownerUserId) {
+    throw new ContractsError(404, 'contract_not_found', 'Only the contract owner can revoke shared access.')
+  }
+  await db
+    .delete(splitContractShares)
+    .where(and(eq(splitContractShares.contractId, contract.id), eq(splitContractShares.userId, targetUserId)))
 }

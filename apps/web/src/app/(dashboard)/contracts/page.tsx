@@ -7,6 +7,7 @@ import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
+import { ContractSharesCard } from '@/components/contracts/ContractSharesCard'
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -671,6 +672,11 @@ function ContractsContent() {
                         Your Split Share: {detail.mySharePercent}%
                       </span>
                     )}
+                    {detail.shareRole && (
+                      <span className="rounded-full border border-emerald-700/80 bg-emerald-950/60 px-2.5 py-0.5 text-xs font-medium text-emerald-200">
+                        {detail.shareRole === 'distributor' ? 'Shared · View & Distribute' : 'Shared · View Only'}
+                      </span>
+                    )}
                   </div>
                   <h1 className="mt-3 text-2xl font-bold text-white">{detail.name}</h1>
                   {detail.description && <p className="mt-1 text-sm text-gray-400">{detail.description}</p>}
@@ -694,7 +700,7 @@ function ContractsContent() {
               )}
 
               {/* Unpaid Draft Checkout Box */}
-              {(detail.status === 'draft' || (detail.status === 'failed' && !detail.canRetryDeploy)) && detail.role !== 'recipient' && (
+              {(detail.status === 'draft' || (detail.status === 'failed' && !detail.canRetryDeploy)) && (detail.role === 'owner' || detail.role === 'both') && (
                 <div className="mt-5 rounded-xl border border-amber-800/70 bg-amber-950/20 p-4 space-y-4">
                   <p className="text-xs leading-relaxed text-amber-200">
                     <strong>Warning — Immutable once deployed:</strong>{' '}
@@ -1204,6 +1210,9 @@ function ContractsContent() {
                 </div>
               </div>
             </section>
+
+            {/* Collaborators & Shared Access (with Beneficiary Wallet Recommendations) */}
+            <ContractSharesCard contractId={detail.id} canManage={Boolean(detail.canManageShares)} />
 
             {/* On-Chain Incoming & Outgoing History */}
             {detail.status === 'deployed' && (
@@ -1864,6 +1873,11 @@ function ContractsContent() {
                 Your Share: {c.mySharePercent}%
               </span>
             )}
+            {c.shareRole && (
+              <span className="rounded-full border border-emerald-700/80 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                {c.shareRole === 'distributor' ? 'Shared · Distribute' : 'Shared · View'}
+              </span>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400">
             {c.kind === 'waterfall' && c.waterfall && (
@@ -2107,6 +2121,21 @@ function ContractsContent() {
           </div>
         )}
       </section>
+
+      {/* Shared With You */}
+      {(list?.sharedWithMe ?? []).length > 0 && (
+        <section aria-labelledby="shared-splits-heading">
+          <h2 id="shared-splits-heading" className="text-lg font-semibold text-white">
+            Shared With You ({list?.sharedWithMe?.length ?? 0})
+          </h2>
+          <p className="mt-0.5 text-xs text-gray-400">
+            Contracts another creator explicitly shared with you for tracking details and triggering distributions.
+          </p>
+          <div className="mt-3 space-y-2.5">
+            {(list?.sharedWithMe ?? []).map((c) => renderContractCard(c, true))}
+          </div>
+        </section>
+      )}
         </div>
       )}
     </div>

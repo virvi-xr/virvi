@@ -4294,6 +4294,21 @@ export const splitContractPayments = pgTable('split_contract_payments', {
   userIdx: index('split_contract_payments_user_idx').on(t.userId, t.createdAt),
 }))
 
+/** Explicit collaborator access to a split/waterfall contract's details & distribution controls. */
+export const splitContractShares = pgTable('split_contract_shares', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  contractId: uuid('contract_id').notNull().references(() => splitContracts.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  role: text('role').$type<'viewer' | 'distributor'>().notNull().default('distributor'),
+  grantedByUserId: uuid('granted_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  matchedWallet: text('matched_wallet'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  contractIdx: index('split_contract_shares_contract_idx').on(t.contractId, t.createdAt),
+  userIdx: index('split_contract_shares_user_idx').on(t.userId, t.createdAt),
+  contractUserUq: uniqueIndex('split_contract_shares_contract_user_uq').on(t.contractId, t.userId),
+}))
+
 // ── Creator Project Sponsorships (LIV-168) ──────────────────────────────────
 
 /**

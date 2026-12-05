@@ -1589,6 +1589,25 @@ function useRealApi() {
       ),
     deleteSplitContract: (contractId: string) =>
       apiFetch<void>(`/api/contracts/splits/${contractId}`, { method: 'DELETE' }),
+    listContractShares: (contractId: string) =>
+      apiFetch<import('./contracts').ContractSharesResponse>(`/api/contracts/splits/${contractId}/shares`),
+    addContractShare: (
+      contractId: string,
+      body: { userId?: string; identifier?: string; role: 'distributor' | 'viewer'; matchedWallet?: string | null },
+    ) =>
+      apiFetch<{ share: import('./contracts').ContractShareView }>(`/api/contracts/splits/${contractId}/shares`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    removeContractShare: (contractId: string, targetUserId: string) =>
+      apiFetch<void>(`/api/contracts/splits/${contractId}/shares/${targetUserId}`, { method: 'DELETE' }),
+    recommendContractShares: (
+      wallets: Array<{ address: string; inputLabel?: string; percentBps?: number; isPaybackRecipient?: boolean }>,
+    ) =>
+      apiFetch<{ recommendations: import('./contracts').ContractShareRecommendation[] }>(
+        '/api/contracts/share-recommendations',
+        { method: 'POST', body: JSON.stringify({ wallets }) },
+      ),
     // Creator Project Sponsorships (LIV-168)
     getSponsorshipsOverview: () => apiFetch<SponsorshipsOverviewResponse>('/api/sponsorships'),
     createSponsorship: (body: Record<string, unknown>) =>

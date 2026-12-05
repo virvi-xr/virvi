@@ -12,11 +12,15 @@ import {
 } from '../contracts/payments.js'
 import { resolveSplitRecipientInput } from '../contracts/resolver.js'
 import {
+  addContractShareForUser,
   createDraftSplit,
   deleteDraftSplitForUser,
   getContractChainStateForUser,
   getContractDetailForUser,
+  listContractSharesForUser,
   listContractsForUser,
+  recommendCollaboratorsForWallets,
+  removeContractShareForUser,
 } from '../contracts/service.js'
 import { ContractsError } from '../contracts/validation.js'
 
@@ -207,4 +211,76 @@ export default async function contractsRoutes(app: FastifyInstance) {
       return fail(reply, err)
     }
   })
+
+  // Live collaborator recommendations from entered beneficiary wallets (usable in draft builder & detail panel)
+  app.post('/api/contracts/share-recommendations', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as { wallets?: unknown }
+      const rawList = Array.isArray(body.wallets) ? body.wallets.slice(0, 50) : []
+      const normalized = rawList
+        .map((item) => {
+          if (typeof item === 'string') return { address: item }
+          if (item && typeof item === 'object' && typeof (item as { address?: unknown }).address === 'string') {
+            const o = item as { address: string; inputLabel?: string; percentBps?: number; isPaybackRecipient?: boolean }
+            return {
+              address: o.address,
+              inputLabel: o.inputLabel,
+              percentBps: typeof o.percentBps === 'number' ? o.percentBps : null,
+              isPaybackRecipient: Boolean(o.isPaybackRecipient),
+            }
+          }
+          return null
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+      const recommendations = await recommendCollaboratorsForWallets(normalized, {
+        excludeUserIds: new Set([request.user.id]),
+      })
+      return reply.send({ recommendations })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // List shared collaborators & beneficiary-wallet recommendations for a contract
+  app.get<{ Params: { contractId: string } }>('/api/contracts/splits/:contractId/shares', pre, async (request, reply) => {
+    if (!UUID_RE.test(request.params.contractId)) {
+      return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+    }
+    try {
+      return reply.send(await listContractSharesForUser(request.params.contractId, request.user.id))
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Share access to a contract's details & distribution controls with another Virvi user
+  app.post<{ Params: { contractId: string } }>('/api/contracts/splits/:contractId/shares', pre, async (request, reply) => {
+    if (!UUID_RE.test(request.params.contractId)) {
+      return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+    }
+    try {
+      const body = (request.body ?? {}) as { userId?: unknown; identifier?: unknown; role?: unknown; matchedWallet?: unknown }
+      const share = await addContractShareForUser(request.params.contractId, request.user.id, body)
+      return reply.status(201).send({ share })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Revoke a collaborator's shared access to a contract
+  app.delete<{ Params: { contractId: string; targetUserId: string } }>(
+    '/api/contracts/splits/:contractId/shares/:targetUserId',
+    pre,
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.contractId) || !UUID_RE.test(request.params.targetUserId)) {
+        return reply.status(404).send({ error: 'contract_not_found', message: 'Share not found.' })
+      }
+      try {
+        await removeContractShareForUser(request.params.contractId, request.user.id, request.params.targetUserId)
+        return reply.status(204).send()
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
 }

@@ -97,7 +97,10 @@ export interface SplitContractSummary {
   createdAt: string
   explorerAddressUrl: string | null
   explorerTxUrl: string | null
-  role: 'owner' | 'recipient' | 'both'
+  role: 'owner' | 'recipient' | 'both' | 'shared'
+  shareRole?: 'viewer' | 'distributor' | null
+  canDistribute?: boolean
+  canManageShares?: boolean
   myShareBps: number | null
   mySharePercent: string | null
   isPaybackRecipient: boolean
@@ -198,7 +201,37 @@ export interface SplitChainStateResponse {
 export interface ContractsListResponse {
   created: SplitContractSummary[]
   receiving: SplitContractSummary[]
+  sharedWithMe?: SplitContractSummary[]
   knownWallets: string[]
+}
+
+export interface ContractShareView {
+  id: string
+  userId: string
+  displayName: string
+  proofHandle: string | null
+  avatarUrl: string | null
+  role: 'viewer' | 'distributor'
+  matchedWallet: string | null
+  createdAt: string
+}
+
+export interface ContractShareRecommendation {
+  userId: string
+  displayName: string
+  proofHandle: string | null
+  avatarUrl: string | null
+  matchedWallet: string
+  recipientLabel: string
+  sharePercentDisplay: string | null
+  isPaybackRecipient: boolean
+  alreadyShared: boolean
+}
+
+export interface ContractSharesResponse {
+  canManage: boolean
+  shares: ContractShareView[]
+  recommendations: ContractShareRecommendation[]
 }
 
 export interface ResolvedRecipientResponse {
