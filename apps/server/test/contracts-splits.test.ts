@@ -31,7 +31,7 @@ import {
   validateWaterfallConfig,
 } from '../src/contracts/validation.js'
 import { resolveSplitRecipientInput, setDclNameResolverForTest } from '../src/contracts/resolver.js'
-import { setContractsChainClientForTest, type ContractsChainClient } from '../src/contracts/chain-client.js'
+import { setContractsChainClientForTest, waitForTxReceipt, type ContractsChainClient } from '../src/contracts/chain-client.js'
 import { eq } from 'drizzle-orm'
 
 const ADDR_A = getAddress('0x1111111111111111111111111111111111111111')
@@ -821,5 +821,21 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
     } finally {
       await db.update(users).set({ role: 'creator' }).where(eq(users.id, ownerId))
     }
+  })
+
+  it('waitForTxReceipt polls eth_getTransactionReceipt directly without triggering archive-node replacement scans', async () => {
+    let calls = 0
+    const fakeReceipt = { hash: '0xabc', status: 1, blockNumber: 98484730, logs: [] } as any
+    const fakeProvider = {
+      async getTransactionReceipt(_hash: string) {
+        calls++
+        if (calls === 1) return null
+        if (calls === 2) throw new Error('403 Forbidden: Archive requests require a personal token')
+        return fakeReceipt
+      },
+    }
+    const receipt = await waitForTxReceipt(fakeProvider, '0xabc', 2_000, 10)
+    expect(receipt).toBe(fakeReceipt)
+    expect(calls).toBe(3)
   })
 })

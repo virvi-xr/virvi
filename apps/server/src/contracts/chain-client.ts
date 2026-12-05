@@ -1,4 +1,4 @@
-import { Contract, JsonRpcProvider, Wallet, ZeroAddress, getAddress, zeroPadValue } from 'ethers'
+import { Contract, JsonRpcProvider, Wallet, ZeroAddress, getAddress, zeroPadValue, type TransactionReceipt } from 'ethers'
 import { config } from '../config.js'
 import {
   ERC20_MIN_ABI,
@@ -181,6 +181,42 @@ function getProvider(chain: SplitChain): JsonRpcProvider {
 
 const GWEI = 1_000_000_000n
 
+/**
+ * Polls `eth_getTransactionReceipt` directly instead of calling ethers v6 `tx.wait(1)`.
+ *
+ * Ethers v6 `TransactionResponse.wait()` runs replacement-tx scanning (`getTransactionCount` / `getBlock`
+ * at historical block numbers) whenever a load-balanced RPC node lags by a block, which triggers
+ * `403 Forbidden: Archive requests require a personal token` on non-archive public RPCs such as publicnode.
+ */
+export async function waitForTxReceipt(
+  provider: Pick<JsonRpcProvider, 'getTransactionReceipt'>,
+  txHash: string,
+  timeoutMs = 90_000,
+  pollMs = 1_500,
+): Promise<TransactionReceipt> {
+  const deadline = Date.now() + timeoutMs
+  let lastErr: unknown = null
+  while (Date.now() < deadline) {
+    try {
+      const receipt = await provider.getTransactionReceipt(txHash)
+      if (receipt) return receipt
+      lastErr = null
+    } catch (err) {
+      // Transient RPC or load-balancer hiccup while tx is still propagating; keep polling until deadline.
+      lastErr = err
+    }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) break
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, remaining)))
+  }
+  const suffix = lastErr instanceof Error ? ` (${lastErr.message})` : ''
+  throw new ContractsError(
+    504,
+    'deploy_confirmation_timeout',
+    `Deployment transaction ${txHash} was broadcast but did not confirm within ${Math.round(timeoutMs / 1000)}s${suffix}. Click Retry to verify on-chain status.`,
+  )
+}
+
 const defaultChainClient: ContractsChainClient = {
   isDeployerConfigured() {
     return Boolean(config.contracts.deployerKey)
@@ -218,6 +254,44 @@ const defaultChainClient: ContractsChainClient = {
       await factory.predictDeterministicAddress(tupleArg, ZeroAddress, salt),
     )
 
+    const splitCreatedTopic = pushSplitFactoryInterface.getEvent(
+      'SplitCreated(address,(address[],uint256[],uint256,uint16),address,address,bytes32)',
+    )?.topicHash
+
+    // If a prior attempt already mined on-chain (e.g. receipt polling timed out or hit an RPC hiccup),
+    // recover the deployed address & tx metadata cleanly instead of sending a reverting duplicate tx.
+    const existingCode = await provider.getCode(predictedAddress).catch(() => '0x')
+    if (existingCode && existingCode !== '0x') {
+      let recoveredTxHash = ''
+      let recoveredBlock = 0
+      try {
+        const latest = await provider.getBlockNumber()
+        recoveredBlock = latest
+        if (splitCreatedTopic) {
+          const splitTopic = zeroPadValue(predictedAddress, 32).toLowerCase()
+          const logs = await provider.getLogs({
+            address: meta.factoryAddress,
+            topics: [splitCreatedTopic, splitTopic],
+            fromBlock: Math.max(0, latest - 10_000),
+            toBlock: 'latest',
+          })
+          const match = logs[logs.length - 1]
+          if (match) {
+            recoveredTxHash = match.transactionHash
+            recoveredBlock = Number(match.blockNumber)
+          }
+        }
+      } catch {
+        // Keep predictedAddress + fallback block; contract is confirmed live on-chain via getCode
+      }
+      return {
+        contractAddress: predictedAddress,
+        txHash: recoveredTxHash,
+        blockNumber: recoveredBlock,
+        splitHash: expectedHash,
+      }
+    }
+
     const feeData = await provider.getFeeData()
     const minTip = BigInt(meta.minPriorityFeeGwei) * GWEI
     const maxFeeCap = BigInt(meta.maxFeeGwei) * GWEI
@@ -242,14 +316,13 @@ const defaultChainClient: ContractsChainClient = {
       maxFeePerGas: maxFee,
     })
 
-    const receipt = await tx.wait(1)
+    const receipt = await waitForTxReceipt(provider, tx.hash)
     if (!receipt || receipt.status !== 1) {
       throw new ContractsError(502, 'deploy_reverted', 'The on-chain split deployment transaction reverted.')
     }
 
     // Parse SplitCreated event if present, falling back to deterministic address
     let contractAddress = predictedAddress
-    const splitCreatedTopic = pushSplitFactoryInterface.getEvent('SplitCreated(address,(address[],uint256[],uint256,uint16),address,address,bytes32)')?.topicHash
     for (const log of receipt.logs) {
       if (
         log.address.toLowerCase() === meta.factoryAddress.toLowerCase() &&
@@ -326,7 +399,7 @@ const defaultChainClient: ContractsChainClient = {
       },
     )
 
-    const receipt = await tx.wait(1)
+    const receipt = await waitForTxReceipt(provider, tx.hash)
     if (!receipt || receipt.status !== 1) {
       throw new ContractsError(502, 'deploy_reverted', 'The on-chain waterfall deployment transaction reverted.')
     }
@@ -481,7 +554,7 @@ const defaultChainClient: ContractsChainClient = {
         address: splitAddr,
         topics: [distTopic],
         fromBlock,
-        toBlock: latestBlock,
+        toBlock: 'latest',
       })
       for (const l of logs.slice(-40)) {
         const parsed = pushSplitWalletInterface.parseLog({ topics: [...l.topics], data: l.data })
@@ -534,7 +607,7 @@ const defaultChainClient: ContractsChainClient = {
           address: tok.address,
           topics: [transferTopic, null, toTopic],
           fromBlock,
-          toBlock: latestBlock,
+          toBlock: 'latest',
         })
         for (const l of logs.slice(-25)) {
           const parsed = erc20Interface.parseLog({ topics: [...l.topics], data: l.data })
@@ -726,7 +799,7 @@ const defaultChainClient: ContractsChainClient = {
         address: wmAddr,
         topics: [wfTopic],
         fromBlock,
-        toBlock: latestBlock,
+        toBlock: 'latest',
       })
       for (const l of logs.slice(-40)) {
         const parsed = waterfallModuleInterface.parseLog({ topics: [...l.topics], data: l.data })
@@ -780,7 +853,7 @@ const defaultChainClient: ContractsChainClient = {
         address: wmAddr,
         topics: [recTopic],
         fromBlock,
-        toBlock: latestBlock,
+        toBlock: 'latest',
       })
       for (const l of logs.slice(-25)) {
         const parsed = waterfallModuleInterface.parseLog({ topics: [...l.topics], data: l.data })
@@ -829,7 +902,7 @@ const defaultChainClient: ContractsChainClient = {
           address: tok.address,
           topics: [transferTopic, null, toTopic],
           fromBlock,
-          toBlock: latestBlock,
+          toBlock: 'latest',
         })
         for (const l of logs.slice(-25)) {
           const parsed = erc20Interface.parseLog({ topics: [...l.topics], data: l.data })
