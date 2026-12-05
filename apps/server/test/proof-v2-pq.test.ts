@@ -573,6 +573,12 @@ describe('Virvi Proof v2 Server Slice 2: FIPS 204 ML-DSA credentials, opaque see
     expect(revokeWaStep.statusCode).toBe(409)
     expect(revokeWaStep.json().error).toBe('last_active_credential')
 
+    // Ensure revocation timestamp is strictly in a later Unix second than qComp.proof.issuedAt
+    // (the verifier fails closed if revokedAt falls in the same 1s granularity window as issuance).
+    while (Math.floor(Date.now() / 1000) <= qComp.proof.issuedAt) {
+      await new Promise((r) => setTimeout(r, 50))
+    }
+
     // Revoking a PQ key IS allowed with a single active WebAuthn credential
     const revokePqStep = await doStepUp(app, jwt, identityId, yubikey, 'credential_revoke', {
       targetCredentialId: pqCred.id,

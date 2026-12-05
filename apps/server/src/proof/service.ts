@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createStorage } from '../storage/index.js'
+import { emitWebhook } from '../webhooks/webhooks.js'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -1782,7 +1783,7 @@ export async function revokeCredential(params: {
   const reason = cleanText(params.reason, 240, 'reason', false) || 'Revoked by identity controller'
   const archive = params.archive === true
 
-  return db.transaction(async (tx) => {
+  const out = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
 
     const active = await tx
@@ -1859,6 +1860,27 @@ export async function revokeCredential(params: {
       event: formatPublicEvent(event),
     }
   })
+
+  await emitWebhook(
+    params.userId,
+    'proof.credential_revoked',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      credentialRef: out.credential.reference,
+      kind: out.credential.kind,
+      algorithm: out.credential.algorithm,
+      keyFingerprint: out.credential.keyFingerprint,
+      reason,
+      eventSeq: out.event.seq,
+      eventHash: out.event.eventHash,
+      occurredAt: out.event.occurredAt,
+    },
+    `proof.credential_revoked:${identity.id}:${out.event.seq}`,
+  )
+
+  return out
 }
 
 export async function setCredentialArchived(params: {
@@ -4371,7 +4393,7 @@ export async function reportCompromisedBinding(params: {
     cleanText(params.note, 500, 'note', false) ||
     'Authenticated controller reported this external wallet/account as compromised.'
 
-  return db.transaction(async (tx) => {
+  const out = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
 
     const [target] = await tx
@@ -4462,6 +4484,27 @@ export async function reportCompromisedBinding(params: {
         'Published as an authenticated report from your established Virvi Proof identity. Historical binding records are preserved.',
     }
   })
+
+  await emitWebhook(
+    params.userId,
+    'proof.binding_compromised',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      bindingId: out.binding.id,
+      kind: out.binding.kind,
+      displayLabel: out.binding.displayLabel,
+      note,
+      attachedBeatReissueId: out.attachedBeatReissueId,
+      eventSeq: out.events[0].seq,
+      eventHash: out.events[0].eventHash,
+      occurredAt: out.events[0].occurredAt,
+    },
+    `proof.binding_compromised:${identity.id}:${out.events[0].seq}`,
+  )
+
+  return out
 }
 
 async function attachEvidenceToBeatReissueTx(
@@ -4753,6 +4796,21 @@ export async function updateSecurityPolicy(params: {
       manageUrl: `${config.proof.issuer}/proof/manage/`,
     })
   }
+
+  await emitWebhook(
+    params.userId,
+    'proof.policy_updated',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      policy: out.policy,
+      eventSeq: out.event.seq,
+      eventHash: out.event.eventHash,
+      occurredAt: out.event.occurredAt,
+    },
+    `proof.policy_updated:${identity.id}:${out.event.seq}`,
+  )
 
   return out
 }
@@ -5384,6 +5442,27 @@ export async function initiateTimeDelayedRecovery(params: {
     manageUrl: `${config.proof.issuer}/proof/manage/`,
   })
 
+  await emitWebhook(
+    params.userId,
+    'proof.recovery_initiated',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      recoveryRequestId: out.recoveryRequest.id,
+      recoveryMethodId: method.id,
+      recoveryMethodLabel: method.label,
+      holdHours: out.recoveryRequest.holdHours,
+      executableAt: out.recoveryRequest.executableAt,
+      expiresAt: out.recoveryRequest.expiresAt,
+      reason,
+      eventSeq: out.event.seq,
+      eventHash: out.event.eventHash,
+      occurredAt: out.event.occurredAt,
+    },
+    `proof.recovery_initiated:${out.recoveryRequest.id}`,
+  )
+
   return out
 }
 
@@ -5487,6 +5566,22 @@ export async function objectToRecoveryRequest(params: {
     detail: `Pending recovery request ${out.recoveryRequest.id} was immediately frozen and aborted. Consider revoking the Offline Recovery Kit if it was compromised.`,
     manageUrl: `${config.proof.issuer}/proof/manage/`,
   })
+
+  await emitWebhook(
+    params.userId,
+    'proof.recovery_objected',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      recoveryRequestId: out.recoveryRequest.id,
+      reason,
+      eventSeq: out.events[0].seq,
+      eventHash: out.events[0].eventHash,
+      occurredAt: out.events[0].occurredAt,
+    },
+    `proof.recovery_objected:${out.recoveryRequest.id}`,
+  )
 
   return out
 }
@@ -5845,6 +5940,24 @@ export async function finishRecoveryCompletion(params: {
     detail: `Recovery completed after the security hold window. New credential "${out.credential.label}" (${out.credential.shortKeyFingerprint}) is now active.`,
     manageUrl: `${config.proof.issuer}/proof/manage/`,
   })
+
+  await emitWebhook(
+    params.userId,
+    'proof.recovery_completed',
+    {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      handle: identity.handle,
+      recoveryRequestId: out.recoveryRequest.id,
+      enrolledCredentialRef: out.credential.reference,
+      enrolledCredentialLabel: out.credential.label,
+      enrolledKeyFingerprint: out.credential.keyFingerprint,
+      eventSeq: out.events[0].seq,
+      eventHash: out.events[0].eventHash,
+      occurredAt: out.events[0].occurredAt,
+    },
+    `proof.recovery_completed:${out.recoveryRequest.id}`,
+  )
 
   return out
 }

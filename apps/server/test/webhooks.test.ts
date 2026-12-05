@@ -1,13 +1,71 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createServer, type Server } from 'node:http'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto'
 import { eq } from 'drizzle-orm'
+import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers'
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import { bytesToBase64Url, generatePqKeyPair, signPqBytes } from '@virvixr/proof-verify'
 import { db } from '../src/db/connection.js'
 import { events, webhookDeliveries } from '../src/db/schema.js'
 import { config } from '../src/config.js'
-import { deliverDue, emitDeploymentFinished, RETRY_MS, signature, sweepEventStarts } from '../src/webhooks/webhooks.js'
+import { PROOF_V2_PQ_ENROLL_DOMAIN, buildPqEnrollmentSigningBytes } from '../src/proof/pq.js'
+import { buildRecoverySigningBytes, type RecoverySigningEnvelope } from '../src/proof/recovery.js'
+import { deliverDue, emitDeploymentFinished, PROOF_WEBHOOK_EVENTS, RETRY_MS, signature, sweepEventStarts, verifySignature } from '../src/webhooks/webhooks.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
+
+class WebhookTestWebAuthnKey {
+  readonly credentialIdBytes: Buffer
+  readonly credentialId: string
+  readonly privateKey: ReturnType<typeof generateKeyPairSync>['privateKey']
+  readonly publicKeyCose: Buffer
+  counter = 0
+
+  constructor() {
+    this.credentialIdBytes = randomBytes(32)
+    this.credentialId = isoBase64URL.fromBuffer(new Uint8Array(this.credentialIdBytes))
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    this.privateKey = privateKey
+    const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string }
+    const coseMap = new Map<number, unknown>([
+      [1, 2], [3, -7], [-1, 1],
+      [-2, new Uint8Array(Buffer.from(jwk.x, 'base64url'))],
+      [-3, new Uint8Array(Buffer.from(jwk.y, 'base64url'))],
+    ])
+    this.publicKeyCose = Buffer.from(isoCBOR.encode(coseMap))
+  }
+
+  register(params: { challenge: string; origin: string; rpId: string }): RegistrationResponseJSON {
+    const rpIdHash = createHash('sha256').update(params.rpId).digest()
+    const flags = Buffer.from([0x01 | 0x04 | 0x40])
+    const signCount = Buffer.alloc(4)
+    signCount.writeUInt32BE(this.counter, 0)
+    const credIdLen = Buffer.alloc(2)
+    credIdLen.writeUInt16BE(this.credentialIdBytes.length, 0)
+    const authData = Buffer.concat([rpIdHash, flags, signCount, Buffer.alloc(16, 0x44), credIdLen, this.credentialIdBytes, this.publicKeyCose])
+    const attestationObject = Buffer.from(isoCBOR.encode(new Map<string, unknown>([['fmt', 'none'], ['attStmt', new Map()], ['authData', new Uint8Array(authData)]])))
+    const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge: params.challenge, origin: params.origin, crossOrigin: false }))
+    return {
+      id: this.credentialId, rawId: this.credentialId, type: 'public-key', clientExtensionResults: {},
+      response: { clientDataJSON: isoBase64URL.fromBuffer(new Uint8Array(clientDataJSON)), attestationObject: isoBase64URL.fromBuffer(new Uint8Array(attestationObject)), transports: ['usb'] },
+    }
+  }
+
+  authenticate(params: { challenge: string; origin: string; rpId: string }): AuthenticationResponseJSON {
+    this.counter += 1
+    const rpIdHash = createHash('sha256').update(params.rpId).digest()
+    const flags = Buffer.from([0x01 | 0x04])
+    const signCount = Buffer.alloc(4)
+    signCount.writeUInt32BE(this.counter, 0)
+    const authData = Buffer.concat([rpIdHash, flags, signCount])
+    const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge: params.challenge, origin: params.origin, crossOrigin: false }))
+    const sig = cryptoSign('sha256', Buffer.concat([authData, createHash('sha256').update(clientDataJSON).digest()]), this.privateKey)
+    return {
+      id: this.credentialId, rawId: this.credentialId, type: 'public-key', clientExtensionResults: {},
+      response: { authenticatorData: isoBase64URL.fromBuffer(new Uint8Array(authData)), clientDataJSON: isoBase64URL.fromBuffer(new Uint8Array(clientDataJSON)), signature: isoBase64URL.fromBuffer(new Uint8Array(sig)) },
+    }
+  }
+}
 
 /** LIV-39: webhooks, signed and retried. A local receiver stands in for the customer's endpoint. */
 describe('webhooks', () => {
@@ -116,8 +174,180 @@ describe('webhooks', () => {
     expect((await as(u, 'DELETE', `/api/webhooks/${webhook.id}`)).statusCode).toBe(204)
   })
 
-  it('signature() matches the documented scheme', () => {
+  it('signature() and verifySignature() enforce HMAC-SHA256 and replay window', () => {
     const at = new Date('2026-11-28T00:00:00Z')
-    expect(signature('whsec_x', '{"a":1}', at)).toBe(`t=${at.getTime() / 1000},v1=${createHmac('sha256', 'whsec_x').update(`${at.getTime() / 1000}.{"a":1}`).digest('hex')}`)
+    const body = '{"a":1}'
+    const hdr = signature('whsec_x', body, at)
+    expect(hdr).toBe(`t=${at.getTime() / 1000},v1=${createHmac('sha256', 'whsec_x').update(`${at.getTime() / 1000}.${body}`).digest('hex')}`)
+    expect(verifySignature('whsec_x', body, hdr, { now: new Date(at.getTime() + 60_000) })).toBe(true)
+    expect(verifySignature('whsec_x', '{"a":2}', hdr, { now: at })).toBe(false)
+    expect(verifySignature('whsec_other', body, hdr, { now: at })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: new Date(at.getTime() + 301_000) })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: new Date(at.getTime() - 301_000) })).toBe(false)
+    expect(verifySignature('whsec_x', body, 't=,v1=' + '0'.repeat(64), { now: new Date(0) })).toBe(false)
+    expect(verifySignature('whsec_x', body, undefined, { now: at })).toBe(false)
+  })
+
+  it('delivers signed Virvi Proof security webhooks to the identity owner only', async () => {
+    const owner = await createUser()
+    const other = await createUser()
+    const eventsResp = await as(owner, 'GET', '/api/webhooks')
+    expect(eventsResp.statusCode).toBe(200)
+    for (const ev of PROOF_WEBHOOK_EVENTS) {
+      expect(eventsResp.json().events).toContain(ev)
+    }
+
+    const made = await as(owner, 'POST', '/api/webhooks', {
+      url,
+      events: ['proof.policy_updated', 'proof.credential_revoked', 'proof.recovery_initiated', 'proof.recovery_objected'],
+    })
+    expect(made.statusCode).toBe(201)
+    const { secret } = made.json()
+    // Other user subscribes to the exact same events — must never receive owner's events
+    const otherMade = await as(other, 'POST', '/api/webhooks', {
+      url: `${url}?other=1`,
+      events: ['proof.policy_updated', 'proof.credential_revoked', 'proof.recovery_initiated', 'proof.recovery_objected'],
+    })
+    expect(otherMade.statusCode).toBe(201)
+
+    const key = new WebhookTestWebAuthnKey()
+    const origin = config.proof.expectedOrigins[0]
+    const rpId = config.proof.rpId
+
+    const stepUp = async (identityId: string, action: string, extra: Record<string, unknown> = {}) => {
+      const s = await as(owner, 'POST', `/api/proof/identities/${identityId}/step-up/options`, { action, ...extra })
+      expect(s.statusCode).toBe(200)
+      const sj = s.json()
+      const f = await as(owner, 'POST', `/api/proof/identities/${identityId}/step-up/verify`, {
+        ceremonyId: sj.ceremonyId,
+        response: key.authenticate({ challenge: sj.options.challenge, origin, rpId }),
+      })
+      expect(f.statusCode).toBe(200)
+      return f.json().stepUpToken as string
+    }
+
+    // 1. Create Virvi Proof identity
+    const startCreate = await as(owner, 'POST', '/api/proof/identities/create/options', { handle: 'hook-alice', displayName: 'Hook Alice' })
+    expect(startCreate.statusCode).toBe(200)
+    const created = await as(owner, 'POST', '/api/proof/identities/create/verify', {
+      ceremonyId: startCreate.json().ceremonyId,
+      response: key.register({ challenge: startCreate.json().options.challenge, origin, rpId }),
+    })
+    expect(created.statusCode).toBe(201)
+    const identity = created.json().identity
+
+    // 2. Enroll a PQ key so we can revoke it
+    const pqStepUp = await stepUp(identity.id, 'credential_enroll')
+    const pqStart = await as(owner, 'POST', `/api/proof/identities/${identity.id}/credentials/pq/options`, {
+      stepUpToken: pqStepUp,
+      algorithm: 'ML-DSA-65',
+      label: 'PQ Test',
+    })
+    expect(pqStart.statusCode).toBe(200)
+    const pqOpt = pqStart.json()
+    const pqKey = await generatePqKeyPair('ML-DSA-65')
+    const popBytes = buildPqEnrollmentSigningBytes({
+      domain: PROOF_V2_PQ_ENROLL_DOMAIN,
+      action: 'enroll_pq_credential',
+      identityUrn: pqOpt.identityUrn,
+      genesisFingerprint: pqOpt.genesisFingerprint,
+      challenge: pqOpt.challenge,
+      algorithm: 'ML-DSA-65',
+      keyFingerprint: pqKey.keyFingerprint,
+    })
+    const pqVerify = await as(owner, 'POST', `/api/proof/identities/${identity.id}/credentials/pq/verify`, {
+      ceremonyId: pqOpt.ceremonyId,
+      stepUpToken: pqStepUp,
+      algorithm: 'ML-DSA-65',
+      publicKeyRaw: pqKey.publicKeyRaw,
+      proofOfPossessionSignature: bytesToBase64Url(signPqBytes('ML-DSA-65', popBytes, pqKey.secretKey, PROOF_V2_PQ_ENROLL_DOMAIN)),
+    })
+    expect(pqVerify.statusCode).toBe(201)
+    const pqCredId = pqVerify.json().credential.id as string
+
+    // 3. Update security policy -> emits proof.policy_updated
+    const polToken = await stepUp(identity.id, 'policy_update')
+    const polRes = await as(owner, 'PATCH', `/api/proof/identities/${identity.id}/policy`, {
+      stepUpToken: polToken,
+      recoveryHoldHours: 96,
+      requirePostQuantumProofs: true,
+    })
+    expect(polRes.statusCode).toBe(200)
+
+    // 4. Revoke the PQ credential -> emits proof.credential_revoked
+    const revToken = await stepUp(identity.id, 'credential_revoke', { targetCredentialId: pqCredId })
+    const revRes = await as(owner, 'POST', `/api/proof/identities/${identity.id}/credentials/${pqCredId}/revoke`, {
+      stepUpToken: revToken,
+      reason: 'Rotated PQ key',
+    })
+    expect(revRes.statusCode).toBe(200)
+
+    // 5. Enroll Offline Recovery Kit, initiate recovery -> emits proof.recovery_initiated, then freeze -> emits proof.recovery_objected
+    const recKeyPair = generateKeyPairSync('ed25519')
+    const recPubJwk = recKeyPair.publicKey.export({ format: 'jwk' })
+    const recEnrollToken = await stepUp(identity.id, 'recovery_method_add')
+    const recStart = await as(owner, 'POST', `/api/proof/identities/${identity.id}/recovery-methods/start`, {
+      stepUpToken: recEnrollToken,
+    })
+    expect(recStart.statusCode).toBe(200)
+    const recStartJson = recStart.json()
+    const recEnroll = await as(owner, 'POST', `/api/proof/identities/${identity.id}/recovery-methods/complete`, {
+      ceremonyId: recStartJson.ceremonyId,
+      stepUpToken: recEnrollToken,
+      label: 'Paper Kit',
+      algorithm: 'Ed25519',
+      publicKeyJwk: recPubJwk,
+      signature: cryptoSign(null, buildRecoverySigningBytes(recStartJson.envelope), recKeyPair.privateKey).toString('base64url'),
+    })
+    expect(recEnroll.statusCode).toBe(201)
+    const methodId = recEnroll.json().recoveryMethod.id as string
+
+    const recChall = await as(owner, 'POST', `/api/proof/identities/${identity.id}/recovery/challenge`, { recoveryMethodId: methodId })
+    expect(recChall.statusCode).toBe(200)
+    const initEnv: RecoverySigningEnvelope = {
+      domain: 'virvi-proof:recovery:v1',
+      action: 'initiate_recovery',
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      challenge: recChall.json().challenge,
+      recoveryMethodId: methodId,
+      reason: 'Lost phone',
+    }
+    const recInit = await as(owner, 'POST', `/api/proof/identities/${identity.id}/recovery/initiate`, {
+      ceremonyId: recChall.json().ceremonyId,
+      reason: 'Lost phone',
+      signature: cryptoSign(null, buildRecoverySigningBytes(initEnv), recKeyPair.privateKey).toString('base64url'),
+    })
+    expect(recInit.statusCode).toBe(201)
+    const requestId = recInit.json().recoveryRequest.id as string
+
+    const objToken = await stepUp(identity.id, 'recovery_object', { targetRecoveryRequestId: requestId })
+    const recObj = await as(owner, 'POST', `/api/proof/identities/${identity.id}/recovery/${requestId}/object`, {
+      stepUpToken: objToken,
+      reason: 'False alarm',
+    })
+    expect(recObj.statusCode).toBe(200)
+
+    await settle(4)
+    await new Promise((r) => setTimeout(r, 100))
+    expect(got).toHaveLength(4)
+
+    const byType = new Map<string, Record<string, any>>()
+    for (const req of got) {
+      const sigHeader = String(req.headers['virvi-signature'] ?? '')
+      expect(verifySignature(secret, req.body, sigHeader)).toBe(true)
+      const parsed = JSON.parse(req.body)
+      expect(req.headers['virvi-event']).toBe(parsed.type)
+      expect(parsed.data.identityUrn).toBe(identity.urn)
+      expect(parsed.data.handle).toBe('hook-alice')
+      expect(typeof parsed.data.eventSeq).toBe('number')
+      expect(typeof parsed.data.eventHash).toBe('string')
+      byType.set(parsed.type, parsed.data)
+    }
+
+    expect(byType.get('proof.policy_updated')?.policy).toMatchObject({ recoveryHoldHours: 96, requirePostQuantumProofs: true })
+    expect(byType.get('proof.credential_revoked')).toMatchObject({ kind: 'pq_mldsa', algorithm: 'ML-DSA-65', reason: 'Rotated PQ key' })
+    expect(byType.get('proof.recovery_initiated')).toMatchObject({ recoveryRequestId: requestId, holdHours: 96, reason: 'Lost phone' })
+    expect(byType.get('proof.recovery_objected')).toMatchObject({ recoveryRequestId: requestId, reason: 'False alarm' })
   })
 })

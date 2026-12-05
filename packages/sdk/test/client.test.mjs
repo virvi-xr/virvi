@@ -55,3 +55,27 @@ test('verifyWebhook accepts a genuine delivery and refuses tampering, other secr
   assert.equal(await verifyWebhook(body, header, secret, { now: new Date(now.getTime() + 600_000) }), null)
   assert.equal(await verifyWebhook(body, undefined, secret, { now }), null)
 })
+
+test('verifyWebhook validates proof security events and rejects malformed signature headers', async () => {
+  const secret = 'whsec_proof_secret'
+  const body = JSON.stringify({
+    id: 'd2',
+    type: 'proof.credential_revoked',
+    createdAt: '2026-11-28T00:00:00Z',
+    data: { identityUrn: 'urn:virvi:id:test', handle: 'alice', credentialRef: 'pq_123', reason: 'Lost key' },
+  })
+  const now = new Date('2026-11-28T00:00:10Z')
+  const t = Math.floor(now.getTime() / 1000)
+  const v1 = createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')
+  const valid = `t=${t},v1=${v1}`
+  const parsed = await verifyWebhook(body, valid, secret, { now })
+  assert.equal(parsed?.type, 'proof.credential_revoked')
+  assert.equal(parsed?.data.credentialRef, 'pq_123')
+
+  // Reject empty timestamp (must not coerce '' -> 0), non-digit timestamps, missing '=', non-hex v1, future skew
+  assert.equal(await verifyWebhook(body, `t=,v1=${v1}`, secret, { now: new Date(0) }), null)
+  assert.equal(await verifyWebhook(body, `t=-1,v1=${v1}`, secret, { now }), null)
+  assert.equal(await verifyWebhook(body, `garbage,v1=${v1}`, secret, { now }), null)
+  assert.equal(await verifyWebhook(body, `t=${t},v1=${v1.slice(0, 62)}zz`, secret, { now }), null)
+  assert.equal(await verifyWebhook(body, valid, secret, { now: new Date(now.getTime() - 600_000) }), null)
+})

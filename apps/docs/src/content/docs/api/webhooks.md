@@ -13,6 +13,12 @@ A webhook is an address on your own server that Virvi sends a POST to when somet
 |-------|------|--------|
 | `deployment.finished` | A deploy of one of your scenes to Decentraland went live or failed | `deploymentId`, `sceneId`, `sceneName`, `platform`, `status` (`deployed` or `failed`), and `entityId` when live or `error` when it failed |
 | `event.started` | One of your events reached its start time | `eventId`, `name`, `startTime`, `endTime` |
+| `proof.credential_revoked` | A Virvi Proof passkey, security key, or post-quantum key was revoked | `identityId`, `identityUrn`, `handle`, `credentialRef`, `kind`, `algorithm`, `keyFingerprint`, `reason`, `eventSeq`, `eventHash`, `occurredAt` |
+| `proof.binding_compromised` | An external wallet or account binding was reported compromised | `identityId`, `identityUrn`, `handle`, `bindingId`, `kind`, `displayLabel`, `note`, `attachedBeatReissueId`, `eventSeq`, `eventHash`, `occurredAt` |
+| `proof.policy_updated` | A Virvi Proof identity's security policy changed | `identityId`, `identityUrn`, `handle`, `policy`, `eventSeq`, `eventHash`, `occurredAt` |
+| `proof.recovery_initiated` | Time-delayed Virvi Proof identity recovery was initiated | `identityId`, `identityUrn`, `handle`, `recoveryRequestId`, `recoveryMethodId`, `recoveryMethodLabel`, `holdHours`, `executableAt`, `expiresAt`, `reason`, `eventSeq`, `eventHash`, `occurredAt` |
+| `proof.recovery_objected` | A pending Virvi Proof recovery hold was frozen by an existing credential | `identityId`, `identityUrn`, `handle`, `recoveryRequestId`, `reason`, `eventSeq`, `eventHash`, `occurredAt` |
+| `proof.recovery_completed` | Time-delayed Virvi Proof recovery completed and enrolled a new credential | `identityId`, `identityUrn`, `handle`, `recoveryRequestId`, `enrolledCredentialRef`, `enrolledCredentialLabel`, `enrolledKeyFingerprint`, `eventSeq`, `eventHash`, `occurredAt` |
 | `webhook.test` | You pressed **Send test** | `message` |
 
 ## What Virvi sends

@@ -50,7 +50,15 @@ export interface VirviEvent { id: string; name: string; startTime: string | null
 
 export interface MediaAsset { id: string; name?: string; url?: string; contentType?: string; [key: string]: unknown }
 
-export type WebhookEventType = 'deployment.finished' | 'event.started' | 'webhook.test'
+export type ProofWebhookEventType =
+  | 'proof.credential_revoked'
+  | 'proof.binding_compromised'
+  | 'proof.policy_updated'
+  | 'proof.recovery_initiated'
+  | 'proof.recovery_objected'
+  | 'proof.recovery_completed'
+
+export type WebhookEventType = 'deployment.finished' | 'event.started' | ProofWebhookEventType | 'webhook.test'
 export interface Webhook { id: string; url: string; events: WebhookEventType[]; createdAt: string }
 export interface WebhookDelivery { id: string; event: WebhookEventType; status: 'pending' | 'delivered' | 'failed'; attempts: number; responseStatus: number | null; lastError: string | null; createdAt: string; deliveredAt: string | null }
 
@@ -182,9 +190,15 @@ export async function verifyWebhook<T = Record<string, unknown>>(
   rawBody: string, signatureHeader: string | null | undefined, secret: string, opts: { toleranceSeconds?: number; now?: Date } = {},
 ): Promise<WebhookPayload<T> | null> {
   if (!signatureHeader || !secret) return null
-  const parts = Object.fromEntries(signatureHeader.split(',').map((p) => { const i = p.indexOf('='); return [p.slice(0, i).trim(), p.slice(i + 1).trim()] }))
+  const parts: Record<string, string> = {}
+  for (const segment of signatureHeader.split(',')) {
+    const i = segment.indexOf('=')
+    if (i <= 0) continue
+    parts[segment.slice(0, i).trim()] = segment.slice(i + 1).trim()
+  }
+  if (!parts.t || !/^\d+$/.test(parts.t) || !parts.v1 || !/^[0-9a-f]{64}$/.test(parts.v1)) return null
   const t = Number(parts.t)
-  if (!Number.isFinite(t) || typeof parts.v1 !== 'string') return null
+  if (!Number.isFinite(t)) return null
   const now = (opts.now ?? new Date()).getTime() / 1000
   if (Math.abs(now - t) > (opts.toleranceSeconds ?? 300)) return null
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
