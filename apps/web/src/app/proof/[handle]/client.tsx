@@ -62,6 +62,7 @@ export default function ProofProfileClient() {
   const [challengePlatform, setChallengePlatform] = useState('')
   const [challengeDescription, setChallengeDescription] = useState('')
   const [challengeTtl, setChallengeTtl] = useState('300')
+  const [challengeRequirePq, setChallengeRequirePq] = useState(false)
   const [creatingChallenge, setCreatingChallenge] = useState(false)
   const [challengeError, setChallengeError] = useState<string | null>(null)
 
@@ -183,6 +184,7 @@ export default function ProofProfileClient() {
         platform: challengePlatform.trim() || undefined,
         description: challengeDescription.trim() || undefined,
         ttlSeconds: Number(challengeTtl) || 300,
+        requirePostQuantum: challengeRequirePq || undefined,
       })
       router.push(`/proof/challenge/${encodeURIComponent(created.challengeCode)}/`)
     } catch (err) {
@@ -293,6 +295,11 @@ export default function ProofProfileClient() {
                       <span className="rounded-full border border-blue-800 bg-blue-950/60 px-2.5 py-0.5 text-xs font-medium text-blue-200">
                         {profile.continuity.independentFactorCount} Independent Factor
                         {profile.continuity.independentFactorCount === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {profile.continuity.postQuantumReady && (
+                      <span className="rounded-full border border-purple-700 bg-purple-950/70 px-2.5 py-0.5 text-xs font-semibold text-purple-200">
+                        Post-Quantum Ready (FIPS 204 ML-DSA)
                       </span>
                     )}
                     {profile.continuity.hasOfflineRecoveryKit && (
@@ -499,6 +506,17 @@ export default function ProofProfileClient() {
                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                     />
                   </div>
+                  {profile.continuity.postQuantumReady && (
+                    <label className="flex items-center gap-2 text-xs text-purple-200">
+                      <input
+                        type="checkbox"
+                        checked={challengeRequirePq}
+                        onChange={(e) => setChallengeRequirePq(e.target.checked)}
+                        className="rounded border-purple-600"
+                      />
+                      Require Post-Quantum Virvi Proof v2 (WebAuthn + FIPS 204 ML-DSA)
+                    </label>
+                  )}
                   <button
                     type="submit"
                     disabled={creatingChallenge}
@@ -734,6 +752,9 @@ export default function ProofProfileClient() {
                 <p className="text-xs text-gray-400">
                   {profile.continuity.deviceBoundCredentialCount} device-bound ·{' '}
                   {profile.continuity.syncedCredentialCount} synced passkey
+                  {(profile.continuity.activePqCredentialCount ?? 0) > 0
+                    ? ` · ${profile.continuity.activePqCredentialCount} post-quantum ML-DSA`
+                    : ''}
                 </p>
               </div>
               <p className="mt-1 text-xs text-gray-400">
@@ -742,10 +763,14 @@ export default function ProofProfileClient() {
               </p>
 
               <div className="mt-4 space-y-3">
-                {activeCreds.map((c) => (
+                {activeCreds.map((c) => {
+                  const isPq = c.kind === 'pq_mldsa'
+                  return (
                   <div
                     key={c.id}
-                    className="rounded-xl border border-gray-800 bg-gray-900/60 p-4"
+                    className={`rounded-xl border p-4 ${
+                      isPq ? 'border-purple-800/70 bg-purple-950/20' : 'border-gray-800 bg-gray-900/60'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -755,15 +780,21 @@ export default function ProofProfileClient() {
                             Genesis Key
                           </span>
                         )}
-                        <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                            c.storageClass === 'device_bound'
-                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                              : 'bg-amber-950 text-amber-300 border border-amber-800'
-                          }`}
-                        >
-                          {storageClassLabel(c.storageClass)}
-                        </span>
+                        {isPq ? (
+                          <span className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[11px] font-semibold text-purple-200">
+                            Post-Quantum (FIPS 204)
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                              c.storageClass === 'device_bound'
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                : 'bg-amber-950 text-amber-300 border border-amber-800'
+                            }`}
+                          >
+                            {storageClassLabel(c.storageClass)}
+                          </span>
+                        )}
                         <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[11px] text-gray-300">
                           {c.algorithm}
                         </span>
@@ -773,13 +804,19 @@ export default function ProofProfileClient() {
                         onClick={() => setExpandedKeyId(expandedKeyId === c.id ? null : c.id)}
                         className="text-xs text-blue-400 hover:text-blue-300"
                       >
-                        {expandedKeyId === c.id ? 'Hide JWK' : 'Inspect JWK'}
+                        {expandedKeyId === c.id
+                          ? isPq
+                            ? 'Hide Public Key'
+                            : 'Hide JWK'
+                          : isPq
+                            ? 'Inspect Public Key'
+                            : 'Inspect JWK'}
                       </button>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-gray-400">
                       <span>Ref: {c.reference}</span>
                       <span>Key FP: {c.shortKeyFingerprint}</span>
-                      <span>{attestationLabel(c.attestationType)}</span>
+                      <span>{isPq ? 'NIST FIPS 204 ML-DSA' : attestationLabel(c.attestationType)}</span>
                       <span>Added {new Date(c.createdAt).toLocaleDateString()}</span>
                     </div>
                     {expandedKeyId === c.id && c.publicKeyJwk && (
@@ -787,8 +824,22 @@ export default function ProofProfileClient() {
                         {JSON.stringify(c.publicKeyJwk, null, 2)}
                       </pre>
                     )}
+                    {expandedKeyId === c.id && isPq && c.publicKeyRaw && (
+                      <pre className="mt-3 overflow-x-auto rounded-lg border border-purple-900/70 bg-gray-950 p-3 font-mono text-[11px] text-purple-200 break-all whitespace-pre-wrap">
+                        {JSON.stringify(
+                          {
+                            algorithm: c.algorithm,
+                            keyFingerprint: c.keyFingerprint,
+                            publicKeyRaw: c.publicKeyRaw,
+                          },
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    )}
                   </div>
-                ))}
+                  )
+                })}
               </div>
             </section>
 

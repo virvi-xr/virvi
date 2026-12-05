@@ -10,6 +10,7 @@ import {
   completeExternalBindingWithAutoStepUp,
   createIdentityWithWebAuthn,
   enrollAdditionalCredential,
+  enrollPqCredentialWithStepUp,
   eventLabel,
   fetchLinkedOAuthAccounts,
   generateQuickProof,
@@ -29,7 +30,7 @@ import {
   type BindingKind,
   type ManagedProofIdentity,
 } from '@/lib/proof'
-import type { VirviProofV1 } from '@virvixr/proof-verify'
+import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
 import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 
@@ -69,14 +70,24 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [quickPlatform, setQuickPlatform] = useState('')
   const [quickDescription, setQuickDescription] = useState('')
   const [quickCreateShortLink, setQuickCreateShortLink] = useState(false)
+  const [quickSigningMode, setQuickSigningMode] = useState<'v2_hybrid' | 'v2_pq' | 'v1'>('v2_hybrid')
+  const [quickPqPassphrase, setQuickPqPassphrase] = useState('')
   const [quickOutput, setQuickOutput] = useState<{
     identityId: string
-    proof: VirviProofV1
+    proof: VirviProofArtifact
+    securityLevel?: ProofSecurityLevel | null
     fragmentUrl: string
     shareUrl: string | null
     replayNotice: string
   } | null>(null)
   const [copiedQuick, setCopiedQuick] = useState<string | null>(null)
+
+  // Post-quantum (FIPS 204 ML-DSA) enrollment state (Virvi Proof v2)
+  const [pqAlg, setPqAlg] = useState<Record<string, AllowedPqAlgorithm>>({})
+  const [pqLabel, setPqLabel] = useState<Record<string, string>>({})
+  const [pqWrapMode, setPqWrapMode] = useState<Record<string, 'prf' | 'passphrase'>>({})
+  const [pqPassphrase, setPqPassphrase] = useState<Record<string, string>>({})
+  const [pqStoreOnServer, setPqStoreOnServer] = useState<Record<string, boolean>>({})
 
   // External bindings state (LIV-271)
   const [bindKind, setBindKind] = useState<Record<string, BindingKind>>({})
@@ -289,9 +300,49 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     }
   }
 
-  async function handleGenerateQuickProof(e: FormEvent, identityId: string) {
+  async function handleEnrollPqKey(identityId: string) {
+    if (!token) return
+    const algorithm = pqAlg[identityId] ?? 'ML-DSA-65'
+    const label = (pqLabel[identityId] ?? '').trim() || `Post-Quantum Key (${algorithm})`
+    const wrapMode = pqWrapMode[identityId] ?? 'prf'
+    const passphrase = pqPassphrase[identityId] ?? ''
+    const storeVaultOnServer = pqStoreOnServer[identityId] ?? true
+    setBusyId(identityId)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await enrollPqCredentialWithStepUp(token, identityId, {
+        algorithm,
+        label,
+        wrapMode,
+        passphrase: passphrase || undefined,
+        storeVaultOnServer,
+      })
+      setPqLabel((prev) => ({ ...prev, [identityId]: '' }))
+      setPqPassphrase((prev) => ({ ...prev, [identityId]: '' }))
+      const kdfLabel =
+        res.usedKdf === 'webauthn-prf-hkdf-sha384'
+          ? 'WebAuthn PRF (1-tap biometric unwrap)'
+          : 'PBKDF2-SHA-384 passphrase vault'
+      setNotice(
+        `Enrolled ${algorithm} post-quantum key "${label}" (${kdfLabel}). Public Key Manifest upgraded to v2 — your seed never left your browser in plaintext.`,
+      )
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to enroll post-quantum key')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleGenerateQuickProof(e: FormEvent, ident: ManagedProofIdentity) {
     e.preventDefault()
     if (!token) return
+    const identityId = ident.id
+    const activePqCreds = ident.credentials.filter((c) => c.status === 'active' && c.kind === 'pq_mldsa')
+    const hasPq = activePqCreds.length > 0
+    const effectiveMode =
+      !hasPq ? 'v1' : ident.policy?.requirePostQuantumProofs && quickSigningMode === 'v1' ? 'v2_hybrid' : quickSigningMode
     setBusyId(identityId)
     setError(null)
     setNotice(null)
@@ -303,15 +354,26 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         description: quickDescription.trim() || undefined,
         ttlSeconds: 300,
         createShortLink: quickCreateShortLink,
+        ...(effectiveMode === 'v2_hybrid'
+          ? { version: 2 as const, signatureType: 'hybrid' as const, pqPassphrase: quickPqPassphrase || undefined }
+          : effectiveMode === 'v2_pq'
+            ? { version: 2 as const, signatureType: 'pq' as const, pqPassphrase: quickPqPassphrase || undefined }
+            : { version: 1 as const }),
       })
       setQuickOutput({
         identityId,
         proof: issued.proof,
+        securityLevel: issued.securityLevel,
         fragmentUrl: issued.fragmentUrl,
         shareUrl: issued.shareUrl,
         replayNotice: issued.replayNotice,
       })
-      setNotice('Signed Quick Proof (valid 5 minutes) with fresh WebAuthn user verification.')
+      setQuickPqPassphrase('')
+      setNotice(
+        issued.proof.version === 2
+          ? `Signed Virvi Proof v2 (${issued.securityLevel === 'hybrid_pq' ? 'Hybrid WebAuthn + FIPS 204 ML-DSA' : 'Post-Quantum FIPS 204 ML-DSA'}) — valid 5 minutes.`
+          : 'Signed Quick Proof v1 (valid 5 minutes) with fresh WebAuthn user verification.',
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to generate Quick Proof')
     } finally {
@@ -327,7 +389,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     }).catch(() => {})
   }
 
-  function downloadProofFile(proof: VirviProofV1) {
+  function downloadProofFile(proof: VirviProofArtifact) {
     const blob = new Blob([JSON.stringify(proof, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -738,9 +800,18 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       </div>
                     </div>
 
-                    {quickOpenId === ident.id && (
+                    {quickOpenId === ident.id && (() => {
+                      const activePqCreds = activeCreds.filter((c) => c.kind === 'pq_mldsa')
+                      const primaryPq = activePqCreds[activePqCreds.length - 1]
+                      const hasPq = activePqCreds.length > 0
+                      const policyRequiresPq = Boolean(ident.policy?.requirePostQuantumProofs)
+                      const effectiveQuickMode =
+                        !hasPq ? 'v1' : policyRequiresPq && quickSigningMode === 'v1' ? 'v2_hybrid' : quickSigningMode
+                      const needsPqPassphrase =
+                        hasPq && effectiveQuickMode !== 'v1' && primaryPq?.vaultKdf !== 'webauthn-prf-hkdf-sha384'
+                      return (
                       <form
-                        onSubmit={(e) => handleGenerateQuickProof(e, ident.id)}
+                        onSubmit={(e) => handleGenerateQuickProof(e, ident)}
                         className="mt-4 space-y-3 rounded-xl border border-blue-900/70 bg-blue-950/20 p-4"
                       >
                         <div>
@@ -750,6 +821,53 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             window. For live conversation confirmation, use a Live Challenge Proof.
                           </p>
                         </div>
+                        {hasPq && (
+                          <div className="rounded-lg border border-purple-800/70 bg-purple-950/30 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label htmlFor={`qp-mode-${ident.id}`} className="text-xs font-semibold text-purple-200">
+                                Cryptographic Format ({primaryPq.algorithm} active)
+                              </label>
+                              <span className="rounded-full border border-purple-700 bg-purple-900/50 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
+                                {primaryPq.vaultKdf === 'webauthn-prf-hkdf-sha384'
+                                  ? '1-Tap Passkey PRF Ready'
+                                  : 'Passphrase Vault'}
+                              </span>
+                            </div>
+                            <select
+                              id={`qp-mode-${ident.id}`}
+                              value={effectiveQuickMode}
+                              onChange={(e) => setQuickSigningMode(e.target.value as 'v2_hybrid' | 'v2_pq' | 'v1')}
+                              className="w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
+                            >
+                              <option value="v2_hybrid">
+                                Virvi Proof v2 · Hybrid Post-Quantum (WebAuthn + {primaryPq.algorithm}) — Recommended
+                              </option>
+                              {primaryPq.vaultKdf !== 'webauthn-prf-hkdf-sha384' && (
+                                <option value="v2_pq">
+                                  Virvi Proof v2 · Standalone Post-Quantum ({primaryPq.algorithm} only)
+                                </option>
+                              )}
+                              {!policyRequiresPq && (
+                                <option value="v1">Virvi Proof v1 · Classical WebAuthn only (Legacy)</option>
+                              )}
+                            </select>
+                            {needsPqPassphrase && (
+                              <div>
+                                <label htmlFor={`qp-pq-pass-${ident.id}`} className="block text-[11px] text-purple-200">
+                                  Post-Quantum Vault Passphrase (unlocks {primaryPq.label} locally in browser)
+                                </label>
+                                <input
+                                  id={`qp-pq-pass-${ident.id}`}
+                                  type="password"
+                                  value={quickPqPassphrase}
+                                  onChange={(e) => setQuickPqPassphrase(e.target.value)}
+                                  placeholder="Enter passphrase for your ML-DSA seed vault"
+                                  className="mt-1 w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div>
                             <label htmlFor={`qp-recipient-${ident.id}`} className="block text-xs text-gray-300">
@@ -808,16 +926,33 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           disabled={isBusy}
                           className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                         >
-                          {isBusy ? 'Sign with passkey / security key…' : 'Sign Quick Proof with Key'}
+                          {isBusy
+                            ? effectiveQuickMode === 'v2_hybrid'
+                              ? 'Signing Hybrid WebAuthn + ML-DSA Proof…'
+                              : effectiveQuickMode === 'v2_pq'
+                                ? 'Signing Post-Quantum ML-DSA Proof…'
+                                : 'Sign with passkey / security key…'
+                            : effectiveQuickMode === 'v2_hybrid'
+                              ? 'Sign Hybrid Post-Quantum Proof (v2)'
+                              : effectiveQuickMode === 'v2_pq'
+                                ? 'Sign Post-Quantum Proof (v2)'
+                                : 'Sign Quick Proof with Key (v1)'}
                         </button>
                       </form>
-                    )}
+                      )
+                    })()}
 
                     {quickOutput && quickOutput.identityId === ident.id && (
                       <div className="mt-4 space-y-3 rounded-xl border border-emerald-800/80 bg-emerald-950/20 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-emerald-300">
-                            Signed Virvi Proof v1 Ready (expires{' '}
+                            Signed Virvi Proof v{quickOutput.proof.version}
+                            {quickOutput.securityLevel === 'hybrid_pq'
+                              ? ' · Hybrid Post-Quantum'
+                              : quickOutput.securityLevel === 'pq_only'
+                                ? ' · Post-Quantum'
+                                : ''}{' '}
+                            Ready (expires{' '}
                             {new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString()})
                           </span>
                           <div className="flex flex-wrap gap-2">
@@ -1012,10 +1147,18 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       </p>
 
                       <div className="mt-3 space-y-2">
-                        {activeCreds.map((c) => (
+                        {activeCreds.map((c) => {
+                          const isPq = c.kind === 'pq_mldsa'
+                          const activeWebAuthnCount = activeCreds.filter((x) => x.kind === 'webauthn').length
+                          const isLastWebAuthn = !isPq && activeWebAuthnCount <= 1
+                          return (
                           <div
                             key={c.id}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/60 p-3.5"
+                            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 ${
+                              isPq
+                                ? 'border-purple-800/70 bg-purple-950/20'
+                                : 'border-gray-800 bg-gray-950/60'
+                            }`}
                           >
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
@@ -1025,23 +1168,38 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     Genesis
                                   </span>
                                 )}
-                                <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
-                                  {storageClassLabel(c.storageClass)}
-                                </span>
+                                {isPq ? (
+                                  <>
+                                    <span className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
+                                      Post-Quantum (FIPS 204)
+                                    </span>
+                                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+                                      {c.vaultKdf === 'webauthn-prf-hkdf-sha384'
+                                        ? 'PRF-Wrapped Vault'
+                                        : c.vaultKdf === 'pbkdf2-sha384'
+                                          ? 'Passphrase Vault'
+                                          : 'Local Browser Vault'}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+                                    {storageClassLabel(c.storageClass)}
+                                  </span>
+                                )}
                                 <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[10px] text-gray-300">
                                   {c.algorithm}
                                 </span>
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
-                                {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
+                                {c.shortKeyFingerprint} · {isPq ? 'Client-Side ML-DSA Co-Signer' : attestationLabel(c.attestationType)}
                               </p>
                             </div>
                             <button
                               type="button"
-                              disabled={isBusy || activeCreds.length <= 1}
+                              disabled={isBusy || isLastWebAuthn}
                               title={
-                                activeCreds.length <= 1
-                                  ? 'Enroll another active credential before revoking the last one'
+                                isLastWebAuthn
+                                  ? 'Enroll another active WebAuthn credential before revoking the last one'
                                   : 'Revoke this signing credential'
                               }
                               onClick={() => {
@@ -1051,10 +1209,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               }}
                               className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
                             >
-                              {activeCreds.length <= 1 ? 'Last Active Key' : 'Revoke'}
+                              {isLastWebAuthn ? 'Last Active Key' : 'Revoke'}
                             </button>
                           </div>
-                        ))}
+                          )
+                        })}
                       </div>
 
                       {revokedCreds.length > 0 && (
@@ -1232,6 +1391,115 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         USB/NFC keys (like YubiKey) directly instead of password manager extensions, and Virvi assigns a
                         separate credential slot so existing passkeys are never overwritten.
                       </p>
+
+                      {/* Enroll Post-Quantum Key (FIPS 204 ML-DSA · Virvi Proof v2) */}
+                      <div className="mt-5 rounded-xl border border-purple-900/70 bg-purple-950/20 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h5 className="text-xs font-semibold uppercase tracking-wider text-purple-200">
+                            Post-Quantum Key (NIST FIPS 204 ML-DSA · Virvi Proof v2)
+                          </h5>
+                          <span className="rounded-full border border-purple-800 bg-purple-950/80 px-2.5 py-0.5 text-[10px] font-semibold text-purple-200">
+                            Zero Server Plaintext Access
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-xs leading-relaxed text-gray-300">
+                          Pair your hardware passkey with a real <strong>ML-DSA-65</strong> (NIST Level 3) or{' '}
+                          <strong>ML-DSA-87</strong> (CNSA 2.0 Level 5) post-quantum key to issue hybrid v2 proofs. Your
+                          32-byte ML-DSA seed is generated and wrapped client-side via WebAuthn PRF or PBKDF2-SHA-384 +
+                          AES-256-GCM and zeroized immediately after signing — Virvi only ever sees your public key and
+                          optional opaque ciphertext.
+                        </p>
+
+                        <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                          <div>
+                            <label htmlFor={`pq-alg-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                              Algorithm
+                            </label>
+                            <select
+                              id={`pq-alg-${ident.id}`}
+                              value={pqAlg[ident.id] ?? 'ML-DSA-65'}
+                              onChange={(e) =>
+                                setPqAlg((prev) => ({ ...prev, [ident.id]: e.target.value as AllowedPqAlgorithm }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
+                            >
+                              <option value="ML-DSA-65">ML-DSA-65 (NIST Level 3 · Recommended)</option>
+                              <option value="ML-DSA-87">ML-DSA-87 (NIST Level 5 · CNSA 2.0)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor={`pq-wrap-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                              Seed Protection
+                            </label>
+                            <select
+                              id={`pq-wrap-${ident.id}`}
+                              value={pqWrapMode[ident.id] ?? 'prf'}
+                              onChange={(e) =>
+                                setPqWrapMode((prev) => ({
+                                  ...prev,
+                                  [ident.id]: e.target.value as 'prf' | 'passphrase',
+                                }))
+                              }
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
+                            >
+                              <option value="prf">Passkey PRF (1-tap biometric unwrap)</option>
+                              <option value="passphrase">Passphrase (PBKDF2-SHA-384 + AES-GCM)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor={`pq-label-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                              Key Label
+                            </label>
+                            <input
+                              id={`pq-label-${ident.id}`}
+                              type="text"
+                              maxLength={80}
+                              value={pqLabel[ident.id] ?? ''}
+                              onChange={(e) => setPqLabel((prev) => ({ ...prev, [ident.id]: e.target.value }))}
+                              placeholder="e.g. Primary ML-DSA-65 Key"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white placeholder-gray-500"
+                            />
+                          </div>
+                        </div>
+
+                        {(pqWrapMode[ident.id] ?? 'prf') === 'passphrase' && (
+                          <div className="mt-2.5">
+                            <label htmlFor={`pq-pass-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                              Seed Vault Passphrase (min 8 chars — never sent to Virvi)
+                            </label>
+                            <input
+                              id={`pq-pass-${ident.id}`}
+                              type="password"
+                              value={pqPassphrase[ident.id] ?? ''}
+                              onChange={(e) => setPqPassphrase((prev) => ({ ...prev, [ident.id]: e.target.value }))}
+                              placeholder="Choose a strong passphrase to encrypt your ML-DSA seed"
+                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
+                            />
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <label className="flex items-center gap-2 text-xs text-gray-300">
+                            <input
+                              type="checkbox"
+                              checked={pqStoreOnServer[ident.id] ?? true}
+                              onChange={(e) =>
+                                setPqStoreOnServer((prev) => ({ ...prev, [ident.id]: e.target.checked }))
+                              }
+                              className="rounded border-gray-600"
+                            />
+                            Sync opaque AES-256-GCM encrypted vault on Virvi (uncheck for this browser only)
+                          </label>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleEnrollPqKey(ident.id)}
+                            className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
+                          >
+                            {isBusy ? 'Generating & verifying ML-DSA key…' : 'Step-Up & Enroll Post-Quantum Key'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
                     {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}

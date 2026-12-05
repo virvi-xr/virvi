@@ -12,6 +12,7 @@ import {
   listMyIdentities,
   respondToLiveChallenge,
   type LiveChallengeData,
+  type ManagedProofIdentity,
   type TrustBookAlert,
 } from '@/lib/proof'
 
@@ -35,6 +36,8 @@ export default function LiveChallengeClient() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [ownsTarget, setOwnsTarget] = useState(false)
+  const [ownedIdentity, setOwnedIdentity] = useState<ManagedProofIdentity | null>(null)
+  const [pqPassphrase, setPqPassphrase] = useState('')
   const [antiRelayChecked, setAntiRelayChecked] = useState(false)
   const [signing, setSigning] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -54,6 +57,7 @@ export default function LiveChallengeClient() {
       const manifest = await fetchPublicManifest(data.target.urn)
       const res = await verifyProof(data.proof, {
         manifest,
+        requirePostQuantum: data.requirePostQuantum === true,
         expectedChallenge: data.nonce,
         expectedIdentity: data.target.urn,
         expectedOrigins:
@@ -130,21 +134,48 @@ export default function LiveChallengeClient() {
   useEffect(() => {
     if (authLoading || !token || !user || user.trial || !challenge) {
       setOwnsTarget(false)
+      setOwnedIdentity(null)
       return
     }
     listMyIdentities(token)
       .then((res) => {
-        setOwnsTarget(res.identities.some((i) => i.urn === challenge.target.urn))
+        const match = res.identities.find((i) => i.urn === challenge.target.urn) ?? null
+        setOwnedIdentity(match)
+        setOwnsTarget(match !== null)
       })
-      .catch(() => setOwnsTarget(false))
+      .catch(() => {
+        setOwnsTarget(false)
+        setOwnedIdentity(null)
+      })
   }, [authLoading, token, user, challenge])
+
+  const activePqCred =
+    ownedIdentity?.credentials.filter((c) => c.status === 'active' && c.kind === 'pq_mldsa').slice(-1)[0] ?? null
+  const willSignV2Hybrid = Boolean(
+    activePqCred &&
+      (challenge?.requirePostQuantum || ownedIdentity?.policy?.requirePostQuantumProofs || Boolean(activePqCred)),
+  )
+  const needsPqPassphrase = Boolean(
+    willSignV2Hybrid && activePqCred && activePqCred.vaultKdf !== 'webauthn-prf-hkdf-sha384',
+  )
 
   async function handleSignLiveProof() {
     if (!token || !code || !antiRelayChecked) return
     setSigning(true)
     setError(null)
     try {
-      await respondToLiveChallenge(token, code)
+      await respondToLiveChallenge(token, code, {
+        identityId: ownedIdentity?.id ?? challenge?.target.id,
+        ...(willSignV2Hybrid
+          ? {
+              version: 2,
+              signatureType: 'hybrid',
+              pqCredentialId: activePqCred?.id,
+              pqPassphrase: pqPassphrase || undefined,
+            }
+          : {}),
+      })
+      setPqPassphrase('')
       await load(code, true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign live proof')
@@ -208,21 +239,28 @@ export default function LiveChallengeClient() {
                 <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
                   Live Challenge-Response Request
                 </p>
-                <span
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                    challenge.status === 'fulfilled'
-                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                <div className="flex flex-wrap items-center gap-2">
+                  {challenge.requirePostQuantum && (
+                    <span className="rounded-full border border-purple-700 bg-purple-950 px-3 py-1 text-xs font-semibold text-purple-200">
+                      Post-Quantum Required (v2)
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                      challenge.status === 'fulfilled'
+                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                        : challenge.status === 'expired'
+                          ? 'bg-red-950 text-red-300 border border-red-800'
+                          : 'bg-blue-950 text-blue-300 border border-blue-800'
+                    }`}
+                  >
+                    {challenge.status === 'fulfilled'
+                      ? 'Fulfilled'
                       : challenge.status === 'expired'
-                        ? 'bg-red-950 text-red-300 border border-red-800'
-                        : 'bg-blue-950 text-blue-300 border border-blue-800'
-                  }`}
-                >
-                  {challenge.status === 'fulfilled'
-                    ? 'Fulfilled'
-                    : challenge.status === 'expired'
-                      ? 'Expired'
-                      : 'Awaiting Signer'}
-                </span>
+                        ? 'Expired'
+                        : 'Awaiting Signer'}
+                  </span>
+                </div>
               </div>
 
               <h1 className="mt-3 text-2xl font-bold text-white">
@@ -309,13 +347,39 @@ export default function LiveChallengeClient() {
                   </span>
                 </label>
 
+                {willSignV2Hybrid && activePqCred && (
+                  <div className="mt-4 rounded-xl border border-purple-800/80 bg-purple-950/40 p-3 text-xs text-purple-100">
+                    <p className="font-semibold">
+                      Hybrid Post-Quantum Signing Active (WebAuthn + {activePqCred.algorithm})
+                    </p>
+                    <p className="mt-1 text-[11px] text-purple-200/80">
+                      {needsPqPassphrase
+                        ? `Enter your passphrase to unwrap "${activePqCred.label}" locally in your browser.`
+                        : `Your passkey PRF will unwrap "${activePqCred.label}" automatically during the single biometric/security-key tap.`}
+                    </p>
+                    {needsPqPassphrase && (
+                      <input
+                        type="password"
+                        value={pqPassphrase}
+                        onChange={(e) => setPqPassphrase(e.target.value)}
+                        placeholder="Post-quantum vault passphrase"
+                        className="mt-2 w-full rounded-lg border border-purple-700 bg-gray-950 px-3 py-1.5 text-xs text-white"
+                      />
+                    )}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={!antiRelayChecked || signing}
                   onClick={handleSignLiveProof}
                   className="mt-4 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {signing ? 'Follow authenticator prompt…' : 'Sign Live Proof with Passkey / Security Key'}
+                  {signing
+                    ? 'Follow authenticator prompt…'
+                    : willSignV2Hybrid
+                      ? 'Sign Hybrid Post-Quantum Live Proof (v2)'
+                      : 'Sign Live Proof with Passkey / Security Key'}
                 </button>
               </section>
             )}

@@ -60,13 +60,41 @@ export default function VerificationReport({
         ? 'border-amber-700 bg-amber-950/50 text-amber-100'
         : 'border-red-800 bg-red-950/60 text-red-100'
 
+  const pqSigs = result.details?.pqSignatures ?? []
+  const pqAlgSummary = pqSigs.map((s) => s.algorithm).join(' + ')
+
   const badges: BadgeRow[] = [
     {
       label: 'Cryptographic Signature',
       value: result.cryptographicallyValid
-        ? `Authentic (${result.details?.algorithm ?? 'WebAuthn'})`
+        ? result.securityLevel === 'hybrid_pq'
+          ? `Authentic Hybrid (${result.details?.algorithm ?? 'WebAuthn'} + ${pqAlgSummary || 'ML-DSA'})`
+          : result.securityLevel === 'pq_only'
+            ? `Authentic Post-Quantum (${pqAlgSummary || result.details?.algorithm || 'ML-DSA'})`
+            : `Authentic (${result.details?.algorithm ?? 'WebAuthn'})`
         : `Invalid (${result.errorCode ?? 'FAILED'})`,
       tone: result.cryptographicallyValid ? 'ok' : 'bad',
+    },
+    {
+      label: 'Post-Quantum Protection (FIPS 204)',
+      value:
+        result.securityLevel === 'hybrid_pq'
+          ? `Verified Hybrid PQ · ${pqAlgSummary} (Virvi Proof v2)`
+          : result.securityLevel === 'pq_only'
+            ? `Verified Post-Quantum · ${pqAlgSummary} (Virvi Proof v2)`
+            : result.errorCode === 'POST_QUANTUM_REQUIRED'
+              ? 'Rejected — Classical v1 proof (Post-Quantum required)'
+              : result.errorCode === 'PQ_SIGNATURE_INVALID' || result.errorCode === 'PQ_KEY_INVALID'
+                ? `Failed (${result.errorCode})`
+                : 'Classical WebAuthn only (Virvi Proof v1)',
+      tone:
+        result.securityLevel === 'hybrid_pq' || result.securityLevel === 'pq_only'
+          ? 'ok'
+          : result.errorCode === 'POST_QUANTUM_REQUIRED' ||
+              result.errorCode === 'PQ_SIGNATURE_INVALID' ||
+              result.errorCode === 'PQ_KEY_INVALID'
+            ? 'bad'
+            : 'neutral',
     },
     {
       label: 'Credential Authorization',
@@ -237,9 +265,26 @@ export default function VerificationReport({
     <section className={`rounded-2xl border p-6 ${bannerTone}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-bold">{result.headline}</h2>
-        <span className="rounded-full bg-black/30 px-3 py-1 font-mono text-xs">
-          {result.cryptographicallyValid ? 'SIGNATURE AUTHENTIC' : result.errorCode ?? 'INVALID'}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {result.securityLevel === 'hybrid_pq' && (
+            <span className="rounded-full border border-purple-500/70 bg-purple-950/80 px-3 py-1 font-mono text-xs font-semibold text-purple-200">
+              HYBRID POST-QUANTUM · v2
+            </span>
+          )}
+          {result.securityLevel === 'pq_only' && (
+            <span className="rounded-full border border-purple-500/70 bg-purple-950/80 px-3 py-1 font-mono text-xs font-semibold text-purple-200">
+              POST-QUANTUM · v2
+            </span>
+          )}
+          {result.securityLevel === 'classical' && (
+            <span className="rounded-full border border-gray-600 bg-black/40 px-3 py-1 font-mono text-xs text-gray-300">
+              CLASSICAL · v1
+            </span>
+          )}
+          <span className="rounded-full bg-black/30 px-3 py-1 font-mono text-xs">
+            {result.cryptographicallyValid ? 'SIGNATURE AUTHENTIC' : result.errorCode ?? 'INVALID'}
+          </span>
+        </div>
       </div>
 
       {result.errorMessage && <p className="mt-2 text-sm opacity-90">{result.errorMessage}</p>}
@@ -352,6 +397,19 @@ export default function VerificationReport({
             <div className="sm:col-span-2">
               <dt className="text-gray-400">Bound Conversation Context</dt>
               <dd className="mt-0.5 text-white">{proof.context.description}</dd>
+            </div>
+          )}
+          {pqSigs.length > 0 && (
+            <div className="sm:col-span-2">
+              <dt className="text-gray-400">Verified Post-Quantum Signatures (NIST FIPS 204)</dt>
+              <dd className="mt-1 space-y-1 font-mono text-[11px] text-purple-200">
+                {pqSigs.map((s) => (
+                  <div key={s.credentialId} className="break-all">
+                    {s.algorithm} · {s.credentialLabel || s.credentialId} · SHA-384:{' '}
+                    {s.keyFingerprint.slice(0, 16)}…
+                  </div>
+                ))}
+              </dd>
             </div>
           )}
         </dl>

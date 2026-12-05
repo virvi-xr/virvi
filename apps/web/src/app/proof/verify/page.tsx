@@ -20,6 +20,7 @@ export default function ProofVerifyPage() {
   const [proofText, setProofText] = useState('')
   const [manifestText, setManifestText] = useState('')
   const [useOfflineManifest, setUseOfflineManifest] = useState(false)
+  const [requirePostQuantum, setRequirePostQuantum] = useState(false)
   const [expectedChallenge, setExpectedChallenge] = useState('')
   const [expectedRecipient, setExpectedRecipient] = useState('')
   const [verifying, setVerifying] = useState(false)
@@ -43,6 +44,7 @@ export default function ProofVerifyPage() {
       rawManifest: string,
       expChallenge: string,
       expRecipient: string,
+      requirePq = false,
     ) => {
       const trimmed = rawProof.trim()
       if (!trimmed) {
@@ -92,6 +94,7 @@ export default function ProofVerifyPage() {
 
         const verified = await verifyProof(trimmed, {
           manifest,
+          requirePostQuantum: requirePq,
           expectedChallenge: expChallenge.trim() || undefined,
           expectedOrigins:
             typeof window !== 'undefined' && manifest?.issuer
@@ -206,7 +209,14 @@ export default function ProofVerifyPage() {
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    void runVerification(proofText, useOfflineManifest, manifestText, expectedChallenge, expectedRecipient)
+    void runVerification(
+      proofText,
+      useOfflineManifest,
+      manifestText,
+      expectedChallenge,
+      expectedRecipient,
+      requirePostQuantum,
+    )
   }
 
   return (
@@ -227,9 +237,9 @@ export default function ProofVerifyPage() {
           </p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Verify a Virvi Proof</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-400">
-            Verification runs mathematically in your browser using Web Crypto (RFC 8785 canonical JSON + SHA-384 +
-            WebAuthn signature verification). Supply a downloaded Public Key Manifest JSON to verify 100% offline with
-            zero network requests.
+            Verification runs mathematically in your browser using Web Crypto + NIST FIPS 204 ML-DSA (RFC 8785 canonical
+            JSON, SHA-384, WebAuthn assertions, and v2 post-quantum hybrid signatures). Supply a downloaded Public Key
+            Manifest JSON to verify 100% offline with zero network requests.
           </p>
         </header>
 
@@ -317,7 +327,16 @@ export default function ProofVerifyPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">
+          <div className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/60 p-4">
+            <label className="flex items-center gap-2 text-xs font-medium text-purple-200">
+              <input
+                type="checkbox"
+                checked={requirePostQuantum}
+                onChange={(e) => setRequirePostQuantum(e.target.checked)}
+                className="rounded border-purple-600"
+              />
+              Require Post-Quantum (Virvi Proof v2 ML-DSA — rejects classical-only v1 proofs)
+            </label>
             <label className="flex items-center gap-2 text-xs font-medium text-gray-200">
               <input
                 type="checkbox"

@@ -2,8 +2,39 @@
 
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
-import { bytesToBase64Url, canonicalJson, type PublicKeyManifestV1, type VirviProofV1 } from '@virvixr/proof-verify'
+import {
+  bytesToBase64Url,
+  canonicalJson,
+  generatePqKeyPair,
+  signPqBytes,
+  signProofV2WithPq,
+  utf8Encode,
+  zeroizeBytes,
+  type AllowedPqAlgorithm,
+  type ProofSecurityLevel,
+  type PublicKeyManifestV1,
+  type VirviProofArtifact,
+  type VirviProofV1,
+  type VirviProofV2PqSignature,
+} from '@virvixr/proof-verify'
 import { API_URL } from './config'
+import {
+  PROOF_V2_RECOVERY_DOMAIN,
+  extractPrfOutputFromAssertion,
+  generatePrfSalt,
+  loadLocalPqVault,
+  saveLocalPqVault,
+  signPqEnrollmentProofOfPossession,
+  unwrapSeedWithPassphrase,
+  unwrapSeedWithPrf,
+  withEphemeralPqKeyPair,
+  withPrfEvalExtension,
+  wrapSeedWithPassphrase,
+  wrapSeedWithPrf,
+  type PqEncryptedSeedVault,
+} from './proof-pq'
+
+export type { PqEncryptedSeedVault } from './proof-pq'
 
 export type CredentialStorageClass = 'device_bound' | 'synced' | 'unknown'
 export type CredentialAttestationType = 'none' | 'self' | 'basic' | 'attca' | 'hardware_verified' | 'unknown'
@@ -16,6 +47,10 @@ export interface PublicProofCredential {
   algorithm: string
   publicKeyCose: string
   publicKeyJwk: Record<string, unknown> | null
+  publicKeyRaw?: string | null
+  hasEncryptedSeedVault?: boolean
+  vaultKdf?: PqEncryptedSeedVault['kdf'] | null
+  vaultWrappingCredentialId?: string | null
   keyFingerprint: string
   shortKeyFingerprint: string
   aaguid: string
@@ -60,6 +95,7 @@ export interface IdentitySecurityPolicy {
   requireMultiFactorForHighAssurance: boolean
   recoveryHoldHours: number
   notifyOnSecurityEvents: boolean
+  requirePostQuantumProofs?: boolean
   updatedAt: string | null
 }
 
@@ -74,10 +110,12 @@ export interface IndependentFactorBucket {
 export interface FactorIndependenceSummary {
   independentFactorCount: number
   activeCredentialCount: number
+  activePqCredentialCount?: number
   activeRecoveryMethodCount: number
   deviceBoundCredentialCount: number
   syncedCredentialCount: number
   hasDeviceBoundKey: boolean
+  hasPostQuantumKey?: boolean
   hasOfflineRecoveryKit: boolean
   canEnableMultiFactor: boolean
   collapsedSyncedWarning: string | null
@@ -118,7 +156,7 @@ export interface PublicRecoveryRequest {
 }
 
 export interface OfflineRecoveryKitFile {
-  format: 'virvi-proof-offline-recovery-kit-v1'
+  format: 'virvi-proof-offline-recovery-kit-v1' | 'virvi-proof-offline-recovery-kit-v2'
   warning: string
   identityUrn: string
   handle: string
@@ -130,6 +168,10 @@ export interface OfflineRecoveryKitFile {
   createdAt: string
   publicKeyJwk: Record<string, unknown>
   privateKeyJwk: Record<string, unknown>
+  /** Optional FIPS 204 ML-DSA-87 post-quantum companion recovery key (v2 kits; pqSeed never leaves browser). */
+  pqAlgorithm?: AllowedPqAlgorithm
+  pqPublicKey?: string
+  pqSeed?: string
 }
 
 export interface PublicProofEvent {
@@ -184,6 +226,8 @@ export interface PublicProofProfile {
     chainValid: boolean
     brokenAtSeq: number | null
     activeCredentialCount: number
+    activePqCredentialCount?: number
+    postQuantumReady?: boolean
     deviceBoundCredentialCount: number
     syncedCredentialCount: number
     independentFactorCount?: number
@@ -254,6 +298,7 @@ export interface TrustBookAlert {
 export interface LiveChallengeData {
   challengeCode: string
   status: 'pending' | 'fulfilled' | 'expired'
+  requirePostQuantum?: boolean
   target: {
     id?: string
     urn: string
@@ -275,7 +320,7 @@ export interface LiveChallengeData {
   fulfilledAt?: string | null
   challengeUrl?: string
   pollUrl?: string
-  proof?: VirviProofV1 | null
+  proof?: VirviProofArtifact | null
   proofShortCode?: string | null
   fragmentUrl?: string | null
   verifyUrl?: string | null
@@ -464,7 +509,7 @@ export function fetchPublicManifest(handleOrUrn: string): Promise<PublicKeyManif
 export function fetchProofArtifactByShortCode(shortCode: string): Promise<{
   shortCode: string
   mode: 'quick' | 'live'
-  proof: VirviProofV1
+  proof: VirviProofArtifact
   createdAt: string
   retainUntil: string
 }> {
@@ -478,6 +523,7 @@ export function createLiveChallenge(input: {
   recipient?: string
   description?: string
   ttlSeconds?: number
+  requirePostQuantum?: boolean
 }): Promise<LiveChallengeData> {
   return proofJson('/api/proof/challenges', {
     method: 'POST',
@@ -489,27 +535,188 @@ export function fetchLiveChallenge(challengeCode: string): Promise<LiveChallenge
   return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}`)
 }
 
+export function fetchPqCredentialVault(
+  token: string,
+  identityId: string,
+  credentialId: string,
+): Promise<{
+  credentialId: string
+  reference: string
+  label: string
+  algorithm: AllowedPqAlgorithm
+  keyFingerprint: string
+  status: 'active' | 'revoked'
+  encryptedSeedVault: PqEncryptedSeedVault | null
+}> {
+  return proofJson(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/${encodeURIComponent(credentialId)}/vault`,
+    { headers: authHeader(token) },
+  )
+}
+
+interface StartedV2OrV1Ceremony {
+  ceremonyId: string
+  proofVersion?: 1 | 2
+  signatureType?: 'hybrid' | 'pq'
+  proofPreview: Record<string, unknown>
+  pqCredential?: {
+    id: string
+    reference: string
+    label: string
+    algorithm: AllowedPqAlgorithm
+    keyFingerprint: string
+    hasEncryptedSeedVault: boolean
+  }
+  options: PublicKeyCredentialRequestOptionsJSON | null
+}
+
+async function resolveVaultForPqCredential(params: {
+  token: string
+  identityId: string
+  pqCredential: NonNullable<StartedV2OrV1Ceremony['pqCredential']>
+}): Promise<PqEncryptedSeedVault> {
+  const local = loadLocalPqVault(params.pqCredential.keyFingerprint)
+  if (params.pqCredential.hasEncryptedSeedVault) {
+    const remote = await fetchPqCredentialVault(params.token, params.identityId, params.pqCredential.id)
+    if (remote.encryptedSeedVault) return remote.encryptedSeedVault
+  }
+  if (local) return local
+  throw new Error(
+    `Encrypted seed vault for "${params.pqCredential.label}" was not found on this browser or server. Enroll a new post-quantum key or switch to the browser where it was created.`,
+  )
+}
+
+async function completeV2SigningClientSide(params: {
+  token: string
+  identityId: string
+  started: StartedV2OrV1Ceremony
+  pqPassphrase?: string
+}): Promise<{
+  assertion?: Awaited<ReturnType<typeof startAuthentication>>
+  pqSignatures: VirviProofV2PqSignature[]
+}> {
+  const pqCred = params.started.pqCredential
+  if (!pqCred) {
+    throw new Error('Server did not return a post-quantum credential for Virvi Proof v2 signing')
+  }
+  const vault = await resolveVaultForPqCredential({
+    token: params.token,
+    identityId: params.identityId,
+    pqCredential: pqCred,
+  })
+
+  let assertion: Awaited<ReturnType<typeof startAuthentication>> | undefined
+  let prfOutput: Uint8Array | null = null
+
+  if (params.started.signatureType !== 'pq') {
+    if (!params.started.options) {
+      throw new Error('Server did not return WebAuthn authentication options for hybrid signing')
+    }
+    // 1-tap hybrid UX: if the PQ vault is PRF-wrapped, request PRF evaluation on the exact same WebAuthn prompt!
+    const requestOptions =
+      vault.kdf === 'webauthn-prf-hkdf-sha384'
+        ? withPrfEvalExtension(params.started.options, vault.salt)
+        : params.started.options
+    assertion = await startAuthentication({ optionsJSON: requestOptions })
+    if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
+      prfOutput = extractPrfOutputFromAssertion(assertion)
+    }
+  } else if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
+    throw new Error(
+      'This PQ key is wrapped with WebAuthn PRF and requires Hybrid signing mode (passkey + ML-DSA). Select Hybrid v2 mode.',
+    )
+  }
+
+  let seed: Uint8Array
+  if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
+    if (!prfOutput) {
+      throw new Error(
+        'Your authenticator did not return WebAuthn PRF output to unwrap the post-quantum key. Try enrolling a passphrase-wrapped PQ key on this device.',
+      )
+    }
+    seed = await unwrapSeedWithPrf(vault, prfOutput)
+    zeroizeBytes(prfOutput)
+  } else {
+    if (!params.pqPassphrase) {
+      throw new Error('Enter your post-quantum vault passphrase to unlock and sign with your ML-DSA key.')
+    }
+    seed = await unwrapSeedWithPassphrase(vault, params.pqPassphrase)
+  }
+
+  const pqSig = await withEphemeralPqKeyPair(pqCred.algorithm, seed, async (kp) => {
+    if (kp.keyFingerprint.toLowerCase() !== pqCred.keyFingerprint.toLowerCase()) {
+      throw new Error('Unwrapped post-quantum seed does not match the registered ML-DSA key fingerprint')
+    }
+    return signProofV2WithPq(params.started.proofPreview as unknown as Parameters<typeof signProofV2WithPq>[0], {
+      credentialId: pqCred.reference,
+      algorithm: pqCred.algorithm,
+      keyFingerprint: kp.keyFingerprint,
+      secretKey: kp.secretKey,
+    })
+  })
+
+  return { assertion, pqSignatures: [pqSig] }
+}
+
 export async function respondToLiveChallenge(
   token: string,
   challengeCode: string,
+  opts?: {
+    identityId?: string
+    version?: 1 | 2
+    signatureType?: 'hybrid' | 'pq'
+    pqCredentialId?: string
+    pqPassphrase?: string
+  },
 ): Promise<{
   challengeCode: string
   status: 'fulfilled'
-  proof: VirviProofV1
+  proof: VirviProofArtifact
+  securityLevel?: ProofSecurityLevel | null
   shortCode: string
   fragmentUrl: string
   verifyUrl: string
 }> {
-  const started = await proofJson<{
-    ceremonyId: string
-    options: PublicKeyCredentialRequestOptionsJSON
-  }>(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/options`, {
-    method: 'POST',
-    headers: authHeader(token),
-    body: JSON.stringify({}),
-  })
+  const started = await proofJson<StartedV2OrV1Ceremony>(
+    `/api/proof/challenges/${encodeURIComponent(challengeCode)}/options`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ...(opts?.version ? { version: opts.version } : {}),
+        ...(opts?.signatureType ? { signatureType: opts.signatureType } : {}),
+        ...(opts?.pqCredentialId ? { pqCredentialId: opts.pqCredentialId } : {}),
+      }),
+    },
+  )
 
-  const assertion = await startAuthentication({ optionsJSON: started.options })
+  if (started.proofVersion === 2) {
+    let identityId = opts?.identityId
+    if (!identityId) {
+      const challengeData = await fetchLiveChallenge(challengeCode)
+      identityId = challengeData.target.id
+    }
+    if (!identityId) {
+      throw new Error('Unable to resolve identity ID for post-quantum vault lookup')
+    }
+    const { assertion, pqSignatures } = await completeV2SigningClientSide({
+      token,
+      identityId,
+      started,
+      pqPassphrase: opts?.pqPassphrase,
+    })
+    return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/respond`, {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: started.ceremonyId,
+        ...(assertion ? { response: assertion } : {}),
+        pqSignatures,
+      }),
+    })
+  }
+
+  const assertion = await startAuthentication({ optionsJSON: started.options! })
 
   return proofJson(`/api/proof/challenges/${encodeURIComponent(challengeCode)}/respond`, {
     method: 'POST',
@@ -519,10 +726,11 @@ export async function respondToLiveChallenge(
 }
 
 export function verifyProofWithServer(input: {
-  proof: string | VirviProofV1
+  proof: string | VirviProofArtifact
   expectedChallenge?: string
   expectedIdentity?: string
   expectedRecipient?: string
+  requirePostQuantum?: boolean
 }): Promise<ServerAssistedVerifyResponse> {
   return proofJson('/api/proof/proofs/verify', {
     method: 'POST',
@@ -540,24 +748,45 @@ export async function generateQuickProof(
     description?: string
     ttlSeconds?: number
     createShortLink?: boolean
+    version?: 1 | 2
+    signatureType?: 'hybrid' | 'pq'
+    pqCredentialId?: string
+    pqPassphrase?: string
   },
 ): Promise<{
-  proof: VirviProofV1
+  proof: VirviProofArtifact
+  securityLevel?: ProofSecurityLevel | null
   fragmentUrl: string
   shortCode: string | null
   shareUrl: string | null
   replayNotice: string
 }> {
-  const started = await proofJson<{
-    ceremonyId: string
-    options: PublicKeyCredentialRequestOptionsJSON
-  }>('/api/proof/quick/options', {
+  const { pqPassphrase, ...serverInput } = input
+  const started = await proofJson<StartedV2OrV1Ceremony>('/api/proof/quick/options', {
     method: 'POST',
     headers: authHeader(token),
-    body: JSON.stringify(input),
+    body: JSON.stringify(serverInput),
   })
 
-  const assertion = await startAuthentication({ optionsJSON: started.options })
+  if (started.proofVersion === 2) {
+    const { assertion, pqSignatures } = await completeV2SigningClientSide({
+      token,
+      identityId: input.identityId,
+      started,
+      pqPassphrase,
+    })
+    return proofJson('/api/proof/quick/complete', {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: started.ceremonyId,
+        ...(assertion ? { response: assertion } : {}),
+        pqSignatures,
+      }),
+    })
+  }
+
+  const assertion = await startAuthentication({ optionsJSON: started.options! })
 
   return proofJson('/api/proof/quick/complete', {
     method: 'POST',
@@ -805,6 +1034,133 @@ export async function reportCompromisedBindingWithStepUp(
   })
 }
 
+export async function enrollPqCredentialWithStepUp(
+  token: string,
+  identityId: string,
+  input: {
+    algorithm: AllowedPqAlgorithm
+    label: string
+    wrapMode: 'prf' | 'passphrase'
+    passphrase?: string
+    storeVaultOnServer: boolean
+  },
+): Promise<{
+  credential: PublicProofCredential
+  event: PublicProofEvent
+  usedKdf: PqEncryptedSeedVault['kdf']
+}> {
+  if (input.wrapMode === 'passphrase' && (!input.passphrase || input.passphrase.length < 8)) {
+    throw new Error('Passphrase must be at least 8 characters to encrypt your post-quantum seed')
+  }
+
+  // 1. Perform step-up for credential_enroll — if PRF mode, request PRF eval on the same WebAuthn tap!
+  const prfSalt = input.wrapMode === 'prf' ? generatePrfSalt() : null
+  const stepUpStarted = await proofJson<{
+    ceremonyId: string
+    options: PublicKeyCredentialRequestOptionsJSON
+  }>(`/api/proof/identities/${encodeURIComponent(identityId)}/step-up/options`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({ action: 'credential_enroll' }),
+  })
+
+  const stepUpOptions = prfSalt
+    ? withPrfEvalExtension(stepUpStarted.options, prfSalt.saltBase64Url)
+    : stepUpStarted.options
+  const assertion = await startAuthentication({ optionsJSON: stepUpOptions })
+  const prfOutput = prfSalt ? extractPrfOutputFromAssertion(assertion) : null
+
+  const stepUp = await proofJson<{ stepUpToken: string; credentialId: string; expiresAt: string }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/step-up/verify`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({ ceremonyId: stepUpStarted.ceremonyId, response: assertion }),
+    },
+  )
+
+  if (input.wrapMode === 'prf' && !prfOutput && (!input.passphrase || input.passphrase.length < 8)) {
+    throw new Error(
+      'This browser/authenticator did not return WebAuthn PRF output. Switch to "Passphrase" protection (or enter a fallback passphrase) to enroll your ML-DSA key.',
+    )
+  }
+
+  // 2. Request PQ proof-of-possession challenge from server
+  const pqOptions = await proofJson<{
+    ceremonyId: string
+    algorithm: AllowedPqAlgorithm
+    challenge: string
+    identityUrn: string
+    genesisFingerprint: string
+  }>(`/api/proof/identities/${encodeURIComponent(identityId)}/credentials/pq/options`, {
+    method: 'POST',
+    headers: authHeader(token),
+    body: JSON.stringify({
+      stepUpToken: stepUp.stepUpToken,
+      algorithm: input.algorithm,
+      label: input.label,
+    }),
+  })
+
+  // 3. Generate FIPS 204 ML-DSA keypair locally in browser, wrap 32-byte seed client-side, sign PoP, zeroize immediately!
+  const kp = await generatePqKeyPair(input.algorithm)
+  let vault: PqEncryptedSeedVault
+  let popSig: string
+  try {
+    if (prfOutput && prfSalt) {
+      vault = await wrapSeedWithPrf({
+        seed: kp.seed,
+        prfOutput,
+        salt: prfSalt.saltBytes,
+        wrappingCredentialId: assertion.id,
+      })
+    } else {
+      vault = await wrapSeedWithPassphrase({
+        seed: kp.seed,
+        passphrase: input.passphrase!,
+      })
+    }
+    popSig = signPqEnrollmentProofOfPossession({
+      algorithm: input.algorithm,
+      secretKey: kp.secretKey,
+      identityUrn: pqOptions.identityUrn,
+      genesisFingerprint: pqOptions.genesisFingerprint,
+      challenge: pqOptions.challenge,
+      keyFingerprint: kp.keyFingerprint,
+    })
+  } finally {
+    zeroizeBytes(kp.seed)
+    zeroizeBytes(kp.secretKey)
+    if (prfOutput) zeroizeBytes(prfOutput)
+  }
+
+  // Always cache the encrypted vault locally as well (contains zero plaintext!)
+  saveLocalPqVault(kp.keyFingerprint, vault)
+
+  const res = await proofJson<{ credential: PublicProofCredential; event: PublicProofEvent }>(
+    `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/pq/verify`,
+    {
+      method: 'POST',
+      headers: authHeader(token),
+      body: JSON.stringify({
+        ceremonyId: pqOptions.ceremonyId,
+        stepUpToken: stepUp.stepUpToken,
+        algorithm: input.algorithm,
+        label: input.label,
+        publicKeyRaw: kp.publicKeyRaw,
+        proofOfPossessionSignature: popSig,
+        ...(input.storeVaultOnServer ? { encryptedSeedVault: vault } : {}),
+      }),
+    },
+  )
+
+  return {
+    credential: res.credential,
+    event: res.event,
+    usedKdf: vault.kdf,
+  }
+}
+
 export async function enrollAdditionalCredential(
   token: string,
   identityId: string,
@@ -1027,6 +1383,7 @@ export async function updateSecurityPolicyWithStepUp(
     requireMultiFactorForHighAssurance?: boolean
     recoveryHoldHours?: number
     notifyOnSecurityEvents?: boolean
+    requirePostQuantumProofs?: boolean
   },
 ) {
   const first = await performStepUp(token, identity.id, 'policy_update')
@@ -1057,7 +1414,7 @@ export async function generateAndRegisterOfflineRecoveryKit(
   if (typeof window === 'undefined' || !window.crypto?.subtle) {
     throw new Error('Browser Web Crypto API is required to generate an Offline Recovery Kit')
   }
-  // Generate ECDSA P-384 (CNSA 2.0 classical transition floor, universally supported in Web Crypto)
+  // Generate ECDSA P-384 + NIST FIPS 204 ML-DSA-87 (CNSA 2.0 hybrid post-quantum recovery kit) locally in browser
   const keyPair = await window.crypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-384' },
     true,
@@ -1073,56 +1430,71 @@ export async function generateAndRegisterOfflineRecoveryKit(
     y: rawPriv.y,
     d: rawPriv.d,
   }
+  const pqKp = await generatePqKeyPair('ML-DSA-87')
+  const pqSeedB64 = bytesToBase64Url(pqKp.seed)
 
-  const first = await performStepUp(token, identity.id, 'recovery_method_add')
-  const started = await proofJson<{
-    ceremonyId: string
-    challenge: string
-    envelope: Record<string, unknown>
-    expiresAt: string
-  }>(`/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/start`, {
-    method: 'POST',
-    headers: authHeader(token),
-    body: JSON.stringify({ stepUpToken: first.stepUpToken }),
-  })
-
-  // Sign proof-of-possession locally in browser; private key NEVER leaves browser!
-  const signature = await signRecoveryEnvelopeLocally('ES384', privateKeyJwk, started.envelope)
-
-  let secondStepUpToken: string | undefined
-  if (identity.policy?.requireMultiFactorForPolicyChanges) {
-    const second = await performStepUp(
-      token,
-      identity.id,
-      'recovery_method_add',
-      undefined,
-      'credential',
-      first.credentialId,
-    )
-    secondStepUpToken = second.stepUpToken
-  }
-
-  const res = await proofJson<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }>(
-    `/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/complete`,
-    {
+  let pqSignature: string
+  let res: { recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }
+  try {
+    const first = await performStepUp(token, identity.id, 'recovery_method_add')
+    const started = await proofJson<{
+      ceremonyId: string
+      challenge: string
+      envelope: Record<string, unknown>
+      expiresAt: string
+    }>(`/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/start`, {
       method: 'POST',
       headers: authHeader(token),
-      body: JSON.stringify({
-        ceremonyId: started.ceremonyId,
-        stepUpToken: first.stepUpToken,
-        ...(secondStepUpToken ? { secondStepUpToken } : {}),
-        label,
-        algorithm: 'ES384',
-        publicKeyJwk,
-        signature,
-      }),
-    },
-  )
+      body: JSON.stringify({ stepUpToken: first.stepUpToken }),
+    })
+
+    // Sign proof-of-possession locally in browser with BOTH P-384 and ML-DSA-87; private keys NEVER leave browser!
+    const signature = await signRecoveryEnvelopeLocally('ES384', privateKeyJwk, started.envelope)
+    pqSignature = bytesToBase64Url(
+      signPqBytes('ML-DSA-87', utf8Encode(canonicalJson(started.envelope)), pqKp.secretKey, PROOF_V2_RECOVERY_DOMAIN),
+    )
+
+    let secondStepUpToken: string | undefined
+    if (identity.policy?.requireMultiFactorForPolicyChanges) {
+      const second = await performStepUp(
+        token,
+        identity.id,
+        'recovery_method_add',
+        undefined,
+        'credential',
+        first.credentialId,
+      )
+      secondStepUpToken = second.stepUpToken
+    }
+
+    res = await proofJson<{ recoveryMethod: PublicRecoveryMethod; event: PublicProofEvent }>(
+      `/api/proof/identities/${encodeURIComponent(identity.id)}/recovery-methods/complete`,
+      {
+        method: 'POST',
+        headers: authHeader(token),
+        body: JSON.stringify({
+          ceremonyId: started.ceremonyId,
+          stepUpToken: first.stepUpToken,
+          ...(secondStepUpToken ? { secondStepUpToken } : {}),
+          label,
+          algorithm: 'ES384',
+          publicKeyJwk,
+          signature,
+          pqAlgorithm: 'ML-DSA-87',
+          pqPublicKey: pqKp.publicKeyRaw,
+          pqSignature,
+        }),
+      },
+    )
+  } finally {
+    zeroizeBytes(pqKp.seed)
+    zeroizeBytes(pqKp.secretKey)
+  }
 
   const kitFile: OfflineRecoveryKitFile = {
-    format: 'virvi-proof-offline-recovery-kit-v1',
+    format: 'virvi-proof-offline-recovery-kit-v2',
     warning:
-      'KEEP THIS FILE OFFLINE AND SECRET. Virvi NEVER stores privateKeyJwk. Anyone holding this file can initiate a time-delayed recovery of your Virvi Proof identity; losing all WebAuthn credentials AND this file permanently ends identity continuity.',
+      'KEEP THIS FILE OFFLINE AND SECRET. Virvi NEVER stores privateKeyJwk or pqSeed. Anyone holding this file can initiate a time-delayed recovery of your Virvi Proof identity; losing all WebAuthn credentials AND this file permanently ends identity continuity.',
     identityUrn: identity.urn,
     handle: identity.handle,
     genesisFingerprint: identity.genesisFingerprint,
@@ -1133,6 +1505,9 @@ export async function generateAndRegisterOfflineRecoveryKit(
     createdAt: res.recoveryMethod.createdAt,
     publicKeyJwk,
     privateKeyJwk,
+    pqAlgorithm: 'ML-DSA-87',
+    pqPublicKey: pqKp.publicKeyRaw,
+    pqSeed: pqSeedB64,
   }
 
   return { recoveryMethod: res.recoveryMethod, kitFile }
@@ -1201,6 +1576,16 @@ export async function initiateTimeDelayedRecoveryWithKit(
     reason: cleanReason,
   }
   const signature = await signRecoveryEnvelopeLocally(chal.algorithm, kit.privateKeyJwk, envelope)
+  let pqSignature: string | undefined
+  if (kit.pqAlgorithm && kit.pqSeed) {
+    const { base64UrlToBytes } = await import('@virvixr/proof-verify')
+    const seedBytes = base64UrlToBytes(kit.pqSeed)
+    pqSignature = await withEphemeralPqKeyPair(kit.pqAlgorithm, seedBytes, (kp) =>
+      bytesToBase64Url(
+        signPqBytes(kit.pqAlgorithm!, utf8Encode(canonicalJson(envelope)), kp.secretKey, PROOF_V2_RECOVERY_DOMAIN),
+      ),
+    )
+  }
 
   return proofJson<{ recoveryRequest: PublicRecoveryRequest; event: PublicProofEvent }>(
     `/api/proof/identities/${encodeURIComponent(identityId)}/recovery/initiate`,
@@ -1210,6 +1595,7 @@ export async function initiateTimeDelayedRecoveryWithKit(
       body: JSON.stringify({
         ceremonyId: chal.ceremonyId,
         signature,
+        ...(pqSignature ? { pqSignature } : {}),
         reason: cleanReason,
       }),
     },

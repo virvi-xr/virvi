@@ -37,6 +37,7 @@ export default function SecurityPolicyPanel({
     requireMultiFactorForHighAssurance: false,
     recoveryHoldHours: 48,
     notifyOnSecurityEvents: true,
+    requirePostQuantumProofs: false,
     updatedAt: null,
   }
   const factors = identity.factorIndependence
@@ -48,6 +49,7 @@ export default function SecurityPolicyPanel({
   const [mfaPolicy, setMfaPolicy] = useState(policy.requireMultiFactorForPolicyChanges)
   const [mfaHighAssurance, setMfaHighAssurance] = useState(policy.requireMultiFactorForHighAssurance)
   const [notifyAlerts, setNotifyAlerts] = useState(policy.notifyOnSecurityEvents)
+  const [requirePq, setRequirePq] = useState(Boolean(policy.requirePostQuantumProofs))
 
   const [kitLabel, setKitLabel] = useState('Offline Paper / Vault Recovery Kit')
   const [lastGeneratedKit, setLastGeneratedKit] = useState<OfflineRecoveryKitFile | null>(null)
@@ -81,6 +83,7 @@ export default function SecurityPolicyPanel({
         requireMultiFactorForHighAssurance: mfaHighAssurance,
         recoveryHoldHours: hours,
         notifyOnSecurityEvents: notifyAlerts,
+        requirePostQuantumProofs: requirePq,
       })
       onNotice('Security policy updated and recorded in the SHA-384 continuity log.')
       await onReload()
@@ -143,8 +146,13 @@ export default function SecurityPolicyPanel({
     onNotice(null)
     try {
       const kit = JSON.parse(uploadedKitText) as OfflineRecoveryKitFile
-      if (kit.format !== 'virvi-proof-offline-recovery-kit-v1' || !kit.privateKeyJwk || !kit.recoveryMethodId) {
-        throw new Error('File is not a valid virvi-proof-offline-recovery-kit-v1 JSON kit')
+      if (
+        (kit.format !== 'virvi-proof-offline-recovery-kit-v1' &&
+          kit.format !== 'virvi-proof-offline-recovery-kit-v2') ||
+        !kit.privateKeyJwk ||
+        !kit.recoveryMethodId
+      ) {
+        throw new Error('File is not a valid virvi-proof-offline-recovery-kit JSON kit')
       }
       const res = await initiateTimeDelayedRecoveryWithKit(token, identity.id, kit, recoveryReason)
       setUploadedKitText('')
@@ -331,6 +339,17 @@ export default function SecurityPolicyPanel({
                 />
                 Send immediate in-app &amp; email security alerts on policy/recovery changes
               </label>
+              <label className="flex items-center gap-2 text-xs text-purple-200">
+                <input
+                  type="checkbox"
+                  checked={requirePq}
+                  disabled={!factors?.hasPostQuantumKey && !requirePq}
+                  onChange={(e) => setRequirePq(e.target.checked)}
+                  className="rounded border-purple-600"
+                />
+                Require Post-Quantum (Virvi Proof v2 ML-DSA) for all new Quick Proofs &amp; Live Challenges
+                {!factors?.hasPostQuantumKey && !requirePq ? ' (enroll a PQ key first)' : ''}
+              </label>
             </div>
           </div>
           <button
@@ -345,7 +364,9 @@ export default function SecurityPolicyPanel({
 
       {/* Domain-Independent Offline Recovery Kit */}
       <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
-        <h3 className="text-sm font-semibold text-white">Domain-Independent Offline Recovery Kit (ECDSA P-384)</h3>
+        <h3 className="text-sm font-semibold text-white">
+          Domain-Independent Offline Recovery Kit (ECDSA P-384 + FIPS 204 ML-DSA-87)
+        </h3>
         <p className="mt-1 text-xs leading-relaxed text-gray-400">
           Generated 100% locally in your browser. Virvi stores <strong>only the public key</strong> and binds it to your
           SHA-384 continuity log. Ordinary email password resets, wallet signatures, or Virvi support tickets can{' '}
