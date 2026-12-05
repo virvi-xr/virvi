@@ -360,6 +360,7 @@ export default function LiveChallengeClient() {
                     {needsPqPassphrase && (
                       <input
                         type="password"
+                        aria-label="Post-quantum vault passphrase"
                         value={pqPassphrase}
                         onChange={(e) => setPqPassphrase(e.target.value)}
                         placeholder="Post-quantum vault passphrase"

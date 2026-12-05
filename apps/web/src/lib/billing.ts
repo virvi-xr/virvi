@@ -7,7 +7,7 @@ export type PlanTier = 'free' | 'creator' | 'pro' | 'studio' | 'enterprise'
 export type PlanLimits = {
   scenes: number | null; storageBytes: number | null; deploymentsPerMonth: number | null; customAssetUploads: number | null
   hyperfyInstances: number | null; streamMinutes: number | null; apiKeys: number | null; analyticsRetentionDays: number | null
-  analyticsHeatmap3d: boolean; giveawayCredits: number | null; recording: boolean; crossWorldBroadcast: boolean; customDomain: boolean
+  analyticsHeatmap3d: boolean; recording: boolean; crossWorldBroadcast: boolean; customDomain: boolean
   studioPromptsPerDay: number | null; studioOpenDesigns: number | null
 }
 export type Plan = { tier: PlanTier; limits: PlanLimits; price: { amountCents: number; currency: string; interval: string | null } | null; available: boolean }

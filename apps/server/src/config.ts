@@ -767,8 +767,8 @@ export const config = {
   // (for example "104,60; -9,-122"). Only these get the studio pass.
   studioSceneParcels: parcelList(env('STUDIO_SCENE_PARCEL')),
   // Development only: a cloud-mode server on your machine gives the studio pass to a Decentraland local preview
-  // (realm localhost or 127.0.0.1) on STUDIO_SCENE_PARCEL. Never set in production, and ignored when NODE_ENV=production.
-  studioLocalPreview: env('STUDIO_LOCAL_PREVIEW') === 'true' && process.env.NODE_ENV !== 'production',
+  // (realm localhost or 127.0.0.1) on STUDIO_SCENE_PARCEL. Never set in production, and ignored outside single/dev mode.
+  studioLocalPreview: env('STUDIO_LOCAL_PREVIEW') === 'true' && mode === 'single' && process.env.NODE_ENV !== 'production',
   studioCheckoutLinkMs: 600000, // a one-time checkout link expires after 10 minutes
   // Turn-downs: who hears about an account that keeps sending off-topic work, after how many in how long, and how many
   // mistake refunds per piece are instant before the rest wait for review (src/studio/scope.ts)

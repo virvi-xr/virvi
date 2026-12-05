@@ -3,7 +3,7 @@ import { checkoutReturnNote, planFeatures, priceLabel, tierName, upgradesFrom, t
 
 const free: PlanLimits = {
   scenes: null, storageBytes: 500 * 1024 * 1024, deploymentsPerMonth: 0, customAssetUploads: 0, hyperfyInstances: 1, streamMinutes: 0,
-  apiKeys: 0, analyticsRetentionDays: 7, analyticsHeatmap3d: false, giveawayCredits: 100, recording: false, crossWorldBroadcast: false,
+  apiKeys: 0, analyticsRetentionDays: 7, analyticsHeatmap3d: false, recording: false, crossWorldBroadcast: false,
   customDomain: false, studioPromptsPerDay: 3, studioOpenDesigns: 1,
 }
 const studio: PlanLimits = {

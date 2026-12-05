@@ -6,6 +6,7 @@ import { reportReasonLabel } from '@/lib/ar'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { ConfirmAction, PageHeader, Skeleton, tableHead, TableScroll } from '@/components/ui'
+import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { StatCard } from '@/components/analytics/StatCard'
 import AssetReports from './AssetReports'
 import { UserModeration } from './UserModeration'
@@ -265,8 +266,14 @@ export default function AdminPage() {
       <OnboardingFunnel />
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-gray-700 pb-0">
+      <div role="tablist" aria-label="Admin sections" onKeyDown={rovingKeys} className="flex gap-2 border-b border-gray-700 pb-0">
         <button
+          type="button"
+          role="tab"
+          id="admin-tab-users"
+          aria-selected={tab === 'users'}
+          aria-controls="admin-panel-users"
+          tabIndex={rovingTabIndex(tab === 'users', 0, true)}
           onClick={() => setTab('users')}
           className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${
             tab === 'users'
@@ -277,6 +284,12 @@ export default function AdminPage() {
           Users
         </button>
         <button
+          type="button"
+          role="tab"
+          id="admin-tab-orgs"
+          aria-selected={tab === 'orgs'}
+          aria-controls="admin-panel-orgs"
+          tabIndex={rovingTabIndex(tab === 'orgs', 1, true)}
           onClick={() => setTab('orgs')}
           className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px ${
             tab === 'orgs'
@@ -290,7 +303,7 @@ export default function AdminPage() {
 
       {/* Users Tab */}
       {tab === 'users' && (
-        <div className="space-y-4">
+        <div role="tabpanel" id="admin-panel-users" aria-labelledby="admin-tab-users" className="space-y-4">
           <form onSubmit={handleUsersSearch} className="flex gap-2">
             <input aria-label="Search by name or email"
               type="text"
@@ -407,7 +420,7 @@ export default function AdminPage() {
 
       {/* Organizations Tab */}
       {tab === 'orgs' && (
-        <div className="space-y-4">
+        <div role="tabpanel" id="admin-panel-orgs" aria-labelledby="admin-tab-orgs" className="space-y-4">
           {orgsLoading ? (
             <Skeleton rows={2} className="h-12" />
           ) : (
