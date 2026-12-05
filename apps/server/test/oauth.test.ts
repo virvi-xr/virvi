@@ -45,12 +45,17 @@ describe('OAuth for MCP clients', () => {
     const { verifier, challenge } = pkce()
     const ok = await approve(owner, { clientId, redirectUri: REDIRECT, codeChallenge: challenge, codeChallengeMethod: 'S256', state: 'xyz', access: 'read', sceneIds: [scene.id] })
     expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('no-store')
+    expect(ok.headers['pragma']).toBe('no-cache')
     const to = new URL(ok.json().redirect)
     expect(to.origin + to.pathname).toBe(REDIRECT)
     expect(to.searchParams.get('state')).toBe('xyz')
     const code = to.searchParams.get('code')!
 
-    // A wrong verifier fails, and burns the code
+    // Malformed / short RFC 7636 verifier rejected with invalid_request before consuming the code
+    expect((await exchange({ grant_type: 'authorization_code', code, code_verifier: 'too-short', client_id: clientId, redirect_uri: REDIRECT })).json().error).toBe('invalid_request')
+
+    // A wrong verifier of valid length fails, and burns the code
     expect((await exchange({ grant_type: 'authorization_code', code, code_verifier: 'x'.repeat(43), client_id: clientId, redirect_uri: REDIRECT })).json().error).toBe('invalid_grant')
     const { verifier: v2, challenge: c2 } = pkce()
     const code2 = new URL((await approve(owner, { clientId, redirectUri: REDIRECT, codeChallenge: c2, codeChallengeMethod: 'S256', access: 'read', sceneIds: [scene.id] })).json().redirect).searchParams.get('code')!
@@ -98,5 +103,7 @@ describe('OAuth for MCP clients', () => {
     expect(redirectAllowed('http://example.com/cb')).toBe(false)
     expect(redirectAllowed('javascript:alert(1)')).toBe(false)
     expect(redirectAllowed('https://a.example/cb#frag')).toBe(false)
+    expect(redirectAllowed('https://user:pass@claude.ai/cb')).toBe(false)
+    expect(redirectAllowed('http://user@localhost:6274/cb')).toBe(false)
   })
 })

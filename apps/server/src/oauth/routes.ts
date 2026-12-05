@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { oauthClients, oauthCodes } from '../db/schema.js'
@@ -26,9 +26,17 @@ export function redirectAllowed(uri: unknown): uri is string {
   if (typeof uri !== 'string' || uri.length > 500) return false
   let u: URL
   try { u = new URL(uri) } catch { return false }
-  if (u.hash) return false
+  if (u.hash || u.username || u.password) return false
   if (u.protocol === 'https:') return true
   return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]')
+}
+
+const PKCE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/
+
+function constantTimeEqualStr(a: string, b: string): boolean {
+  const ab = Buffer.from(a, 'utf8')
+  const bb = Buffer.from(b, 'utf8')
+  return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
 const api = () => config.publicUrl.replace(/\/+$/, '')
@@ -59,7 +67,7 @@ export default async function oauthRoutes(app: FastifyInstance) {
   app.get('/.well-known/oauth-authorization-server', async () => authorizationServerMetadata())
 
   // RFC 7591: anyone may register a public client; what it can do is decided by the person who approves it
-  app.post('/oauth/register', async (request, reply) => {
+  app.post('/oauth/register', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
     const b = (request.body ?? {}) as { client_name?: unknown; redirect_uris?: unknown; token_endpoint_auth_method?: unknown }
     const uris = b.redirect_uris
     if (!Array.isArray(uris) || uris.length < 1 || uris.length > 5 || !uris.every(redirectAllowed)) {
@@ -78,59 +86,71 @@ export default async function oauthRoutes(app: FastifyInstance) {
   })
 
   // The approval page reads the app's name and redirect URIs (public: a client id names no person)
-  app.get<{ Params: { clientId: string } }>('/api/oauth/clients/:clientId', async (request, reply) => {
-    const [c] = await db.select().from(oauthClients).where(eq(oauthClients.id, request.params.clientId))
-    if (!c) return reply.status(404).send({ error: 'client_not_found' })
-    return reply.send({ clientId: c.id, name: c.name, redirectUris: c.redirectUris })
-  })
+  app.get<{ Params: { clientId: string } }>(
+    '/api/oauth/clients/:clientId',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const [c] = await db.select().from(oauthClients).where(eq(oauthClients.id, request.params.clientId))
+      if (!c) return reply.status(404).send({ error: 'client_not_found' })
+      return reply.send({ clientId: c.id, name: c.name, redirectUris: c.redirectUris })
+    },
+  )
 
   // The signed-in person approves: a one-time code for the app's redirect, bound to its PKCE challenge
-  app.post('/api/oauth/authorize', { preHandler: [authenticate] }, async (request, reply) => {
-    if (request.user.viaApiKey || request.user.kind !== 'account' || request.user.trial) return reply.status(403).send({ error: 'account_required', message: 'Sign in to Virvi to connect an app.' })
-    const b = (request.body ?? {}) as Record<string, unknown>
-    const [c] = typeof b.clientId === 'string' ? await db.select().from(oauthClients).where(eq(oauthClients.id, b.clientId)) : []
-    if (!c) return reply.status(400).send({ error: 'invalid_client', message: 'That app is not registered.' })
-    if (typeof b.redirectUri !== 'string' || !c.redirectUris.includes(b.redirectUri)) return reply.status(400).send({ error: 'invalid_redirect_uri', message: "That redirect isn't one the app registered." })
-    if (b.codeChallengeMethod !== 'S256' || typeof b.codeChallenge !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(b.codeChallenge)) {
-      return reply.status(400).send({ error: 'invalid_request', message: 'The app must use PKCE with S256.' })
-    }
-    const access = b.access === 'read' ? 'read' : b.access === 'full' ? 'full' : null
-    if (!access) return reply.status(400).send({ error: 'invalid_request', message: "access must be 'read' or 'full'" })
-    const sceneIds = b.sceneIds === undefined ? [] : b.sceneIds
-    if (!Array.isArray(sceneIds) || sceneIds.length > 50 || !sceneIds.every((x) => typeof x === 'string' && UUID.test(x))) return reply.status(400).send({ error: 'invalid_request', message: 'sceneIds must be up to 50 scene ids' })
-    for (const sceneId of sceneIds as string[]) {
-      if ((await getSceneAccess(actorFromClaims(request.user), sceneId)).level === 'none') return reply.status(404).send({ error: 'scene_not_found', message: 'One of those scenes was not found.' })
-    }
-    const code = b64url(randomBytes(32))
-    await db.insert(oauthCodes).values({
-      codeHash: sha256(code), clientId: c.id, userId: request.user.id, redirectUri: b.redirectUri, codeChallenge: b.codeChallenge,
-      access, sceneIds: [...new Set(sceneIds as string[])], expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000),
-    })
-    const to = new URL(b.redirectUri)
-    to.searchParams.set('code', code)
-    if (typeof b.state === 'string' && b.state) to.searchParams.set('state', b.state.slice(0, 500))
-    to.searchParams.set('iss', api())
-    return reply.send({ redirect: to.toString() })
-  })
+  app.post(
+    '/api/oauth/authorize',
+    { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      if (request.user.viaApiKey || request.user.kind !== 'account' || request.user.trial) return reply.status(403).send({ error: 'account_required', message: 'Sign in to Virvi to connect an app.' })
+      const b = (request.body ?? {}) as Record<string, unknown>
+      const [c] = typeof b.clientId === 'string' ? await db.select().from(oauthClients).where(eq(oauthClients.id, b.clientId)) : []
+      if (!c) return reply.status(400).send({ error: 'invalid_client', message: 'That app is not registered.' })
+      if (typeof b.redirectUri !== 'string' || !c.redirectUris.includes(b.redirectUri)) return reply.status(400).send({ error: 'invalid_redirect_uri', message: "That redirect isn't one the app registered." })
+      if (b.codeChallengeMethod !== 'S256' || typeof b.codeChallenge !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(b.codeChallenge)) {
+        return reply.status(400).send({ error: 'invalid_request', message: 'The app must use PKCE with S256.' })
+      }
+      const access = b.access === 'read' ? 'read' : b.access === 'full' ? 'full' : null
+      if (!access) return reply.status(400).send({ error: 'invalid_request', message: "access must be 'read' or 'full'" })
+      const sceneIds = b.sceneIds === undefined ? [] : b.sceneIds
+      if (!Array.isArray(sceneIds) || sceneIds.length > 50 || !sceneIds.every((x) => typeof x === 'string' && UUID.test(x))) return reply.status(400).send({ error: 'invalid_request', message: 'sceneIds must be up to 50 scene ids' })
+      for (const sceneId of sceneIds as string[]) {
+        if ((await getSceneAccess(actorFromClaims(request.user), sceneId)).level === 'none') return reply.status(404).send({ error: 'scene_not_found', message: 'One of those scenes was not found.' })
+      }
+      const code = b64url(randomBytes(32))
+      await db.insert(oauthCodes).values({
+        codeHash: sha256(code), clientId: c.id, userId: request.user.id, redirectUri: b.redirectUri, codeChallenge: b.codeChallenge,
+        access, sceneIds: [...new Set(sceneIds as string[])], expiresAt: new Date(Date.now() + CODE_MINUTES * 60_000),
+      })
+      const to = new URL(b.redirectUri)
+      to.searchParams.set('code', code)
+      if (typeof b.state === 'string' && b.state) to.searchParams.set('state', b.state.slice(0, 500))
+      to.searchParams.set('iss', api())
+      return reply.header('cache-control', 'no-store').header('pragma', 'no-cache').send({ redirect: to.toString() })
+    },
+  )
 
   // The token endpoint takes form bodies (RFC 6749) as well as JSON
   await app.register(async (token) => {
     token.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 16 * 1024 }, (_req, body, done) => {
       try { done(null, Object.fromEntries(new URLSearchParams(String(body)))) } catch (err) { done(err as Error, undefined) }
     })
-    token.post('/oauth/token', async (request, reply) => {
+    token.post('/oauth/token', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
       const b = (request.body ?? {}) as Record<string, unknown>
       if (b.grant_type !== 'authorization_code') return oauthError(reply, 400, 'unsupported_grant_type', 'Only authorization_code is supported.')
       const { code, code_verifier: verifier, client_id: clientId, redirect_uri: redirectUri } = b
       if (typeof code !== 'string' || typeof verifier !== 'string' || typeof clientId !== 'string' || typeof redirectUri !== 'string') {
         return oauthError(reply, 400, 'invalid_request', 'code, code_verifier, client_id and redirect_uri are required.')
       }
+      if (!PKCE_VERIFIER_RE.test(verifier)) {
+        return oauthError(reply, 400, 'invalid_request', 'code_verifier must be 43 to 128 unreserved RFC 7636 characters.')
+      }
       // Used once: the update that claims it is the only one that can succeed
       const [row] = await db.update(oauthCodes).set({ usedAt: new Date() })
         .where(and(eq(oauthCodes.codeHash, sha256(code)), isNull(oauthCodes.usedAt), gt(oauthCodes.expiresAt, new Date())))
         .returning()
       if (!row || row.clientId !== clientId || row.redirectUri !== redirectUri) return oauthError(reply, 400, 'invalid_grant', 'That code is not valid (used, expired, or for another app).')
-      if (b64url(createHash('sha256').update(verifier).digest()) !== row.codeChallenge) return oauthError(reply, 400, 'invalid_grant', 'The code_verifier does not match.')
+      const computedChallenge = b64url(createHash('sha256').update(verifier).digest())
+      if (!constantTimeEqualStr(computedChallenge, row.codeChallenge)) return oauthError(reply, 400, 'invalid_grant', 'The code_verifier does not match.')
       const [client] = await db.select({ name: oauthClients.name }).from(oauthClients).where(eq(oauthClients.id, row.clientId))
       const { rawKey } = await issueApiKey({
         userId: row.userId, orgId: null, name: `${client?.name ?? 'An AI app'} (connected app)`,
