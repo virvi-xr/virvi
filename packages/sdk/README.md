@@ -19,6 +19,26 @@ await virvi.instances.create(poster.id, { position: { x: 8, y: 2, z: 1 } })
 
 Make a key in virvi.io **Settings → API Keys**. A key acts as your account through the same checks as the dashboard; a read-only or scene-limited key is refused what it can't do, as a `VirviApiError` with `status` 403 and the API's `code`. For anything without a typed method, `virvi.request(method, path, body)` calls any route.
 
+## Virvi Proof
+
+```ts
+const challenge = await virvi.proof.requestChallenge({
+  target: 'alice',
+  purpose: 'wire-confirmation',
+  recipient: 'Finance Ops',
+  requirePostQuantum: true,
+})
+const done = await virvi.proof.waitForChallenge(challenge.challengeCode)
+if (done.status === 'fulfilled' && done.proof) {
+  const result = await virvi.proof.verify({
+    proof: done.proof,
+    expectedChallenge: challenge.nonce,
+    requirePostQuantum: true,
+  })
+  console.log(result.verification.overallStatus, result.verification.securityLevel)
+}
+```
+
 ## Webhooks
 
 ```ts

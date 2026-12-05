@@ -15,6 +15,7 @@ import {
   type VirviProofV2,
 } from '@virvixr/proof-verify'
 import { config } from '../src/config.js'
+import { redactPairingCode } from '../src/app.js'
 import { PROOF_V2_PQ_ENROLL_DOMAIN, buildPqEnrollmentSigningBytes } from '../src/proof/pq.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
@@ -602,5 +603,38 @@ describe('Virvi Proof v2 Server Slice 2: FIPS 204 ML-DSA credentials, opaque see
     expect(afterRevokeVerify.json().verification.overallStatus).toBe('valid_credential_revoked')
     expect(afterRevokeVerify.json().verification.cryptographicallyValid).toBe(true)
     expect(afterRevokeVerify.json().verification.securityLevel).toBe('hybrid_pq')
+
+    // ── /api/v1/proof/* Versioned API & Log Redaction Verification (LIV-273) ──
+    expect(redactPairingCode('/api/v1/proof/challenges/secretChallengeCode12345')).toBe('/api/v1/proof/challenges/:code')
+    expect(redactPairingCode('/api/v1/proof/artifacts/secretShortCode12345')).toBe('/api/v1/proof/artifacts/:code')
+
+    const v1Profile = await app.inject({ method: 'GET', url: '/api/v1/proof/profiles/pq-alice' })
+    expect(v1Profile.statusCode).toBe(200)
+    expect(v1Profile.json().identity.urn).toBe(identityUrn)
+
+    const v1Manifest = await app.inject({ method: 'GET', url: '/api/v1/proof/profiles/pq-alice/manifest.json' })
+    expect(v1Manifest.statusCode).toBe(200)
+    expect(v1Manifest.json().manifestVersion).toBe(2)
+
+    const v1Challenge = await app.inject({
+      method: 'POST',
+      url: '/api/v1/proof/challenges',
+      payload: { target: 'pq-alice', purpose: 'sdk-e2e', requirePostQuantum: true },
+    })
+    expect(v1Challenge.statusCode).toBe(201)
+    const v1Code = v1Challenge.json().challengeCode as string
+
+    const v1Poll = await app.inject({ method: 'GET', url: `/api/v1/proof/challenges/${v1Code}` })
+    expect(v1Poll.statusCode).toBe(200)
+    expect(v1Poll.json().status).toBe('pending')
+    expect(v1Poll.json().requirePostQuantum).toBe(true)
+
+    const v1Verify = await app.inject({
+      method: 'POST',
+      url: '/api/v1/proof/proofs/verify',
+      payload: { proof: qComp.proof, expectedIdentity: identityUrn, requirePostQuantum: true },
+    })
+    expect(v1Verify.statusCode).toBe(200)
+    expect(v1Verify.json().verification.overallStatus).toBe('valid_credential_revoked')
   })
 })

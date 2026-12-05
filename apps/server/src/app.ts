@@ -142,8 +142,8 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/app-signed-in\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
     .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
-    // Virvi Proof challenge codes and short proof reference codes (LIV-270)
-    .replace(/^(\/(?:api\/proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
+    // Virvi Proof challenge codes and short proof reference codes (LIV-270, LIV-273)
+    .replace(/^(\/(?:api\/(?:v1\/)?proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

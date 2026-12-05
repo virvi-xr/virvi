@@ -79,3 +79,66 @@ test('verifyWebhook validates proof security events and rejects malformed signat
   assert.equal(await verifyWebhook(body, `t=${t},v1=${v1.slice(0, 62)}zz`, secret, { now }), null)
   assert.equal(await verifyWebhook(body, valid, secret, { now: new Date(now.getTime() - 600_000) }), null)
 })
+
+test('virvi.proof wraps v1 lookup, live challenge, polling, and verification routes', async () => {
+  const { f, calls } = fakeFetch([
+    [200, { available: true, valid: true, handle: 'alice', reason: null }],
+    [200, { identity: { urn: 'urn:virvi:id:abc', handle: 'alice' } }],
+    [200, { version: 2, identity: { urn: 'urn:virvi:id:abc', handle: 'alice' }, credentials: [] }],
+    [200, { shortCode: 'sc123', mode: 'live', proof: { version: 2 } }],
+    [201, { challengeCode: 'ch_123', status: 'pending', requirePostQuantum: true, nonce: 'n_1', target: { urn: 'urn:virvi:id:abc' } }],
+    [200, { challengeCode: 'ch_123', status: 'pending', requirePostQuantum: true, proof: null }],
+    [200, { challengeCode: 'ch_123', status: 'fulfilled', requirePostQuantum: true, proof: { version: 2, signatureType: 'hybrid' } }],
+    [200, { registryFreshness: 'live', verification: { overallStatus: 'valid', securityLevel: 'hybrid_pq', cryptographicallyValid: true } }],
+  ])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+
+  assert.equal((await v.proof.handleAvailable('alice')).available, true)
+  assert.equal(calls[0].url, 'https://api.example/api/v1/proof/handle-available?handle=alice')
+
+  await v.proof.profile('urn:virvi:id:abc')
+  assert.equal(calls[1].url, 'https://api.example/api/v1/proof/profiles/urn%3Avirvi%3Aid%3Aabc')
+
+  await v.proof.manifest('alice')
+  assert.equal(calls[2].url, 'https://api.example/api/v1/proof/profiles/alice/manifest.json')
+
+  assert.equal((await v.proof.artifact('sc123')).shortCode, 'sc123')
+  assert.equal(calls[3].url, 'https://api.example/api/v1/proof/artifacts/sc123')
+
+  const created = await v.proof.requestChallenge({ target: 'alice', purpose: 'wire', requirePostQuantum: true })
+  assert.equal(created.challengeCode, 'ch_123')
+  assert.equal(calls[4].url, 'https://api.example/api/v1/proof/challenges')
+  assert.deepEqual(JSON.parse(calls[4].init.body), { target: 'alice', purpose: 'wire', requirePostQuantum: true })
+
+  const done = await v.proof.waitForChallenge('ch_123', { intervalMs: 200, timeoutMs: 2000 })
+  assert.equal(done.status, 'fulfilled')
+  assert.equal(calls[5].url, 'https://api.example/api/v1/proof/challenges/ch_123')
+  assert.equal(calls[6].url, 'https://api.example/api/v1/proof/challenges/ch_123')
+
+  const verified = await v.proof.verify({ proof: done.proof, expectedChallenge: 'n_1', requirePostQuantum: true })
+  assert.equal(verified.verification.overallStatus, 'valid')
+  assert.equal(verified.verification.securityLevel, 'hybrid_pq')
+  assert.equal(calls[7].url, 'https://api.example/api/v1/proof/proofs/verify')
+})
+
+test('virvi.proof.waitForChallenge respects AbortSignal and timeoutMs', async () => {
+  const { f } = fakeFetch([
+    [200, { challengeCode: 'ch_slow', status: 'pending', proof: null }],
+    [200, { challengeCode: 'ch_slow', status: 'pending', proof: null }],
+  ])
+  const v = new VirviClient({ apiKey: 'k', fetch: f })
+  const ac = new AbortController()
+  setTimeout(() => ac.abort(new Error('cancelled by user')), 50)
+  await assert.rejects(
+    v.proof.waitForChallenge('ch_slow', { intervalMs: 200, timeoutMs: 5000, signal: ac.signal }),
+    /cancelled by user/,
+  )
+
+  const alwaysPending = async () =>
+    new Response(JSON.stringify({ challengeCode: 'ch_timeout', status: 'pending', proof: null }), { status: 200 })
+  const v2 = new VirviClient({ apiKey: 'k', fetch: alwaysPending })
+  await assert.rejects(
+    v2.proof.waitForChallenge('ch_timeout', { intervalMs: 200, timeoutMs: 10 }),
+    /Timed out waiting for challenge ch_timeout/,
+  )
+})

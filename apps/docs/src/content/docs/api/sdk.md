@@ -31,6 +31,7 @@ Make the key in **Settings → API Keys**. It acts as your account, through the 
 | Events | `events.list()`, `events.create({ name, startTime, endTime, timezone })` |
 | Media | `media.list()` |
 | Webhooks | `webhooks.list()`, `webhooks.create(url, events)` (returns the signing secret, once), `webhooks.delete(id)`, `webhooks.test(id)`, `webhooks.deliveries(id)` |
+| Virvi Proof | `proof.handleAvailable(handle)`, `proof.profile(handleOrUrn)`, `proof.manifest(handleOrUrn)`, `proof.artifact(shortCode)`, `proof.requestChallenge(params)`, `proof.getChallenge(code)`, `proof.waitForChallenge(code, opts?)`, `proof.verify(params)` |
 | Anything else | `request(method, path, body?)` |
 
 `elements.update` with `properties` replaces the item's properties whole, as the API does: read the scene first and send them all.
@@ -60,3 +61,32 @@ if (!event) return new Response('bad signature', { status: 400 })
 ```
 
 `verifyWebhook` returns the parsed body when the signature matches and is under 5 minutes old, and `null` otherwise. Pass the body exactly as received. See [Webhooks](/docs/api/webhooks/).
+
+## Virvi Proof (v1 & post-quantum v2)
+
+Request a live cryptographic identity challenge, wait for the person to sign with their hardware key (and optional FIPS 204 ML-DSA post-quantum key), and verify the resulting artifact against live revocation state:
+
+```ts
+const challenge = await virvi.proof.requestChallenge({
+  target: 'alice',
+  purpose: 'contract-approval',
+  recipient: 'Acme Corp',
+  requirePostQuantum: true,
+})
+
+console.log('Ask Alice to open:', challenge.challengeUrl)
+
+const completed = await virvi.proof.waitForChallenge(challenge.challengeCode, { timeoutMs: 120_000 })
+if (completed.status === 'fulfilled' && completed.proof) {
+  const checked = await virvi.proof.verify({
+    proof: completed.proof,
+    expectedChallenge: challenge.nonce,
+    expectedIdentity: challenge.target.urn,
+    expectedRecipient: 'Acme Corp',
+    requirePostQuantum: true,
+  })
+  console.log(checked.verification.overallStatus, checked.verification.securityLevel)
+}
+```
+
+For air-gapped or zero-network offline verification against a saved manifest, use `@virvixr/proof-verify` directly. See [Virvi Proof Format v2](/docs/proof/format-v2/).

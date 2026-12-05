@@ -65,6 +65,122 @@ export interface WebhookDelivery { id: string; event: WebhookEventType; status: 
 /** A webhook request's body, once its signature checks out. */
 export interface WebhookPayload<T = Record<string, unknown>> { id: string; type: WebhookEventType; createdAt: string; data: T }
 
+export interface ProofHandleAvailability {
+  available: boolean
+  valid: boolean
+  handle?: string
+  reason: string | null
+}
+
+export interface ProofTargetSummary {
+  id?: string
+  urn: string
+  handle: string
+  displayName: string
+  genesisFingerprint: string
+  shortGenesisFingerprint: string
+}
+
+export interface ProofContext {
+  platform?: string
+  recipient?: string
+  description?: string
+  [key: string]: unknown
+}
+
+export interface ProofChallengeRequest {
+  /** Target Virvi Proof handle (e.g. "alice") or identity URN ("urn:virvi:id:..."). */
+  target: string
+  purpose?: string
+  platform?: string
+  recipient?: string
+  description?: string
+  /** Challenge validity window in seconds (60–900, default 300). */
+  ttlSeconds?: number
+  /** Require a Virvi Proof v2 post-quantum ML-DSA signature (hybrid or standalone PQ). */
+  requirePostQuantum?: boolean
+}
+
+export interface ProofChallengeCreated {
+  challengeCode: string
+  status: 'pending'
+  requirePostQuantum: boolean
+  target: ProofTargetSummary
+  purpose: string
+  nonce: string
+  context: ProofContext
+  expiresAt: string
+  createdAt: string
+  challengeUrl: string
+  pollUrl: string
+}
+
+export interface ProofChallengeStatus {
+  challengeCode: string
+  status: 'pending' | 'fulfilled' | 'expired'
+  requirePostQuantum: boolean
+  target: ProofTargetSummary
+  purpose: string
+  nonce: string
+  context: ProofContext
+  expiresAt: string
+  createdAt: string
+  fulfilledAt: string | null
+  proof: Record<string, unknown> | null
+  proofShortCode: string | null
+  fragmentUrl: string | null
+  verifyUrl: string | null
+}
+
+export interface ProofArtifactRecord {
+  shortCode: string
+  mode: string
+  proof: Record<string, unknown>
+  createdAt: string
+  retainUntil: string
+}
+
+export interface ProofVerifyRequest {
+  proof: string | Record<string, unknown>
+  expectedChallenge?: string
+  expectedIdentity?: string
+  expectedRecipient?: string
+  /** Require a verified Virvi Proof v2 post-quantum ML-DSA signature (rejects classical v1 proofs). */
+  requirePostQuantum?: boolean
+}
+
+export interface ProofVerificationDetail {
+  overallStatus: 'valid' | 'valid_expired' | 'valid_not_yet_valid' | 'valid_credential_revoked' | 'invalid'
+  cryptographicallyValid: boolean
+  securityLevel: 'classical' | 'hybrid_pq' | 'pq_only' | 'none'
+  temporalStatus: 'active' | 'expired' | 'not_yet_valid' | 'unknown'
+  credentialStatus: 'active' | 'revoked_after_issuance' | 'pinned_key' | 'unknown'
+  errorCode: string | null
+  errorMessage: string | null
+  headline: string
+  warnings: string[]
+  proof: Record<string, unknown> | null
+  details?: Record<string, unknown>
+}
+
+export interface ProofVerifyResponse {
+  checkedAt: string
+  registryFreshness: 'live' | 'unrecognized_identity'
+  verification: ProofVerificationDetail
+  recipientMatch: 'matched' | 'mismatch' | 'not_checked'
+  challengeMatch: 'matched' | 'mismatch' | 'not_checked'
+  identity: Record<string, unknown> | null
+}
+
+export interface WaitForChallengeOptions {
+  /** Polling interval in milliseconds (default 2000, minimum 200). */
+  intervalMs?: number
+  /** Maximum time to wait in milliseconds before throwing (default 120000). */
+  timeoutMs?: number
+  /** Optional AbortSignal to cancel polling early. */
+  signal?: AbortSignal
+}
+
 export class VirviApiError extends Error {
   constructor(public readonly status: number, public readonly code: string | null, message: string, public readonly body: unknown) {
     super(message)
@@ -169,6 +285,50 @@ export class VirviClient {
     test: (webhookId: string) => this.request<{ delivery: WebhookDelivery | null }>('POST', `/api/v1/webhooks/${enc(webhookId)}/test`),
     deliveries: async (webhookId: string): Promise<WebhookDelivery[]> =>
       (await this.request<{ deliveries: WebhookDelivery[] }>('GET', `/api/v1/webhooks/${enc(webhookId)}/deliveries`)).deliveries,
+  }
+
+  /**
+   * Virvi Proof identity lookup, live challenge-response, and server-assisted verification (v1 & post-quantum v2).
+   * For air-gapped / zero-network verification against a downloaded manifest, use `@virvixr/proof-verify`.
+   */
+  readonly proof = {
+    handleAvailable: (handle: string): Promise<ProofHandleAvailability> =>
+      this.request<ProofHandleAvailability>('GET', `/api/v1/proof/handle-available?handle=${enc(handle)}`),
+    profile: (handleOrUrn: string): Promise<Record<string, unknown>> =>
+      this.request<Record<string, unknown>>('GET', `/api/v1/proof/profiles/${enc(handleOrUrn)}`),
+    manifest: (handleOrUrn: string): Promise<Record<string, unknown>> =>
+      this.request<Record<string, unknown>>('GET', `/api/v1/proof/profiles/${enc(handleOrUrn)}/manifest.json`),
+    artifact: (shortCode: string): Promise<ProofArtifactRecord> =>
+      this.request<ProofArtifactRecord>('GET', `/api/v1/proof/artifacts/${enc(shortCode)}`),
+    requestChallenge: (params: ProofChallengeRequest): Promise<ProofChallengeCreated> =>
+      this.request<ProofChallengeCreated>('POST', '/api/v1/proof/challenges', params),
+    getChallenge: (challengeCode: string): Promise<ProofChallengeStatus> =>
+      this.request<ProofChallengeStatus>('GET', `/api/v1/proof/challenges/${enc(challengeCode)}`),
+    /** Polls a live challenge until it is fulfilled or expired, or rejects on timeout / AbortSignal. */
+    waitForChallenge: async (challengeCode: string, opts: WaitForChallengeOptions = {}): Promise<ProofChallengeStatus> => {
+      const intervalMs = Math.max(200, opts.intervalMs ?? 2000)
+      const deadline = Date.now() + (opts.timeoutMs ?? 120_000)
+      for (;;) {
+        if (opts.signal?.aborted) throw opts.signal.reason ?? new Error('Challenge polling aborted')
+        const state = await this.proof.getChallenge(challengeCode)
+        if (state.status !== 'pending') return state
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) throw new Error(`Timed out waiting for challenge ${challengeCode}`)
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            opts.signal?.removeEventListener('abort', onAbort)
+            resolve()
+          }, Math.min(intervalMs, remaining))
+          const onAbort = () => {
+            clearTimeout(timer)
+            reject(opts.signal?.reason ?? new Error('Challenge polling aborted'))
+          }
+          if (opts.signal) opts.signal.addEventListener('abort', onAbort, { once: true })
+        })
+      }
+    },
+    verify: (params: ProofVerifyRequest): Promise<ProofVerifyResponse> =>
+      this.request<ProofVerifyResponse>('POST', '/api/v1/proof/proofs/verify', params),
   }
 }
 
