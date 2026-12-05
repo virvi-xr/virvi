@@ -1,11 +1,13 @@
 'use client'
 // The BEAT create and edit form (LIV-11): the fields of the spec's Flow 1, with each server refusal beside its field.
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import {
   BEAT_DESCRIPTION_MAX, BEAT_LOCATION_MAX, BEAT_MIN_PRESENT_MAX_MINUTES, BEAT_NAME_MAX, BEAT_PIN_RADIUS, BEAT_SUPPLY_CAP_MAX, type PublicBeat,
 } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import type { BeatContractView } from '@/lib/beat-contracts'
 import {
   AUTO_CLAIM_HINT, AUTO_CLAIM_LABEL, BEAT_IMAGE_HINT, FIELD_IDS, HOLD_HINT, HOLD_LABEL, LOCATION_SCENE_ONLY, LOCATION_TYPE_LABELS, MINUTES_HINT, PAID_SUPPLY_HINT, SUPPLY_HINT,
   TRADEABLE_HINT, WALLET_REQUIRED_HINT, beatFormError, fieldsOfPatch, shownFieldError,
@@ -69,6 +71,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
   const [picking, setPicking] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
   const [scenes, setScenes] = useState<SceneOption[] | null>(null)
+  const [customContracts, setCustomContracts] = useState<BeatContractView[]>([])
   // The fields edited since the last server refusal: its message goes once its own field changes
   const [edited, setEdited] = useState<ReadonlySet<BeatField>>(new Set())
   useEffect(() => { setEdited(new Set()) }, [error])
@@ -121,9 +124,14 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
     api.getScenes()
       .then((r) => { if (live) setScenes((r.scenes ?? []).filter((s: any) => s.relationship !== 'org_admin').map((s: any) => ({ id: s.id, name: s.name }))) })
       .catch(() => { if (live) setScenes([]) })
+    api.listCustomBeatContracts()
+      .then((r) => { if (live) setCustomContracts(r.contracts ?? []) })
+      .catch(() => { if (live) setCustomContracts([]) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const selectedContract = f.customContractId ? customContracts.find((c) => c.id === f.customContractId) ?? null : null
 
   const paid = !!editing && editing.status !== 'draft'
   const shown = local ?? shownFieldError(error, edited)
@@ -298,6 +306,100 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
       </fieldset>
 
       <div className="space-y-3">
+        {/* LIV-247: Optional customer-owned branded or imported external attendance token contract */}
+        <div className="rounded-lg border border-gray-800 bg-gray-950/60 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="beat-custom-contract" className="text-sm font-medium text-gray-200">
+              Attendance token contract
+            </label>
+            <Link
+              href="/rewards?tab=beats&beatsView=contracts"
+              className="text-xs text-blue-400 hover:text-blue-300 underline"
+            >
+              Deploy branded or import contract →
+            </Link>
+          </div>
+          <select
+            id="beat-custom-contract"
+            disabled={paid}
+            value={f.customContractId ?? ''}
+            onChange={(e) => {
+              const id = e.target.value || null
+              const picked = id ? customContracts.find((c) => c.id === id) : null
+              set({
+                customContractId: id,
+                externalTokenId: picked?.defaultTokenId ?? '',
+              })
+            }}
+            className={`${INPUT} w-full`}
+          >
+            <option value="">Virvi Shared BEAT Contract (Standard)</option>
+            {customContracts.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.symbol || c.standard.toUpperCase()} · {c.origin === 'virvi_branded' ? 'Branded' : 'Imported'} · {c.chain})
+                {!c.delegationVerified ? ' — Pending permission' : ''}
+              </option>
+            ))}
+          </select>
+          <p className={HINT}>
+            Use Virvi&apos;s shared BEAT contract, your own deployed branded contract, or an imported ERC-1155 / ERC-721 contract (e.g. Memento or Pit Pass).
+          </p>
+
+          {selectedContract && (
+            <div className="space-y-2.5 rounded-md border border-gray-800 bg-gray-900/70 p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-gray-200">
+                <span className="font-semibold text-white">{selectedContract.name}</span>
+                <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 font-mono text-[10px] uppercase">
+                  {selectedContract.standard} · {selectedContract.chain}
+                </span>
+                <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px]">
+                  {selectedContract.distributionMode === 'vault_transfer' ? 'Pre-Minted Vault Transfer' : 'Delegated Mint'}
+                </span>
+              </div>
+
+              {!selectedContract.delegationVerified && (
+                <p className="rounded-md border border-amber-800/80 bg-amber-950/40 px-3 py-2 text-amber-200">
+                  Virvi isn&apos;t authorized on this contract yet. You can save a draft now, then authorize &amp; verify it in{' '}
+                  <Link href="/rewards?tab=beats&beatsView=contracts" className="underline font-medium">
+                    Custom Contracts
+                  </Link>{' '}
+                  before paying.
+                </p>
+              )}
+
+              {selectedContract.origin === 'external_imported' &&
+                (selectedContract.standard === 'erc1155' || selectedContract.distributionMode === 'vault_transfer') && (
+                  <div>
+                    <label htmlFor="beat-external-token-id" className={LABEL}>
+                      Token ID on this contract
+                    </label>
+                    <input
+                      id="beat-external-token-id"
+                      type="text"
+                      disabled={paid}
+                      value={f.externalTokenId ?? ''}
+                      onChange={(e) => set({ externalTokenId: e.target.value })}
+                      placeholder={selectedContract.defaultTokenId || 'e.g. 1'}
+                      className={`${INPUT} mt-1 block w-44 font-mono`}
+                    />
+                    <p className={HINT}>The existing ERC-1155 / ERC-721 token ID Virvi will dispense to attendees.</p>
+                  </div>
+                )}
+
+              {selectedContract.compensations.length > 0 && (
+                <div>
+                  <p className="font-medium text-gray-300">Automatic Virvi compensations active for this contract:</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-gray-400">
+                    {selectedContract.compensations.slice(0, 4).map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <div>
           <label htmlFor="beat-cap" className={LABEL}>Supply cap</label>
           <NumberInput id="beat-cap" min={1} max={BEAT_SUPPLY_CAP_MAX} value={f.supplyCap} disabled={paid} invalid={bad('cap')}

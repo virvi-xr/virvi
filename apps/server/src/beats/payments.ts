@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'dri
 import { BEAT_CARD_MIN_CENTS, beatMinCardTopupCap, beatPriceCents, beatTopupCents, type BeatChain } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { beatClaims, beatPayments, beats, mediaAssets } from '../db/schema.js'
+import { beatClaims, beatContracts, beatPayments, beats, mediaAssets } from '../db/schema.js'
 import { recordJobFailure } from '../errors/record.js'
 import { STRIPE_SAAS_TAX_CODE, ensureCustomer, getStripe } from '../integrations/stripe.js'
 import { createStorage, type StorageProvider } from '../storage/index.js'
@@ -89,6 +89,17 @@ export async function createBeatCheckout(row: BeatRow, payer: BeatPayer, method:
   if (row.startsAt.getTime() <= now.getTime()) throw new BeatError(409, 'too_late', 'This BEAT has already started. Pick a new time first.')
   // Its art is frozen once paid: an image deleted from the library since it was picked can't be (fix round I-3)
   if (!row.imageMediaId) throw new BeatError(400, 'bad_image', "This BEAT's image is gone. Pick an image first.")
+  if (row.customContractId) {
+    const [cc] = await db.select().from(beatContracts).where(eq(beatContracts.id, row.customContractId)).limit(1)
+    if (!cc) throw new BeatError(400, 'bad_custom_contract', 'The attached custom contract was removed. Pick another contract first.')
+    if (!cc.delegationVerified) {
+      throw new BeatError(
+        400,
+        'delegation_unverified',
+        'Verify Virvi minting or vault approval on your custom contract under Rewards → BEATs → Custom Contracts before paying.',
+      )
+    }
+  }
   const q = beatQuote(row, row.supplyCap)
   if (method === 'card') refuseBelowCardMinimum(row, q)
   return checkout(row, payer, method, { kind: 'create', capFrom: 0, capTo: row.supplyCap, quote: q }, now)
@@ -243,8 +254,31 @@ export async function grantBeatPayment(paymentId: string, paymentIntent: string 
       status: 'paid', paidAt: now, creditCents, ...(paymentIntent ? { stripePaymentIntent: paymentIntent } : {}),
     }).where(eq(beatPayments.id, pay.id))
     if (pay.kind === 'create') {
-      const tokenId = beat!.tokenId ?? (await nextTokenId(tx, beat!.chain))
-      await tx.update(beats).set({ status: 'paid', paymentId: pay.id, tokenId, supplyCap: pay.capTo, updatedAt: now }).where(eq(beats.id, beat!.id))
+      let tokenId = beat!.tokenId
+      let createdOnChainAt: Date | null | undefined = undefined
+      if (beat!.customContractId) {
+        const [cc] = await tx.select().from(beatContracts).where(eq(beatContracts.id, beat!.customContractId)).limit(1)
+        if (cc?.origin === 'external_imported') {
+          const parsedExt = beat!.externalTokenId && /^\d+$/.test(beat!.externalTokenId) ? Number(beat!.externalTokenId) : null
+          tokenId = tokenId ?? (parsedExt !== null && Number.isSafeInteger(parsedExt) ? parsedExt : await nextTokenId(tx, beat!.chain))
+          createdOnChainAt = beat!.createdOnChainAt ?? now
+        } else {
+          tokenId = tokenId ?? (await nextTokenId(tx, beat!.chain))
+        }
+      } else {
+        tokenId = tokenId ?? (await nextTokenId(tx, beat!.chain))
+      }
+      await tx
+        .update(beats)
+        .set({
+          status: 'paid',
+          paymentId: pay.id,
+          tokenId,
+          supplyCap: pay.capTo,
+          ...(createdOnChainAt ? { createdOnChainAt } : {}),
+          updatedAt: now,
+        })
+        .where(eq(beats.id, beat!.id))
     } else {
       await tx.update(beats).set({ supplyCap: pay.capTo, updatedAt: now }).where(eq(beats.id, beat!.id))
     }

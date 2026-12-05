@@ -4,14 +4,13 @@ import { getAddress, isAddress } from 'ethers'
 import { beatTokenUrl, beatTxUrl, type CollectedBeat } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { beatClaims, beatHoldings, beats, mediaAssets, userAuthMethods } from '../db/schema.js'
+import { beatClaims, beatContracts, beatHoldings, beats, mediaAssets, userAuthMethods } from '../db/schema.js'
 import { beatImageUrl, beatPlace } from './metadata.js'
 
 /**
- * The BEAT collection (LIV-185): the BEATs wallets hold, from the holdings index (holdings.ts), joined to Virvi's BEAT.
- * A holding with no BEAT row (another project's token on the contract, or another chain) is never shown. A holding whose
- * `replaced_by` is set was reissued away from that wallet, so the old wallet no longer counts it. Every contract in
- * `beats.contract_address` is Virvi's shared contract today, so every BEAT is `basic`.
+ * The BEAT collection (LIV-185 + LIV-247): the BEATs wallets hold, from the holdings index (holdings.ts), joined to
+ * Virvi's BEAT and optional custom/branded attendance token contract (`beat_contracts`).
+ * A holding with no BEAT row is never shown. A holding whose `replaced_by` is set was reissued away from that wallet.
  */
 export async function collectionFor(wallets: string[], opts: { includeClaimTimes: boolean; waitingFor?: string }): Promise<CollectedBeat[]> {
   const lower = [...new Set(wallets.map((w) => w.toLowerCase()))]
@@ -19,39 +18,49 @@ export async function collectionFor(wallets: string[], opts: { includeClaimTimes
   const waiting = opts.waitingFor ? await waitingFor(opts.waitingFor, opts.includeClaimTimes) : []
   if (lower.length === 0) return waiting
   const chain = config.beats.chain
+  const allowedChains = chain === 'polygon' ? ['polygon', 'base'] : [chain]
   const rows = await db.select({
     holding: beatHoldings,
     beat: beats,
+    customContract: beatContracts,
     mediaUrl: mediaAssets.publicUrl,
     claim: { mintTx: beatClaims.mintTx, claimedAt: beatClaims.claimedAt, id: beatClaims.id },
   })
     .from(beatHoldings)
     .innerJoin(beats, and(
-      eq(beats.chain, beatHoldings.chain),
       sql`lower(${beats.contractAddress}) = ${beatHoldings.contract}`,
-      sql`${beats.tokenId} = ${beatHoldings.tokenId}`,
+      sql`(${beats.tokenId} = ${beatHoldings.tokenId} or (${beats.externalTokenId} is not null and ${beats.externalTokenId} = ${beatHoldings.tokenId}::text) or exists (select 1 from beat_claims bc where bc.beat_id = ${beats.id} and bc.status = 'minted' and lower(bc.wallet) = ${beatHoldings.wallet}))`,
     ))
+    .leftJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
     .leftJoin(mediaAssets, eq(mediaAssets.id, beats.imageMediaId))
     .leftJoin(beatClaims, and(
       eq(beatClaims.beatId, beats.id),
       eq(beatClaims.status, 'minted'),
       sql`lower(${beatClaims.wallet}) = ${beatHoldings.wallet}`,
     ))
-    .where(and(eq(beatHoldings.chain, chain), inArray(beatHoldings.wallet, lower), isNull(beatHoldings.replacedBy)))
+    .where(and(
+      sql`${beatHoldings.chain} in (${sql.join(allowedChains.map((c) => sql`${c}`), sql`, `)})`,
+      inArray(beatHoldings.wallet, lower),
+      isNull(beatHoldings.replacedBy),
+    ))
     .orderBy(desc(beats.startsAt), beats.tokenId, beatHoldings.wallet)
 
-  const held = rows.map(({ holding: h, beat: b, mediaUrl, claim }): CollectedBeat => {
+  const held = rows.map(({ holding: h, beat: b, customContract: cc, mediaUrl, claim }): CollectedBeat => {
     const earned = !!claim?.id
     const contract = getAddress(h.contract)
     const tokenId = h.tokenId.toString()
+    const overrides = cc?.metadataOverrides ?? null
+    const fallbackImg = overrides?.fallbackImageUrl ?? null
+    const resolvedImage = beatImageUrl(b.imageUrl, mediaUrl ?? null) ?? fallbackImg
+    const resolvedPlace = beatPlace(b)
     return {
-      tokenId, contract, chain: h.chain, kind: 'basic',
+      tokenId, contract, chain: h.chain, kind: b.customContractId ? 'custom' : 'basic',
       wallet: getAddress(h.wallet),
       quantity: Number(h.balance),
       earned,
-      name: b.name,
-      imageUrl: beatImageUrl(b.imageUrl, mediaUrl ?? null),
-      place: beatPlace(b),
+      name: b.name || overrides?.fallbackName || cc?.name || 'Attendance Token',
+      imageUrl: resolvedImage,
+      place: resolvedPlace,
       startsAt: b.startsAt.toISOString(),
       endsAt: (b.scheduledEndsAt ?? b.endsAt).toISOString(),
       tradeable: b.tradeable,

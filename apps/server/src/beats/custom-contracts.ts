@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
-import { Contract, Interface, JsonRpcProvider, Wallet, getAddress, id as keccakText } from 'ethers'
+import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, id as keccakText } from 'ethers'
 import { db } from '../db/connection.js'
 import {
   beatContracts,
@@ -9,6 +9,11 @@ import {
 } from '../db/schema.js'
 import { config } from '../config.js'
 import { waitForTxReceipt } from '../contracts/chain-client.js'
+import {
+  VIRVI_BRANDED_BEAT_BYTECODE,
+  VIRVI_BRANDED_BEAT_COMPILER,
+  VIRVI_BRANDED_BEAT_SOURCE_URL,
+} from './branded-artifact.js'
 
 export type CustomBeatChain = 'polygon' | 'polygon-amoy' | 'base'
 export type CustomBeatStandard = 'erc1155' | 'erc721'
@@ -60,6 +65,8 @@ const PROBE_ABI = [
 ] as const
 
 const DISPENSE_ABI = [
+  'function exists(uint256 id) external view returns (bool)',
+  'function createBeat(uint256 id, bool isTradeable) external',
   'function mintTo(uint256 id, address[] to) external returns (uint256)',
   'function mint(address to, uint256 id, uint256 amount, bytes data) external',
   'function mint(address to, uint256 id, uint256 amount) external',
@@ -69,6 +76,8 @@ const DISPENSE_ABI = [
   'function safeTransferFrom(address from, address to, uint256 tokenId) external',
   'function balanceOf(address account, uint256 id) external view returns (uint256)',
   'function balanceOf(address owner) external view returns (uint256)',
+  'event TransferSingle(address indexed operator, address indexed from, address indexed to, uint256 id, uint256 value)',
+  'event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)',
 ] as const
 
 const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
@@ -869,7 +878,12 @@ export async function deleteCustomBeatContract(userId: string, contractId: strin
 export async function dispenseFromCustomBeatContract(
   contractRow: typeof beatContracts.$inferSelect,
   params: { toWallet: string; tokenId?: string | null },
-): Promise<{ status: 'minted' | 'already_held' | 'skipped_receiver'; txHash?: string; blockNumber?: number }> {
+): Promise<{
+  status: 'minted' | 'already_held' | 'skipped_receiver'
+  txHash?: string
+  blockNumber?: number
+  mintedTokenId?: string | null
+}> {
   const key = config.beats.minterKey || config.contracts.deployerKey
   if (!key) {
     throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
@@ -948,9 +962,243 @@ export async function dispenseFromCustomBeatContract(
     throw new CustomBeatContractError(502, 'dispense_reverted', 'Custom attendance token transaction reverted on-chain.')
   }
 
+  // Extract actual tokenId from receipt logs (critical for auto-incrementing ERC-721 safeMint/mint)
+  let mintedTokenId: string | null = tokenIdStr ?? null
+  const toLower = to.toLowerCase()
+  const contractLower = contractRow.address.toLowerCase()
+  for (const log of receipt.logs ?? []) {
+    if (log.address.toLowerCase() !== contractLower) continue
+    try {
+      const parsed = iface.parseLog({ topics: [...log.topics], data: log.data })
+      if (!parsed) continue
+      if (parsed.name === 'Transfer' && log.topics.length === 4 && String(parsed.args.to).toLowerCase() === toLower) {
+        mintedTokenId = BigInt(parsed.args.tokenId).toString()
+        break
+      }
+      if (parsed.name === 'TransferSingle' && String(parsed.args.to).toLowerCase() === toLower) {
+        mintedTokenId = BigInt(parsed.args.id).toString()
+        break
+      }
+    } catch {
+      // Ignore unrelated logs
+    }
+  }
+
   return {
     status: 'minted',
     txHash: receipt.hash,
     blockNumber: Number(receipt.blockNumber),
+    mintedTokenId,
   }
+}
+
+/**
+ * Ensures a BEAT token id exists on a customer-owned `VirviBrandedBeat` contract (idempotent).
+ */
+export async function createEventOnCustomBeatContract(
+  contractRow: typeof beatContracts.$inferSelect,
+  tokenId: string | number | bigint,
+  tradeable: boolean,
+): Promise<{ alreadyExists: boolean; txHash?: string }> {
+  const key = config.beats.minterKey || config.contracts.deployerKey
+  if (!key) {
+    throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
+  }
+  const id = BigInt(tokenId)
+  const provider = getCustomProvider(contractRow.chain)
+  const signer = new Wallet(key, provider)
+  const contract = new Contract(contractRow.address, DISPENSE_ABI, signer)
+
+  const already = await contract.exists(id).catch(() => false)
+  if (already) return { alreadyExists: true }
+
+  const iface = new Interface(DISPENSE_ABI)
+  const calldata = iface.encodeFunctionData('createBeat', [id, tradeable])
+  const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
+  const gasLimit = (est * 120n) / 100n
+  const tx = await signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit })
+  const receipt = await waitForTxReceipt(provider, tx.hash)
+  if (!receipt || receipt.status !== 1) {
+    throw new CustomBeatContractError(502, 'create_reverted', 'Creating the BEAT id on your branded contract reverted.')
+  }
+  return { alreadyExists: false, txHash: receipt.hash }
+}
+
+export interface BrandedBeatDeployPrep {
+  chain: CustomBeatChain
+  chainId: number
+  collectionName: string
+  collectionSymbol: string
+  adminAddress: string
+  minterAddress: string
+  baseUri: string
+  deployData: string
+  compiler: string
+  sourceUrl: string
+}
+
+/**
+ * Encodes deployment bytecode for a customer-owned `VirviBrandedBeat` contract (LIV-247).
+ * The organizer signs and broadcasts this transaction from their own wallet so Virvi NEVER holds admin keys.
+ */
+export function prepareBrandedBeatDeploy(input: {
+  chain?: unknown
+  collectionName?: unknown
+  collectionSymbol?: unknown
+  adminAddress?: unknown
+  baseUri?: unknown
+}): BrandedBeatDeployPrep {
+  const chain: CustomBeatChain =
+    input.chain === undefined
+      ? 'polygon'
+      : isCustomBeatChain(input.chain)
+        ? input.chain
+        : (() => {
+            throw new CustomBeatContractError(400, 'invalid_chain', 'Chain must be polygon, base, or polygon-amoy.')
+          })()
+
+  const collectionName = typeof input.collectionName === 'string' ? input.collectionName.trim() : ''
+  const collectionSymbol = typeof input.collectionSymbol === 'string' ? input.collectionSymbol.trim().toUpperCase() : ''
+  if (!collectionName || Buffer.byteLength(collectionName, 'utf8') > 64) {
+    throw new CustomBeatContractError(400, 'invalid_name', 'Collection name must be 1 to 64 bytes.')
+  }
+  if (!collectionSymbol || Buffer.byteLength(collectionSymbol, 'utf8') > 16 || !/^[A-Z0-9_-]+$/.test(collectionSymbol)) {
+    throw new CustomBeatContractError(400, 'invalid_symbol', 'Symbol must be 1 to 16 uppercase letters, numbers, - or _.')
+  }
+
+  if (typeof input.adminAddress !== 'string' || !ETH_ADDR_RE.test(input.adminAddress.trim())) {
+    throw new CustomBeatContractError(400, 'invalid_admin', 'Provide a valid 0x owner/admin wallet address.')
+  }
+  const adminAddress = getAddress(input.adminAddress.trim())
+  const minterAddress = virviMinterAddress()
+  if (!minterAddress) {
+    throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter wallet is not configured yet.')
+  }
+  if (adminAddress.toLowerCase() === minterAddress.toLowerCase()) {
+    throw new CustomBeatContractError(
+      400,
+      'same_admin_and_minter',
+      'Your owner/admin wallet must be different from Virvi’s delegated minter address.',
+    )
+  }
+
+  const defaultBase = `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/`
+  const rawBase = typeof input.baseUri === 'string' && input.baseUri.trim() ? input.baseUri.trim() : defaultBase
+  const baseUri = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
+  if (!/^(https?:\/\/|ipfs:\/\/)/i.test(baseUri)) {
+    throw new CustomBeatContractError(400, 'invalid_base_uri', 'Base URI must start with https://, http://, or ipfs://.')
+  }
+
+  const encodedArgs = AbiCoder.defaultAbiCoder().encode(
+    ['string', 'string', 'address', 'address', 'string'],
+    [collectionName, collectionSymbol, adminAddress, minterAddress, baseUri],
+  )
+  const deployData = `${VIRVI_BRANDED_BEAT_BYTECODE}${encodedArgs.slice(2)}`
+
+  return {
+    chain,
+    chainId: CHAIN_IDS[chain],
+    collectionName,
+    collectionSymbol,
+    adminAddress,
+    minterAddress,
+    baseUri,
+    deployData,
+    compiler: VIRVI_BRANDED_BEAT_COMPILER,
+    sourceUrl: VIRVI_BRANDED_BEAT_SOURCE_URL,
+  }
+}
+
+/**
+ * Verifies a freshly deployed customer-owned `VirviBrandedBeat` on-chain and registers it in `beat_contracts`.
+ */
+export async function registerDeployedBrandedBeat(
+  userId: string,
+  input: {
+    chain?: unknown
+    address?: unknown
+    name?: unknown
+    metadataOverrides?: unknown
+  },
+): Promise<BeatContractView> {
+  const chain: CustomBeatChain =
+    input.chain === undefined
+      ? 'polygon'
+      : isCustomBeatChain(input.chain)
+        ? input.chain
+        : (() => {
+            throw new CustomBeatContractError(400, 'invalid_chain', 'Chain must be polygon, base, or polygon-amoy.')
+          })()
+  if (typeof input.address !== 'string' || !ETH_ADDR_RE.test(input.address.trim())) {
+    throw new CustomBeatContractError(400, 'invalid_address', 'Deployed contract address must be a valid 0x address.')
+  }
+
+  const inspected = await inspectExternalBeatContract(chain, input.address.trim())
+  if (!inspected.hasCode) {
+    throw new CustomBeatContractError(400, 'no_contract_code', 'No deployed bytecode found at that address yet. Wait a few seconds for confirmation and retry.')
+  }
+
+  const now = new Date()
+  const label =
+    typeof input.name === 'string' && input.name.trim()
+      ? input.name.trim().slice(0, 80)
+      : inspected.name
+
+  const delegationVerified = inspected.delegation.minterRoleGranted === true
+
+  const addressLower = inspected.address.toLowerCase()
+  const [existing] = await db
+    .select()
+    .from(beatContracts)
+    .where(and(eq(beatContracts.ownerUserId, userId), eq(beatContracts.chain, chain), eq(beatContracts.addressLower, addressLower)))
+    .limit(1)
+
+  if (existing) {
+    const [updated] = await db
+      .update(beatContracts)
+      .set({
+        address: inspected.address,
+        addressLower,
+        name: label,
+        symbol: inspected.symbol,
+        origin: 'virvi_branded',
+        standard: 'erc1155',
+        distributionMode: 'delegated_mint',
+        mintFunctionSignature: 'mintTo(uint256,address[])',
+        capabilities: inspected.capabilities,
+        metadataOverrides: sanitizeOverrides(input.metadataOverrides ?? existing.metadataOverrides),
+        delegationVerified,
+        delegationCheckedAt: now,
+        lastError: delegationVerified ? null : 'MINTER_ROLE is not currently granted to Virvi’s minter address.',
+        updatedAt: now,
+      })
+      .where(eq(beatContracts.id, existing.id))
+      .returning()
+    return formatContractRow(updated, 0)
+  }
+
+  const [created] = await db
+    .insert(beatContracts)
+    .values({
+      ownerUserId: userId,
+      chain,
+      address: inspected.address,
+      addressLower,
+      name: label,
+      symbol: inspected.symbol,
+      origin: 'virvi_branded',
+      standard: 'erc1155',
+      distributionMode: 'delegated_mint',
+      mintFunctionSignature: 'mintTo(uint256,address[])',
+      vaultWallet: null,
+      defaultTokenId: null,
+      capabilities: inspected.capabilities,
+      metadataOverrides: sanitizeOverrides(input.metadataOverrides),
+      delegationVerified,
+      delegationCheckedAt: now,
+      lastError: delegationVerified ? null : 'MINTER_ROLE is not currently granted to Virvi’s minter address.',
+    })
+    .returning()
+
+  return formatContractRow(created, 0)
 }

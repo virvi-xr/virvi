@@ -23,28 +23,29 @@ export function onBeatContract(b: { chain: BeatChain; contractAddress: string | 
   return !!c && !!b.contractAddress && b.contractAddress.toLowerCase() === c.toLowerCase()
 }
 
-/** Retired: the BEAT was planned for a contract other than its chain's configured one (or the chain has none now). */
-export function beatRetired(b: { chain: BeatChain; contractAddress: string | null }): boolean {
+/** Retired: the BEAT was planned for a shared contract other than its chain's configured one (custom contracts are never retired). */
+export function beatRetired(b: { chain: BeatChain; contractAddress: string | null; customContractId?: string | null }): boolean {
+  if (b.customContractId) return false
   return !!b.contractAddress && !onBeatContract(b)
 }
 
-/** SQL: a BEAT of this chain on its configured contract (false when the chain has none). */
+/** SQL: a shared-contract BEAT of this chain on its configured contract (false when the chain has none). */
 export function onContractSql(chain: BeatChain): SQL {
   const c = beatContractOf(chain)
-  return c ? sql`lower(${beats.contractAddress}) = ${c.toLowerCase()}` : sql`false`
+  return c ? sql`(${beats.customContractId} is null and lower(${beats.contractAddress}) = ${c.toLowerCase()})` : sql`false`
 }
 
-/** SQL: a BEAT of this chain that may still be created on its configured contract (none recorded yet, or that one). */
+/** SQL: a shared-contract BEAT of this chain that may still be created on its configured contract (none recorded yet, or that one). */
 export function creatableOnContractSql(chain: BeatChain): SQL {
   const c = beatContractOf(chain)
-  return c ? sql`(${beats.contractAddress} is null or lower(${beats.contractAddress}) = ${c.toLowerCase()})` : sql`false`
+  return c ? sql`(${beats.customContractId} is null and (${beats.contractAddress} is null or lower(${beats.contractAddress}) = ${c.toLowerCase()}))` : sql`false`
 }
 
-/** SQL: the BEAT (of any chain) is not retired. */
+/** SQL: the BEAT (of any chain) is not retired (includes all customer-owned / imported custom-contract BEATs). */
 export function notRetiredSql(): SQL {
   const on = BEAT_CHAINS.map((chain) => {
     const c = beatContractOf(chain)
     return c ? sql`(${beats.chain} = ${chain} and lower(${beats.contractAddress}) = ${c.toLowerCase()})` : sql`false`
   })
-  return sql`(${beats.contractAddress} is null or ${sql.join(on, sql` or `)})`
+  return sql`(${beats.customContractId} is not null or ${beats.contractAddress} is null or ${sql.join(on, sql` or `)})`
 }

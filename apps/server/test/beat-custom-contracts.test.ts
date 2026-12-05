@@ -5,6 +5,7 @@ import {
   setBeatContractInspectorForTest,
   type ContractInspectionResult,
 } from '../src/beats/custom-contracts.js'
+import { beatRetired } from '../src/beats/contract.js'
 import { rpcLogReader } from '../src/beats/holdings.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
@@ -248,5 +249,100 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       value: 1n,
       blockNumber: 50,
     })
+  })
+
+  it('prepares customer-owned VirviBrandedBeat bytecode, registers deployed contracts, and never marks custom BEATs retired', async () => {
+    const organizer = await createUser({ displayName: 'Branded Host' })
+    const jwt = tokenFor(organizer)
+
+    // Temporarily configure a minter key if not set in test env
+    const prevKey = process.env.BEAT_MINTER_KEY
+    const { config } = await import('../src/config.js')
+    const prevCfgKey = config.beats.minterKey
+    if (!config.beats.minterKey) {
+      config.beats.minterKey = '0x0000000000000000000000000000000000000000000000000000000000000001'
+    }
+
+    try {
+      // 1. Prepare bytecode for customer-owned VirviBrandedBeat deployment
+      const prepRes = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/deploy-prepare',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          chain: 'polygon',
+          collectionName: 'Roustan Live Memento',
+          collectionSymbol: 'memento',
+          adminAddress: VAULT_WALLET,
+        },
+      })
+      expect(prepRes.statusCode).toBe(200)
+      const prep = prepRes.json().deployment
+      expect(prep.chain).toBe('polygon')
+      expect(prep.chainId).toBe(137)
+      expect(prep.collectionName).toBe('Roustan Live Memento')
+      expect(prep.collectionSymbol).toBe('MEMENTO')
+      expect(prep.adminAddress.toLowerCase()).toBe(VAULT_WALLET.toLowerCase())
+      expect(prep.deployData.startsWith('0x')).toBe(true)
+      expect(prep.deployData.length).toBeGreaterThan(20_000)
+
+      // 2. Register freshly deployed branded contract
+      const brandedCaps = {
+        canCreateTokenOnChain: true,
+        canBatchMint: true,
+        hasOnChainMintedGuard: true,
+        hasReceiverGasGuard: true,
+        supportsSoulbound: true,
+        canCloseOnChain: true,
+        supportsReissue: true,
+        supportsAccessControl: true,
+        metadataHostedBy: 'virvi' as const,
+      }
+      setBeatContractInspectorForTest(async (chain, address) =>
+        makeExternalInspection({
+          chain,
+          address,
+          origin: 'virvi_branded',
+          standard: 'erc1155',
+          name: 'Roustan Live Memento',
+          symbol: 'MEMENTO',
+          ownerAddress: VAULT_WALLET,
+          recommendedDistributionMode: 'delegated_mint',
+          recommendedMintSignature: 'mintTo(uint256,address[])',
+          capabilities: brandedCaps,
+          compensations: [],
+          delegation: { minterRoleGranted: true, vaultApproved: null, vaultTokenBalance: null },
+        }),
+      )
+
+      const regRes = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/register-deployed',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          chain: 'polygon',
+          address: MEMENTO_ADDR,
+          name: 'Roustan Live Memento',
+        },
+      })
+      expect(regRes.statusCode).toBe(201)
+      const saved = regRes.json().contract
+      expect(saved.origin).toBe('virvi_branded')
+      expect(saved.delegationVerified).toBe(true)
+      expect(saved.distributionMode).toBe('delegated_mint')
+
+      // 3. BEATs attached to custom/branded contracts are NEVER flagged as retired
+      expect(
+        beatRetired({
+          chain: 'polygon',
+          contractAddress: MEMENTO_ADDR,
+          customContractId: saved.id,
+        }),
+      ).toBe(false)
+    } finally {
+      config.beats.minterKey = prevCfgKey
+      if (prevKey === undefined) delete process.env.BEAT_MINTER_KEY
+      else process.env.BEAT_MINTER_KEY = prevKey
+    }
   })
 })

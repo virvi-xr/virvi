@@ -31,6 +31,7 @@ import type { FirstReplyStats } from './studio-wait'
 import type { SponsorshipsOverviewResponse, SponsorshipView } from './sponsorships'
 import type {
   BeatContractView,
+  BrandedBeatDeployPrep,
   ContractInspectionResult,
   CustomBeatContractsListResponse,
 } from './beat-contracts'
@@ -1598,10 +1599,14 @@ function useRealApi() {
       apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),
     publishSponsorship: (id: string, body: Record<string, unknown>) =>
       apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/publish`, { method: 'POST', body: JSON.stringify(body) }),
-    // Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)
+    // Custom & Imported Attendance Token Contracts (LIV-247)
     listCustomBeatContracts: () => apiFetch<CustomBeatContractsListResponse>('/api/beats/contracts'),
     inspectCustomBeatContract: (body: { chain: string; address: string; tokenId?: string; vaultWallet?: string }) =>
       apiFetch<{ inspection: ContractInspectionResult }>('/api/beats/contracts/inspect', { method: 'POST', body: JSON.stringify(body) }),
+    prepareBrandedBeatDeploy: (body: { chain: string; collectionName: string; collectionSymbol: string; adminAddress: string; baseUri?: string }) =>
+      apiFetch<{ deployment: BrandedBeatDeployPrep }>('/api/beats/contracts/deploy-prepare', { method: 'POST', body: JSON.stringify(body) }),
+    registerDeployedBrandedBeat: (body: { chain: string; address: string; name?: string }) =>
+      apiFetch<{ contract: BeatContractView }>('/api/beats/contracts/register-deployed', { method: 'POST', body: JSON.stringify(body) }),
     importCustomBeatContract: (body: Record<string, unknown>) =>
       apiFetch<{ contract: BeatContractView }>('/api/beats/contracts', { method: 'POST', body: JSON.stringify(body) }),
     verifyCustomBeatContractDelegation: (id: string) =>

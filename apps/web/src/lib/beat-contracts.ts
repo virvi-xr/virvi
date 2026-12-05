@@ -93,40 +93,143 @@ export interface CustomBeatContractsListResponse {
   contracts: BeatContractView[]
 }
 
+export interface BrandedBeatDeployPrep {
+  chain: CustomBeatChain
+  chainId: number
+  collectionName: string
+  collectionSymbol: string
+  adminAddress: string
+  minterAddress: string
+  baseUri: string
+  deployData: string
+  compiler: string
+  sourceUrl: string
+}
+
+type Eip1193Provider = {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
+}
+
+function getBrowserEthereum(): Eip1193Provider {
+  const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum
+  if (!eth) {
+    throw new Error('No browser wallet detected. Open this page with MetaMask, Rabby, or Coinbase Wallet.')
+  }
+  return eth
+}
+
+async function ensureWalletChain(eth: Eip1193Provider, chainId: number): Promise<string> {
+  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+  const from = accounts?.[0]
+  if (!from) throw new Error('Connect your wallet first.')
+
+  const targetHex = `0x${chainId.toString(16)}`
+  const currentHex = (await eth.request({ method: 'eth_chainId' })) as string
+  if (currentHex?.toLowerCase() !== targetHex.toLowerCase()) {
+    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: targetHex }] })
+  }
+  return from
+}
+
+/** Connects the user's browser wallet and returns the active 0x address. */
+export async function connectBrowserWalletAddress(): Promise<string> {
+  const eth = getBrowserEthereum()
+  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+  const from = accounts?.[0]
+  if (!from) throw new Error('No wallet account was selected.')
+  return from
+}
+
 /**
- * Sends `setApprovalForAll(operator, true)` from the user's connected browser wallet (EIP-1193)
+ * Sends `setApprovalForAll(operator, approved)` from the user's connected browser wallet (EIP-1193)
  * for ERC-1155 / ERC-721 Pre-Minted Vault Transfer mode.
  */
 export async function sendSetApprovalForAllTx(params: {
   chainId: number
   contractAddress: string
   operatorAddress: string
+  approved?: boolean
 }): Promise<string> {
-  const eth = (window as unknown as {
-    ethereum?: { request: (args: { method: string; params?: unknown[] }) => Promise<unknown> }
-  }).ethereum
-  if (!eth) {
-    throw new Error('No browser wallet detected. Open this page with MetaMask, Rabby, or Coinbase Wallet.')
-  }
-
-  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
-  const from = accounts?.[0]
-  if (!from) throw new Error('Connect your wallet first.')
-
-  const targetHex = `0x${params.chainId.toString(16)}`
-  const currentHex = (await eth.request({ method: 'eth_chainId' })) as string
-  if (currentHex?.toLowerCase() !== targetHex.toLowerCase()) {
-    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: targetHex }] })
-  }
+  const eth = getBrowserEthereum()
+  const from = await ensureWalletChain(eth, params.chainId)
 
   // setApprovalForAll(address,bool) selector = 0xa22cb465
   const opClean = params.operatorAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0')
-  const boolTrue = '0'.repeat(63) + '1'
-  const data = `0xa22cb465${opClean}${boolTrue}`
+  const boolWord = '0'.repeat(63) + (params.approved === false ? '0' : '1')
+  const data = `0xa22cb465${opClean}${boolWord}`
 
   const txHash = (await eth.request({
     method: 'eth_sendTransaction',
     params: [{ from, to: params.contractAddress, data }],
   })) as string
   return txHash
+}
+
+// keccak256("MINTER_ROLE")
+const MINTER_ROLE_HASH = '9f2df0fed2c77648de5860a4cc508cd0818c85b8b8a1ab4ceeef8d981c8956a6'
+
+/**
+ * Revokes Virvi's delegated access directly from the organizer's connected wallet:
+ * - `delegated_mint`: calls `revokeRole(MINTER_ROLE, operator)` (`0xd547741f`)
+ * - `vault_transfer`: calls `setApprovalForAll(operator, false)` (`0xa22cb465`)
+ */
+export async function sendRevokeVirviAccessTx(params: {
+  chainId: number
+  contractAddress: string
+  operatorAddress: string
+  mode: CustomBeatDistributionMode
+}): Promise<string> {
+  if (params.mode === 'vault_transfer') {
+    return sendSetApprovalForAllTx({ ...params, approved: false })
+  }
+  const eth = getBrowserEthereum()
+  const from = await ensureWalletChain(eth, params.chainId)
+  const opClean = params.operatorAddress.toLowerCase().replace(/^0x/, '').padStart(64, '0')
+  // revokeRole(bytes32,address) selector = 0xd547741f
+  const data = `0xd547741f${MINTER_ROLE_HASH}${opClean}`
+  const txHash = (await eth.request({
+    method: 'eth_sendTransaction',
+    params: [{ from, to: params.contractAddress, data }],
+  })) as string
+  return txHash
+}
+
+/**
+ * Deploys a customer-owned `VirviBrandedBeat` contract straight from the organizer's connected browser wallet
+ * so Virvi NEVER holds deployer or admin keys, then waits for the transaction receipt to return the new contract address.
+ */
+export async function sendDeployBrandedBeatTx(params: {
+  chainId: number
+  deployData: string
+}): Promise<{ txHash: string; contractAddress: string }> {
+  const eth = getBrowserEthereum()
+  const from = await ensureWalletChain(eth, params.chainId)
+
+  const txHash = (await eth.request({
+    method: 'eth_sendTransaction',
+    params: [{ from, data: params.deployData }],
+  })) as string
+
+  // Poll eth_getTransactionReceipt via the wallet provider (up to ~90s)
+  const deadline = Date.now() + 90_000
+  while (Date.now() < deadline) {
+    try {
+      const receipt = (await eth.request({
+        method: 'eth_getTransactionReceipt',
+        params: [txHash],
+      })) as { status?: string; contractAddress?: string | null } | null
+      if (receipt) {
+        if (receipt.status === '0x0') {
+          throw new Error('Deployment transaction reverted on-chain.')
+        }
+        if (receipt.contractAddress) {
+          return { txHash, contractAddress: receipt.contractAddress }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('reverted')) throw err
+    }
+    await new Promise((r) => setTimeout(r, 2500))
+  }
+  throw new Error(`Deployment submitted (${txHash.slice(0, 10)}…) but confirmation timed out. Once mined, import the deployed address from your block explorer.`)
 }

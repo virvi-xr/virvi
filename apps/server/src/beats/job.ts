@@ -9,7 +9,8 @@ import {
 } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { beatClaims, beatMintBatches, beatPayments, beats } from '../db/schema.js'
+import { beatClaims, beatContracts, beatHoldings, beatMintBatches, beatPayments, beats } from '../db/schema.js'
+import { createEventOnCustomBeatContract, dispenseFromCustomBeatContract } from './custom-contracts.js'
 import { withLock } from '../errors/jobs.js'
 import { recordJobFailure } from '../errors/record.js'
 import { BEAT_GAS_PER_RECIPIENT } from './abi.js'
@@ -328,7 +329,167 @@ async function tick(now: Date): Promise<BeatTickResult> {
     }
     if (beatPaused(chain).paused) r.paused.push(chain)
   }
+  try {
+    await runCustomBeatDispense(now, r)
+  } catch (err) {
+    console.error('[beats] custom contract dispense pass failed:', safeErr(err))
+  }
   return r
+}
+
+const CUSTOM_DISPENSE_PER_TICK = 10
+
+/**
+ * LIV-247 Phase 2: Creates BEAT ids on customer-owned `VirviBrandedBeat` contracts and dispenses claimed
+ * tokens for both branded and imported external ERC-1155 / ERC-721 contracts using capability compensation
+ * (pre-flight `balanceOf` dedupe, single-recipient `estimateGas` receiver isolation, and vault transfer).
+ */
+export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promise<void> {
+  // 1. Ensure token IDs exist on customer-owned VirviBrandedBeat contracts
+  const toCreate = await db
+    .select({ beat: beats, contract: beatContracts })
+    .from(beats)
+    .innerJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
+    .innerJoin(beatPayments, eq(beatPayments.id, beats.paymentId))
+    .where(and(
+      isNotNull(beats.customContractId),
+      isNull(beats.createdOnChainTx),
+      isNull(beats.createdOnChainAt),
+      isNotNull(beats.tokenId),
+      inArray(beats.status, ['live', 'ended']),
+      eq(beatPayments.status, 'paid'),
+      eq(beatContracts.origin, 'virvi_branded'),
+      eq(beatContracts.delegationVerified, true),
+    ))
+    .orderBy(asc(beats.createdAt))
+    .limit(5)
+
+  for (const { beat, contract } of toCreate) {
+    try {
+      const created = await createEventOnCustomBeatContract(contract, beat.tokenId!, beat.tradeable)
+      await db
+        .update(beats)
+        .set({
+          createdOnChainTx: created.txHash ?? null,
+          createdOnChainAt: now,
+          frozenAt: beat.frozenAt ?? now,
+          updatedAt: now,
+        })
+        .where(eq(beats.id, beat.id))
+      if (!created.alreadyExists) {
+        r.sent++
+        r.confirmed++
+      }
+      console.log(`[beats] custom branded BEAT ${beat.id} created on ${contract.chain} (${contract.address})`)
+    } catch (err) {
+      console.error(`[beats] custom branded BEAT ${beat.id} create failed:`, safeErr(err))
+    }
+  }
+
+  // 2. Dispense ready claims for custom / imported attendance token contracts
+  const pending = await db
+    .select({ claim: beatClaims, beat: beats, contract: beatContracts })
+    .from(beatClaims)
+    .innerJoin(beats, eq(beats.id, beatClaims.beatId))
+    .innerJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
+    .where(and(
+      isNotNull(beats.customContractId),
+      inArray(beats.status, ['live', 'ended']),
+      eq(beatClaims.status, 'claimed'),
+      isNotNull(beatClaims.wallet),
+      notHeld(now),
+      eq(beatContracts.delegationVerified, true),
+      or(eq(beatContracts.origin, 'external_imported'), isNotNull(beats.createdOnChainAt)),
+    ))
+    .orderBy(asc(beatClaims.claimedAt), asc(beatClaims.id))
+    .limit(CUSTOM_DISPENSE_PER_TICK)
+
+  for (const { claim, beat, contract } of pending) {
+    const locked = await db
+      .update(beatClaims)
+      .set({ status: 'minting', failReason: null })
+      .where(and(eq(beatClaims.id, claim.id), eq(beatClaims.status, 'claimed')))
+      .returning({ id: beatClaims.id })
+    if (!locked.length) continue
+
+    const targetTokenId =
+      beat.externalTokenId ??
+      contract.defaultTokenId ??
+      (beat.tokenId !== null ? String(beat.tokenId) : null)
+
+    try {
+      const res = await dispenseFromCustomBeatContract(contract, {
+        toWallet: claim.wallet!,
+        tokenId: targetTokenId,
+      })
+
+      if (res.status === 'skipped_receiver') {
+        await db
+          .update(beatClaims)
+          .set({ status: 'failed', failReason: 'receiver_rejected' })
+          .where(eq(beatClaims.id, claim.id))
+        r.failed++
+        continue
+      }
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(beatClaims)
+          .set({
+            status: 'minted',
+            mintedAt: now,
+            ...(res.txHash ? { mintTx: res.txHash } : {}),
+            failReason: null,
+          })
+          .where(eq(beatClaims.id, claim.id))
+        await freeze(tx, beat.id, now)
+
+        const holdingTokenStr = res.mintedTokenId ?? targetTokenId
+        if (holdingTokenStr && /^\d+$/.test(holdingTokenStr)) {
+          const holdingTokenId = BigInt(holdingTokenStr)
+          const walletLower = lc(claim.wallet!)
+          const contractLower = lc(contract.address)
+          await tx
+            .insert(beatHoldings)
+            .values({
+              chain: contract.chain as BeatChain,
+              contract: contractLower,
+              tokenId: holdingTokenId,
+              wallet: walletLower,
+              balance: '1',
+              updatedBlock: res.blockNumber ?? 0,
+            })
+            .onConflictDoUpdate({
+              target: [beatHoldings.chain, beatHoldings.contract, beatHoldings.tokenId, beatHoldings.wallet],
+              set: {
+                balance:
+                  res.status === 'already_held'
+                    ? sql`greatest(${beatHoldings.balance}, 1)`
+                    : sql`${beatHoldings.balance} + 1`,
+                updatedBlock: res.blockNumber ?? 0,
+              },
+            })
+        }
+      })
+
+      if (res.status === 'minted') {
+        r.sent++
+        r.confirmed++
+        await notifyBeatsMinted([claim.id]).catch(() => {})
+      } else {
+        r.confirmed++
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code
+      const isRevert = code === 'dispense_reverted' || code === 'unsupported_mint_signature' || code === 'vault_wallet_required'
+      await db
+        .update(beatClaims)
+        .set(isRevert ? { status: 'failed', failReason: code ?? 'reverted' } : { status: 'claimed', failReason: null })
+        .where(and(eq(beatClaims.id, claim.id), eq(beatClaims.status, 'minting')))
+      if (isRevert) r.failed++
+      console.error(`[beats] custom dispense failed for BEAT ${beat.id}:`, safeErr(err))
+    }
+  }
 }
 
 /** What is wrong with the chain's set-up for reading (money C1), or null: the RPC's chain id, code at the contract. */

@@ -152,6 +152,10 @@ export interface BeatInput {
   /** Auto-claim (LIV-180): agreeing to tracking also claims, once the visitor meets the rules. */
   autoClaim: boolean
   location: LocationInput
+  /** LIV-247: Optional customer-owned branded or imported external attendance token contract. */
+  customContractId?: string | null
+  /** LIV-247: Optional token ID on an imported ERC-1155 / vault-transfer contract. */
+  externalTokenId?: string
 }
 
 /** The "Where is it?" fields as typed (empty strings for the unused ones). */
@@ -251,6 +255,8 @@ export function beatToInput(b: PublicBeat): BeatInput {
     name: b.name, description: b.description, imageMediaId: null, imageUrl: b.imageUrl || null, startsAt: toLocalInput(b.startsAt), endsAt: toLocalInput(b.endsAt),
     sceneIds: [...b.sceneIds], minPresentMinutes: Math.round(b.minPresentSeconds / 60), supplyCap: b.supplyCap, tradeable: b.tradeable, walletRequired: b.walletRequired, allowedClaims: b.allowedClaims ? [...b.allowedClaims] : [...BEAT_CLAIM_WAYS],
     holdMints: b.holdMints, autoClaim: b.autoClaim, location: locationToInput(b.location),
+    ...(b.customContractId ? { customContractId: b.customContractId } : {}),
+    ...(b.externalTokenId ? { externalTokenId: b.externalTokenId } : {}),
   }
 }
 
@@ -289,6 +295,8 @@ export function beatBody(f: BeatInput) {
     name: f.name.trim(), description: f.description.trim(), imageMediaId: f.imageMediaId, startsAt: fromLocalInput(f.startsAt), endsAt: fromLocalInput(f.endsAt),
     sceneIds: f.sceneIds, minPresentMinutes: f.minPresentMinutes, supplyCap: f.supplyCap, tradeable: f.tradeable, walletRequired: f.walletRequired, allowedClaims: f.allowedClaims, holdMints: f.holdMints,
     autoClaim: f.autoClaim, location: locationBody(f.location),
+    ...(f.customContractId !== undefined ? { customContractId: f.customContractId || null } : {}),
+    ...(f.customContractId && f.externalTokenId?.trim() ? { externalTokenId: f.externalTokenId.trim() } : {}),
   }
 }
 
@@ -306,9 +314,17 @@ export function beatEditBody(f: BeatInput, status: BeatStatus) {
 }
 
 /** The review step's summary of what is fixed once it starts (plain-ux I4). */
-export function reviewSummary(b: Pick<PublicBeat, 'supplyCap' | 'tradeable' | 'sceneIds' | 'startsAt' | 'holdMints'> & { walletRequired?: boolean }): string {
+export function reviewSummary(b: Pick<PublicBeat, 'supplyCap' | 'tradeable' | 'sceneIds' | 'startsAt' | 'holdMints'> & { walletRequired?: boolean; customContract?: PublicBeat['customContract'] }): string {
   const scenes = `${b.sceneIds.length} ${b.sceneIds.length === 1 ? 'scene' : 'scenes'}`
-  return [`Supply cap ${b.supplyCap}`, `Tradeable: ${b.tradeable ? 'Yes' : 'No'}`, ...(b.walletRequired ? ['Wallet required to claim'] : []), scenes, `Starts ${formatWhen(b.startsAt)}`, ...(b.holdMints ? ['You check claims before they are sent'] : [])].join(' · ')
+  return [
+    ...(b.customContract ? [`Contract: ${b.customContract.name} (${b.customContract.standard.toUpperCase()})`] : []),
+    `Supply cap ${b.supplyCap}`,
+    `Tradeable: ${b.tradeable ? 'Yes' : 'No'}`,
+    ...(b.walletRequired ? ['Wallet required to claim'] : []),
+    scenes,
+    `Starts ${formatWhen(b.startsAt)}`,
+    ...(b.holdMints ? ['You check claims before they are sent'] : []),
+  ].join(' · ')
 }
 
 /** The form fields an edit touches. A minimum-time error comes back as `bad_window`, so the minutes clear that too. */
@@ -337,6 +353,8 @@ const ERRORS: Record<string, FieldError> = {
   bad_scenes: { field: 'scenes', message: 'Pick 1 to 20 different scenes.' },
   bad_image: { field: 'image', message: `Pick a square image of at least ${BEAT_IMAGE_MIN_PX} by ${BEAT_IMAGE_MIN_PX} pixels from your library.` },
   bad_cap: { field: 'cap', message: `Supply must be 1 to ${BEAT_SUPPLY_CAP_MAX}.` },
+  bad_custom_contract: { field: 'form', message: 'Check the selected attendance token contract and token ID.' },
+  delegation_unverified: { field: 'pay', message: 'Verify Virvi minting or vault approval on your custom contract before paying.' },
   bad_request: { field: 'form', message: 'Check the form and try again.' },
   forbidden: { field: 'form', message: "You can't run events in every one of those scenes." },
   locked: { field: 'form', message: "This BEAT has started, so it can't be changed any more." },

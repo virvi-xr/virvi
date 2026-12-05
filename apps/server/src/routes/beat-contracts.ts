@@ -7,6 +7,8 @@ import {
   inspectExternalBeatContract,
   isCustomBeatChain,
   listCustomBeatContractsForUser,
+  prepareBrandedBeatDeploy,
+  registerDeployedBrandedBeat,
   updateCustomBeatContract,
   verifyCustomBeatContractDelegation,
 } from '../beats/custom-contracts.js'
@@ -49,6 +51,28 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
         vaultWallet: typeof body.vaultWallet === 'string' ? body.vaultWallet : null,
       })
       return reply.send({ inspection })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Prepare constructor-encoded bytecode for 1-click customer-owned VirviBrandedBeat deployment from browser wallet
+  app.post('/api/beats/contracts/deploy-prepare', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const deployment = prepareBrandedBeatDeploy(body)
+      return reply.send({ deployment })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Verify and register a customer-deployed VirviBrandedBeat contract
+  app.post('/api/beats/contracts/register-deployed', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const contract = await registerDeployedBrandedBeat(request.user.id, body)
+      return reply.status(201).send({ contract })
     } catch (err) {
       return fail(reply, err)
     }

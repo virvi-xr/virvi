@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useApi } from '@/lib/api'
 import { shortAddr } from '@/lib/contracts'
 import {
+  connectBrowserWalletAddress,
+  sendDeployBrandedBeatTx,
+  sendRevokeVirviAccessTx,
   sendSetApprovalForAllTx,
   type BeatContractView,
   type ContractInspectionResult,
@@ -18,6 +21,16 @@ export function CustomContractsSection() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [wizardMode, setWizardMode] = useState<'import' | 'deploy'>('import')
+
+  // Branded contract deployment state (customer-owned VirviBrandedBeat)
+  const [deployChain, setDeployChain] = useState<CustomBeatChain>('polygon')
+  const [deployName, setDeployName] = useState('')
+  const [deploySymbol, setDeploySymbol] = useState('')
+  const [deployAdmin, setDeployAdmin] = useState('')
+  const [deployBaseUri, setDeployBaseUri] = useState('')
+  const [deploying, setDeploying] = useState(false)
+  const [deployStep, setDeployStep] = useState<string | null>(null)
 
   // Inspector / Import wizard state
   const [chain, setChain] = useState<CustomBeatChain>('polygon')
@@ -151,6 +164,82 @@ export function CustomContractsSection() {
     }
   }
 
+  async function handleFillAdminFromWallet() {
+    setError(null)
+    try {
+      const addr = await connectBrowserWalletAddress()
+      setDeployAdmin(addr)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to read wallet address.')
+    }
+  }
+
+  async function handleDeployBranded(e: FormEvent) {
+    e.preventDefault()
+    setDeploying(true)
+    setDeployStep('Preparing verified VirviBrandedBeat bytecode…')
+    setError(null)
+    setNotice(null)
+    try {
+      const { deployment } = await api.prepareBrandedBeatDeploy({
+        chain: deployChain,
+        collectionName: deployName.trim(),
+        collectionSymbol: deploySymbol.trim().toUpperCase(),
+        adminAddress: deployAdmin.trim(),
+        baseUri: deployBaseUri.trim() || undefined,
+      })
+      setDeployStep('Confirm the deployment transaction in your browser wallet…')
+      const { txHash, contractAddress } = await sendDeployBrandedBeatTx({
+        chainId: deployment.chainId,
+        deployData: deployment.deployData,
+      })
+      setDeployStep(`Confirmed (${txHash.slice(0, 10)}…). Verifying roles and registering on Virvi…`)
+      await api.registerDeployedBrandedBeat({
+        chain: deployment.chain,
+        address: contractAddress,
+        name: deployment.collectionName,
+      })
+      setNotice(
+        `Deployed ${deployment.collectionName} (${deployment.collectionSymbol}) at ${contractAddress}! Your wallet is the sole owner/admin and Virvi is authorized as a revocable minter.`,
+      )
+      setDeployName('')
+      setDeploySymbol('')
+      setDeployBaseUri('')
+      await loadContracts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Branded contract deployment failed or was cancelled.')
+    } finally {
+      setDeploying(false)
+      setDeployStep(null)
+    }
+  }
+
+  async function handleRevokeAccess(c: BeatContractView) {
+    const operator = data?.virviMinterAddress
+    if (!operator) {
+      setError('Virvi minter address is not configured on this server.')
+      return
+    }
+    setBusyId(c.id)
+    setError(null)
+    setNotice(null)
+    try {
+      const txHash = await sendRevokeVirviAccessTx({
+        chainId: c.chainId,
+        contractAddress: c.address,
+        operatorAddress: operator,
+        mode: c.distributionMode,
+      })
+      setNotice(
+        `Revocation transaction submitted (${txHash.slice(0, 10)}…). Wait ~5 seconds for confirmation, then click Re-check Permissions.`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Revocation transaction was cancelled or failed.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   async function handleVerify(id: string) {
     setBusyId(id)
     setError(null)
@@ -273,9 +362,160 @@ export function CustomContractsSection() {
             </div>
           )}
         </div>
+
+        {/* Mode toggle: Import Existing vs Deploy Customer-Owned Branded Contract */}
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setWizardMode('import')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              wizardMode === 'import'
+                ? 'bg-blue-600 text-white'
+                : 'border border-gray-700 bg-gray-950 text-gray-300 hover:text-white'
+            }`}
+          >
+            Import Existing Contract
+          </button>
+          <button
+            type="button"
+            onClick={() => setWizardMode('deploy')}
+            className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              wizardMode === 'deploy'
+                ? 'bg-blue-600 text-white'
+                : 'border border-gray-700 bg-gray-950 text-gray-300 hover:text-white'
+            }`}
+          >
+            Deploy Branded Contract (Customer-Owned)
+          </button>
+        </div>
       </div>
 
+      {/* Mode B: Deploy Customer-Owned VirviBrandedBeat from Organizer's Own Wallet */}
+      {wizardMode === 'deploy' && (
+        <form
+          onSubmit={handleDeployBranded}
+          className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-4 text-xs"
+        >
+          <div>
+            <h3 className="text-sm font-semibold text-white">Deploy Your Own Branded Attendance Token Contract</h3>
+            <p className="mt-0.5 text-xs text-gray-400">
+              Deploys open-source <code className="font-mono text-gray-200">VirviBrandedBeat.sol</code> (ERC-1155 + ERC-6454
+              soulbound option + receiver gas guard) straight from your browser wallet. Your wallet holds{' '}
+              <strong className="text-gray-200">DEFAULT_ADMIN_ROLE</strong>; Virvi only receives revocable{' '}
+              <strong className="text-gray-200">MINTER_ROLE</strong> and never holds owner keys.
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label htmlFor="dbd-chain" className="block text-gray-300">
+                Network
+              </label>
+              <select
+                id="dbd-chain"
+                value={deployChain}
+                onChange={(e) => setDeployChain(e.target.value as CustomBeatChain)}
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
+              >
+                <option value="polygon">Polygon</option>
+                <option value="base">Base</option>
+                <option value="polygon-amoy">Polygon Amoy (Testnet)</option>
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="dbd-name" className="block text-gray-300">
+                Collection Name
+              </label>
+              <input
+                id="dbd-name"
+                type="text"
+                required
+                maxLength={64}
+                value={deployName}
+                onChange={(e) => setDeployName(e.target.value)}
+                placeholder="e.g. Roustan Memento"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="dbd-symbol" className="block text-gray-300">
+                Symbol
+              </label>
+              <input
+                id="dbd-symbol"
+                type="text"
+                required
+                maxLength={16}
+                value={deploySymbol}
+                onChange={(e) => setDeploySymbol(e.target.value.toUpperCase())}
+                placeholder="MEMENTO"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono uppercase text-white placeholder-gray-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <div className="flex items-center justify-between">
+                <label htmlFor="dbd-admin" className="block text-gray-300">
+                  Owner / Admin Wallet (or Safe Multisig)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleFillAdminFromWallet}
+                  className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
+                >
+                  Use connected wallet
+                </button>
+              </div>
+              <input
+                id="dbd-admin"
+                type="text"
+                required
+                value={deployAdmin}
+                onChange={(e) => setDeployAdmin(e.target.value)}
+                placeholder="0x…"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="dbd-baseuri" className="block text-gray-300">
+                Metadata Base URI (optional — defaults to Virvi; change anytime as owner)
+              </label>
+              <input
+                id="dbd-baseuri"
+                type="text"
+                value={deployBaseUri}
+                onChange={(e) => setDeployBaseUri(e.target.value)}
+                placeholder="https://virvi.io/api/beats/metadata/ or ipfs://…/"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
+              />
+            </div>
+          </div>
+
+          {deployStep && (
+            <p role="status" className="rounded-lg border border-blue-800/70 bg-blue-950/40 px-3 py-2 text-blue-200">
+              {deployStep}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={deploying}
+              className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {deploying ? 'Deploying…' : 'Deploy Branded Contract from Wallet'}
+            </button>
+            <span className="text-[11px] text-gray-400">
+              Paid directly in gas by your wallet (~3.3M gas, typically &lt;$0.05 on Polygon / Base).
+            </span>
+          </div>
+        </form>
+      )}
+
       {/* Step 1: On-Chain Inspector Form */}
+      {wizardMode === 'import' && (
       <form
         onSubmit={handleInspect}
         className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-4 text-xs"
@@ -357,9 +597,10 @@ export function CustomContractsSection() {
           {inspecting ? 'Inspecting On-Chain…' : 'Inspect Contract On-Chain'}
         </button>
       </form>
+      )}
 
       {/* Step 2: Inspection Result + Trait Fallbacks + Save */}
-      {inspection && (
+      {wizardMode === 'import' && inspection && (
         <form
           onSubmit={handleImport}
           className="rounded-2xl border border-blue-900/70 bg-gray-900/80 p-5 space-y-4 text-xs"
@@ -645,6 +886,16 @@ export function CustomContractsSection() {
                         className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                       >
                         Approve in Wallet
+                      </button>
+                    )}
+                    {c.delegationVerified && data?.virviMinterAddress && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRevokeAccess(c)}
+                        className="rounded-lg border border-amber-800/70 bg-amber-950/30 px-3 py-1.5 font-medium text-amber-200 hover:bg-amber-950/60 disabled:opacity-50"
+                      >
+                        Revoke Virvi Access
                       </button>
                     )}
                     <button

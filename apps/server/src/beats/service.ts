@@ -7,7 +7,7 @@ import {
 } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { beatClaims, beatMintBatches, beats, beatScenes, dclWorldDestinations, mediaAssets, orgMembers, scenes, users } from '../db/schema.js'
+import { beatClaims, beatContracts, beatMintBatches, beats, beatScenes, dclWorldDestinations, mediaAssets, orgMembers, scenes, users } from '../db/schema.js'
 import type { Actor } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { BeatError } from './errors.js'
@@ -99,7 +99,13 @@ async function sceneIdsOf(beatId: string): Promise<string[]> {
   return rows.map((r) => r.sceneId)
 }
 
-/** PublicBeat for each row: its scenes, claim counts by status, and its image (the frozen copy once paid). */
+const EXPLORER_BY_CHAIN: Record<string, string> = {
+  polygon: 'https://polygonscan.com',
+  base: 'https://basescan.org',
+  'polygon-amoy': 'https://amoy.polygonscan.com',
+}
+
+/** PublicBeat for each row: its scenes, claim counts by status, custom contract summary, and its image (the frozen copy once paid). */
 async function toPublic(rows: BeatRow[]): Promise<PublicBeat[]> {
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
@@ -112,6 +118,11 @@ async function toPublic(rows: BeatRow[]): Promise<PublicBeat[]> {
     ? await db.select({ id: mediaAssets.id, url: mediaAssets.publicUrl }).from(mediaAssets).where(inArray(mediaAssets.id, mediaIds))
     : []
   const urlOf = new Map(media.map((m) => [m.id, m.url]))
+  const customIds = [...new Set(rows.map((r) => r.customContractId).filter((v): v is string => !!v))]
+  const customRows = customIds.length
+    ? await db.select().from(beatContracts).where(inArray(beatContracts.id, customIds))
+    : []
+  const customById = new Map(customRows.map((c) => [c.id, c] as const))
   // Claims waiting for a Send, per BEAT (fix round M-4)
   const now = new Date()
   const heldRows = await db.select({ beatId: beatClaims.beatId, n: sql<number>`count(*)::int` }).from(beatClaims)
@@ -124,6 +135,7 @@ async function toPublic(rows: BeatRow[]): Promise<PublicBeat[]> {
     const counts = { claimed: 0, minting: 0, minted: 0, failed: 0 }
     for (const c of countRows) if (c.beatId === r.id && c.status in counts) counts[c.status as keyof typeof counts] = c.n
     const waitingCount = countRows.find((c) => c.beatId === r.id && c.status === 'waiting')?.n ?? 0
+    const cc = r.customContractId ? customById.get(r.customContractId) ?? null : null
     return {
       id: r.id,
       chain: r.chain,
@@ -153,6 +165,22 @@ async function toPublic(rows: BeatRow[]): Promise<PublicBeat[]> {
       scheduledEndsAt: r.scheduledEndsAt?.toISOString() ?? null,
       location: locationOf(r),
       retired: beatRetired(r),
+      customContractId: r.customContractId ?? null,
+      externalTokenId: r.externalTokenId ?? null,
+      customContract: cc
+        ? {
+            id: cc.id,
+            name: cc.name,
+            symbol: cc.symbol,
+            address: cc.address,
+            chain: cc.chain,
+            standard: cc.standard,
+            origin: cc.origin,
+            distributionMode: cc.distributionMode,
+            delegationVerified: cc.delegationVerified,
+            explorerUrl: `${EXPLORER_BY_CHAIN[cc.chain] ?? 'https://polygonscan.com'}/address/${cc.address}`,
+          }
+        : null,
     }
   })
 }
@@ -278,6 +306,9 @@ export async function listClaimants(c: BeatCaller, beatId: string): Promise<Clai
   const scannerIds = [...new Set(claims.map((k) => k.scannedBy).filter((v): v is string => !!v))]
   const scanners = scannerIds.length ? await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, scannerIds)) : []
   const scannerName = new Map(scanners.map((u) => [u.id, u.name]))
+  const customChain = row.customContractId
+    ? (await db.select({ chain: beatContracts.chain }).from(beatContracts).where(eq(beatContracts.id, row.customContractId)).limit(1))[0]?.chain ?? row.chain
+    : row.chain
   return claims.map((k) => ({
     id: k.id,
     wallet: k.wallet,
@@ -285,9 +316,9 @@ export async function listClaimants(c: BeatCaller, beatId: string): Promise<Clai
     status: k.status,
     claimedAt: k.claimedAt?.toISOString() ?? null,
     mintedAt: k.mintedAt?.toISOString() ?? null,
-    txUrl: k.mintTx ? beatTxUrl(row.chain, k.mintTx) : null,
+    txUrl: k.mintTx ? beatTxUrl(customChain, k.mintTx) : null,
     reissued: k.reissuedAt !== null,
-    reissueTxUrl: k.reissueTx ? beatTxUrl(row.chain, k.reissueTx) : null,
+    reissueTxUrl: k.reissueTx ? beatTxUrl(customChain, k.reissueTx) : null,
     scanned: k.source === 'scan' || k.scannedBy ? { by: (k.scannedBy && scannerName.get(k.scannedBy)) || null } : null,
     bridgedSeconds: k.secondsBridged ?? 0,
   }))
@@ -512,6 +543,50 @@ async function lockScenes(tx: Tx, sceneIds: string[]) {
   for (const id of [...sceneIds].sort()) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`beat-scene:${id}`}))`)
 }
 
+const UINT_STR = /^\d+$/
+
+/** Resolves an optional customer-owned / imported attendance token contract for a BEAT (LIV-247). */
+async function resolveCustomContract(
+  c: BeatCaller,
+  customContractIdRaw: unknown,
+  externalTokenIdRaw: unknown,
+): Promise<{ customContractId: string | null; contractAddress: string | null; externalTokenId: string | null }> {
+  if (customContractIdRaw === undefined || customContractIdRaw === null || customContractIdRaw === '') {
+    return { customContractId: null, contractAddress: null, externalTokenId: null }
+  }
+  if (typeof customContractIdRaw !== 'string' || !UUID.test(customContractIdRaw)) {
+    throw new BeatError(400, 'bad_custom_contract', 'Pick a valid custom attendance token contract.')
+  }
+  const [cc] = await db
+    .select()
+    .from(beatContracts)
+    .where(and(eq(beatContracts.id, customContractIdRaw), c.admin ? sql`true` : eq(beatContracts.ownerUserId, c.userId)))
+    .limit(1)
+  if (!cc) {
+    throw new BeatError(404, 'bad_custom_contract', 'That custom contract was not found on your account.')
+  }
+  let externalTokenId: string | null = null
+  if (externalTokenIdRaw !== undefined && externalTokenIdRaw !== null && String(externalTokenIdRaw).trim() !== '') {
+    const raw = String(externalTokenIdRaw).trim()
+    if (!UINT_STR.test(raw)) {
+      throw new BeatError(400, 'bad_custom_contract', 'Token ID must be a non-negative integer.')
+    }
+    externalTokenId = raw
+  } else if (cc.defaultTokenId) {
+    externalTokenId = cc.defaultTokenId
+  }
+  const needsExplicitId =
+    cc.origin === 'external_imported' && (cc.standard === 'erc1155' || cc.distributionMode === 'vault_transfer')
+  if (needsExplicitId && !externalTokenId) {
+    throw new BeatError(
+      400,
+      'bad_custom_contract',
+      'Enter a token ID for this imported contract (or set a default token ID in Custom Contracts).',
+    )
+  }
+  return { customContractId: cc.id, contractAddress: cc.address, externalTokenId }
+}
+
 // ── Create ───────────────────────────────────────────────────────────────────
 
 export async function createBeat(c: BeatCaller, body: Body, now = new Date()): Promise<PublicBeat> {
@@ -533,6 +608,7 @@ export async function createBeat(c: BeatCaller, body: Body, now = new Date()): P
   const holdMints = parseHold(body.holdMints)
   const autoClaim = parseAutoClaim(body.autoClaim)
   const location = parseLocation(body.location)
+  const custom = await resolveCustomContract(c, body.customContractId, body.externalTokenId)
   const imageMediaId = await checkImage(c, body.imageMediaId)
 
   const row = await db.transaction(async (tx) => {
@@ -541,6 +617,9 @@ export async function createBeat(c: BeatCaller, body: Body, now = new Date()): P
     const [created] = await tx.insert(beats).values({
       chain, ownerUserId: c.userId, name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: minutes * 60, supplyCap, tradeable, walletRequired, allowedClaims, holdMints, autoClaim,
       ...location, locationLabel: await locationLabel(tx, location, sceneIds),
+      customContractId: custom.customContractId,
+      contractAddress: custom.contractAddress,
+      externalTokenId: custom.externalTokenId,
     }).returning()
     await tx.insert(beatScenes).values(sceneIds.map((sceneId) => ({ beatId: created.id, sceneId })))
     return created
@@ -600,6 +679,14 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
   // Read outside the transaction: it fetches the file, and must not hold the row lock meanwhile
   const imageChanged = has(body, 'imageMediaId') && body.imageMediaId !== seen.imageMediaId
   const newImage = imageChanged ? await checkImage(c, body.imageMediaId) : null
+  const customChanged = has(body, 'customContractId') || has(body, 'externalTokenId')
+  const newCustom = customChanged
+    ? await resolveCustomContract(
+        c,
+        has(body, 'customContractId') ? body.customContractId : seen.customContractId,
+        has(body, 'externalTokenId') ? body.externalTokenId : seen.externalTokenId,
+      )
+    : null
 
   const result = await db.transaction(async (tx) => {
     await lockBeat(tx, beatId)
@@ -617,6 +704,8 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
         holdMints: (v) => v === row.holdMints, autoClaim: (v) => v === row.autoClaim, supplyCap: (v) => v === row.supplyCap, minPresentMinutes: (v) => v === row.minPresentSeconds / 60,
         startsAt: (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)) && iso(new Date(v)) === iso(row.startsAt),
         endsAt: (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)) && iso(new Date(v)) === iso(row.endsAt),
+        customContractId: (v) => (v ?? null) === (row.customContractId ?? null),
+        externalTokenId: (v) => (v ?? null) === (row.externalTokenId ?? null),
       }
       const stored = (await tx.select({ sceneId: beatScenes.sceneId }).from(beatScenes).where(eq(beatScenes.beatId, row.id))).map((r) => r.sceneId).sort()
       same.sceneIds = () => !newScenes || JSON.stringify([...newScenes].sort()) === JSON.stringify(stored)
@@ -652,6 +741,9 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
       pinLat: row.pinLat, pinLng: row.pinLng, pinRadiusM: row.pinRadiusM,
     }
     if (paid && supplyCap !== row.supplyCap) throw locked('The supply is paid for. Add more supply instead.')
+    if (paid && newCustom && (newCustom.customContractId !== row.customContractId || newCustom.externalTokenId !== row.externalTokenId)) {
+      throw locked("The attendance token contract can't be changed after paying.")
+    }
     const imageMediaId = newImage ?? row.imageMediaId
     // The BEAT's scenes as they are now, read after the lock (another edit may have moved them since loadManageable)
     const sceneIds = newScenes ?? (await tx.select({ sceneId: beatScenes.sceneId }).from(beatScenes).where(eq(beatScenes.beatId, row.id))).map((r) => r.sceneId)
@@ -660,6 +752,7 @@ export async function updateBeat(c: BeatCaller, beatId: string, body: Body, now?
     const [updated] = await tx.update(beats).set({
       name, description, imageMediaId, startsAt, endsAt, minPresentSeconds: Math.round(minutes * 60), supplyCap, tradeable, walletRequired, allowedClaims, holdMints, autoClaim, updatedAt: t,
       ...location, locationLabel: await locationLabel(tx, location, sceneIds),
+      ...(newCustom ? { customContractId: newCustom.customContractId, contractAddress: newCustom.contractAddress, externalTokenId: newCustom.externalTokenId } : {}),
       // A stale copy (of the old image) never stands for the new one; it is frozen again right after the commit
       ...(imageChanged ? { imageUrl: null, artFailedAt: null, artAttempts: 0, artNextAttemptAt: null } : {}),
     }).where(eq(beats.id, row.id)).returning()

@@ -125,16 +125,21 @@ export function beatTopupCents(fromCap: number, toCap: number, p: BeatPriceSetti
   return beatPriceCents(toCap, p) - beatPriceCents(fromCap, p)
 }
 
-export function beatTxUrl(chain: BeatChain, hash: string): string {
-  return `${BEAT_CHAIN_INFO[chain].explorer}/tx/${hash}`
+function explorerBaseFor(chain: BeatChain | 'base'): string {
+  if (chain === 'base') return 'https://basescan.org'
+  return BEAT_CHAIN_INFO[chain].explorer
 }
 
-export function beatAddressUrl(chain: BeatChain, address: string): string {
-  return `${BEAT_CHAIN_INFO[chain].explorer}/address/${address}`
+export function beatTxUrl(chain: BeatChain | 'base', hash: string): string {
+  return `${explorerBaseFor(chain)}/tx/${hash}`
 }
 
-export function beatTokenUrl(chain: BeatChain, contract: string, tokenId: string): string {
-  return `${BEAT_CHAIN_INFO[chain].explorer}/token/${contract}?a=${tokenId}`
+export function beatAddressUrl(chain: BeatChain | 'base', address: string): string {
+  return `${explorerBaseFor(chain)}/address/${address}`
+}
+
+export function beatTokenUrl(chain: BeatChain | 'base', contract: string, tokenId: string): string {
+  return `${explorerBaseFor(chain)}/token/${contract}?a=${tokenId}`
 }
 
 /** Where a BEAT's event is: in its Virvi scenes (the default), online on another platform, or in person. */
@@ -219,6 +224,23 @@ export interface PublicBeat {
    * reissues it, visitors can't claim it and its cap can't be raised.
    */
   retired: boolean
+  /** LIV-247: Optional customer-owned branded or imported external attendance token contract. */
+  customContractId?: string | null
+  /** LIV-247: Explicit token ID on an imported ERC-1155/ERC-721 contract (when not auto-minted). */
+  externalTokenId?: string | null
+  /** LIV-247: Summary of the attached custom/branded contract, when set. */
+  customContract?: {
+    id: string
+    name: string
+    symbol: string
+    address: string
+    chain: BeatChain | 'base'
+    standard: 'erc1155' | 'erc721'
+    origin: 'virvi_branded' | 'external_imported'
+    distributionMode: 'delegated_mint' | 'vault_transfer'
+    delegationVerified: boolean
+    explorerUrl: string
+  } | null
 }
 
 /** What the host sees on a retired BEAT, and the message when they try to change it. */
