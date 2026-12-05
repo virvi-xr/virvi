@@ -42,6 +42,17 @@ describe('assertPublicHttpUrl', () => {
     'http://app.localhost/',
     'http://foo.railway.internal/',
     'http://db.internal/',
+    'http://printer.local/',
+    'http://router.home.arpa/',
+    'http://nas.lan/',
+    // IPv6 special-use & tunneling SSRF bypass ranges (Teredo, site-local, discard, doc, benchmarking, SIIT)
+    'http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/',
+    'http://[fec0::1]/',
+    'http://[100::1]/',
+    'http://[2001:db8::1]/',
+    'http://[2001:2::1]/',
+    'http://[::ffff:0:127.0.0.1]/',
+    'http://[::ffff:0:10.0.0.1]/',
     'ftp://example.com/',
     'not a url',
   ])('refuses %s', async (url) => {

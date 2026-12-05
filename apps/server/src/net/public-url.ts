@@ -61,13 +61,19 @@ function isPrivateV6(ip: string): boolean {
   const g = expandV6(ip)
   if (g.length !== 8 || g.some(Number.isNaN)) return true
   if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return true // :: and ::1
-  if ((g[0] & 0xfe00) === 0xfc00) return true // fc00::/7
-  if ((g[0] & 0xffc0) === 0xfe80) return true // fe80::/10
-  if ((g[0] & 0xff00) === 0xff00) return true // ff00::/8
-  // IPv4-mapped (::ffff:a.b.c.d) and deprecated IPv4-compatible (::a.b.c.d)
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true // 100::/64 discard-only (RFC 6666)
+  if ((g[0] & 0xfe00) === 0xfc00) return true // fc00::/7 unique local
+  if ((g[0] & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
+  if ((g[0] & 0xffc0) === 0xfec0) return true // fec0::/10 deprecated site-local (RFC 3879)
+  if ((g[0] & 0xff00) === 0xff00) return true // ff00::/8 multicast
+  if (g[0] === 0x2001 && g[1] === 0x0000) return true // 2001::/32 Teredo tunneling (RFC 4380)
+  if (g[0] === 0x2001 && g[1] === 0x0002 && g[2] === 0x0000) return true // 2001:2::/48 benchmarking (RFC 5180)
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true // 2001:db8::/32 documentation (RFC 3849)
+  // IPv4-mapped (::ffff:a.b.c.d), deprecated IPv4-compatible (::a.b.c.d), and SIIT IPv4-translated (::ffff:0:a.b.c.d)
   const mapped = g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff
   const compat = g.slice(0, 6).every((x) => x === 0)
-  if (mapped || compat) return isPrivateV4(v4Of(g[6], g[7]))
+  const translated = g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0
+  if (mapped || compat || translated) return isPrivateV4(v4Of(g[6], g[7]))
   // NAT64 (64:ff9b::/96, RFC 6052) and 6to4 (2002:a.b.c.d::/48) reach the IPv4 they carry: private if it is. A public
   // one stays allowed: DNS64 networks name every IPv4-only host this way, and it reaches nothing a plain IPv4 doesn't.
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return isPrivateV4(v4Of(g[6], g[7]))
@@ -97,7 +103,14 @@ export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = 
   if (opts.allowPrivate) return parsed
 
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal')) {
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.lan')
+  ) {
     throw new UnsafeUrlError('Host is not public')
   }
 

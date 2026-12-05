@@ -11,6 +11,7 @@ import {
   isStrictApiPath,
 } from '../src/middleware/security-headers.js'
 import { buildTrustProxy, isTrustedProxyPeer } from '../src/http/trust-proxy.js'
+import { redactPairingCode } from '../src/app.js'
 
 describe('global HTTP security headers', () => {
   let app: Awaited<ReturnType<typeof testApp>>
@@ -62,6 +63,8 @@ describe('global HTTP security headers', () => {
       '/studio/invite/secret-token',
       '/s/ar-space-code',
       '/proof/unknower',
+      '/contracts/share?t=secretShareToken',
+      '/contracts/vault?t=secretVaultToken',
     ]
 
     for (const url of sensitiveUrls) {
@@ -108,6 +111,17 @@ describe('global HTTP security headers', () => {
     expect(isSensitiveReferrerPath('/studio')).toBe(false)
     expect(isSensitiveReferrerPath('/proof/unknower')).toBe(true)
     expect(isSensitiveReferrerPath('/proofs')).toBe(false)
+    expect(isSensitiveReferrerPath('/contracts/share')).toBe(true)
+    expect(isSensitiveReferrerPath('/contracts/vault')).toBe(true)
+    expect(isSensitiveReferrerPath('/contracts')).toBe(false)
+
+    // Revocable contract & vault share tokens are redacted from server access logs
+    expect(redactPairingCode('/api/contracts/public/share/secretTok123')).toBe('/api/contracts/public/share/:token')
+    expect(redactPairingCode('/api/v1/contracts/public/share/secretTok123')).toBe('/api/v1/contracts/public/share/:token')
+    expect(redactPairingCode('/api/contracts/vaults/public/secretVaultTok456')).toBe('/api/contracts/vaults/public/:token')
+    expect(redactPairingCode('/api/v1/contracts/vaults/public/secretVaultTok456')).toBe('/api/v1/contracts/vaults/public/:token')
+    expect(redactPairingCode('/contracts/share?t=secretTok123&view=1')).toBe('/contracts/share?t=:token&view=1')
+    expect(redactPairingCode('/contracts/vault/?x=1&t=secretVaultTok456')).toBe('/contracts/vault/?x=1&t=:token')
   })
 
   it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {

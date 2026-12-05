@@ -144,6 +144,9 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
     // Virvi Proof challenge codes and short proof reference codes (LIV-270, LIV-273)
     .replace(/^(\/(?:api\/(?:v1\/)?proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
+    // Revocable split-contract & creator-vault share tokens in API paths and web query strings
+    .replace(/^(\/api\/(?:v1\/)?contracts\/(?:public\/share|vaults\/public)\/)[^/?#]+/, '$1:token')
+    .replace(/^(\/contracts\/(?:share|vault)\/?\?(?:[^#]*&)?t=)[^&#]*/, '$1:token')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

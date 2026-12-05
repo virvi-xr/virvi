@@ -60,6 +60,8 @@ const SENSITIVE_REFERRER_PREFIXES = [
   '/studio/invite',
   '/s',
   '/proof',
+  '/contracts/share',
+  '/contracts/vault',
 ]
 
 function matchesSegmentPrefix(pathname: string, prefix: string): boolean {
