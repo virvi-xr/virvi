@@ -7,6 +7,8 @@ import { useCommandCenterRoom, type CommandCenterStatus, type CommandCenterWorld
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Badge, PlatformBadge, Skeleton } from '@/components/ui'
+import { VerifyCollaboratorModal } from '@/components/proof/VerifyCollaboratorModal'
+import { formatHostVerificationLine } from '@/lib/proof-host-check'
 
 type ActionTab = 'message' | 'preset' | 'element'
 
@@ -30,6 +32,7 @@ export function EventLiveConsole({
     aggregate?: { totalVisitors?: number; worldCount: number; deployedCount: number }
   } | null>(null)
   const [loading, setLoading] = useState(true)
+  const [verifyOpen, setVerifyOpen] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const { connected: wsConnected, status: wsStatus, activityLog, setActivityLog, sendBroadcast } =
@@ -98,6 +101,13 @@ export function EventLiveConsole({
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <button
             type="button"
+            onClick={() => setVerifyOpen(true)}
+            className="rounded-md border border-blue-700 bg-blue-950/60 px-2.5 py-1 font-medium text-blue-200 hover:bg-blue-900/70 hover:text-white"
+          >
+            Verify Host / VIP
+          </button>
+          <button
+            type="button"
             onClick={() => void fetchStatus()}
             className="rounded-md border border-gray-700 px-2.5 py-1 text-gray-300 hover:border-gray-500 hover:text-white"
           >
@@ -111,6 +121,15 @@ export function EventLiveConsole({
           </Link>
         </div>
       </div>
+
+      <VerifyCollaboratorModal
+        open={verifyOpen}
+        onClose={() => setVerifyOpen(false)}
+        contextLabel={restStatus?.event?.name ? `Event Live Stage: ${restStatus.event.name}` : `Event Live Stage (${eventId})`}
+        platform="virvi-events"
+        defaultDescription="Confirming DJ, speaker, or VIP identity before granting live stage or stream access"
+        onVerified={(summary) => appendActivity(formatHostVerificationLine(summary))}
+      />
 
       {/* Linked spaces grid */}
       {worlds.length === 0 ? (

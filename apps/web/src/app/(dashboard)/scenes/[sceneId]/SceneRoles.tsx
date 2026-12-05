@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { ConfirmAction } from '@/components/ui'
+import { VerifyCollaboratorModal } from '@/components/proof/VerifyCollaboratorModal'
 import { areaFields, areaFromFields, areaLine, blankArea, type AreaFields, type EditArea } from '@/lib/edit-areas'
+import { formatHostVerificationLine, type HostVerificationSummary } from '@/lib/proof-host-check'
 
 type Role = 'cohost' | 'editor' | 'viewer'
 const LABEL: Record<Role, string> = { cohost: 'Co-host', editor: 'Editor', viewer: 'Viewer' }
@@ -50,6 +52,8 @@ export function SceneRoles({ sceneId }: { sceneId: string }) {
   /** The editor whose area is being set, and the fields */
   const [areaFor, setAreaFor] = useState<string | null>(null)
   const [areaEdit, setAreaEdit] = useState<AreaFields>(blankArea())
+  const [verifyOpen, setVerifyOpen] = useState(false)
+  const [lastVerified, setLastVerified] = useState<HostVerificationSummary | null>(null)
 
   const load = async () => {
     try {
@@ -81,8 +85,30 @@ export function SceneRoles({ sceneId }: { sceneId: string }) {
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h2 className="text-sm font-medium text-gray-300 mb-1">Roles</h2>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-medium text-gray-300">Roles</h2>
+        <button
+          type="button"
+          onClick={() => setVerifyOpen(true)}
+          className="rounded-md border border-blue-700 bg-blue-950/60 px-2.5 py-1 text-xs font-medium text-blue-200 hover:bg-blue-900/70 hover:text-white"
+        >
+          Verify Collaborator (Virvi Proof)
+        </button>
+      </div>
       <p className="text-xs text-gray-400 mb-4">Co-hosts can do everything except change the host or delete the scene. Editors manage content, everywhere or only inside an area you set (for tenants). Viewers see analytics. <a href="/docs/dashboard/roles-and-permissions/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">What each role can do</a></p>
+      {lastVerified && (
+        <div role="status" className="mb-3 rounded-md border border-emerald-700 bg-emerald-950/50 px-4 py-2 text-xs text-emerald-200">
+          {formatHostVerificationLine(lastVerified)}
+        </div>
+      )}
+      <VerifyCollaboratorModal
+        open={verifyOpen}
+        onClose={() => setVerifyOpen(false)}
+        contextLabel={`Space Roles (${sceneId.slice(0, 8)})`}
+        platform="virvi-spaces"
+        defaultDescription="Confirming collaborator identity before granting Space co-host or editor permissions"
+        onVerified={(summary) => setLastVerified(summary)}
+      />
       {error && <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
       {data && (
         <>

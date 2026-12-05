@@ -332,6 +332,7 @@ export interface ServerAssistedVerifyResponse {
   verification: import('@virvixr/proof-verify').VerificationResult
   recipientMatch: 'matched' | 'mismatch' | 'not_checked'
   challengeMatch: 'matched' | 'mismatch' | 'not_checked'
+  contentHashMatch?: 'matched' | 'mismatch' | 'not_checked'
   identity: {
     urn: string
     handle: string
@@ -343,6 +344,8 @@ export interface ServerAssistedVerifyResponse {
     continuityChainValid: boolean
     eventCount: number
     incidentCount: number
+    disputedBindingCount?: number
+    compromisedBindingCount?: number
   } | null
 }
 
