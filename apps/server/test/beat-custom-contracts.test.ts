@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Interface, zeroPadValue } from 'ethers'
+import {
+  buildCompensations,
+  setBeatContractInspectorForTest,
+  type ContractInspectionResult,
+} from '../src/beats/custom-contracts.js'
+import { rpcLogReader } from '../src/beats/holdings.js'
+import { resetDb } from './helpers/db.js'
+import { createUser, testApp, tokenFor } from './helpers/factories.js'
+
+const MEMENTO_ADDR = '0x1111111111111111111111111111111111111111'
+const PIT_PASS_ADDR = '0x2222222222222222222222222222222222222222'
+const VAULT_WALLET = '0x3333333333333333333333333333333333333333'
+const VIRVI_MINTER = '0x1643E8EBD286087E698a7A07358e826545C95A61'
+
+function makeExternalInspection(
+  overrides: Partial<ContractInspectionResult> = {},
+): ContractInspectionResult {
+  const capabilities = {
+    canCreateTokenOnChain: false,
+    canBatchMint: false,
+    hasOnChainMintedGuard: false,
+    hasReceiverGasGuard: false,
+    supportsSoulbound: false,
+    canCloseOnChain: false,
+    supportsReissue: false,
+    supportsAccessControl: false,
+    metadataHostedBy: 'external' as const,
+  }
+  return {
+    chain: 'polygon',
+    chainId: 137,
+    address: MEMENTO_ADDR,
+    explorerUrl: `https://polygonscan.com/address/${MEMENTO_ADDR}`,
+    virviMinterAddress: VIRVI_MINTER,
+    hasCode: true,
+    origin: 'external_imported',
+    standard: 'erc1155',
+    name: "Roustan's Memento",
+    symbol: 'MEMENTO',
+    ownerAddress: VAULT_WALLET,
+    recommendedDistributionMode: 'vault_transfer',
+    recommendedMintSignature: null,
+    capabilities,
+    compensations: buildCompensations(capabilities, 'vault_transfer'),
+    delegation: {
+      minterRoleGranted: null,
+      vaultApproved: true,
+      vaultTokenBalance: '250',
+    },
+    tokenPreview: {
+      rawUri: 'ipfs://QmExample/{id}.json',
+      resolvedUrl: 'https://ipfs.io/ipfs/QmExample/0000000000000000000000000000000000000000000000000000000000000001.json',
+      name: 'Live Bodypaint Memento',
+      description: null, // missing trait!
+      image: 'https://ipfs.io/ipfs/QmImg',
+      attributesCount: 2,
+      missingTraits: ['description'],
+    },
+    ...overrides,
+  }
+}
+
+describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+
+  beforeEach(async () => {
+    await resetDb()
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    setBeatContractInspectorForTest(null)
+    await app.close()
+  })
+
+  it('inspects, imports, re-verifies delegation, updates fallback traits, and isolates external contracts across users', async () => {
+    const organizer = await createUser({ displayName: 'Roustan' })
+    const outsider = await createUser({ displayName: 'Outsider' })
+    const orgJwt = tokenFor(organizer)
+    const outJwt = tokenFor(outsider)
+
+    let vaultApprovedState = false
+    setBeatContractInspectorForTest(async (chain, address, opts) => {
+      if (address.toLowerCase() === PIT_PASS_ADDR.toLowerCase()) {
+        const caps = {
+          canCreateTokenOnChain: false,
+          canBatchMint: false,
+          hasOnChainMintedGuard: false,
+          hasReceiverGasGuard: false,
+          supportsSoulbound: false,
+          canCloseOnChain: false,
+          supportsReissue: false,
+          supportsAccessControl: true,
+          metadataHostedBy: 'external' as const,
+        }
+        return makeExternalInspection({
+          chain,
+          address: PIT_PASS_ADDR,
+          name: "Old Guy's Pit Pass",
+          symbol: 'PITPASS',
+          standard: 'erc721',
+          recommendedDistributionMode: 'delegated_mint',
+          recommendedMintSignature: 'safeMint(address)',
+          capabilities: caps,
+          compensations: buildCompensations(caps, 'delegated_mint'),
+          delegation: { minterRoleGranted: true, vaultApproved: null, vaultTokenBalance: null },
+        })
+      }
+      return makeExternalInspection({
+        chain,
+        address,
+        delegation: {
+          minterRoleGranted: null,
+          vaultApproved: vaultApprovedState,
+          vaultTokenBalance: opts?.vaultWallet ? '250' : null,
+        },
+      })
+    })
+
+    // 1. Live inspect detects ERC-1155, missing 'description' trait, vault balance, and Virvi compensations
+    const inspectRes = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts/inspect',
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: { chain: 'polygon', address: MEMENTO_ADDR, tokenId: '1', vaultWallet: VAULT_WALLET },
+    })
+    expect(inspectRes.statusCode).toBe(200)
+    const ins = inspectRes.json().inspection
+    expect(ins.standard).toBe('erc1155')
+    expect(ins.recommendedDistributionMode).toBe('vault_transfer')
+    expect(ins.tokenPreview.missingTraits).toEqual(['description'])
+    expect(ins.compensations.some((c: string) => c.includes('balanceOf'))).toBe(true)
+
+    // 2. Import Memento in vault_transfer mode with Virvi fallback description for missing trait
+    const importRes = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: {
+        chain: 'polygon',
+        address: MEMENTO_ADDR,
+        distributionMode: 'vault_transfer',
+        vaultWallet: VAULT_WALLET,
+        defaultTokenId: '1',
+        metadataOverrides: {
+          fallbackDescription: 'Awarded for attending live bodypainting in Decentraland.',
+        },
+      },
+    })
+    expect(importRes.statusCode).toBe(201)
+    const memento = importRes.json().contract
+    expect(memento.name).toBe("Roustan's Memento")
+    expect(memento.delegationVerified).toBe(false)
+    expect(memento.metadataOverrides.fallbackDescription).toContain('live bodypainting')
+
+    // 3. Organizer approves setApprovalForAll on-chain -> verify-delegation flips delegationVerified to true
+    vaultApprovedState = true
+    const verifyRes = await app.inject({
+      method: 'POST',
+      url: `/api/beats/contracts/${memento.id}/verify-delegation`,
+      headers: { authorization: `Bearer ${orgJwt}` },
+    })
+    expect(verifyRes.statusCode).toBe(200)
+    expect(verifyRes.json().contract.delegationVerified).toBe(true)
+
+    // 4. Import ERC-721 Pit Pass in delegated_mint mode
+    const pitRes = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: {
+        chain: 'polygon',
+        address: PIT_PASS_ADDR,
+        distributionMode: 'delegated_mint',
+        mintFunctionSignature: 'safeMint(address)',
+      },
+    })
+    expect(pitRes.statusCode).toBe(201)
+    expect(pitRes.json().contract.standard).toBe('erc721')
+    expect(pitRes.json().contract.delegationVerified).toBe(true)
+
+    // 5. Outsider cannot see or mutate organizer's imported contracts
+    const outList = (
+      await app.inject({ method: 'GET', url: '/api/beats/contracts', headers: { authorization: `Bearer ${outJwt}` } })
+    ).json()
+    expect(outList.contracts).toHaveLength(0)
+
+    const outDel = await app.inject({
+      method: 'DELETE',
+      url: `/api/beats/contracts/${memento.id}`,
+      headers: { authorization: `Bearer ${outJwt}` },
+    })
+    expect(outDel.statusCode).toBe(404)
+
+    // 6. Organizer can update overrides & delete unused imported contract
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${memento.id}`,
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: { defaultTokenId: '2', metadataOverrides: { fallbackName: 'Memento #2' } },
+    })
+    expect(patchRes.statusCode).toBe(200)
+    expect(patchRes.json().contract.defaultTokenId).toBe('2')
+
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/beats/contracts/${memento.id}`,
+      headers: { authorization: `Bearer ${orgJwt}` },
+    })
+    expect(delRes.statusCode).toBe(204)
+  })
+
+  it('indexes ERC-721 Transfer logs alongside ERC-1155 in rpcLogReader without misreading 3-topic ERC-20 logs', async () => {
+    const erc721 = new Interface(['event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)'])
+    const erc20 = new Interface(['event Transfer(address indexed from, address indexed to, uint256 value)'])
+    const topic = erc721.getEvent('Transfer')!.topicHash
+
+    const fakeProvider = {
+      getBlockNumber: async () => 100,
+      getTransactionReceipt: async () => null,
+      getLogs: async () => [
+        // Valid 4-topic ERC-721 mint (tokenId = 42)
+        {
+          address: PIT_PASS_ADDR,
+          blockNumber: 50,
+          topics: [topic, zeroPadValue('0x0000000000000000000000000000000000000000', 32), zeroPadValue(VAULT_WALLET, 32), zeroPadValue('0x2a', 32)],
+          data: '0x',
+        },
+        // 3-topic ERC-20 Transfer (must be ignored!)
+        {
+          address: PIT_PASS_ADDR,
+          blockNumber: 51,
+          topics: [erc20.getEvent('Transfer')!.topicHash, zeroPadValue(VAULT_WALLET, 32), zeroPadValue(VIRVI_MINTER, 32)],
+          data: zeroPadValue('0x64', 32),
+        },
+      ],
+    } as any
+
+    const reader = rpcLogReader(fakeProvider)
+    const events = await reader.transfers(PIT_PASS_ADDR, 1, 100)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      contract: PIT_PASS_ADDR.toLowerCase(),
+      to: VAULT_WALLET,
+      tokenId: 42n,
+      value: 1n,
+      blockNumber: 50,
+    })
+  })
+})

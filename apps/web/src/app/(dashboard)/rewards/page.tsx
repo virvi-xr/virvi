@@ -32,7 +32,9 @@ function RewardsHub() {
 
   const tab = parseRewardTab(searchParams.get('tab'))
   const selectedId = searchParams.get('id')
-  const beatSub = searchParams.get('sub') === 'collected' ? 'collected' : 'hosting'
+  const rawBeatSub = searchParams.get('sub')
+  const beatSub: 'hosting' | 'collected' | 'contracts' =
+    rawBeatSub === 'collected' ? 'collected' : rawBeatSub === 'contracts' ? 'contracts' : 'hosting'
   const raffleScene = searchParams.get('scene')
   const [showCreate, setShowCreate] = useState(() => searchParams.get('create') === '1')
 

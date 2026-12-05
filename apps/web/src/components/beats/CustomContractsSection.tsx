@@ -1,0 +1,753 @@
+'use client'
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useApi } from '@/lib/api'
+import { shortAddr } from '@/lib/contracts'
+import {
+  sendSetApprovalForAllTx,
+  type BeatContractView,
+  type ContractInspectionResult,
+  type CustomBeatChain,
+  type CustomBeatContractsListResponse,
+  type CustomBeatDistributionMode,
+} from '@/lib/beat-contracts'
+
+export function CustomContractsSection() {
+  const api = useApi()
+  const [data, setData] = useState<CustomBeatContractsListResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  // Inspector / Import wizard state
+  const [chain, setChain] = useState<CustomBeatChain>('polygon')
+  const [address, setAddress] = useState('')
+  const [tokenId, setTokenId] = useState('')
+  const [vaultWallet, setVaultWallet] = useState('')
+  const [inspecting, setInspecting] = useState(false)
+  const [inspection, setInspection] = useState<ContractInspectionResult | null>(null)
+
+  // Import configuration state (populated after inspection)
+  const [customName, setCustomName] = useState('')
+  const [distributionMode, setDistributionMode] = useState<CustomBeatDistributionMode>('vault_transfer')
+  const [mintSig, setMintSig] = useState('')
+  const [fallbackName, setFallbackName] = useState('')
+  const [fallbackDescription, setFallbackDescription] = useState('')
+  const [fallbackImageUrl, setFallbackImageUrl] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  // Per-contract action state
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editFallbackName, setEditFallbackName] = useState('')
+  const [editFallbackDesc, setEditFallbackDesc] = useState('')
+  const [editFallbackImg, setEditFallbackImg] = useState('')
+  const [editDefaultTokenId, setEditDefaultTokenId] = useState('')
+  const [copiedMinter, setCopiedMinter] = useState(false)
+
+  const loadContracts = useCallback(async () => {
+    try {
+      setError(null)
+      const res = await api.listCustomBeatContracts()
+      setData(res)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load custom attendance token contracts.')
+    } finally {
+      setLoading(false)
+    }
+  }, [api])
+
+  useEffect(() => {
+    void loadContracts()
+  }, [loadContracts])
+
+  async function handleInspect(e: FormEvent) {
+    e.preventDefault()
+    setInspecting(true)
+    setError(null)
+    setNotice(null)
+    setInspection(null)
+    try {
+      const res = await api.inspectCustomBeatContract({
+        chain,
+        address: address.trim(),
+        tokenId: tokenId.trim() || undefined,
+        vaultWallet: vaultWallet.trim() || undefined,
+      })
+      const ins = res.inspection
+      setInspection(ins)
+      setCustomName(ins.name)
+      setDistributionMode(ins.recommendedDistributionMode)
+      setMintSig(
+        ins.recommendedMintSignature ||
+          (ins.standard === 'erc1155' ? 'mint(address,uint256,uint256,bytes)' : 'safeMint(address)'),
+      )
+      setFallbackName(ins.tokenPreview?.name ?? '')
+      setFallbackDescription(ins.tokenPreview?.description ?? '')
+      setFallbackImageUrl(ins.tokenPreview?.image ?? '')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to inspect contract on-chain.')
+    } finally {
+      setInspecting(false)
+    }
+  }
+
+  async function handleImport(e: FormEvent) {
+    e.preventDefault()
+    if (!inspection) return
+    setSaving(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.importCustomBeatContract({
+        chain: inspection.chain,
+        address: inspection.address,
+        name: customName.trim() || inspection.name,
+        distributionMode,
+        mintFunctionSignature: distributionMode === 'delegated_mint' ? mintSig : undefined,
+        vaultWallet: distributionMode === 'vault_transfer' ? vaultWallet.trim() : undefined,
+        defaultTokenId: tokenId.trim() || undefined,
+        metadataOverrides: {
+          fallbackName: fallbackName.trim() || undefined,
+          fallbackDescription: fallbackDescription.trim() || undefined,
+          fallbackImageUrl: fallbackImageUrl.trim() || undefined,
+        },
+      })
+      setNotice(`Imported ${customName.trim() || inspection.name}! You can verify permissions and use it across your Virvi scenes.`)
+      setInspection(null)
+      setAddress('')
+      setTokenId('')
+      setVaultWallet('')
+      await loadContracts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save imported contract.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleApproveVaultInWallet(c: { chainId: number; address: string }, contractId?: string) {
+    const operator = data?.virviMinterAddress
+    if (!operator) {
+      setError('Virvi dispenser address is not configured on this server.')
+      return
+    }
+    setBusyId(contractId ?? 'inspect-approve')
+    setError(null)
+    setNotice(null)
+    try {
+      const txHash = await sendSetApprovalForAllTx({
+        chainId: c.chainId,
+        contractAddress: c.address,
+        operatorAddress: operator,
+      })
+      setNotice(
+        `Approval transaction submitted (${txHash.slice(0, 10)}…). Wait ~5 seconds for confirmation, then click Re-check Permissions.`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Wallet approval was cancelled or failed.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleVerify(id: string) {
+    setBusyId(id)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.verifyCustomBeatContractDelegation(id)
+      setNotice(
+        res.contract.delegationVerified
+          ? `Verified! Virvi is authorized to distribute tokens from ${res.contract.name}.`
+          : res.contract.lastError || 'Delegation not detected on-chain yet.',
+      )
+      await loadContracts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify delegation on-chain.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  function startEdit(c: BeatContractView) {
+    setEditingId(c.id)
+    setEditDefaultTokenId(c.defaultTokenId ?? '')
+    setEditFallbackName(c.metadataOverrides.fallbackName ?? '')
+    setEditFallbackDesc(c.metadataOverrides.fallbackDescription ?? '')
+    setEditFallbackImg(c.metadataOverrides.fallbackImageUrl ?? '')
+  }
+
+  async function handleSaveEdit(e: FormEvent, id: string) {
+    e.preventDefault()
+    setBusyId(id)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.updateCustomBeatContract(id, {
+        defaultTokenId: editDefaultTokenId.trim() || null,
+        metadataOverrides: {
+          fallbackName: editFallbackName.trim() || undefined,
+          fallbackDescription: editFallbackDesc.trim() || undefined,
+          fallbackImageUrl: editFallbackImg.trim() || undefined,
+        },
+      })
+      setNotice('Updated fallback display traits and default token ID.')
+      setEditingId(null)
+      await loadContracts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update contract settings.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function handleDelete(id: string, name: string) {
+    setBusyId(id)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.deleteCustomBeatContract(id)
+      setNotice(`Removed ${name}.`)
+      await loadContracts()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to remove contract.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function copyMinterAddress() {
+    if (!data?.virviMinterAddress) return
+    try {
+      await navigator.clipboard.writeText(data.virviMinterAddress)
+      setCopiedMinter(true)
+      setTimeout(() => setCopiedMinter(false), 1800)
+    } catch {
+      // ignore clipboard errors
+    }
+  }
+
+  const contracts = data?.contracts ?? []
+  const mintOptions = (data?.supportedMintSignatures ?? []).filter(
+    (s) => !inspection || s.standard === inspection.standard,
+  )
+
+  return (
+    <div className="space-y-6">
+      {error && (
+        <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="rounded-xl border border-emerald-800 bg-emerald-950/50 p-3.5 text-sm text-emerald-200">
+          {notice}
+        </p>
+      )}
+
+      {/* Intro + Virvi Dispenser Address */}
+      <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h2 className="text-base font-semibold text-white">Custom &amp; Imported Attendance Token Contracts</h2>
+            <p className="mt-1 text-xs leading-relaxed text-gray-300">
+              Bring your own ERC-1155 or ERC-721 contract (like a custom Memento, Pit Pass, or branded collection) so
+              visitors can collect it automatically in your scenes just like a Virvi BEAT. Virvi inspects your contract
+              on-chain, automatically compensates for missing BEAT safety traits, and never holds owner keys.
+            </p>
+          </div>
+          {data?.virviMinterAddress && (
+            <div className="rounded-xl border border-gray-800 bg-gray-950/80 px-3.5 py-2.5 text-xs">
+              <p className="text-[10px] uppercase tracking-wide text-gray-400">Virvi Minter / Dispenser Address</p>
+              <div className="mt-1 flex items-center gap-2">
+                <code className="font-mono text-gray-200">{shortAddr(data.virviMinterAddress)}</code>
+                <button
+                  type="button"
+                  onClick={copyMinterAddress}
+                  className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] font-medium text-gray-200 hover:bg-gray-700"
+                >
+                  {copiedMinter ? 'Copied ✓' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Step 1: On-Chain Inspector Form */}
+      <form
+        onSubmit={handleInspect}
+        className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-4 text-xs"
+      >
+        <div>
+          <h3 className="text-sm font-semibold text-white">Import an Existing Contract</h3>
+          <p className="mt-0.5 text-xs text-gray-400">
+            Enter your contract address to auto-detect ERC-1155 / ERC-721 capabilities, token artwork, missing traits,
+            and delegation status.
+          </p>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-4">
+          <div>
+            <label htmlFor="cbc-chain" className="block text-gray-300">
+              Chain
+            </label>
+            <select
+              id="cbc-chain"
+              value={chain}
+              onChange={(e) => setChain(e.target.value as CustomBeatChain)}
+              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
+            >
+              <option value="polygon">Polygon</option>
+              <option value="base">Base</option>
+              <option value="polygon-amoy">Polygon Amoy (Testnet)</option>
+            </select>
+          </div>
+          <div className="sm:col-span-3">
+            <label htmlFor="cbc-address" className="block text-gray-300">
+              Contract Address (0x…)
+            </label>
+            <input
+              id="cbc-address"
+              type="text"
+              required
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder="0x…"
+              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="cbc-token-id" className="block text-gray-300">
+              Sample / Default Token ID (optional, for ERC-1155 preview)
+            </label>
+            <input
+              id="cbc-token-id"
+              type="text"
+              value={tokenId}
+              onChange={(e) => setTokenId(e.target.value)}
+              placeholder="e.g. 1"
+              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
+            />
+          </div>
+          <div>
+            <label htmlFor="cbc-vault" className="block text-gray-300">
+              Holder / Vault Wallet (optional — for Pre-Minted Inventory mode)
+            </label>
+            <input
+              id="cbc-vault"
+              type="text"
+              value={vaultWallet}
+              onChange={(e) => setVaultWallet(e.target.value)}
+              placeholder="0x… wallet holding pre-minted copies"
+              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
+            />
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={inspecting || !address.trim()}
+          className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+        >
+          {inspecting ? 'Inspecting On-Chain…' : 'Inspect Contract On-Chain'}
+        </button>
+      </form>
+
+      {/* Step 2: Inspection Result + Trait Fallbacks + Save */}
+      {inspection && (
+        <form
+          onSubmit={handleImport}
+          className="rounded-2xl border border-blue-900/70 bg-gray-900/80 p-5 space-y-4 text-xs"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold text-white">{inspection.name}</h3>
+                {inspection.symbol && (
+                  <span className="font-mono text-xs text-gray-400">({inspection.symbol})</span>
+                )}
+                <span className="rounded-full border border-blue-800 bg-blue-950/70 px-2.5 py-0.5 font-mono text-[10px] uppercase text-blue-200">
+                  {inspection.standard}
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${
+                    inspection.origin === 'virvi_branded'
+                      ? 'border-emerald-700 bg-emerald-950/60 text-emerald-200'
+                      : 'border-purple-700 bg-purple-950/60 text-purple-200'
+                  }`}
+                >
+                  {inspection.origin === 'virvi_branded' ? 'VirviBeat Compatible' : 'External Contract'}
+                </span>
+              </div>
+              <a
+                href={inspection.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-block font-mono text-[11px] text-blue-300 underline underline-offset-2 hover:text-white"
+              >
+                {inspection.address} ↗
+              </a>
+            </div>
+            {inspection.tokenPreview?.image && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={inspection.tokenPreview.image}
+                alt={inspection.tokenPreview.name || inspection.name}
+                className="h-14 w-14 rounded-xl border border-gray-700 object-cover"
+              />
+            )}
+          </div>
+
+          {/* Capability Compensations */}
+          {inspection.compensations.length > 0 && (
+            <div className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-3.5 space-y-1.5">
+              <p className="font-semibold text-amber-200">
+                How Virvi Compensates for Missing BEAT Traits
+              </p>
+              <ul className="list-disc pl-4 space-y-1 text-gray-300">
+                {inspection.compensations.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Missing Metadata Warning */}
+          {inspection.tokenPreview && inspection.tokenPreview.missingTraits.length > 0 && (
+            <div className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-cyan-100">
+              Missing on-chain metadata traits detected:{' '}
+              <strong className="text-white">{inspection.tokenPreview.missingTraits.join(', ')}</strong>. Fill in the
+              Virvi fallback display fields below so your token renders cleanly in scenes and collections.
+            </div>
+          )}
+
+          {/* Configuration fields */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="imp-name" className="block text-gray-300">
+                Display Name in Virvi
+              </label>
+              <input
+                id="imp-name"
+                type="text"
+                required
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="imp-mode" className="block text-gray-300">
+                Distribution Mode
+              </label>
+              <select
+                id="imp-mode"
+                value={distributionMode}
+                onChange={(e) => setDistributionMode(e.target.value as CustomBeatDistributionMode)}
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
+              >
+                <option value="vault_transfer">Pre-Minted Inventory (setApprovalForAll — works with any contract)</option>
+                <option value="delegated_mint">Delegated Minting (grant MINTER_ROLE to Virvi)</option>
+              </select>
+            </div>
+          </div>
+
+          {distributionMode === 'delegated_mint' ? (
+            <div className="space-y-2">
+              <label htmlFor="imp-sig" className="block text-gray-300">
+                Mint Function Signature
+              </label>
+              <select
+                id="imp-sig"
+                value={mintSig}
+                onChange={(e) => setMintSig(e.target.value)}
+                className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white"
+              >
+                {mintOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-gray-400">
+                Status:{' '}
+                {inspection.delegation.minterRoleGranted ? (
+                  <span className="text-emerald-300">✓ Virvi minter holds MINTER_ROLE</span>
+                ) : (
+                  <span className="text-amber-300">
+                    Grant MINTER_ROLE to {inspection.virviMinterAddress ?? 'Virvi minter'} on-chain (revocable anytime).
+                  </span>
+                )}
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-3.5 space-y-2">
+              <label htmlFor="imp-vault" className="block text-gray-300">
+                Holder / Vault Wallet Address (0x…)
+              </label>
+              <input
+                id="imp-vault"
+                type="text"
+                required
+                value={vaultWallet}
+                onChange={(e) => setVaultWallet(e.target.value)}
+                placeholder="0x…"
+                className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-white"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-gray-400">
+                  {inspection.delegation.vaultApproved ? (
+                    <span className="text-emerald-300">✓ setApprovalForAll active</span>
+                  ) : (
+                    <span className="text-amber-300">Not approved yet — approve Virvi dispenser from your vault wallet</span>
+                  )}
+                  {inspection.delegation.vaultTokenBalance !== null && (
+                    <> · Inventory: <strong className="text-white">{inspection.delegation.vaultTokenBalance}</strong></>
+                  )}
+                </span>
+                {!inspection.delegation.vaultApproved && data?.virviMinterAddress && (
+                  <button
+                    type="button"
+                    disabled={busyId === 'inspect-approve'}
+                    onClick={() => handleApproveVaultInWallet(inspection)}
+                    className="rounded-lg border border-blue-700 bg-blue-950/70 px-2.5 py-1 font-semibold text-blue-200 hover:bg-blue-900"
+                  >
+                    {busyId === 'inspect-approve' ? 'Waiting for wallet…' : 'Approve Virvi Dispenser in Wallet'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Fallback Display Metadata (Compensating for Missing Traits) */}
+          <div className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/50 p-3.5">
+            <p className="font-semibold text-gray-200">Virvi Fallback Metadata (used if on-chain traits are missing)</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="imp-fb-name" className="block text-gray-300">
+                  Fallback Token Title (optional)
+                </label>
+                <input
+                  id="imp-fb-name"
+                  type="text"
+                  value={fallbackName}
+                  onChange={(e) => setFallbackName(e.target.value)}
+                  placeholder="e.g. Live Pit Pass"
+                  className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="imp-fb-img" className="block text-gray-300">
+                  Fallback Image URL (https:// or ipfs://, optional)
+                </label>
+                <input
+                  id="imp-fb-img"
+                  type="text"
+                  value={fallbackImageUrl}
+                  onChange={(e) => setFallbackImageUrl(e.target.value)}
+                  placeholder="https://… or ipfs://…"
+                  className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
+                />
+              </div>
+            </div>
+            <div>
+              <label htmlFor="imp-fb-desc" className="block text-gray-300">
+                Fallback Description (optional)
+              </label>
+              <textarea
+                id="imp-fb-desc"
+                rows={2}
+                value={fallbackDescription}
+                onChange={(e) => setFallbackDescription(e.target.value)}
+                placeholder="Shown in scenes & collections if the external contract omits a description"
+                className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : 'Save Imported Contract'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspection(null)}
+              className="rounded-lg bg-gray-800 px-3.5 py-2 text-gray-300 hover:bg-gray-700"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Saved Imported Contracts */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold text-white">Your Connected Contracts ({contracts.length})</h3>
+        {loading ? (
+          <div className="h-24 animate-pulse rounded-xl border border-gray-800 bg-gray-900/50" />
+        ) : contracts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-gray-800 bg-gray-900/40 p-6 text-center text-xs text-gray-400">
+            No custom attendance token contracts imported yet. Paste any Polygon or Base ERC-1155 / ERC-721 address
+            above to inspect and connect it.
+          </div>
+        ) : (
+          contracts.map((c) => {
+            const isBusy = busyId === c.id
+            const isEditing = editingId === c.id
+            return (
+              <article key={c.id} className="rounded-2xl border border-gray-800 bg-gray-900/60 p-4 space-y-3 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-semibold text-white">{c.name}</h4>
+                      {c.symbol && <span className="font-mono text-gray-400">({c.symbol})</span>}
+                      <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 font-mono text-[10px] uppercase text-gray-200">
+                        {c.standard} · {c.chain}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                          c.delegationVerified
+                            ? 'border-emerald-800 bg-emerald-950/60 text-emerald-300'
+                            : 'border-amber-800 bg-amber-950/60 text-amber-200'
+                        }`}
+                      >
+                        {c.delegationVerified ? 'Authorized ✓' : 'Pending Permission'}
+                      </span>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-gray-400">
+                      <a href={c.explorerUrl} target="_blank" rel="noreferrer" className="text-blue-300 hover:text-white underline">
+                        {c.address} ↗
+                      </a>
+                      {' · '}
+                      {c.distributionMode === 'vault_transfer'
+                        ? `Vault transfer from ${c.vaultWallet ? shortAddr(c.vaultWallet) : 'unset'}`
+                        : `Delegated mint (${c.mintFunctionSignature ?? 'custom'})`}
+                      {c.defaultTokenId ? ` · Token #${c.defaultTokenId}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {c.distributionMode === 'vault_transfer' && !c.delegationVerified && data?.virviMinterAddress && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleApproveVaultInWallet(c, c.id)}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                      >
+                        Approve in Wallet
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleVerify(c.id)}
+                      className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                    >
+                      {isBusy ? 'Checking…' : 'Re-check Permissions'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => (isEditing ? setEditingId(null) : startEdit(c))}
+                      className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-gray-300 hover:border-gray-700 hover:text-white"
+                    >
+                      {isEditing ? 'Close' : 'Fallback Traits'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleDelete(c.id, c.name)}
+                      className="rounded-lg border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-gray-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                {c.lastError && !c.delegationVerified && (
+                  <p className="rounded-lg border border-amber-900/60 bg-amber-950/20 px-3 py-2 text-[11px] text-amber-200">
+                    {c.lastError}
+                  </p>
+                )}
+
+                {isEditing && (
+                  <form
+                    onSubmit={(e) => handleSaveEdit(e, c.id)}
+                    className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/80 p-3.5"
+                  >
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor={`ed-tid-${c.id}`} className="block text-gray-300">
+                          Default Token ID
+                        </label>
+                        <input
+                          id={`ed-tid-${c.id}`}
+                          type="text"
+                          value={editDefaultTokenId}
+                          onChange={(e) => setEditDefaultTokenId(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 font-mono text-white"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`ed-name-${c.id}`} className="block text-gray-300">
+                          Fallback Token Title
+                        </label>
+                        <input
+                          id={`ed-name-${c.id}`}
+                          type="text"
+                          value={editFallbackName}
+                          onChange={(e) => setEditFallbackName(e.target.value)}
+                          className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor={`ed-img-${c.id}`} className="block text-gray-300">
+                        Fallback Image URL
+                      </label>
+                      <input
+                        id={`ed-img-${c.id}`}
+                        type="text"
+                        value={editFallbackImg}
+                        onChange={(e) => setEditFallbackImg(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`ed-desc-${c.id}`} className="block text-gray-300">
+                        Fallback Description
+                      </label>
+                      <textarea
+                        id={`ed-desc-${c.id}`}
+                        rows={2}
+                        value={editFallbackDesc}
+                        onChange={(e) => setEditFallbackDesc(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={isBusy}
+                      className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
+                    >
+                      Save Settings
+                    </button>
+                  </form>
+                )}
+              </article>
+            )
+          })
+        )}
+      </section>
+    </div>
+  )
+}

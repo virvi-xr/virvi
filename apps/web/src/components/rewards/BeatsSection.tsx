@@ -10,13 +10,14 @@ import { EmptyState, Skeleton } from '@/components/ui'
 import { MedalIcon, PlusIcon } from '@/components/icons'
 import { BeatBadges, BeatsGate } from '@/components/beats/BeatBits'
 import { CollectedBeats } from '@/components/beats/CollectedBeats'
+import { CustomContractsSection } from '@/components/beats/CustomContractsSection'
 import BeatDetailPage from '@/app/(dashboard)/beats/[beatId]/client'
 
 const NEW_BEAT_CLASS = 'clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover'
 
 /**
  * BEATs section mounted inside `/rewards?tab=beats` (IA-5 / LIV-264).
- * Defaults to Hosting inside the Creator Workspace while keeping Collected one click away.
+ * Defaults to Hosting inside the Creator Workspace while keeping Collected and Custom Contracts one click away.
  */
 export function BeatsSection({
   selectedId,
@@ -24,8 +25,8 @@ export function BeatsSection({
   onSubTabChange,
 }: {
   selectedId?: string | null
-  subTab: 'hosting' | 'collected'
-  onSubTabChange: (sub: 'hosting' | 'collected') => void
+  subTab: 'hosting' | 'collected' | 'contracts'
+  onSubTabChange: (sub: 'hosting' | 'collected' | 'contracts') => void
 }) {
   if (selectedId) return <BeatDetailPage />
 
@@ -33,7 +34,7 @@ export function BeatsSection({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-xs" role="tablist" aria-label="BEATs view" onKeyDown={rovingKeys}>
-          {([['Hosting', 'hosting'], ['Collected', 'collected']] as const).map(([label, value], i) => (
+          {([['Hosting', 'hosting'], ['Collected', 'collected'], ['Custom Contracts', 'contracts']] as const).map(([label, value], i) => (
             <button
               key={value}
               type="button"
@@ -56,6 +57,8 @@ export function BeatsSection({
 
       {subTab === 'collected' ? (
         <BeatsGate>{() => <CollectedBeats />}</BeatsGate>
+      ) : subTab === 'contracts' ? (
+        <CustomContractsSection />
       ) : (
         <BeatsGate>{(a) => <HostedBeatList availability={a} />}</BeatsGate>
       )}

@@ -1,4 +1,4 @@
-import { ZeroAddress, type JsonRpcProvider } from 'ethers'
+import { Interface, ZeroAddress, type JsonRpcProvider } from 'ethers'
 import { and, eq, isNotNull, sql } from 'drizzle-orm'
 import { BEAT_CHAIN_INFO, type BeatChain } from '@virvixr/shared'
 import { db } from '../db/connection.js'
@@ -31,6 +31,8 @@ export const MAX_CHUNKS_PER_RUN = 20
 
 const SINGLE_TOPIC = beatInterface.getEvent('TransferSingle')!.topicHash
 const BATCH_TOPIC = beatInterface.getEvent('TransferBatch')!.topicHash
+const ERC721_TRANSFER_IFACE = new Interface(['event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)'])
+const ERC721_TRANSFER_TOPIC = ERC721_TRANSFER_IFACE.getEvent('Transfer')!.topicHash
 
 export function rpcLogReader(provider: JsonRpcProvider): BeatLogReader {
   return {
@@ -39,9 +41,29 @@ export function rpcLogReader(provider: JsonRpcProvider): BeatLogReader {
       return (await provider.getTransactionReceipt(hash))?.blockNumber ?? null
     },
     async transfers(contract, fromBlock, toBlock) {
-      const logs = await provider.getLogs({ address: contract, fromBlock, toBlock, topics: [[SINGLE_TOPIC, BATCH_TOPIC, BEAT_REISSUED_TOPIC]] })
+      const logs = await provider.getLogs({
+        address: contract,
+        fromBlock,
+        toBlock,
+        topics: [[SINGLE_TOPIC, BATCH_TOPIC, BEAT_REISSUED_TOPIC, ERC721_TRANSFER_TOPIC]],
+      })
       const out: BeatEvent[] = []
       for (const log of logs) {
+        // ERC-721 Transfer has 4 indexed topics (sig + from + to + tokenId), distinguishing it from ERC-20 Transfer (3 topics)
+        if (log.topics[0] === ERC721_TRANSFER_TOPIC && log.topics.length === 4) {
+          const parsed721 = ERC721_TRANSFER_IFACE.parseLog({ topics: [...log.topics], data: log.data })
+          if (parsed721) {
+            out.push({
+              contract: log.address.toLowerCase(),
+              from: String(parsed721.args.from),
+              to: String(parsed721.args.to),
+              blockNumber: log.blockNumber,
+              tokenId: BigInt(parsed721.args.tokenId),
+              value: 1n,
+            })
+          }
+          continue
+        }
         const parsed = beatInterface.parseLog({ topics: [...log.topics], data: log.data })
         if (!parsed) continue
         const base = { contract: log.address.toLowerCase(), from: String(parsed.args.from), to: String(parsed.args.to), blockNumber: log.blockNumber }

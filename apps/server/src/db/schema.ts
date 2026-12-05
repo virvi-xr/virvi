@@ -3444,6 +3444,10 @@ export const beats = pgTable('beats', {
   pinLat: doublePrecision('pin_lat'),
   pinLng: doublePrecision('pin_lng'),
   pinRadiusM: integer('pin_radius_m'),
+  /** LIV-247: optional customer-owned or imported external attendance token contract (null = Virvi shared BEAT contract). */
+  customContractId: uuid('custom_contract_id').references((): AnyPgColumn => beatContracts.id, { onDelete: 'set null' }),
+  /** LIV-247: external ERC-1155 token ID string (supports arbitrary uint256) when using an imported contract. */
+  externalTokenId: text('external_token_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -4341,4 +4345,57 @@ export const projectSponsorships = pgTable('project_sponsorships', {
   applicantIdx: index('project_sponsorships_applicant_idx').on(t.applicantUserId, t.createdAt),
   statusIdx: index('project_sponsorships_status_idx').on(t.status, t.createdAt),
   publicIdx: index('project_sponsorships_public_idx').on(t.publicPitch, t.status, t.createdAt),
+}))
+
+// ── Custom & Imported Attendance Token Contracts (LIV-247) ──────────────────
+
+export interface BeatContractCapabilities {
+  canCreateTokenOnChain: boolean
+  canBatchMint: boolean
+  hasOnChainMintedGuard: boolean
+  hasReceiverGasGuard: boolean
+  supportsSoulbound: boolean
+  canCloseOnChain: boolean
+  supportsReissue: boolean
+  supportsAccessControl: boolean
+  metadataHostedBy: 'virvi' | 'external'
+}
+
+export interface BeatContractMetadataOverrides {
+  fallbackName?: string
+  fallbackDescription?: string
+  fallbackImageUrl?: string
+  externalUrl?: string
+}
+
+/**
+ * Customer-owned branded BEAT contracts or imported third-party ERC-1155 / ERC-721 attendance contracts
+ * (e.g. Roustan's Memento, Old Guy's Pit Pass) with auto-probed capability profiles so Virvi compensates
+ * automatically for missing BEAT traits.
+ */
+export const beatContracts = pgTable('beat_contracts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerUserId: uuid('owner_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  chain: text('chain').$type<'polygon' | 'polygon-amoy' | 'base'>().notNull().default('polygon'),
+  address: text('address').notNull(),
+  addressLower: text('address_lower').notNull(),
+  name: text('name').notNull(),
+  symbol: text('symbol').notNull().default(''),
+  origin: text('origin').$type<'virvi_branded' | 'external_imported'>().notNull().default('external_imported'),
+  standard: text('standard').$type<'erc1155' | 'erc721'>().notNull(),
+  distributionMode: text('distribution_mode').$type<'delegated_mint' | 'vault_transfer'>().notNull().default('delegated_mint'),
+  mintFunctionSignature: text('mint_function_signature'),
+  vaultWallet: text('vault_wallet'),
+  defaultTokenId: text('default_token_id'),
+  capabilities: jsonb('capabilities').$type<BeatContractCapabilities>().notNull(),
+  metadataOverrides: jsonb('metadata_overrides').$type<BeatContractMetadataOverrides>().notNull().default({}),
+  delegationVerified: boolean('delegation_verified').notNull().default(false),
+  delegationCheckedAt: timestamp('delegation_checked_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerIdx: index('beat_contracts_owner_idx').on(t.ownerUserId, t.createdAt),
+  chainAddrIdx: index('beat_contracts_chain_addr_idx').on(t.chain, t.addressLower),
+  ownerChainAddrUq: uniqueIndex('beat_contracts_owner_chain_addr_uq').on(t.ownerUserId, t.chain, t.addressLower),
 }))

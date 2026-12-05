@@ -52,7 +52,7 @@ export function parseRewardTab(raw: string | null | undefined): RewardTab {
 export function rewardsHref(opts: {
   tab?: RewardTab
   id?: string | null
-  sub?: 'collected' | 'hosting' | null
+  sub?: 'collected' | 'hosting' | 'contracts' | null
   scene?: string | null
   create?: boolean
   prefix?: string

@@ -922,7 +922,14 @@ if [ -n "$DATABASE_URL" ]; then
         await sql`CREATE INDEX IF NOT EXISTS project_sponsorships_applicant_idx ON project_sponsorships (applicant_user_id, created_at)`;
         await sql`CREATE INDEX IF NOT EXISTS project_sponsorships_status_idx ON project_sponsorships (status, created_at)`;
         await sql`CREATE INDEX IF NOT EXISTS project_sponsorships_public_idx ON project_sponsorships (public_pitch, status, created_at)`;
-        console.log('[virvi-server] Virvi Proof, Trust, Contracts & Sponsorships tables ensured');
+        // Custom & imported attendance token contracts (LIV-247); matches beatContracts & beats.customContractId/externalTokenId in src/db/schema.ts
+        await sql`CREATE TABLE IF NOT EXISTS beat_contracts (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_user_id UUID NOT NULL CONSTRAINT beat_contracts_owner_user_id_users_id_fk REFERENCES users(id) ON DELETE CASCADE, chain TEXT NOT NULL DEFAULT 'polygon', address TEXT NOT NULL, address_lower TEXT NOT NULL, name TEXT NOT NULL, symbol TEXT NOT NULL DEFAULT '', origin TEXT NOT NULL DEFAULT 'external_imported', standard TEXT NOT NULL, distribution_mode TEXT NOT NULL DEFAULT 'delegated_mint', mint_function_signature TEXT, vault_wallet TEXT, default_token_id TEXT, capabilities JSONB NOT NULL, metadata_overrides JSONB NOT NULL DEFAULT '{}'::jsonb, delegation_verified BOOLEAN NOT NULL DEFAULT false, delegation_checked_at TIMESTAMPTZ, last_error TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS beat_contracts_owner_idx ON beat_contracts (owner_user_id, created_at)`;
+        await sql`CREATE INDEX IF NOT EXISTS beat_contracts_chain_addr_idx ON beat_contracts (chain, address_lower)`;
+        await sql`CREATE UNIQUE INDEX IF NOT EXISTS beat_contracts_owner_chain_addr_uq ON beat_contracts (owner_user_id, chain, address_lower)`;
+        await sql`ALTER TABLE beats ADD COLUMN IF NOT EXISTS custom_contract_id UUID CONSTRAINT beats_custom_contract_id_beat_contracts_id_fk REFERENCES beat_contracts(id) ON DELETE SET NULL`;
+        await sql`ALTER TABLE beats ADD COLUMN IF NOT EXISTS external_token_id TEXT`;
+        console.log('[virvi-server] Virvi Proof, Trust, Contracts, Sponsorships & Custom BEAT Contracts tables ensured');
       } catch(e) { console.log('[virvi-server] Virvi Proof & Trust tables:', e.message); }
       await sql.end();
     })();

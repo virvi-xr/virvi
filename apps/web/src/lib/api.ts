@@ -29,6 +29,11 @@ import type { InviteLinkView, InviteRole, InviteTarget, MyInvite, PastPackage, S
 import type { AdminIdeaCounts, PromptIdeas } from './studio-ideas'
 import type { FirstReplyStats } from './studio-wait'
 import type { SponsorshipsOverviewResponse, SponsorshipView } from './sponsorships'
+import type {
+  BeatContractView,
+  ContractInspectionResult,
+  CustomBeatContractsListResponse,
+} from './beat-contracts'
 import type { SceneImportMove, SceneImportView } from '@virvixr/shared'
 import type { ArDeviceKind, ArDeviceSummary, ArPairApprovalInfo, ArFloorView, ArMarkerView, ArSpaceView, AdContent, AdAudience, AdminAd, AdminAdSpace, OwnerAdSpace, OwnerAdSpaceReport, EventAttendanceReport, AdminAdvertiserLead, AdminSummitSignup, AdminSummitSignups, AdminAppLaunchSignups, SummitInPersonStatus, AdReport, AdShape, BeatChain, CatalogPack, HyperfyPairingSummary, HyperfyWorldSummary } from '@virvixr/shared'
 import { overlayDemoApi, type DemoApi } from './demo/store'
@@ -1593,5 +1598,17 @@ function useRealApi() {
       apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/review`, { method: 'POST', body: JSON.stringify(body) }),
     publishSponsorship: (id: string, body: Record<string, unknown>) =>
       apiFetch<{ sponsorship: SponsorshipView }>(`/api/sponsorships/${id}/publish`, { method: 'POST', body: JSON.stringify(body) }),
+    // Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)
+    listCustomBeatContracts: () => apiFetch<CustomBeatContractsListResponse>('/api/beats/contracts'),
+    inspectCustomBeatContract: (body: { chain: string; address: string; tokenId?: string; vaultWallet?: string }) =>
+      apiFetch<{ inspection: ContractInspectionResult }>('/api/beats/contracts/inspect', { method: 'POST', body: JSON.stringify(body) }),
+    importCustomBeatContract: (body: Record<string, unknown>) =>
+      apiFetch<{ contract: BeatContractView }>('/api/beats/contracts', { method: 'POST', body: JSON.stringify(body) }),
+    verifyCustomBeatContractDelegation: (id: string) =>
+      apiFetch<{ contract: BeatContractView; inspection: ContractInspectionResult }>(`/api/beats/contracts/${id}/verify-delegation`, { method: 'POST' }),
+    updateCustomBeatContract: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ contract: BeatContractView }>(`/api/beats/contracts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    deleteCustomBeatContract: (id: string) =>
+      apiFetch<void>(`/api/beats/contracts/${id}`, { method: 'DELETE' }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

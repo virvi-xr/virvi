@@ -1,0 +1,106 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { authenticate } from '../middleware/auth.js'
+import {
+  CustomBeatContractError,
+  deleteCustomBeatContract,
+  importCustomBeatContract,
+  inspectExternalBeatContract,
+  isCustomBeatChain,
+  listCustomBeatContractsForUser,
+  updateCustomBeatContract,
+  verifyCustomBeatContractDelegation,
+} from '../beats/custom-contracts.js'
+
+/**
+ * Customer-owned & imported external attendance token contract routes (LIV-247 Phase 1).
+ */
+export default async function beatContractsRoutes(app: FastifyInstance) {
+  const requireFullAccount = async (request: FastifyRequest, reply: FastifyReply) => {
+    const u = request.user
+    if (u.kind !== 'account' || u.trial || u.guest) {
+      return reply.status(403).send({
+        error: 'account_required',
+        message: 'Sign in with a full Virvi account to connect custom attendance token contracts.',
+      })
+    }
+  }
+  const pre = { preHandler: [authenticate, requireFullAccount] }
+
+  const fail = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof CustomBeatContractError) {
+      return reply.status(err.status).send({ error: err.code, message: err.message })
+    }
+    throw err
+  }
+
+  // Live on-chain contract auto-inspector: detects ERC-1155/ERC-721, capabilities, missing traits, delegation & inventory
+  app.post('/api/beats/contracts/inspect', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const chain = body.chain === undefined ? 'polygon' : body.chain
+      if (!isCustomBeatChain(chain)) {
+        return reply.status(400).send({ error: 'invalid_chain', message: 'Chain must be polygon, base, or polygon-amoy.' })
+      }
+      if (typeof body.address !== 'string' || !body.address.trim()) {
+        return reply.status(400).send({ error: 'address_required', message: 'Enter a contract address (0x…).' })
+      }
+      const inspection = await inspectExternalBeatContract(chain, body.address, {
+        tokenId: typeof body.tokenId === 'string' ? body.tokenId : null,
+        vaultWallet: typeof body.vaultWallet === 'string' ? body.vaultWallet : null,
+      })
+      return reply.send({ inspection })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // List organizer's imported / branded attendance token contracts
+  app.get('/api/beats/contracts', pre, async (request, reply) => {
+    try {
+      return reply.send(await listCustomBeatContractsForUser(request.user.id))
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Import and save an external ERC-1155 / ERC-721 contract
+  app.post('/api/beats/contracts', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const contract = await importCustomBeatContract(request.user.id, body)
+      return reply.status(201).send({ contract })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Re-verify on-chain MINTER_ROLE or setApprovalForAll delegation & vault inventory
+  app.post<{ Params: { id: string } }>('/api/beats/contracts/:id/verify-delegation', pre, async (request, reply) => {
+    try {
+      return reply.send(await verifyCustomBeatContractDelegation(request.user.id, request.params.id))
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Update fallback metadata overrides, default token ID, vault wallet, or distribution mode
+  app.patch<{ Params: { id: string } }>('/api/beats/contracts/:id', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const contract = await updateCustomBeatContract(request.user.id, request.params.id, body)
+      return reply.send({ contract })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Remove an imported contract (blocked if attached to a live/paid BEAT)
+  app.delete<{ Params: { id: string } }>('/api/beats/contracts/:id', pre, async (request, reply) => {
+    try {
+      await deleteCustomBeatContract(request.user.id, request.params.id)
+      return reply.status(204).send()
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+}
