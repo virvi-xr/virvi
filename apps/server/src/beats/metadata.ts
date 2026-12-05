@@ -3,7 +3,7 @@ import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
 import { BEAT_CHAIN_INFO, BEAT_CHAINS, type BeatChain, type BeatStatus } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { beats, mediaAssets } from '../db/schema.js'
+import { beatContracts, beats, mediaAssets } from '../db/schema.js'
 
 /**
  * BEAT token metadata (LIV-11): public JSON that wallets and marketplaces read, at the contract's URI
@@ -13,6 +13,10 @@ import { beats, mediaAssets } from '../db/schema.js'
  */
 
 export const BEAT_METADATA_ROUTE = '/api/beats/metadata/:chain/:file'
+/** LIV-247: Contract-scoped metadata route for customer-owned branded contracts (`contract.json` & `{id}.json`). */
+export const BEAT_CONTRACT_METADATA_ROUTE = '/api/beats/metadata/:chain/:contractAddress/:file'
+const METADATA_CHAINS = new Set<string>([...BEAT_CHAINS, 'base'])
+const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
 /** Served from go-live (when the BEAT goes on chain with locked metadata) and after; any BEAT already on chain is served
  * whatever its status, so live tokens keep their metadata after an admin cancel (standards M5). */
 const SHOWN: BeatStatus[] = ['live', 'ended']
@@ -71,17 +75,27 @@ function whereLine(b: Row): string | null {
   return place ? `Where: ${place}` : null
 }
 
-export async function tokenMetadata(chain: BeatChain, id: bigint) {
-  const [b] = await db.select().from(beats)
-    .where(and(eq(beats.chain, chain), sql`${beats.tokenId} = ${id.toString()}::bigint`, or(inArray(beats.status, SHOWN), isNotNull(beats.createdOnChainTx))))
-  if (!b) return null
-  const media = b.imageUrl || !b.imageMediaId ? null : await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, b.imageMediaId), columns: { publicUrl: true } })
-  const description = [b.description, whereLine(b), b.tradeable ? null : NOT_TRADEABLE_NOTE].filter((x): x is string => !!x).join('\n\n')
+function chainLabelOf(chain: string): string {
+  if (chain === 'base') return 'Base'
+  return BEAT_CHAIN_INFO[chain as BeatChain]?.label ?? chain
+}
+
+export function buildTokenMetadataJson(
+  b: Row,
+  opts: {
+    mediaUrl?: string | null
+    chainLabel?: string
+    overrides?: { fallbackName?: string; fallbackDescription?: string; fallbackImageUrl?: string; externalUrl?: string } | null
+  } = {},
+) {
+  const baseDesc = b.description || opts.overrides?.fallbackDescription || ''
+  const description = [baseDesc, whereLine(b), b.tradeable ? null : NOT_TRADEABLE_NOTE].filter((x): x is string => !!x).join('\n\n')
+  const img = b.imageUrl || opts.mediaUrl ? beatImageUrl(b.imageUrl, opts.mediaUrl ?? null) : opts.overrides?.fallbackImageUrl || virviLogoUrl()
   return {
-    name: b.name,
+    name: b.name || opts.overrides?.fallbackName || 'Attendance Token',
     description,
-    image: beatImageUrl(b.imageUrl, media?.publicUrl ?? null),
-    external_url: BEAT_EXTERNAL_URL,
+    image: img,
+    external_url: opts.overrides?.externalUrl || BEAT_EXTERNAL_URL,
     attributes: [
       { trait_type: 'Starts', display_type: 'date', value: unix(b.startsAt) },
       // The scheduled end, also after the host ended it early (standards M7); the actual end is its own attribute
@@ -94,13 +108,52 @@ export async function tokenMetadata(chain: BeatChain, id: bigint) {
       ...(b.locationLabel ? [{ trait_type: 'Location', value: b.locationLabel }] : []),
       { trait_type: 'Supply', display_type: 'number', value: b.supplyCap },
       { trait_type: 'Minimum minutes', display_type: 'number', value: Math.round(b.minPresentSeconds / 60) },
-      { trait_type: 'Network', value: BEAT_CHAIN_INFO[b.chain].label },
+      { trait_type: 'Network', value: opts.chainLabel ?? chainLabelOf(b.chain) },
     ],
   }
 }
 
-/** ERC-7572 collection metadata (standards M3). No royalties: BEATs carry none, by ruling. */
-export function collectionMetadata() {
+export async function tokenMetadata(chain: BeatChain | 'base', id: bigint, contractAddress?: string) {
+  const idText = id.toString()
+  const conds = [
+    or(inArray(beats.status, SHOWN), isNotNull(beats.createdOnChainTx), isNotNull(beats.createdOnChainAt)),
+    or(sql`${beats.tokenId} = ${idText}::bigint`, eq(beats.externalTokenId, idText)),
+  ]
+  if (contractAddress) {
+    conds.push(sql`lower(${beats.contractAddress}) = ${contractAddress.toLowerCase()}`)
+  } else if (chain !== 'base') {
+    conds.push(eq(beats.chain, chain))
+  }
+  const [b] = await db.select().from(beats).where(and(...conds)).limit(1)
+  if (!b) return null
+  const [media, cc] = await Promise.all([
+    b.imageUrl || !b.imageMediaId ? Promise.resolve(null) : db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, b.imageMediaId), columns: { publicUrl: true } }),
+    b.customContractId ? db.select().from(beatContracts).where(eq(beatContracts.id, b.customContractId)).limit(1).then((r) => r[0] ?? null) : Promise.resolve(null),
+  ])
+  return buildTokenMetadataJson(b, {
+    mediaUrl: media?.publicUrl ?? null,
+    chainLabel: chainLabelOf(cc?.chain ?? b.chain),
+    overrides: cc?.metadataOverrides ?? null,
+  })
+}
+
+/** ERC-7572 collection metadata (standards M3). Supports customer-owned branded collections when `contract` is provided. */
+export function collectionMetadata(contract?: {
+  name: string
+  symbol: string
+  metadataOverrides?: { fallbackDescription?: string; fallbackImageUrl?: string; externalUrl?: string } | null
+} | null) {
+  if (contract) {
+    const img = contract.metadataOverrides?.fallbackImageUrl || virviLogoUrl()
+    return {
+      name: contract.name,
+      symbol: contract.symbol || 'BEAT',
+      description: contract.metadataOverrides?.fallbackDescription || `${contract.name} attendance tokens issued on-chain.`,
+      image: img,
+      featured_image: img,
+      external_link: contract.metadataOverrides?.externalUrl || 'https://virvi.io',
+    }
+  }
   return {
     name: 'Virvi BEAT',
     symbol: 'BEAT',
@@ -116,13 +169,37 @@ export default async function beatMetadataRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { chain: string; file: string } }>(BEAT_METADATA_ROUTE, async (request, reply) => {
     const { chain, file } = request.params
-    if (!(BEAT_CHAINS as readonly string[]).includes(chain)) return missing(reply)
+    if (!METADATA_CHAINS.has(chain)) return missing(reply)
     let body: object | null
     if (file === 'contract.json') {
       body = collectionMetadata()
     } else {
       const id = parseTokenFile(file)
-      body = id === null ? null : await tokenMetadata(chain as BeatChain, id)
+      body = id === null ? null : await tokenMetadata(chain as BeatChain | 'base', id)
+    }
+    if (!body) return missing(reply)
+    return reply
+      .header('access-control-allow-origin', '*')
+      .header('cache-control', 'public, max-age=300')
+      .type('application/json')
+      .send(body)
+  })
+
+  app.get<{ Params: { chain: string; contractAddress: string; file: string } }>(BEAT_CONTRACT_METADATA_ROUTE, async (request, reply) => {
+    const { chain, contractAddress, file } = request.params
+    if (!METADATA_CHAINS.has(chain) || !ETH_ADDR_RE.test(contractAddress)) return missing(reply)
+    let body: object | null
+    if (file === 'contract.json') {
+      const [cc] = await db
+        .select()
+        .from(beatContracts)
+        .where(and(eq(beatContracts.chain, chain as 'polygon' | 'polygon-amoy' | 'base'), eq(beatContracts.addressLower, contractAddress.toLowerCase())))
+        .limit(1)
+      if (!cc) return missing(reply)
+      body = collectionMetadata(cc)
+    } else {
+      const id = parseTokenFile(file)
+      body = id === null ? null : await tokenMetadata(chain as BeatChain | 'base', id, contractAddress)
     }
     if (!body) return missing(reply)
     return reply

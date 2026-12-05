@@ -286,6 +286,38 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
               <dt className="text-gray-400">Where it can be claimed</dt><dd className="text-gray-200">{allowedClaimsLabel(beat.allowedClaims)}</dd>
               <dt className="text-gray-400">Check claims first</dt><dd className="text-gray-200">{beat.holdMints ? 'Yes' : 'No'}</dd>
               <dt className="text-gray-400">Claim automatically</dt><dd className="text-gray-200">{beat.autoClaim ? 'Yes' : 'No'}</dd>
+              {beat.customContract && (
+                <>
+                  <dt className="text-gray-400">Token contract</dt>
+                  <dd className="flex flex-wrap items-center gap-2 text-gray-200">
+                    <a
+                      href={beat.customContract.explorerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-medium text-blue-300 underline underline-offset-2 hover:text-white"
+                    >
+                      {beat.customContract.name} ({beat.customContract.symbol || beat.customContract.standard.toUpperCase()}) ↗
+                    </a>
+                    <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 font-mono text-[10px] uppercase">
+                      {beat.customContract.standard} · {beat.customContract.chain}
+                    </span>
+                    <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px]">
+                      {beat.customContract.distributionMode === 'vault_transfer' ? 'Vault Transfer' : 'Delegated Mint'}
+                    </span>
+                    {beat.externalTokenId && (
+                      <span className="font-mono text-xs text-gray-400">Token #{beat.externalTokenId}</span>
+                    )}
+                    {!beat.customContract.delegationVerified && (
+                      <Link
+                        href="/rewards?tab=beats&beatsView=contracts"
+                        className="rounded-full border border-amber-700 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200 underline"
+                      >
+                        Pending permission — verify
+                      </Link>
+                    )}
+                  </dd>
+                </>
+              )}
             </dl>
           </section>
 

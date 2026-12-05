@@ -7,6 +7,16 @@ import { medalDate, shortWallet } from '@/lib/beats'
 import { Badge } from '@/components/ui'
 import { MedalIcon } from '@/components/icons'
 
+function chainDisplayName(chain: string): string {
+  if (chain === 'base') return 'Base'
+  if (chain === 'polygon') return 'Polygon'
+  return 'Polygon Amoy (test)'
+}
+
+function explorerDisplayName(chain: string): string {
+  return chain === 'base' ? 'BaseScan' : 'Polygonscan'
+}
+
 /** `neon`: the public BEAT pages' look (inside .beat-world); `dashboard` (default): the signed-in Collected tab. */
 export function BeatMedal({ beat, showWallet, look = 'dashboard' }: { beat: CollectedBeat; showWallet: boolean; look?: 'dashboard' | 'neon' }) {
   const [open, setOpen] = useState(false)
@@ -25,6 +35,7 @@ export function BeatMedal({ beat, showWallet, look = 'dashboard' }: { beat: Coll
           {beat.earned
             ? <span className="inline-flex items-center rounded-full bg-accent px-2.5 py-0.5 text-xs font-medium text-accent-ink">Earned</span>
             : <Badge>Held</Badge>}
+          {beat.kind === 'custom' && <Badge>Custom</Badge>}
           {beat.quantity > 1 && <Badge>×{beat.quantity}</Badge>}
           {beat.tradeable && <Badge>Tradeable</Badge>}
         </span>
@@ -36,10 +47,10 @@ export function BeatMedal({ beat, showWallet, look = 'dashboard' }: { beat: Coll
           <Row label="Ends">{new Date(beat.endsAt).toUTCString()}</Row>
           {beat.place && <Row label="Place">{beat.place}</Row>}
           <Row label="Held by"><span className="font-mono" title={beat.wallet}>{shortWallet(beat.wallet)}</span></Row>
-          <Row label="Network">{beat.chain === 'polygon' ? 'Polygon' : 'Polygon Amoy (test)'}</Row>
+          <Row label="Network">{chainDisplayName(beat.chain)}</Row>
           {beat.claimedAt && <Row label="Claimed">{new Date(beat.claimedAt).toUTCString()}</Row>}
           <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
-            <a href={beat.tokenUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">View token on Polygonscan</a>
+            <a href={beat.tokenUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">View token on {explorerDisplayName(beat.chain)}</a>
             {beat.mintTxUrl && <a href={beat.mintTxUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">View mint transaction</a>}
           </div>
         </dl>
@@ -61,6 +72,7 @@ function NeonMedal({ beat, sub, open, toggle }: { beat: CollectedBeat; sub: stri
           {beat.earned
             ? <span className="rounded-full bg-[var(--bw-cyan)] px-2.5 py-0.5 font-semibold text-[var(--bw-night)]">Earned</span>
             : <span className="rounded-full border border-[var(--bw-dim)] px-2.5 py-0.5 text-[var(--bw-dim)]">Held</span>}
+          {beat.kind === 'custom' && <span className="rounded-full border border-[var(--bw-cyan)] px-2 py-0.5 text-[var(--bw-cyan)]">Custom</span>}
           {beat.quantity > 1 && <span className="rounded-full border border-[var(--bw-grid)] px-2 py-0.5 text-[var(--bw-dim)]">×{beat.quantity}</span>}
           {beat.tradeable && <span className="rounded-full border border-[var(--bw-pink)] px-2 py-0.5 text-[var(--bw-pink)]">Tradeable</span>}
         </span>
@@ -70,9 +82,9 @@ function NeonMedal({ beat, sub, open, toggle }: { beat: CollectedBeat; sub: stri
           <Row label="Starts">{new Date(beat.startsAt).toUTCString()}</Row>
           <Row label="Ends">{new Date(beat.endsAt).toUTCString()}</Row>
           {beat.place && <Row label="Place">{beat.place}</Row>}
-          <Row label="Network">{beat.chain === 'polygon' ? 'Polygon' : 'Polygon Amoy (test)'}</Row>
+          <Row label="Network">{chainDisplayName(beat.chain)}</Row>
           <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
-            <a href={beat.tokenUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--bw-cyan)] hover:underline">View token on Polygonscan</a>
+            <a href={beat.tokenUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--bw-cyan)] hover:underline">View token on {explorerDisplayName(beat.chain)}</a>
             {beat.mintTxUrl && <a href={beat.mintTxUrl} target="_blank" rel="noopener noreferrer" className="text-[var(--bw-cyan)] hover:underline">View mint transaction</a>}
           </div>
         </dl>

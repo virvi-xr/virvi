@@ -331,7 +331,19 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       expect(saved.delegationVerified).toBe(true)
       expect(saved.distributionMode).toBe('delegated_mint')
 
-      // 3. BEATs attached to custom/branded contracts are NEVER flagged as retired
+      // 3. Export self-hostable IPFS metadata bundle + public contract-scoped contract.json
+      const expRes = await app.inject({
+        method: 'GET',
+        url: `/api/beats/contracts/${saved.id}/metadata-export`,
+        headers: { authorization: `Bearer ${jwt}` },
+      })
+      expect(expRes.statusCode).toBe(200)
+      const bundle = expRes.json()
+      expect(bundle.contract.address).toBe(MEMENTO_ADDR)
+      expect(bundle.files['contract.json'].name).toBe('Roustan Live Memento')
+      expect(bundle.files['contract.json'].symbol).toBe('MEMENTO')
+
+      // 4. BEATs attached to custom/branded contracts are NEVER flagged as retired
       expect(
         beatRetired({
           chain: 'polygon',

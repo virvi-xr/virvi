@@ -291,6 +291,29 @@ export function CustomContractsSection() {
     }
   }
 
+  async function handleExportMetadata(c: BeatContractView) {
+    setBusyId(c.id)
+    setError(null)
+    setNotice(null)
+    try {
+      const bundle = await api.exportCustomBeatContractMetadata(c.id)
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `virvi-contract-${(c.symbol || c.name).toLowerCase().replace(/[^a-z0-9]+/g, '-')}-metadata.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setNotice(`Exported self-hostable metadata JSON bundle for ${c.name}. Pin to IPFS or any web host anytime.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to export metadata bundle.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   async function handleDelete(id: string, name: string) {
     setBusyId(id)
     setError(null)
@@ -912,6 +935,14 @@ export function CustomContractsSection() {
                       className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-gray-300 hover:border-gray-700 hover:text-white"
                     >
                       {isEditing ? 'Close' : 'Fallback Traits'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleExportMetadata(c)}
+                      className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-gray-300 hover:border-blue-700 hover:text-blue-200 disabled:opacity-50"
+                    >
+                      Export Metadata
                     </button>
                     <button
                       type="button"

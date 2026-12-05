@@ -4,11 +4,13 @@ import { db } from '../db/connection.js'
 import {
   beatContracts,
   beats,
+  mediaAssets,
   type BeatContractCapabilities,
   type BeatContractMetadataOverrides,
 } from '../db/schema.js'
 import { config } from '../config.js'
 import { waitForTxReceipt } from '../contracts/chain-client.js'
+import { buildTokenMetadataJson, collectionMetadata } from './metadata.js'
 import {
   VIRVI_BRANDED_BEAT_BYTECODE,
   VIRVI_BRANDED_BEAT_COMPILER,
@@ -1082,7 +1084,7 @@ export function prepareBrandedBeatDeploy(input: {
     )
   }
 
-  const defaultBase = `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/`
+  const defaultBase = `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${chain}/`
   const rawBase = typeof input.baseUri === 'string' && input.baseUri.trim() ? input.baseUri.trim() : defaultBase
   const baseUri = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
   if (!/^(https?:\/\/|ipfs:\/\/)/i.test(baseUri)) {
@@ -1201,4 +1203,59 @@ export async function registerDeployedBrandedBeat(
     .returning()
 
   return formatContractRow(created, 0)
+}
+
+/**
+ * Exports an IPFS / static-host ready JSON metadata bundle for a custom or branded attendance token contract
+ * (LIV-247 customer independence: organizers can pin these files and call `setBaseURI("ipfs://.../")` anytime).
+ */
+export async function exportContractMetadataBundle(userId: string, contractId: string) {
+  if (!UUID_RE.test(contractId)) {
+    throw new CustomBeatContractError(404, 'contract_not_found', 'Contract not found.')
+  }
+  const [cc] = await db
+    .select()
+    .from(beatContracts)
+    .where(and(eq(beatContracts.id, contractId), eq(beatContracts.ownerUserId, userId)))
+    .limit(1)
+  if (!cc) {
+    throw new CustomBeatContractError(404, 'contract_not_found', 'Contract not found.')
+  }
+
+  const linkedBeats = await db
+    .select({ beat: beats, mediaUrl: mediaAssets.publicUrl })
+    .from(beats)
+    .leftJoin(mediaAssets, eq(mediaAssets.id, beats.imageMediaId))
+    .where(eq(beats.customContractId, cc.id))
+    .orderBy(desc(beats.startsAt))
+
+  const chainLabel = cc.chain === 'base' ? 'Base' : cc.chain === 'polygon-amoy' ? 'Polygon Amoy (test)' : 'Polygon'
+  const files: Record<string, object> = {
+    'contract.json': collectionMetadata(cc),
+  }
+
+  for (const { beat, mediaUrl } of linkedBeats) {
+    const idStr = beat.externalTokenId ?? (beat.tokenId !== null ? String(beat.tokenId) : null)
+    if (!idStr) continue
+    files[`${idStr}.json`] = buildTokenMetadataJson(beat, {
+      mediaUrl: mediaUrl ?? null,
+      chainLabel,
+      overrides: cc.metadataOverrides ?? null,
+    })
+  }
+
+  return {
+    exportedAt: new Date().toISOString(),
+    contract: {
+      id: cc.id,
+      name: cc.name,
+      symbol: cc.symbol,
+      chain: cc.chain,
+      address: cc.address,
+      standard: cc.standard,
+      origin: cc.origin,
+      recommendedVirviBaseUri: `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${cc.chain}/${cc.address}/`,
+    },
+    files,
+  }
 }

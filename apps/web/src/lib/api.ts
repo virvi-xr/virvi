@@ -1634,5 +1634,7 @@ function useRealApi() {
       apiFetch<{ contract: BeatContractView }>(`/api/beats/contracts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     deleteCustomBeatContract: (id: string) =>
       apiFetch<void>(`/api/beats/contracts/${id}`, { method: 'DELETE' }),
+    exportCustomBeatContractMetadata: (id: string) =>
+      apiFetch<Record<string, unknown>>(`/api/beats/contracts/${id}/metadata-export`),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

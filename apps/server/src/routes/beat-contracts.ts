@@ -3,6 +3,7 @@ import { authenticate } from '../middleware/auth.js'
 import {
   CustomBeatContractError,
   deleteCustomBeatContract,
+  exportContractMetadataBundle,
   importCustomBeatContract,
   inspectExternalBeatContract,
   isCustomBeatChain,
@@ -102,6 +103,18 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>('/api/beats/contracts/:id/verify-delegation', pre, async (request, reply) => {
     try {
       return reply.send(await verifyCustomBeatContractDelegation(request.user.id, request.params.id))
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Export IPFS / self-hostable JSON metadata bundle for independent hosting (LIV-247)
+  app.get<{ Params: { id: string } }>('/api/beats/contracts/:id/metadata-export', pre, async (request, reply) => {
+    try {
+      const bundle = await exportContractMetadataBundle(request.user.id, request.params.id)
+      return reply
+        .header('content-disposition', `attachment; filename="virvi-contract-${bundle.contract.symbol || 'beat'}-metadata.json"`)
+        .send(bundle)
     } catch (err) {
       return fail(reply, err)
     }

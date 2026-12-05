@@ -18,7 +18,7 @@ import { MARKER_STYLES, type MarkerStyle } from '../ar/printfiles.js'
 import { checkInBeat, claimBeat, currentBeat, stopTrackingBeat, trackBeat } from './visitor.js'
 import walletBeatsRoutes, { WALLET_BEATS_ROUTE, collectionFor, walletsOf } from './collection.js'
 import { fulfilOnRead } from './waiting.js'
-import beatMetadataRoutes, { BEAT_METADATA_ROUTE } from './metadata.js'
+import beatMetadataRoutes, { BEAT_CONTRACT_METADATA_ROUTE, BEAT_METADATA_ROUTE } from './metadata.js'
 import { cancelMyReissueRequest, createReissueRequest, listMyReissueRequests, type ReissueCaller } from './reissue.js'
 import { signInOf } from '../auth/wallet-blocks.js'
 
@@ -55,7 +55,12 @@ export default async function beatRoutes(app: FastifyInstance) {
   // The public page of one wallet's BEATs (LIV-185): no bearer, and outside /api/beats, so it checks BEAT_ENABLED itself
   await app.register(walletBeatsRoutes)
   app.addHook('preHandler', async (request, reply) => {
-    if (request.routeOptions.url === BEAT_METADATA_ROUTE || request.routeOptions.url === WALLET_BEATS_ROUTE || request.routeOptions.url === CLAIM_CODE_OPEN_ROUTE) return
+    if (
+      request.routeOptions.url === BEAT_METADATA_ROUTE ||
+      request.routeOptions.url === BEAT_CONTRACT_METADATA_ROUTE ||
+      request.routeOptions.url === WALLET_BEATS_ROUTE ||
+      request.routeOptions.url === CLAIM_CODE_OPEN_ROUTE
+    ) return
     await authenticate(request, reply)
   })
 

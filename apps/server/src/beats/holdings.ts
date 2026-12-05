@@ -2,7 +2,7 @@ import { Interface, ZeroAddress, type JsonRpcProvider } from 'ethers'
 import { and, eq, isNotNull, sql } from 'drizzle-orm'
 import { BEAT_CHAIN_INFO, type BeatChain } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { beatHoldings, beatIndexCursors, beats } from '../db/schema.js'
+import { beatClaims, beatContracts, beatHoldings, beatIndexCursors, beats } from '../db/schema.js'
 import { BEAT_REISSUED_TOPIC, beatInterface } from './chain.js'
 import { isRangeRefused, smallerRange } from '../services/log-ranges.js'
 
@@ -123,14 +123,28 @@ export async function applyTransfers(chain: BeatChain, transfers: BeatEvent[]): 
  * chain. A contract's first run starts at the earliest block among its BEATs' create transactions (hashes that don't
  * resolve are ignored; skipped this round when none resolve, never read from block 0). Each chunk and its cursor move are one transaction.
  */
-export async function indexBeatHoldings(chain: BeatChain, reader: BeatLogReader): Promise<{ contracts: number; transfers: number; toBlock: number | null }> {
+const CONFIRMATIONS_BY_CHAIN: Record<string, number> = {
+  'polygon-amoy': BEAT_CHAIN_INFO['polygon-amoy'].confirmations,
+  polygon: BEAT_CHAIN_INFO.polygon.confirmations,
+  base: 10,
+}
+
+export async function indexBeatHoldings(chain: BeatChain | 'base', reader: BeatLogReader): Promise<{ contracts: number; transfers: number; toBlock: number | null }> {
   const contractExpr = sql<string>`lower(${beats.contractAddress})`
-  const contracts = (await db.selectDistinct({ contract: contractExpr })
-    .from(beats)
-    .where(and(eq(beats.chain, chain), isNotNull(beats.tokenId), isNotNull(beats.contractAddress)))).map((r) => r.contract)
+  const fromBeats = chain === 'base'
+    ? []
+    : (await db.selectDistinct({ contract: contractExpr })
+        .from(beats)
+        .where(and(eq(beats.chain, chain), isNotNull(beats.tokenId), isNotNull(beats.contractAddress)))).map((r) => r.contract)
+  // Also include customer-owned branded & imported external contracts on this chain (LIV-247)
+  const fromCustom = (await db.selectDistinct({ contract: beatContracts.addressLower })
+    .from(beatContracts)
+    .innerJoin(beats, eq(beats.customContractId, beatContracts.id))
+    .where(eq(beatContracts.chain, chain))).map((r) => r.contract)
+  const contracts = [...new Set([...fromBeats, ...fromCustom])]
   if (contracts.length === 0) return { contracts: 0, transfers: 0, toBlock: null }
 
-  const safeHead = (await reader.latestBlock()) - BEAT_CHAIN_INFO[chain].confirmations
+  const safeHead = (await reader.latestBlock()) - (CONFIRMATIONS_BY_CHAIN[chain] ?? 10)
   let indexed = 0
   let failed = 0
   let lastErr: unknown = null
@@ -157,22 +171,26 @@ export async function indexBeatHoldings(chain: BeatChain, reader: BeatLogReader)
 }
 
 /** One contract's catch-up; null when it has no resolvable start block yet. */
-async function indexContract(chain: BeatChain, reader: BeatLogReader, contract: string, safeHead: number): Promise<{ transfers: number; toBlock: number | null } | null> {
+async function indexContract(chain: BeatChain | 'base', reader: BeatLogReader, contract: string, safeHead: number): Promise<{ transfers: number; toBlock: number | null } | null> {
   let total = 0
   let lastTo: number | null = null
-  const [cursor] = await db.select().from(beatIndexCursors).where(and(eq(beatIndexCursors.chain, chain), eq(beatIndexCursors.contract, contract)))
+  const [cursor] = await db.select().from(beatIndexCursors).where(and(eq(beatIndexCursors.chain, chain as BeatChain), eq(beatIndexCursors.contract, contract)))
   let last: number
   if (cursor) {
     last = cursor.lastBlock
   } else {
-    // The on-chain create happens at payment, not at draft, so every BEAT's create block counts: start at the earliest.
+    // Shared/branded contracts start at earliest created_on_chain_tx; imported external contracts start at earliest dispensed mint_tx.
     const creates = await db.select({ id: beats.id, tx: beats.createdOnChainTx }).from(beats)
-      .where(and(eq(beats.chain, chain), isNotNull(beats.tokenId), isNotNull(beats.createdOnChainTx), sql`lower(${beats.contractAddress}) = ${contract}`))
+      .where(and(isNotNull(beats.createdOnChainTx), sql`lower(${beats.contractAddress}) = ${contract}`))
+    const dispensed = await db.select({ id: beatClaims.beatId, tx: beatClaims.mintTx }).from(beatClaims)
+      .innerJoin(beats, eq(beats.id, beatClaims.beatId))
+      .where(and(isNotNull(beatClaims.mintTx), sql`lower(${beats.contractAddress}) = ${contract}`))
+      .limit(5)
     let block: number | null = null
-    for (const c of creates) {
+    for (const c of [...creates, ...dispensed]) {
       const b = c.tx ? await reader.txBlock(c.tx) : null
       if (b === null) {
-        console.warn(`[beats] ${chain} create tx for BEAT ${c.id} not found; ignoring it for the start block`)
+        console.warn(`[beats] ${chain} start tx for BEAT ${c.id} not found; ignoring it for the start block`)
         continue
       }
       block = block === null ? b : Math.min(block, b)
@@ -199,13 +217,13 @@ async function indexContract(chain: BeatChain, reader: BeatLogReader, contract: 
     }
     // The cursor row is the lock: a run that finds it moved since it read it (another instance applied this chunk) stops.
     const moved = await db.transaction(async (tx) => {
-      await tx.insert(beatIndexCursors).values({ chain, contract, lastBlock: last }).onConflictDoNothing()
+      await tx.insert(beatIndexCursors).values({ chain: chain as BeatChain, contract, lastBlock: last }).onConflictDoNothing()
       const [row] = await tx.select().from(beatIndexCursors)
-        .where(and(eq(beatIndexCursors.chain, chain), eq(beatIndexCursors.contract, contract))).for('update')
+        .where(and(eq(beatIndexCursors.chain, chain as BeatChain), eq(beatIndexCursors.contract, contract))).for('update')
       if (row.lastBlock !== last) return true
-      await applyIn(tx, chain, transfers)
+      await applyIn(tx, chain as BeatChain, transfers)
       await tx.update(beatIndexCursors).set({ lastBlock: toBlock, updatedAt: sql`now()` })
-        .where(and(eq(beatIndexCursors.chain, chain), eq(beatIndexCursors.contract, contract)))
+        .where(and(eq(beatIndexCursors.chain, chain as BeatChain), eq(beatIndexCursors.contract, contract)))
       return false
     })
     if (moved) break

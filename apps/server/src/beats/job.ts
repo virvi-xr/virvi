@@ -1226,7 +1226,8 @@ export async function giveUpFailedClaims(beatId: string, now: Date): Promise<{ g
 }
 
 let holdingsProvider: { chain: BeatChain; url: string; provider: JsonRpcProvider } | null = null
-/** Brings the holdings index up to date for the configured chain (same RPC as beatChainClient); nothing without an RPC URL. */
+let baseHoldingsProvider: { url: string; provider: JsonRpcProvider } | null = null
+/** Brings the holdings index up to date for the configured chain + any Base custom contracts (LIV-247). */
 async function runHoldingsIndex(): Promise<void> {
   const chain = config.beats.chain
   const url = config.beats.rpc[chain]
@@ -1236,6 +1237,20 @@ async function runHoldingsIndex(): Promise<void> {
     holdingsProvider = { chain, url, provider: new JsonRpcProvider(url, network, { staticNetwork: network, cacheTimeout: -1 }) }
   }
   await indexBeatHoldings(chain, rpcLogReader(holdingsProvider.provider))
+
+  // Also index customer-owned / imported attendance token contracts deployed on Base when on mainnet
+  if (chain === 'polygon') {
+    const baseUrl = config.contracts.rpc.base
+    if (baseUrl) {
+      if (!baseHoldingsProvider || baseHoldingsProvider.url !== baseUrl) {
+        const net = new Network('base', 8453)
+        baseHoldingsProvider = { url: baseUrl, provider: new JsonRpcProvider(baseUrl, net, { staticNetwork: net, cacheTimeout: -1 }) }
+      }
+      await indexBeatHoldings('base', rpcLogReader(baseHoldingsProvider.provider)).catch((err) => {
+        console.error('[beats] base custom holdings index failed:', safeErr(err))
+      })
+    }
+  }
 }
 
 /** Runs the tick every BEAT_JOB_EVERY_MS (the first 30 s after boot). Returns a stopper. */
