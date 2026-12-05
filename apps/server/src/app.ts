@@ -71,6 +71,8 @@ import transparencyRoutes from './routes/transparency.js'
 import adSpacesRoutes from './routes/ad-spaces.js'
 import advertiserLeadRoutes from './routes/advertiser-leads.js'
 import summitSignupRoutes from './routes/summit-signups.js'
+import appLaunchSignupRoutes from './routes/app-launch-signups.js'
+import downloadRoutes from './routes/downloads.js'
 import welcomeBackRoutes from './routes/welcome-back.js'
 import proofRoutes from './routes/proof.js'
 import trustRoutes from './routes/trust.js'
@@ -352,6 +354,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(adSpacesRoutes)
   await app.register(advertiserLeadRoutes)
   await app.register(summitSignupRoutes)
+  await app.register(appLaunchSignupRoutes)
+  await app.register(downloadRoutes)
   await app.register(welcomeBackRoutes)
   await app.register(proofRoutes, { prefix: '/api/proof' })
   await app.register(trustRoutes, { prefix: '/api/trust' })

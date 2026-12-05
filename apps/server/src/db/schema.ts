@@ -2317,6 +2317,16 @@ export const summitSignups = pgTable('summit_signups', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index('summit_signups_created_idx').on(t.createdAt)])
 
+/** Sign-ups for news of the Virvi AR apps' launch, from virvi.io/downloads: one row per lowercased email, a resubmit replaces its apps. Admin-readable only; deleted 90 days after the last chosen app launches, or on request. */
+export const appLaunchSignups = pgTable('app_launch_signups', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  email: text('email').notNull().unique(),
+  apps: text('apps').array().notNull(), // quest | iphone | vision_pro
+  consentAt: timestamp('consent_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index('app_launch_signups_created_idx').on(t.createdAt)])
+
 // ── Room Scan ────────────────────────────────────────────────────────────────
 /** A room scan a personal headset uploaded: the normalised layout only (metres, Y up), never images or raw device output. Owner-readable only. */
 export const roomScans = pgTable('room_scans', {

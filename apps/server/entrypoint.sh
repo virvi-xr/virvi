@@ -317,6 +317,12 @@ if [ -n "$DATABASE_URL" ]; then
         await sql\`CREATE INDEX IF NOT EXISTS summit_signups_created_idx ON summit_signups (created_at)\`;
         console.log('[virvi-server] summit_signups table ensured');
       } catch(e) { console.log('[virvi-server] summit_signups:', e.message); }
+      try {
+        // AR app launch sign-ups (virvi.io/downloads)
+        await sql\`CREATE TABLE IF NOT EXISTS app_launch_signups (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL, apps TEXT[] NOT NULL, consent_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), CONSTRAINT app_launch_signups_email_unique UNIQUE (email))\`;
+        await sql\`CREATE INDEX IF NOT EXISTS app_launch_signups_created_idx ON app_launch_signups (created_at)\`;
+        console.log('[virvi-server] app_launch_signups table ensured');
+      } catch(e) { console.log('[virvi-server] app_launch_signups:', e.message); }
 
       // Room scans and the sets built from them; matches roomScans / roomSets in src/db/schema.ts
       try {
