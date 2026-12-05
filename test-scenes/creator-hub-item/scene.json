@@ -1,0 +1,3 @@
+{ "ecs7": true, "runtimeVersion": "7", "display": { "title": "Virvi item spike" }, "main": "bin/index.js",
+  "scene": { "parcels": ["0,0"], "base": "0,0" }, "spawnPoints": [{ "name": "s", "default": true, "position": { "x": [8], "y": [0], "z": [8] }, "cameraTarget": { "x": 8, "y": 1, "z": 8 } }],
+  "requiredPermissions": [], "featureToggles": {} }

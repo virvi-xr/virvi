@@ -1,0 +1,4 @@
+node_modules
+bin
+# copied from packages/dcl/creator-hub-item by the item test
+assets/asset-packs/
