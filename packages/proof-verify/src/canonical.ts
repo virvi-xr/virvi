@@ -5,7 +5,10 @@
 
 export const PROOF_V1_CHALLENGE_DOMAIN = 'virvi-proof:artifact:v1'
 export const PROOF_V1_EVENT_DOMAIN = 'virvi-proof:event:v1'
-export const MAX_PROOF_BYTES = 65_536 // 64 KB — supports future ML-DSA / SLH-DSA hybrid signatures
+export const PROOF_V2_CHALLENGE_DOMAIN = 'virvi-proof:artifact:v2'
+export const PROOF_V2_PQ_KEY_DOMAIN = 'virvi-proof:pq-key:v2'
+export const PROOF_V2_EVENT_DOMAIN = 'virvi-proof:event:v2'
+export const MAX_PROOF_BYTES = 65_536 // 64 KB — supports ML-DSA-65 / ML-DSA-87 hybrid signatures
 
 export function canonicalJson(value: unknown): string {
   if (value === null) return 'null'

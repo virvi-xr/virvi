@@ -106,12 +106,18 @@ export default function VerificationReport({
     },
     {
       label: 'Fresh User Verification (UV)',
-      value: result.details?.flags.userVerified
+      value: result.details?.flags?.userVerified
         ? 'Biometric / PIN verified (UV=1)'
-        : result.errorCode === 'USER_VERIFICATION_MISSING'
-          ? 'Missing (UV=0)'
-          : 'Not verified',
-      tone: result.details?.flags.userVerified ? 'ok' : 'bad',
+        : result.securityLevel === 'pq_only'
+          ? 'Standalone PQ key (no WebAuthn ceremony)'
+          : result.errorCode === 'USER_VERIFICATION_MISSING'
+            ? 'Missing (UV=0)'
+            : 'Not verified',
+      tone: result.details?.flags?.userVerified
+        ? 'ok'
+        : result.securityLevel === 'pq_only'
+          ? 'neutral'
+          : 'bad',
     },
     {
       label: 'Authenticator Storage',

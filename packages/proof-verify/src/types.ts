@@ -1,8 +1,13 @@
 export type ProofMode = 'quick' | 'live'
 
-export type ProofSignatureType = 'webauthn' | 'jws-es256' | 'ed25519' | 'piv' | 'hybrid'
+export type ProofSignatureType = 'webauthn' | 'jws-es256' | 'ed25519' | 'piv' | 'hybrid' | 'pq'
 
 export type AllowedVerificationAlgorithm = 'ES256' | 'ES384' | 'EdDSA' | 'RS256'
+
+/** NIST FIPS 204 Post-Quantum signature algorithms supported in Virvi Proof v2. */
+export type AllowedPqAlgorithm = 'ML-DSA-65' | 'ML-DSA-87'
+
+export type ProofSecurityLevel = 'hybrid_pq' | 'pq_only' | 'classical'
 
 export interface VirviProofContext {
   platform?: string
@@ -42,9 +47,61 @@ export interface VirviProofV1 {
   keyFingerprint: string
   signatureType: ProofSignatureType
   assertion: VirviProofWebAuthnAssertion
-  /** Extensible PQ/hybrid co-signatures (e.g. ML-DSA-87) for post-quantum crypto-agility. */
+  /** Reserved field in v1 (not verified by v1; use version: 2 for real PQ hybrid/standalone verification). */
   signatures?: VirviProofHybridSignature[]
 }
+
+/** Anti-downgrade commitment inside a Virvi Proof v2 canonical payload. */
+export interface VirviProofV2SignatureTarget {
+  type: 'webauthn' | 'pq'
+  credentialId: string
+  algorithm: AllowedVerificationAlgorithm | AllowedPqAlgorithm
+  keyFingerprint: string
+}
+
+export interface VirviProofV2WebAuthnLeg {
+  credentialId: string
+  keyFingerprint: string
+  assertion: VirviProofWebAuthnAssertion
+}
+
+export interface VirviProofV2PqSignature {
+  credentialId: string
+  algorithm: AllowedPqAlgorithm
+  keyFingerprint: string
+  /** Base64url-encoded NIST FIPS 204 ML-DSA signature over canonical v2 bytes with context 'virvi-proof:artifact:v2'. */
+  signature: string
+}
+
+/**
+ * Virvi Proof Format v2 — Hybrid Post-Quantum (WebAuthn + FIPS 204 ML-DSA) or Standalone Post-Quantum.
+ *
+ * All participating keys/algorithms are committed in `requiredSignatures` inside the canonical signed payload
+ * so stripping or downgrading any signature invalidates every remaining signature.
+ */
+export interface VirviProofV2 {
+  version: 2
+  mode: ProofMode
+  issuer: string
+  rpId: string
+  identity: string
+  handle?: string
+  purpose: string
+  proofId: string
+  challenge: string
+  issuedAt: number
+  notBefore: number
+  expiresAt: number
+  context?: VirviProofContext
+  signatureType: 'hybrid' | 'pq'
+  requiredSignatures: VirviProofV2SignatureTarget[]
+  /** Required when signatureType === 'hybrid'; must be omitted when signatureType === 'pq'. */
+  webauthn?: VirviProofV2WebAuthnLeg
+  /** Required non-empty list of FIPS 204 ML-DSA signatures matching every `type === 'pq'` entry in requiredSignatures. */
+  pqSignatures: VirviProofV2PqSignature[]
+}
+
+export type VirviProofArtifact = VirviProofV1 | VirviProofV2
 
 export interface PublicKeyManifestCredential {
   id: string
@@ -54,6 +111,8 @@ export interface PublicKeyManifestCredential {
   algorithm: string
   publicKeyCose?: string
   publicKeyJwk: Record<string, unknown> | null
+  /** Base64url-encoded raw FIPS 204 ML-DSA public key bytes (required for ML-DSA-65 / ML-DSA-87 credentials). */
+  publicKeyRaw?: string | null
   keyFingerprint: string
   storageClass?: 'device_bound' | 'synced' | 'unknown'
   attestationType?: string
@@ -72,6 +131,8 @@ export interface PublicKeyManifestEvent {
   prevEventHash: string | null
   eventHash: string
   occurredAt: string
+  /** Optional FIPS 204 ML-DSA signature over the canonical continuity log event (manifest v2). */
+  pqSignature?: VirviProofV2PqSignature | null
 }
 
 export interface PublicKeyManifestBinding {
@@ -90,7 +151,7 @@ export interface PublicKeyManifestBinding {
 }
 
 export interface PublicKeyManifestV1 {
-  manifestVersion: 1
+  manifestVersion: 1 | 2
   hashAlgorithm: string
   issuer: string
   rpId?: string
@@ -106,6 +167,8 @@ export interface PublicKeyManifestV1 {
   bindings?: PublicKeyManifestBinding[]
   continuityLog?: PublicKeyManifestEvent[]
 }
+
+export type PublicKeyManifest = PublicKeyManifestV1
 
 export type ProofErrorCode =
   | 'PAYLOAD_TOO_LARGE'
@@ -128,6 +191,10 @@ export type ProofErrorCode =
   | 'USER_PRESENCE_MISSING'
   | 'USER_VERIFICATION_MISSING'
   | 'SIGNATURE_INVALID'
+  | 'POST_QUANTUM_REQUIRED'
+  | 'SIGNATURE_SET_MISMATCH'
+  | 'PQ_KEY_INVALID'
+  | 'PQ_SIGNATURE_INVALID'
 
 export type TemporalStatus = 'valid' | 'expired' | 'not_yet_valid'
 export type CredentialAuthStatus = 'active' | 'revoked_after_issuance' | 'revoked_before_issuance' | 'pinned_key'
@@ -138,10 +205,18 @@ export type OverallVerificationStatus =
   | 'valid_credential_revoked'
   | 'invalid'
 
+export interface PinnedPqKey {
+  identity: string
+  credentialId: string
+  keyFingerprint: string
+  algorithm: AllowedPqAlgorithm
+  publicKeyRaw: string
+}
+
 export interface VerifyProofOptions {
   /** Trusted identity public key manifest (downloaded offline or fetched from Virvi). */
   manifest?: PublicKeyManifestV1
-  /** Alternative to full manifest: an explicitly pinned trusted JWK + identity URN. */
+  /** Alternative to full manifest: an explicitly pinned trusted classical JWK + identity URN. */
   pinnedKey?: {
     identity: string
     credentialId: string
@@ -149,6 +224,10 @@ export interface VerifyProofOptions {
     algorithm: AllowedVerificationAlgorithm
     publicKeyJwk: Record<string, unknown>
   }
+  /** Alternative to full manifest for v2 PQ / hybrid proofs: explicitly pinned FIPS 204 PQ public key(s). */
+  pinnedPqKeys?: PinnedPqKey[]
+  /** When true, rejects classical-only v1 proofs with `POST_QUANTUM_REQUIRED`. */
+  requirePostQuantum?: boolean
   /** Expected WebAuthn origin(s). Defaults to `[proof.issuer]` origin, validated against `rpId`. */
   expectedOrigins?: string[]
   /** Expected Relying Party ID (optional stricter override; always validated against `rpIdHash`). */
@@ -163,10 +242,22 @@ export interface VerifyProofOptions {
   clockSkewSeconds?: number
 }
 
+export interface VerifiedPqLegDetail {
+  credentialId: string
+  algorithm: AllowedPqAlgorithm
+  keyFingerprint: string
+  credentialStatus: CredentialAuthStatus
+  credentialLabel?: string
+  revokedAt?: string | null
+  revokeReason?: string | null
+}
+
 export interface VerificationResult {
   overallStatus: OverallVerificationStatus
-  /** True ONLY when canonical binding, WebAuthn flags (UP+UV), RP ID hash, origin, and signature all pass. */
+  /** True ONLY when canonical binding and ALL required cryptographic signatures pass. */
   cryptographicallyValid: boolean
+  /** Cryptographic strength achieved: 'hybrid_pq' (WebAuthn + FIPS 204), 'pq_only' (FIPS 204), or 'classical' (v1 WebAuthn). */
+  securityLevel?: ProofSecurityLevel | null
   temporalStatus: TemporalStatus | null
   credentialStatus: CredentialAuthStatus | null
   errorCode: ProofErrorCode | null
@@ -174,23 +265,24 @@ export interface VerificationResult {
   /** Human-readable status headline separating signature authenticity from expiration/revocation. */
   headline: string
   warnings: string[]
-  proof: VirviProofV1 | null
+  proof: VirviProofArtifact | null
   details?: {
     canonicalChallenge: string
-    origin: string
+    origin?: string
     rpId: string
-    signCount: number
-    flags: {
+    signCount?: number
+    flags?: {
       userPresent: boolean
       userVerified: boolean
       backupEligible: boolean
       backupState: boolean
     }
-    storageClass: 'device_bound' | 'synced' | 'unknown'
-    algorithm: AllowedVerificationAlgorithm
+    storageClass?: 'device_bound' | 'synced' | 'unknown'
+    algorithm: AllowedVerificationAlgorithm | AllowedPqAlgorithm
     manifestChainValid: boolean | null
     credentialLabel?: string
     revokedAt?: string | null
     revokeReason?: string | null
+    pqSignatures?: VerifiedPqLegDetail[]
   }
 }

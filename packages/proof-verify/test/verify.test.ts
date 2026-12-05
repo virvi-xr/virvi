@@ -211,7 +211,7 @@ describe('@virvixr/proof-verify offline verifier (LIV-269)', () => {
     expect(extra.errorCode).toBe('UNSIGNED_EXTRA_CLAIMS')
 
     // Wrong version
-    const badVer = await verifyProof({ ...proof, version: 2 } as unknown as VirviProofV1, { manifest, nowSeconds: now })
+    const badVer = await verifyProof({ ...proof, version: 3 } as unknown as VirviProofV1, { manifest, nowSeconds: now })
     expect(badVer.errorCode).toBe('UNSUPPORTED_VERSION')
 
     // Oversized payload (>64 KB)

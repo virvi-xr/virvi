@@ -1,7 +1,7 @@
 {
   "name": "@virvixr/proof-verify",
   "version": "1.0.0",
-  "description": "Zero-dependency offline cryptographic verifier for Virvi Proof v1 artifacts (browser & Node 20+)",
+  "description": "Offline cryptographic verifier for Virvi Proof v1 (WebAuthn) and v2 (hybrid & standalone NIST FIPS 204 ML-DSA post-quantum) artifacts (browser & Node 20+)",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -23,5 +23,8 @@
   "devDependencies": {
     "typescript": "^5.7.0",
     "vitest": "^3"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.7.1"
   }
 }
