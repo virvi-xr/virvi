@@ -7,6 +7,7 @@ import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
+import CreatorVaultsWorkspace from '@/components/contracts/CreatorVaultsWorkspace'
 import { ContractSharesCard } from '@/components/contracts/ContractSharesCard'
 import { MutableSplitEditor } from '@/components/contracts/MutableSplitEditor'
 import {
@@ -99,11 +100,20 @@ function ContractsContent() {
   const searchParams = useSearchParams()
   const selectedId = searchParams.get('id')
   const paymentQuery = searchParams.get('payment')
-  const activeTab: 'contracts' | 'sponsorships' =
-    searchParams.get('tab') === 'sponsorships' ? 'sponsorships' : 'contracts'
+  const rawTab = searchParams.get('tab')
+  const activeTab: 'contracts' | 'vaults' | 'sponsorships' =
+    rawTab === 'sponsorships' ? 'sponsorships' : rawTab === 'vaults' ? 'vaults' : 'contracts'
+  const newVaultParam = searchParams.get('new')
+  const initialVaultKind =
+    newVaultParam === 'vesting' ||
+    newVaultParam === 'auto_swap' ||
+    newVaultParam === 'prize_pool' ||
+    newVaultParam === 'milestone_escrow'
+      ? newVaultParam
+      : null
 
-  const switchTab = (next: 'contracts' | 'sponsorships') => {
-    router.replace(next === 'sponsorships' ? '/contracts?tab=sponsorships' : '/contracts')
+  const switchTab = (next: 'contracts' | 'vaults' | 'sponsorships') => {
+    router.replace(next === 'contracts' ? '/contracts' : `/contracts?tab=${next}`)
   }
 
   const [config, setConfig] = useState<ContractsConfigResponse | null>(null)
@@ -2375,12 +2385,18 @@ function ContractsContent() {
             <ContractsIcon size={15} /> Smart Contracts &amp; Sponsorships
           </p>
           <h1 className="mt-1 text-2xl font-bold text-white">
-            {activeTab === 'sponsorships' ? 'Project Sponsorships' : 'Contracts, Splits & Waterfalls'}
+            {activeTab === 'sponsorships'
+              ? 'Project Sponsorships'
+              : activeTab === 'vaults'
+                ? 'Vaults, Prize Pools & Milestone Escrows'
+                : 'Contracts, Splits & Waterfalls'}
           </h1>
           <p className="mt-1 text-sm text-gray-400">
             {activeTab === 'sponsorships'
               ? 'Apply for Virvi or community sponsorship to fund wearable, emote, scene, and event creation — with proceeds routed transparently on-chain.'
-              : 'Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.'}
+              : activeTab === 'vaults'
+                ? 'Deploy non-custodial Vesting/Retainers, Auto-Swap USDC Receivers, Pre-Funded Event Prize Pools, and Milestone Escrows with $0 Virvi fee.'
+                : 'Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.'}
           </p>
         </div>
         {activeTab === 'contracts' && (
@@ -2403,7 +2419,7 @@ function ContractsContent() {
         )}
       </div>
 
-      {/* Primary Tab Bar: Contracts | Sponsorships */}
+      {/* Primary Tab Bar: Contracts | Vaults & Escrows | Sponsorships */}
       <div
         className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm"
         role="tablist"
@@ -2412,7 +2428,8 @@ function ContractsContent() {
       >
         {(
           [
-            { key: 'contracts', label: 'Contracts' },
+            { key: 'contracts', label: 'Splits & Waterfalls' },
+            { key: 'vaults', label: 'Vaults & Escrows' },
             { key: 'sponsorships', label: 'Sponsorships' },
           ] as const
         ).map((t, i) => (
@@ -2435,6 +2452,12 @@ function ContractsContent() {
 
       {activeTab === 'sponsorships' ? (
         <SponsorshipsWorkspace availableContracts={list?.created ?? []} />
+      ) : activeTab === 'vaults' ? (
+        <CreatorVaultsWorkspace
+          config={config}
+          availableSplits={list?.created ?? []}
+          initialCreateKind={initialVaultKind}
+        />
       ) : (
         <div className="space-y-8">
 

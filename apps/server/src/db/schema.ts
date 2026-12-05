@@ -4342,6 +4342,40 @@ export const splitContractShares = pgTable('split_contract_shares', {
   contractUserUq: uniqueIndex('split_contract_shares_contract_user_uq').on(t.contractId, t.userId),
 }))
 
+/**
+ * Creator smart-contract vaults (Vesting & Streaming Retainers, Auto-Swap Receivers,
+ * Pre-Funded Event Prize Pools, and Milestone Escrows).
+ * Deployed directly from non-custodial Foundry-verified Solidity bytecode with zero Virvi admin keys.
+ */
+export const creatorVaults = pgTable('creator_vaults', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'vesting' | 'auto_swap' | 'prize_pool' | 'milestone_escrow'>().notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  chain: text('chain').$type<'polygon' | 'base' | 'base-sepolia'>().notNull().default('polygon'),
+  status: text('status').$type<'draft' | 'deployed'>().notNull().default('draft'),
+  contractAddress: text('contract_address'),
+  deployTxHash: text('deploy_tx_hash'),
+  deployBlockNumber: integer('deploy_block_number'),
+  deployedAt: timestamp('deployed_at', { withTimezone: true }),
+  tokenAddress: text('token_address').notNull(),
+  tokenSymbol: text('token_symbol').notNull(),
+  tokenDecimals: integer('token_decimals').notNull().default(18),
+  config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+  participantWallets: jsonb('participant_wallets').$type<string[]>().notNull().default([]),
+  linkedEventId: uuid('linked_event_id'),
+  shareToken: text('share_token'),
+  autoDistribute: boolean('auto_distribute').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerIdx: index('creator_vaults_owner_idx').on(t.ownerId, t.createdAt),
+  chainAddrIdx: index('creator_vaults_chain_addr_idx').on(t.chain, t.contractAddress),
+  eventIdx: index('creator_vaults_event_idx').on(t.linkedEventId),
+  shareTokenUq: uniqueIndex('creator_vaults_share_token_uq').on(t.shareToken),
+}))
+
 // ── Creator Project Sponsorships (LIV-168) ──────────────────────────────────
 
 /**

@@ -52,12 +52,16 @@ import type {
   ContractShareLinkView,
   ContractsConfigResponse,
   ContractsListResponse,
+  CreatorVaultKind,
+  CreatorVaultView,
+  EncodedVaultActionResponse,
   PreparedSplitUpdateResponse,
   PublicSharedContractResponse,
   ResolvedRecipientResponse,
   SplitChain,
   SplitChainStateResponse,
   SplitContractDetail,
+  VaultOnChainState,
 } from './contracts'
 
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
@@ -1629,6 +1633,37 @@ function useRealApi() {
         `/api/contracts/public/share/${encodeURIComponent(token.trim())}${suffix}`,
       )
     },
+    // Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event Prize Pool, Milestone Escrow)
+    listCreatorVaults: () =>
+      apiFetch<{ created: CreatorVaultView[]; participating: CreatorVaultView[] }>('/api/contracts/vaults'),
+    createCreatorVault: (body: {
+      kind: CreatorVaultKind
+      name: string
+      description?: string
+      chain: SplitChain
+      token: string
+      linkedEventId?: string
+      config: Record<string, unknown>
+    }) => apiFetch<{ vault: CreatorVaultView }>('/api/contracts/vaults', { method: 'POST', body: JSON.stringify(body) }),
+    getCreatorVault: (vaultId: string) => apiFetch<{ vault: CreatorVaultView }>(`/api/contracts/vaults/${vaultId}`),
+    confirmCreatorVaultDeploy: (vaultId: string, body: { contractAddress: string; txHash?: string }) =>
+      apiFetch<{ vault: CreatorVaultView }>(`/api/contracts/vaults/${vaultId}/confirm-deploy`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    getCreatorVaultChain: (vaultId: string) =>
+      apiFetch<VaultOnChainState>(`/api/contracts/vaults/${vaultId}/chain`),
+    encodeCreatorVaultAction: (vaultId: string, body: Record<string, unknown>) =>
+      apiFetch<EncodedVaultActionResponse>(`/api/contracts/vaults/${vaultId}/encode-action`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    deleteCreatorVault: (vaultId: string) =>
+      apiFetch<void>(`/api/contracts/vaults/${vaultId}`, { method: 'DELETE' }),
+    getPublicCreatorVault: (token: string) =>
+      apiFetch<{ vault: CreatorVaultView; chainState: VaultOnChainState | null }>(
+        `/api/contracts/vaults/public/${encodeURIComponent(token.trim())}`,
+      ),
     getSplitContract: (contractId: string) => apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}`),
     getSplitContractChain: (contractId: string, tokenAddr?: string) => {
       const qs = tokenAddr?.trim() ? `?token=${encodeURIComponent(tokenAddr.trim())}` : ''

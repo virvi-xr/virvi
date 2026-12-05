@@ -77,6 +77,7 @@ import welcomeBackRoutes from './routes/welcome-back.js'
 import proofRoutes from './routes/proof.js'
 import trustRoutes from './routes/trust.js'
 import contractsRoutes from './routes/contracts.js'
+import contractVaultRoutes from './routes/contract-vaults.js'
 import sponsorshipsRoutes from './routes/sponsorships.js'
 import beatContractsRoutes from './routes/beat-contracts.js'
 import venueRoutes from './routes/venues.js'
@@ -362,6 +363,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(proofRoutes, { prefix: '/api/proof' })
   await app.register(trustRoutes, { prefix: '/api/trust' })
   await app.register(contractsRoutes)
+  await app.register(contractVaultRoutes)
   await app.register(sponsorshipsRoutes)
   await app.register(beatContractsRoutes)
   await app.register(venueRoutes)

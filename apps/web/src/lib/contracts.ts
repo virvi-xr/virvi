@@ -419,3 +419,177 @@ export async function sendBrowserDistributeTx(opts: {
 
   return { txHash, from }
 }
+
+export type CreatorVaultKind = 'vesting' | 'auto_swap' | 'prize_pool' | 'milestone_escrow'
+
+export interface CreatorVaultView {
+  id: string
+  kind: CreatorVaultKind
+  name: string
+  description: string
+  chain: SplitChain
+  chainId: number
+  chainLabel: string
+  status: 'draft' | 'deployed'
+  contractAddress: string | null
+  explorerAddressUrl: string | null
+  deployTxHash: string | null
+  explorerTxUrl: string | null
+  deployedAt: string | null
+  tokenAddress: string
+  tokenSymbol: string
+  tokenDecimals: number
+  config: Record<string, unknown>
+  linkedEventId: string | null
+  shareToken: string | null
+  isOwner: boolean
+  qrCodeDataUrl: string | null
+  deployTx: {
+    chain: SplitChain
+    chainId: number
+    data: string
+    value: string
+    contractName: string
+  } | null
+  createdAt: string
+}
+
+export interface VaultOnChainState {
+  kind: CreatorVaultKind
+  contractAddress: string
+  chain: SplitChain
+  chainId: number
+  tokenSymbol: string
+  tokenDecimals: number
+  tokenAddress: string
+  vesting?: {
+    totalDepositedWei: string
+    formattedTotalDeposited: string
+    totalWithdrawnWei: string
+    formattedTotalWithdrawn: string
+    vestedWei: string
+    formattedVested: string
+    withdrawableWei: string
+    formattedWithdrawable: string
+    progressPercent: number
+    canceled: boolean
+    canceledAt: number
+    withdrawCalldata: string
+    cancelCalldata: string
+  }
+  autoSwap?: {
+    balances: Array<{
+      symbol: string
+      name: string
+      address: string
+      isNative: boolean
+      decimals: number
+      balanceWei: string
+      formattedBalance: string
+      isTarget: boolean
+      forwardCalldata?: string
+      rescueCalldata: string
+    }>
+  }
+  prizePool?: {
+    prizeBalanceWei: string
+    formattedPrizeBalance: string
+    totalAwardedWei: string
+    formattedTotalAwarded: string
+    refundAfter: number
+    refundUnlocked: boolean
+    refunded: boolean
+    refundCalldata: string
+  }
+  milestoneEscrow?: {
+    escrowBalanceWei: string
+    formattedEscrowBalance: string
+    totalBudgetWei: string
+    formattedTotalBudget: string
+    totalReleasedWei: string
+    formattedTotalReleased: string
+    disputed: boolean
+    resolved: boolean
+    milestones: Array<{
+      index: number
+      title: string
+      amountWei: string
+      amountDisplay: string
+      released: boolean
+      releaseCalldata: string
+    }>
+    refundCalldata: string
+    raiseDisputeCalldata: string
+  }
+}
+
+export interface EncodedVaultActionResponse {
+  to: string
+  chain: SplitChain
+  chainId: number
+  data: string
+  value: string
+  approveTx?: { to: string; data: string; value: string }
+}
+
+/** Sends a generic browser-wallet tx (supports optional native value and contract-creation when `to` is omitted). */
+export async function sendBrowserWalletTx(opts: {
+  chain: SplitChain
+  to?: string
+  data: string
+  value?: string
+}): Promise<{ txHash: string; from: string; contractAddress: string | null }> {
+  const eth = (typeof window !== 'undefined' ? (window as unknown as { ethereum?: Eip1193Provider }).ethereum : undefined)
+  if (!eth) {
+    throw new Error('No browser wallet detected. Install MetaMask, Rabby, or Coinbase Wallet.')
+  }
+  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+  const from = accounts?.[0]
+  if (!from) throw new Error('Connect a wallet to submit this transaction.')
+
+  const target = CHAIN_ADD_PARAMS[opts.chain]
+  try {
+    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: target.chainId }] })
+  } catch (err: any) {
+    if (err?.code === 4902) {
+      await eth.request({ method: 'wallet_addEthereumChain', params: [target] })
+    } else {
+      throw new Error(`Switch your wallet to ${target.chainName} and try again.`)
+    }
+  }
+
+  const txParams: Record<string, string> = {
+    from,
+    data: opts.data,
+    value: opts.value ?? '0x0',
+  }
+  if (opts.to) txParams.to = opts.to
+
+  const txHash = (await eth.request({
+    method: 'eth_sendTransaction',
+    params: [txParams],
+  })) as string
+
+  // For contract creation (`to` omitted), poll receipt briefly to capture `contractAddress`
+  let contractAddress: string | null = null
+  if (!opts.to) {
+    for (let i = 0; i < 45; i++) {
+      const receipt = (await eth.request({
+        method: 'eth_getTransactionReceipt',
+        params: [txHash],
+      })) as { contractAddress?: string; status?: string } | null
+      if (receipt) {
+        if (receipt.status === '0x0') {
+          throw new Error('Deployment transaction reverted on-chain.')
+        }
+        if (receipt.contractAddress) {
+          contractAddress = receipt.contractAddress
+        }
+        break
+      }
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+  }
+
+  return { txHash, from, contractAddress }
+}
