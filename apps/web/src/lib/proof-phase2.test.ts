@@ -289,6 +289,12 @@ describe('proof-phase2 browser verifier helpers (LIV-274)', () => {
     const out = await verifyPhase2ArtifactInBrowser(JSON.stringify(stmt), {
       nowSeconds: NOW + 5,
       fetchManifest: async (urn) => (urn === ALICE_URN ? org.manifest : member.manifest),
+      fetchOrgAuthStatus: async () => ({
+        authorizationId: 'org-auth-web-1',
+        status: 'active',
+        revoked: false,
+        revokedAt: null,
+      }),
     })
 
     expect(out?.kind).toBe('org_signed_statement')
@@ -299,6 +305,32 @@ describe('proof-phase2 browser verifier helpers (LIV-274)', () => {
       expect(out.result.canAuthorizePersonalIdentity).toBe(false)
       expect(out.result.role).toBe('org_publisher')
       expect(out.result.scope).toBe('org:release')
+      expect(out.serverStatus?.status).toBe('active')
     }
+
+    // Revoked departing member fails closed immediately
+    const revokedOut = await verifyPhase2ArtifactInBrowser(JSON.stringify(stmt), {
+      nowSeconds: NOW + 5,
+      fetchManifest: async (urn) => (urn === ALICE_URN ? org.manifest : member.manifest),
+      fetchOrgAuthStatus: async () => ({
+        authorizationId: 'org-auth-web-1',
+        status: 'revoked',
+        revoked: true,
+        revokedAt: new Date(NOW * 1000).toISOString(),
+      }),
+    })
+    expect(revokedOut?.result.valid).toBe(false)
+    expect(revokedOut?.result.errorCode).toBe('ORG_AUTH_REVOKED')
+
+    // Offline mode makes zero network calls
+    const mockFetchOrgStatus = vi.fn()
+    const offlineOut = await verifyPhase2ArtifactInBrowser(JSON.stringify(stmt), {
+      offlineManifest: org.manifest,
+      memberOfflineManifest: member.manifest,
+      nowSeconds: NOW + 5,
+      fetchOrgAuthStatus: mockFetchOrgStatus,
+    })
+    expect(offlineOut?.result.valid).toBe(true)
+    expect(mockFetchOrgStatus).not.toHaveBeenCalled()
   })
 })

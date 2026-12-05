@@ -89,7 +89,7 @@ export default function Phase2VerificationCard({ outcome }: Props) {
   }
 
   if (outcome.kind === 'org_signed_statement') {
-    const { result, registryFreshness, checkedAt } = outcome
+    const { result, registryFreshness, serverStatus, checkedAt } = outcome
     const valid = result.valid
 
     return (
@@ -144,9 +144,16 @@ export default function Phase2VerificationCard({ outcome }: Props) {
             </dd>
           </div>
           <div className="rounded-lg bg-black/30 p-3">
-            <dt className="text-gray-400">Audience &amp; Authorization ID</dt>
+            <dt className="text-gray-400">Audience &amp; Authorization Revocation</dt>
             <dd className="mt-1 break-all font-mono text-gray-100">
-              {result.audience ?? '—'} · {result.authorizationId ?? '—'}
+              {result.audience ?? '—'} · {result.authorizationId ?? '—'} ·{' '}
+              {serverStatus
+                ? serverStatus.revoked
+                  ? 'revoked'
+                  : serverStatus.status
+                : registryFreshness === 'offline_manifest'
+                  ? 'offline check'
+                  : 'not tracked on server'}
             </dd>
           </div>
           <div className="rounded-lg bg-black/30 p-3 sm:col-span-2">

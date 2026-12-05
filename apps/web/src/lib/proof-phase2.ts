@@ -59,6 +59,13 @@ export interface AttestationLiveStatus {
   isReputationScore: false
 }
 
+export interface OrgAuthLiveStatus {
+  authorizationId: string
+  status: 'active' | 'revoked' | 'expired'
+  revoked: boolean
+  revokedAt: string | null
+}
+
 export type Phase2BrowserVerificationOutcome =
   | {
       kind: 'agent_delegated_statement'
@@ -78,6 +85,7 @@ export type Phase2BrowserVerificationOutcome =
       kind: 'org_signed_statement'
       result: OrgStatementVerificationResult
       registryFreshness: 'live' | 'offline_manifest' | 'unrecognized_identity'
+      serverStatus: OrgAuthLiveStatus | null
       checkedAt: string
     }
 
@@ -140,6 +148,22 @@ export async function fetchPublicAttestationStatus(
   }
 }
 
+export async function fetchPublicOrgAuthStatus(
+  authorizationId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<OrgAuthLiveStatus | null> {
+  try {
+    const res = await fetchImpl(
+      `${API_URL}/api/proof/org/authorizations/${encodeURIComponent(authorizationId)}/status`,
+      { cache: 'no-store' },
+    )
+    if (!res.ok) return null
+    return (await res.json()) as OrgAuthLiveStatus
+  } catch {
+    return null
+  }
+}
+
 export interface VerifyPhase2BrowserOptions {
   offlineManifest?: PublicKeyManifestV1
   subjectOfflineManifest?: PublicKeyManifestV1
@@ -149,6 +173,7 @@ export interface VerifyPhase2BrowserOptions {
   fetchManifest?: (handleOrUrn: string) => Promise<PublicKeyManifestV1>
   fetchDelegationStatus?: (delegationId: string) => Promise<DelegationLiveStatus | null>
   fetchAttestationStatus?: (attestationId: string) => Promise<AttestationLiveStatus | null>
+  fetchOrgAuthStatus?: (authorizationId: string) => Promise<OrgAuthLiveStatus | null>
 }
 
 export async function verifyPhase2ArtifactInBrowser(
@@ -207,12 +232,14 @@ export async function verifyPhase2ArtifactInBrowser(
     const auth = parsed.authorization as Record<string, unknown> | undefined
     const orgUrn = typeof auth?.orgIdentity === 'string' ? auth.orgIdentity : null
     const memberUrn = typeof auth?.memberIdentity === 'string' ? auth.memberIdentity : null
+    const authorizationId = typeof auth?.authorizationId === 'string' ? auth.authorizationId : null
 
     let orgManifest: PublicKeyManifestV1 | undefined = options.offlineManifest
     let memberManifest: PublicKeyManifestV1 | undefined = options.memberOfflineManifest
     let registryFreshness: 'live' | 'offline_manifest' | 'unrecognized_identity' = options.offlineManifest
       ? 'offline_manifest'
       : 'unrecognized_identity'
+    let serverStatus: OrgAuthLiveStatus | null = null
 
     if (!options.offlineManifest) {
       let loadedAny = false
@@ -232,13 +259,18 @@ export async function verifyPhase2ArtifactInBrowser(
           memberManifest = undefined
         }
       }
+      if (authorizationId) {
+        serverStatus = await (options.fetchOrgAuthStatus ?? fetchPublicOrgAuthStatus)(authorizationId)
+      }
       registryFreshness = loadedAny ? 'live' : 'unrecognized_identity'
     }
 
+    const revokedAuthorizationIds = serverStatus?.revoked && authorizationId ? [authorizationId] : undefined
     const result = await verifyOrgStatement(parsed, {
       orgManifest,
       memberManifest,
       expectedAudience: options.expectedAudience || undefined,
+      revokedAuthorizationIds,
       nowSeconds: options.nowSeconds,
     })
 
@@ -246,6 +278,7 @@ export async function verifyPhase2ArtifactInBrowser(
       kind: 'org_signed_statement',
       result,
       registryFreshness,
+      serverStatus,
       checkedAt,
     }
   }
