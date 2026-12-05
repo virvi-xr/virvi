@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { API_URL } from '@/lib/config'
 import { REPO_URL, agentPrompt, type ReleaseInfo } from '@/lib/transparency'
 import { Contracts } from './Contracts'
+import { ProofTransparencyLog } from './ProofTransparencyLog'
 
 // Keep in step with apps/docs/src/content/docs/security/transparency.md
 const code = 'rounded bg-gray-800 px-1.5 py-0.5 text-sm'
@@ -74,6 +75,14 @@ export default function TransparencyPage() {
         <div className="mt-3">
           {info ? <Contracts contracts={info.contracts ?? []} /> : !error && <p className="text-gray-500">Loading…</p>}
         </div>
+
+        <h2>Virvi Proof Merkle Transparency Log</h2>
+        <p>
+          Every Virvi Proof identity creation, key enrollment, revocation, recovery event, and security policy change is
+          committed to a global RFC 6962 SHA-384 Merkle tree. Your browser pins the root hash it sees and verifies
+          append-only consistency proofs locally on future visits, so retroactive history rewrites cannot go undetected.
+        </p>
+        <ProofTransparencyLog />
 
         <h2>Ask your AI agent to check</h2>
         <p>Paste this into an AI agent that can read GitHub and websites. It reviews the code for you and reports back in plain language.</p>
