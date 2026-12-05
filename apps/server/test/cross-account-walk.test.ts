@@ -14,9 +14,10 @@ import {
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments } from '../src/db/schema.js'
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts } from '../src/db/schema.js'
 import { PUSH_SPLIT_FACTORY_V2_2 } from '../src/contracts/chains.js'
 import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
+import { setVaultChainClientForTest } from '../src/contracts/vaults.js'
 import { clearPlanPrices, setStripe } from '../src/integrations/stripe.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore, uploadKey } from '../src/studio/store.js'
@@ -255,6 +256,25 @@ async function fixtures() {
   const [bProofCred] = await db.insert(identityCredentials).values({
     identityId: bProofIdentity.id, credentialId: 'b-cred-1', label: 'B Key', algorithm: 'ES256', publicKeyCose: 'AAAA', keyFingerprint: 'b'.repeat(96), isGenesis: true,
   }).returning()
+  const [bProofPqCred] = await db.insert(identityCredentials).values({
+    identityId: bProofIdentity.id,
+    credentialId: `pq_${crypto.randomUUID()}`,
+    label: 'B Post-Quantum Key',
+    kind: 'pq_mldsa',
+    algorithm: 'ML-DSA-65',
+    publicKeyCose: '',
+    publicKeyJwk: null,
+    publicKeyRaw: 'A'.repeat(2603),
+    encryptedSeedVault: {
+      version: 1,
+      kdf: 'webauthn-prf-hkdf-sha384',
+      cipher: 'aes-256-gcm',
+      salt: 'A'.repeat(43),
+      iv: 'A'.repeat(16),
+      ciphertext: 'A'.repeat(64),
+    },
+    keyFingerprint: 'd'.repeat(96),
+  }).returning()
   const [bProofChallenge] = await db.insert(identityChallenges).values({
     challengeCode: 'b-challenge-code-1234567890', identityId: bProofIdentity.id, purpose: 'identity-verification', nonce: 'n'.repeat(43),
     expiresAt: new Date(Date.now() + 300_000), retainUntil: new Date(Date.now() + 86_400_000),
@@ -291,10 +311,56 @@ async function fixtures() {
     { contractId: bSplitContract.id, position: 0, address: '0x1111111111111111111111111111111111111111', addressLower: '0x1111111111111111111111111111111111111111', percentBps: 5000 },
     { contractId: bSplitContract.id, position: 1, address: '0x2222222222222222222222222222222222222222', addressLower: '0x2222222222222222222222222222222222222222', percentBps: 5000 },
   ])
+  await db.insert(splitContractShares).values({
+    contractId: bSplitContract.id,
+    userId: collaborator.id,
+    role: 'viewer',
+    grantedByUserId: b.id,
+  })
+  const [bCreatorVault] = await db.insert(creatorVaults).values({
+    ownerId: b.id,
+    kind: 'prize_pool',
+    name: 'B Prize Pool',
+    chain: 'polygon',
+    status: 'deployed',
+    contractAddress: '0x8888888888888888888888888888888888888888',
+    deployTxHash: '0x' + '44'.repeat(32),
+    deployBlockNumber: 101,
+    deployedAt: new Date(),
+    tokenAddress: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
+    tokenSymbol: 'USDC',
+    tokenDecimals: 6,
+    config: { funder: '0x1111111111111111111111111111111111111111', refundAfter: Math.floor(Date.now() / 1000) + 86400 },
+    participantWallets: [],
+    linkedEventId: event.id,
+  }).returning()
+  const [bSponsorship] = await db.insert(projectSponsorships).values({
+    applicantUserId: b.id,
+    projectType: 'wearable',
+    platform: 'decentraland',
+    title: 'B Sponsored Jacket',
+    concept: 'B private wearable pitch',
+    payoutWallet: b.wallet!,
+    payoutWalletLower: b.wallet!.toLowerCase(),
+    status: 'submitted',
+  }).returning()
+  const [bBeatContract] = await db.insert(beatContracts).values({
+    ownerUserId: b.id,
+    chain: 'polygon',
+    address: '0x7777777777777777777777777777777777777777',
+    addressLower: '0x7777777777777777777777777777777777777777',
+    name: 'B Branded BEAT',
+    symbol: 'BBEAT',
+    origin: 'virvi_branded',
+    standard: 'erc1155',
+    distributionMode: 'delegated_mint',
+    capabilities: { standard: 'erc1155', hasSoulbound: true, hasBatchMint: true, hasMetadataUri: true, hasEventTraits: true },
+    delegationVerified: true,
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -745,12 +811,40 @@ const CASES: Case[] = [
   { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/options`, body: () => ({ signature: 'x' }) },
   { route: 'POST /api/proof/identities/:id/recovery/:requestId/complete/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/recovery/${f.bProofRecoveryRequest.id}/complete/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },
   { route: 'GET /api/proof/identities/:id/export.zip', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/export.zip` },
-  // Revenue-Sharing Split Contracts (LIV-164): A cannot inspect, checkout, retry, or delete B's split contracts
+  // Virvi Proof v2 Post-Quantum Credentials & Encrypted Seed Vaults: A cannot enroll, read, or overwrite B's PQ vault
+  { route: 'POST /api/proof/identities/:id/credentials/pq/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/pq/options`, body: () => ({ stepUpToken: 'fake', algorithm: 'ML-DSA-65' }) },
+  { route: 'POST /api/proof/identities/:id/credentials/pq/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/pq/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), stepUpToken: 'fake', algorithm: 'ML-DSA-65', publicKeyRaw: 'AAAA', proofOfPossessionSignature: 'AAAA' }) },
+  { route: 'GET /api/proof/identities/:id/credentials/:credentialId/vault', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofPqCred.id}/vault` },
+  { route: 'PUT /api/proof/identities/:id/credentials/:credentialId/vault', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/credentials/${f.bProofPqCred.id}/vault`, body: () => ({ stepUpToken: 'fake', encryptedSeedVault: null }) },
+  // Revenue-Sharing Split Contracts, Shares, Mutable Updates & Share Links (LIV-164 / LIV-169 / LIV-275)
   { route: 'GET /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
   { route: 'GET /api/contracts/splits/:contractId/chain', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/chain` },
   { route: 'POST /api/contracts/splits/:contractId/checkout', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/checkout`, body: () => ({ method: 'credit', confirmImmutable: true }) },
   { route: 'POST /api/contracts/splits/:contractId/retry-deploy', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/retry-deploy` },
   { route: 'DELETE /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
+  { route: 'PATCH /api/contracts/splits/:contractId/settings', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/settings`, body: () => ({ autoDistribute: true }) },
+  { route: 'GET /api/contracts/splits/:contractId/shares', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/shares` },
+  { route: 'POST /api/contracts/splits/:contractId/shares', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/shares`, body: (f) => ({ userId: f.a.id, role: 'distributor' }) },
+  { route: 'DELETE /api/contracts/splits/:contractId/shares/:targetUserId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/shares/${f.collaborator.id}` },
+  { route: 'POST /api/contracts/splits/:contractId/update-split/prepare', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/update-split/prepare`, body: () => ({ recipients: [] }) },
+  { route: 'POST /api/contracts/splits/:contractId/update-split/sync', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/update-split/sync`, body: () => ({ txHash: '0x' + '11'.repeat(32) }) },
+  { route: 'POST /api/contracts/splits/:contractId/share-link', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/share-link`, body: () => ({ role: 'viewer' }) },
+  { route: 'DELETE /api/contracts/splits/:contractId/share-link', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/share-link` },
+  // Creator Smart-Contract Vaults (Retainers, Auto-Swap, Prize Pools, Milestone Escrows)
+  { route: 'GET /api/contracts/vaults/:vaultId', url: (f) => `/api/contracts/vaults/${f.bCreatorVault.id}` },
+  { route: 'POST /api/contracts/vaults/:vaultId/confirm-deploy', url: (f) => `/api/contracts/vaults/${f.bCreatorVault.id}/confirm-deploy`, body: () => ({ contractAddress: '0x8888888888888888888888888888888888888888', txHash: '0x' + '55'.repeat(32) }) },
+  { route: 'GET /api/contracts/vaults/:vaultId/chain', url: (f) => `/api/contracts/vaults/${f.bCreatorVault.id}/chain` },
+  { route: 'POST /api/contracts/vaults/:vaultId/encode-action', url: (f) => `/api/contracts/vaults/${f.bCreatorVault.id}/encode-action`, body: () => ({ action: 'refund' }) },
+  { route: 'DELETE /api/contracts/vaults/:vaultId', url: (f) => `/api/contracts/vaults/${f.bCreatorVault.id}` },
+  // Project Sponsorships (LIV-168): A cannot edit, review, or publish B's sponsorship application
+  { route: 'PATCH /api/sponsorships/:id', url: (f) => `/api/sponsorships/${f.bSponsorship.id}`, body: () => ({ publicPitch: true }) },
+  { route: 'POST /api/sponsorships/:id/review', url: (f) => `/api/sponsorships/${f.bSponsorship.id}/review`, body: () => ({ decision: 'approved' }) },
+  { route: 'POST /api/sponsorships/:id/publish', url: (f) => `/api/sponsorships/${f.bSponsorship.id}/publish`, body: () => ({ publishedCollectionAddress: '0x1111111111111111111111111111111111111111' }) },
+  // Custom & Imported BEAT Contracts (LIV-247): A cannot verify, export metadata, edit, or delete B's contracts
+  { route: 'POST /api/beats/contracts/:id/verify-delegation', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}/verify-delegation`, body: () => ({}) },
+  { route: 'GET /api/beats/contracts/:id/metadata-export', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}/metadata-export` },
+  { route: 'PATCH /api/beats/contracts/:id', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}`, body: () => ({ name: 'Pwned Contract' }) },
+  { route: 'DELETE /api/beats/contracts/:id', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}` },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -803,6 +897,10 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/scenes/:sceneId/giveaway/current': "any signed-in caller may read a scene's open giveaway: the visitor-safe VisitorGiveaway (no names or wallets) and only the caller's own claim (giveaway-visitor.test.ts)",
   'GET /api/scenes/:sceneId/beat/current': "any signed-in caller may read a scene's current BEAT: the visitor-safe VisitorBeat (no names or wallets) and only the caller's own claim (beat-visitor.test.ts)",
   'GET /api/beats/metadata/:chain/:file': 'public by design: token metadata for wallets and marketplaces, nothing but what the token shows on chain; draft and cancelled BEATs are 404 (beat-metadata.test.ts)',
+  'GET /api/beats/metadata/:chain/:contractAddress/:file': 'public by design: contract-scoped ERC-1155/ERC-721 token metadata for wallets and marketplaces (LIV-247)',
+  'GET /api/contracts/public/share/:token': 'the high-entropy revocable share token is the auth for viewing a shared split contract',
+  'GET /api/contracts/vaults/public/:token': 'the high-entropy share token is the auth for public verification of a shared creator vault',
+  'GET /api/contracts/vaults/by-event/:eventId': 'public by design: returns only deployed prize_pool vaults attached to a Virvi Event so attendees can verify on-chain prize pool funding',
   'GET /api/wallets/:address/beats': 'public by design: the BEATs a wallet holds, as anyone can read on chain (LIV-185), for virvi.io/w/<wallet>',
   'GET /api/scenes/:sceneId/raffle/current': "any signed-in caller may read a scene's running raffle: the visitor-safe PublicRaffle (no names or wallets) and only the caller's own entry (raffles-visitor.test.ts)",
 }
@@ -820,7 +918,7 @@ const TABLES = [
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments,
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))
@@ -864,6 +962,21 @@ describe('cross-account route walk', () => {
       getSplitBalances: async () => [],
       getSplitHistory: async () => [],
     })
+    setVaultChainClientForTest({
+      verifyDeployedContract: async () => ({ ok: true }),
+      readVaultState: async (row) => ({
+        kind: row.kind,
+        contractAddress: row.contractAddress!,
+        chain: row.chain,
+        chainId: 137,
+        tokenSymbol: row.tokenSymbol,
+        tokenDecimals: row.tokenDecimals,
+        tokenAddress: row.tokenAddress,
+        balanceWei: '0',
+        formattedBalance: '0',
+        details: {},
+      }),
+    })
     app = await testApp()
     f = await fixtures()
     // The assistant on, for paid plans: A and B both pay (Creator, monthly), so B's own GETs are 200 and A is refused
@@ -901,6 +1014,7 @@ describe('cross-account route walk', () => {
     setDclDirectory(null)
     setWorldsClient(null)
     setContractsChainClientForTest(null)
+    setVaultChainClientForTest(null)
     ;(config as any).assistantEnabled = prevAssistant.enabled
     ;(config as any).assistantAudience = prevAssistant.audience
     ;(config as any).billingEnabled = prevAssistant.billing
