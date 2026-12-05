@@ -1,8 +1,9 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
 import type { VerificationResult } from '@virvixr/proof-verify'
-import type { TrustBookAlert } from '@/lib/proof'
+import { hashFileSha256Hex, hashTextSha256Hex, type TrustBookAlert } from '@/lib/proof'
 
 interface BadgeRow {
   label: string
@@ -49,6 +50,12 @@ export default function VerificationReport({
   trustBookAlerts = [],
 }: VerificationReportProps) {
   const proof = result.proof
+  const [localHashCheck, setLocalHashCheck] = useState<{
+    label: string
+    computed: string
+    matched: boolean
+  } | null>(null)
+  const [localCheckText, setLocalCheckText] = useState('')
 
   const bannerTone =
     result.overallStatus === 'valid' &&
@@ -397,6 +404,98 @@ export default function VerificationReport({
             <div className="sm:col-span-2">
               <dt className="text-gray-400">Bound Conversation Context</dt>
               <dd className="mt-0.5 text-white">{proof.context.description}</dd>
+            </div>
+          )}
+          {proof.context?.contentSha256 && (
+            <div className="sm:col-span-2 rounded-xl border border-cyan-800/70 bg-cyan-950/30 p-3 space-y-2">
+              <dt className="text-cyan-200 font-semibold">
+                Bound Content Artifact (SHA-256 Content Authenticity)
+              </dt>
+              <dd className="space-y-1.5 text-xs">
+                {(proof.context.contentName || proof.context.contentType || proof.context.contentBytes !== undefined) && (
+                  <div className="text-gray-200">
+                    {[
+                      proof.context.contentName,
+                      proof.context.contentBytes !== undefined
+                        ? `${proof.context.contentBytes.toLocaleString()} bytes`
+                        : null,
+                      proof.context.contentType,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
+                <div className="font-mono text-[11px] text-cyan-100 break-all">
+                  SHA-256: {proof.context.contentSha256}
+                </div>
+                <div className="grid gap-2 pt-1 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="vr-check-file" className="block text-[11px] text-gray-300">
+                      Verify a local file against this hash (never uploaded)
+                    </label>
+                    <input
+                      id="vr-check-file"
+                      type="file"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0]
+                        if (!file || !proof.context?.contentSha256) return
+                        const computed = await hashFileSha256Hex(file)
+                        setLocalCheckText('')
+                        setLocalHashCheck({
+                          label: file.name,
+                          computed,
+                          matched: computed.toLowerCase() === proof.context.contentSha256.toLowerCase(),
+                        })
+                      }}
+                      className="mt-1 block w-full text-[11px] text-gray-300 file:mr-2 file:rounded file:border-0 file:bg-gray-800 file:px-2.5 file:py-1 file:text-[11px] file:text-white hover:file:bg-gray-700"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="vr-check-text" className="block text-[11px] text-gray-300">
+                      Or paste exact text statement to verify SHA-256
+                    </label>
+                    <input
+                      id="vr-check-text"
+                      type="text"
+                      value={localCheckText}
+                      onChange={async (e) => {
+                        const val = e.target.value
+                        setLocalCheckText(val)
+                        if (!val || !proof.context?.contentSha256) {
+                          setLocalHashCheck(null)
+                          return
+                        }
+                        const computed = await hashTextSha256Hex(val)
+                        setLocalHashCheck({
+                          label: 'pasted text',
+                          computed,
+                          matched: computed.toLowerCase() === proof.context.contentSha256.toLowerCase(),
+                        })
+                      }}
+                      placeholder="Paste exact text to compare SHA-256…"
+                      className="mt-1 w-full rounded border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-white"
+                    />
+                  </div>
+                </div>
+                {localHashCheck && (
+                  <div
+                    role="status"
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                      localHashCheck.matched
+                        ? 'border-emerald-600 bg-emerald-950/70 text-emerald-200'
+                        : 'border-red-600 bg-red-950/80 text-red-200'
+                    }`}
+                  >
+                    {localHashCheck.matched
+                      ? `EXACT SHA-256 MATCH — "${localHashCheck.label}" matches the signed digest.`
+                      : `HASH MISMATCH — "${localHashCheck.label}" does NOT match (computed ${localHashCheck.computed.slice(0, 16)}…).`}
+                  </div>
+                )}
+                <p className="text-[11px] leading-relaxed text-gray-400">
+                  Content signing proves an authorized credential of this identity signed this exact SHA-256 hash. It
+                  does not prove human vs. AI authorship or independently establish copyright.
+                </p>
+              </dd>
             </div>
           )}
           {pqSigs.length > 0 && (

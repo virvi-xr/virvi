@@ -14,6 +14,14 @@ export interface VirviProofContext {
   recipient?: string
   description?: string
   url?: string
+  /** Lowercase 64-char hex SHA-256 digest of a signed content artifact (file, statement, GLB, release). */
+  contentSha256?: string
+  /** Optional filename or label of the signed content artifact. */
+  contentName?: string
+  /** Optional MIME type of the signed content artifact. */
+  contentType?: string
+  /** Optional exact byte size of the signed content artifact. */
+  contentBytes?: number
 }
 
 export interface VirviProofWebAuthnAssertion {
@@ -195,6 +203,7 @@ export type ProofErrorCode =
   | 'SIGNATURE_SET_MISMATCH'
   | 'PQ_KEY_INVALID'
   | 'PQ_SIGNATURE_INVALID'
+  | 'CONTENT_HASH_MISMATCH'
 
 export type TemporalStatus = 'valid' | 'expired' | 'not_yet_valid'
 export type CredentialAuthStatus = 'active' | 'revoked_after_issuance' | 'revoked_before_issuance' | 'pinned_key'
@@ -236,6 +245,8 @@ export interface VerifyProofOptions {
   expectedChallenge?: string
   /** Expected identity URN (e.g. from recipient's pinned bookmark). */
   expectedIdentity?: string
+  /** Expected 64-char hex SHA-256 content hash for content-authenticity proofs. */
+  expectedContentSha256?: string
   /** Evaluation timestamp in Unix seconds (defaults to `Math.floor(Date.now() / 1000)`). */
   nowSeconds?: number
   /** Allowed clock skew in seconds (defaults to 30). */

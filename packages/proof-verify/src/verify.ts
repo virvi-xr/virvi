@@ -81,7 +81,17 @@ const ALLOWED_TOP_LEVEL_KEYS_V2 = new Set([
 const ALLOWED_V2_SIGNATURE_TARGET_KEYS = new Set(['type', 'credentialId', 'algorithm', 'keyFingerprint'])
 const ALLOWED_V2_WEBAUTHN_LEG_KEYS = new Set(['credentialId', 'keyFingerprint', 'assertion'])
 const ALLOWED_V2_PQ_SIGNATURE_KEYS = new Set(['credentialId', 'algorithm', 'keyFingerprint', 'signature'])
-const ALLOWED_CONTEXT_KEYS = new Set(['platform', 'recipient', 'description', 'url'])
+const ALLOWED_CONTEXT_KEYS = new Set([
+  'platform',
+  'recipient',
+  'description',
+  'url',
+  'contentSha256',
+  'contentName',
+  'contentType',
+  'contentBytes',
+])
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const ALLOWED_ASSERTION_KEYS = new Set(['authenticatorData', 'clientDataJSON', 'signature', 'userHandle'])
 const ALLOWED_ALGORITHMS = new Set<AllowedVerificationAlgorithm>(['ES256', 'ES384', 'EdDSA', 'RS256'])
 const IDENTITY_URN_RE = /^urn:virvi:identity:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -410,7 +420,16 @@ function validateCommonClaims(rawObj: Record<string, unknown>): VerificationResu
         return fail('UNSIGNED_EXTRA_CLAIMS', `Proof context contains disallowed field: "${ck}"`)
       }
       const cv = rawObj.context[ck]
-      if (cv !== undefined && (typeof cv !== 'string' || cv.length > 500)) {
+      if (cv === undefined) continue
+      if (ck === 'contentBytes') {
+        if (typeof cv !== 'number' || !Number.isInteger(cv) || cv < 0 || cv > Number.MAX_SAFE_INTEGER) {
+          return fail('SCHEMA_INVALID', 'Proof context.contentBytes must be a non-negative integer')
+        }
+      } else if (ck === 'contentSha256') {
+        if (typeof cv !== 'string' || !SHA256_HEX_RE.test(cv)) {
+          return fail('SCHEMA_INVALID', 'Proof context.contentSha256 must be a 64-character hex SHA-256 digest')
+        }
+      } else if (typeof cv !== 'string' || cv.length > 500) {
         return fail('SCHEMA_INVALID', `Proof context.${ck} must be a string <= 500 chars`)
       }
     }
@@ -1346,6 +1365,18 @@ export async function verifyProof(
 
   if (options.expectedChallenge && proof.challenge !== options.expectedChallenge) {
     return fail('CHALLENGE_MISMATCH', 'Proof challenge nonce does not match the expected live challenge', proof)
+  }
+
+  if (options.expectedContentSha256) {
+    const want = options.expectedContentSha256.trim().toLowerCase()
+    const got = proof.context?.contentSha256?.toLowerCase() ?? ''
+    if (!SHA256_HEX_RE.test(want) || !got || !constantTimeEqual(utf8Encode(got), utf8Encode(want))) {
+      return fail(
+        'CONTENT_HASH_MISMATCH',
+        'Proof contentSha256 does not match the expected artifact SHA-256 hash',
+        proof,
+      )
+    }
   }
 
   // Validate trust anchor presence up-front

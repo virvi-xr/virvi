@@ -11,6 +11,7 @@ export {
   canonicalJson,
   constantTimeEqual,
   sha256,
+  sha256Hex,
   sha384,
   sha384Base64Url,
   sha384Hex,

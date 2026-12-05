@@ -283,6 +283,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       expectedChallenge?: string
       expectedIdentity?: string
       expectedRecipient?: string
+      expectedContentSha256?: string
       requirePostQuantum?: unknown
     }
   }>(
@@ -298,6 +299,7 @@ export default async function proofRoutes(app: FastifyInstance) {
         expectedChallenge: typeof body.expectedChallenge === 'string' ? body.expectedChallenge : undefined,
         expectedIdentity: typeof body.expectedIdentity === 'string' ? body.expectedIdentity : undefined,
         expectedRecipient: typeof body.expectedRecipient === 'string' ? body.expectedRecipient : undefined,
+        expectedContentSha256: typeof body.expectedContentSha256 === 'string' ? body.expectedContentSha256 : undefined,
         requirePostQuantum: body.requirePostQuantum === true,
       })
       return reply.send(result)
@@ -710,6 +712,10 @@ export default async function proofRoutes(app: FastifyInstance) {
       platform?: unknown
       recipient?: unknown
       description?: unknown
+      contentSha256?: unknown
+      contentName?: unknown
+      contentType?: unknown
+      contentBytes?: unknown
       ttlSeconds?: unknown
       createShortLink?: unknown
       version?: unknown
@@ -733,6 +739,10 @@ export default async function proofRoutes(app: FastifyInstance) {
           platform: body.platform,
           recipient: body.recipient,
           description: body.description,
+          contentSha256: body.contentSha256,
+          contentName: body.contentName,
+          contentType: body.contentType,
+          contentBytes: body.contentBytes,
           ttlSeconds: body.ttlSeconds,
           createShortLink: body.createShortLink,
           version: body.version,

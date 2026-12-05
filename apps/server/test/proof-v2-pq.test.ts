@@ -636,5 +636,64 @@ describe('Virvi Proof v2 Server Slice 2: FIPS 204 ML-DSA credentials, opaque see
     })
     expect(v1Verify.statusCode).toBe(200)
     expect(v1Verify.json().verification.overallStatus).toBe('valid_credential_revoked')
+
+    // ── Content Authenticity SHA-256 Artifact Signing & Verification (LIV-273) ──
+    const glbBytes = Buffer.from('glTF-sample-wearable-binary-payload')
+    const glbSha256 = createHash('sha256').update(glbBytes).digest('hex')
+    const wrongSha256 = createHash('sha256').update(Buffer.from('tampered-glb')).digest('hex')
+
+    const contentOpt = await app.inject({
+      method: 'POST',
+      url: '/api/proof/quick/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        identityId,
+        version: 2,
+        signatureType: 'pq',
+        pqCredentialId: pq87Id,
+        contentSha256: glbSha256,
+        contentName: 'cyber-jacket.glb',
+        contentType: 'model/gltf-binary',
+        contentBytes: glbBytes.byteLength,
+      },
+    })
+    expect(contentOpt.statusCode).toBe(200)
+    const contentOptJson = contentOpt.json()
+    expect(contentOptJson.proofPreview.purpose).toBe('content-authenticity')
+    expect(contentOptJson.proofPreview.context.contentSha256).toBe(glbSha256)
+
+    const contentPqSig = await signProofV2WithPq(contentOptJson.proofPreview, {
+      credentialId: enroll87Res.json().credential.reference,
+      algorithm: 'ML-DSA-87',
+      keyFingerprint: pq87.keyFingerprint,
+      secretKey: pq87.secretKey,
+    })
+    const contentComp = await app.inject({
+      method: 'POST',
+      url: '/api/proof/quick/complete',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId: contentOptJson.ceremonyId, pqSignatures: [contentPqSig] },
+    })
+    expect(contentComp.statusCode).toBe(201)
+    const contentProof = contentComp.json().proof
+
+    const contentVerifyOk = await app.inject({
+      method: 'POST',
+      url: '/api/v1/proof/proofs/verify',
+      payload: { proof: contentProof, expectedContentSha256: glbSha256, requirePostQuantum: true },
+    })
+    expect(contentVerifyOk.statusCode).toBe(200)
+    expect(contentVerifyOk.json().verification.overallStatus).toBe('valid')
+    expect(contentVerifyOk.json().contentHashMatch).toBe('matched')
+
+    const contentVerifyMismatch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/proof/proofs/verify',
+      payload: { proof: contentProof, expectedContentSha256: wrongSha256, requirePostQuantum: true },
+    })
+    expect(contentVerifyMismatch.statusCode).toBe(200)
+    expect(contentVerifyMismatch.json().verification.overallStatus).toBe('invalid')
+    expect(contentVerifyMismatch.json().verification.errorCode).toBe('CONTENT_HASH_MISMATCH')
+    expect(contentVerifyMismatch.json().contentHashMatch).toBe('mismatch')
   })
 })

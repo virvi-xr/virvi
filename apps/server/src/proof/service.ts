@@ -2480,6 +2480,10 @@ export async function startQuickProof(params: {
   platform?: unknown
   recipient?: unknown
   description?: unknown
+  contentSha256?: unknown
+  contentName?: unknown
+  contentType?: unknown
+  contentBytes?: unknown
   ttlSeconds?: unknown
   createShortLink?: unknown
   version?: unknown
@@ -2496,7 +2500,31 @@ export async function startQuickProof(params: {
     requirePostQuantum: policy.requirePostQuantumProofs,
   })
 
-  const purpose = cleanText(params.purpose, 64, 'purpose', false) || 'identity-verification'
+  const rawContentHash = cleanText(params.contentSha256, 64, 'contentSha256', false)
+  let contentSha256: string | undefined
+  if (rawContentHash) {
+    if (!/^[0-9a-f]{64}$/i.test(rawContentHash)) {
+      throw new ProofError(400, 'invalid_input', 'contentSha256 must be a 64-character hex SHA-256 digest')
+    }
+    contentSha256 = rawContentHash.toLowerCase()
+  }
+  const contentName = cleanText(params.contentName, 160, 'contentName', false)
+  const contentType = cleanText(params.contentType, 120, 'contentType', false)
+  let contentBytes: number | undefined
+  if (params.contentBytes !== undefined && params.contentBytes !== null && params.contentBytes !== '') {
+    const n = Number(params.contentBytes)
+    if (!Number.isInteger(n) || n < 0 || n > Number.MAX_SAFE_INTEGER) {
+      throw new ProofError(400, 'invalid_input', 'contentBytes must be a non-negative integer')
+    }
+    contentBytes = n
+  }
+  if ((contentName || contentType || contentBytes !== undefined) && !contentSha256) {
+    throw new ProofError(400, 'invalid_input', 'contentSha256 is required when content metadata is provided')
+  }
+
+  const purpose =
+    cleanText(params.purpose, 64, 'purpose', false) ||
+    (contentSha256 ? 'content-authenticity' : 'identity-verification')
   const platform = cleanText(params.platform, 64, 'platform', false)
   const recipient = cleanText(params.recipient, 160, 'recipient', false)
   const description = cleanText(params.description, 240, 'description', false)
@@ -2515,11 +2543,15 @@ export async function startQuickProof(params: {
   }
 
   const context: VirviProofContext | undefined =
-    platform || recipient || description
+    platform || recipient || description || contentSha256
       ? {
           ...(platform ? { platform } : {}),
           ...(recipient ? { recipient } : {}),
           ...(description ? { description } : {}),
+          ...(contentSha256 ? { contentSha256 } : {}),
+          ...(contentName ? { contentName } : {}),
+          ...(contentType ? { contentType } : {}),
+          ...(contentBytes !== undefined ? { contentBytes } : {}),
         }
       : undefined
 
@@ -3602,6 +3634,7 @@ export async function verifyProofServerAssisted(params: {
   expectedChallenge?: string
   expectedIdentity?: string
   expectedRecipient?: string
+  expectedContentSha256?: string
   requirePostQuantum?: boolean
 }) {
   let rawIdentity: string | null = null
@@ -3623,6 +3656,7 @@ export async function verifyProofServerAssisted(params: {
     expectedRpId: config.proof.rpId,
     expectedChallenge: params.expectedChallenge?.trim() || undefined,
     expectedIdentity: params.expectedIdentity?.trim() || undefined,
+    expectedContentSha256: params.expectedContentSha256?.trim() || undefined,
     requirePostQuantum: params.requirePostQuantum === true,
   })
 
@@ -3641,6 +3675,14 @@ export async function verifyProofServerAssisted(params: {
       ? 'matched'
       : 'mismatch'
 
+  const expectedContentSha256 = params.expectedContentSha256?.trim().toLowerCase()
+  const actualContentSha256 = verification.proof?.context?.contentSha256?.trim().toLowerCase()
+  const contentHashMatch: 'matched' | 'mismatch' | 'not_checked' = !expectedContentSha256
+    ? 'not_checked'
+    : actualContentSha256 && actualContentSha256 === expectedContentSha256
+      ? 'matched'
+      : 'mismatch'
+
   const incidentCount =
     profile?.continuityLog.filter((e) => e.eventType === 'incident_notice').length ?? 0
   const disputedBindingCount = profile?.continuity.disputedBindingCount ?? 0
@@ -3652,6 +3694,7 @@ export async function verifyProofServerAssisted(params: {
     verification,
     recipientMatch,
     challengeMatch,
+    contentHashMatch,
     identity: profile
       ? {
           urn: profile.identity.urn,

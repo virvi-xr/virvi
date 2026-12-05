@@ -89,6 +89,10 @@ export async function sha256(data: Uint8Array<ArrayBuffer> | string): Promise<Ui
   return new Uint8Array(digest)
 }
 
+export async function sha256Hex(data: Uint8Array<ArrayBuffer> | string): Promise<string> {
+  return bytesToHex(await sha256(data))
+}
+
 export async function sha384(data: Uint8Array<ArrayBuffer> | string): Promise<Uint8Array<ArrayBuffer>> {
   const input = typeof data === 'string' ? utf8Encode(data) : data
   const digest = await globalThis.crypto.subtle.digest('SHA-384', input)

@@ -738,6 +738,20 @@ export function verifyProofWithServer(input: {
   })
 }
 
+export async function hashFileSha256Hex(file: File): Promise<string> {
+  const buf = await file.arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', buf)
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function hashTextSha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text)
+  const copy = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(copy).set(bytes)
+  const digest = await crypto.subtle.digest('SHA-256', copy)
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 export async function generateQuickProof(
   token: string,
   input: {
@@ -746,6 +760,10 @@ export async function generateQuickProof(
     platform?: string
     recipient?: string
     description?: string
+    contentSha256?: string
+    contentName?: string
+    contentType?: string
+    contentBytes?: number
     ttlSeconds?: number
     createShortLink?: boolean
     version?: 1 | 2

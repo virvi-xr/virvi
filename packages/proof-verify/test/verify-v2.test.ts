@@ -12,6 +12,7 @@ import {
   decodeProofFragment,
   encodeProofFragment,
   generatePqKeyPair,
+  sha256Hex,
   sha384Hex,
   signManifestEventWithPq,
   signProofV2WithPq,
@@ -706,5 +707,101 @@ describe('@virvixr/proof-verify v2 post-quantum & hybrid verifier', () => {
     const resBad = await verifyProof(proof, { manifest: badManifest, nowSeconds: now + 10 })
     expect(resBad.overallStatus).toBe('invalid')
     expect(resBad.errorCode).toBe('MANIFEST_CHAIN_INVALID')
+  })
+
+  it('binds and verifies SHA-256 content-authenticity artifacts offline and rejects modified hashes', async () => {
+    const now = 1_796_500_000
+    const pqKp = await generatePqKeyPair('ML-DSA-65')
+    const content = 'Official release statement v2.26.0'
+    const digest = await sha256Hex(content)
+    const wrongDigest = await sha256Hex(`${content}!`)
+
+    const requiredSignatures: VirviProofV2SignatureTarget[] = [
+      {
+        type: 'pq',
+        credentialId: PQ_CRED_REF,
+        algorithm: 'ML-DSA-65',
+        keyFingerprint: pqKp.keyFingerprint,
+      },
+    ]
+    const claims = {
+      version: 2 as const,
+      mode: 'quick' as const,
+      issuer: 'https://virvi.io',
+      rpId: 'virvi.io',
+      identity: IDENTITY_URN,
+      handle: 'alice',
+      purpose: 'content-authenticity',
+      proofId: '33333333-4444-4555-8666-777777777777',
+      challenge: 'content-challenge-nonce-0123456789abcdef',
+      issuedAt: now,
+      notBefore: now,
+      expiresAt: now + 300,
+      context: {
+        description: 'Release checksum',
+        contentSha256: digest,
+        contentName: 'release.txt',
+        contentType: 'text/plain; charset=utf-8',
+        contentBytes: content.length,
+      },
+      signatureType: 'pq' as const,
+      requiredSignatures,
+    }
+    const pqSig = await signProofV2WithPq(claims, {
+      credentialId: PQ_CRED_REF,
+      algorithm: 'ML-DSA-65',
+      keyFingerprint: pqKp.keyFingerprint,
+      secretKey: pqKp.secretKey,
+    })
+    const proof: VirviProofV2 = { ...claims, pqSignatures: [pqSig] }
+    const pinnedPqKeys = [
+      {
+        identity: IDENTITY_URN,
+        credentialId: PQ_CRED_REF,
+        keyFingerprint: pqKp.keyFingerprint,
+        algorithm: 'ML-DSA-65' as const,
+        publicKeyRaw: pqKp.publicKeyRaw,
+      },
+    ]
+
+    const ok = await verifyProof(proof, {
+      pinnedPqKeys,
+      expectedContentSha256: digest,
+      nowSeconds: now + 10,
+    })
+    expect(ok.overallStatus).toBe('valid')
+    expect(ok.cryptographicallyValid).toBe(true)
+    expect(ok.proof?.context?.contentSha256).toBe(digest)
+
+    // Mismatched expectedContentSha256 fails closed
+    const mismatch = await verifyProof(proof, {
+      pinnedPqKeys,
+      expectedContentSha256: wrongDigest,
+      nowSeconds: now + 10,
+    })
+    expect(mismatch.overallStatus).toBe('invalid')
+    expect(mismatch.errorCode).toBe('CONTENT_HASH_MISMATCH')
+
+    // Swapping contentSha256 in the proof without re-signing invalidates the ML-DSA signature
+    const tampered: VirviProofV2 = {
+      ...proof,
+      context: { ...proof.context, contentSha256: wrongDigest },
+    }
+    const tamperedRes = await verifyProof(tampered, {
+      pinnedPqKeys,
+      expectedContentSha256: wrongDigest,
+      nowSeconds: now + 10,
+    })
+    expect(tamperedRes.overallStatus).toBe('invalid')
+    expect(tamperedRes.errorCode).toBe('PQ_SIGNATURE_INVALID')
+
+    // Malformed non-hex contentSha256 is rejected at schema validation
+    const malformed: VirviProofV2 = {
+      ...proof,
+      context: { ...proof.context, contentSha256: 'not-a-sha256' },
+    }
+    const malformedRes = await verifyProof(malformed, { pinnedPqKeys, nowSeconds: now + 10 })
+    expect(malformedRes.overallStatus).toBe('invalid')
+    expect(malformedRes.errorCode).toBe('SCHEMA_INVALID')
   })
 })

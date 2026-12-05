@@ -14,6 +14,8 @@ import {
   eventLabel,
   fetchLinkedOAuthAccounts,
   generateQuickProof,
+  hashFileSha256Hex,
+  hashTextSha256Hex,
   listMyIdentities,
   publicManifestDownloadUrl,
   reportCompromisedBindingWithStepUp,
@@ -72,6 +74,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [quickCreateShortLink, setQuickCreateShortLink] = useState(false)
   const [quickSigningMode, setQuickSigningMode] = useState<'v2_hybrid' | 'v2_pq' | 'v1'>('v2_hybrid')
   const [quickPqPassphrase, setQuickPqPassphrase] = useState('')
+  const [quickContent, setQuickContent] = useState<{
+    sha256: string
+    name: string
+    type: string
+    bytes: number
+  } | null>(null)
+  const [quickStatement, setQuickStatement] = useState('')
   const [quickOutput, setQuickOutput] = useState<{
     identityId: string
     proof: VirviProofArtifact
@@ -349,9 +358,18 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     try {
       const issued = await generateQuickProof(token, {
         identityId,
+        purpose: quickContent ? 'content-authenticity' : undefined,
         recipient: quickRecipient.trim() || undefined,
         platform: quickPlatform.trim() || undefined,
         description: quickDescription.trim() || undefined,
+        ...(quickContent
+          ? {
+              contentSha256: quickContent.sha256,
+              contentName: quickContent.name || undefined,
+              contentType: quickContent.type || undefined,
+              contentBytes: quickContent.bytes,
+            }
+          : {}),
         ttlSeconds: 300,
         createShortLink: quickCreateShortLink,
         ...(effectiveMode === 'v2_hybrid'
@@ -911,6 +929,88 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             placeholder="e.g. Confirming my identity for event partnership"
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                           />
+                        </div>
+                        <div className="rounded-lg border border-gray-800 bg-gray-900/60 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-gray-200">
+                              Optional Content Authenticity Hash (SHA-256, computed locally in your browser)
+                            </span>
+                            {quickContent && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuickContent(null)
+                                  setQuickStatement('')
+                                }}
+                                className="text-[11px] text-gray-400 underline hover:text-white"
+                              >
+                                Clear attached hash
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <div>
+                              <label htmlFor={`qp-file-${ident.id}`} className="block text-[11px] text-gray-400">
+                                Hash any local file (GLB, image, audio, PDF, release — never uploaded)
+                              </label>
+                              <input
+                                id={`qp-file-${ident.id}`}
+                                type="file"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0]
+                                  if (!file) return
+                                  const sha256 = await hashFileSha256Hex(file)
+                                  setQuickStatement('')
+                                  setQuickContent({
+                                    sha256,
+                                    name: file.name.slice(0, 160),
+                                    type: file.type || 'application/octet-stream',
+                                    bytes: file.size,
+                                  })
+                                }}
+                                className="mt-1 block w-full text-[11px] text-gray-300 file:mr-2 file:rounded file:border-0 file:bg-gray-800 file:px-2.5 file:py-1 file:text-[11px] file:text-white hover:file:bg-gray-700"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor={`qp-stmt-${ident.id}`} className="block text-[11px] text-gray-400">
+                                Or hash an exact text statement (UTF-8)
+                              </label>
+                              <input
+                                id={`qp-stmt-${ident.id}`}
+                                type="text"
+                                value={quickStatement}
+                                onChange={async (e) => {
+                                  const val = e.target.value
+                                  setQuickStatement(val)
+                                  if (!val) {
+                                    setQuickContent(null)
+                                    return
+                                  }
+                                  const sha256 = await hashTextSha256Hex(val)
+                                  setQuickContent({
+                                    sha256,
+                                    name: 'statement.txt',
+                                    type: 'text/plain; charset=utf-8',
+                                    bytes: new TextEncoder().encode(val).byteLength,
+                                  })
+                                }}
+                                placeholder="Paste exact announcement or statement…"
+                                className="mt-1 w-full rounded border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-white"
+                              />
+                            </div>
+                          </div>
+                          {quickContent && (
+                            <div className="rounded border border-emerald-800/70 bg-emerald-950/30 px-2.5 py-2 font-mono text-[11px] text-emerald-200 break-all">
+                              <div>
+                                {quickContent.name} ({quickContent.bytes.toLocaleString()} bytes · {quickContent.type})
+                              </div>
+                              <div className="mt-0.5 text-emerald-300">SHA-256: {quickContent.sha256}</div>
+                            </div>
+                          )}
+                          <p className="text-[11px] leading-relaxed text-gray-400">
+                            Content signing proves an authorized credential of your identity signed this exact SHA-256
+                            hash. It does not prove human vs. AI authorship or independently establish copyright.
+                          </p>
                         </div>
                         <label className="flex items-center gap-2 text-xs text-gray-300">
                           <input

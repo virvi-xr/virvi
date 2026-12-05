@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { VirviClient, VirviApiError, verifyWebhook } from '../dist/index.js'
+import { VirviClient, VirviApiError, sha256Hex, verifyWebhook } from '../dist/index.js'
 
 function fakeFetch(answers) {
   const calls = []
@@ -141,4 +141,10 @@ test('virvi.proof.waitForChallenge respects AbortSignal and timeoutMs', async ()
     v2.proof.waitForChallenge('ch_timeout', { intervalMs: 200, timeoutMs: 10 }),
     /Timed out waiting for challenge ch_timeout/,
   )
+})
+
+test('sha256Hex matches standard NIST vector for strings and Uint8Array', async () => {
+  const expected = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+  assert.equal(await sha256Hex('abc'), expected)
+  assert.equal(await sha256Hex(new TextEncoder().encode('abc')), expected)
 })

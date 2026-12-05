@@ -85,6 +85,10 @@ export interface ProofContext {
   platform?: string
   recipient?: string
   description?: string
+  contentSha256?: string
+  contentName?: string
+  contentType?: string
+  contentBytes?: number
   [key: string]: unknown
 }
 
@@ -145,6 +149,8 @@ export interface ProofVerifyRequest {
   expectedChallenge?: string
   expectedIdentity?: string
   expectedRecipient?: string
+  /** Expected 64-char hex SHA-256 content hash for content-authenticity proofs. */
+  expectedContentSha256?: string
   /** Require a verified Virvi Proof v2 post-quantum ML-DSA signature (rejects classical v1 proofs). */
   requirePostQuantum?: boolean
 }
@@ -169,6 +175,7 @@ export interface ProofVerifyResponse {
   verification: ProofVerificationDetail
   recipientMatch: 'matched' | 'mismatch' | 'not_checked'
   challengeMatch: 'matched' | 'mismatch' | 'not_checked'
+  contentHashMatch?: 'matched' | 'mismatch' | 'not_checked'
   identity: Record<string, unknown> | null
 }
 
@@ -333,6 +340,22 @@ export class VirviClient {
 }
 
 const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/** Computes a lowercase 64-char hex SHA-256 digest of text or bytes using Web Crypto (for content-authenticity proofs). */
+export async function sha256Hex(data: string | Uint8Array | ArrayBuffer): Promise<string> {
+  let buf: ArrayBuffer
+  if (typeof data === 'string') {
+    const encoded = new TextEncoder().encode(data)
+    buf = new ArrayBuffer(encoded.byteLength)
+    new Uint8Array(buf).set(encoded)
+  } else if (data instanceof ArrayBuffer) {
+    buf = data
+  } else {
+    buf = new ArrayBuffer(data.byteLength)
+    new Uint8Array(buf).set(data)
+  }
+  return hex(await crypto.subtle.digest('SHA-256', buf))
+}
 
 /** Same length and every byte equal, without stopping early. */
 function sameText(a: string, b: string): boolean {
