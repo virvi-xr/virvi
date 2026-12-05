@@ -44,3 +44,19 @@ describe('downloads', () => {
     })
   })
 })
+
+describe('the production image keeps the item whole', () => {
+  it("the Dockerfile's .ts clean-up leaves the Virvi Manager item alone (its script is a .ts file)", () => {
+    const docker = readFileSync(new URL('../../../Dockerfile', import.meta.url), 'utf8')
+    const lines = docker.split('\n').filter((l) => /find packages .*-name '\*\.ts'.*-delete/.test(l))
+    expect(lines.length).toBeGreaterThan(0)
+    for (const l of lines) expect(l).toContain("-not -path '*/creator-hub-item/*'")
+  })
+})
+
+describe('an incomplete item', () => {
+  it('is never served: the zip must carry the script, its bundle and the composite', async () => {
+    const { ITEM_REQUIRED_FILES } = await import('../src/routes/downloads.js')
+    expect(ITEM_REQUIRED_FILES).toEqual(expect.arrayContaining(['VirviManager.ts', 'virvi.bundle.js', 'virvi.bundle.d.ts', 'composite.json', 'data.json']))
+  })
+})

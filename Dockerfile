@@ -71,7 +71,7 @@ RUN cp -r apps/web/out dashboard \
 # Remove source files to reduce image size (keep dist + node_modules)
 # Keep apps/server/src/db/schema.ts — drizzle-kit push needs it at runtime
 RUN find apps/server/src -name '*.ts' -not -path '*/db/schema.ts' -delete 2>/dev/null; \
-    find packages -name '*.ts' -not -path '*/node_modules/*' -delete 2>/dev/null; \
+    find packages -name '*.ts' -not -path '*/node_modules/*' -not -path '*/creator-hub-item/*' -delete 2>/dev/null; \
     rm -rf apps/web/src apps/docs/src apps/streaming/src test-scenes .git; \
     true
 
