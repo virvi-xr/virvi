@@ -31,6 +31,24 @@ export {
   type GeneratedPqKeyPair,
 } from './pq.js'
 export {
+  ALLOWED_PEER_ATTESTATION_CATEGORIES,
+  MAX_ATTESTATION_CONTEXT_CHARS,
+  MAX_ATTESTATION_STATEMENT_CHARS,
+  PROOF_PEER_ATTESTATION_DOMAIN,
+  buildPeerAttestationCanonicalBytes,
+  isAllowedPeerAttestationCategory,
+  signPeerAttestation,
+  verifyPeerAttestation,
+  type PeerAttestation,
+  type PeerAttestationCategory,
+  type PeerAttestationClaims,
+  type PeerAttestationErrorCode,
+  type PeerAttestationTemporalStatus,
+  type PeerAttestationVerificationResult,
+  type PeerAttesterCredentialStatus,
+  type VerifyPeerAttestationOptions,
+} from './attestation.js'
+export {
   ALLOWED_AGENT_DELEGATION_SCOPES,
   MAX_DELEGATION_TTL_SECONDS,
   PROOF_DELEGATION_GRANT_DOMAIN,
