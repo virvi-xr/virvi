@@ -30,6 +30,7 @@ const PROOF_AND_TRUST_TABLES = [
   'identity_security_policies',
   'identity_recovery_methods',
   'identity_recovery_requests',
+  'identity_delegations',
   'trust_profiles',
   'trust_ledger_events',
 ] as const

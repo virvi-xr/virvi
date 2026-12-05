@@ -3974,6 +3974,8 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
     | 'recovery_initiated'
     | 'recovery_objected'
     | 'recovery_completed'
+    | 'delegation_created'
+    | 'delegation_revoked'
   >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
@@ -4193,6 +4195,35 @@ export const identityRecoveryRequests = pgTable('identity_recovery_requests', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   identityIdx: index('identity_recovery_requests_identity_idx').on(t.identityId, t.status, t.createdAt),
+}))
+
+/**
+ * Virvi Proof Phase 2 — Cryptographically Scoped AI Agent Delegations (LIV-274).
+ * Stores verified AgentDelegationGrant artifacts and live revocation status.
+ * Delegated agents never hold primary user keys and cannot escalate to human proofs or credential management.
+ */
+export const identityDelegations = pgTable('identity_delegations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  delegationId: text('delegation_id').notNull().unique(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  issuerCredentialId: uuid('issuer_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  delegateLabel: text('delegate_label').notNull(),
+  delegateAlgorithm: text('delegate_algorithm').notNull(),
+  delegatePublicKey: text('delegate_public_key').notNull(),
+  delegateKeyFingerprint: text('delegate_key_fingerprint').notNull(),
+  scopes: text('scopes').array().notNull().default(sql`'{}'::text[]`),
+  audience: text('audience').notNull(),
+  grantArtifact: jsonb('grant_artifact').$type<Record<string, unknown>>().notNull(),
+  grantHash: text('grant_hash').notNull(),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  notBefore: timestamp('not_before', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokeReason: text('revoke_reason'),
+  revokedByCredentialId: uuid('revoked_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_delegations_identity_idx').on(t.identityId, t.status, t.createdAt),
 }))
 
 // ── Virvi Trust Reputation (Dharma & Karma) ──────────────────────────────────

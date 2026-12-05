@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
-import type { VirviProofArtifact, VirviProofV2PqSignature } from '@virvixr/proof-verify'
+import type { AgentDelegationScope, VirviProofArtifact, VirviProofV2PqSignature } from '@virvixr/proof-verify'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
@@ -12,6 +12,13 @@ import {
   getTransparencyConsistencyProof,
   getTransparencyInclusionProof,
 } from '../proof/transparency.js'
+import {
+  getPublicDelegationStatus,
+  listIdentityDelegations,
+  registerIdentityDelegation,
+  revokeIdentityDelegation,
+  verifyDelegatedAgentStatementServerAssisted,
+} from '../proof/delegations.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -1306,6 +1313,105 @@ export default async function proofRoutes(app: FastifyInstance) {
       } catch (err) {
         return handleProofError(err, reply)
       }
+    },
+  )
+
+  // ── Phase 2: Cryptographically Scoped AI Agent Delegations (LIV-274) ───────
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/delegations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await listIdentityDelegations({
+          userId: request.user.id,
+          identityId: request.params.id,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { grant?: unknown } }>(
+    '/identities/:id/delegations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await registerIdentityDelegation({
+          userId: request.user.id,
+          identityId: request.params.id,
+          grant: body.grant ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.delete<{ Params: { id: string; delegationId: string }; Body?: { reason?: string } }>(
+    '/identities/:id/delegations/:delegationId',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokeIdentityDelegation({
+          userId: request.user.id,
+          identityId: request.params.id,
+          delegationIdOrRowId: request.params.delegationId,
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { delegationId: string } }>(
+    '/delegations/:delegationId/status',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const status = await getPublicDelegationStatus(request.params.delegationId)
+        return reply.send(status)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: {
+      statement?: unknown
+      expectedIssuerIdentity?: string
+      expectedAudience?: string
+      expectedScope?: AgentDelegationScope
+    }
+  }>(
+    '/delegations/verify',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const body = request.body ?? {}
+      const result = await verifyDelegatedAgentStatementServerAssisted({
+        statement: body.statement ?? body,
+        expectedIssuerIdentity: body.expectedIssuerIdentity,
+        expectedAudience: body.expectedAudience,
+        expectedScope: body.expectedScope,
+      })
+      return reply.send(result)
     },
   )
 }
