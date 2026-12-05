@@ -39,9 +39,24 @@ describe('scene update notices', () => {
     expect(await sweepHudUpdates(now, '2.23.0')).toBe(0)
     expect(await rowsOf(owner.id)).toHaveLength(1)
 
-    // The next release is news again
+    // The next release is news again, and the older release's notice goes: it only says what the new one says
     expect(await sweepHudUpdates(now, '2.24.0')).toBe(2) // Club, and now Current too
-    expect(await rowsOf(owner.id)).toHaveLength(3)
+    const left = await rowsOf(owner.id)
+    expect(left).toHaveLength(2)
+    expect(left.every((r) => (r.data as { latest: string }).latest === '2.24.0')).toBe(true)
+  })
+
+  it('clears notices about an older release even for a scene that caught up', async () => {
+    const owner = await createUser()
+    const other = await createUser()
+    await sceneOn(owner, '2.22.0')
+    await sweepHudUpdates(now, '2.23.0')
+    await db.insert(notifications).values({ userId: other.id, kind: 'studio_owner', data: { designId: 'd' } })
+    await db.update(scenes).set({ dclHudVersion: '2.24.0' }).where(eq(scenes.ownerId, owner.id))
+
+    expect(await sweepHudUpdates(now, '2.24.0')).toBe(0)
+    expect(await rowsOf(owner.id)).toHaveLength(0)
+    expect(await rowsOf(other.id)).toHaveLength(1) // other kinds are left alone
   })
 
   it('a scene that never sent a version is behind once the latest release sends one', async () => {

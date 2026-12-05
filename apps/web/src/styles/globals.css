@@ -223,6 +223,13 @@ label:has(> input.sr-only:focus-visible) {
   .wo-swap, .wo-live::after { animation: none; }
 }
 
+/* A dark panel that scrolls gets a dark scroll bar, not the browser's light one */
+.panel-scroll {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-gray-700) transparent;
+}
+
 /* Menus that can scroll (the sidebar on short screens, tab rows on narrow ones) do so without a visible scroll bar */
 .no-scrollbar {
   scrollbar-width: none;

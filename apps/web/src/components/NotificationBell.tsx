@@ -1,11 +1,13 @@
 'use client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { BellIcon } from '@/components/icons'
 import { badgeText, inviteActionable, notificationText, type NotificationItem } from '@/lib/notifications'
 import { acceptRefusal, peopleRefusal, roleLabel } from '@/lib/studio-people'
 import { relativeTime } from '@/lib/studio'
+import { panelPosition, type PanelPlace } from '@/lib/notification-panel'
 
 const POLL_MS = 60_000
 
@@ -26,6 +28,27 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
+  const [place, setPlace] = useState<PanelPlace | null>(null)
+
+  // The panel is drawn into the page body (LIV-276: inside the sidebar the page painted over it), so it follows the bell
+  useLayoutEffect(() => {
+    if (!open) return
+    const follow = () => {
+      const r = root.current?.getBoundingClientRect()
+      if (r) setPlace(panelPosition(r, { width: window.innerWidth, height: window.innerHeight }, align))
+    }
+    follow()
+    window.addEventListener('resize', follow)
+    window.addEventListener('scroll', follow, true)
+    return () => { window.removeEventListener('resize', follow); window.removeEventListener('scroll', follow, true) }
+  }, [open, align])
+
+  // It isn't next to the bell in the page any more, so the keyboard is taken to it
+  const placed = place !== null
+  useEffect(() => { if (open && placed) panel.current?.focus() }, [open, placed])
 
   const refreshCount = useCallback(() => {
     api.getUnreadNotifications().then((r) => setCount(r.count)).catch(() => {})
@@ -63,8 +86,11 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
     if (!open) return
     load()
     refreshCount()
-    const onDown = (e: MouseEvent) => { if (root.current && !root.current.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!root.current?.contains(t) && !panel.current?.contains(t)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); button.current?.focus() } }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) }
@@ -121,7 +147,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
 
   return (
     <div ref={root} className="relative">
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open}
+      <button ref={button} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
         aria-label={badge ? `Notifications, ${count} unread` : 'Notifications'}
         className="relative rounded-md p-1.5 text-gray-400 transition-colors hover:bg-white/[0.05] hover:text-white">
         <BellIcon size={20} />
@@ -129,9 +155,9 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
           <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-accent-ink">{badge}</span>
         )}
       </button>
-      {open && (
-        <div role="dialog" aria-label="Notifications"
-          className={`fixed inset-x-3 top-16 z-50 max-h-[70vh] overflow-y-auto rounded-lg border border-gray-800 bg-gray-950 shadow-xl md:absolute md:inset-x-auto md:top-full md:mt-2 md:w-80 ${align === 'right' ? 'md:right-0' : 'md:left-0'}`}>
+      {open && place && createPortal(
+        <div ref={panel} id={panelId} tabIndex={-1} role="dialog" aria-label="Notifications" style={place}
+          className="panel-scroll fixed z-50 outline-none overflow-y-auto rounded-lg border border-gray-800 bg-gray-950 shadow-xl">
           <div className="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-2.5">
             <h2 className="text-sm font-semibold text-gray-100">Notifications</h2>
             {unread && <button type="button" onClick={markAll} className="text-xs text-gray-400 hover:text-white">Mark all read</button>}
@@ -180,8 +206,8 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
                 className="text-xs text-gray-400 hover:text-white disabled:opacity-50">{loading ? 'Loading…' : 'More'}</button>
             </div>
           )}
-        </div>
-      )}
+        </div>,
+        document.body)}
     </div>
   )
 }

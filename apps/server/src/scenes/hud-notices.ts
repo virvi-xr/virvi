@@ -1,7 +1,7 @@
-import { and, gte, isNull } from 'drizzle-orm'
+import { and, eq, gte, isNull, sql } from 'drizzle-orm'
 import { DCL_HUD_LATEST } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { scenes } from '../db/schema.js'
+import { notifications, scenes } from '../db/schema.js'
 import { config } from '../config.js'
 import { withLock } from '../errors/jobs.js'
 import { notifySceneUpdate } from '../notifications/notifications.js'
@@ -16,6 +16,8 @@ export const ACTIVE_DAYS = 30
 const EVERY_MS = 60 * 60_000
 
 export async function sweepHudUpdates(now = new Date(), latest = DCL_HUD_LATEST): Promise<number> {
+  // A notice about an older release only repeats what the newest one says (or is no longer true): it goes (LIV-276)
+  await db.delete(notifications).where(and(eq(notifications.kind, 'scene_update'), sql`${notifications.data}->>'latest' is distinct from ${latest}`))
   const rows = await db.select({ id: scenes.id, name: scenes.name, ownerId: scenes.ownerId, dclHudVersion: scenes.dclHudVersion, dclHudSeenAt: scenes.dclHudSeenAt })
     .from(scenes)
     .where(and(isNull(scenes.deletedAt), gte(scenes.dclHudSeenAt, new Date(now.getTime() - ACTIVE_DAYS * 24 * 3600_000))))
