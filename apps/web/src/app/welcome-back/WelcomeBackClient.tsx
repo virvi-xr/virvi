@@ -16,12 +16,13 @@ import {
   WELCOME_BACK_DETAILS,
   welcomeBackErrorMessage,
   type PublicWelcomeBackInvite,
+  type WelcomeBackInviteKind,
   type WelcomeBackRsvpStatus,
 } from '@/lib/welcome-back'
 
 type AuthMode = 'register' | 'login'
 
-export function WelcomeBackClient() {
+export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKind?: WelcomeBackInviteKind } = {}) {
   const { user, token, loading: authLoading, register, login, loginWithWallet, oauthUrl } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -100,7 +101,9 @@ export function WelcomeBackClient() {
           }
         }
         // Keep URL in sync so OAuth / refresh returns straight here
-        const nextUrl = `/welcome-back?code=${encodeURIComponent(preview.code)}`
+        const resolvedKind: WelcomeBackInviteKind = preview.inviteKind ?? defaultKind
+        const basePath = resolvedKind === 'vip_invite' ? '/vip' : '/welcome-back'
+        const nextUrl = `${basePath}?code=${encodeURIComponent(preview.code)}`
         if (typeof window !== 'undefined' && `${window.location.pathname}${window.location.search}` !== nextUrl) {
           window.history.replaceState(null, '', nextUrl)
         }
@@ -249,6 +252,9 @@ export function WelcomeBackClient() {
   const tierLabel = invite?.tierLabel ?? 'Scale'
   const canRedeem = invite?.status === 'active'
   const isRedeemedByMe = Boolean(redeemDone || invite?.redeemedByMe)
+  const effectiveKind: WelcomeBackInviteKind = invite?.inviteKind ?? defaultKind
+  const isVipGuest = effectiveKind === 'vip_invite'
+  const showTravelPerk = invite ? travelUsd > 0 : !isVipGuest || travelUsd > 0
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100">
@@ -275,11 +281,17 @@ export function WelcomeBackClient() {
       </header>
 
       <main className="relative z-10 mx-auto max-w-4xl px-6 pb-20 pt-4 space-y-8">
-        {/* Hero & Honest Apology Letter */}
+        {/* Hero & Personal Founder Letter */}
         <section className="rounded-2xl border border-gray-800/90 bg-gray-900/75 p-7 sm:p-10 shadow-2xl backdrop-blur">
           <div className="mb-5 flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 font-mono text-xs font-semibold tracking-wide text-amber-300">
-              FORMER VLM CLIENT · PERSONAL INVITATION
+            <span
+              className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold tracking-wide ${
+                isVipGuest
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {isVipGuest ? 'FOUNDER VIP INVITATION · VIRVI' : 'FORMER VLM CLIENT · PERSONAL INVITATION'}
             </span>
             {invite && (
               <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-3 py-1 font-mono text-xs text-violet-200">
@@ -289,7 +301,13 @@ export function WelcomeBackClient() {
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
-            {invite ? `Hey ${invite.recipientName} — I owe you an apology.` : 'I owe you an apology — and a fresh start.'}
+            {isVipGuest
+              ? invite
+                ? `Hey ${invite.recipientName} — you’re personally invited to Virvi.`
+                : 'You’re personally invited to Virvi.'
+              : invite
+                ? `Hey ${invite.recipientName} — I owe you an apology.`
+                : 'I owe you an apology — and a fresh start.'}
           </h1>
           {invite?.recipientOrg && (
             <p className="mt-1 text-base text-violet-300">{invite.recipientOrg}</p>
@@ -302,21 +320,43 @@ export function WelcomeBackClient() {
           )}
 
           <div className="mt-6 space-y-4 text-base leading-relaxed text-gray-300">
-            <p>
-              In 2025, VLM disappeared suddenly without warning. You trusted us with your events, your spaces, and your
-              community — and going dark like that was completely unacceptable. No excuses.
-            </p>
-            <p>
-              We spent the last year rebuilding everything from scratch as <strong className="text-white">Virvi</strong>,
-              engineered specifically so you can <strong className="text-white">never get locked out again</strong>:
-              every scene has owner-controlled daily backups, open recovery tooling (<code className="text-violet-300">virvi-recover</code>),
-              verifiable public builds at <Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>,
-              and full GPL-3.0 self-hosting if you ever want to run it yourself.
-            </p>
-            <p>
-              Words alone don&apos;t earn back trust. Below is my way of making it right — whether you want to jump right
-              back in, or meet face-to-face in Florida so I can apologize in person and show you what we built.
-            </p>
+            {isVipGuest ? (
+              <>
+                <p>
+                  We spent the last year building <strong className="text-white">Virvi</strong> from scratch as an
+                  open-source platform for creators, studios, and event hosts — uniting virtual spaces, cross-world
+                  sync, AI Design Studio, live events, BEATs, and non-custodial revenue-sharing contracts in one place.
+                </p>
+                <p>
+                  Everything is engineered so you <strong className="text-white">always own your work</strong>:
+                  owner-controlled daily backups, open recovery tooling (<code className="text-violet-300">virvi-recover</code>),
+                  verifiable public builds at <Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>,
+                  and full GPL-3.0 self-hosting whenever you want to run it yourself.
+                </p>
+                <p>
+                  I&apos;d love to welcome you in early with complimentary access — and host you face-to-face at our
+                  Launch Summit in Florida to show you everything live and hear what you&apos;re building next.
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  In 2025, VLM disappeared suddenly without warning. You trusted us with your events, your spaces, and your
+                  community — and going dark like that was completely unacceptable. No excuses.
+                </p>
+                <p>
+                  We spent the last year rebuilding everything from scratch as <strong className="text-white">Virvi</strong>,
+                  engineered specifically so you can <strong className="text-white">never get locked out again</strong>:
+                  every scene has owner-controlled daily backups, open recovery tooling (<code className="text-violet-300">virvi-recover</code>),
+                  verifiable public builds at <Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>,
+                  and full GPL-3.0 self-hosting if you ever want to run it yourself.
+                </p>
+                <p>
+                  Words alone don&apos;t earn back trust. Below is my way of making it right — whether you want to jump right
+                  back in, or meet face-to-face in Florida so I can apologize in person and show you what we built.
+                </p>
+              </>
+            )}
           </div>
 
           <div className="mt-6 border-t border-gray-800 pt-5">
@@ -332,7 +372,7 @@ export function WelcomeBackClient() {
         </section>
 
         {/* What's Included */}
-        <section className="grid gap-4 sm:grid-cols-3">
+        <section className={`grid gap-4 ${showTravelPerk ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           <div className="rounded-xl border border-violet-500/35 bg-gray-900/80 p-5">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-violet-300">
               {durationText} Free
@@ -355,16 +395,18 @@ export function WelcomeBackClient() {
             </p>
           </div>
 
-          <div className="rounded-xl border border-amber-500/35 bg-gray-900/80 p-5">
-            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
-              On Us
-            </p>
-            <h2 className="mt-2 text-lg font-bold text-white">${travelUsd} Travel Reimbursement</h2>
-            <p className="mt-1.5 text-sm text-gray-400">
-              Put it toward flights, hotel, or train to Melbourne, FL. Just check the travel box when you RSVP and
-              we&apos;ll reach out directly to coordinate.
-            </p>
-          </div>
+          {showTravelPerk && (
+            <div className="rounded-xl border border-amber-500/35 bg-gray-900/80 p-5">
+              <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
+                On Us
+              </p>
+              <h2 className="mt-2 text-lg font-bold text-white">${travelUsd} Travel Reimbursement</h2>
+              <p className="mt-1.5 text-sm text-gray-400">
+                Put it toward flights, hotel, or train to Melbourne, FL. Just check the travel box when you RSVP and
+                we&apos;ll reach out directly to coordinate.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Code Lookup Box (shown when no code loaded or user wants to enter another code) */}
@@ -372,7 +414,8 @@ export function WelcomeBackClient() {
           <section className="rounded-2xl border border-gray-800 bg-gray-900/80 p-6 sm:p-8">
             <h2 className="text-xl font-semibold text-white">Enter your personal invite code</h2>
             <p className="mt-1 text-sm text-gray-400">
-              You&apos;ll find your code on the card Steven sent you (e.g. <code className="text-amber-300">WB-ALEX-7K9P</code>).
+              You&apos;ll find your code on the card Steven sent you (e.g.{' '}
+              <code className="text-amber-300">{isVipGuest ? 'VIP-ALEX-7K9P' : 'WB-ALEX-7K9P'}</code>).
             </p>
             <form
               className="mt-4 flex flex-col gap-3 sm:flex-row"
@@ -386,7 +429,7 @@ export function WelcomeBackClient() {
                 aria-label="Personal invite code"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
-                placeholder="WB-YOURNAME-XXXX"
+                placeholder={isVipGuest ? 'VIP-YOURNAME-XXXX' : 'WB-YOURNAME-XXXX'}
                 className="flex-1 rounded-lg border border-gray-700 bg-gray-950 px-4 py-3 font-mono text-base text-white placeholder:text-gray-500 focus:border-violet-500 focus:outline-none"
                 required
               />
@@ -662,8 +705,10 @@ export function WelcomeBackClient() {
                 </div>
 
                 <p className="mt-2 text-sm text-gray-400">
-                  Let us know if you can make it out to Melbourne, FL — your VIP seat is automatically confirmed, and
-                  we&apos;ll reach out directly once you RSVP to coordinate your ${travelUsd} travel reimbursement.
+                  Let us know if you can make it out to Melbourne, FL — your VIP seat is automatically confirmed
+                  {travelUsd > 0
+                    ? `, and we’ll reach out directly once you RSVP to coordinate your $${travelUsd} travel reimbursement.`
+                    : '.'}
                 </p>
 
                 <form onSubmit={handleRsvpSubmit} className="mt-5 space-y-4">

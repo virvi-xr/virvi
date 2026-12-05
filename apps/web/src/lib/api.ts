@@ -47,7 +47,7 @@ import type { TermsStatus } from './terms'
 import { PRIVACY_NOTICE_VERSION, type PrivacyDecision, type PrivacyDecisionVia, type PrivacyStatus } from '@virvixr/shared'
 import type { AdminReissueRequest, ProposedReissueFile, ReissueRequest, SafeBatchPreview } from './reissue'
 import { beatApiPath, sceneBeatsPath, type BeatAvailability, type BeatCheckoutResult, type BeatClaimant, type BeatCollection, type BeatQuote, type PublicBeat, type WalletBeats, type beatBody, type beatEditBody, type payBody } from './beats'
-import type { AdminWelcomeBackInvite, AdminWelcomeBackList, BulkInviteRow, PublicWelcomeBackInvite, WelcomeBackCardStyle, WelcomeBackRsvpStatus } from './welcome-back'
+import type { AdminWelcomeBackInvite, AdminWelcomeBackList, BulkInviteRow, PublicWelcomeBackInvite, WelcomeBackCardStyle, WelcomeBackInviteKind, WelcomeBackRsvpStatus } from './welcome-back'
 import type {
   ContractShareLinkView,
   ContractsConfigResponse,
@@ -1261,6 +1261,7 @@ function useRealApi() {
       summitVip?: boolean
       travelReimbursementUsd?: number
       cardStyle?: WelcomeBackCardStyle
+      inviteKind?: WelcomeBackInviteKind
     }) => apiFetch<{ invite: AdminWelcomeBackInvite }>('/api/admin/welcome-back', { method: 'POST', body: JSON.stringify(body), userAction: true }),
     bulkCreateAdminWelcomeBackInvites: (body: {
       items: BulkInviteRow[]
@@ -1270,6 +1271,7 @@ function useRealApi() {
         summitVip?: boolean
         travelReimbursementUsd?: number
         cardStyle?: WelcomeBackCardStyle
+        inviteKind?: WelcomeBackInviteKind
       }
     }) => apiFetch<{ created: AdminWelcomeBackInvite[]; errors: Array<{ index: number; recipientName: string; error: string }> }>('/api/admin/welcome-back/bulk', {
       method: 'POST',
@@ -1282,6 +1284,7 @@ function useRealApi() {
       recipientEmail?: string | null
       personalNote?: string | null
       cardStyle?: WelcomeBackCardStyle
+      inviteKind?: WelcomeBackInviteKind
       summitVip?: boolean
       travelReimbursementUsd?: number
       revoked?: boolean

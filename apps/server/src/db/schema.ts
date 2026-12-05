@@ -3844,7 +3844,8 @@ export const assistantUsage = pgTable('assistant_usage', {
 // plus a confirmed VIP invite & travel reimbursement for the Virvi Launch Summit.
 export const welcomeBackInvites = pgTable('welcome_back_invites', {
   id: uuid('id').primaryKey().defaultRandom(),
-  code: text('code').notNull().unique(), // stored uppercase, e.g. 'WB-ALEX-7K9P'
+  code: text('code').notNull().unique(), // stored uppercase, e.g. 'WB-ALEX-7K9P' or 'VIP-ALEX-7K9P'
+  inviteKind: text('invite_kind').$type<'welcome_back' | 'vip_invite'>().notNull().default('welcome_back'),
   recipientName: text('recipient_name').notNull(),
   recipientOrg: text('recipient_org'),
   recipientEmail: text('recipient_email'),

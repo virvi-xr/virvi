@@ -31,9 +31,11 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 const ALLOWED_TIERS: readonly SubscriptionTier[] = ['creator', 'pro', 'studio', 'enterprise']
 const ALLOWED_STYLES = ['vip_pass', 'note_card'] as const
+const ALLOWED_KINDS = ['welcome_back', 'vip_invite'] as const
 const ALLOWED_RSVP = ['in_person', 'online', 'declined'] as const
 
 type CardStyle = typeof ALLOWED_STYLES[number]
+type InviteKind = typeof ALLOWED_KINDS[number]
 type RsvpStatus = typeof ALLOWED_RSVP[number]
 
 const TIER_RANK: Record<SubscriptionTier, number> = {
@@ -73,7 +75,7 @@ function randomChars(len: number): string {
   return out
 }
 
-export function generateInviteCode(recipientName: string): string {
+export function generateInviteCode(recipientName: string, inviteKind: InviteKind = 'welcome_back'): string {
   const slug = recipientName
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -81,8 +83,9 @@ export function generateInviteCode(recipientName: string): string {
     ?.replace(/[^A-Za-z0-9]/g, '')
     .toUpperCase()
     .slice(0, 6)
-  const tag = slug && slug.length >= 2 ? slug : 'VIP'
-  return `WB-${tag}-${randomChars(4)}`
+  const tag = slug && slug.length >= 2 ? slug : 'GUEST'
+  const prefix = inviteKind === 'vip_invite' ? 'VIP' : 'WB'
+  return `${prefix}-${tag}-${randomChars(4)}`
 }
 
 export function addCalendarMonths(base: Date, months: number): Date {
@@ -108,9 +111,10 @@ function inviteStatus(row: typeof welcomeBackInvites.$inferSelect, now = new Dat
   return 'active'
 }
 
-export function redeemUrlFor(code: string): string {
+export function redeemUrlFor(code: string, inviteKind: InviteKind = 'welcome_back'): string {
   const origin = config.webAppUrl.replace(/\/$/, '')
-  return `${origin}/welcome-back?code=${encodeURIComponent(code)}`
+  const path = inviteKind === 'vip_invite' ? '/vip' : '/welcome-back'
+  return `${origin}${path}?code=${encodeURIComponent(code)}`
 }
 
 async function tryViewerUserId(request: FastifyRequest): Promise<string | null> {
@@ -133,6 +137,7 @@ function toPublicInvite(
   const redeemedByMe = Boolean(viewerUserId && row.redeemedByUserId && row.redeemedByUserId === viewerUserId)
   return {
     code: row.code,
+    inviteKind: (row.inviteKind === 'vip_invite' ? 'vip_invite' : 'welcome_back') as InviteKind,
     recipientName: row.recipientName,
     recipientOrg: row.recipientOrg,
     personalNote: row.personalNote,
@@ -151,10 +156,14 @@ function toPublicInvite(
   }
 }
 
-async function createUniqueCode(preferredCode: string | null, recipientName: string): Promise<string> {
+async function createUniqueCode(
+  preferredCode: string | null,
+  recipientName: string,
+  inviteKind: InviteKind = 'welcome_back',
+): Promise<string> {
   if (preferredCode) return preferredCode
   for (let attempt = 0; attempt < 10; attempt++) {
-    const candidate = generateInviteCode(recipientName)
+    const candidate = generateInviteCode(recipientName, inviteKind)
     const [existing] = await db
       .select({ id: welcomeBackInvites.id })
       .from(welcomeBackInvites)
@@ -162,7 +171,7 @@ async function createUniqueCode(preferredCode: string | null, recipientName: str
       .limit(1)
     if (!existing) return candidate
   }
-  return `WB-${randomChars(8)}`
+  return `${inviteKind === 'vip_invite' ? 'VIP' : 'WB'}-${randomChars(8)}`
 }
 
 export default async function welcomeBackRoutes(app: FastifyInstance) {
@@ -477,10 +486,12 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         travelCommittedUsd += invite.travelReimbursementUsd
       }
 
+      const kind: InviteKind = invite.inviteKind === 'vip_invite' ? 'vip_invite' : 'welcome_back'
       return {
         id: invite.id,
         code: invite.code,
-        redeemUrl: redeemUrlFor(invite.code),
+        inviteKind: kind,
+        redeemUrl: redeemUrlFor(invite.code, kind),
         recipientName: invite.recipientName,
         recipientOrg: invite.recipientOrg,
         recipientEmail: invite.recipientEmail,
@@ -537,10 +548,16 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       summitVip?: unknown
       travelReimbursementUsd?: unknown
       cardStyle?: unknown
+      inviteKind?: unknown
       expiresAt?: unknown
     }
   }>('/api/admin/welcome-back', { preHandler: [authenticate, requireAdmin] }, async (request, reply) => {
     const b = request.body ?? {}
+    const inviteKindRaw = typeof b.inviteKind === 'string' ? b.inviteKind : 'welcome_back'
+    if (!(ALLOWED_KINDS as readonly string[]).includes(inviteKindRaw)) {
+      return reply.status(400).send({ error: 'invalid_invite_kind' })
+    }
+    const inviteKind = inviteKindRaw as InviteKind
     const recipientName = cleanText(b.recipientName, 120)
     if (!recipientName) return reply.status(400).send({ error: 'recipient_name_required' })
 
@@ -587,13 +604,14 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: 'invalid_code' })
     }
 
-    const code = await createUniqueCode(preferredCode, recipientName)
+    const code = await createUniqueCode(preferredCode, recipientName, inviteKind)
 
     try {
       const [created] = await db
         .insert(welcomeBackInvites)
         .values({
           code,
+          inviteKind,
           recipientName,
           recipientOrg,
           recipientEmail,
@@ -611,7 +629,8 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       return reply.status(201).send({
         invite: {
           ...created,
-          redeemUrl: redeemUrlFor(created.code),
+          inviteKind,
+          redeemUrl: redeemUrlFor(created.code, inviteKind),
           tierLabel: tierDisplayName(created.tier),
           status: inviteStatus(created),
           createdAt: created.createdAt.toISOString(),
@@ -648,6 +667,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         summitVip?: unknown
         travelReimbursementUsd?: unknown
         cardStyle?: unknown
+        inviteKind?: unknown
       }
     }
   }>('/api/admin/welcome-back/bulk', { preHandler: [authenticate, requireAdmin] }, async (request, reply) => {
@@ -660,6 +680,10 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
     }
 
     const d = request.body?.defaults ?? {}
+    const defaultInviteKind: InviteKind =
+      typeof d.inviteKind === 'string' && (ALLOWED_KINDS as readonly string[]).includes(d.inviteKind)
+        ? (d.inviteKind as InviteKind)
+        : 'welcome_back'
     const tier = typeof d.tier === 'string' && (ALLOWED_TIERS as readonly string[]).includes(d.tier)
       ? (d.tier as SubscriptionTier)
       : 'studio'
@@ -697,13 +721,14 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       const preferredCode = item.code !== undefined && item.code !== null && String(item.code).trim() !== ''
         ? normalizeInviteCode(item.code)
         : null
-      const code = await createUniqueCode(preferredCode, recipientName)
+      const code = await createUniqueCode(preferredCode, recipientName, defaultInviteKind)
 
       try {
         const [row] = await db
           .insert(welcomeBackInvites)
           .values({
             code,
+            inviteKind: defaultInviteKind,
             recipientName,
             recipientOrg,
             recipientEmail,
@@ -718,7 +743,8 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
           .returning()
         created.push({
           ...row,
-          redeemUrl: redeemUrlFor(row.code),
+          inviteKind: defaultInviteKind,
+          redeemUrl: redeemUrlFor(row.code, defaultInviteKind),
           tierLabel: tierDisplayName(row.tier),
           status: inviteStatus(row),
           createdAt: row.createdAt.toISOString(),
@@ -744,6 +770,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       recipientEmail?: unknown
       personalNote?: unknown
       cardStyle?: unknown
+      inviteKind?: unknown
       summitVip?: unknown
       travelReimbursementUsd?: unknown
       revoked?: unknown
@@ -780,6 +807,12 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       }
       patch.cardStyle = b.cardStyle
     }
+    if (b.inviteKind !== undefined) {
+      if (typeof b.inviteKind !== 'string' || !(ALLOWED_KINDS as readonly string[]).includes(b.inviteKind)) {
+        return reply.status(400).send({ error: 'invalid_invite_kind' })
+      }
+      patch.inviteKind = b.inviteKind as InviteKind
+    }
     if (b.summitVip !== undefined) patch.summitVip = Boolean(b.summitVip)
     if (b.travelReimbursementUsd !== undefined) {
       const amt = Number(b.travelReimbursementUsd)
@@ -798,10 +831,12 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       .where(eq(welcomeBackInvites.id, id))
       .returning()
 
+    const updatedKind: InviteKind = updated.inviteKind === 'vip_invite' ? 'vip_invite' : 'welcome_back'
     return reply.send({
       invite: {
         ...updated,
-        redeemUrl: redeemUrlFor(updated.code),
+        inviteKind: updatedKind,
+        redeemUrl: redeemUrlFor(updated.code, updatedKind),
         tierLabel: tierDisplayName(updated.tier),
         status: inviteStatus(updated),
         createdAt: updated.createdAt.toISOString(),
@@ -843,13 +878,14 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'not_found' })
 
       const [existing] = await db
-        .select({ code: welcomeBackInvites.code })
+        .select({ code: welcomeBackInvites.code, inviteKind: welcomeBackInvites.inviteKind })
         .from(welcomeBackInvites)
         .where(eq(welcomeBackInvites.id, id))
         .limit(1)
       if (!existing) return reply.status(404).send({ error: 'not_found' })
 
-      const svg = await QRCode.toString(redeemUrlFor(existing.code), {
+      const kind: InviteKind = existing.inviteKind === 'vip_invite' ? 'vip_invite' : 'welcome_back'
+      const svg = await QRCode.toString(redeemUrlFor(existing.code, kind), {
         type: 'svg',
         margin: 1,
         errorCorrectionLevel: 'M',

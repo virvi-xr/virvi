@@ -3,6 +3,7 @@ import {
   WELCOME_BACK_DETAILS,
   type WelcomeBackCardFormat,
   type WelcomeBackCardStyle,
+  type WelcomeBackInviteKind,
 } from './welcome-back'
 
 export interface CardRenderInput {
@@ -10,6 +11,7 @@ export interface CardRenderInput {
   recipientOrg?: string | null
   personalNote?: string | null
   code: string
+  inviteKind?: WelcomeBackInviteKind
   tierLabel: string
   durationMonths: number
   summitVip: boolean
@@ -148,9 +150,15 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
   ctx.stroke()
 
   const duration = formatDurationLabel(data.durationMonths)
-  const defaultBody =
-    'I disappeared without warning in 2025, and you deserved far better. Virvi is rebuilt open-source so you can never be locked out again — and I’d be honored to welcome you back in person.'
+  const isVip = data.inviteKind === 'vip_invite'
+  const defaultBody = isVip
+    ? 'We built Virvi from the ground up — open-source, owner-backed, and designed for creators building across virtual worlds. I’d love to welcome you in early and host you in person at the Launch Summit.'
+    : 'I disappeared without warning in 2025, and you deserved far better. Virvi is rebuilt open-source so you can never be locked out again — and I’d be honored to welcome you back in person.'
   const bodyCopy = data.personalNote?.trim() || defaultBody
+  const redeemDisplayUrl = isVip ? 'virvi.io/vip' : 'virvi.io/welcome-back'
+  const topBadgeLandscape = isVip ? 'FOUNDER VIP INVITATION' : 'FORMER VLM CLIENT · VIP INVITATION'
+  const topBadgeSquare = isVip ? 'FOUNDER · VIP PASS' : 'FORMER VLM CLIENT · VIP PASS'
+  const cardHeadline = isVip ? 'You’re personally invited to Virvi.' : 'I owe you an apology — and a fresh start.'
 
   if (!isSquare) {
     // ── Landscape 1600×900: Left content + Right VIP ticket stub ──
@@ -177,7 +185,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
     ctx.fillText('·', contentX + 78, 114)
     ctx.fillStyle = '#fcd34d'
     ctx.font = `600 18px ${mono}`
-    ctx.fillText('FORMER VLM CLIENT · VIP INVITATION', contentX + 100, 113)
+    ctx.fillText(topBadgeLandscape, contentX + 100, 113)
 
     // Recipient greeting
     const greeting = `For ${data.recipientName}`
@@ -199,7 +207,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
     // Headline
     ctx.fillStyle = '#fde68a'
     ctx.font = `700 32px ${sans}`
-    ctx.fillText('I owe you an apology — and a fresh start.', contentX, cursorY + 24)
+    ctx.fillText(cardHeadline, contentX, cursorY + 24)
     cursorY += 72
 
     // Body copy
@@ -284,7 +292,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
 
     ctx.fillStyle = '#e2e8f0'
     ctx.font = `600 20px ${sans}`
-    ctx.fillText('virvi.io/welcome-back', stubCenterX, 668)
+    ctx.fillText(redeemDisplayUrl, stubCenterX, 668)
 
     ctx.fillStyle = '#94a3b8'
     ctx.font = `400 16px ${sans}`
@@ -306,7 +314,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
     ctx.fillStyle = '#fcd34d'
     ctx.font = `600 18px ${mono}`
     ctx.textAlign = 'right'
-    ctx.fillText('FORMER VLM CLIENT · VIP PASS', W - padX, 111)
+    ctx.fillText(topBadgeSquare, W - padX, 111)
     ctx.textAlign = 'left'
 
     const greeting = `For ${data.recipientName}`
@@ -327,7 +335,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
 
     ctx.fillStyle = '#fde68a'
     ctx.font = `700 32px ${sans}`
-    ctx.fillText('I owe you an apology — and a fresh start.', padX, y + 20)
+    ctx.fillText(cardHeadline, padX, y + 20)
     y += 72
 
     ctx.fillStyle = '#cbd5e1'
@@ -404,7 +412,7 @@ function renderVipPass(ctx: CanvasRenderingContext2D, W: number, H: number, data
 
     ctx.fillStyle = '#e2e8f0'
     ctx.font = `600 22px ${sans}`
-    ctx.fillText('virvi.io/welcome-back', padX, 1004)
+    ctx.fillText(redeemDisplayUrl, padX, 1004)
 
     ctx.fillStyle = '#f8fafc'
     ctx.font = `600 22px ${sans}`
@@ -443,11 +451,12 @@ function renderNoteCard(ctx: CanvasRenderingContext2D, W: number, H: number, dat
   const padX = isSquare ? 96 : 112
   const innerW = W - padX * 2
   const duration = formatDurationLabel(data.durationMonths)
+  const isVip = data.inviteKind === 'vip_invite'
 
   // Header line
   ctx.fillStyle = '#78695a'
   ctx.font = `600 16px ${mono}`
-  ctx.fillText('A PERSONAL APOLOGY & INVITATION', padX, 118)
+  ctx.fillText(isVip ? 'A PERSONAL VIP INVITATION' : 'A PERSONAL APOLOGY & INVITATION', padX, 118)
   ctx.textAlign = 'right'
   ctx.fillStyle = '#4c1d95'
   ctx.font = `700 20px ${sans}`
@@ -481,7 +490,9 @@ function renderNoteCard(ctx: CanvasRenderingContext2D, W: number, H: number, dat
   // Letter copy
   const letterText =
     data.personalNote?.trim() ||
-    'I’m genuinely sorry for our sudden disappearance in 2025. You trusted us with your projects and your community, and going quiet without warning was wrong. We rebuilt everything from the ground up as Virvi — open-source and owner-backed — so you can never be locked out again.'
+    (isVip
+      ? 'We built Virvi from the ground up — open-source, owner-backed, and engineered for creators running virtual spaces, live events, rewards, and on-chain splits. I’d be honored to welcome you early and host you at the Virvi Launch Summit.'
+      : 'I’m genuinely sorry for our sudden disappearance in 2025. You trusted us with your projects and your community, and going quiet without warning was wrong. We rebuilt everything from the ground up as Virvi — open-source and owner-backed — so you can never be locked out again.')
   ctx.fillStyle = '#292524'
   ctx.font = `400 ${isSquare ? 27 : 25}px ${serif}`
   const letterLines = wrapText(ctx, letterText, innerW, isSquare ? 6 : 4)
@@ -547,7 +558,7 @@ function renderNoteCard(ctx: CanvasRenderingContext2D, W: number, H: number, dat
   const codeBlockY = isSquare ? 1002 : 784
   ctx.fillStyle = '#78716c'
   ctx.font = `600 14px ${mono}`
-  ctx.fillText('REDEEM AT VIRVI.IO/WELCOME-BACK', padX, codeBlockY)
+  ctx.fillText(isVip ? 'REDEEM AT VIRVI.IO/VIP' : 'REDEEM AT VIRVI.IO/WELCOME-BACK', padX, codeBlockY)
 
   const codePillW = Math.min(460, qrX - padX - 40)
   roundRectPath(ctx, padX, codeBlockY + 14, codePillW, 54, 10)

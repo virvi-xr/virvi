@@ -12,6 +12,7 @@ import {
   type AdminWelcomeBackList,
   type WelcomeBackCardFormat,
   type WelcomeBackCardStyle,
+  type WelcomeBackInviteKind,
 } from '@/lib/welcome-back'
 import { loadImageFromSvg, renderWelcomeBackCard } from '@/lib/welcome-back-card'
 
@@ -52,6 +53,7 @@ export default function AdminWelcomeBackPage() {
   const [personalNote, setPersonalNote] = useState('')
   const [customCode, setCustomCode] = useState('')
   const [defaultStyle, setDefaultStyle] = useState<WelcomeBackCardStyle>('vip_pass')
+  const [inviteKind, setInviteKind] = useState<WelcomeBackInviteKind>('welcome_back')
   const [travelUsd, setTravelUsd] = useState(500)
   const [durationMonths, setDurationMonths] = useState(24)
   const [creating, setCreating] = useState(false)
@@ -171,7 +173,7 @@ export default function AdminWelcomeBackPage() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `virvi-welcome-back-${slugifyFile(invite.recipientName)}-${style}-${format}.png`
+      a.download = `${invite.inviteKind === 'vip_invite' ? 'virvi-vip' : 'virvi-welcome-back'}-${slugifyFile(invite.recipientName)}-${style}-${format}.png`
       a.click()
       URL.revokeObjectURL(url)
     },
@@ -192,6 +194,7 @@ export default function AdminWelcomeBackPage() {
         personalNote: personalNote.trim() || undefined,
         code: customCode.trim() || undefined,
         cardStyle: defaultStyle,
+        inviteKind,
         travelReimbursementUsd: travelUsd,
         durationMonths,
         summitVip: true,
@@ -303,8 +306,13 @@ export default function AdminWelcomeBackPage() {
     }
   }
 
-  const dmMessageFor = (inv: AdminWelcomeBackInvite) =>
-    `Hey ${inv.recipientName} — I owe you a real apology for disappearing in 2025. I rebuilt everything open-source as Virvi, and I put together a personal invitation for you: 2 years of Virvi ${inv.tierLabel} free, plus a VIP seat and $${inv.travelReimbursementUsd} travel reimbursement for the Virvi Launch Summit in Melbourne, FL (${WELCOME_BACK_DETAILS.summitDates}).\n\nYour personal link: ${inv.redeemUrl}\nCode: ${inv.code}\n\n— ${WELCOME_BACK_DETAILS.founderName} (${WELCOME_BACK_DETAILS.founderAlias})`
+  const dmMessageFor = (inv: AdminWelcomeBackInvite) => {
+    const travelBit = inv.travelReimbursementUsd > 0 ? ` and $${inv.travelReimbursementUsd} travel reimbursement` : ''
+    if (inv.inviteKind === 'vip_invite') {
+      return `Hey ${inv.recipientName} — I'd love to personally invite you to Virvi! I put together a VIP founder invitation for you: ${inv.durationMonths} months of Virvi ${inv.tierLabel} free, plus a confirmed VIP seat${travelBit} for the Virvi Launch Summit in Melbourne, FL (${WELCOME_BACK_DETAILS.summitDates}).\n\nYour personal link: ${inv.redeemUrl}\nCode: ${inv.code}\n\n— ${WELCOME_BACK_DETAILS.founderName} (${WELCOME_BACK_DETAILS.founderAlias})`
+    }
+    return `Hey ${inv.recipientName} — I owe you a real apology for disappearing in 2025. I rebuilt everything open-source as Virvi, and I put together a personal invitation for you: ${inv.durationMonths} months of Virvi ${inv.tierLabel} free, plus a VIP seat${travelBit} for the Virvi Launch Summit in Melbourne, FL (${WELCOME_BACK_DETAILS.summitDates}).\n\nYour personal link: ${inv.redeemUrl}\nCode: ${inv.code}\n\n— ${WELCOME_BACK_DETAILS.founderName} (${WELCOME_BACK_DETAILS.founderAlias})`
+  }
 
   const handleBatchDownloadActive = async () => {
     if (!data) return
@@ -410,6 +418,26 @@ export default function AdminWelcomeBackPage() {
               { id: 'bulk', label: 'Bulk Paste / CSV' },
             ]}
           />
+
+          <div>
+            <label htmlFor="wb-invite-kind" className="mb-1 block text-xs font-medium text-gray-400">
+              Invitation Version
+            </label>
+            <select
+              id="wb-invite-kind"
+              value={inviteKind}
+              onChange={(e) => {
+                const next = e.target.value as WelcomeBackInviteKind
+                setInviteKind(next)
+                if (next === 'vip_invite' && travelUsd === 500) setTravelUsd(0)
+                if (next === 'welcome_back' && travelUsd === 0) setTravelUsd(500)
+              }}
+              className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+            >
+              <option value="welcome_back">Former VLM Client (/welcome-back · apology + WB code)</option>
+              <option value="vip_invite">VIP Guest — Non-VLM (/vip · founder invite + VIP code)</option>
+            </select>
+          </div>
 
           {addTab === 'single' ? (
             <form onSubmit={handleCreateSingle} className="space-y-3">
@@ -749,7 +777,18 @@ export default function AdminWelcomeBackPage() {
                       className={`cursor-pointer transition ${isSelected ? 'bg-violet-950/25' : 'hover:bg-gray-800/40'}`}
                     >
                       <td className="py-3 pr-4">
-                        <div className="font-medium text-white">{inv.recipientName}</div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-white">{inv.recipientName}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              inv.inviteKind === 'vip_invite'
+                                ? 'bg-cyan-500/15 text-cyan-300'
+                                : 'bg-amber-500/15 text-amber-300'
+                            }`}
+                          >
+                            {inv.inviteKind === 'vip_invite' ? 'VIP' : 'VLM'}
+                          </span>
+                        </div>
                         <div className="text-xs text-gray-400">
                           {[inv.recipientOrg, inv.rsvpContactEmail ?? inv.redeemedByEmail ?? inv.recipientEmail]
                             .filter(Boolean)

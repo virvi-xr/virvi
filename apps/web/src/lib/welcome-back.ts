@@ -2,11 +2,13 @@ import { API_URL } from './config'
 
 export type WelcomeBackCardStyle = 'vip_pass' | 'note_card'
 export type WelcomeBackCardFormat = 'landscape' | 'square'
+export type WelcomeBackInviteKind = 'welcome_back' | 'vip_invite'
 export type WelcomeBackStatus = 'active' | 'redeemed' | 'revoked' | 'expired'
 export type WelcomeBackRsvpStatus = 'in_person' | 'online' | 'declined'
 
 export interface PublicWelcomeBackInvite {
   code: string
+  inviteKind?: WelcomeBackInviteKind
   recipientName: string
   recipientOrg: string | null
   personalNote: string | null
@@ -27,6 +29,7 @@ export interface PublicWelcomeBackInvite {
 export interface AdminWelcomeBackInvite {
   id: string
   code: string
+  inviteKind?: WelcomeBackInviteKind
   redeemUrl: string
   recipientName: string
   recipientOrg: string | null
