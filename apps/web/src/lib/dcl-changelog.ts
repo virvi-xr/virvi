@@ -4,7 +4,7 @@
  * that's behind is missing.
  */
 export const DCL_CHANGELOG: readonly { version: string; highlights: readonly string[] }[] = [
-  { version: '2.25.0', highlights: ['Virvi Manager for Creator Hub', 'One Virvi per scene', 'Map models from Creator Hub', 'Beacon', 'Creator Hub actions', 'Settings'] },
+  { version: '2.25.0', highlights: ['Virvi Manager for Creator Hub', 'One Virvi per scene', 'Map models from Creator Hub', 'Beacon', 'Creator Hub actions', 'Privacy button', 'Settings'] },
   { version: '2.24.0', highlights: ['Editing in an area', 'Widgets for scene code', 'Widgets in the HUD', 'Scene state', 'Who sent a message', 'Custom rendering', 'Click rules', 'Captions', 'Fallback streams in the HUD', 'Notices in-world', 'Easier to read', 'Decentraland streams', 'Analytics setting fixed', 'Hiding fixed for other visitors', 'Volume fixed'] },
   { version: '2.23.0', highlights: ['Sound plays'] },
   { version: '2.22.0', highlights: ['Update notice'] },

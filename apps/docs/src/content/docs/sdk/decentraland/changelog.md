@@ -11,13 +11,14 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
-## 2.25.0 — unreleased
+## 2.25.0 — 2026-12-04
 
 - **Virvi Manager for Creator Hub:** a drag-in item you can download from [virvi.io/downloads](https://virvi.io/downloads/). It carries its own copy of Virvi, so no terminal is needed. When a newer one is out, the HUD tells your team to download it again.
 - **One Virvi per scene:** a second Virvi Manager, or one in a scene whose code calls `createVirvi`, uses the existing connection instead of starting a second HUD.
 - **Map models from Creator Hub:** the Virvi Manager places your Virvi models before it connects, so they show on the Genesis City map and in the distant view.
 - **Beacon:** `showBeacon` shows or hides the Virvi Manager's own marker. It no longer hides the entity the script is attached to.
 - **Creator Hub actions:** `connect`, `disconnect`, `toggleHud`, `switchPreset`, `claimGiveaway`, `sendMessage` and `recordAction` can be called from Creator Hub actions. `toggleHud` now shows and hides the HUD. The smart item loader's `triggerGiveaway` action, which did nothing, is replaced by `claimGiveaway`.
+- **Privacy button:** the in-scene Privacy button can be hidden or moved: in Virvi's card column (the default), a corner, or the top or bottom centre, with an offset in pixels or percent. Set an account-wide default in Settings and override it per scene.
 - **Settings:** new `wssUrl` and `debug` fields. An unknown `env` runs against prod and logs a warning instead of switching silently. `npx @virvixr/dcl install` updates a Virvi Manager script an older release installed, if you haven't edited it.
 
 ## 2.24.0 — 2026-12-01

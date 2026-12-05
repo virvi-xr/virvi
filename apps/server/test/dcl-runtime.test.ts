@@ -12,7 +12,7 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(24)
+    expect(DCL_RUNTIME_VERSION).toBe(25)
   })
 
   it('names Virvi items for analytics (v4)', async () => {
@@ -191,15 +191,23 @@ describe('dcl runtime', () => {
     await expect(runtimeFiles(0)).rejects.toThrow()
   })
 
-  it('carries optional & positionable in-scene Privacy button controls (v24)', async () => {
+  it('is @virvixr/dcl 2.25.0: one Virvi per scene, Privacy button placement, item update notice (v25)', async () => {
     const src = Buffer.from((await runtimeFiles()).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('"2.25.0"')
+    expect(src).toContain('__virviSceneRuntime_v1')
+    expect(src).toContain('privacyButton')
+    expect(src).toContain('Download the newest Virvi Manager from virvi.io/downloads')
+  })
+
+  it('carries optional & positionable in-scene Privacy button controls (v24)', async () => {
+    const src = Buffer.from((await runtimeFiles(24)).get('bin/index.js')!).toString('utf8')
     expect(src).toContain('privacyButton')
     expect(src).toContain('bottom-right')
     expect(src).toContain('top-left')
   })
 
   it('carries the 2.24.0 batch: click rules, captions and the scene-state store (v23)', async () => {
-    const src = Buffer.from((await runtimeFiles()).get('bin/index.js')!).toString('utf8')
+    const src = Buffer.from((await runtimeFiles(23)).get('bin/index.js')!).toString('utf8')
     expect(src).toContain('"2.24.0"')
     expect(src).toContain('rule_click')
     expect(src).toContain('captions')
