@@ -11,10 +11,7 @@ description: Versioned, portable cryptographic identity proof format (RFC 8785 J
 2. **Algorithm allowlist:** Verifiers strictly allowlist `ES256` (P-256), `ES384` (P-384), `EdDSA` (Ed25519), and `RS256`. Algorithm confusion and symmetric MAC algorithms (`HS256`, `none`) are rejected.
 3. **No unanchored key trust:** Proofs never embed self-asserted public keys. Verifiers require a trusted Public Key Manifest (with SHA-384 continuity chain verification) or an explicitly pinned key fingerprint.
 4. **Fresh User Verification (`UV`):** WebAuthn `authenticatorData` must assert both User Presence (`UP = 1`) and User Verification (`UV = 1`).
-5. **Post-Quantum Crypto-Agility (CNSA 2.0 ready):**
-   - Payload digests, key fingerprints, Genesis Fingerprints, and continuity logs use **SHA-384** (192-bit quantum collision resistance).
-   - Maximum artifact size is **64 KB (`65,536` bytes)** to accommodate future 3–5 KB lattice/hash-based signatures (`ML-DSA-65`/`87`, `SLH-DSA`).
-   - An extensible optional `signatures` array supports hybrid classical + post-quantum co-signatures without breaking v1 verifiers.
+5. **Room for future signature algorithms:** Virvi Proof v1 uses SHA-384 for payload digests, key fingerprints, and continuity logs. V1 verifies classical WebAuthn signatures. The format reserves space for future post-quantum co-signatures, but v1 does not verify them.
 
 ## Artifact JSON Structure
 
