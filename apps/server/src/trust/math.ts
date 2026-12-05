@@ -45,6 +45,8 @@ export const TRUST_RULES = {
     externalBinding: 0.75,
     genesisAnchoredBinding: 1.0,
     externalBindingCap: 6,
+    dclTrustBadge: 0.75,
+    dclTrustBadgeCap: 7,
   },
 } as const
 

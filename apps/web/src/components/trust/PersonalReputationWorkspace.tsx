@@ -418,6 +418,10 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
   function quotaNote(key: string): string | null {
     if (!quotas) return null
     switch (key) {
+      case 'dcl_badges':
+        return quotas.dclTrustBadges
+          ? `${quotas.dclTrustBadges.used}/${quotas.dclTrustBadges.cap} earned · +${quotas.dclTrustBadges.reward} each`
+          : null
       case 'hosted_events':
         return `${quotas.hostedEventsMonthly.used}/${quotas.hostedEventsMonthly.cap} this month · +${quotas.hostedEventsMonthly.reward} each`
       case 'deployed_spaces':
@@ -433,6 +437,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
 
   function renderSignalAction(key: string, verified: boolean) {
     const labelMap: Record<string, { label: string; href?: string; proofTab?: boolean }> = {
+      dcl_badges: { label: verified ? 'Manage wallet bindings' : 'Bind Ethereum wallet', proofTab: true },
       proof_bindings: { label: verified ? 'Add binding' : 'Bind account', proofTab: true },
       proof_security: { label: verified ? 'Manage keys' : 'Add 2nd factor', proofTab: true },
       deployed_spaces: { label: verified ? 'View Spaces' : 'Deploy Space', href: '/scenes' },
@@ -939,6 +944,56 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
 
         {/* Right Column: Actionable Signals & Earn Checklist */}
         <aside aria-labelledby="earn-signals-heading" className="lg:col-span-5 space-y-4">
+          {profile.signals.dclTrustBadges && profile.signals.dclTrustBadges.length > 0 && (
+            <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-white">Decentraland Trust Badges</h3>
+                <span className="font-mono text-xs text-gray-400">
+                  {profile.signals.dclTrustBadgesCount ?? 0}/{profile.signals.dclTrustBadges.length} earned
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-gray-400">
+                Original Decentraland Trust badges verified across your linked Ethereum wallets. Each badge credits
+                once (+{(rules?.awards.dclTrustBadge ?? 0.75).toFixed(2)} Dharma) and never stacks across multiple
+                wallets or accounts.
+              </p>
+              <ul className="mt-3.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
+                {profile.signals.dclTrustBadges.map((badge) => (
+                  <li
+                    key={badge.id}
+                    className={`flex items-center gap-3 rounded-xl border p-2.5 text-xs ${
+                      badge.earned
+                        ? 'border-emerald-900/60 bg-emerald-950/15 text-gray-100'
+                        : 'border-gray-800/80 bg-gray-950/50 text-gray-400 opacity-75'
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={badge.imageUrl}
+                      alt={badge.name}
+                      className={`h-9 w-9 shrink-0 object-contain ${badge.earned ? '' : 'grayscale opacity-60'}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-white">{badge.name}</span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            badge.earned
+                              ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
+                              : 'bg-gray-800 text-gray-400'
+                          }`}
+                        >
+                          {badge.earned ? (badge.tierName || 'Verified') : 'Locked'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-gray-400">{badge.requirement}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
             <div className="flex items-center justify-between gap-2">
               <h3 id="earn-signals-heading" className="text-sm font-semibold text-white">

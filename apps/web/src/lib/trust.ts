@@ -39,6 +39,15 @@ export interface TrustSignalHighlight {
   verified: boolean
 }
 
+export interface DclTrustBadgeItem {
+  id: string
+  name: string
+  requirement: string
+  imageUrl: string
+  earned: boolean
+  tierName: string | null
+}
+
 export interface TrustSignalSummary {
   verifiedSignalsCount: number
   deployedSpacesCount: number
@@ -49,6 +58,8 @@ export interface TrustSignalSummary {
   hasOfflineRecoveryKit: boolean
   activeBindingsCount: number
   genesisAnchoredBindingsCount: number
+  dclTrustBadgesCount?: number
+  dclTrustBadges?: DclTrustBadgeItem[]
   highlights: TrustSignalHighlight[]
 }
 
@@ -133,6 +144,8 @@ export interface TrustStatsData {
       externalBinding: number
       genesisAnchoredBinding: number
       externalBindingCap: number
+      dclTrustBadge?: number
+      dclTrustBadgeCap?: number
     }
   }
   categories: Record<TrustGiftCategory, string>
@@ -173,6 +186,7 @@ export interface MyTrustQuotas {
   beatsMonthly: TrustQuotaItem
   deployedSpaces: TrustQuotaItem
   externalBindings: TrustQuotaItem
+  dclTrustBadges?: TrustQuotaItem
 }
 
 export interface MyTrustOverview {

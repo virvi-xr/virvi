@@ -540,8 +540,9 @@ export default function TrustReputationWorkspace() {
                   {stats.rules.baseMaxDharma}–{stats.rules.guardianMaxDharma} depending on tier) and via verified
                   Proof-of-Contribution awards: hosting events in confirmed deployed Spaces (+
                   {stats.rules.awards.hostedEventInDeployedSpace}), deploying Spaces (+
-                  {stats.rules.awards.deployedSpace}), claiming BEATs (+{stats.rules.awards.beatAttendance}), and
-                  securing/anchoring your Virvi Proof identity.
+                  {stats.rules.awards.deployedSpace}), claiming BEATs (+{stats.rules.awards.beatAttendance}), verified
+                  Decentraland Trust badges (+{stats.rules.awards.dclTrustBadge ?? 0.75} each, credited once per badge),
+                  and securing/anchoring your Virvi Proof identity.
                 </p>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">

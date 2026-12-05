@@ -120,7 +120,7 @@ export default async function trustRoutes(app: FastifyInstance) {
             message: 'Create a free Virvi Proof identity first to earn Dharma from contributions.',
           })
         }
-        const sync = await syncContributionsForIdentity(ident.id)
+        const sync = await syncContributionsForIdentity(ident.id, { forceRefreshBadges: true })
         const overview = await getMyTrustOverview(request.user.id, ident.id)
         return reply.send({
           ...overview,

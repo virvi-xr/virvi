@@ -11,8 +11,15 @@ import {
   identityBindings,
   identityCredentials,
   sceneDeployments,
+  userAuthMethods,
 } from '../src/db/schema.js'
 import { computeTrustTier, pairwiseEffectiveness, projectTrustBalances, TRUST_RULES } from '../src/trust/math.js'
+import {
+  dclBadgeSignalWeight,
+  evaluateDclTrustBadges,
+  setDclBadgeFetcherForTests,
+  type RawDclAchievedBadge,
+} from '../src/trust/dcl-badges.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -322,6 +329,155 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
         })
       ).json()
       expect(aliceStudioMe.profile.identity.handle).toBe('alice-studio')
+    })
+
+    it('evaluates Decentraland Trust badge criteria accurately and prevents badge stacking across wallets, identities, and accounts', async () => {
+      const now = new Date('2026-12-04T00:00:00Z')
+      const sixtyDaysAgoMs = String(now.getTime() - 60 * 86_400_000)
+      const tenDaysAgoMs = String(now.getTime() - 10 * 86_400_000)
+
+      // Pure evaluator checks
+      const evaluated = evaluateDclTrustBadges(
+        [
+          { id: 'dclcitizen', completedAt: tenDaysAgoMs }, // too young (<28d) -> rejected
+          { id: 'land_architect', completedAt: sixtyDaysAgoMs }, // accepted
+          {
+            id: 'fashionista',
+            progress: { achievedTiers: [{ tierId: 'fashionista-starter' }], stepsDone: 3 }, // starter only -> rejected
+          },
+          {
+            id: 'event_enthusiast',
+            progress: { achievedTiers: [{ tierId: 'event-enthusiast-starter' }], stepsDone: 3 }, // <5 events -> rejected
+          },
+          {
+            id: 'wearable_designer',
+            progress: {
+              achievedTiers: [{ tierId: 'wearable-designer-starter' }],
+              stepsDone: 1,
+              lastCompletedTierName: 'Starter',
+            },
+          },
+        ],
+        '0x1111111111111111111111111111111111111111',
+        now,
+      )
+      expect(evaluated.map((b) => b.id)).toEqual(['land_architect', 'wearable_designer'])
+      expect(dclBadgeSignalWeight(0)).toBe(0)
+      expect(dclBadgeSignalWeight(1)).toBe(1)
+      expect(dclBadgeSignalWeight(3)).toBe(2)
+      expect(dclBadgeSignalWeight(5)).toBe(3)
+
+      // End-to-end anti-stacking checks across wallets, identities, and separate accounts
+      const walletA = '0x1111111111111111111111111111111111111111'
+      const walletB = '0x2222222222222222222222222222222222222222'
+      const walletC = '0x3333333333333333333333333333333333333333'
+      const oldCitizenMs = String(Date.now() - 60 * 86_400_000)
+
+      const mockByWallet: Record<string, RawDclAchievedBadge[] | null> = {
+        [walletA]: [
+          { id: 'dclcitizen', completedAt: oldCitizenMs },
+          { id: 'land_architect', completedAt: oldCitizenMs },
+        ],
+        [walletB]: [
+          // Duplicate dclcitizen on a 2nd wallet must NOT stack!
+          { id: 'dclcitizen', completedAt: oldCitizenMs },
+          {
+            id: 'fashionista',
+            progress: {
+              achievedTiers: [{ tierId: 'fashionista-starter' }, { tierId: 'fashionista-bronze' }],
+              stepsDone: 30,
+              lastCompletedTierName: 'Bronze',
+            },
+          },
+        ],
+        [walletC]: [
+          {
+            id: 'emote_creator',
+            progress: {
+              achievedTiers: [{ tierId: 'emote-creator-starter' }],
+              stepsDone: 2,
+              lastCompletedTierName: 'Starter',
+            },
+          },
+        ],
+      }
+
+      setDclBadgeFetcherForTests(async (w) => mockByWallet[w] ?? [])
+      try {
+        const alice = await createUser({ displayName: 'Alice DCL' })
+        const bob = await createUser({ displayName: 'Bob DCL' })
+        const aliceJwt = tokenFor(alice)
+        const bobJwt = tokenFor(bob)
+
+        const aliceId1 = await seedProofIdentity(alice.id, 'alice-dcl', 'Alice DCL', false)
+        const bobId = await seedProofIdentity(bob.id, 'bob-dcl', 'Bob DCL', false)
+
+        // Alice links Wallet A via wallet auth AND binds Wallet B via Virvi Proof ethereum binding
+        await db.insert(userAuthMethods).values({
+          userId: alice.id,
+          type: 'wallet',
+          identifier: walletA,
+        })
+        await db.insert(identityBindings).values({
+          identityId: aliceId1.id,
+          kind: 'ethereum',
+          externalId: walletB,
+          displayLabel: walletB,
+          status: 'active',
+          verificationMethod: 'siwe_eip4361',
+        })
+
+        // 1. Alice earns 3 unique badges (dclcitizen ONCE despite both wallets having it, land_architect, fashionista) + 1 binding award
+        const aliceMe = (
+          await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${aliceJwt}` } })
+        ).json()
+        expect(aliceMe.profile.signals.dclTrustBadgesCount).toBe(3)
+        expect(aliceMe.newlyAwardedCount).toBe(4) // 3 unique badges + 1 ethereum binding
+        expect(aliceMe.newlyAwardedDharma).toBeCloseTo(
+          TRUST_RULES.awards.dclTrustBadge * 3 + TRUST_RULES.awards.externalBinding,
+          4,
+        )
+        expect(aliceMe.quotas.dclTrustBadges.used).toBe(3)
+        expect(aliceMe.quotas.dclTrustBadges.cap).toBe(7)
+
+        // 2. Alice creates a 2nd Virvi Proof identity under her SAME account -> badges do NOT stack or re-award!
+        const aliceId2 = await seedProofIdentity(alice.id, 'alice-dcl-alt', 'Alice Alt', false)
+        const aliceAltMe = (
+          await app.inject({
+            method: 'GET',
+            url: `/api/trust/me?identityId=${aliceId2.id}`,
+            headers: { authorization: `Bearer ${aliceJwt}` },
+          })
+        ).json()
+        expect(aliceAltMe.newlyAwardedCount).toBe(0)
+        expect(aliceAltMe.profile.signals.dclTrustBadgesCount).toBe(0)
+
+        // 3. Bob links Wallet A (already claimed by Alice) AND Wallet C (unclaimed emote_creator)
+        //    Bob gets ONLY emote_creator; Wallet A's dclcitizen & land_architect do NOT re-credit!
+        await db.insert(userAuthMethods).values([
+          { userId: bob.id, type: 'wallet', identifier: walletA },
+          { userId: bob.id, type: 'wallet', identifier: walletC },
+        ])
+        const bobMe = (
+          await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${bobJwt}` } })
+        ).json()
+        expect(bobMe.profile.signals.dclTrustBadgesCount).toBe(1)
+        expect(bobMe.newlyAwardedCount).toBe(1)
+        expect(bobMe.newlyAwardedDharma).toBeCloseTo(TRUST_RULES.awards.dclTrustBadge, 4)
+        expect(
+          bobMe.profile.signals.dclTrustBadges.filter((b: { earned: boolean }) => b.earned).map((b: { id: string }) => b.id),
+        ).toEqual(['emote_creator'])
+        expect(bobId.id).toBeTruthy()
+
+        // 4. Simulated upstream badges.decentraland.org outage preserves Alice's already-verified persisted badges
+        setDclBadgeFetcherForTests(async () => null)
+        const aliceDuringOutage = (
+          await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${aliceJwt}` } })
+        ).json()
+        expect(aliceDuringOutage.profile.signals.dclTrustBadgesCount).toBe(3)
+      } finally {
+        setDclBadgeFetcherForTests(null)
+      }
     })
   })
 })

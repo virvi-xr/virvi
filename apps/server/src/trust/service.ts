@@ -14,9 +14,20 @@ import {
   scenes,
   trustLedgerEvents,
   trustProfiles,
+  userAuthMethods,
 } from '../db/schema.js'
 import { isIdentityUrn } from '../proof/handles.js'
 import { formatShortFingerprint } from '../proof/canonical.js'
+import {
+  DCL_TRUST_BADGE_MAP,
+  DCL_TRUST_BADGES,
+  dclBadgeSignalWeight,
+  evaluateDclTrustBadges,
+  fetchDclAchievedBadges,
+  type DclBadgeStatusItem,
+  type DclTrustBadgeId,
+  type QualifiedDclBadge,
+} from './dcl-badges.js'
 import {
   computeTrustTier,
   normalizeTrustCategory,
@@ -51,6 +62,8 @@ export interface VerifiedSignalSummary {
   hasOfflineRecoveryKit: boolean
   activeBindingsCount: number
   genesisAnchoredBindingsCount: number
+  dclTrustBadgesCount: number
+  dclTrustBadges: DclBadgeStatusItem[]
   highlights: Array<{ key: string; label: string; detail: string; verified: boolean }>
 }
 
@@ -112,14 +125,207 @@ function countIndependentFactorBuckets(
   return count
 }
 
+const ETH_ADDRESS_RE = /^0x[0-9a-f]{40}$/i
+
+/**
+ * Resolves the 7 canonical Decentraland Trust badges across all verified Ethereum wallets linked
+ * to this user/identity with strict anti-stacking:
+ *  - Earning the same badge on multiple wallets linked to one account only credits ONCE.
+ *  - Earning the same badge across multiple Virvi Proof identities on one account only credits ONCE.
+ *  - Moving/re-binding the same wallet to a second Virvi account never re-credits already-claimed badges.
+ */
+async function collectDclTrustBadgesForIdentity(
+  identityId: string,
+  ownerUserId: string,
+  wallets: string[],
+  forceRefresh = false,
+): Promise<{
+  dclTrustBadges: DclBadgeStatusItem[]
+  dclTrustBadgesCount: number
+  dclBadgeAwards: CandidateAward[]
+}> {
+  const uniqueWallets = Array.from(
+    new Set(wallets.map((w) => w.trim().toLowerCase()).filter((w) => ETH_ADDRESS_RE.test(w))),
+  ).slice(0, 10)
+
+  const userBadgeSourceKeys = DCL_TRUST_BADGES.map((b) => `dcl_badge:user:${ownerUserId}:${b.id}`)
+
+  const [ownerBadgeRows, walletBadgeRows] = await Promise.all([
+    db
+      .select({
+        sourceKey: trustLedgerEvents.sourceKey,
+        toIdentityId: trustLedgerEvents.toIdentityId,
+        metadata: trustLedgerEvents.metadata,
+      })
+      .from(trustLedgerEvents)
+      .where(inArray(trustLedgerEvents.sourceKey, userBadgeSourceKeys)),
+    uniqueWallets.length > 0
+      ? db
+          .select({
+            toIdentityId: trustLedgerEvents.toIdentityId,
+            metadata: trustLedgerEvents.metadata,
+          })
+          .from(trustLedgerEvents)
+          .where(
+            and(
+              eq(trustLedgerEvents.kind, 'contribution_award'),
+              sql`${trustLedgerEvents.sourceKey} LIKE 'dcl_badge:%'`,
+              or(
+                inArray(sql`${trustLedgerEvents.metadata}->>'wallet'`, uniqueWallets),
+                sql`${trustLedgerEvents.metadata}->'wallets' ?| array[${sql.join(
+                  uniqueWallets.map((w) => sql`${w}`),
+                  sql`, `,
+                )}]`,
+              ),
+            ),
+          )
+      : Promise.resolve([]),
+  ])
+
+  const ownerAwardByBadgeId = new Map<
+    DclTrustBadgeId,
+    { toIdentityId: string; wallet: string; wallets: string[]; tierName: string | null; imageUrl: string | null }
+  >()
+  for (const row of ownerBadgeRows) {
+    const meta = (row.metadata ?? {}) as Record<string, unknown>
+    const rawId = typeof meta.dclBadgeId === 'string' ? meta.dclBadgeId : row.sourceKey?.split(':').pop()
+    if (!rawId || !DCL_TRUST_BADGE_MAP.has(rawId as DclTrustBadgeId)) continue
+    const primaryWallet = typeof meta.wallet === 'string' ? meta.wallet.toLowerCase() : ''
+    const allWallets = Array.isArray(meta.wallets)
+      ? meta.wallets.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())
+      : primaryWallet
+        ? [primaryWallet]
+        : []
+    ownerAwardByBadgeId.set(rawId as DclTrustBadgeId, {
+      toIdentityId: row.toIdentityId,
+      wallet: primaryWallet,
+      wallets: allWallets,
+      tierName: typeof meta.tierName === 'string' ? meta.tierName : null,
+      imageUrl: typeof meta.imageUrl === 'string' ? meta.imageUrl : null,
+    })
+  }
+
+  // Maps `${walletLower}:${badgeId}` -> claiming identityId so another account cannot reuse any wallet-badge pair
+  const claimedWalletBadgeOwner = new Map<string, string>()
+  for (const row of walletBadgeRows) {
+    const meta = (row.metadata ?? {}) as Record<string, unknown>
+    const bId = typeof meta.dclBadgeId === 'string' ? meta.dclBadgeId : ''
+    if (!bId) continue
+    const wList = new Set<string>()
+    if (typeof meta.wallet === 'string' && meta.wallet) wList.add(meta.wallet.toLowerCase())
+    if (Array.isArray(meta.wallets)) {
+      for (const item of meta.wallets) {
+        if (typeof item === 'string' && item) wList.add(item.toLowerCase())
+      }
+    }
+    for (const w of wList) {
+      claimedWalletBadgeOwner.set(`${w}:${bId}`, row.toIdentityId)
+    }
+  }
+
+  const earnedByBadgeId = new Map<DclTrustBadgeId, QualifiedDclBadge>()
+  const qualifyingWalletsByBadgeId = new Map<DclTrustBadgeId, Set<string>>()
+
+  if (uniqueWallets.length > 0) {
+    const now = new Date()
+    const fetchedPerWallet = await Promise.all(
+      uniqueWallets.map(async (w) => ({
+        wallet: w,
+        achieved: await fetchDclAchievedBadges(w, { forceRefresh }),
+      })),
+    )
+
+    for (const { wallet, achieved } of fetchedPerWallet) {
+      if (!achieved || achieved.length === 0) continue
+      const qualified = evaluateDclTrustBadges(achieved, wallet, now)
+      for (const badge of qualified) {
+        // 1. Never stack across multiple Virvi Proof identities owned by the same user
+        const priorOwnerAward = ownerAwardByBadgeId.get(badge.id)
+        if (priorOwnerAward && priorOwnerAward.toIdentityId !== identityId) continue
+        // 2. Never re-credit a wallet's badge if another Virvi account already claimed it
+        const priorWalletClaimant = claimedWalletBadgeOwner.get(`${wallet}:${badge.id}`)
+        if (priorWalletClaimant && priorWalletClaimant !== identityId) continue
+
+        // 3. Track all qualifying wallets for this badge (so none of them can later be re-used on another account)
+        let walletSet = qualifyingWalletsByBadgeId.get(badge.id)
+        if (!walletSet) {
+          walletSet = new Set<string>()
+          qualifyingWalletsByBadgeId.set(badge.id, walletSet)
+        }
+        walletSet.add(wallet)
+
+        // Deduplicate: earning the same badge on multiple wallets only credits ONCE
+        if (!earnedByBadgeId.has(badge.id)) {
+          earnedByBadgeId.set(badge.id, badge)
+        }
+      }
+    }
+  }
+
+  // Preserve badges already credited to THIS identity even if badges.decentraland.org is temporarily unreachable
+  for (const [badgeId, persisted] of ownerAwardByBadgeId.entries()) {
+    if (persisted.toIdentityId !== identityId || earnedByBadgeId.has(badgeId)) continue
+    const def = DCL_TRUST_BADGE_MAP.get(badgeId)
+    if (!def) continue
+    earnedByBadgeId.set(badgeId, {
+      id: def.id,
+      name: def.name,
+      requirement: def.requirement,
+      category: def.category,
+      tierName: persisted.tierName,
+      imageUrl: persisted.imageUrl || def.defaultImageUrl,
+      wallet: persisted.wallet,
+    })
+    qualifyingWalletsByBadgeId.set(badgeId, new Set(persisted.wallets))
+  }
+
+  const dclTrustBadges: DclBadgeStatusItem[] = DCL_TRUST_BADGES.map((def) => {
+    const earned = earnedByBadgeId.get(def.id)
+    return {
+      id: def.id,
+      name: def.name,
+      requirement: def.requirement,
+      imageUrl: earned?.imageUrl ?? def.defaultImageUrl,
+      earned: Boolean(earned),
+      tierName: earned?.tierName ?? null,
+    }
+  })
+
+  const dclBadgeAwards: CandidateAward[] = Array.from(earnedByBadgeId.values()).map((badge) => {
+    const wallets = Array.from(qualifyingWalletsByBadgeId.get(badge.id) ?? [badge.wallet]).filter(Boolean)
+    return {
+      sourceKey: `dcl_badge:user:${ownerUserId}:${badge.id}`,
+      dharmaAmount: TRUST_RULES.awards.dclTrustBadge,
+      category: badge.category,
+      reason: `Verified Decentraland Trust badge: ${badge.name}${badge.tierName ? ` (${badge.tierName})` : ''}`,
+      metadata: {
+        dclBadgeId: badge.id,
+        badgeName: badge.name,
+        tierName: badge.tierName,
+        imageUrl: badge.imageUrl,
+        wallet: badge.wallet,
+        wallets,
+        ownerUserId,
+      },
+    }
+  })
+
+  return {
+    dclTrustBadges,
+    dclTrustBadgesCount: earnedByBadgeId.size,
+    dclBadgeAwards,
+  }
+}
+
 /**
  * Inspects real authoritative Virvi tables (Proof keys/bindings, deployed Spaces across DCL/Hyperfy/AR,
- * hosted Events in confirmed deployed Spaces, and verified BEAT attendance) to compute verified signals
- * and idempotent Proof-of-Contribution Dharma awards.
+ * hosted Events in confirmed deployed Spaces, verified BEAT attendance, and Decentraland Trust badges)
+ * to compute verified signals and idempotent Proof-of-Contribution Dharma awards.
  */
 export async function collectVerifiedSignalsAndAwards(
   identityId: string,
   ownerUserId: string,
+  options: { forceRefreshBadges?: boolean } = {},
 ): Promise<{ signals: VerifiedSignalSummary; awards: CandidateAward[] }> {
   const now = new Date()
   const thirtyMinAgo = new Date(now.getTime() - 30 * 60_000)
@@ -128,6 +334,7 @@ export async function collectVerifiedSignalsAndAwards(
     activeCreds,
     activeRecoveries,
     activeBindings,
+    walletAuthRows,
     ownedScenes,
     deployedDcl,
     runningHyperfy,
@@ -147,11 +354,16 @@ export async function collectVerifiedSignalsAndAwards(
       .select({
         id: identityBindings.id,
         kind: identityBindings.kind,
+        externalId: identityBindings.externalId,
         displayLabel: identityBindings.displayLabel,
         anchorsGenesisFingerprint: identityBindings.anchorsGenesisFingerprint,
       })
       .from(identityBindings)
       .where(and(eq(identityBindings.identityId, identityId), eq(identityBindings.status, 'active'))),
+    db
+      .select({ identifier: userAuthMethods.identifier })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.userId, ownerUserId), eq(userAuthMethods.type, 'wallet'))),
     db
       .select({ id: scenes.id, name: scenes.name })
       .from(scenes)
@@ -344,6 +556,18 @@ export async function collectVerifiedSignalsAndAwards(
   const genesisAnchoredBindingsCount = activeBindings.filter((b) => b.anchorsGenesisFingerprint).length
   const deployedSpacesCount = deployedSceneIds.size
 
+  // Verified Decentraland Trust badges across bound & linked Ethereum wallets (deduped once per badge & wallet)
+  const verifiedWallets = [
+    ...activeBindings.filter((b) => b.kind === 'ethereum').map((b) => b.externalId),
+    ...walletAuthRows.map((w) => w.identifier),
+  ]
+  const { dclTrustBadges, dclTrustBadgesCount, dclBadgeAwards } = await collectDclTrustBadgesForIdentity(
+    identityId,
+    ownerUserId,
+    verifiedWallets,
+    Boolean(options.forceRefreshBadges),
+  )
+
   // Distinct verified signals count (used for progressive Sybil resistance & tiering)
   let verifiedSignalsCount = 0
   if (hasHardwareOrMultiFactor) verifiedSignalsCount += 1
@@ -352,8 +576,18 @@ export async function collectVerifiedSignalsAndAwards(
   verifiedSignalsCount += Math.min(2, deployedSpacesCount)
   if (hostedEventsCount > 0) verifiedSignalsCount += 1
   if (claimedBeats.length > 0) verifiedSignalsCount += 1
+  verifiedSignalsCount += dclBadgeSignalWeight(dclTrustBadgesCount)
 
   const highlights: VerifiedSignalSummary['highlights'] = [
+    {
+      key: 'dcl_badges',
+      label: 'Decentraland Trust Badges',
+      detail:
+        dclTrustBadgesCount > 0
+          ? `${dclTrustBadgesCount}/${DCL_TRUST_BADGES.length} Decentraland Trust badge${dclTrustBadgesCount === 1 ? '' : 's'} verified (+${TRUST_RULES.awards.dclTrustBadge} Dharma each · once per badge)`
+          : `Link or bind a Decentraland wallet with Trust badges (+${TRUST_RULES.awards.dclTrustBadge} Dharma each · once per badge)`,
+      verified: dclTrustBadgesCount > 0,
+    },
     {
       key: 'hosted_events',
       label: 'Hosted Events in Deployed Spaces',
@@ -411,9 +645,11 @@ export async function collectVerifiedSignalsAndAwards(
       hasOfflineRecoveryKit,
       activeBindingsCount: activeBindings.length,
       genesisAnchoredBindingsCount,
+      dclTrustBadgesCount,
+      dclTrustBadges,
       highlights,
     },
-    awards: [...hostedEventAwards, ...deployedSpaceAwards, ...beatAwards, ...proofAwards, ...bindingAwards],
+    awards: [...dclBadgeAwards, ...hostedEventAwards, ...deployedSpaceAwards, ...beatAwards, ...proofAwards, ...bindingAwards],
   }
 }
 
@@ -485,7 +721,10 @@ async function formatLedgerRows(
  * Idempotently syncs any newly earned Proof-of-Contribution Dharma for an identity.
  * Safe to call repeatedly: every award has a unique `sourceKey` and respects monthly caps.
  */
-export async function syncContributionsForIdentity(identityId: string): Promise<{
+export async function syncContributionsForIdentity(
+  identityId: string,
+  options: { forceRefreshBadges?: boolean } = {},
+): Promise<{
   newlyAwardedCount: number
   newlyAwardedDharma: number
   signals: VerifiedSignalSummary
@@ -493,7 +732,7 @@ export async function syncContributionsForIdentity(identityId: string): Promise<
   const [ident] = await db.select().from(identities).where(eq(identities.id, identityId)).limit(1)
   if (!ident) throw new TrustError(404, 'identity_not_found', 'Virvi Proof identity not found')
 
-  const { signals, awards } = await collectVerifiedSignalsAndAwards(ident.id, ident.ownerUserId)
+  const { signals, awards } = await collectVerifiedSignalsAndAwards(ident.id, ident.ownerUserId, options)
   if (awards.length === 0) {
     await loadProfileRow(ident.id)
     return { newlyAwardedCount: 0, newlyAwardedDharma: 0, signals }
@@ -578,6 +817,46 @@ export async function syncContributionsForIdentity(identityId: string): Promise<
 
     let addedDharma = 0
     for (const award of toCredit) {
+      // Atomic anti-stacking guard for Decentraland badges: serialize & verify none of the wallets claimed this badge before
+      if (award.sourceKey.startsWith('dcl_badge:')) {
+        const meta = award.metadata as { dclBadgeId?: unknown; wallet?: unknown; wallets?: unknown }
+        const badgeId = typeof meta.dclBadgeId === 'string' ? meta.dclBadgeId : ''
+        const candidateWallets = Array.from(
+          new Set(
+            [
+              typeof meta.wallet === 'string' ? meta.wallet.toLowerCase() : '',
+              ...(Array.isArray(meta.wallets)
+                ? meta.wallets.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())
+                : []),
+            ].filter(Boolean),
+          ),
+        ).sort()
+        if (badgeId && candidateWallets.length > 0) {
+          for (const w of candidateWallets) {
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`dcl_badge:${w}:${badgeId}`}))`)
+          }
+          const [existingWalletClaim] = await tx
+            .select({ id: trustLedgerEvents.id })
+            .from(trustLedgerEvents)
+            .where(
+              and(
+                eq(trustLedgerEvents.kind, 'contribution_award'),
+                sql`${trustLedgerEvents.sourceKey} LIKE 'dcl_badge:%'`,
+                sql`${trustLedgerEvents.metadata}->>'dclBadgeId' = ${badgeId}`,
+                or(
+                  inArray(sql`${trustLedgerEvents.metadata}->>'wallet'`, candidateWallets),
+                  sql`${trustLedgerEvents.metadata}->'wallets' ?| array[${sql.join(
+                    candidateWallets.map((w) => sql`${w}`),
+                    sql`, `,
+                  )}]`,
+                ),
+              ),
+            )
+            .limit(1)
+          if (existingWalletClaim) continue
+        }
+      }
+
       const inserted = await tx
         .insert(trustLedgerEvents)
         .values({
@@ -1252,6 +1531,11 @@ export async function getMyTrustOverview(userId: string, selectedIdentityId?: st
       cap: TRUST_RULES.awards.externalBindingCap,
       reward: TRUST_RULES.awards.externalBinding,
       genesisReward: TRUST_RULES.awards.genesisAnchoredBinding,
+    },
+    dclTrustBadges: {
+      used: profile?.signals.dclTrustBadgesCount ?? 0,
+      cap: TRUST_RULES.awards.dclTrustBadgeCap,
+      reward: TRUST_RULES.awards.dclTrustBadge,
     },
   }
 

@@ -620,6 +620,31 @@ export default function ProofProfileClient() {
                   </div>
                 </dl>
 
+                {trustProfile.signals.dclTrustBadges &&
+                  trustProfile.signals.dclTrustBadges.some((b) => b.earned) && (
+                    <div className="mt-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                        Verified Decentraland Trust Badges
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {trustProfile.signals.dclTrustBadges
+                          .filter((b) => b.earned)
+                          .map((badge) => (
+                            <span
+                              key={badge.id}
+                              title={`${badge.name} — ${badge.requirement}`}
+                              className="inline-flex items-center gap-2 rounded-full border border-emerald-800/70 bg-emerald-950/30 px-2.5 py-1 text-[11px] text-emerald-100"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={badge.imageUrl} alt={badge.name} className="h-4 w-4 object-contain" />
+                              <span className="font-medium">{badge.name}</span>
+                              {badge.tierName && <span className="text-emerald-300">· {badge.tierName}</span>}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
                 {trustProfile.signals.highlights.some((h) => h.verified) && (
                   <div className="mt-4 flex flex-wrap gap-1.5">
                     {trustProfile.signals.highlights
