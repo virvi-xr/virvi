@@ -15,12 +15,17 @@ import {
   addContractShareForUser,
   createDraftSplit,
   deleteDraftSplitForUser,
+  enableContractShareLinkForUser,
   getContractChainStateForUser,
   getContractDetailForUser,
+  getPublicSharedContract,
   listContractSharesForUser,
   listContractsForUser,
+  prepareMutableSplitUpdateForUser,
   recommendCollaboratorsForWallets,
   removeContractShareForUser,
+  revokeContractShareLinkForUser,
+  syncMutableSplitUpdateForUser,
   updateContractSettingsForUser,
 } from '../contracts/service.js'
 import { ContractsError } from '../contracts/validation.js'
@@ -101,6 +106,8 @@ export default async function contractsRoutes(app: FastifyInstance) {
         recipients?: unknown
         waterfall?: unknown
         autoDistribute?: unknown
+        isMutable?: unknown
+        controller?: unknown
       }
       const created = await createDraftSplit(
         request.user.id,
@@ -112,6 +119,8 @@ export default async function contractsRoutes(app: FastifyInstance) {
           recipients: body.recipients,
           waterfall: body.waterfall,
           autoDistribute: body.autoDistribute,
+          isMutable: body.isMutable,
+          controller: body.controller,
         },
         request.user.role === 'admin',
       )
@@ -300,4 +309,100 @@ export default async function contractsRoutes(app: FastifyInstance) {
       }
     },
   )
+
+  // Prepare PushSplit.updateSplit(newSplit) calldata for a deployed Mutable Studio Split
+  app.post<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/update-split/prepare',
+    pre,
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.contractId)) {
+        return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+      }
+      try {
+        const body = (request.body ?? {}) as { recipients?: unknown }
+        const prepared = await prepareMutableSplitUpdateForUser(
+          request.params.contractId,
+          request.user.id,
+          body.recipients,
+        )
+        return reply.send(prepared)
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
+
+  // Verify live on-chain splitHash() matches submitted recipients and sync Virvi's stored recipients
+  app.post<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/update-split/sync',
+    pre,
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.contractId)) {
+        return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+      }
+      try {
+        const body = (request.body ?? {}) as { recipients?: unknown }
+        const contract = await syncMutableSplitUpdateForUser(
+          request.params.contractId,
+          request.user.id,
+          body.recipients,
+        )
+        return reply.send({ contract })
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
+
+  // Enable, change role, or rotate a contract's revocable public share link (owner-only)
+  app.post<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/share-link',
+    pre,
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.contractId)) {
+        return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+      }
+      try {
+        const body = (request.body ?? {}) as { role?: unknown; rotate?: unknown }
+        const shareLink = await enableContractShareLinkForUser(request.params.contractId, request.user.id, body)
+        return reply.send({ shareLink })
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
+
+  // Revoke a contract's public share link (owner-only)
+  app.delete<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/share-link',
+    pre,
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.contractId)) {
+        return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+      }
+      try {
+        await revokeContractShareLinkForUser(request.params.contractId, request.user.id)
+        return reply.status(204).send()
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
+
+  // Public (unauthenticated) contract view via revocable share token (/contracts/share?t=<token>)
+  app.get<{
+    Params: { token: string }
+    Querystring: { token?: string; distributor?: string }
+  }>('/api/contracts/public/share/:token', async (request, reply) => {
+    try {
+      const data = await getPublicSharedContract(
+        request.params.token,
+        request.query.token,
+        request.query.distributor,
+      )
+      return reply.send(data)
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
 }

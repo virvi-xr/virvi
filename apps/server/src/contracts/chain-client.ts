@@ -120,6 +120,7 @@ export interface ContractsChainClient {
     chain: SplitChain,
     splitParams: SplitV2Tuple,
     salt: string,
+    ownerAddress?: string,
   ): Promise<DeployPushSplitResult>
   deployWaterfallModule?(
     chain: SplitChain,
@@ -128,8 +129,15 @@ export interface ContractsChainClient {
       splitAddress: string
       paybackRecipient: string
       thresholdWei: bigint
+      /** Optional multi-tranche list (1..10 sequential recipients + cumulative thresholds). */
+      tranches?: ReadonlyArray<{ recipient: string; cumulativeThresholdWei: bigint }>
     },
   ): Promise<DeployWaterfallModuleResult>
+  /** Reads live splitHash() and owner() directly from a deployed PushSplit contract on-chain. */
+  readOnChainSplitHash?(
+    chain: SplitChain,
+    contractAddress: string,
+  ): Promise<{ splitHash: string; owner: string }>
   getSplitBalances(
     chain: SplitChain,
     contractAddress: string,
@@ -233,7 +241,7 @@ const defaultChainClient: ContractsChainClient = {
     return new Wallet(config.contracts.deployerKey).address
   },
 
-  async deployImmutablePushSplit(chain, splitParams, salt) {
+  async deployImmutablePushSplit(chain, splitParams, salt, ownerAddress = ZeroAddress) {
     const key = config.contracts.deployerKey
     if (!key) {
       throw new ContractsError(
@@ -247,6 +255,7 @@ const defaultChainClient: ContractsChainClient = {
     const provider = getProvider(chain)
     const wallet = new Wallet(key, provider)
     const factory = new Contract(meta.factoryAddress, PUSH_SPLIT_FACTORY_ABI, wallet)
+    const effectiveOwner = ownerAddress && ownerAddress !== ZeroAddress ? getAddress(ownerAddress) : ZeroAddress
     const tupleArg = [
       splitParams.recipients,
       splitParams.allocations,
@@ -257,7 +266,7 @@ const defaultChainClient: ContractsChainClient = {
 
     // Predict deterministic address first (createSplitDeterministic is idempotent if already deployed with same salt!)
     const predictedAddress = getAddress(
-      await factory.predictDeterministicAddress(tupleArg, ZeroAddress, salt),
+      await factory.predictDeterministicAddress(tupleArg, effectiveOwner, salt),
     )
 
     const splitCreatedTopic = pushSplitFactoryInterface.getEvent(
@@ -317,7 +326,7 @@ const defaultChainClient: ContractsChainClient = {
       )
     }
 
-    const tx = await factory.createSplitDeterministic(tupleArg, ZeroAddress, wallet.address, salt, {
+    const tx = await factory.createSplitDeterministic(tupleArg, effectiveOwner, wallet.address, salt, {
       maxPriorityFeePerGas: tip,
       maxFeePerGas: maxFee,
     })
@@ -369,7 +378,12 @@ const defaultChainClient: ContractsChainClient = {
 
     const tokenArg = params.tokenAddress === ZeroAddress ? ZeroAddress : getAddress(params.tokenAddress)
     const splitAddr = getAddress(params.splitAddress)
-    const paybackAddr = getAddress(params.paybackRecipient)
+    const effectiveTranches =
+      params.tranches && params.tranches.length > 0
+        ? params.tranches
+        : [{ recipient: params.paybackRecipient, cumulativeThresholdWei: params.thresholdWei }]
+    const trancheRecipients = [...effectiveTranches.map((t) => getAddress(t.recipient)), splitAddr]
+    const trancheThresholds = effectiveTranches.map((t) => t.cumulativeThresholdWei)
 
     const feeData = await provider.getFeeData()
     const minTip = BigInt(meta.minPriorityFeeGwei) * GWEI
@@ -393,12 +407,12 @@ const defaultChainClient: ContractsChainClient = {
     // Immutable 0xSplits WaterfallModule:
     // - token = payback token (ZeroAddress for native POL/ETH, or ERC-20 address such as Polygon MANA)
     // - nonWaterfallRecipient = splitAddr (other tokens go straight to the split without counting toward payback)
-    // - recipients = [paybackAddr, splitAddr], thresholds = [thresholdWei]
+    // - recipients = [...trancheRecipients, splitAddr], thresholds = [...cumulativeThresholds]
     const tx = await factory.createWaterfallModule(
       tokenArg,
       splitAddr,
-      [paybackAddr, splitAddr],
-      [params.thresholdWei],
+      trancheRecipients,
+      trancheThresholds,
       {
         maxPriorityFeePerGas: tip,
         maxFeePerGas: maxFee,
@@ -659,7 +673,7 @@ const defaultChainClient: ContractsChainClient = {
       ])
       distributedFundsWei = BigInt(distRaw)
       if (tranches && Array.isArray(tranches[1]) && tranches[1].length >= 1) {
-        const onChainThreshold = BigInt(tranches[1][0])
+        const onChainThreshold = BigInt(tranches[1][tranches[1].length - 1])
         if (onChainThreshold > 0n) effectiveThreshold = onChainThreshold
       }
     } catch {
@@ -968,6 +982,16 @@ const defaultChainClient: ContractsChainClient = {
       throw new ContractsError(502, 'auto_distribute_reverted', `Auto-distribute transaction ${tx.hash} reverted on-chain.`)
     }
     return { txHash: receipt.hash, blockNumber: Number(receipt.blockNumber) }
+  },
+
+  async readOnChainSplitHash(chain, contractAddress) {
+    const provider = getProvider(chain)
+    const wallet = new Contract(getAddress(contractAddress), PUSH_SPLIT_WALLET_ABI, provider)
+    const [hash, owner] = await Promise.all([wallet.splitHash(), wallet.owner()])
+    return {
+      splitHash: String(hash),
+      owner: getAddress(String(owner)),
+    }
   },
 }
 

@@ -192,18 +192,29 @@ export function computeSplitHash(split: SplitV2Tuple): string {
   return keccak256(encoded)
 }
 
+/** Encodes PushSplitFactoryV2.2.createSplitDeterministic with a specified owner (ZeroAddress = immutable forever, non-zero = mutable controller / Safe). */
+export function encodeCreatePushSplit(
+  split: SplitV2Tuple,
+  ownerAddress: string,
+  creatorAddress: string,
+  salt: string,
+): string {
+  const owner = ownerAddress === ZeroAddress ? ZeroAddress : getAddress(ownerAddress)
+  return pushSplitFactoryInterface.encodeFunctionData('createSplitDeterministic', [
+    [split.recipients, split.allocations, split.totalAllocation, split.distributionIncentive],
+    owner,
+    getAddress(creatorAddress),
+    salt,
+  ])
+}
+
 /** Encodes PushSplitFactoryV2.2.createSplitDeterministic with owner = ZeroAddress (immutable forever). */
 export function encodeCreateImmutablePushSplit(
   split: SplitV2Tuple,
   creatorAddress: string,
   salt: string,
 ): string {
-  return pushSplitFactoryInterface.encodeFunctionData('createSplitDeterministic', [
-    [split.recipients, split.allocations, split.totalAllocation, split.distributionIncentive],
-    ZeroAddress,
-    getAddress(creatorAddress),
-    salt,
-  ])
+  return encodeCreatePushSplit(split, ZeroAddress, creatorAddress, salt)
 }
 
 /** Encodes PushSplit.distribute(split, token, distributor) for browser wallet or server payout calls. */
@@ -217,6 +228,62 @@ export function encodePushDistribute(
     getAddress(tokenAddress),
     getAddress(distributorAddress),
   ])
+}
+
+/** Encodes PushSplit.updateSplit(newSplit) for the controller wallet / Safe multisig on a Mutable Studio Split. */
+export function encodeUpdateSplit(split: SplitV2Tuple): string {
+  return pushSplitWalletInterface.encodeFunctionData('updateSplit', [
+    [split.recipients, split.allocations, split.totalAllocation, split.distributionIncentive],
+  ])
+}
+
+export interface NormalizedControllerConfig {
+  address: string
+  addressLower: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+}
+
+/** Validates the controller wallet / Safe multisig address for a Mutable Studio Split. */
+export function validateControllerConfig(raw: unknown): NormalizedControllerConfig {
+  if (!raw || typeof raw !== 'object') {
+    throw new ContractsError(
+      400,
+      'invalid_controller',
+      'Provide a controller wallet or Safe multisig address for a mutable studio split.',
+    )
+  }
+  const input = raw as { address?: unknown; inputLabel?: unknown; resolvedSource?: unknown }
+  if (typeof input.address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(input.address.trim())) {
+    throw new ContractsError(
+      400,
+      'invalid_controller_address',
+      'Controller must be resolved to a valid 0x wallet or Safe multisig address before deploying.',
+    )
+  }
+  let address: string
+  try {
+    address = getAddress(input.address.trim())
+  } catch {
+    throw new ContractsError(400, 'invalid_controller_address', 'Controller has an invalid wallet address.')
+  }
+  if (address === ZeroAddress) {
+    throw new ContractsError(
+      400,
+      'zero_address',
+      'Controller address cannot be the zero address — choose Immutable instead.',
+    )
+  }
+  const rawSource = input.resolvedSource
+  const resolvedSource: 'address' | 'dcl' | 'ens' =
+    rawSource === 'dcl' || rawSource === 'ens' ? rawSource : 'address'
+  const inputLabel = typeof input.inputLabel === 'string' ? input.inputLabel.trim().slice(0, 120) : ''
+  return {
+    address,
+    addressLower: address.toLowerCase(),
+    inputLabel,
+    resolvedSource,
+  }
 }
 
 /** Formats a raw uint256 balance into a human-readable decimal string without precision loss. */
@@ -236,15 +303,40 @@ export function formatTokenUnits(raw: bigint, decimals: number, maxFraction = 6)
 
 const MAX_TOKEN_AMOUNT_WEI = 10n ** 30n
 
+export const MAX_WATERFALL_TRANCHES = 10
+
+export interface RawWaterfallTrancheInput {
+  recipient?: unknown
+  address?: unknown
+  inputLabel?: unknown
+  resolvedSource?: unknown
+  amount?: unknown
+}
+
 export interface RawWaterfallInput {
-  paybackRecipient: unknown
+  paybackRecipient?: unknown
   paybackInputLabel?: unknown
   paybackResolvedSource?: unknown
   paybackToken: unknown
-  paybackAmount: unknown
+  paybackAmount?: unknown
+  /** Optional multi-tranche list (1..10 sequential payback tranches before residual split). */
+  tranches?: unknown
+}
+
+export interface NormalizedWaterfallTranche {
+  position: number
+  address: string
+  addressLower: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+  amountWei: bigint
+  amountDisplay: string
+  cumulativeThresholdWei: bigint
+  cumulativeThresholdDisplay: string
 }
 
 export interface NormalizedWaterfallConfig {
+  /** First tranche recipient (kept for backward compatibility with single-tranche views). */
   paybackRecipient: string
   paybackRecipientLower: string
   paybackInputLabel: string
@@ -253,8 +345,11 @@ export interface NormalizedWaterfallConfig {
   paybackTokenAddress: string
   paybackTokenSymbol: string
   paybackTokenDecimals: number
+  /** Sum of all tranche amounts (final cumulative threshold before residual split). */
   paybackAmountWei: bigint
   paybackAmountDisplay: string
+  /** Ordered 1..10 payback tranches with strictly increasing cumulative thresholds. */
+  tranches: NormalizedWaterfallTranche[]
 }
 
 /**
@@ -308,31 +403,15 @@ export function parsePositiveTokenAmount(
 }
 
 /**
- * Validates the pay-back-first tranche of a Waterfall contract (LIV-169).
- * Note: the pay-back recipient MAY also appear in the downstream split (e.g. Virvi sponsorship 110% payback -> 20%/80% split).
+ * Validates the pay-back-first tranche(s) of a Waterfall contract (LIV-169 + Multi-Tranche Waterfalls).
+ * Supports both legacy single-tranche input ({ paybackRecipient, paybackAmount }) and multi-tranche
+ * arrays ({ tranches: [{ recipient, amount }, ...] }, 1..10 sequential tranches before the residual split).
  */
 export function validateWaterfallConfig(chain: SplitChain, raw: unknown): NormalizedWaterfallConfig {
   if (!raw || typeof raw !== 'object') {
     throw new ContractsError(400, 'invalid_waterfall', 'Provide pay-back recipient, token, and amount for a waterfall contract.')
   }
   const input = raw as RawWaterfallInput
-
-  if (typeof input.paybackRecipient !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(input.paybackRecipient.trim())) {
-    throw new ContractsError(
-      400,
-      'invalid_payback_recipient',
-      'Pay-back recipient must be resolved to a valid 0x wallet address before deploying.',
-    )
-  }
-  let paybackRecipient: string
-  try {
-    paybackRecipient = getAddress(input.paybackRecipient.trim())
-  } catch {
-    throw new ContractsError(400, 'invalid_payback_recipient', 'Pay-back recipient has an invalid wallet address.')
-  }
-  if (paybackRecipient === ZeroAddress) {
-    throw new ContractsError(400, 'zero_address', 'Pay-back recipient cannot be the zero address.')
-  }
 
   if (typeof input.paybackToken !== 'string' || !input.paybackToken.trim()) {
     throw new ContractsError(400, 'invalid_payback_token', 'Select the token for the pay-back amount.')
@@ -347,41 +426,121 @@ export function validateWaterfallConfig(chain: SplitChain, raw: unknown): Normal
     )
   }
 
-  const parsedAmount = parsePositiveTokenAmount(input.paybackAmount, tokenInfo.decimals, tokenInfo.symbol)
-  const rawSource = input.paybackResolvedSource
-  const paybackResolvedSource: 'address' | 'dcl' | 'ens' =
-    rawSource === 'dcl' || rawSource === 'ens' ? rawSource : 'address'
-  const paybackInputLabel =
-    typeof input.paybackInputLabel === 'string' ? input.paybackInputLabel.trim().slice(0, 120) : ''
+  let rawTranches: RawWaterfallTrancheInput[]
+  if (Array.isArray(input.tranches) && input.tranches.length > 0) {
+    if (input.tranches.length > MAX_WATERFALL_TRANCHES) {
+      throw new ContractsError(
+        400,
+        'too_many_tranches',
+        `A waterfall contract supports at most ${MAX_WATERFALL_TRANCHES} sequential payback tranches.`,
+      )
+    }
+    rawTranches = input.tranches as RawWaterfallTrancheInput[]
+  } else {
+    rawTranches = [
+      {
+        recipient: input.paybackRecipient,
+        inputLabel: input.paybackInputLabel,
+        resolvedSource: input.paybackResolvedSource,
+        amount: input.paybackAmount,
+      },
+    ]
+  }
 
+  const tranches: NormalizedWaterfallTranche[] = []
+  let runningTotalWei = 0n
+
+  for (let i = 0; i < rawTranches.length; i++) {
+    const t = rawTranches[i]
+    const rawAddr = typeof t?.recipient === 'string' ? t.recipient : typeof t?.address === 'string' ? t.address : ''
+    if (!/^0x[0-9a-fA-F]{40}$/.test(rawAddr.trim())) {
+      throw new ContractsError(
+        400,
+        'invalid_payback_recipient',
+        rawTranches.length === 1
+          ? 'Pay-back recipient must be resolved to a valid 0x wallet address before deploying.'
+          : `Tranche #${i + 1} recipient must be resolved to a valid 0x wallet address before deploying.`,
+      )
+    }
+    let checksummed: string
+    try {
+      checksummed = getAddress(rawAddr.trim())
+    } catch {
+      throw new ContractsError(400, 'invalid_payback_recipient', `Tranche #${i + 1} has an invalid wallet address.`)
+    }
+    if (checksummed === ZeroAddress) {
+      throw new ContractsError(400, 'zero_address', 'Pay-back recipient cannot be the zero address.')
+    }
+
+    const parsedAmount = parsePositiveTokenAmount(t?.amount, tokenInfo.decimals, tokenInfo.symbol)
+    runningTotalWei += parsedAmount.wei
+    if (runningTotalWei > MAX_TOKEN_AMOUNT_WEI) {
+      throw new ContractsError(400, 'invalid_payback_amount', 'Total waterfall payback amount is too large.')
+    }
+
+    const rawSource = t?.resolvedSource
+    const resolvedSource: 'address' | 'dcl' | 'ens' =
+      rawSource === 'dcl' || rawSource === 'ens' ? rawSource : 'address'
+    const inputLabel = typeof t?.inputLabel === 'string' ? t.inputLabel.trim().slice(0, 120) : ''
+
+    tranches.push({
+      position: i,
+      address: checksummed,
+      addressLower: checksummed.toLowerCase(),
+      inputLabel,
+      resolvedSource,
+      amountWei: parsedAmount.wei,
+      amountDisplay: parsedAmount.display,
+      cumulativeThresholdWei: runningTotalWei,
+      cumulativeThresholdDisplay: formatTokenUnits(runningTotalWei, tokenInfo.decimals, tokenInfo.decimals),
+    })
+  }
+
+  const first = tranches[0]
   return {
-    paybackRecipient,
-    paybackRecipientLower: paybackRecipient.toLowerCase(),
-    paybackInputLabel,
-    paybackResolvedSource,
+    paybackRecipient: first.address,
+    paybackRecipientLower: first.addressLower,
+    paybackInputLabel: first.inputLabel,
+    paybackResolvedSource: first.resolvedSource,
     paybackTokenAddress: waterfallTokenAddressFor(tokenInfo),
     paybackTokenSymbol: tokenInfo.symbol,
     paybackTokenDecimals: tokenInfo.decimals,
-    paybackAmountWei: parsedAmount.wei,
-    paybackAmountDisplay: parsedAmount.display,
+    paybackAmountWei: runningTotalWei,
+    paybackAmountDisplay: formatTokenUnits(runningTotalWei, tokenInfo.decimals, tokenInfo.decimals),
+    tranches,
   }
 }
 
-/** Encodes WaterfallModuleFactory.createWaterfallModule(token, nonWaterfallRecipient, [paybackRecipient, splitAddress], [thresholdWei]). */
+/**
+ * Encodes WaterfallModuleFactory.createWaterfallModule(token, nonWaterfallRecipient, [...trancheRecipients, splitAddress], [...cumulativeThresholds]).
+ * Supports 1..10 sequential payback tranches with strictly increasing cumulative thresholds.
+ */
 export function encodeCreateWaterfallModule(params: {
   tokenAddress: string
   splitAddress: string
-  paybackRecipient: string
-  thresholdWei: bigint
+  paybackRecipient?: string
+  thresholdWei?: bigint
+  tranches?: ReadonlyArray<{ recipient: string; cumulativeThresholdWei: bigint }>
 }): string {
   const split = getAddress(params.splitAddress)
-  const payback = getAddress(params.paybackRecipient)
   const token = params.tokenAddress === ZeroAddress ? ZeroAddress : getAddress(params.tokenAddress)
+  const effectiveTranches =
+    params.tranches && params.tranches.length > 0
+      ? params.tranches
+      : params.paybackRecipient && params.thresholdWei !== undefined
+        ? [{ recipient: params.paybackRecipient, cumulativeThresholdWei: params.thresholdWei }]
+        : (() => {
+            throw new ContractsError(400, 'invalid_waterfall', 'Waterfall requires at least one payback tranche.')
+          })()
+
+  const recipients = [...effectiveTranches.map((t) => getAddress(t.recipient)), split]
+  const thresholds = effectiveTranches.map((t) => t.cumulativeThresholdWei)
+
   return waterfallFactoryInterface.encodeFunctionData('createWaterfallModule', [
     token,
     split, // nonWaterfallRecipient: non-payback tokens always route to the downstream split
-    [payback, split],
-    [params.thresholdWei],
+    recipients,
+    thresholds,
   ])
 }
 

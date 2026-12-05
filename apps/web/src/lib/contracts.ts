@@ -54,6 +54,26 @@ export interface SplitRecipientView {
   percentDisplay: string
 }
 
+export interface WaterfallTrancheMetadataView {
+  position: number
+  address: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+  amountWei: string
+  amountDisplay: string
+  cumulativeThresholdWei: string
+  cumulativeThresholdDisplay: string
+}
+
+export interface WaterfallTrancheProgressView extends WaterfallTrancheMetadataView {
+  paidWei: string
+  formattedPaid: string
+  remainingWei: string
+  formattedRemaining: string
+  progressPercent: number
+  status: 'paid' | 'in_progress' | 'waiting'
+}
+
 export interface WaterfallMetadataView {
   factoryAddress: string
   address: string | null
@@ -71,6 +91,14 @@ export interface WaterfallMetadataView {
   paybackAmountWei: string
   paybackAmountDisplay: string
   isPaybackRecipient: boolean
+  tranches?: WaterfallTrancheMetadataView[]
+}
+
+export interface ContractShareLinkView {
+  enabled: boolean
+  token: string | null
+  role: 'viewer' | 'distributor' | null
+  enabledAt: string | null
 }
 
 export interface SplitContractSummary {
@@ -90,6 +118,12 @@ export interface SplitContractSummary {
   splitHash: string | null
   status: 'draft' | 'payment_pending' | 'deploying' | 'deployed' | 'failed'
   distributionIncentive: number
+  isMutable?: boolean
+  controllerAddress?: string | null
+  controllerInputLabel?: string
+  controllerResolvedSource?: 'address' | 'dcl' | 'ens'
+  isController?: boolean
+  shareLink?: ContractShareLinkView
   deployTxHash: string | null
   deployBlockNumber: number | null
   deployError: string | null
@@ -168,6 +202,7 @@ export interface WaterfallOnChainState {
   formattedWaitingPayback: string
   hasWaitingPayback: boolean
   distributeCalldata: string
+  trancheProgress?: WaterfallTrancheProgressView[]
   nonPaybackBalances: WaterfallNonPaybackBalance[]
 }
 
@@ -237,6 +272,29 @@ export interface ContractSharesResponse {
   canManage: boolean
   shares: ContractShareView[]
   recommendations: ContractShareRecommendation[]
+}
+
+export interface PreparedSplitUpdateResponse {
+  to: string
+  chain: SplitChain
+  chainId: number
+  controllerAddress: string
+  calldata: string
+  splitHash: string
+  recipients: Array<{
+    position: number
+    address: string
+    inputLabel: string
+    resolvedSource: 'address' | 'dcl' | 'ens'
+    percentBps: number
+    percentDisplay: string
+  }>
+}
+
+export interface PublicSharedContractResponse {
+  shareRole: 'viewer' | 'distributor'
+  contract: SplitContractDetail
+  chainState: SplitChainStateResponse | null
 }
 
 export interface ResolvedRecipientResponse {

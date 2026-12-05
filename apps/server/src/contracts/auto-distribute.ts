@@ -71,7 +71,22 @@ async function resolveContractAudience(
   recipients: Array<typeof splitContractRecipients.$inferSelect>,
 ): Promise<TargetUserShare[]> {
   const walletSet = new Set<string>(recipients.map((r) => r.addressLower))
-  if (contract.paybackRecipientLower) walletSet.add(contract.paybackRecipientLower)
+  const paybackWallets = new Set<string>()
+  if (contract.paybackRecipientLower) {
+    walletSet.add(contract.paybackRecipientLower)
+    paybackWallets.add(contract.paybackRecipientLower)
+  }
+  if (Array.isArray(contract.waterfallTranches)) {
+    for (const t of contract.waterfallTranches) {
+      if (t?.addressLower) {
+        walletSet.add(t.addressLower)
+        paybackWallets.add(t.addressLower)
+      }
+    }
+  }
+  if (contract.controllerAddressLower) {
+    walletSet.add(contract.controllerAddressLower)
+  }
   const wallets = [...walletSet]
 
   const [authMatches, bindingMatches, shareRows] = await Promise.all([
@@ -114,7 +129,7 @@ async function resolveContractAudience(
     if (addrLower) {
       const bps = bpsByAddr.get(addrLower)
       if (bps !== undefined) existing.shareBps = (existing.shareBps ?? 0) + bps
-      if (contract.paybackRecipientLower === addrLower) existing.isPaybackRecipient = true
+      if (paybackWallets.has(addrLower)) existing.isPaybackRecipient = true
     }
     byUser.set(userId, existing)
   }

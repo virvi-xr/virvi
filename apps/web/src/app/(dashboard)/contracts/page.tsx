@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
 import { ContractSharesCard } from '@/components/contracts/ContractSharesCard'
+import { MutableSplitEditor } from '@/components/contracts/MutableSplitEditor'
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -43,6 +44,30 @@ interface DraftRecipientRow {
   percent: string
   resolving: boolean
   error: string | null
+}
+
+interface DraftTrancheRow {
+  key: string
+  rawInput: string
+  address: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+  amount: string
+  resolving: boolean
+  error: string | null
+}
+
+function makeTranche(): DraftTrancheRow {
+  return {
+    key: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    rawInput: '',
+    address: '',
+    inputLabel: '',
+    resolvedSource: 'address',
+    amount: '',
+    resolving: false,
+    error: null,
+  }
 }
 
 function makeRow(percent = ''): DraftRecipientRow {
@@ -102,9 +127,17 @@ function ContractsContent() {
   const [draftDescription, setDraftDescription] = useState('')
   const [draftChain, setDraftChain] = useState<SplitChain>('polygon')
   const [draftAutoDistribute, setDraftAutoDistribute] = useState(true)
+  const [draftIsMutable, setDraftIsMutable] = useState(false)
+  const [controllerRawInput, setControllerRawInput] = useState('')
+  const [controllerAddress, setControllerAddress] = useState('')
+  const [controllerInputLabel, setControllerInputLabel] = useState('')
+  const [controllerResolvedSource, setControllerResolvedSource] = useState<'address' | 'dcl' | 'ens'>('address')
+  const [controllerResolving, setControllerResolving] = useState(false)
+  const [controllerError, setControllerError] = useState<string | null>(null)
   const [togglingAuto, setTogglingAuto] = useState(false)
   const [rows, setRows] = useState<DraftRecipientRow[]>([makeRow('50'), makeRow('50')])
-  // Waterfall pay-back-first state (LIV-169)
+  // Waterfall pay-back-first state (LIV-169 + Multi-Tranche Waterfalls)
+  const [tranches, setTranches] = useState<DraftTrancheRow[]>([makeTranche()])
   const [paybackRawInput, setPaybackRawInput] = useState('')
   const [paybackAddress, setPaybackAddress] = useState('')
   const [paybackInputLabel, setPaybackInputLabel] = useState('')
@@ -351,28 +384,74 @@ function ContractsContent() {
       return
     }
 
-    // Resolve payback recipient first if in Waterfall mode
-    let resolvedPaybackAddr = paybackAddress
-    let resolvedPaybackLabel = paybackInputLabel
-    let resolvedPaybackSource = paybackResolvedSource
+    // Resolve all waterfall tranches (1..10) if in Waterfall mode
+    const workingTranches = [...tranches]
     if (wizardKind === 'waterfall') {
-      if (!resolvedPaybackAddr && paybackRawInput.trim()) {
-        const res = await resolvePaybackRecipient(paybackRawInput.trim())
-        if (!res) {
-          setError('Resolve the pay-back recipient to a valid 0x wallet address before continuing.')
-          return
-        }
-        resolvedPaybackAddr = res.address
-        resolvedPaybackLabel = res.inputLabel
-        resolvedPaybackSource = res.resolvedSource
-      }
-      if (!resolvedPaybackAddr) {
-        setError('Enter and resolve the recipient who gets paid back first.')
+      if (workingTranches.length < 1 || workingTranches.length > 10) {
+        setError('A waterfall must have between 1 and 10 sequential pay-back tranches.')
         return
       }
-      const cleanAmt = paybackAmount.trim().replace(/,/g, '')
-      if (!/^\d+(?:\.\d+)?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
-        setError(`Enter a positive pay-back amount in ${paybackToken}.`)
+      for (let i = 0; i < workingTranches.length; i++) {
+        if (!workingTranches[i].address && workingTranches[i].rawInput.trim()) {
+          try {
+            const res = await api.resolveContractRecipient(workingTranches[i].rawInput.trim())
+            workingTranches[i] = {
+              ...workingTranches[i],
+              address: res.address,
+              inputLabel: res.inputLabel,
+              resolvedSource: res.resolvedSource,
+              error: null,
+            }
+          } catch (err) {
+            workingTranches[i] = {
+              ...workingTranches[i],
+              error: err instanceof Error ? err.message : 'Could not resolve recipient',
+            }
+            setTranches(workingTranches)
+            setError(`Tranche #${i + 1}: ${workingTranches[i].error}`)
+            return
+          }
+        }
+        if (!workingTranches[i].address) {
+          setError(`Enter and resolve a wallet address for Tranche #${i + 1}.`)
+          return
+        }
+        const cleanAmt = workingTranches[i].amount.trim().replace(/,/g, '')
+        if (!/^\d+(?:\.\d+)?$/.test(cleanAmt) || Number(cleanAmt) <= 0) {
+          setError(`Tranche #${i + 1}: Enter a positive pay-back amount in ${paybackToken}.`)
+          return
+        }
+      }
+      setTranches(workingTranches)
+    }
+
+    // Resolve controller address if Mutable Studio Split is enabled
+    let resolvedCtrlAddr = controllerAddress
+    let resolvedCtrlLabel = controllerInputLabel
+    let resolvedCtrlSource = controllerResolvedSource
+    if (draftIsMutable) {
+      if (!resolvedCtrlAddr && controllerRawInput.trim()) {
+        try {
+          setControllerResolving(true)
+          const res = await api.resolveContractRecipient(controllerRawInput.trim())
+          resolvedCtrlAddr = res.address
+          resolvedCtrlLabel = res.inputLabel
+          resolvedCtrlSource = res.resolvedSource
+          setControllerAddress(res.address)
+          setControllerInputLabel(res.inputLabel)
+          setControllerResolvedSource(res.resolvedSource)
+          setControllerError(null)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Could not resolve controller wallet'
+          setControllerError(msg)
+          setError(`Controller wallet: ${msg}`)
+          return
+        } finally {
+          setControllerResolving(false)
+        }
+      }
+      if (!resolvedCtrlAddr) {
+        setError('Enter and resolve the controller wallet or Safe multisig address for a Mutable Studio Split.')
         return
       }
     }
@@ -420,6 +499,16 @@ function ContractsContent() {
         description: draftDescription.trim(),
         chain: draftChain,
         autoDistribute: draftAutoDistribute,
+        isMutable: draftIsMutable,
+        ...(draftIsMutable
+          ? {
+              controller: {
+                address: resolvedCtrlAddr,
+                inputLabel: resolvedCtrlLabel,
+                resolvedSource: resolvedCtrlSource,
+              },
+            }
+          : {}),
         recipients: working.map((r) => ({
           address: r.address,
           percent: r.percent,
@@ -429,11 +518,13 @@ function ContractsContent() {
         ...(wizardKind === 'waterfall'
           ? {
               waterfall: {
-                paybackRecipient: resolvedPaybackAddr,
-                paybackInputLabel: resolvedPaybackLabel,
-                paybackResolvedSource: resolvedPaybackSource,
                 paybackToken,
-                paybackAmount: paybackAmount.trim().replace(/,/g, ''),
+                tranches: workingTranches.map((t) => ({
+                  recipient: t.address,
+                  inputLabel: t.inputLabel,
+                  resolvedSource: t.resolvedSource,
+                  amount: t.amount.trim().replace(/,/g, ''),
+                })),
               },
             }
           : {}),
@@ -592,14 +683,70 @@ function ContractsContent() {
     }
   }
 
-  function openWizard(kind: 'split' | 'waterfall') {
+  async function resolveTrancheRow(key: string) {
+    const row = tranches.find((t) => t.key === key)
+    if (!row || !row.rawInput.trim()) return
+    setTranches((prev) => prev.map((t) => (t.key === key ? { ...t, resolving: true, error: null } : t)))
+    try {
+      const res = await api.resolveContractRecipient(row.rawInput.trim())
+      setTranches((prev) =>
+        prev.map((t) =>
+          t.key === key
+            ? {
+                ...t,
+                address: res.address,
+                inputLabel: res.inputLabel,
+                resolvedSource: res.resolvedSource,
+                resolving: false,
+                error: null,
+              }
+            : t,
+        ),
+      )
+    } catch (err) {
+      setTranches((prev) =>
+        prev.map((t) =>
+          t.key === key
+            ? { ...t, resolving: false, error: err instanceof Error ? err.message : 'Unable to resolve address' }
+            : t,
+        ),
+      )
+    }
+  }
+
+  async function resolveController() {
+    const raw = controllerRawInput.trim()
+    if (!raw) return
+    setControllerResolving(true)
+    setControllerError(null)
+    try {
+      const res = await api.resolveContractRecipient(raw)
+      setControllerAddress(res.address)
+      setControllerInputLabel(res.inputLabel)
+      setControllerResolvedSource(res.resolvedSource)
+    } catch (err) {
+      setControllerAddress('')
+      setControllerError(err instanceof Error ? err.message : 'Unable to resolve controller address')
+    } finally {
+      setControllerResolving(false)
+    }
+  }
+
+  function openWizard(kind: 'split' | 'waterfall', opts?: { mutable?: boolean }) {
     setError(null)
     setNotice(null)
     setWizardKind(kind)
     setDraftName('')
     setDraftDescription('')
     setDraftChain('polygon')
+    setDraftIsMutable(Boolean(opts?.mutable))
+    setControllerRawInput('')
+    setControllerAddress('')
+    setControllerInputLabel('')
+    setControllerResolvedSource('address')
+    setControllerError(null)
     setRows([makeRow('50'), makeRow('50')])
+    setTranches([makeTranche()])
     setPaybackRawInput('')
     setPaybackAddress('')
     setPaybackInputLabel('')
@@ -681,9 +828,15 @@ function ContractsContent() {
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-xs font-medium text-gray-200">
                       {detail.chainLabel}
                     </span>
-                    <span className="rounded-full border border-cyan-800/80 bg-cyan-950/50 px-2.5 py-0.5 text-xs font-medium text-cyan-200">
-                      0xSplits · Immutable · 0% Virvi Cut
-                    </span>
+                    {detail.isMutable ? (
+                      <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2.5 py-0.5 text-xs font-semibold text-amber-200">
+                        Mutable · Controller {detail.controllerInputLabel || shortAddr(detail.controllerAddress)}
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-cyan-800/80 bg-cyan-950/50 px-2.5 py-0.5 text-xs font-medium text-cyan-200">
+                        0xSplits · Immutable · 0% Virvi Cut
+                      </span>
+                    )}
                     {detail.isPaybackRecipient && (
                       <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2.5 py-0.5 text-xs font-medium text-amber-200">
                         Pay-Back First Recipient
@@ -1024,6 +1177,55 @@ function ContractsContent() {
                       </dl>
                     </div>
 
+                    {/* Multi-Tranche Breakdown (shown when waterfall has multiple sequential payback tiers) */}
+                    {(chainState.waterfall.trancheProgress?.length ?? 0) > 1 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-300">
+                          Sequential Pay-Back Tranches ({chainState.waterfall.trancheProgress!.length})
+                        </p>
+                        {chainState.waterfall.trancheProgress!.map((t, idx) => (
+                          <div
+                            key={`${t.address}-${idx}`}
+                            className="rounded-xl border border-gray-800 bg-gray-950/70 p-3 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded bg-indigo-950 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-300">
+                                  #{idx + 1}
+                                </span>
+                                <span className="font-semibold text-white">{t.inputLabel || shortAddr(t.address)}</span>
+                                <code className="font-mono text-[11px] text-gray-400">{shortAddr(t.address)}</code>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-gray-200">
+                                  {t.formattedPaid} / {t.amountDisplay} {chainState.waterfall!.paybackTokenSymbol}
+                                </span>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                    t.status === 'paid'
+                                      ? 'border-emerald-800 bg-emerald-950/70 text-emerald-300'
+                                      : t.status === 'in_progress'
+                                        ? 'border-indigo-700 bg-indigo-950/70 text-indigo-200'
+                                        : 'border-gray-700 bg-gray-900 text-gray-400'
+                                  }`}
+                                >
+                                  {t.status === 'paid' ? 'Paid' : t.status === 'in_progress' ? 'Active' : 'Queued'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-800">
+                              <div
+                                className={`h-full transition-all ${
+                                  t.status === 'paid' ? 'bg-emerald-500' : 'bg-indigo-500'
+                                }`}
+                                style={{ width: `${Math.min(100, Math.max(0, t.progressPercent))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/70 p-4">
                       <div className="text-xs text-gray-300">
                         <strong className="text-white">Step 1 · Release Waterfall Funds:</strong> Pushes waiting{' '}
@@ -1302,8 +1504,24 @@ function ContractsContent() {
               </div>
             </section>
 
-            {/* Collaborators & Shared Access (with Beneficiary Wallet Recommendations) */}
-            <ContractSharesCard contractId={detail.id} canManage={Boolean(detail.canManageShares)} />
+            {/* Mutable Studio Split On-Chain Update Controls */}
+            {detail.status === 'deployed' && detail.isMutable && (detail.role === 'owner' || detail.role === 'both' || detail.isController) && (
+              <MutableSplitEditor
+                contract={detail}
+                onSynced={(updated) => {
+                  setDetail(updated)
+                  void loadChainState(updated.id, customToken)
+                }}
+              />
+            )}
+
+            {/* Collaborators & Shared Access (with Beneficiary Wallet Recommendations & Revocable Share Link) */}
+            <ContractSharesCard
+              contractId={detail.id}
+              canManage={Boolean(detail.canManageShares)}
+              initialShareLink={detail.shareLink}
+              onShareLinkChange={(next) => setDetail((prev) => (prev ? { ...prev, shareLink: next } : prev))}
+            />
 
             {/* On-Chain Incoming & Outgoing History */}
             {detail.status === 'deployed' && (
@@ -1503,92 +1721,209 @@ function ContractsContent() {
               />
             </div>
 
-            {/* Stage 1: Pay-Back First (Waterfall only) */}
+            {/* Stage 1: Pay-Back First (Multi-Tranche Waterfall) */}
             {wizardKind === 'waterfall' && (
               <div className="space-y-4 rounded-xl border border-indigo-900/70 bg-indigo-950/20 p-4">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Stage 1 · Pay Back First</h2>
-                  <p className="mt-0.5 text-xs text-gray-400">
-                    Payments in the chosen token go 100% to this recipient until the target amount is reached. Any other
-                    token skips pay-back and forwards straight to the split.
-                  </p>
-                </div>
-
-                <div>
-                  <label htmlFor="payback-recipient-input" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
-                    Pay-Back Recipient (0x wallet, Decentraland name, or ENS)
-                  </label>
-                  <div className="mt-1.5 flex gap-2">
-                    <input
-                      id="payback-recipient-input"
-                      type="text"
-                      value={paybackRawInput}
-                      onChange={(e) => {
-                        setPaybackRawInput(e.target.value)
-                        setPaybackAddress('')
-                        setPaybackInputLabel('')
-                        setPaybackError(null)
-                      }}
-                      onBlur={() => {
-                        if (paybackRawInput.trim() && !paybackAddress) void resolvePaybackRecipient()
-                      }}
-                      placeholder="0x… or sponsor.dcl.eth or sponsor.eth"
-                      className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
-                    />
-                    <button
-                      type="button"
-                      disabled={paybackResolving || !paybackRawInput.trim()}
-                      onClick={() => void resolvePaybackRecipient()}
-                      className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-40"
-                    >
-                      {paybackResolving ? '…' : 'Resolve'}
-                    </button>
-                  </div>
-                  {paybackAddress && (
-                    <p className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[11px] text-emerald-300">
-                      <span>✓ Resolved: {paybackAddress}</span>
-                      {paybackInputLabel && <span className="text-gray-400">({paybackInputLabel})</span>}
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      Stage 1 · Sequential Pay-Back Tranches ({tranches.length} / 10)
+                    </h2>
+                    <p className="mt-0.5 text-xs text-gray-400">
+                      Tranche #1 is paid in full first, then Tranche #2, and so on — before remaining funds flow to the
+                      residual split below. Other tokens skip straight to the split.
                     </p>
-                  )}
-                  {paybackError && <p className="mt-1.5 text-[11px] text-red-300">{paybackError}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={tranches.length >= 10}
+                    onClick={() => setTranches((prev) => [...prev, makeTranche()])}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-700 bg-indigo-950/70 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-900/60 disabled:opacity-40"
+                  >
+                    <PlusIcon size={13} /> Add Tranche
+                  </button>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="payback-token" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      Pay-Back Token ({selectedChainCfg?.shortLabel ?? 'Polygon'})
-                    </label>
-                    <select
-                      id="payback-token"
-                      value={paybackToken}
-                      onChange={(e) => setPaybackToken(e.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                <div>
+                  <label htmlFor="payback-token" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
+                    Pay-Back Token ({selectedChainCfg?.shortLabel ?? 'Polygon'})
+                  </label>
+                  <select
+                    id="payback-token"
+                    value={paybackToken}
+                    onChange={(e) => setPaybackToken(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
+                  >
+                    {(selectedChainCfg?.tokens ?? []).map((t) => (
+                      <option key={t.symbol} value={t.symbol}>
+                        {t.symbol} — {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-3">
+                  {tranches.map((tr, idx) => (
+                    <div
+                      key={tr.key}
+                      className="rounded-xl border border-indigo-900/50 bg-gray-950/70 p-3.5 space-y-2.5"
                     >
-                      {(selectedChainCfg?.tokens ?? []).map((t) => (
-                        <option key={t.symbol} value={t.symbol}>
-                          {t.symbol} — {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="payback-amount" className="block text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      Amount Owed ({paybackToken})
-                    </label>
-                    <input
-                      id="payback-amount"
-                      type="text"
-                      inputMode="decimal"
-                      required={wizardKind === 'waterfall'}
-                      value={paybackAmount}
-                      onChange={(e) => setPaybackAmount(e.target.value)}
-                      placeholder={paybackToken === 'MANA' ? 'e.g. 1100' : 'e.g. 500'}
-                      className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 px-3.5 py-2 font-mono text-sm text-white placeholder-gray-500"
-                    />
-                  </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-indigo-200">
+                          Tranche #{idx + 1} {idx === 0 ? '(Paid First)' : `(Paid After Tranche #${idx})`}
+                        </span>
+                        {tranches.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setTranches((prev) => prev.filter((item) => item.key !== tr.key))}
+                            className="text-[11px] text-gray-400 hover:text-red-300"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid gap-2.5 sm:grid-cols-[1fr,160px]">
+                        <div>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={tr.rawInput}
+                              onChange={(e) => {
+                                const v = e.target.value
+                                setTranches((prev) =>
+                                  prev.map((item) =>
+                                    item.key === tr.key
+                                      ? { ...item, rawInput: v, address: '', inputLabel: '', error: null }
+                                      : item,
+                                  ),
+                                )
+                              }}
+                              onBlur={() => {
+                                if (tr.rawInput.trim() && !tr.address) void resolveTrancheRow(tr.key)
+                              }}
+                              placeholder="0x… or sponsor.dcl.eth or sponsor.eth"
+                              aria-label={`Tranche ${idx + 1} recipient`}
+                              className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
+                            />
+                            <button
+                              type="button"
+                              disabled={tr.resolving || !tr.rawInput.trim()}
+                              onClick={() => void resolveTrancheRow(tr.key)}
+                              className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-40"
+                            >
+                              {tr.resolving ? '…' : 'Resolve'}
+                            </button>
+                          </div>
+                          {tr.address && (
+                            <p className="mt-1.5 font-mono text-[11px] text-emerald-300">
+                              ✓ Resolved: {tr.address}
+                              {tr.inputLabel ? ` (${tr.inputLabel})` : ''}
+                            </p>
+                          )}
+                          {tr.error && <p className="mt-1 text-[11px] text-red-300">{tr.error}</p>}
+                        </div>
+                        <div>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            required={wizardKind === 'waterfall'}
+                            value={tr.amount}
+                            onChange={(e) => {
+                              const v = e.target.value
+                              setTranches((prev) =>
+                                prev.map((item) => (item.key === tr.key ? { ...item, amount: v } : item)),
+                              )
+                            }}
+                            placeholder={`Amount (${paybackToken})`}
+                            aria-label={`Tranche ${idx + 1} amount in ${paybackToken}`}
+                            className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
+
+            {/* Mutability Mode: Immutable Forever vs Mutable Studio Split (Safe Multisig / Controller) */}
+            <div className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/60 p-4">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Contract Control &amp; Mutability</h2>
+                <p className="mt-0.5 text-xs text-gray-400">
+                  Choose whether split percentages are locked forever on-chain or editable by a designated Safe multisig / controller wallet.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftIsMutable(false)}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    !draftIsMutable
+                      ? 'border-emerald-600 bg-emerald-950/30 text-white'
+                      : 'border-gray-800 bg-gray-900/50 text-gray-300 hover:border-gray-700'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-emerald-300">Immutable · Locked Forever (Recommended)</p>
+                  <p className="mt-1 text-[11px] text-gray-400">
+                    Deploys with <code className="font-mono">owner = 0x0</code>. Zero admin keys — nobody can ever alter percentages.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDraftIsMutable(true)}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    draftIsMutable
+                      ? 'border-amber-600 bg-amber-950/30 text-white'
+                      : 'border-gray-800 bg-gray-900/50 text-gray-300 hover:border-gray-700'
+                  }`}
+                >
+                  <p className="text-xs font-semibold text-amber-300">Mutable · Studio / Safe Multisig Split</p>
+                  <p className="mt-1 text-[11px] text-gray-400">
+                    Ideal for ongoing collectives or venues with rotating DJs/builders. Clearly badged as Mutable for all recipients.
+                  </p>
+                </button>
+              </div>
+              {draftIsMutable && (
+                <div className="pt-1">
+                  <label htmlFor="split-controller-input" className="block text-xs font-semibold uppercase tracking-wide text-amber-200">
+                    Controller Wallet or Safe Multisig Address
+                  </label>
+                  <div className="mt-1.5 flex gap-2">
+                    <input
+                      id="split-controller-input"
+                      type="text"
+                      value={controllerRawInput}
+                      onChange={(e) => {
+                        setControllerRawInput(e.target.value)
+                        setControllerAddress('')
+                        setControllerInputLabel('')
+                        setControllerError(null)
+                      }}
+                      onBlur={() => {
+                        if (controllerRawInput.trim() && !controllerAddress) void resolveController()
+                      }}
+                      placeholder="0x… (Safe multisig recommended) or studio.eth"
+                      className="w-full rounded-lg border border-amber-800/70 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={controllerResolving || !controllerRawInput.trim()}
+                      onClick={() => void resolveController()}
+                      className="shrink-0 rounded-lg border border-amber-700 bg-amber-950/60 px-3 py-2 text-xs font-medium text-amber-200 hover:bg-amber-900/60 disabled:opacity-40"
+                    >
+                      {controllerResolving ? '…' : 'Resolve'}
+                    </button>
+                  </div>
+                  {controllerAddress && (
+                    <p className="mt-1.5 font-mono text-[11px] text-emerald-300">
+                      ✓ Controller resolved: {controllerAddress}
+                    </p>
+                  )}
+                  {controllerError && <p className="mt-1 text-[11px] text-red-300">{controllerError}</p>}
+                </div>
+              )}
+            </div>
 
             {/* Recipients Editor */}
             <div className="space-y-3">
@@ -1985,6 +2320,11 @@ function ContractsContent() {
                 {c.shareRole === 'distributor' ? 'Shared · Distribute' : 'Shared · View'}
               </span>
             )}
+            {c.isMutable && (
+              <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                Mutable Studio Split
+              </span>
+            )}
             {c.autoDistribute && (
               <span className="rounded-full border border-teal-700/80 bg-teal-950/60 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
                 Auto-Distribute
@@ -2114,7 +2454,7 @@ function ContractsContent() {
         <h2 id="templates-heading" className="text-sm font-semibold uppercase tracking-wide text-gray-400">
           Contract Templates
         </h2>
-        <div className="mt-3 grid gap-4 md:grid-cols-3">
+        <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           <div className="flex flex-col justify-between rounded-2xl border border-blue-900/70 bg-gray-900/70 p-5">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -2125,18 +2465,42 @@ function ContractsContent() {
                   {formatUsd(config?.chains.find((c) => !c.testnet)?.quote.amountCents ?? 900)} · 0% Cut
                 </span>
               </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Beneficiary Split Contract</h3>
+              <h3 className="mt-3 text-base font-semibold text-white">Immutable Beneficiary Split</h3>
               <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                One immutable address on Polygon or Base that splits wearable sales, tips, or collab revenue across 2–50
+                One locked-forever address on Polygon or Base that splits wearable sales, tips, or collab revenue across 2–50
                 wallets via audited 0xSplits v2.2.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => openWizard('split')}
+              onClick={() => openWizard('split', { mutable: false })}
               className="mt-4 w-full rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
             >
-              Create Split Contract →
+              Create Immutable Split →
+            </button>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-2xl border border-amber-900/70 bg-gray-900/70 p-5">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-800 bg-amber-950/60 text-amber-300">
+                  <ContractsIcon size={18} />
+                </span>
+                <span className="rounded-full border border-amber-800 bg-amber-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                  Safe / Controller
+                </span>
+              </div>
+              <h3 className="mt-3 text-base font-semibold text-white">Mutable Studio Split</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                Editable revenue share for collectives, venues, or studios with rotating DJs &amp; builders — controlled by a Safe multisig or designated controller wallet.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openWizard('split', { mutable: true })}
+              className="mt-4 w-full rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500"
+            >
+              Create Studio Split →
             </button>
           </div>
 
@@ -2147,13 +2511,13 @@ function ContractsContent() {
                   <ShieldIcon size={18} />
                 </span>
                 <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                  {formatUsd(config?.chains.find((c) => !c.testnet)?.quote.amountCents ?? 900)} · 0% Cut
+                  1–10 Tranches
                 </span>
               </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Pay-Back-Then-Split Waterfall</h3>
+              <h3 className="mt-3 text-base font-semibold text-white">Multi-Tranche Waterfall</h3>
               <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                Repay upfront production or sponsorship costs to one recipient first in MANA, POL, ETH, or USDC — then
-                automatically split all proceeds after that.
+                Repay 1 to 10 upfront costs in order (sponsor → builder → promoter) in MANA, POL, ETH, or USDC — then
+                automatically split all residual profits.
               </p>
             </div>
             <button
@@ -2161,7 +2525,7 @@ function ContractsContent() {
               onClick={() => openWizard('waterfall')}
               className="mt-4 w-full rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
             >
-              Create Waterfall Contract →
+              Create Waterfall →
             </button>
           </div>
 

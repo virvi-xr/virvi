@@ -4250,6 +4250,31 @@ export const splitContracts = pgTable('split_contracts', {
   paybackTokenDecimals: integer('payback_token_decimals'),
   paybackAmountWei: text('payback_amount_wei'),
   paybackAmountDisplay: text('payback_amount_display'),
+  // Multi-tranche waterfall schedule (ordered 1..10 payback tranches before residual split)
+  waterfallTranches: jsonb('waterfall_tranches')
+    .$type<Array<{
+      position: number
+      address: string
+      addressLower: string
+      inputLabel: string
+      resolvedSource: 'address' | 'dcl' | 'ens'
+      amountWei: string
+      amountDisplay: string
+      cumulativeThresholdWei: string
+      cumulativeThresholdDisplay: string
+    }>>()
+    .notNull()
+    .default([]),
+  // Mutable / Multisig Studio Split controller (when false, deployed with owner = ZeroAddress forever)
+  isMutable: boolean('is_mutable').notNull().default(false),
+  controllerAddress: text('controller_address'),
+  controllerAddressLower: text('controller_address_lower'),
+  controllerInputLabel: text('controller_input_label').notNull().default(''),
+  controllerResolvedSource: text('controller_resolved_source').$type<'address' | 'dcl' | 'ens'>().notNull().default('address'),
+  // Revocable public share link (/contracts/share?t=<token>)
+  shareToken: text('share_token'),
+  shareRole: text('share_role').$type<'viewer' | 'distributor'>(),
+  shareEnabledAt: timestamp('share_enabled_at', { withTimezone: true }),
   // Auto-Distribute & Incoming Payment Watcher (LIV-275)
   autoDistribute: boolean('auto_distribute').notNull().default(false),
   lastAutoDistributeAt: timestamp('last_auto_distribute_at', { withTimezone: true }),
@@ -4262,6 +4287,8 @@ export const splitContracts = pgTable('split_contracts', {
   ownerIdx: index('split_contracts_owner_idx').on(t.ownerId, t.createdAt),
   chainAddrIdx: index('split_contracts_chain_addr_idx').on(t.chain, t.contractAddress),
   paybackLowerIdx: index('split_contracts_payback_lower_idx').on(t.paybackRecipientLower),
+  controllerLowerIdx: index('split_contracts_controller_lower_idx').on(t.controllerAddressLower),
+  shareTokenUq: uniqueIndex('split_contracts_share_token_uq').on(t.shareToken),
 }))
 
 /** Recipients and exact basis-point shares (sum === 10_000 = 100.00%) of a split contract. */

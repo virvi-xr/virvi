@@ -48,7 +48,17 @@ import { PRIVACY_NOTICE_VERSION, type PrivacyDecision, type PrivacyDecisionVia, 
 import type { AdminReissueRequest, ProposedReissueFile, ReissueRequest, SafeBatchPreview } from './reissue'
 import { beatApiPath, sceneBeatsPath, type BeatAvailability, type BeatCheckoutResult, type BeatClaimant, type BeatCollection, type BeatQuote, type PublicBeat, type WalletBeats, type beatBody, type beatEditBody, type payBody } from './beats'
 import type { AdminWelcomeBackInvite, AdminWelcomeBackList, BulkInviteRow, PublicWelcomeBackInvite, WelcomeBackCardStyle, WelcomeBackRsvpStatus } from './welcome-back'
-import type { ContractsConfigResponse, ContractsListResponse, ResolvedRecipientResponse, SplitChain, SplitChainStateResponse, SplitContractDetail } from './contracts'
+import type {
+  ContractShareLinkView,
+  ContractsConfigResponse,
+  ContractsListResponse,
+  PreparedSplitUpdateResponse,
+  PublicSharedContractResponse,
+  ResolvedRecipientResponse,
+  SplitChain,
+  SplitChainStateResponse,
+  SplitContractDetail,
+} from './contracts'
 
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
 
@@ -1562,11 +1572,23 @@ function useRealApi() {
       chain: SplitChain
       recipients: Array<{ address: string; percent: string; inputLabel: string; resolvedSource: 'address' | 'dcl' | 'ens' }>
       waterfall?: {
-        paybackRecipient: string
-        paybackInputLabel: string
-        paybackResolvedSource: 'address' | 'dcl' | 'ens'
+        paybackRecipient?: string
+        paybackInputLabel?: string
+        paybackResolvedSource?: 'address' | 'dcl' | 'ens'
         paybackToken: string
-        paybackAmount: string
+        paybackAmount?: string
+        tranches?: Array<{
+          recipient: string
+          inputLabel: string
+          resolvedSource: 'address' | 'dcl' | 'ens'
+          amount: string
+        }>
+      }
+      isMutable?: boolean
+      controller?: {
+        address: string
+        inputLabel: string
+        resolvedSource: 'address' | 'dcl' | 'ens'
       }
       autoDistribute?: boolean
     }) => apiFetch<{ contract: SplitContractDetail }>('/api/contracts/splits', { method: 'POST', body: JSON.stringify(body) }),
@@ -1575,6 +1597,38 @@ function useRealApi() {
         method: 'PATCH',
         body: JSON.stringify(body),
       }),
+    prepareSplitUpdate: (
+      contractId: string,
+      recipients: Array<{ address: string; percent: string; inputLabel: string; resolvedSource: 'address' | 'dcl' | 'ens' }>,
+    ) =>
+      apiFetch<PreparedSplitUpdateResponse>(`/api/contracts/splits/${contractId}/update-split/prepare`, {
+        method: 'POST',
+        body: JSON.stringify({ recipients }),
+      }),
+    syncSplitUpdate: (
+      contractId: string,
+      recipients: Array<{ address: string; percent: string; inputLabel: string; resolvedSource: 'address' | 'dcl' | 'ens' }>,
+    ) =>
+      apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}/update-split/sync`, {
+        method: 'POST',
+        body: JSON.stringify({ recipients }),
+      }),
+    enableContractShareLink: (contractId: string, body: { role?: 'viewer' | 'distributor'; rotate?: boolean }) =>
+      apiFetch<{ shareLink: ContractShareLinkView }>(`/api/contracts/splits/${contractId}/share-link`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    revokeContractShareLink: (contractId: string) =>
+      apiFetch<void>(`/api/contracts/splits/${contractId}/share-link`, { method: 'DELETE' }),
+    getPublicSharedContract: (token: string, opts?: { customToken?: string; distributor?: string }) => {
+      const qs = new URLSearchParams()
+      if (opts?.customToken?.trim()) qs.set('token', opts.customToken.trim())
+      if (opts?.distributor?.trim()) qs.set('distributor', opts.distributor.trim())
+      const suffix = qs.toString() ? `?${qs.toString()}` : ''
+      return apiFetch<PublicSharedContractResponse>(
+        `/api/contracts/public/share/${encodeURIComponent(token.trim())}${suffix}`,
+      )
+    },
     getSplitContract: (contractId: string) => apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}`),
     getSplitContractChain: (contractId: string, tokenAddr?: string) => {
       const qs = tokenAddr?.trim() ? `?token=${encodeURIComponent(tokenAddr.trim())}` : ''

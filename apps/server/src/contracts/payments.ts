@@ -132,12 +132,14 @@ export async function executeSplitDeployment(contractId: string, now = new Date(
     let splitBlockNumber = contract.deployBlockNumber ?? 0
     let splitHash = contract.splitHash ?? ''
 
-    // Step 1: Deploy immutable PushSplit (skipped if already persisted from an earlier partial waterfall attempt)
+    // Step 1: Deploy PushSplit (owner = ZeroAddress for immutable, or controllerAddress for Mutable Studio Split)
     if (!splitAddress || !splitTxHash) {
+      const ownerArg = contract.isMutable && contract.controllerAddress ? contract.controllerAddress : undefined
       const deployed = await contractsChainClient().deployImmutablePushSplit(
         contract.chain,
         splitParams,
         contract.salt,
+        ownerArg,
       )
       splitAddress = deployed.contractAddress
       splitTxHash = deployed.txHash
@@ -169,11 +171,19 @@ export async function executeSplitDeployment(contractId: string, now = new Date(
       if (!deployWm) {
         throw new ContractsError(503, 'waterfall_unavailable', 'Waterfall deployment client is not configured.')
       }
+      const storedTranches = Array.isArray(contract.waterfallTranches) ? contract.waterfallTranches : []
+      const tranches = storedTranches.length > 0
+        ? storedTranches.map((t) => ({
+            recipient: t.address,
+            cumulativeThresholdWei: BigInt(t.cumulativeThresholdWei),
+          }))
+        : undefined
       const wmDeployed = await deployWm(contract.chain, {
         tokenAddress: contract.paybackTokenAddress!,
         splitAddress,
         paybackRecipient: contract.paybackRecipient!,
         thresholdWei: BigInt(contract.paybackAmountWei!),
+        ...(tranches ? { tranches } : {}),
       })
       waterfallAddress = wmDeployed.waterfallAddress
       waterfallTxHash = wmDeployed.txHash

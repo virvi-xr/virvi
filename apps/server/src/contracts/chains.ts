@@ -175,8 +175,10 @@ export const PUSH_SPLIT_WALLET_ABI = [
   'function owner() external view returns (address)',
   'function getSplitBalance(address _token) external view returns (uint256 splitBalance, uint256 warehouseBalance)',
   'function distribute((address[] recipients, uint256[] allocations, uint256 totalAllocation, uint16 distributionIncentive) _split, address _token, address _distributor) external',
+  'function updateSplit((address[] recipients, uint256[] allocations, uint256 totalAllocation, uint16 distributionIncentive) _split) external',
   'function withdrawFromWarehouse(address _token) external',
   'event SplitDistributed(address indexed token, address indexed distributor, uint256 amount)',
+  'event SplitUpdated((address[] recipients, uint256[] allocations, uint256 totalAllocation, uint16 distributionIncentive) _split)',
 ] as const
 
 export const ERC20_MIN_ABI = [

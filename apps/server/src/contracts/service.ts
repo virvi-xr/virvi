@@ -35,10 +35,14 @@ import {
   computeSplitHash,
   encodePushDistribute,
   encodeRecoverNonWaterfallFunds,
+  encodeUpdateSplit,
   encodeWaterfallFunds,
   formatBpsAsPercent,
+  formatTokenUnits,
+  validateControllerConfig,
   validateSplitRecipients,
   validateWaterfallConfig,
+  type NormalizedControllerConfig,
   type NormalizedWaterfallConfig,
   type RawRecipientInput,
 } from './validation.js'
@@ -55,6 +59,26 @@ export interface SplitRecipientView {
   resolvedSource: 'address' | 'dcl' | 'ens'
   percentBps: number
   percentDisplay: string
+}
+
+export interface WaterfallTrancheMetadataView {
+  position: number
+  address: string
+  inputLabel: string
+  resolvedSource: 'address' | 'dcl' | 'ens'
+  amountWei: string
+  amountDisplay: string
+  cumulativeThresholdWei: string
+  cumulativeThresholdDisplay: string
+}
+
+export interface WaterfallTrancheProgressView extends WaterfallTrancheMetadataView {
+  paidWei: string
+  formattedPaid: string
+  remainingWei: string
+  formattedRemaining: string
+  progressPercent: number
+  status: 'paid' | 'in_progress' | 'waiting'
 }
 
 export interface WaterfallMetadataView {
@@ -74,6 +98,15 @@ export interface WaterfallMetadataView {
   paybackAmountWei: string
   paybackAmountDisplay: string
   isPaybackRecipient: boolean
+  tranches: WaterfallTrancheMetadataView[]
+}
+
+export interface ContractShareLinkView {
+  enabled: boolean
+  /** Populated only for the contract owner so they can copy/rotate/revoke it. */
+  token: string | null
+  role: 'viewer' | 'distributor' | null
+  enabledAt: string | null
 }
 
 export interface SplitContractSummary {
@@ -94,6 +127,12 @@ export interface SplitContractSummary {
   splitHash: string | null
   status: 'draft' | 'payment_pending' | 'deploying' | 'deployed' | 'failed'
   distributionIncentive: number
+  isMutable: boolean
+  controllerAddress: string | null
+  controllerInputLabel: string
+  controllerResolvedSource: 'address' | 'dcl' | 'ens'
+  isController: boolean
+  shareLink: ContractShareLinkView
   deployTxHash: string | null
   deployBlockNumber: number | null
   deployError: string | null
@@ -147,6 +186,7 @@ export interface SplitChainStateView {
   waterfall:
     | (Omit<WaterfallOnChainState, 'nonPaybackBalances'> & {
         distributeCalldata: string
+        trancheProgress: WaterfallTrancheProgressView[]
         nonPaybackBalances: Array<
           WaterfallNonPaybackBalance & {
             recoverCalldata: string
@@ -155,6 +195,71 @@ export interface SplitChainStateView {
       })
     | null
   history: SplitHistoryEvent[]
+}
+
+/** Synthesizes the ordered list of waterfall tranches for both multi-tranche and legacy single-tranche rows. */
+function normalizedTranchesForRow(row: typeof splitContracts.$inferSelect): WaterfallTrancheMetadataView[] {
+  if (row.kind !== 'waterfall') return []
+  const stored = Array.isArray(row.waterfallTranches) ? row.waterfallTranches : []
+  if (stored.length > 0) {
+    return stored.map((t, idx) => ({
+      position: typeof t.position === 'number' ? t.position : idx,
+      address: t.address,
+      inputLabel: t.inputLabel ?? '',
+      resolvedSource: t.resolvedSource === 'dcl' || t.resolvedSource === 'ens' ? t.resolvedSource : 'address',
+      amountWei: t.amountWei,
+      amountDisplay: t.amountDisplay,
+      cumulativeThresholdWei: t.cumulativeThresholdWei,
+      cumulativeThresholdDisplay: t.cumulativeThresholdDisplay,
+    }))
+  }
+  if (!row.paybackRecipient) return []
+  const wei = row.paybackAmountWei ?? '0'
+  const disp = row.paybackAmountDisplay ?? '0'
+  return [
+    {
+      position: 0,
+      address: row.paybackRecipient,
+      inputLabel: row.paybackInputLabel ?? '',
+      resolvedSource: row.paybackResolvedSource ?? 'address',
+      amountWei: wei,
+      amountDisplay: disp,
+      cumulativeThresholdWei: wei,
+      cumulativeThresholdDisplay: disp,
+    },
+  ]
+}
+
+function computeTrancheProgress(
+  tranches: readonly WaterfallTrancheMetadataView[],
+  distributedFundsWei: bigint,
+  decimals: number,
+): WaterfallTrancheProgressView[] {
+  let prevCum = 0n
+  return tranches.map((t) => {
+    const cum = BigInt(t.cumulativeThresholdWei)
+    const size = cum > prevCum ? cum - prevCum : BigInt(t.amountWei)
+    const paidWei =
+      distributedFundsWei <= prevCum
+        ? 0n
+        : distributedFundsWei >= cum
+          ? size
+          : distributedFundsWei - prevCum
+    const remainingWei = size > paidWei ? size - paidWei : 0n
+    const progressPercent = size > 0n ? Number((paidWei * 10_000n) / size) / 100 : 100
+    const status: 'paid' | 'in_progress' | 'waiting' =
+      paidWei >= size && size > 0n ? 'paid' : paidWei > 0n || distributedFundsWei === prevCum ? 'in_progress' : 'waiting'
+    prevCum = cum
+    return {
+      ...t,
+      paidWei: paidWei.toString(),
+      formattedPaid: formatTokenUnits(paidWei, decimals),
+      remainingWei: remainingWei.toString(),
+      formattedRemaining: formatTokenUnits(remainingWei, decimals),
+      progressPercent,
+      status,
+    }
+  })
 }
 
 /** Finds all lowercased Ethereum wallet addresses verified for a Virvi account (linked wallets in user_auth_methods + Virvi Proof Ethereum bindings). */
@@ -204,13 +309,19 @@ function formatSummary(
   const meta = SPLIT_CHAIN_META[row.chain]
   const isOwner = row.ownerId === viewerUserId
   const matchedRec = recipients.find((r) => viewerWalletsLower.has(r.addressLower))
+  const tranches = normalizedTranchesForRow(row)
   const isPaybackRecipient = Boolean(
-    row.kind === 'waterfall' && row.paybackRecipientLower && viewerWalletsLower.has(row.paybackRecipientLower),
+    row.kind === 'waterfall' &&
+      ((row.paybackRecipientLower && viewerWalletsLower.has(row.paybackRecipientLower)) ||
+        tranches.some((t) => viewerWalletsLower.has(t.address.toLowerCase()))),
+  )
+  const isController = Boolean(
+    row.isMutable && row.controllerAddressLower && viewerWalletsLower.has(row.controllerAddressLower),
   )
   const isRecipient = Boolean(matchedRec) || isPaybackRecipient
   const role: 'owner' | 'recipient' | 'both' | 'shared' =
     isOwner && isRecipient ? 'both' : isOwner ? 'owner' : isRecipient ? 'recipient' : 'shared'
-  const canDistribute = isOwner || (row.status === 'deployed' && isRecipient) || shareRole === 'distributor'
+  const canDistribute = isOwner || isController || (row.status === 'deployed' && isRecipient) || shareRole === 'distributor'
   const canManageShares = isOwner
 
   const isWaterfall = row.kind === 'waterfall'
@@ -237,6 +348,7 @@ function formatSummary(
         paybackAmountWei: row.paybackAmountWei ?? '0',
         paybackAmountDisplay: row.paybackAmountDisplay ?? '0',
         isPaybackRecipient,
+        tranches,
       }
     : null
 
@@ -257,6 +369,17 @@ function formatSummary(
     splitHash: row.splitHash,
     status: row.status,
     distributionIncentive: row.distributionIncentive,
+    isMutable: Boolean(row.isMutable),
+    controllerAddress: row.isMutable ? row.controllerAddress : null,
+    controllerInputLabel: row.isMutable ? row.controllerInputLabel : '',
+    controllerResolvedSource: row.isMutable ? row.controllerResolvedSource : 'address',
+    isController,
+    shareLink: {
+      enabled: Boolean(row.shareToken),
+      token: isOwner ? (row.shareToken ?? null) : null,
+      role: row.shareToken ? (row.shareRole ?? 'viewer') : null,
+      enabledAt: row.shareEnabledAt ? row.shareEnabledAt.toISOString() : null,
+    },
     deployTxHash: row.deployTxHash,
     deployBlockNumber: row.deployBlockNumber,
     deployError: row.deployError,
@@ -299,6 +422,8 @@ export interface CreateDraftSplitInput {
   recipients: unknown
   waterfall?: unknown
   autoDistribute?: unknown
+  isMutable?: unknown
+  controller?: unknown
 }
 
 export async function createDraftSplit(ownerId: string, input: CreateDraftSplitInput, isAdmin: boolean): Promise<SplitContractDetail> {
@@ -324,6 +449,12 @@ export async function createDraftSplit(ownerId: string, input: CreateDraftSplitI
   let wf: NormalizedWaterfallConfig | null = null
   if (kind === 'waterfall') {
     wf = validateWaterfallConfig(chain, input.waterfall)
+  }
+
+  const isMutable = input.isMutable === true
+  let controller: NormalizedControllerConfig | null = null
+  if (isMutable) {
+    controller = validateControllerConfig(input.controller)
   }
 
   const normalized = validateSplitRecipients(input.recipients as RawRecipientInput[])
@@ -356,6 +487,24 @@ export async function createDraftSplit(ownerId: string, input: CreateDraftSplitI
         paybackTokenDecimals: wf?.paybackTokenDecimals ?? null,
         paybackAmountWei: wf ? wf.paybackAmountWei.toString() : null,
         paybackAmountDisplay: wf?.paybackAmountDisplay ?? null,
+        waterfallTranches: wf
+          ? wf.tranches.map((t) => ({
+              position: t.position,
+              address: t.address,
+              addressLower: t.addressLower,
+              inputLabel: t.inputLabel,
+              resolvedSource: t.resolvedSource,
+              amountWei: t.amountWei.toString(),
+              amountDisplay: t.amountDisplay,
+              cumulativeThresholdWei: t.cumulativeThresholdWei.toString(),
+              cumulativeThresholdDisplay: t.cumulativeThresholdDisplay,
+            }))
+          : [],
+        isMutable,
+        controllerAddress: controller?.address ?? null,
+        controllerAddressLower: controller?.addressLower ?? null,
+        controllerInputLabel: controller?.inputLabel ?? '',
+        controllerResolvedSource: controller?.resolvedSource ?? 'address',
         autoDistribute: input.autoDistribute === true,
       })
       .returning()
@@ -451,7 +600,7 @@ export async function listContractsForUser(userId: string): Promise<{
 
   let recipientContractIds: string[] = []
   if (knownWallets.length > 0) {
-    const [matchedSplitRecs, matchedPayback] = await Promise.all([
+    const [matchedSplitRecs, matchedPayback, matchedControllers, matchedTrancheRows] = await Promise.all([
       db
         .select({ contractId: splitContractRecipients.contractId })
         .from(splitContractRecipients)
@@ -460,11 +609,24 @@ export async function listContractsForUser(userId: string): Promise<{
         .select({ contractId: splitContracts.id })
         .from(splitContracts)
         .where(inArray(splitContracts.paybackRecipientLower, knownWallets)),
+      db
+        .select({ contractId: splitContracts.id })
+        .from(splitContracts)
+        .where(inArray(splitContracts.controllerAddressLower, knownWallets)),
+      db
+        .select({ id: splitContracts.id, waterfallTranches: splitContracts.waterfallTranches })
+        .from(splitContracts)
+        .where(eq(splitContracts.kind, 'waterfall')),
     ])
+    const matchedMultiTranches = matchedTrancheRows
+      .filter((r) => Array.isArray(r.waterfallTranches) && r.waterfallTranches.some((t) => walletSet.has((t.addressLower || t.address || '').toLowerCase())))
+      .map((r) => r.id)
     recipientContractIds = [
       ...new Set([
         ...matchedSplitRecs.map((m) => m.contractId),
         ...matchedPayback.map((m) => m.contractId),
+        ...matchedControllers.map((m) => m.contractId),
+        ...matchedMultiTranches,
       ]),
     ]
   }
@@ -559,12 +721,17 @@ export async function getContractDetailForUser(contractId: string, userId: strin
   const shareRole = shareRows[0]?.role ?? null
   const knownWallets = new Set(await getUserKnownWalletsLower(userId))
   const isOwner = contract.ownerId === userId
+  const contractTranches = normalizedTranchesForRow(contract)
+  const isController = Boolean(
+    contract.isMutable && contract.controllerAddressLower && knownWallets.has(contract.controllerAddressLower),
+  )
   const isRecipient =
     contract.status === 'deployed' &&
     (Boolean(contract.paybackRecipientLower && knownWallets.has(contract.paybackRecipientLower)) ||
+      contractTranches.some((t) => knownWallets.has(t.address.toLowerCase())) ||
       recipients.some((r) => knownWallets.has(r.addressLower)))
 
-  if (!isOwner && !isRecipient && !shareRole) {
+  if (!isOwner && !isRecipient && !isController && !shareRole) {
     throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
   }
 
@@ -637,6 +804,11 @@ export async function getContractChainStateForUser(
     ? {
         ...wfState,
         distributeCalldata: encodeWaterfallFunds(),
+        trancheProgress: computeTrancheProgress(
+          detail.waterfall?.tranches ?? [],
+          BigInt(wfState.distributedFundsWei),
+          wfState.paybackTokenDecimals,
+        ),
         nonPaybackBalances: wfState.nonPaybackBalances.map((nb) => ({
           ...nb,
           recoverCalldata: encodeRecoverNonWaterfallFunds(nb.waterfallTokenArg, detail.contractAddress!),
@@ -876,7 +1048,16 @@ export async function listContractSharesForUser(
       isPaybackRecipient: false,
     })),
   ]
-  if (detail.waterfall?.paybackRecipient) {
+  if (detail.waterfall?.tranches && detail.waterfall.tranches.length > 0) {
+    for (const t of detail.waterfall.tranches) {
+      walletsToCheck.push({
+        address: t.address,
+        inputLabel: t.inputLabel,
+        percentBps: null,
+        isPaybackRecipient: true,
+      })
+    }
+  } else if (detail.waterfall?.paybackRecipient) {
     walletsToCheck.push({
       address: detail.waterfall.paybackRecipient,
       inputLabel: detail.waterfall.paybackInputLabel,
@@ -1051,4 +1232,309 @@ export async function updateContractSettingsForUser(
     .where(eq(splitContracts.id, contract.id))
 
   return getContractDetailForUser(contract.id, ownerUserId)
+}
+
+// ── Mutable / Multisig Studio Split Updates ──────────────────────────────────
+
+export interface PreparedSplitUpdate {
+  to: string
+  chain: SplitChain
+  chainId: number
+  controllerAddress: string
+  calldata: string
+  splitHash: string
+  recipients: Array<{
+    position: number
+    address: string
+    inputLabel: string
+    resolvedSource: 'address' | 'dcl' | 'ens'
+    percentBps: number
+    percentDisplay: string
+  }>
+}
+
+/** Validates new recipients and encodes PushSplit.updateSplit(newSplit) calldata for the controller wallet / Safe multisig. */
+export async function prepareMutableSplitUpdateForUser(
+  contractId: string,
+  userId: string,
+  rawRecipients: unknown,
+): Promise<PreparedSplitUpdate> {
+  const detail = await getContractDetailForUser(contractId, userId)
+  if (!detail.isMutable || !detail.controllerAddress) {
+    throw new ContractsError(
+      400,
+      'split_is_immutable',
+      'This split is immutable (owner = 0x0). Its recipients and shares are locked forever on-chain.',
+    )
+  }
+  if (detail.status !== 'deployed' || !detail.contractAddress) {
+    throw new ContractsError(409, 'not_deployed', 'This split contract must be deployed before updating on-chain.')
+  }
+  if (detail.role !== 'owner' && detail.role !== 'both' && !detail.isController) {
+    throw new ContractsError(403, 'controller_required', 'Only the contract owner or controller can prepare a split update.')
+  }
+
+  const normalized = validateSplitRecipients(rawRecipients as RawRecipientInput[])
+  const splitTuple = buildSplitV2Params(normalized, detail.distributionIncentive)
+  const splitHash = computeSplitHash(splitTuple)
+  const calldata = encodeUpdateSplit(splitTuple)
+
+  return {
+    to: detail.contractAddress,
+    chain: detail.chain,
+    chainId: detail.chainId,
+    controllerAddress: detail.controllerAddress,
+    calldata,
+    splitHash,
+    recipients: normalized.map((r) => ({
+      position: r.position,
+      address: r.address,
+      inputLabel: r.inputLabel,
+      resolvedSource: r.resolvedSource,
+      percentBps: r.percentBps,
+      percentDisplay: formatBpsAsPercent(r.percentBps),
+    })),
+  }
+}
+
+/**
+ * Verifies the live on-chain PushSplit.splitHash() matches the submitted recipients before updating Postgres.
+ * Guarantees Virvi's stored recipient table can never diverge from the live smart contract.
+ */
+export async function syncMutableSplitUpdateForUser(
+  contractId: string,
+  userId: string,
+  rawRecipients: unknown,
+): Promise<SplitContractDetail> {
+  const detail = await getContractDetailForUser(contractId, userId)
+  if (!detail.isMutable || !detail.controllerAddress) {
+    throw new ContractsError(400, 'split_is_immutable', 'This split is immutable and cannot be updated.')
+  }
+  if (detail.status !== 'deployed' || !detail.contractAddress) {
+    throw new ContractsError(409, 'not_deployed', 'This split contract is not deployed on-chain yet.')
+  }
+  if (detail.role !== 'owner' && detail.role !== 'both' && !detail.isController) {
+    throw new ContractsError(403, 'controller_required', 'Only the contract owner or controller can sync a split update.')
+  }
+
+  const normalized = validateSplitRecipients(rawRecipients as RawRecipientInput[])
+  const splitTuple = buildSplitV2Params(normalized, detail.distributionIncentive)
+  const expectedHash = computeSplitHash(splitTuple)
+
+  const readHash = contractsChainClient().readOnChainSplitHash
+  if (!readHash) {
+    throw new ContractsError(503, 'chain_read_unavailable', 'On-chain split verification is unavailable.')
+  }
+  const onChain = await readHash(detail.chain, detail.contractAddress)
+  if (onChain.splitHash.toLowerCase() !== expectedHash.toLowerCase()) {
+    throw new ContractsError(
+      409,
+      'onchain_hash_mismatch',
+      'The on-chain split hash does not match these recipients yet. Wait for your updateSplit transaction to confirm, then try again.',
+      { expectedHash, onChainHash: onChain.splitHash },
+    )
+  }
+
+  const now = new Date()
+  await db.transaction(async (tx) => {
+    await tx.delete(splitContractRecipients).where(eq(splitContractRecipients.contractId, detail.id))
+    await tx.insert(splitContractRecipients).values(
+      normalized.map((r) => ({
+        contractId: detail.id,
+        position: r.position,
+        address: r.address,
+        addressLower: r.addressLower,
+        inputLabel: r.inputLabel,
+        resolvedSource: r.resolvedSource,
+        percentBps: r.percentBps,
+      })),
+    )
+    await tx
+      .update(splitContracts)
+      .set({
+        splitHash: expectedHash,
+        updatedAt: now,
+      })
+      .where(eq(splitContracts.id, detail.id))
+  })
+
+  return getContractDetailForUser(detail.id, userId)
+}
+
+// ── Revocable Public Share Links (/contracts/share?t=<token>) ────────────────
+
+const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/
+
+export async function enableContractShareLinkForUser(
+  contractId: string,
+  ownerUserId: string,
+  input: { role?: unknown; rotate?: unknown },
+): Promise<ContractShareLinkView> {
+  const [contract] = await db
+    .select()
+    .from(splitContracts)
+    .where(and(eq(splitContracts.id, contractId), eq(splitContracts.ownerId, ownerUserId)))
+    .limit(1)
+  if (!contract) {
+    throw new ContractsError(404, 'contract_not_found', 'Only the contract owner can manage the public share link.')
+  }
+  const role: 'viewer' | 'distributor' = input.role === 'distributor' ? 'distributor' : 'viewer'
+  const token = !contract.shareToken || input.rotate === true
+    ? randomBytes(24).toString('base64url')
+    : contract.shareToken
+  const now = new Date()
+
+  await db
+    .update(splitContracts)
+    .set({
+      shareToken: token,
+      shareRole: role,
+      shareEnabledAt: now,
+      updatedAt: now,
+    })
+    .where(eq(splitContracts.id, contract.id))
+
+  return {
+    enabled: true,
+    token,
+    role,
+    enabledAt: now.toISOString(),
+  }
+}
+
+export async function revokeContractShareLinkForUser(
+  contractId: string,
+  ownerUserId: string,
+): Promise<void> {
+  const [contract] = await db
+    .select({ id: splitContracts.id })
+    .from(splitContracts)
+    .where(and(eq(splitContracts.id, contractId), eq(splitContracts.ownerId, ownerUserId)))
+    .limit(1)
+  if (!contract) {
+    throw new ContractsError(404, 'contract_not_found', 'Only the contract owner can revoke the public share link.')
+  }
+  await db
+    .update(splitContracts)
+    .set({
+      shareToken: null,
+      shareRole: null,
+      shareEnabledAt: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(splitContracts.id, contract.id))
+}
+
+export interface PublicSharedContractView {
+  shareRole: 'viewer' | 'distributor'
+  contract: SplitContractDetail
+  chainState: SplitChainStateView | null
+}
+
+/** Public (unauthenticated) read for a revocable share link; omits owner-private token & strips distribute calldata when view-only. */
+export async function getPublicSharedContract(
+  rawToken: string,
+  customTokenAddress?: string | null,
+  distributorAddress?: string | null,
+): Promise<PublicSharedContractView> {
+  const token = rawToken.trim()
+  if (!SHARE_TOKEN_RE.test(token)) {
+    throw new ContractsError(404, 'share_link_not_found', 'This contract share link is invalid or has been revoked.')
+  }
+  const [contract] = await db
+    .select()
+    .from(splitContracts)
+    .where(eq(splitContracts.shareToken, token))
+    .limit(1)
+  if (!contract) {
+    throw new ContractsError(404, 'share_link_not_found', 'This contract share link is invalid or has been revoked.')
+  }
+  const shareRole: 'viewer' | 'distributor' = contract.shareRole === 'distributor' ? 'distributor' : 'viewer'
+  const recipients = await db
+    .select()
+    .from(splitContractRecipients)
+    .where(eq(splitContractRecipients.contractId, contract.id))
+    .orderBy(asc(splitContractRecipients.position))
+
+  const detail = await buildDetail(contract, recipients, '__public__', new Set(), false, shareRole)
+  let chainState: SplitChainStateView | null = null
+
+  if (detail.status === 'deployed' && detail.contractAddress) {
+    const splitTuple = buildSplitV2Params(detail.recipients, detail.distributionIncentive)
+    const effectiveDistributor =
+      distributorAddress && /^0x[0-9a-fA-F]{40}$/.test(distributorAddress)
+        ? distributorAddress
+        : detail.recipients[0].address
+    const client = contractsChainClient()
+    const isWaterfall = detail.kind === 'waterfall' && Boolean(detail.waterfall?.address)
+
+    const [balances, splitHistory, wfState, wfHistory] = await Promise.all([
+      client.getSplitBalances(detail.chain, detail.contractAddress, customTokenAddress),
+      client.getSplitHistory(detail.chain, detail.contractAddress, detail.recipients, detail.deployBlockNumber),
+      isWaterfall && client.getWaterfallState
+        ? client.getWaterfallState(detail.chain, {
+            waterfallAddress: detail.waterfall!.address!,
+            paybackTokenAddress: detail.waterfall!.paybackTokenAddress,
+            paybackTokenSymbol: detail.waterfall!.paybackTokenSymbol,
+            paybackTokenDecimals: detail.waterfall!.paybackTokenDecimals,
+            thresholdWei: BigInt(detail.waterfall!.paybackAmountWei),
+            customTokenAddress,
+          })
+        : Promise.resolve(null),
+      isWaterfall && client.getWaterfallHistory
+        ? client.getWaterfallHistory(detail.chain, {
+            waterfallAddress: detail.waterfall!.address!,
+            paybackRecipient: detail.waterfall!.paybackRecipient,
+            paybackInputLabel: detail.waterfall!.paybackInputLabel,
+            splitAddress: detail.contractAddress,
+            paybackTokenAddress: detail.waterfall!.paybackTokenAddress,
+            paybackTokenSymbol: detail.waterfall!.paybackTokenSymbol,
+            paybackTokenDecimals: detail.waterfall!.paybackTokenDecimals,
+            deployBlockNumber: detail.waterfall!.blockNumber ?? detail.deployBlockNumber,
+          })
+        : Promise.resolve([]),
+    ])
+
+    const allowDistribute = shareRole === 'distributor'
+    const combinedHistory = [...wfHistory, ...splitHistory]
+      .sort((a, b) => b.blockNumber - a.blockNumber)
+      .slice(0, 60)
+
+    chainState = {
+      kind: detail.kind,
+      contractAddress: detail.contractAddress,
+      primaryAddress: detail.primaryAddress ?? detail.contractAddress,
+      chain: detail.chain,
+      chainId: detail.chainId,
+      balances: balances.map((b) => ({
+        ...b,
+        distributeCalldata: allowDistribute ? encodePushDistribute(splitTuple, b.address, effectiveDistributor) : '',
+      })),
+      waterfall: wfState
+        ? {
+            ...wfState,
+            distributeCalldata: allowDistribute ? encodeWaterfallFunds() : '',
+            trancheProgress: computeTrancheProgress(
+              detail.waterfall?.tranches ?? [],
+              BigInt(wfState.distributedFundsWei),
+              wfState.paybackTokenDecimals,
+            ),
+            nonPaybackBalances: wfState.nonPaybackBalances.map((nb) => ({
+              ...nb,
+              recoverCalldata: allowDistribute ? encodeRecoverNonWaterfallFunds(nb.waterfallTokenArg, detail.contractAddress!) : '',
+            })),
+          }
+        : null,
+      history: combinedHistory,
+    }
+  }
+
+  return {
+    shareRole,
+    contract: {
+      ...detail,
+      shareLink: { enabled: true, token: null, role: shareRole, enabledAt: detail.shareLink.enabledAt },
+    },
+    chainState,
+  }
 }
