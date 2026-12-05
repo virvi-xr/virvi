@@ -31,6 +31,21 @@ export {
   type GeneratedPqKeyPair,
 } from './pq.js'
 export {
+  PROOF_TRANSPARENCY_LEAF_DOMAIN,
+  TRANSPARENCY_TREE_ALGORITHM,
+  computeMerkleRoot,
+  computeTransparencyLeafHash,
+  generateConsistencyProof,
+  generateInclusionProof,
+  merkleLeafHash,
+  merkleNodeHash,
+  verifyConsistencyProof,
+  verifyInclusionProof,
+  type MerkleConsistencyProof,
+  type MerkleInclusionProof,
+  type TransparencyLeafEntry,
+} from './merkle.js'
+export {
   computeProofChallengeV1,
   computeProofPayloadV2,
   decodeProofFragment,

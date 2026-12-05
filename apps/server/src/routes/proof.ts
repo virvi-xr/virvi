@@ -8,6 +8,11 @@ import { authenticate } from '../middleware/auth.js'
 import { validateHandle } from '../proof/handles.js'
 import { loadProofOgCardInput, renderProofOgCardPng } from '../proof/og-card.js'
 import {
+  getTransparencyCheckpoint,
+  getTransparencyConsistencyProof,
+  getTransparencyInclusionProof,
+} from '../proof/transparency.js'
+import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
   completeExternalBinding,
@@ -168,6 +173,45 @@ export default async function proofRoutes(app: FastifyInstance) {
         })
       }
       return reply.send(artifact)
+    },
+  )
+
+  // ── RFC 6962 / SHA-384 Cryptographic Transparency Log (LIV-274) ─────────
+
+  app.get(
+    '/transparency/checkpoint',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (_request, reply) => {
+      return reply.send(await getTransparencyCheckpoint())
+    },
+  )
+
+  app.get<{ Params: { eventId: string } }>(
+    '/transparency/inclusion/:eventId',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.eventId)) {
+        return reply.status(404).send({ error: 'event_not_found', message: 'Transparency log event not found' })
+      }
+      const result = await getTransparencyInclusionProof(request.params.eventId)
+      if (!result) {
+        return reply.status(404).send({ error: 'event_not_found', message: 'Transparency log event not found' })
+      }
+      return reply.send(result)
+    },
+  )
+
+  app.get<{ Querystring: { first?: string; second?: string } }>(
+    '/transparency/consistency',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const firstSize = Number(request.query.first)
+      const secondSize = request.query.second !== undefined ? Number(request.query.second) : undefined
+      const result = await getTransparencyConsistencyProof({ firstSize, secondSize })
+      if ('error' in result) {
+        return reply.status(result.status).send({ error: 'invalid_input', message: result.error })
+      }
+      return reply.send(result)
     },
   )
 

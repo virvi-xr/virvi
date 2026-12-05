@@ -175,3 +175,18 @@ test('virvi.proof.verifyLocal fetches live manifest and delegates verification l
   assert.equal(missingOut.manifest, null)
   assert.deepEqual(receivedOpts, { requirePostQuantum: true })
 })
+
+test('virvi.proof transparency log methods call v1 checkpoint, inclusion, and consistency endpoints', async () => {
+  const { f, calls } = fakeFetch([
+    [200, { origin: 'https://virvi.io', algorithm: 'SHA-384-RFC6962', treeSize: 5, rootHash: 'a'.repeat(96) }],
+    [200, { origin: 'https://virvi.io', entry: { eventId: 'ev-1' }, proof: { treeSize: 5 } }],
+    [200, { origin: 'https://virvi.io', proof: { firstSize: 2, secondSize: 5 } }],
+  ])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+  assert.equal((await v.proof.transparencyCheckpoint()).treeSize, 5)
+  assert.equal(calls[0].url, 'https://api.example/api/v1/proof/transparency/checkpoint')
+  assert.equal((await v.proof.transparencyInclusion('ev-1')).entry.eventId, 'ev-1')
+  assert.equal(calls[1].url, 'https://api.example/api/v1/proof/transparency/inclusion/ev-1')
+  assert.equal((await v.proof.transparencyConsistency(2, 5)).proof.secondSize, 5)
+  assert.equal(calls[2].url, 'https://api.example/api/v1/proof/transparency/consistency?first=2&second=5')
+})

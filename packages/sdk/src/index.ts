@@ -368,6 +368,27 @@ export class VirviClient {
       })
       return { manifest, result }
     },
+    transparencyCheckpoint: (): Promise<{
+      origin: string
+      algorithm: string
+      treeSize: number
+      rootHash: string
+      latestOccurredAt: string | null
+      issuedAt: string
+    }> => this.request('GET', '/api/v1/proof/transparency/checkpoint'),
+    transparencyInclusion: (eventId: string): Promise<{
+      origin: string
+      entry: Record<string, unknown>
+      proof: Record<string, unknown>
+    }> => this.request('GET', `/api/v1/proof/transparency/inclusion/${enc(eventId)}`),
+    transparencyConsistency: (firstSize: number, secondSize?: number): Promise<{
+      origin: string
+      proof: Record<string, unknown>
+    }> =>
+      this.request(
+        'GET',
+        `/api/v1/proof/transparency/consistency?first=${enc(String(firstSize))}${secondSize !== undefined ? `&second=${enc(String(secondSize))}` : ''}`,
+      ),
   }
 }
 

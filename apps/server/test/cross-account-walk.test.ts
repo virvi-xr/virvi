@@ -854,6 +854,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/profiles/:handleOrUrn/og.png': 'public by design: 1200x630 Open Graph PNG social card for Virvi Proof profiles',
   'GET /api/proof/artifacts/:shortCode': 'the high-entropy (>=132-bit) short code is the reference to fetch an opt-in signed proof artifact (LIV-269)',
   'GET /api/proof/challenges/:challengeCode': 'the high-entropy (>=136-bit) challenge code is the auth for recipients and signers to poll public challenge state (LIV-270)',
+  'GET /api/proof/transparency/inclusion/:eventId': 'public by design: RFC 6962 SHA-384 Merkle inclusion proof for a public Virvi Proof continuity event (LIV-274)',
   'GET /api/trust/profiles/:handleOrUrn': 'public by design: Virvi Trust Dharma & Karma reputation profile tied to a public Virvi Proof identity (no private user data)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",
