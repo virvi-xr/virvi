@@ -52,6 +52,49 @@ contract RevertingReceiver {
     }
 }
 
+contract ReentrantVaultAttacker {
+    VirviStreamRetainer public targetRetainer;
+    VirviPrizePool public targetPool;
+    VirviMilestoneEscrow public targetEscrow;
+    bool public attemptedReentry;
+    bool public reentrySucceeded;
+
+    function attackRetainer(VirviStreamRetainer r) external {
+        targetRetainer = r;
+        r.withdraw();
+    }
+
+    function attackPrizePool(VirviPrizePool p) external {
+        targetPool = p;
+        p.claimPrize(address(this));
+    }
+
+    function attackEscrow(VirviMilestoneEscrow e) external {
+        targetEscrow = e;
+        e.claimPending(address(this));
+    }
+
+    receive() external payable {
+        if (attemptedReentry) return;
+        attemptedReentry = true;
+        if (address(targetRetainer) != address(0)) {
+            try targetRetainer.withdraw() {
+                reentrySucceeded = true;
+            } catch {}
+        }
+        if (address(targetPool) != address(0)) {
+            try targetPool.claimPrize(address(this)) {
+                reentrySucceeded = true;
+            } catch {}
+        }
+        if (address(targetEscrow) != address(0)) {
+            try targetEscrow.claimPending(address(this)) {
+                reentrySucceeded = true;
+            } catch {}
+        }
+    }
+}
+
 contract VirviCreatorVaultsTest is Test {
     address internal constant PAYER = address(0x1001);
     address internal constant RECIPIENT = address(0x2002);
@@ -385,5 +428,139 @@ contract VirviCreatorVaultsTest is Test {
         bilateral.reclaimAfterTimeout();
         assertEq(PAYER.balance, payerBefore + 2 ether);
         assertTrue(bilateral.resolved());
+    }
+
+    // ── 5. Property Fuzz & Reentrancy Invariant Tests ────────────────────────
+
+    function testFuzz_StreamRetainerCancelConservesEveryWei(
+        uint96 totalAmount,
+        uint32 duration,
+        uint32 cliffOffset,
+        uint32 elapsed
+    ) public {
+        uint256 funded = bound(totalAmount, 1, 10_000_000 * 1e6);
+        uint64 dur = uint64(bound(duration, 1, 365 days));
+        uint64 start = uint64(block.timestamp);
+        uint64 cliff = start + uint64(bound(cliffOffset, 0, dur));
+        uint64 end = start + dur;
+        uint64 cancelTime = start + uint64(bound(elapsed, 0, dur + 30 days));
+
+        VirviStreamRetainer retainer =
+            new VirviStreamRetainer(PAYER, RECIPIENT, address(usdc), start, cliff, end, true);
+        usdc.mint(address(retainer), funded);
+
+        vm.warp(cancelTime);
+        uint256 payerBefore = usdc.balanceOf(PAYER);
+        uint256 recipientBefore = usdc.balanceOf(RECIPIENT);
+
+        vm.prank(PAYER);
+        retainer.cancel();
+
+        uint256 payerGot = usdc.balanceOf(PAYER) - payerBefore;
+        uint256 recipientGot = usdc.balanceOf(RECIPIENT) - recipientBefore;
+
+        // Exact conservation: zero wei lost or stuck inside the contract
+        assertEq(payerGot + recipientGot, funded);
+        assertEq(usdc.balanceOf(address(retainer)), 0);
+        // Before cliff, beneficiary gets 0; at/after end, beneficiary gets 100%
+        if (cancelTime < cliff) assertEq(recipientGot, 0);
+        if (cancelTime >= end) assertEq(recipientGot, funded);
+    }
+
+    function testFuzz_PrizePoolConservesFundsAcrossAwardsAndRefund(uint96 rawFunded, uint96 rawP1, uint96 rawP2) public {
+        uint256 funded = bound(rawFunded, 1, 10_000_000 * 1e6);
+        uint256 p1 = bound(rawP1, 0, funded);
+        uint256 p2 = bound(rawP2, 0, funded - p1);
+
+        uint64 deadline = uint64(block.timestamp + 7 days);
+        VirviPrizePool pool = new VirviPrizePool(PAYER, PAYER, address(usdc), deadline, keccak256("fuzz-pool"));
+        usdc.mint(address(pool), funded);
+
+        uint256 w1Before = usdc.balanceOf(WINNER_1);
+        uint256 w2Before = usdc.balanceOf(WINNER_2);
+        uint256 payerBefore = usdc.balanceOf(PAYER);
+
+        if (p1 > 0 || p2 > 0) {
+            address[] memory winners = new address[]((p1 > 0 ? 1 : 0) + (p2 > 0 ? 1 : 0));
+            uint256[] memory amounts = new uint256[](winners.length);
+            uint256 idx = 0;
+            if (p1 > 0) {
+                winners[idx] = WINNER_1;
+                amounts[idx] = p1;
+                idx++;
+            }
+            if (p2 > 0) {
+                winners[idx] = WINNER_2;
+                amounts[idx] = p2;
+            }
+            vm.prank(PAYER);
+            pool.awardWinners(winners, amounts);
+        }
+
+        vm.warp(deadline + 1);
+        if (pool.prizeBalance() > 0) {
+            vm.prank(PAYER);
+            pool.refundUnclaimed();
+        }
+
+        uint256 totalOut = (usdc.balanceOf(WINNER_1) - w1Before) + (usdc.balanceOf(WINNER_2) - w2Before)
+            + (usdc.balanceOf(PAYER) - payerBefore);
+        assertEq(totalOut, funded);
+        assertEq(usdc.balanceOf(address(pool)), 0);
+    }
+
+    function testFuzz_MilestoneEscrowDisputeConservesFundsWithArbitraryDust(
+        uint96 rawM1,
+        uint96 rawM2,
+        uint64 rawDust,
+        uint96 rawToProvider
+    ) public {
+        uint256 m1 = bound(rawM1, 1, 5_000_000 * 1e6);
+        uint256 m2 = bound(rawM2, 1, 5_000_000 * 1e6);
+        uint256 dust = uint256(rawDust);
+        uint256 totalNominal = m1 + m2;
+        uint256 toProvider = bound(rawToProvider, 0, totalNominal);
+        uint256 toClient = totalNominal - toProvider;
+
+        uint256[] memory milestones = new uint256[](2);
+        milestones[0] = m1;
+        milestones[1] = m2;
+
+        VirviMilestoneEscrow escrow =
+            new VirviMilestoneEscrow(PAYER, RECIPIENT, ARBITER, address(usdc), milestones, uint64(block.timestamp + 30 days));
+        usdc.mint(address(escrow), totalNominal + dust);
+
+        vm.prank(PAYER);
+        escrow.raiseDispute();
+
+        uint256 payerBefore = usdc.balanceOf(PAYER);
+        uint256 recipientBefore = usdc.balanceOf(RECIPIENT);
+
+        vm.prank(ARBITER);
+        escrow.resolveDispute(toProvider, toClient);
+
+        uint256 providerGot = usdc.balanceOf(RECIPIENT) - recipientBefore;
+        uint256 clientGot = usdc.balanceOf(PAYER) - payerBefore;
+        // Exact conservation across all fuzz inputs, and matches documented dust routing
+        assertEq(providerGot + clientGot, totalNominal + dust);
+        assertEq(providerGot, toClient > 0 ? toProvider : toProvider + dust);
+        assertEq(clientGot, toClient > 0 ? toClient + dust : 0);
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    function test_ReentrancyBlockedOnNativeStreamRetainerWithdraw() public {
+        ReentrantVaultAttacker attacker = new ReentrantVaultAttacker();
+        uint64 start = uint64(block.timestamp);
+        uint64 end = start + 10 days;
+        VirviStreamRetainer retainer =
+            new VirviStreamRetainer{value: 5 ether}(PAYER, address(attacker), address(0), start, start, end, false);
+
+        vm.warp(start + 5 days);
+        attacker.attackRetainer(retainer);
+
+        assertTrue(attacker.attemptedReentry());
+        assertFalse(attacker.reentrySucceeded());
+        assertEq(address(attacker).balance, 2.5 ether);
+        assertEq(address(retainer).balance, 2.5 ether);
     }
 }
