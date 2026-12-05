@@ -190,3 +190,24 @@ test('virvi.proof transparency log methods call v1 checkpoint, inclusion, and co
   assert.equal((await v.proof.transparencyConsistency(2, 5)).proof.secondSize, 5)
   assert.equal(calls[2].url, 'https://api.example/api/v1/proof/transparency/consistency?first=2&second=5')
 })
+
+test('virvi.proof Phase 2 delegation and peer attestation helpers call v1 routes', async () => {
+  const { f, calls } = fakeFetch([
+    [200, { delegationId: 'del-1', status: 'active', revoked: false }],
+    [200, { valid: true, actorType: 'delegated_agent', canAuthorizeHumanIdentity: false }],
+    [200, { attestationId: 'att-1', status: 'active', isReputationScore: false }],
+    [200, { subjectHandle: 'bob', isReputationScore: false, attestations: [] }],
+    [200, { valid: true, isReputationScore: false, canAuthorizeHumanIdentity: false }],
+  ])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+  assert.equal((await v.proof.delegationStatus('del-1')).status, 'active')
+  assert.equal(calls[0].url, 'https://api.example/api/v1/proof/delegations/del-1/status')
+  assert.equal((await v.proof.verifyDelegatedStatement({ statement: { kind: 'agent_delegated_statement' } })).actorType, 'delegated_agent')
+  assert.equal(calls[1].url, 'https://api.example/api/v1/proof/delegations/verify')
+  assert.equal((await v.proof.attestationStatus('att-1')).isReputationScore, false)
+  assert.equal(calls[2].url, 'https://api.example/api/v1/proof/attestations/att-1/status')
+  assert.equal((await v.proof.profileAttestations('bob')).isReputationScore, false)
+  assert.equal(calls[3].url, 'https://api.example/api/v1/proof/profiles/bob/attestations')
+  assert.equal((await v.proof.verifyPeerAttestation({ attestation: { kind: 'peer_attestation' } })).valid, true)
+  assert.equal(calls[4].url, 'https://api.example/api/v1/proof/attestations/verify')
+})

@@ -819,6 +819,9 @@ const CASES: Case[] = [
   { route: 'GET /api/proof/identities/:id/delegations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/delegations` },
   { route: 'POST /api/proof/identities/:id/delegations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/delegations`, body: () => ({ grant: {} }) },
   { route: 'DELETE /api/proof/identities/:id/delegations/:delegationId', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/delegations/fake-delegation-id`, body: () => ({ reason: 'pwn' }) },
+  { route: 'GET /api/proof/identities/:id/attestations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations` },
+  { route: 'POST /api/proof/identities/:id/attestations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations`, body: () => ({ attestation: {} }) },
+  { route: 'DELETE /api/proof/identities/:id/attestations/:attestationId', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations/fake-att-id`, body: () => ({ reason: 'pwn' }) },
   // Revenue-Sharing Split Contracts, Shares, Mutable Updates & Share Links (LIV-164 / LIV-169 / LIV-275)
   { route: 'GET /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
   { route: 'GET /api/contracts/splits/:contractId/chain', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/chain` },
@@ -859,6 +862,8 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/proof/challenges/:challengeCode': 'the high-entropy (>=136-bit) challenge code is the auth for recipients and signers to poll public challenge state (LIV-270)',
   'GET /api/proof/transparency/inclusion/:eventId': 'public by design: RFC 6962 SHA-384 Merkle inclusion proof for a public Virvi Proof continuity event (LIV-274)',
   'GET /api/proof/delegations/:delegationId/status': 'public by design: privacy-minimal live revocation status lookup for a Virvi Proof AI agent delegation handle (LIV-274)',
+  'GET /api/proof/attestations/:attestationId/status': 'public by design: privacy-minimal live revocation status lookup for a Virvi Proof peer attestation handle (LIV-274)',
+  'GET /api/proof/profiles/:handleOrUrn/attestations': 'public by design: non-score list of active signed peer attestations received by a public Virvi Proof profile (LIV-274)',
   'GET /api/trust/profiles/:handleOrUrn': 'public by design: Virvi Trust Dharma & Karma reputation profile tied to a public Virvi Proof identity (no private user data)',
   'GET /api/oauth/clients/:clientId': "public: an OAuth app's name and redirect URIs, owned by no account (LIV-170)",
   'POST /api/public/events/:id/report': "public: anyone may report a public listing; it changes nothing of anyone's, it only adds a report for an admin (LIV-34)",

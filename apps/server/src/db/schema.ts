@@ -3976,6 +3976,8 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
     | 'recovery_completed'
     | 'delegation_created'
     | 'delegation_revoked'
+    | 'attestation_issued'
+    | 'attestation_revoked'
   >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
@@ -4224,6 +4226,35 @@ export const identityDelegations = pgTable('identity_delegations', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   identityIdx: index('identity_delegations_identity_idx').on(t.identityId, t.status, t.createdAt),
+}))
+
+/**
+ * Virvi Proof Phase 2 — Community Peer Attestations (LIV-274).
+ * Specific, signed, revocable, optionally expiring peer vouches bound to the
+ * subject's immutable SHA-384 genesis fingerprint (never a numeric reputation score).
+ */
+export const identityAttestations = pgTable('identity_attestations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  attestationId: text('attestation_id').notNull().unique(),
+  attesterIdentityId: uuid('attester_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  subjectIdentityId: uuid('subject_identity_id').references(() => identities.id, { onDelete: 'set null' }),
+  subjectIdentityUrn: text('subject_identity_urn').notNull(),
+  subjectGenesisFingerprint: text('subject_genesis_fingerprint').notNull(),
+  category: text('category').notNull(),
+  statement: text('statement').notNull(),
+  context: text('context'),
+  contentSha256: text('content_sha256'),
+  attestationArtifact: jsonb('attestation_artifact').$type<Record<string, unknown>>().notNull(),
+  attestationHash: text('attestation_hash').notNull(),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokeReason: text('revoke_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  attesterIdx: index('identity_attestations_attester_idx').on(t.attesterIdentityId, t.status, t.createdAt),
+  subjectUrnIdx: index('identity_attestations_subject_urn_idx').on(t.subjectIdentityUrn, t.status, t.createdAt),
 }))
 
 // ── Virvi Trust Reputation (Dharma & Karma) ──────────────────────────────────

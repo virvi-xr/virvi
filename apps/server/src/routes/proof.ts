@@ -1,6 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
-import type { AgentDelegationScope, VirviProofArtifact, VirviProofV2PqSignature } from '@virvixr/proof-verify'
+import type {
+  AgentDelegationScope,
+  PeerAttestationCategory,
+  VirviProofArtifact,
+  VirviProofV2PqSignature,
+} from '@virvixr/proof-verify'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
@@ -19,6 +24,14 @@ import {
   revokeIdentityDelegation,
   verifyDelegatedAgentStatementServerAssisted,
 } from '../proof/delegations.js'
+import {
+  getPublicAttestationStatus,
+  listIssuedAttestations,
+  listPublicReceivedAttestations,
+  registerPeerAttestation,
+  revokePeerAttestation,
+  verifyPeerAttestationServerAssisted,
+} from '../proof/attestations.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -1410,6 +1423,120 @@ export default async function proofRoutes(app: FastifyInstance) {
         expectedIssuerIdentity: body.expectedIssuerIdentity,
         expectedAudience: body.expectedAudience,
         expectedScope: body.expectedScope,
+      })
+      return reply.send(result)
+    },
+  )
+
+  // ── Phase 2: Community Peer Attestations (LIV-274) ─────────────────────────
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/attestations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await listIssuedAttestations({
+          userId: request.user.id,
+          identityId: request.params.id,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { attestation?: unknown } }>(
+    '/identities/:id/attestations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await registerPeerAttestation({
+          userId: request.user.id,
+          identityId: request.params.id,
+          attestation: body.attestation ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.delete<{ Params: { id: string; attestationId: string }; Body?: { reason?: string } }>(
+    '/identities/:id/attestations/:attestationId',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokePeerAttestation({
+          userId: request.user.id,
+          identityId: request.params.id,
+          attestationIdOrRowId: request.params.attestationId,
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { handleOrUrn: string } }>(
+    '/profiles/:handleOrUrn/attestations',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await listPublicReceivedAttestations(request.params.handleOrUrn)
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { attestationId: string } }>(
+    '/attestations/:attestationId/status',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const status = await getPublicAttestationStatus(request.params.attestationId)
+        return reply.send(status)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: {
+      attestation?: unknown
+      expectedAttesterIdentity?: string
+      expectedSubjectIdentity?: string
+      expectedCategory?: PeerAttestationCategory
+      expectedContentSha256?: string
+    }
+  }>(
+    '/attestations/verify',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const body = request.body ?? {}
+      const result = await verifyPeerAttestationServerAssisted({
+        attestation: body.attestation ?? body,
+        expectedAttesterIdentity: body.expectedAttesterIdentity,
+        expectedSubjectIdentity: body.expectedSubjectIdentity,
+        expectedCategory: body.expectedCategory,
+        expectedContentSha256: body.expectedContentSha256,
       })
       return reply.send(result)
     },

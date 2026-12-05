@@ -389,6 +389,59 @@ export class VirviClient {
         'GET',
         `/api/v1/proof/transparency/consistency?first=${enc(String(firstSize))}${secondSize !== undefined ? `&second=${enc(String(secondSize))}` : ''}`,
       ),
+    delegationStatus: (delegationId: string): Promise<{
+      delegationId: string
+      identityUrn: string
+      identityHandle: string
+      delegateLabel: string
+      delegateAlgorithm: string
+      delegateKeyFingerprint: string
+      scopes: string[]
+      audience: string
+      grantHash: string
+      status: 'active' | 'revoked' | 'expired'
+      revoked: boolean
+      revokedAt: string | null
+      notBefore: string
+      expiresAt: string
+    }> => this.request('GET', `/api/v1/proof/delegations/${enc(delegationId)}/status`),
+    verifyDelegatedStatement: (params: {
+      statement: Record<string, unknown>
+      expectedIssuerIdentity?: string
+      expectedAudience?: string
+      expectedScope?: string
+    }): Promise<Record<string, unknown>> =>
+      this.request('POST', '/api/v1/proof/delegations/verify', params),
+    attestationStatus: (attestationId: string): Promise<{
+      attestationId: string
+      attesterIdentity: string
+      attesterHandle: string
+      subjectIdentity: string
+      subjectGenesisFingerprint: string
+      category: string
+      attestationHash: string
+      isReputationScore: false
+      status: 'active' | 'revoked' | 'expired'
+      revoked: boolean
+      revokedAt: string | null
+      issuedAt: string
+      expiresAt: string | null
+    }> => this.request('GET', `/api/v1/proof/attestations/${enc(attestationId)}/status`),
+    profileAttestations: (handleOrUrn: string): Promise<{
+      subjectIdentity: string
+      subjectHandle: string
+      subjectGenesisFingerprint: string
+      isReputationScore: false
+      attestations: Array<Record<string, unknown>>
+    }> => this.request('GET', `/api/v1/proof/profiles/${enc(handleOrUrn)}/attestations`),
+    verifyPeerAttestation: (params: {
+      attestation: Record<string, unknown>
+      expectedAttesterIdentity?: string
+      expectedSubjectIdentity?: string
+      expectedCategory?: string
+      expectedContentSha256?: string
+    }): Promise<Record<string, unknown>> =>
+      this.request('POST', '/api/v1/proof/attestations/verify', params),
   }
 }
 
