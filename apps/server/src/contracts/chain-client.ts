@@ -165,6 +165,12 @@ export interface ContractsChainClient {
       deployBlockNumber?: number | null
     },
   ): Promise<SplitHistoryEvent[]>
+  /** Submits a permissionless distribute / waterfallFunds / recoverNonWaterfallFunds call from Virvi's relayer wallet. */
+  executeContractCall?(
+    chain: SplitChain,
+    to: string,
+    calldata: string,
+  ): Promise<{ txHash: string; blockNumber: number }>
 }
 
 const providers = new Map<SplitChain, JsonRpcProvider>()
@@ -929,6 +935,39 @@ const defaultChainClient: ContractsChainClient = {
 
     events.sort((a, b) => b.blockNumber - a.blockNumber)
     return events.slice(0, 50)
+  },
+
+  async executeContractCall(chain, to, calldata) {
+    const key = config.contracts.deployerKey
+    if (!key) {
+      throw new ContractsError(503, 'deployer_not_configured', 'Relayer wallet is not configured for auto-distribution.')
+    }
+    const provider = getProvider(chain)
+    const wallet = new Wallet(key, provider)
+    const target = getAddress(to)
+    const estimated = await provider.estimateGas({ from: wallet.address, to: target, data: calldata })
+    const gasLimit = (estimated * 125n) / 100n
+    const feeData = await provider.getFeeData()
+    const maxPriorityFeePerGas =
+      chain === 'polygon' && feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas < 30n * GWEI
+        ? 30n * GWEI
+        : feeData.maxPriorityFeePerGas ?? undefined
+    const maxFeePerGas =
+      feeData.maxFeePerGas && maxPriorityFeePerGas && feeData.maxFeePerGas < maxPriorityFeePerGas * 2n
+        ? maxPriorityFeePerGas * 2n
+        : feeData.maxFeePerGas ?? undefined
+    const tx = await wallet.sendTransaction({
+      to: target,
+      data: calldata,
+      gasLimit,
+      ...(maxFeePerGas ? { maxFeePerGas } : {}),
+      ...(maxPriorityFeePerGas ? { maxPriorityFeePerGas } : {}),
+    })
+    const receipt = await waitForTxReceipt(provider, tx.hash, 90_000)
+    if (!receipt || receipt.status !== 1) {
+      throw new ContractsError(502, 'auto_distribute_reverted', `Auto-distribute transaction ${tx.hash} reverted on-chain.`)
+    }
+    return { txHash: receipt.hash, blockNumber: Number(receipt.blockNumber) }
   },
 }
 

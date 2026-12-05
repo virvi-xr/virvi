@@ -4250,6 +4250,12 @@ export const splitContracts = pgTable('split_contracts', {
   paybackTokenDecimals: integer('payback_token_decimals'),
   paybackAmountWei: text('payback_amount_wei'),
   paybackAmountDisplay: text('payback_amount_display'),
+  // Auto-Distribute & Incoming Payment Watcher (LIV-275)
+  autoDistribute: boolean('auto_distribute').notNull().default(false),
+  lastAutoDistributeAt: timestamp('last_auto_distribute_at', { withTimezone: true }),
+  lastAutoDistributeTx: text('last_auto_distribute_tx'),
+  lastAutoDistributeError: text('last_auto_distribute_error'),
+  lastKnownBalances: jsonb('last_known_balances').$type<Record<string, string>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

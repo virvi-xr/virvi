@@ -33,6 +33,12 @@ export const NOTIFICATION_GROUPS = [
     description: "Before Decentraland's 4-hour limit stops your stream, when it does, and before your stream key expires",
     kinds: ['dcl_stream_ending', 'dcl_stream_stopped', 'dcl_stream_key_expiring', 'dcl_stream_key_expired'],
   },
+  {
+    id: 'contracts',
+    label: 'Contract payments',
+    description: 'When a split or waterfall contract you receive from gets paid or automatically distributes funds',
+    kinds: ['contract_payment', 'contract_distributed'],
+  },
 ] as const
 
 export type NotificationGroupId = (typeof NOTIFICATION_GROUPS)[number]['id']

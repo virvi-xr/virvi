@@ -21,6 +21,7 @@ import {
   listContractsForUser,
   recommendCollaboratorsForWallets,
   removeContractShareForUser,
+  updateContractSettingsForUser,
 } from '../contracts/service.js'
 import { ContractsError } from '../contracts/validation.js'
 
@@ -99,6 +100,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
         chain?: unknown
         recipients?: unknown
         waterfall?: unknown
+        autoDistribute?: unknown
       }
       const created = await createDraftSplit(
         request.user.id,
@@ -109,6 +111,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
           chain: body.chain,
           recipients: body.recipients,
           waterfall: body.waterfall,
+          autoDistribute: body.autoDistribute,
         },
         request.user.role === 'admin',
       )
@@ -194,6 +197,20 @@ export default async function contractsRoutes(app: FastifyInstance) {
     try {
       const deployed = await retryPaidSplitDeployment(request.params.contractId, request.user.id)
       return reply.send({ deployed: true, ...deployed })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Update owner-controlled runtime settings (e.g., Auto-Distribute toggle)
+  app.patch<{ Params: { contractId: string } }>('/api/contracts/splits/:contractId/settings', pre, async (request, reply) => {
+    if (!UUID_RE.test(request.params.contractId)) {
+      return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
+    }
+    try {
+      const body = (request.body ?? {}) as { autoDistribute?: unknown }
+      const contract = await updateContractSettingsForUser(request.params.contractId, request.user.id, body)
+      return reply.send({ contract })
     } catch (err) {
       return fail(reply, err)
     }

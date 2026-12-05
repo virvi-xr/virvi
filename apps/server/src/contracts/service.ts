@@ -111,6 +111,11 @@ export interface SplitContractSummary {
   recipientsCount: number
   recipients: SplitRecipientView[]
   waterfall: WaterfallMetadataView | null
+  autoDistribute: boolean
+  lastAutoDistributeAt: string | null
+  lastAutoDistributeTx: string | null
+  lastAutoDistributeTxUrl: string | null
+  lastAutoDistributeError: string | null
   quote: ReturnType<typeof splitDeployQuote>
 }
 
@@ -277,6 +282,11 @@ function formatSummary(
       percentDisplay: formatBpsAsPercent(r.percentBps),
     })),
     waterfall,
+    autoDistribute: Boolean(row.autoDistribute),
+    lastAutoDistributeAt: row.lastAutoDistributeAt ? row.lastAutoDistributeAt.toISOString() : null,
+    lastAutoDistributeTx: row.lastAutoDistributeTx ?? null,
+    lastAutoDistributeTxUrl: row.lastAutoDistributeTx ? explorerTxUrl(row.chain, row.lastAutoDistributeTx) : null,
+    lastAutoDistributeError: row.lastAutoDistributeError ?? null,
     quote: splitDeployQuote(row.chain, row.kind),
   }
 }
@@ -288,6 +298,7 @@ export interface CreateDraftSplitInput {
   chain?: unknown
   recipients: unknown
   waterfall?: unknown
+  autoDistribute?: unknown
 }
 
 export async function createDraftSplit(ownerId: string, input: CreateDraftSplitInput, isAdmin: boolean): Promise<SplitContractDetail> {
@@ -345,6 +356,7 @@ export async function createDraftSplit(ownerId: string, input: CreateDraftSplitI
         paybackTokenDecimals: wf?.paybackTokenDecimals ?? null,
         paybackAmountWei: wf ? wf.paybackAmountWei.toString() : null,
         paybackAmountDisplay: wf?.paybackAmountDisplay ?? null,
+        autoDistribute: input.autoDistribute === true,
       })
       .returning()
 
@@ -1010,4 +1022,33 @@ export async function removeContractShareForUser(
   await db
     .delete(splitContractShares)
     .where(and(eq(splitContractShares.contractId, contract.id), eq(splitContractShares.userId, targetUserId)))
+}
+
+/** Owner-only update for runtime settings (e.g., enabling/disabling Virvi Auto-Distribute). */
+export async function updateContractSettingsForUser(
+  contractId: string,
+  ownerUserId: string,
+  input: { autoDistribute?: unknown },
+): Promise<SplitContractDetail> {
+  const [contract] = await db
+    .select()
+    .from(splitContracts)
+    .where(and(eq(splitContracts.id, contractId), eq(splitContracts.ownerId, ownerUserId)))
+    .limit(1)
+  if (!contract) {
+    throw new ContractsError(404, 'contract_not_found', 'Only the contract owner can update contract settings.')
+  }
+  if (typeof input.autoDistribute !== 'boolean') {
+    throw new ContractsError(400, 'invalid_settings', 'autoDistribute must be true or false.')
+  }
+  await db
+    .update(splitContracts)
+    .set({
+      autoDistribute: input.autoDistribute,
+      ...(input.autoDistribute ? { lastAutoDistributeError: null } : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(splitContracts.id, contract.id))
+
+  return getContractDetailForUser(contract.id, ownerUserId)
 }

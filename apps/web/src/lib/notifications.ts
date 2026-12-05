@@ -105,6 +105,30 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     // LIV-248: automatic backups to the owner's storage stopped working
     case 'backup_failed':
       return { text: `Your automatic backup didn't work: ${str(d.error, 'the storage refused it')} Virvi tries again every 3 hours.`, href: '/settings#backups' }
+    // LIV-275: revenue-sharing contract received incoming funds or auto-distributed
+    case 'contract_payment': {
+      const name = str(d.contractName, 'Your split contract')
+      const amount = str(d.amount, 'Funds')
+      const sym = str(d.tokenSymbol, '')
+      const chain = str(d.chainLabel, '')
+      const share = typeof d.estimatedShare === 'string' && d.estimatedShare ? ` (your est. share: ${d.estimatedShare} ${sym})` : ''
+      const contractId = typeof d.contractId === 'string' && d.contractId ? d.contractId : null
+      return {
+        text: `${name} received ${amount}${sym ? ` ${sym}` : ''}${chain ? ` on ${chain}` : ''}${share}`,
+        href: contractId ? `/contracts?id=${contractId}` : '/contracts',
+      }
+    }
+    case 'contract_distributed': {
+      const name = str(d.contractName, 'Your split contract')
+      const amount = str(d.amount, 'Funds')
+      const sym = str(d.tokenSymbol, '')
+      const chain = str(d.chainLabel, '')
+      const contractId = typeof d.contractId === 'string' && d.contractId ? d.contractId : null
+      return {
+        text: `${name} auto-distributed ${amount}${sym ? ` ${sym}` : ''}${chain ? ` on ${chain}` : ''} to beneficiaries`,
+        href: contractId ? `/contracts?id=${contractId}` : '/contracts',
+      }
+    }
   }
   const design = str(d.designName, 'a design')
   const designId = typeof d.designId === 'string' && d.designId ? d.designId : null

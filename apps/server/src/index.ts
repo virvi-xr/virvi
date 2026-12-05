@@ -25,6 +25,7 @@ import { startAnalyticsJobs } from './analytics/jobs.js'
 import { initBus } from './realtime/bus.js'
 import { installProcessErrorHandlers, startErrorJobs } from './errors/jobs.js'
 import { startBeatJobs } from './beats/job.js'
+import { startContractJobs } from './contracts/auto-distribute.js'
 import { startBeatTrackingWatch } from './beats/tracking.js'
 import { startBackupSweep } from './backups/run.js'
 import { startGiveawayJob } from './giveaways/job.js'
@@ -150,6 +151,7 @@ async function main() {
   startStatusJobs()
   startHudNoticeJobs()
   startWebhookJobs()
+  startContractJobs()
   console.log(`[virvi-server] Error reporting: release ${config.release}, Linear filing ${config.linearApiKey && config.linearTeamId ? 'on' : 'off'}`)
   if (config.beats.enabled) {
     startBeatJobs()

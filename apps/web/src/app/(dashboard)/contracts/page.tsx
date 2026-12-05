@@ -101,6 +101,8 @@ function ContractsContent() {
   const [draftName, setDraftName] = useState('')
   const [draftDescription, setDraftDescription] = useState('')
   const [draftChain, setDraftChain] = useState<SplitChain>('polygon')
+  const [draftAutoDistribute, setDraftAutoDistribute] = useState(true)
+  const [togglingAuto, setTogglingAuto] = useState(false)
   const [rows, setRows] = useState<DraftRecipientRow[]>([makeRow('50'), makeRow('50')])
   // Waterfall pay-back-first state (LIV-169)
   const [paybackRawInput, setPaybackRawInput] = useState('')
@@ -417,6 +419,7 @@ function ContractsContent() {
         name: draftName.trim(),
         description: draftDescription.trim(),
         chain: draftChain,
+        autoDistribute: draftAutoDistribute,
         recipients: working.map((r) => ({
           address: r.address,
           percent: r.percent,
@@ -501,6 +504,25 @@ function ContractsContent() {
       setError(err instanceof Error ? err.message : 'Could not delete draft')
     } finally {
       setBusyAction(false)
+    }
+  }
+
+  async function handleToggleAutoDistribute(contractId: string, nextValue: boolean) {
+    setTogglingAuto(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.updateSplitContractSettings(contractId, { autoDistribute: nextValue })
+      setDetail(res.contract)
+      setNotice(
+        nextValue
+          ? 'Auto-Distribute enabled! Virvi will automatically distribute incoming funds once they clear the dust floor.'
+          : 'Auto-Distribute paused. Funds will wait in the contract until someone presses Distribute.',
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update Auto-Distribute setting.')
+    } finally {
+      setTogglingAuto(false)
     }
   }
 
@@ -675,6 +697,11 @@ function ContractsContent() {
                     {detail.shareRole && (
                       <span className="rounded-full border border-emerald-700/80 bg-emerald-950/60 px-2.5 py-0.5 text-xs font-medium text-emerald-200">
                         {detail.shareRole === 'distributor' ? 'Shared · View & Distribute' : 'Shared · View Only'}
+                      </span>
+                    )}
+                    {detail.autoDistribute && (
+                      <span className="rounded-full border border-teal-700/80 bg-teal-950/60 px-2.5 py-0.5 text-xs font-medium text-teal-200">
+                        Auto-Distribute ON
                       </span>
                     )}
                   </div>
@@ -1080,6 +1107,70 @@ function ContractsContent() {
                   >
                     {loadingChain ? 'Refreshing…' : 'Refresh On-Chain'}
                   </button>
+                </div>
+
+                {/* Auto-Distribute Control Bar */}
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-800 bg-gray-950/70 px-4 py-3 text-xs">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-white">Automatic Distribution</span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          detail.autoDistribute
+                            ? 'border-emerald-700 bg-emerald-950/70 text-emerald-300'
+                            : 'border-gray-700 bg-gray-800 text-gray-300'
+                        }`}
+                      >
+                        {detail.autoDistribute ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                    <p className="text-gray-400">
+                      {detail.autoDistribute
+                        ? 'Virvi checks this contract every minute and distributes funds automatically once a token clears the dust floor (1 MANA, $1 USDC, 1 POL, or 0.0005 ETH).'
+                        : 'Turn on to automatically split and send incoming funds to beneficiaries as soon as money hits this contract.'}
+                    </p>
+                    {detail.lastAutoDistributeAt && (
+                      <p className="text-[11px] text-gray-400">
+                        Last auto-payout: {new Date(detail.lastAutoDistributeAt).toLocaleString()}
+                        {detail.lastAutoDistributeTxUrl && detail.lastAutoDistributeTx && (
+                          <>
+                            {' · '}
+                            <a
+                              href={detail.lastAutoDistributeTxUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-300 underline hover:text-white"
+                            >
+                              Tx {shortAddr(detail.lastAutoDistributeTx)} ↗
+                            </a>
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {detail.lastAutoDistributeError && detail.autoDistribute && (
+                      <p className="text-[11px] text-amber-300">
+                        Last auto-payout note: {detail.lastAutoDistributeError}
+                      </p>
+                    )}
+                  </div>
+                  {(detail.role === 'owner' || detail.role === 'both') && (
+                    <button
+                      type="button"
+                      disabled={togglingAuto}
+                      onClick={() => handleToggleAutoDistribute(detail.id, !detail.autoDistribute)}
+                      className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50 ${
+                        detail.autoDistribute
+                          ? 'border border-gray-700 bg-gray-800 text-gray-200 hover:bg-gray-700'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      }`}
+                    >
+                      {togglingAuto
+                        ? 'Saving…'
+                        : detail.autoDistribute
+                          ? 'Turn Off Auto-Distribute'
+                          : 'Enable Auto-Distribute'}
+                    </button>
+                  )}
                 </div>
 
                 {/* Custom ERC-20 token check */}
@@ -1620,6 +1711,22 @@ function ContractsContent() {
                   {(totalBps / 100).toFixed(2)}%
                 </span>
               </div>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-gray-800 bg-gray-950/60 px-4 py-3 text-xs text-gray-200">
+                <input
+                  id="draft-auto-distribute"
+                  type="checkbox"
+                  checked={draftAutoDistribute}
+                  onChange={(e) => setDraftAutoDistribute(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-600 bg-gray-900"
+                />
+                <span>
+                  <strong className="text-white">Auto-distribute funds as soon as money hits this contract</strong>
+                  <span className="mt-0.5 block text-gray-400">
+                    Virvi automatically triggers permissionless payouts once waiting balances clear the dust floor (1 MANA, $1 USDC, 1 POL, or 0.0005 ETH) and notifies beneficiaries. You can toggle this anytime after deploy.
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
@@ -1876,6 +1983,11 @@ function ContractsContent() {
             {c.shareRole && (
               <span className="rounded-full border border-emerald-700/80 bg-emerald-950/60 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
                 {c.shareRole === 'distributor' ? 'Shared · Distribute' : 'Shared · View'}
+              </span>
+            )}
+            {c.autoDistribute && (
+              <span className="rounded-full border border-teal-700/80 bg-teal-950/60 px-2 py-0.5 text-[10px] font-semibold text-teal-200">
+                Auto-Distribute
               </span>
             )}
           </div>

@@ -107,6 +107,11 @@ export interface SplitContractSummary {
   recipientsCount: number
   recipients: SplitRecipientView[]
   waterfall: WaterfallMetadataView | null
+  autoDistribute?: boolean
+  lastAutoDistributeAt?: string | null
+  lastAutoDistributeTx?: string | null
+  lastAutoDistributeTxUrl?: string | null
+  lastAutoDistributeError?: string | null
   quote: SplitDeployQuote
 }
 

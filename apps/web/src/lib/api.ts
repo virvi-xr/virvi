@@ -1568,7 +1568,13 @@ function useRealApi() {
         paybackToken: string
         paybackAmount: string
       }
+      autoDistribute?: boolean
     }) => apiFetch<{ contract: SplitContractDetail }>('/api/contracts/splits', { method: 'POST', body: JSON.stringify(body) }),
+    updateSplitContractSettings: (contractId: string, body: { autoDistribute: boolean }) =>
+      apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}/settings`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
     getSplitContract: (contractId: string) => apiFetch<{ contract: SplitContractDetail }>(`/api/contracts/splits/${contractId}`),
     getSplitContractChain: (contractId: string, tokenAddr?: string) => {
       const qs = tokenAddr?.trim() ? `?token=${encodeURIComponent(tokenAddr.trim())}` : ''

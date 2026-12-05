@@ -296,7 +296,7 @@ describe('notification settings (LIV-30)', () => {
   it('a group turned off is skipped; invitations and moderation notices always arrive', async () => {
     const { notify, notificationSettingsOf, setNotificationGroup } = await import('../src/notifications/notifications.js')
     const u = await createUser()
-    expect((await notificationSettingsOf(u.id)).groups.map((g) => [g.id, g.on])).toEqual([['studio', true], ['scene_updates', true], ['rewards', true], ['linked_events', true], ['dcl_streams', true]])
+    expect((await notificationSettingsOf(u.id)).groups.map((g) => [g.id, g.on])).toEqual([['studio', true], ['scene_updates', true], ['rewards', true], ['linked_events', true], ['dcl_streams', true], ['contracts', true]])
     await setNotificationGroup(u.id, 'rewards', false)
     await setNotificationGroup(u.id, 'scene_updates', false)
     await notify(u.id, 'beat_minted', { beatName: 'Gig' })

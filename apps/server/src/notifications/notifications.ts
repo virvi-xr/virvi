@@ -32,6 +32,9 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   | 'dcl_stream_key_expired'
   // LIV-272: Virvi Proof security alerts (recovery initiated/objected/completed, policy/key changes) — never mutable off
   | 'proof_security_alert'
+  // LIV-275: Split / Waterfall contract received a payment or auto-distributed funds to beneficiaries
+  | 'contract_payment'
+  | 'contract_distributed'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
