@@ -2,7 +2,10 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
+import { useAuth } from '@/lib/auth'
 import { Badge, PrimaryButton } from '@/components/ui'
+import { generateQuickProof, hashBlobSha256Hex, listMyIdentities } from '@/lib/proof'
+import type { ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
 import {
   formatCents, formatCredit, manaBack, paidByReader, paidSummary, REPORT_MAX, refusalMessage, reportCopy, reportOk, revisionActions,
   type FinalizedRevision, type StudioPiece, type WallState,
@@ -120,12 +123,23 @@ function WallChoice({ designId, pieces, wall, onChanged }: { designId: string; p
 
 function PaidRevision({ designId, category, f, onChanged, scene, mine, act }: { designId: string; category: string; f: FinalizedRevision; onChanged: () => Promise<void>; scene?: boolean; mine: boolean; act: boolean }) {
   const api = useApi()
+  const { token } = useAuth()
   const actions = revisionActions(f, new Date())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reporting, setReporting] = useState(false)
   const [text, setText] = useState('')
   const [refunded, setRefunded] = useState<{ refundCents: number; creditedCents: number } | null>(null)
+  const [cosigning, setCosigning] = useState(false)
+  const [cosignResult, setCosignResult] = useState<{
+    filename: string
+    sha256: string
+    proof: VirviProofArtifact
+    securityLevel?: ProofSecurityLevel | null
+    fragmentUrl: string
+  } | null>(null)
+  const [cosignNeedsSetup, setCosignNeedsSetup] = useState(false)
+  const [copiedProof, setCopiedProof] = useState(false)
   const mana = manaBack(f.report)
 
   const run = async (fn: () => Promise<void>) => {
@@ -144,6 +158,47 @@ function PaidRevision({ designId, category, f, onChanged, scene, mine, act }: { 
     const { blob, filename } = await api.downloadStudioPackage(designId, category, f.revision)
     saveBlob(blob, filename)
   })
+
+  const cosignPackage = async () => {
+    if (!token) return
+    setCosigning(true)
+    setError(null)
+    setCosignNeedsSetup(false)
+    try {
+      const { identities } = await listMyIdentities(token)
+      const primary = identities[0]
+      if (!primary) {
+        setCosignNeedsSetup(true)
+        return
+      }
+      const { blob, filename } = await api.downloadStudioPackage(designId, category, f.revision)
+      const sha256 = await hashBlobSha256Hex(blob)
+      const hasPq = primary.credentials.some((c) => c.status === 'active' && c.kind === 'pq_mldsa')
+      const issued = await generateQuickProof(token, {
+        identityId: primary.id,
+        purpose: 'content-authenticity',
+        platform: 'virvi-design-studio',
+        description: `Finalized Virvi Design Studio package (${category}, revision ${f.revision})`,
+        contentSha256: sha256,
+        contentName: filename,
+        contentType: blob.type || 'application/zip',
+        contentBytes: blob.size,
+        ttlSeconds: 300,
+        ...(hasPq ? { version: 2 as const, signatureType: 'hybrid' as const } : { version: 1 as const }),
+      })
+      setCosignResult({
+        filename,
+        sha256,
+        proof: issued.proof,
+        securityLevel: issued.securityLevel,
+        fragmentUrl: issued.fragmentUrl,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to co-sign package with Virvi Proof')
+    } finally {
+      setCosigning(false)
+    }
+  }
 
   const retry = () => run(async () => {
     await api.retryStudioPackage(designId, category, f.revision)
@@ -179,7 +234,17 @@ function PaidRevision({ designId, category, f, onChanged, scene, mine, act }: { 
           )}
           {actions.packaging && <span className="text-gray-400">Packaging…</span>}
           {actions.download && scene && mine && <Link href="/library?tab=mine&type=model" className="text-blue-300 underline">In your Library</Link>}
-          {actions.download && <PrimaryButton type="button" disabled={busy} onClick={download}>Download</PrimaryButton>}
+          {actions.download && <PrimaryButton type="button" disabled={busy || cosigning} onClick={download}>Download</PrimaryButton>}
+          {actions.download && mine && token && (
+            <button
+              type="button"
+              disabled={busy || cosigning}
+              onClick={cosignPackage}
+              className="rounded-md border border-blue-700 bg-blue-950/60 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-900/70 hover:text-white disabled:opacity-50"
+            >
+              {cosigning ? 'Signing…' : 'Co-sign (Virvi Proof)'}
+            </button>
+          )}
           {actions.retry && act && <PrimaryButton type="button" disabled={busy} onClick={retry}>Try again</PrimaryButton>}
           {mine && actions.report === 'open' && !reporting && refunded === null && (
             <button type="button" onClick={() => setReporting(true)} className="text-gray-400 underline hover:text-white">Report a mistake</button>
@@ -216,6 +281,54 @@ function PaidRevision({ designId, category, f, onChanged, scene, mine, act }: { 
       )}
       {mine && mana.note && <p className="mt-2 text-gray-300" role="status">{mana.note}</p>}
       {mine && f.report && reportCopy(f.report.status) && <p className="mt-2 text-gray-300" role="status">{reportCopy(f.report.status)}</p>}
+      {cosignNeedsSetup && (
+        <p className="mt-2 rounded-md border border-blue-800/70 bg-blue-950/40 px-3 py-2 text-xs text-blue-200" role="status">
+          Create a Virvi Proof identity in{' '}
+          <Link href="/proof/manage/" className="underline hover:text-white">
+            Virvi Proof Manage
+          </Link>{' '}
+          first to cryptographically co-sign finalized Design Studio packages.
+        </p>
+      )}
+      {cosignResult && (
+        <div className="mt-3 space-y-2 rounded-lg border border-emerald-800/80 bg-emerald-950/30 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-emerald-200">
+              Package Co-Signed ({cosignResult.securityLevel === 'hybrid_pq' ? 'Hybrid Post-Quantum v2' : 'Virvi Proof v1'})
+            </span>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const proofBlob = new Blob([JSON.stringify(cosignResult.proof, null, 2)], { type: 'application/json' })
+                  saveBlob(proofBlob, `${cosignResult.filename}.virvi-proof.json`)
+                }}
+                className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+              >
+                Download .virvi-proof.json
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(cosignResult.fragmentUrl)
+                  setCopiedProof(true)
+                  setTimeout(() => setCopiedProof(false), 2000)
+                }}
+                className="rounded bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-gray-700"
+              >
+                {copiedProof ? 'Copied link' : 'Copy verify link'}
+              </button>
+            </div>
+          </div>
+          <div className="font-mono text-[11px] text-emerald-100 break-all">
+            {cosignResult.filename} · SHA-256: {cosignResult.sha256}
+          </div>
+          <p className="text-[11px] text-gray-400">
+            Proves your authorized Virvi Proof credential signed this exact package SHA-256 hash. Does not prove human
+            vs. AI authorship or establish legal copyright.
+          </p>
+        </div>
+      )}
       {error && <p className="mt-2 text-amber-300" role="alert">{error}</p>}
     </li>
   )

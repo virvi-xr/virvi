@@ -31,7 +31,7 @@ Make the key in **Settings → API Keys**. It acts as your account, through the 
 | Events | `events.list()`, `events.create({ name, startTime, endTime, timezone })` |
 | Media | `media.list()` |
 | Webhooks | `webhooks.list()`, `webhooks.create(url, events)` (returns the signing secret, once), `webhooks.delete(id)`, `webhooks.test(id)`, `webhooks.deliveries(id)` |
-| Virvi Proof | `proof.handleAvailable(handle)`, `proof.profile(handleOrUrn)`, `proof.manifest(handleOrUrn)`, `proof.artifact(shortCode)`, `proof.requestChallenge(params)`, `proof.getChallenge(code)`, `proof.waitForChallenge(code, opts?)`, `proof.verify(params)` |
+| Virvi Proof | `proof.handleAvailable(handle)`, `proof.profile(handleOrUrn)`, `proof.manifest(handleOrUrn)`, `proof.artifact(shortCode)`, `proof.requestChallenge(params)`, `proof.getChallenge(code)`, `proof.waitForChallenge(code, opts?)`, `proof.verify(params)`, `proof.verifyLocal(proof, verifyProof, opts?)`, `sha256Hex(data)` |
 | Anything else | `request(method, path, body?)` |
 
 `elements.update` with `properties` replaces the item's properties whole, as the API does: read the scene first and send them all.
@@ -89,4 +89,16 @@ if (completed.status === 'fulfilled' && completed.proof) {
 }
 ```
 
-For air-gapped or zero-network offline verification against a saved manifest, use `@virvixr/proof-verify` directly. See [Virvi Proof Format v2](/docs/proof/format-v2/).
+For local cryptographic verification without trusting Virvi's remote boolean (including air-gapped offline checks), pass `@virvixr/proof-verify`'s `verifyProof` into `virvi.proof.verifyLocal(...)`:
+
+```ts
+import { verifyProof } from '@virvixr/proof-verify'
+
+const { result } = await virvi.proof.verifyLocal(completed.proof, verifyProof, {
+  expectedChallenge: challenge.nonce,
+  expectedIdentity: challenge.target.urn,
+  requirePostQuantum: true,
+})
+```
+
+See [Virvi Proof Format v2](/docs/proof/format-v2/).

@@ -148,3 +148,30 @@ test('sha256Hex matches standard NIST vector for strings and Uint8Array', async 
   assert.equal(await sha256Hex('abc'), expected)
   assert.equal(await sha256Hex(new TextEncoder().encode('abc')), expected)
 })
+
+test('virvi.proof.verifyLocal fetches live manifest and delegates verification locally', async () => {
+  const liveManifest = { manifestVersion: 2, identity: { urn: 'urn:virvi:identity:11111111-2222-4333-8444-555555555555' }, credentials: [] }
+  const { f, calls } = fakeFetch([
+    [200, liveManifest],
+    [404, { error: 'identity_not_found', message: 'Not found' }],
+  ])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+  const proof = { version: 2, identity: 'urn:virvi:identity:11111111-2222-4333-8444-555555555555' }
+
+  let receivedOpts = null
+  const fakeLocalVerifier = async (_p, opts) => {
+    receivedOpts = opts
+    return { overallStatus: 'valid', cryptographicallyValid: true }
+  }
+
+  const out = await v.proof.verifyLocal(proof, fakeLocalVerifier, { requirePostQuantum: true })
+  assert.equal(calls[0].url, 'https://api.example/api/v1/proof/profiles/urn%3Avirvi%3Aidentity%3A11111111-2222-4333-8444-555555555555/manifest.json')
+  assert.deepEqual(out.manifest, liveManifest)
+  assert.deepEqual(receivedOpts, { requirePostQuantum: true, manifest: liveManifest })
+  assert.equal(out.result.overallStatus, 'valid')
+
+  // 404 manifest still delegates cleanly to local verifier with manifest omitted
+  const missingOut = await v.proof.verifyLocal(JSON.stringify(proof), fakeLocalVerifier, { requirePostQuantum: true })
+  assert.equal(missingOut.manifest, null)
+  assert.deepEqual(receivedOpts, { requirePostQuantum: true })
+})

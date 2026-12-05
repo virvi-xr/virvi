@@ -741,10 +741,14 @@ export function verifyProofWithServer(input: {
   })
 }
 
-export async function hashFileSha256Hex(file: File): Promise<string> {
-  const buf = await file.arrayBuffer()
+export async function hashBlobSha256Hex(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer()
   const digest = await crypto.subtle.digest('SHA-256', buf)
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function hashFileSha256Hex(file: File): Promise<string> {
+  return hashBlobSha256Hex(file)
 }
 
 export async function hashTextSha256Hex(text: string): Promise<string> {

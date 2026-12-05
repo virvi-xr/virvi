@@ -336,6 +336,38 @@ export class VirviClient {
     },
     verify: (params: ProofVerifyRequest): Promise<ProofVerifyResponse> =>
       this.request<ProofVerifyResponse>('POST', '/api/v1/proof/proofs/verify', params),
+    /**
+     * Fetches the signer's live Public Key Manifest and delegates cryptographic verification locally to
+     * `@virvixr/proof-verify`'s `verifyProof` so your app never trusts a remote boolean.
+     */
+    verifyLocal: async <TResult = unknown, TOptions extends Record<string, unknown> = Record<string, unknown>>(
+      proof: string | Record<string, unknown>,
+      localVerifyProof: (proof: string | Record<string, unknown>, options: TOptions & { manifest?: Record<string, unknown> }) => Promise<TResult>,
+      options: Omit<TOptions, 'manifest'> = {} as Omit<TOptions, 'manifest'>,
+    ): Promise<{ manifest: Record<string, unknown> | null; result: TResult }> => {
+      let identity: string | null = null
+      try {
+        const parsed = typeof proof === 'string' ? JSON.parse(proof) : proof
+        if (parsed && typeof parsed === 'object' && typeof (parsed as { identity?: unknown }).identity === 'string') {
+          identity = (parsed as { identity: string }).identity
+        }
+      } catch {
+        // Let localVerifyProof return INVALID_JSON
+      }
+      let manifest: Record<string, unknown> | null = null
+      if (identity) {
+        try {
+          manifest = await this.proof.manifest(identity)
+        } catch (err) {
+          if (!(err instanceof VirviApiError && err.status === 404)) throw err
+        }
+      }
+      const result = await localVerifyProof(proof, {
+        ...(options as TOptions),
+        ...(manifest ? { manifest } : {}),
+      })
+      return { manifest, result }
+    },
   }
 }
 
