@@ -9,6 +9,7 @@ export function Footer({ onAdvertise }: { onAdvertise: () => void }) {
         {docs && <a href={docs} className="hover:text-white">Docs</a>}
         <a href={summit} className="hover:text-white">Summit</a>
         <a href={ar} className="hover:text-white">AR</a>
+        <a href="/downloads/" className="hover:text-white">Downloads</a>
         <button type="button" onClick={onAdvertise} className="hover:text-white">Advertise</button>
         {discord && <a href={discord} className="hover:text-white">Discord</a>}
         {privacy && <a href={privacy} className="hover:text-white">Privacy</a>}

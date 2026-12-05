@@ -85,6 +85,12 @@ export default function PrivacyPage() {
           <a href="mailto:support@virvi.io" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">support@virvi.io</a>.
         </p>
 
+        <h2>AR app launch news</h2>
+        <p>
+          When you ask on virvi.io/downloads to hear when a Virvi AR app launches, Virvi stores your email address, which apps you chose, and when you agreed. It’s used only to email you once when each of those apps is out, and only Virvi staff see it. If you sign up again with the same email, your new choice replaces the old one. Your IP address is used briefly to limit repeated sign-ups and is not stored. It’s deleted 90 days after the last app you chose launches. To have it deleted sooner, email 
+          <a href="mailto:support@virvi.io" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">support@virvi.io</a>.
+        </p>
+
         <h2 id="deleting-your-data">Deleting your data</h2>
         <p>
           In <strong>Settings</strong>, choose <strong>Delete my visitor data</strong> (or call{' '}

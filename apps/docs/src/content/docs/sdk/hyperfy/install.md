@@ -17,7 +17,7 @@ The **Virvi app** is a small Hyperfy app (a `.hyp` file) that shows one of your 
 2. Under **Your Hyperfy worlds**, choose **Connect a world** and give it a name.
 3. A one-time panel shows the **world key**, a **Download Virvi app (.hyp)** link and the setup steps. Copy the key now: you won't see it again.
 
-The app file is served by the Virvi server at `/api/hyperfy/app.hyp`.
+The app file is served by the Virvi server at `/api/hyperfy/app.hyp`, and you can also download it from [virvi.io/downloads](https://virvi.io/downloads/).
 
 Each connected world is listed with its name, the start of its key and when it was last seen.
 
