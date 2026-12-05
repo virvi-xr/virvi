@@ -417,10 +417,28 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
         headers: { authorization: `Bearer ${jwt}` },
       })
       expect(expRes.statusCode).toBe(200)
+      expect(expRes.headers['cache-control']).toBe('private, no-store')
+      expect(expRes.headers['content-disposition']).toBe('attachment; filename="virvi-contract-MEMENTO-metadata.json"')
       const bundle = expRes.json()
       expect(bundle.contract.address).toBe(MEMENTO_ADDR)
       expect(bundle.files['contract.json'].name).toBe('Roustan Live Memento')
       expect(bundle.files['contract.json'].symbol).toBe('MEMENTO')
+
+      // 3b. Malicious on-chain symbol cannot inject into Content-Disposition filename header
+      const { db } = await import('../src/db/connection.js')
+      const { beatContracts } = await import('../src/db/schema.js')
+      const { eq } = await import('drizzle-orm')
+      await db.update(beatContracts).set({ symbol: 'EVIL"; filename="../pwn.html' }).where(eq(beatContracts.id, saved.id))
+      const sanitizedRes = await app.inject({
+        method: 'GET',
+        url: `/api/beats/contracts/${saved.id}/metadata-export`,
+        headers: { authorization: `Bearer ${jwt}` },
+      })
+      expect(sanitizedRes.statusCode).toBe(200)
+      expect(sanitizedRes.headers['content-disposition']).toBe(
+        'attachment; filename="virvi-contract-EVILfilenamepwnhtml-metadata.json"',
+      )
+      expect(sanitizedRes.headers['cache-control']).toBe('private, no-store')
 
       // 4. BEATs attached to custom/branded contracts are NEVER flagged as retired
       expect(

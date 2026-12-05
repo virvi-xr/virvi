@@ -127,22 +127,30 @@ export default async function contractVaultRoutes(app: FastifyInstance) {
   })
 
   // Public (unauthenticated) verification for Event Prize Pools & shared vaults
-  app.get<{ Params: { token: string } }>('/api/contracts/vaults/public/:token', async (request, reply) => {
-    try {
-      const res = await getPublicCreatorVault(request.params.token)
-      return reply.send(res)
-    } catch (err) {
-      return fail(reply, err)
-    }
-  })
+  app.get<{ Params: { token: string } }>(
+    '/api/contracts/vaults/public/:token',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const res = await getPublicCreatorVault(request.params.token)
+        return reply.header('cache-control', 'no-store').send(res)
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
 
   // Public (unauthenticated) prize pools attached to a Virvi Event
-  app.get<{ Params: { eventId: string } }>('/api/contracts/vaults/by-event/:eventId', async (request, reply) => {
-    try {
-      const pools = await listPublicPrizePoolsForEvent(request.params.eventId)
-      return reply.send({ pools })
-    } catch (err) {
-      return fail(reply, err)
-    }
-  })
+  app.get<{ Params: { eventId: string } }>(
+    '/api/contracts/vaults/by-event/:eventId',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const pools = await listPublicPrizePoolsForEvent(request.params.eventId)
+        return reply.send({ pools })
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
 }

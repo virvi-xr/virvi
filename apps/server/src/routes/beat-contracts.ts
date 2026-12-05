@@ -29,6 +29,10 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
     }
   }
   const pre = { preHandler: [authenticate, requireFullAccount] }
+  const preRpc = {
+    preHandler: [authenticate, requireFullAccount],
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }
 
   const fail = (reply: FastifyReply, err: unknown) => {
     if (err instanceof CustomBeatContractError) {
@@ -38,7 +42,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   }
 
   // Live on-chain contract auto-inspector: detects ERC-1155/ERC-721, capabilities, missing traits, delegation & inventory
-  app.post('/api/beats/contracts/inspect', pre, async (request, reply) => {
+  app.post('/api/beats/contracts/inspect', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const chain = body.chain === undefined ? 'polygon' : body.chain
@@ -59,7 +63,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Generate deterministic EIP-191 ownership verification message for unlinked wallets
-  app.post('/api/beats/contracts/ownership-challenge', pre, async (request, reply) => {
+  app.post('/api/beats/contracts/ownership-challenge', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const chain = body.chain === undefined ? 'polygon' : body.chain
@@ -86,7 +90,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Prepare constructor-encoded bytecode for 1-click customer-owned VirviBrandedBeat deployment from browser wallet
-  app.post('/api/beats/contracts/deploy-prepare', pre, async (request, reply) => {
+  app.post('/api/beats/contracts/deploy-prepare', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const deployment = prepareBrandedBeatDeploy(body)
@@ -97,7 +101,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Verify and register a customer-deployed VirviBrandedBeat contract
-  app.post('/api/beats/contracts/register-deployed', pre, async (request, reply) => {
+  app.post('/api/beats/contracts/register-deployed', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const contract = await registerDeployedBrandedBeat(request.user.id, body)
@@ -128,7 +132,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Re-verify on-chain MINTER_ROLE or setApprovalForAll delegation & vault inventory
-  app.post<{ Params: { id: string } }>('/api/beats/contracts/:id/verify-delegation', pre, async (request, reply) => {
+  app.post<{ Params: { id: string } }>('/api/beats/contracts/:id/verify-delegation', preRpc, async (request, reply) => {
     try {
       return reply.send(await verifyCustomBeatContractDelegation(request.user.id, request.params.id))
     } catch (err) {
@@ -140,8 +144,10 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/beats/contracts/:id/metadata-export', pre, async (request, reply) => {
     try {
       const bundle = await exportContractMetadataBundle(request.user.id, request.params.id)
+      const safeSymbol = (bundle.contract.symbol || 'beat').replace(/[^A-Za-z0-9_-]+/g, '').slice(0, 32) || 'beat'
       return reply
-        .header('content-disposition', `attachment; filename="virvi-contract-${bundle.contract.symbol || 'beat'}-metadata.json"`)
+        .header('cache-control', 'private, no-store')
+        .header('content-disposition', `attachment; filename="virvi-contract-${safeSymbol}-metadata.json"`)
         .send(bundle)
     } catch (err) {
       return fail(reply, err)

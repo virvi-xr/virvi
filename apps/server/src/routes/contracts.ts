@@ -76,7 +76,10 @@ export default async function contractsRoutes(app: FastifyInstance) {
   })
 
   // Resolve a 0x wallet, Decentraland name (.dcl.eth), or ENS name (.eth)
-  app.post('/api/contracts/resolve-recipient', pre, async (request, reply) => {
+  app.post(
+    '/api/contracts/resolve-recipient',
+    { ...pre, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     try {
       const body = (request.body ?? {}) as { input?: unknown }
       const resolved = await resolveSplitRecipientInput(body.input)
@@ -199,7 +202,10 @@ export default async function contractsRoutes(app: FastifyInstance) {
   })
 
   // Retry on-chain deployment if a paid contract hit a transient RPC error
-  app.post<{ Params: { contractId: string } }>('/api/contracts/splits/:contractId/retry-deploy', pre, async (request, reply) => {
+  app.post<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/retry-deploy',
+    { ...pre, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     if (!UUID_RE.test(request.params.contractId)) {
       return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
     }
@@ -396,16 +402,20 @@ export default async function contractsRoutes(app: FastifyInstance) {
   app.get<{
     Params: { token: string }
     Querystring: { token?: string; distributor?: string }
-  }>('/api/contracts/public/share/:token', async (request, reply) => {
-    try {
-      const data = await getPublicSharedContract(
-        request.params.token,
-        request.query.token,
-        request.query.distributor,
-      )
-      return reply.send(data)
-    } catch (err) {
-      return fail(reply, err)
-    }
-  })
+  }>(
+    '/api/contracts/public/share/:token',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const data = await getPublicSharedContract(
+          request.params.token,
+          request.query.token,
+          request.query.distributor,
+        )
+        return reply.header('cache-control', 'no-store').send(data)
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
 }
