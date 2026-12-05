@@ -193,6 +193,39 @@ describe('startVirviDeploy (mode A)', () => {
     const d = await destRow(dest.id)
     expect(d).toMatchObject({ status: 'needs_review', statusDetail: 'Your World changed outside Virvi' })
   })
+  it('replaceLive deploys Virvi\'s own scene over a World that changed outside Virvi, dropping the other build\'s files', async () => {
+    const { user, dest } = await setup()
+    await whenSettled((await startVirviDeploy(dest.id, user.id, { fetch: fetcher })).id)
+    goLive()
+    const other: LiveEntity = {
+      id: 'bafysomeoneelse', pointers: ['0,0', '1,0'],
+      content: [{ file: 'bin/game.js', hash: 'bafygame' }, { file: 'scene.json', hash: 'bafyscene' }],
+      metadata: { display: { title: 'Other build' }, main: 'bin/game.js', scene: { parcels: ['0,0', '1,0'], base: '0,0' } } as unknown as LiveEntity['metadata'],
+    }
+    fake.entities.set(WORLD, [other])
+    await expect(liveBaseFor(await destRow(dest.id))).rejects.toMatchObject({ code: 'needs_review' })
+
+    const dep = await startVirviDeploy(dest.id, user.id, { fetch: fetcher, replaceLive: true })
+    await whenSettled(dep.id)
+    expect((await depRow(dep.id)).status).toBe('deployed')
+    expect(fake.deployed).toHaveLength(2)
+    const sent = fake.deployed[1]
+    const entity = JSON.parse(dec(sent.files.get(sent.entityId)!))
+    const files = entity.content.map((c: { file: string }) => c.file)
+    expect(files).toContain('bin/index.js')
+    expect(files).not.toContain('bin/game.js')
+    expect(entity.metadata.display.title).toBe('Cafe')
+    expect(await destRow(dest.id)).toMatchObject({ status: 'ok', statusDetail: null, lastEntityId: sent.entityId })
+  })
+
+  it('replaceLive refuses a World running the owner\'s own code: Virvi doesn\'t have that code to put back', async () => {
+    const { user, dest } = await setup()
+    await db.update(dclWorldDestinations).set({ lastEntityId: 'bafymine', adopted: true }).where(eq(dclWorldDestinations.id, dest.id))
+    fake.entities.set(WORLD, [{ id: 'bafytheirs', pointers: ['0,0'], content: [], metadata: {} as LiveEntity['metadata'] }])
+    const err = await startVirviDeploy(dest.id, user.id, { fetch: fetcher, replaceLive: true }).catch((e) => e)
+    expect(err).toMatchObject({ status: 409, code: 'cant_replace_own_code' })
+    expect(fake.deployed).toHaveLength(0)
+  })
 })
 
 describe('liveBaseFor', () => {
@@ -245,6 +278,18 @@ describe('prepareSignedDeploy / submitSignedDeploy (mode B)', () => {
     expect((await destRow(dest.id)).lastEntityId).toBe(prep.payload)
     const as = await db.query.analyticsScenes.findFirst({ where: eq(analyticsScenes.locationKey, `world:${WORLD}`) })
     expect((await getActiveSetup(as!.id))?.virviSceneId).toBe(scene.id)
+  })
+
+  it('replaceLive with the owner signing: replaces a World that changed outside Virvi', async () => {
+    const { owner, user, dest } = await setup({ mode: 'sign' })
+    await db.update(dclWorldDestinations).set({ lastEntityId: 'bafymine' }).where(eq(dclWorldDestinations.id, dest.id))
+    fake.entities.set(WORLD, [{ id: 'bafyotherbuild', pointers: ['0,0', '1,0'], content: [{ file: 'bin/game.js', hash: 'bafygame' }], metadata: {} as LiveEntity['metadata'] }])
+    const prep = await prepareSignedDeploy(dest.id, user.id, { fetch: fetcher, replaceLive: true })
+    const done = await submitSignedDeploy(prep.deployment.id, await ownerChain(owner, prep.payload), { fetch: fetcher })
+    expect(done.status).toBe('deployed')
+    expect((await destRow(dest.id))).toMatchObject({ lastEntityId: prep.payload, status: 'ok' })
+    const entity = JSON.parse(dec(fake.deployed[0].files.get(fake.deployed[0].entityId)!))
+    expect(entity.content.map((c: { file: string }) => c.file)).not.toContain('bin/game.js')
   })
 
   it('is expired 241 s after prepare, with nothing uploaded', async () => {

@@ -936,8 +936,8 @@ function useRealApi() {
     submitDclRevoke: (id: string, data: DclSignedSubmission) =>
       apiFetch<{ destination: DclDestination }>(`/api/dcl/destinations/${id}/revoke`, { method: 'POST', body: JSON.stringify(data) }),
     /** Mode virvi answers 202 with just the deployment; mode sign adds the `payload` to sign (then `submitDeploySignature`). */
-    deployDclDestination: (id: string) =>
-      apiFetch<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>(`/api/dcl/destinations/${id}/deploy`, { method: 'POST', userAction: true }),
+    deployDclDestination: (id: string, opts?: { replaceLive?: boolean }) =>
+      apiFetch<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>(`/api/dcl/destinations/${id}/deploy`, { method: 'POST', userAction: true, ...(opts?.replaceLive ? { body: JSON.stringify({ replaceLive: true }) } : {}) }),
     /** 409 `expired`: prepare the deploy again. */
     submitDeploySignature: (deploymentId: string, chain: AuthChain) =>
       apiFetch<{ deployment: DclDeployment }>(`/api/deploy/${deploymentId}/signature`, { method: 'POST', userAction: true, body: JSON.stringify({ chain }) }),

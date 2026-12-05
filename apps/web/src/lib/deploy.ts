@@ -137,3 +137,15 @@ export function mapView(d: Pick<DclDestination, 'kind' | 'lastEntityId' | 'mapSt
   if (d.mapStatus === 'pending') return { line: 'Map data: waiting for Decentraland', tone: 'muted', help }
   return { line: "No map data — Decentraland didn't build a map snapshot for this deploy", tone: 'warning', help }
 }
+
+/**
+ * Whether the World card offers "Replace with Virvi's scene": the live scene changed outside Virvi, Virvi builds this
+ * scene itself (a World running the owner's own Creator Hub code can't be rebuilt by Virvi), and the owner can deploy
+ * (they sign each deploy, or Virvi has permission).
+ */
+export function canReplaceLive(dest: Pick<DclDestination, 'status' | 'adopted' | 'mode' | 'grantedAt'>): boolean {
+  return dest.status === 'needs_review' && !dest.adopted && (dest.mode === 'sign' || !!dest.grantedAt)
+}
+
+/** The confirmation before replacing what's live. */
+export const replaceLivePrompt = (place: string) => `Replace what's live in ${place} with this Virvi scene? The build there now is overwritten.`

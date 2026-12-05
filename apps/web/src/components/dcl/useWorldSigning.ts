@@ -5,7 +5,7 @@ import { useApi, type DclDeployment, type DclDestination } from '@/lib/api'
 import { getBrowserWallet } from '@/lib/auth'
 import type { SignSession } from '@/lib/dcl-sign'
 import { signErrorMessage, signerWallets } from '@/lib/deploy'
-import { deployVirvi, publishSigned, RunError, watchDeployment, type Phase, type RunUpdate } from '@/lib/wizard/run'
+import { deployVirvi, publishSigned, RunError, watchDeployment, type DeployRequest, type Phase, type RunUpdate } from '@/lib/wizard/run'
 
 /** startSignSession authorises its key for 10 minutes; reuse it a little less than that. */
 const SESSION_REUSE_MS = 9 * 60_000
@@ -72,7 +72,7 @@ export function useWorldSigning(dest: SigningDestination | null) {
   }
 
   /** Mode virvi: Virvi signs. Mode sign: the owner signs once, then the same progress until live. */
-  const deploy = async (): Promise<boolean> => {
+  const deploy = async (opts?: DeployRequest): Promise<boolean> => {
     if (!dest) return false
     setView({ ...idle, status: 'running' })
     try {
@@ -80,11 +80,11 @@ export function useWorldSigning(dest: SigningDestination | null) {
       let settled: DclDeployment | null = null
       if (dest.mode === 'virvi') {
         setView((v) => ({ ...v, underway: true }))
-        deploymentId = await deployVirvi(dest.id, api)
+        deploymentId = await deployVirvi(dest.id, api, opts)
       } else {
         const s = await signer()
         if (alive.current) setView((v) => ({ ...v, underway: true }))
-        ;({ deploymentId, settled } = await publishSigned(dest.id, s, api, update))
+        ;({ deploymentId, settled } = await publishSigned(dest.id, s, api, update, opts))
       }
       await watchDeployment(deploymentId, settled, {
         api,

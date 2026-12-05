@@ -155,7 +155,7 @@ export interface RunApi {
   getDclDestination(id: string): Promise<{ destination: DclDestination; lastDeployment: DclDeployment | null }>
   getDclGrant(id: string): Promise<DclGrantRequests>
   submitDclGrant(id: string, data: DclSignedSubmission): Promise<{ destination: DclDestination }>
-  deployDclDestination(id: string): Promise<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>
+  deployDclDestination(id: string, opts?: DeployRequest): Promise<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>
   submitDeploySignature(deploymentId: string, chain: AuthChain): Promise<{ deployment: DclDeployment }>
   getDeployment(id: string): Promise<{ deployment: any }>
   createHyperfyWorld(data: { sceneId: string; name: string }): Promise<{ world: { name: string }; key: string }>
@@ -337,10 +337,13 @@ async function runningDeploy(destinationId: string, api: Pick<RunApi, 'getDclDes
   return lastDeployment
 }
 
+/** `replaceLive`: overwrite what changed outside Virvi with Virvi's scene (the owner chose it on the World card). */
+export type DeployRequest = { replaceLive?: boolean }
+
 /** Mode virvi: starts a deploy (Virvi signs) and returns its id; a deploy already running is followed instead. */
-export async function deployVirvi(destinationId: string, api: Pick<RunApi, 'deployDclDestination' | 'getDclDestination'>): Promise<string> {
+export async function deployVirvi(destinationId: string, api: Pick<RunApi, 'deployDclDestination' | 'getDclDestination'>, opts?: DeployRequest): Promise<string> {
   try {
-    return (await api.deployDclDestination(destinationId)).deployment.id
+    return (await api.deployDclDestination(destinationId, opts)).deployment.id
   } catch (err) {
     if (errorCode(err) !== 'deploy_in_progress') throw err
     return (await runningDeploy(destinationId, api)).id
@@ -356,12 +359,13 @@ export async function publishSigned(
   signer: SignSession,
   api: DeployApi,
   on: (u: RunUpdate) => void = () => {},
+  opts?: DeployRequest,
 ): Promise<{ deploymentId: string; settled: DclDeployment | null }> {
   for (let attempt = 0; ; attempt++) {
     on({ phase: 'packing' })
     let prep: Awaited<ReturnType<RunApi['deployDclDestination']>>
     try {
-      prep = await api.deployDclDestination(destinationId)
+      prep = await api.deployDclDestination(destinationId, opts)
     } catch (err) {
       if (errorCode(err) !== 'deploy_in_progress') throw err
       return { deploymentId: (await runningDeploy(destinationId, api)).id, settled: null }

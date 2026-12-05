@@ -429,3 +429,17 @@ describe('signing helpers (deploy and publish pages)', () => {
       .rejects.toMatchObject({ name: 'RunError', message: 'Decentraland rejected the deploy: too big' })
   })
 })
+
+describe('replacing a build that changed outside Virvi', () => {
+  it('deployVirvi and publishSigned ask the server to replace what is live', async () => {
+    const seen: unknown[] = []
+    const api = {
+      deployDclDestination: async (_id: string, opts?: { replaceLive?: boolean }) => { seen.push(opts); return { deployment: { id: 'dep-r', sceneId: 's', status: 'building' } } },
+      getDclDestination: async () => ({ lastDeployment: null }),
+    } as any
+    await deployVirvi('d1', api, { replaceLive: true })
+    await publishSigned('d1', { sign: () => [] } as any, api, () => {}, { replaceLive: true })
+    await deployVirvi('d1', api)
+    expect(seen).toEqual([{ replaceLive: true }, { replaceLive: true }, undefined])
+  })
+})

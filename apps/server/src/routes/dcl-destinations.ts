@@ -15,7 +15,7 @@
  * POST   /api/dcl/destinations/:id/parcel-grant/check — Genesis City: read the rights fresh; Virvi deploys once it is an operator
  * GET    /api/dcl/destinations/:id/parcel-grant/revoke — Genesis City: the transactions that remove Virvi again
  * POST   /api/dcl/destinations/:id/parcel-grant/revoke/check — Genesis City: back to browser signing once Virvi is gone
- * POST   /api/dcl/destinations/:id/deploy        — deploy now (mode A: Virvi signs; mode B: returns what to sign)
+ * POST   /api/dcl/destinations/:id/deploy        — deploy now (mode A: Virvi signs; mode B: returns what to sign); { replaceLive: true } overwrites a build that changed outside Virvi
  * POST   /api/deploy/:id/signature               — mode B: the owner's signature for a prepared deploy
  * POST   /api/dcl/destinations/:id/rebase        — "Use the live version": accept the World's (or the parcels') current scene
  * GET    /api/scenes/:sceneId/dcl/destinations — the deploy page: the scene's destinations, and set-up Worlds it can adopt
@@ -716,12 +716,13 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ revoked: true, destination: await reload(dest.id) })
   }))
 
-  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/deploy', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { replaceLive?: unknown } | null }>('/api/dcl/destinations/:id/deploy', async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     await requireOwner(request.user.id, dest)
     // On Genesis City parcels a moved, added or removed model is worth a deploy by itself: it updates the map and the
-    // distant view (LIV-135). A World has neither, so there it isn't.
-    const opts = { placementsDrift: dest.kind === 'parcels' }
+    // distant view (LIV-135). A World has neither, so there it isn't. `replaceLive`: the owner chose to overwrite what
+    // changed outside Virvi with Virvi's scene.
+    const opts = { placementsDrift: dest.kind === 'parcels', replaceLive: request.body?.replaceLive === true }
     const noteDeploy = (deploymentId: string) => dest.sceneId
       ? recordSceneActivity(dest.sceneId, requestActor(request.user), 'deploy.started', { type: 'destination', id: dest.id, name: dest.worldName ?? `parcel ${dest.base}` }, { deploymentId, signed: dest.mode !== 'virvi' })
       : Promise.resolve()

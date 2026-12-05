@@ -529,6 +529,21 @@ describe('World destination routes', () => {
       expect(worlds.deployed).toHaveLength(1)
     })
 
+    it('replaceLive: true replaces a World that changed outside Virvi; without it the deploy stops for review', async () => {
+      const { scene } = await createScene(user)
+      const dest = await insertDest(scene.id, { mode: 'virvi', grantedAt: new Date(), lastEntityId: 'bafymine' })
+      worlds.entities.set(WORLD, [{ id: 'bafyotherbuild', pointers: dest.parcels, content: [], metadata: {} as never }])
+      const plain = await req('POST', `/api/dcl/destinations/${dest.id}/deploy`, {})
+      await whenSettled(plain.json().deployment.id)
+      expect(worlds.deployed).toHaveLength(0)
+      expect((await destRow(dest.id)).status).toBe('needs_review')
+      const res = await req('POST', `/api/dcl/destinations/${dest.id}/deploy`, { replaceLive: true })
+      expect(res.statusCode).toBe(202)
+      await whenSettled(res.json().deployment.id)
+      expect(worlds.deployed).toHaveLength(1)
+      expect(await destRow(dest.id)).toMatchObject({ status: 'ok', lastEntityId: worlds.deployed[0].entityId })
+    })
+
     it('mode sign: prepare, then the owner signature deploys it', async () => {
       const { scene } = await createScene(user)
       const dest = await insertDest(scene.id, { mode: 'sign' })

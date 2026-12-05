@@ -4,7 +4,7 @@
 // yourself again (free), and the optional operator grant.
 import { useEffect, useState } from 'react'
 import { useApi, type DclDeployment, type DclDestination } from '@/lib/api'
-import { deploymentStatusLabel, destinationLocation, formatDateTime, modeLabel, signErrorMessage, statusView } from '@/lib/deploy'
+import { canReplaceLive, deploymentStatusLabel, destinationLocation, formatDateTime, modeLabel, replaceLivePrompt, signErrorMessage, statusView } from '@/lib/deploy'
 import { placeLabel, SIGNERS_UNKNOWN_NOTE } from '@/lib/import'
 import { jumpInUrl, progressLines } from '@/lib/wizard/run'
 import { Badge, ConfirmAction } from '@/components/ui'
@@ -79,6 +79,14 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
     onChanged(dest)
     load()
   }
+  // The live scene changed outside Virvi and the owner wants Virvi's scene back there, overwriting it
+  const replaceLive = async () => {
+    setError(null)
+    setNotice(null)
+    await signing.deploy({ replaceLive: true })
+    onChanged(dest)
+    load()
+  }
 
   return (
     <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
@@ -131,6 +139,17 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
             className={secondary}
           >
             Use the live version
+          </ConfirmAction>
+        )}
+        {canReplaceLive(dest) && (
+          <ConfirmAction
+            disabled={running}
+            confirmLabel="Replace it"
+            prompt={replaceLivePrompt(placeLabel(loc))}
+            onConfirm={replaceLive}
+            className={secondary}
+          >
+            Replace with Virvi&apos;s scene
           </ConfirmAction>
         )}
       </div>

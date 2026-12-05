@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { WrongWalletError } from './dcl-sign'
-import { deploymentSummary, destinationHistory, mapView, modeLabel, pendingLine, publishCopy, signErrorMessage, signerWallets, statusView, destinationLocation } from './deploy'
+import { canReplaceLive, replaceLivePrompt, deploymentSummary, destinationHistory, mapView, modeLabel, pendingLine, publishCopy, signErrorMessage, signerWallets, statusView, destinationLocation } from './deploy'
 
 describe('pendingLine', () => {
   it('counts the models waiting to go live', () => {
@@ -133,5 +133,19 @@ describe('mapView (LIV-135)', () => {
     expect(mapView(d())?.help).toMatch(/Worlds don't have a satellite map/)
     expect(mapView(d({ kind: 'parcels' }))?.help).toMatch(/re-captures/)
     expect(mapView(d({ kind: 'parcels' }))?.help).not.toMatch(/Worlds don't/)
+  })
+})
+
+describe('replacing a build that changed outside Virvi', () => {
+  const base = { status: 'needs_review', adopted: false, mode: 'virvi', grantedAt: '2026-12-01T00:00:00Z', worldName: 'cafe.dcl.eth' } as const
+  it('is offered only when the World changed outside Virvi, the scene is Virvi-built, and the owner can deploy', () => {
+    expect(canReplaceLive(base as any)).toBe(true)
+    expect(canReplaceLive({ ...base, mode: 'sign', grantedAt: null } as any)).toBe(true)
+    expect(canReplaceLive({ ...base, status: 'ok' } as any)).toBe(false)
+    expect(canReplaceLive({ ...base, adopted: true } as any)).toBe(false)
+    expect(canReplaceLive({ ...base, grantedAt: null } as any)).toBe(false)
+  })
+  it('says what is lost', () => {
+    expect(replaceLivePrompt('cafe.dcl.eth')).toBe("Replace what's live in cafe.dcl.eth with this Virvi scene? The build there now is overwritten.")
   })
 })

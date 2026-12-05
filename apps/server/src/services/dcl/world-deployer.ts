@@ -143,6 +143,19 @@ export interface DeployOptions {
   fetch?: ModelFetcher
   /** LIV-135 part 1: the placements snapshot drifted from the live one, so it alone is a change (the daily sweep). */
   placementsDrift?: boolean
+  /**
+   * The owner chose to replace what's live (it changed outside Virvi) with Virvi's scene: skip the changed-outside
+   * check and build the scene fresh, so nothing of the other build stays. Only for scenes Virvi builds itself.
+   */
+  replaceLive?: boolean
+}
+
+/** A World or parcels running the owner's own code can't be replaced: Virvi doesn't have that code. */
+const CANT_REPLACE_OWN_CODE =
+  "This scene runs your own Creator Hub code, which Virvi doesn't have, so it can't put it back. Deploy it again from the Creator Hub, then use the live version here."
+
+function assertReplaceable(dest: Destination, opts: DeployOptions) {
+  if (opts.replaceLive && dest.adopted && !dest.pendingImportId) throw new DeployerError(409, 'cant_replace_own_code', CANT_REPLACE_OWN_CODE)
 }
 
 /** How to recreate one new file of a prepared deployment. */
@@ -170,6 +183,8 @@ export interface SignedBundle {
   baseEntityId: string | null
   /** The scene import this deployment deploys, if any. */
   importId?: string | null
+  /** The owner chose to replace what was live (it changed outside Virvi): submit builds on whatever is live then. */
+  replaceLive?: boolean
 }
 
 async function loadDestination(id: string): Promise<Destination> {
@@ -421,7 +436,7 @@ async function sceneCodeFor(sceneId: string): Promise<(SceneCodeBundle & { key: 
   return { version: v.version, bundle: new Uint8Array(obj.body.buffer, obj.body.byteOffset, obj.body.byteLength), key: v.bundleKey! }
 }
 
-async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string; codeKey?: string }> {
+async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false, replaceLive = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string; codeKey?: string }> {
   if (dest.pendingImportId) {
     // An import replaces whatever is live (deployed outside Virvi too); the live entity is still what it builds on
     const prefix = await pendingImportPrefix(dest)
@@ -440,12 +455,13 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
     const pointers = dest.kind === 'parcels' ? dest.parcels : undefined
     return { assembled: await assembleImported({ files, metadata, timestamp, models, fetch, pointers, placements }), baseEntityId: live?.id ?? null, storedPrefix: prefix }
   }
-  const live = await liveBaseFor(dest)
+  // Replacing what's live: no changed-outside check, and a fresh build, so nothing of the other build stays
+  const live = replaceLive ? await liveAt(dest) : await liveBaseFor(dest)
   const models = await modelsInScene(dest.sceneId)
   const placements = await placementsInScene(dest.sceneId)
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { name: true } })
   const code = await sceneCodeFor(dest.sceneId)
-  if (dest.lastEntityId == null && !dest.adopted) {
+  if ((dest.lastEntityId == null || replaceLive) && !dest.adopted) {
     const metadata = wizardSceneJson({
       title: scene?.name ?? worldOf(dest), world: worldOf(dest), base: dest.base, parcels: dest.parcels,
       spawn: dest.spawn ?? defaultSpawn(dest.parcels),
@@ -711,6 +727,7 @@ export async function startVirviDeploy(destinationId: string, by: string | null,
   const signer = virviSignerFor(dest.kind)
   if (!signer) throw new DeployerError(503, 'virvi_deploys_unavailable', 'Virvi deploys are not available right now')
   if (dest.mode !== 'virvi' || !dest.grantedAt) throw new DeployerError(409, 'not_granted', say(dest, 'Virvi has no deploy permission on this World', 'Virvi has no deploy permission on these parcels'))
+  assertReplaceable(dest, opts)
   await assertFits(dest)
 
   // One at a time per destination (double clicks, a route racing the sweep): the lock serialises check + insert.
@@ -743,7 +760,7 @@ async function runVirviDeploy(
   let signing = false
   try {
     const started = Date.now()
-    const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift)
+    const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive)
     if (!packed.assembled.changed) {
       const err = await nothingToDeploy(dest, packed.assembled)
       await markFailed(deploymentId, err, undefined, { assetBundle: noopBundle(packed) })
@@ -810,9 +827,10 @@ export async function prepareSignedDeploy(
   opts: DeployOptions = {},
 ): Promise<{ deployment: Deployment; payload: string; expiresAt: string }> {
   const dest = await loadDestination(destinationId)
+  assertReplaceable(dest, opts)
   await assertFits(dest)
   const started = Date.now()
-  const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift)
+  const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive)
   if (!packed.assembled.changed) {
     const err = await nothingToDeploy(dest, packed.assembled)
     // Record what was refused so the sweep keeps the destination held on it (mode A's row does the same).
@@ -838,6 +856,7 @@ export async function prepareSignedDeploy(
     metadataJson: JSON.stringify(a.metadata),
     baseEntityId: packed.baseEntityId,
     importId: dest.pendingImportId,
+    ...(opts.replaceLive ? { replaceLive: true } : {}),
   }
   const deployment = await db.transaction(async (tx) => {
     const [row] = await tx.insert(sceneDeployments).values({
@@ -923,7 +942,8 @@ export async function submitSignedDeploy(deploymentId: string, chain: AuthChain,
 
   let live = false
   try {
-    const base = bundle.importId ? await liveAt(dest) : await liveBaseFor(dest)
+    // An import or a chosen replace builds on whatever is live; anything else stops if the World changed outside Virvi
+    const base = bundle.importId || bundle.replaceLive ? await liveAt(dest) : await liveBaseFor(dest)
     if ((base?.id ?? null) !== bundle.baseEntityId) {
       throw new DeployerError(409, 'stale', bundle.importId
         ? say(dest, IMPORT_STALE, IMPORT_STALE_PARCELS)

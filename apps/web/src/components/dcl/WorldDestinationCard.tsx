@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi, type DclDeployment, type DclDestination, type DclPendingModel } from '@/lib/api'
 import {
-  deploymentStatusLabel, deploymentSummary, formatDateTime, modeLabel, pendingLine, signErrorMessage, statusView,
+  canReplaceLive, deploymentStatusLabel, deploymentSummary, replaceLivePrompt, formatDateTime, modeLabel, pendingLine, signErrorMessage, statusView,
 } from '@/lib/deploy'
 import { errorCode, grantVirvi, jumpInUrl, progressLines, revokeVirvi } from '@/lib/wizard/run'
 import { disconnectedNotice, disconnectFromCardPrompt } from '@/lib/world-disconnect'
@@ -116,6 +116,14 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
     onChanged(dest)
     load()
   }
+  // The live scene changed outside Virvi and the owner wants Virvi's scene back there, overwriting it
+  const replaceLive = async () => {
+    setError(null)
+    setNotice(null)
+    await signing.deploy({ replaceLive: true })
+    onChanged(dest)
+    load()
+  }
 
   const status = statusView(dest)
   const granted = dest.mode === 'virvi' && !!dest.grantedAt
@@ -219,6 +227,17 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
             className={secondary}
           >
             Use the live version
+          </ConfirmAction>
+        )}
+        {canReplaceLive(dest) && (
+          <ConfirmAction
+            disabled={running}
+            confirmLabel="Replace it"
+            prompt={replaceLivePrompt(dest.worldName)}
+            onConfirm={replaceLive}
+            className={secondary}
+          >
+            Replace with Virvi&apos;s scene
           </ConfirmAction>
         )}
         {canDisconnect && (
