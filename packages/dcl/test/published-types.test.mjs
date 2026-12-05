@@ -46,7 +46,7 @@ test('the bundle has one placements module, behind both placeDeployedModels and 
   assert.match(js, /^export \{[^}]*\bcreateVirvi\b[^}]*\}/m)
 })
 
-test('a Decentraland scene with only @dcl/sdk type-checks against the packed package', { timeout: 180_000 }, () => {
+test('a Decentraland scene with only @dcl/sdk type-checks against the packed package, its Creator Hub script and the item', { timeout: 180_000 }, () => {
   const scene = sceneWithPackedPackage()
   fs.mkdirSync(path.join(scene, 'src'))
   fs.writeFileSync(path.join(scene, 'src/index.ts'), [
@@ -59,6 +59,9 @@ test('a Decentraland scene with only @dcl/sdk type-checks against the packed pac
     '  void placed',
     '}',
   ].join('\n'))
+  // The Creator Hub script `install` copies, and the Virvi Manager item (which imports its own bundle, not the package)
+  fs.copyFileSync(path.join(PKG, 'creator-hub', 'VirviManager.ts'), path.join(scene, 'src', 'VirviManager.ts'))
+  fs.cpSync(path.join(PKG, 'creator-hub-item', 'virvi_manager'), path.join(scene, 'src', 'item'), { recursive: true })
   fs.writeFileSync(path.join(scene, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { strict: true, noEmit: true },
     include: ['src/**/*.ts'],

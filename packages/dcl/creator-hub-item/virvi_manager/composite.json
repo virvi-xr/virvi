@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "name": "core::GltfContainer",
+      "data": {
+        "0": {
+          "json": {
+            "src": "{assetPath}/beacon.glb",
+            "visibleMeshesCollisionMask": 0,
+            "invisibleMeshesCollisionMask": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "core-schema::Name",
+      "data": {
+        "0": {
+          "json": {
+            "value": "Virvi Manager"
+          }
+        }
+      }
+    },
+    {
+      "name": "asset-packs::Script",
+      "data": {
+        "0": {
+          "json": {
+            "value": [
+              {
+                "path": "{assetPath}/VirviManager.ts",
+                "priority": 0,
+                "layout": "{\"params\": {\"sceneId\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}, \"env\": {\"type\": \"string\", \"optional\": true, \"value\": \"prod\"}, \"serverUrl\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}, \"wssUrl\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}, \"enableHud\": {\"type\": \"boolean\", \"optional\": true, \"value\": true}, \"enableAnalytics\": {\"type\": \"boolean\", \"optional\": true, \"value\": true}, \"showBeacon\": {\"type\": \"boolean\", \"optional\": true, \"value\": false}, \"debug\": {\"type\": \"boolean\", \"optional\": true, \"value\": false}}, \"actions\": [{\"methodName\": \"connect\", \"description\": \"Connects the scene to Virvi (it connects on its own when the scene starts)\", \"params\": {}}, {\"methodName\": \"disconnect\", \"description\": \"Disconnects from Virvi until Connect is called\", \"params\": {}}, {\"methodName\": \"toggleHud\", \"description\": \"Shows or hides the Virvi HUD panel\", \"params\": {}}, {\"methodName\": \"switchPreset\", \"description\": \"Makes a Virvi preset live for everyone (hosts, co-hosts and editors only)\", \"params\": {\"presetId\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}}}, {\"methodName\": \"claimGiveaway\", \"description\": \"Enters the visitor who triggered it into a Virvi giveaway\", \"params\": {\"giveawayId\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}}}, {\"methodName\": \"sendMessage\", \"description\": \"Sends a multiplayer message to everyone in the scene\", \"params\": {\"messageId\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}, \"data\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}}}, {\"methodName\": \"recordAction\", \"description\": \"Records a named interaction in the scene's Virvi analytics\", \"params\": {\"actionName\": {\"type\": \"string\", \"optional\": true, \"value\": \"\"}}}]}"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

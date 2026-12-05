@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "properties": {
+    "value": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "serializationType": "utf8-string"
+          },
+          "priority": {
+            "type": "number",
+            "serializationType": "float32"
+          },
+          "layout": {
+            "type": "string",
+            "serializationType": "optional",
+            "optionalJsonSchema": {
+              "type": "string",
+              "serializationType": "utf8-string"
+            }
+          }
+        },
+        "serializationType": "map"
+      },
+      "serializationType": "array"
+    }
+  },
+  "serializationType": "map"
+}

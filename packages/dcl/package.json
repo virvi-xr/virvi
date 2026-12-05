@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist .turbo",
     "prepublishOnly": "pnpm run bundle && pnpm test",
-    "test": "node --import ./test/ts-resolve.mjs --test test/*.test.mjs"
+    "test": "node --import ./test/ts-resolve.mjs --test test/*.test.mjs",
+    "item": "pnpm run bundle && node creator-hub-item/build-item.mjs"
   },
   "peerDependencies": {
     "@dcl/sdk": ">=7.26.0"

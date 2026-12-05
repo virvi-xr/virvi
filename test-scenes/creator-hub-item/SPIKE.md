@@ -13,3 +13,9 @@
   - No evaluation errors.
 - **Admin Tools:** Virvi adds its HUD with `ReactEcsRenderer.addUiRenderer` (never `setUiRenderer`), so it doesn't replace a scene's or Admin Tools' UI.
 - **Not tested:** a live run inside the Creator Hub app or a desktop explorer. That's the owner's check before submission.
+
+## Using this scene
+
+`node add-item.mjs [env]` copies the real item from `packages/dcl/creator-hub-item/virvi_manager/` into
+`assets/asset-packs/virvi_manager/` and writes `main.composite` the way Creator Hub does when the item is dragged in.
+The env defaults to `staging`. Then run `npm install` and `npx sdk-commands build`, or `start` to preview it.

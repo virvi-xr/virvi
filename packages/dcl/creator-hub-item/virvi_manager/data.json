@@ -1,0 +1,17 @@
+{
+  "id": "e0132a2c-3804-43bf-8c1b-c581ab4f295b",
+  "name": "Virvi Manager",
+  "category": "utils",
+  "tags": [
+    "virvi",
+    "events",
+    "media",
+    "streaming",
+    "analytics",
+    "giveaways",
+    "hud",
+    "manager"
+  ],
+  "description": "Connects your scene to Virvi to run videos, streams, events, giveaways and analytics from the Virvi dashboard or an in-world HUD.",
+  "author": "Virvi"
+}

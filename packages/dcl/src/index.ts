@@ -53,13 +53,20 @@ type Entity = any
 /** One per scene runtime, shared by every Virvi Manager in the scene. */
 const registry: ManagerDeps<Entity>['registry'] = { active: null }
 
-/** The item's beacon: a child of the host, so hiding it never hides a model the script is attached to. */
+/**
+ * The item's beacon. The Virvi Manager item's root carries `beacon.glb` (so it shows in the editor): that mesh shows
+ * only when showBeacon is on. A script attached to any other entity never hides it; with showBeacon on, it gets a
+ * small marker as a child.
+ */
 function beacon(host: Entity, o: { src?: string; visible: boolean }): void {
+  if (o.src && GltfContainer.getOrNull(host)?.src === o.src) {
+    VisibilityComponent.createOrReplace(host, { visible: o.visible })
+    return
+  }
+  if (!o.visible) return
   const child = engine.addEntity()
-  Transform.create(child, { parent: host })
-  if (o.src) GltfContainer.create(child, { src: o.src })
-  else MeshRenderer.setBox(child)
-  VisibilityComponent.create(child, { visible: o.visible })
+  Transform.create(child, { parent: host, scale: { x: 0.3, y: 0.3, z: 0.3 } })
+  MeshRenderer.setBox(child)
 }
 
 const deps: ManagerDeps<Entity> = {
@@ -140,7 +147,7 @@ export class VirviSmartItem {
 // Creator Hub (SDK7 Script component)
 // ---------------------------------------------------------------------------
 
-export type VirviManagerOptions = Partial<VirviSmartItemProps> & Pick<ManagerOptions, 'hudIconSrc' | 'beaconSrc' | 'distribution'> & {
+export type VirviManagerOptions = Partial<Omit<VirviSmartItemProps, 'env'>> & Pick<ManagerOptions, 'hudIconSrc' | 'beaconSrc' | 'distribution'> & {
   /** Free text from Creator Hub; dev, staging or prod. */
   env?: string
 }
