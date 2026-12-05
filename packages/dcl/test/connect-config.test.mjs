@@ -15,3 +15,30 @@ test('the smart item passes scene, HUD and a custom server through', () => {
   })
   assert.equal('sceneId' in smartItemConfig({ ...base, sceneId: '', enableAnalytics: true }), false)
 })
+
+import { normaliseEnv } from '../src/connect-config.ts'
+
+test('env normalisation', () => {
+  assert.deepEqual(normaliseEnv('Staging'), { env: 'staging', warning: null })
+  assert.deepEqual(normaliseEnv('production'), { env: 'prod', warning: null })
+  assert.deepEqual(normaliseEnv(' dev '), { env: 'dev', warning: null })
+  assert.deepEqual(normaliseEnv(''), { env: 'prod', warning: null })
+  assert.deepEqual(normaliseEnv('prd'), { env: 'prod', warning: '[Virvi] Unknown env "prd", using prod.' })
+})
+
+test('split websocket host', () => {
+  const c = smartItemConfig({ ...base, serverUrl: 'https://a.example', wssUrl: 'wss://b.example', enableAnalytics: true })
+  assert.equal(c.apiUrl, 'https://a.example')
+  assert.equal(c.wssUrl, 'wss://b.example')
+})
+
+test('virvi.io is blank', () => {
+  for (const serverUrl of ['https://virvi.io', 'https://virvi.io/', ' https://virvi.io ']) {
+    assert.equal('apiUrl' in smartItemConfig({ ...base, serverUrl, enableAnalytics: true }), false)
+  }
+})
+
+test('debug passes through', () => {
+  assert.equal(smartItemConfig({ ...base, enableAnalytics: true, debug: true }).debug, true)
+  assert.equal('debug' in smartItemConfig({ ...base, enableAnalytics: true }), false)
+})

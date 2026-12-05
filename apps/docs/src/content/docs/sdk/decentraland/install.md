@@ -115,7 +115,7 @@ Import both functions from `@virvixr/dcl`, and `await` the first before calling 
 | `env` | `'prod'` | `'prod'` (`https://api.virvi.io`), `'staging'` or `'dev'` (`http://localhost:3010`) |
 | `apiUrl` | from `env` | Your server's HTTP address. For self-hosted Virvi |
 | `wssUrl` | from `env` | Your server's WebSocket address. Set it whenever you set `apiUrl` |
-| `sceneId` | from `scene.json` | The Virvi scene to show. Without it, Virvi asks the server what the player gets at this location |
+| `sceneId` | none | The Virvi scene to show, as content only (see below). Without it, Virvi asks the server what the player gets at this location |
 | `enableHud` | `true` | `false` hides the management HUD |
 | `analytics` | `true` | `false` turns automatic analytics off |
 | `debug` | off | `true`, or a list of areas, for debug logging |
@@ -128,11 +128,13 @@ const virvi = await createVirvi({
 })
 ```
 
-Editing in-world needs Virvi set up at the scene's location. A `sceneId` set here or in `scene.json` still shows that scene's content anywhere, but you can edit it from the HUD only where it's the scene set up at that parcel or World. Anywhere else the HUD shows "Set up Virvi at this location to edit".
+**Leave `sceneId` out unless you only want to show content.** With a `sceneId`, the scene shows that Virvi scene's content anywhere, and its team gets the HUD's Stats tab, but never in-world editing, roles or media tools. Where the scene isn't set up at that parcel or World, the HUD also says "Set up Virvi at this location to edit". To edit in-world, leave `sceneId` out and set Virvi up at the location from the HUD.
+
+**One Virvi per scene.** Call `createVirvi` once. A Virvi Manager added in Creator Hub to a scene whose code already calls `createVirvi` doesn't start a second one.
 
 ### Scene metadata
 
-You can put the scene ID in `scene.json` instead:
+Scenes the Virvi dashboard builds carry their scene ID in `scene.json`, and Virvi sends it when it signs in. It doesn't stand in for the `sceneId` option above:
 
 ```json
 {
@@ -162,25 +164,43 @@ export async function main() {
 
 - With only `apiUrl`, the WebSocket still goes to virvi.io. Always set `wssUrl` too.
 - `npx @virvixr/dcl sync --server https://virvi.example.com` syncs models from your server.
-- In Creator Hub, fill in the VirviManager script's **serverUrl** field. It derives the WebSocket address from it (`https` becomes `wss`).
+- In Creator Hub, fill in the Virvi Manager's **serverUrl** field. It derives the WebSocket address from it (`https` becomes `wss`), unless you also fill in **wssUrl**.
 - Sign-ins are verified with Decentraland's signed fetch. In a local preview (`localhost`), a non-cloud server can also accept unverified sign-ins when `ALLOW_UNVERIFIED_PLATFORM_AUTH=true`. Never set that on a public server.
 
 ## Creator Hub
 
-1. In a terminal in your scene folder, run `npm install @virvixr/dcl`, then `npx @virvixr/dcl install`.
-2. In Creator Hub, add an entity (for example "Virvi Manager"), add a **Script** component, and pick `VirviManager.ts`.
-3. Fill in the fields, or leave them:
+**Easiest:** download **Virvi Manager** from [virvi.io/downloads](https://virvi.io/downloads/), unzip it into Creator Hub's Custom Items folder, click Refresh in the Custom Items tab, and drag it into your scene. It carries its own copy of this package, so no terminal is needed. To update it, download the newest one and replace the item; the HUD tells your team when a newer one is out.
+
+**With npm:** in a terminal in your scene folder, run `npm install @virvixr/dcl`, then `npx @virvixr/dcl install`. In Creator Hub, add an entity (for example "Virvi Manager"), add a **Script** component, and pick `VirviManager.ts`. An edited `VirviManager.ts` is left alone by `install` unless you pass `--force`; the script an older release installed, unedited, is updated.
+
+Fill in the fields, or leave them:
 
 | Field | Default | Meaning |
 |---|---|---|
-| sceneId | blank | Virvi scene ID. Blank: set the scene up from the in-world HUD |
-| env | `prod` | `prod`, `staging` or `dev` |
+| sceneId | blank | Blank: set the scene up from the in-world HUD (needed for in-world editing). A Virvi scene ID shows that scene's content only (see [Configuration](#configuration)) |
+| env | `prod` | `prod`, `staging` or `dev`. Anything else runs against `prod` and logs a warning |
 | serverUrl | blank | Only for self-hosted Virvi |
-| enableHud | on | In-world management HUD for scene owners |
+| wssUrl | blank | Only for self-hosted Virvi whose WebSocket is on another host |
+| enableHud | on | In-world management HUD for the scene's team |
 | enableAnalytics | on | Visitor analytics |
-| showBeacon | off | Show the Virvi Manager entity's mesh |
+| showBeacon | off | Show the Virvi Manager's own marker. It never hides the entity you attach it to |
+| debug | off | Extra Virvi logging in the console |
 
-An edited `VirviManager.ts` is left alone by `install` unless you pass `--force`.
+One Virvi Manager per scene is enough. A second one uses the first one's connection, and says so in the console.
+
+The Virvi Manager places your Virvi models before it connects, so they show on the Genesis City map and in the distant view, as in scenes built by Virvi.
+
+Creator Hub actions can call these Virvi Manager methods:
+
+| Method | What it does |
+|---|---|
+| `connect` | Connects to Virvi (it connects on its own when the scene starts) |
+| `disconnect` | Disconnects until `connect` is called |
+| `toggleHud` | Shows or hides the Virvi HUD panel |
+| `switchPreset` | Makes a preset live for everyone. Works for a signed-in host, co-host or editor |
+| `claimGiveaway` | Enters the visitor who triggered it into a giveaway, as the giveaway card's button does |
+| `sendMessage` | Sends a multiplayer message to everyone in the scene (scene code hears it with `onMessage`) |
+| `recordAction` | Records a named interaction in the scene's analytics |
 
 ## What the package exports
 
@@ -189,8 +209,8 @@ An edited `VirviManager.ts` is left alone by `install` unless you pass `--force`
 | `createVirvi(config?)` | Connects the scene to Virvi. Resolves to the [Virvi object](/docs/sdk/overview/#the-virvi-object) |
 | `startVirviAnalytics(opts?)`, `stopVirviAnalytics()` | Analytics without the rest. `opts`: `{ env?, apiUrl? }` |
 | `placeDeployedModels()` | Places deployed Virvi models before the scene connects (see below) |
-| `startVirviManager(entity, options?)` | The Creator Hub script's entry point |
-| `VirviSmartItem` (and the default export) | The smart item used by Creator Hub |
+| `startVirviManager(entity, options?)` | The Creator Hub script's entry point. Returns the `VirviSmartItem` |
+| `VirviSmartItem` (and the default export) | The smart item: the methods in the table above, plus `getVirvi()` and `isConnected()` |
 | Types `Virvi`, `VirviInitConfig`, `VirviStorage` | For TypeScript |
 
 ## Developer APIs

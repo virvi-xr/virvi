@@ -1,28 +1,19 @@
 /**
- * Virvi Smart Item for Decentraland SDK 7
+ * Virvi for Decentraland SDK 7: createVirvi for scene code, and the Creator Hub smart item.
  *
- * Drop this into any Decentraland scene to connect it to Virvi.
- * Handles Virvi initialization, element rendering, HUD activation,
- * and analytics — all configurable via the Creator Hub UI.
+ * Creator Hub: drag the Virvi Manager item into the scene (it carries its own copy of this package; see
+ * creator-hub-item/), or install this package and attach creator-hub/VirviManager.ts with a Script component. With no
+ * scene ID, the in-world HUD offers to set the scene up for the land's owners.
  *
- * The smart item now supports a full setup flow:
- * - If sceneId is set: connects directly to that scene
- * - If no sceneId: shows the HUD setup flow (auth → create/pick scene → connect)
- *
- * Usage as a Smart Item:
- *   Drag "Virvi Manager" from the asset catalog, set sceneId, deploy.
- *
- * Usage from code:
- *   import { VirviSmartItem } from '@virvixr/dcl'
- *   const item = new VirviSmartItem()
- *   item.init({ inventory })
- *   item.spawn(entity, { sceneId: 'your-scene-id' }, channel)
+ * From code:
+ *   import { createVirvi } from '@virvixr/dcl'
+ *   export async function main() { await createVirvi() }
  */
 
-import { VisibilityComponent } from '@dcl/sdk/ecs'
-import { createVirvi } from '@virvixr/adapter-dcl'
+import { engine, GltfContainer, MeshRenderer, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
+import { createVirvi, isHudVisible, placeDeployedModels, setHudVisible, virviStarted } from '@virvixr/adapter-dcl'
 import type { Virvi } from '@virvixr/core'
-import { smartItemConfig } from './connect-config.js'
+import { startManager, VirviManagerCore, type ManagedVirvi, type ManagerDeps, type ManagerOptions } from './manager.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -31,11 +22,14 @@ import { smartItemConfig } from './connect-config.js'
 export interface VirviSmartItemProps {
   sceneId: string
   serverUrl: string
+  /** A self-hosted server's WebSocket address, when it isn't the server address with https→wss. */
+  wssUrl?: string
   showBeacon: boolean
   enableHud: boolean
   enableAnalytics: boolean
   autoConnect: boolean
   env: 'dev' | 'staging' | 'prod'
+  debug?: boolean
 }
 
 interface IInventory {
@@ -53,222 +47,115 @@ interface IChannel {
 type Entity = any
 
 // ---------------------------------------------------------------------------
+// The scene's one manager, and what it touches
+// ---------------------------------------------------------------------------
+
+/** One per scene runtime, shared by every Virvi Manager in the scene. */
+const registry: ManagerDeps<Entity>['registry'] = { active: null }
+
+/** The item's beacon: a child of the host, so hiding it never hides a model the script is attached to. */
+function beacon(host: Entity, o: { src?: string; visible: boolean }): void {
+  const child = engine.addEntity()
+  Transform.create(child, { parent: host })
+  if (o.src) GltfContainer.create(child, { src: o.src })
+  else MeshRenderer.setBox(child)
+  VisibilityComponent.create(child, { visible: o.visible })
+}
+
+const deps: ManagerDeps<Entity> = {
+  registry,
+  createVirvi: (config) => createVirvi(config) as unknown as Promise<ManagedVirvi>,
+  placeDeployedModels,
+  virviStarted,
+  setHudVisible,
+  isHudVisible,
+  beacon,
+  log: (m) => console.log(m),
+}
+
+// ---------------------------------------------------------------------------
 // Virvi Smart Item
 // ---------------------------------------------------------------------------
 
+/**
+ * The smart item. Creator Hub's Virvi Manager script (and startVirviManager) create one per placed item; every item
+ * in a scene shares one connection. Its methods are what Creator Hub actions can call.
+ */
 export class VirviSmartItem {
-  private virvi: Virvi | null = null
-  private connecting = false
-  private connected = false
+  private core: VirviManagerCore<Entity> | null = null
 
-  /**
-   * Called once when the scene starts, before any instances spawn.
-   */
-  init(_args: { inventory: IInventory }) {
-    // No global initialization needed
+  /** Called once when the scene starts, before any instances spawn (smart item loader). */
+  init(_args: { inventory: IInventory }) {}
+
+  /** Starts the item on `host` with Creator Hub's settings. */
+  start(host: Entity, options: ManagerOptions): this {
+    this.core = startManager(host, options, deps)
+    return this
   }
 
-  /**
-   * Called once for each instance of the smart item placed in the scene.
-   */
+  /** Smart item loader entry: start, plus the loader's channel actions. */
   spawn(host: Entity, props: VirviSmartItemProps, channel: IChannel) {
-    const {
-      sceneId,
-      serverUrl = 'https://virvi.io',
-      showBeacon = false,
-      enableHud = true,
-      enableAnalytics = true,
-      autoConnect = true,
-      env = 'prod',
-    } = props
-
-    // Hide the beacon model unless explicitly shown
-    if (!showBeacon) {
-      VisibilityComponent.createOrReplace(host, { visible: false })
-    }
-
-    // Auto-connect on scene load — works with or without sceneId
-    if (autoConnect) {
-      this.connect(sceneId, serverUrl, env, enableHud, enableAnalytics)
-    }
-
-    // Register action handlers for inter-item communication
-    channel.handleAction('connect', () => {
-      this.connect(sceneId, serverUrl, env, enableHud, enableAnalytics)
-    })
-
-    channel.handleAction('disconnect', () => {
-      this.disconnect()
-    })
-
-    channel.handleAction('toggleHud', () => {
-      if (this.virvi?.hud) {
-        this.virvi.sendMessage('virvi:hud:toggle')
-      }
-    })
-
-    // Makes a preset live for everyone (same route as the dashboard and HUD). It works for a signed-in host, co-host
-    // or editor; the server refuses anyone else, which is logged rather than shown.
-    channel.handleAction('switchPreset', (opts: any) => {
-      const presetId = opts?.presetId || opts?.values?.presetId
-      if (presetId && this.virvi) {
-        void this.virvi.httpClient.activatePreset(String(presetId)).catch((err: unknown) => {
-          console.log('[Virvi] switchPreset failed:', err instanceof Error ? err.message : String(err))
-        })
-      }
-    })
-
-    channel.handleAction('triggerGiveaway', (opts: any) => {
-      const giveawayId = opts?.giveawayId || opts?.values?.giveawayId
-      if (giveawayId && this.virvi) {
-        this.virvi.sendMessage('virvi:giveaway:trigger', { giveawayId })
-      }
-    })
-
+    this.start(host, props)
+    const value = (opts: any, key: string) => opts?.[key] ?? opts?.values?.[key]
+    channel.handleAction('connect', () => { void this.connect() })
+    channel.handleAction('disconnect', () => { void this.disconnect() })
+    channel.handleAction('toggleHud', () => this.toggleHud())
+    channel.handleAction('switchPreset', (opts: any) => { void this.switchPreset(String(value(opts, 'presetId') ?? '')) })
+    channel.handleAction('claimGiveaway', (opts: any) => { void this.claimGiveaway(String(value(opts, 'giveawayId') ?? '')) })
     channel.handleAction('sendMessage', (opts: any) => {
-      const messageId = opts?.messageId || opts?.values?.messageId
-      const data = opts?.data || opts?.values?.data
-      if (messageId && this.virvi) {
-        let parsed = data
-        if (typeof data === 'string') {
-          try { parsed = JSON.parse(data) } catch { /* use raw string */ }
-        }
-        this.virvi.sendMessage(messageId, parsed)
+      const data = value(opts, 'data')
+      let parsed = data
+      if (typeof data === 'string') {
+        try { parsed = JSON.parse(data) } catch { /* use raw string */ }
       }
+      this.sendMessage(String(value(opts, 'messageId') ?? ''), parsed)
     })
-
-    channel.handleAction('recordAction', (opts: any) => {
-      const actionName = opts?.actionName || opts?.values?.actionName
-      if (actionName && this.virvi) {
-        this.virvi.recordAction(actionName)
-      }
-    })
-
-    // Reply to state requests from other smart items
+    channel.handleAction('recordAction', (opts: any) => this.recordAction(String(value(opts, 'actionName') ?? '')))
     channel.reply<{ connected: boolean; sceneId: string }>('getState', () => ({
-      connected: this.connected,
-      sceneId: sceneId || this.virvi?.sceneId || '',
+      connected: this.isConnected(),
+      sceneId: props.sceneId || this.getVirvi()?.sceneId || '',
     }))
-
-    console.log(`[Virvi Smart Item] Ready. Scene: ${sceneId || '(auto-setup)'}, Server: ${serverUrl}, Auto-connect: ${autoConnect}`)
   }
 
-  /**
-   * Connect to Virvi and initialize all scene elements.
-   * If no sceneId is provided, the HUD will guide the user through setup.
-   */
-  private async connect(
-    sceneId: string,
-    serverUrl: string,
-    env: 'dev' | 'staging' | 'prod',
-    enableHud: boolean,
-    enableAnalytics: boolean,
-  ) {
-    if (this.connecting || this.connected) {
-      console.log('[Virvi Smart Item] Already connected or connecting')
-      return
-    }
-
-    this.connecting = true
-    console.log(`[Virvi Smart Item] Connecting to ${serverUrl}...`)
-
-    try {
-      const config = smartItemConfig({ sceneId, serverUrl, env, enableHud, enableAnalytics })
-
-      this.virvi = await createVirvi(config)
-      this.connected = true
-      this.connecting = false
-
-      const storage = this.virvi.storage
-      const elementCounts = {
-        videos: Object.keys(storage.videos.configs).length,
-        images: Object.keys(storage.images.configs).length,
-        models: Object.keys(storage.models.configs).length,
-        sounds: Object.keys(storage.sounds.configs).length,
-        widgets: Object.keys(storage.widgets.configs).length,
-      }
-
-      console.log(`[Virvi Smart Item] Connected! Scene: ${this.virvi.sceneId}, Elements:`, JSON.stringify(elementCounts))
-
-      if (enableAnalytics) {
-        this.virvi.recordAction('virvi:smart_item:connected')
-      }
-    } catch (err) {
-      this.connecting = false
-      this.connected = false
-      console.error('[Virvi Smart Item] Failed to connect:', err)
-    }
-  }
-
-  /**
-   * Disconnect from Virvi and clean up.
-   */
-  private async disconnect() {
-    if (!this.virvi) return
-
-    try {
-      await this.virvi.destroy()
-    } catch (err) {
-      console.error('[Virvi Smart Item] Error during disconnect:', err)
-    }
-
-    this.virvi = null
-    this.connected = false
-    console.log('[Virvi Smart Item] Disconnected')
-  }
-
-  /**
-   * Get the underlying Virvi instance (for advanced usage from code).
-   */
-  getVirvi(): Virvi | null {
-    return this.virvi
-  }
-
-  /**
-   * Check if currently connected to Virvi.
-   */
-  isConnected(): boolean {
-    return this.connected
-  }
+  /** Connects to Virvi (automatic unless autoConnect is false). */
+  connect(): Promise<void> { return this.core?.connect() ?? Promise.resolve() }
+  /** Disconnects from Virvi; connect() starts it again. */
+  disconnect(): Promise<void> { return this.core?.disconnect() ?? Promise.resolve() }
+  /** Shows or hides the HUD panel; with no argument, flips it. */
+  toggleHud(visible?: boolean): void { this.core?.toggleHud(visible) }
+  /** Makes a preset live (a signed-in host, co-host or editor only). */
+  switchPreset(presetId: string): Promise<void> { return this.core?.switchPreset(presetId) ?? Promise.resolve() }
+  /** Enters the visitor who triggered it into a giveaway. */
+  claimGiveaway(giveawayId: string): Promise<void> { return this.core?.claimGiveaway(giveawayId) ?? Promise.resolve() }
+  /** Sends a multiplayer message to everyone in the scene. */
+  sendMessage(id: string, data?: unknown): void { this.core?.sendMessage(id, data) }
+  /** Records a named interaction in analytics. */
+  recordAction(name: string): void { this.core?.recordAction(name) }
+  /** The Virvi instance once connected, for scene code. */
+  getVirvi(): Virvi | null { return (this.core?.getVirvi() as unknown as Virvi | null) ?? null }
+  isConnected(): boolean { return this.core?.isConnected() ?? false }
 }
 
 // ---------------------------------------------------------------------------
 // Creator Hub (SDK7 Script component)
 // ---------------------------------------------------------------------------
 
-export type VirviManagerOptions = Partial<VirviSmartItemProps>
-
-const noopChannel: IChannel = {
-  id: 'virvi-manager',
-  handleAction: () => {},
-  sendActions: () => {},
-  request: async () => undefined as any,
-  reply: () => {},
+export type VirviManagerOptions = Partial<VirviSmartItemProps> & Pick<ManagerOptions, 'hudIconSrc' | 'beaconSrc' | 'distribution'> & {
+  /** Free text from Creator Hub; dev, staging or prod. */
+  env?: string
 }
 
 /**
- * Entry point for Creator Hub's Script component. The scene's script file
- * (see creator-hub/VirviManager.ts) declares the inspector fields and calls this
- * from start(). Blank serverUrl means "use the env's default server".
+ * Entry point for Creator Hub's Script component (creator-hub/VirviManager.ts, and the Virvi Manager item). Blank
+ * serverUrl means "use the env's default server".
  */
 export function startVirviManager(entity: Entity, options: VirviManagerOptions = {}): VirviSmartItem {
-  const item = new VirviSmartItem()
-  item.spawn(entity, {
-    sceneId: options.sceneId || '',
-    serverUrl: options.serverUrl || 'https://virvi.io',
-    showBeacon: options.showBeacon ?? false,
-    enableHud: options.enableHud ?? true,
-    enableAnalytics: options.enableAnalytics ?? true,
-    autoConnect: options.autoConnect ?? true,
-    env: options.env || 'prod',
-  }, noopChannel)
-  return item
+  return new VirviSmartItem().start(entity, options)
 }
 
 // Default export for Creator Hub's smart item loader
 export default new VirviSmartItem()
 
-// Named exports for code-based usage
 export { createVirvi, startVirviAnalytics, stopVirviAnalytics, placeDeployedModels } from '@virvixr/adapter-dcl'
 export type { Virvi } from '@virvixr/core'
 export type { VirviInitConfig, VirviStorage } from '@virvixr/shared'

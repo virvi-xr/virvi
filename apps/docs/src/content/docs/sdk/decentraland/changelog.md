@@ -11,6 +11,15 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.25.0 — unreleased
+
+- **Virvi Manager for Creator Hub:** a drag-in item you can download from [virvi.io/downloads](https://virvi.io/downloads/). It carries its own copy of Virvi, so no terminal is needed. When a newer one is out, the HUD tells your team to download it again.
+- **One Virvi per scene:** a second Virvi Manager, or one in a scene whose code calls `createVirvi`, uses the existing connection instead of starting a second HUD.
+- **Map models from Creator Hub:** the Virvi Manager places your Virvi models before it connects, so they show on the Genesis City map and in the distant view.
+- **Beacon:** `showBeacon` shows or hides the Virvi Manager's own marker. It no longer hides the entity the script is attached to.
+- **Creator Hub actions:** `connect`, `disconnect`, `toggleHud`, `switchPreset`, `claimGiveaway`, `sendMessage` and `recordAction` can be called from Creator Hub actions. `toggleHud` now shows and hides the HUD. The smart item loader's `triggerGiveaway` action, which did nothing, is replaced by `claimGiveaway`.
+- **Settings:** new `wssUrl` and `debug` fields. An unknown `env` runs against prod and logs a warning instead of switching silently. `npx @virvixr/dcl install` updates a Virvi Manager script an older release installed, if you haven't edited it.
+
 ## 2.24.0 — 2026-12-01
 
 - **Editing in an area:** an editor whose role is limited to an area of the scene (a tenant) can edit from the HUD. They can place, move and remove items inside their area, and the Layout panel says where it is. An edit outside the area is refused with a message naming the area. Presets, streams and raffles stay with the host, co-hosts and full editors.

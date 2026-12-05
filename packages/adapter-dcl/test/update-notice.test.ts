@@ -24,3 +24,10 @@ describe('the in-world update notice for people who work on the scene (LIV-13)',
     expect(hudUpdateNotice({ role: 'host', hudLatest: DCL_HUD_VERSION })).toBeNull()
   })
 })
+
+describe('the Creator Hub item', () => {
+  it('points at virvi.io/downloads instead of npm', () => {
+    const n = hudUpdateNotice({ role: 'owner', hudLatest: '2.26.0', virviDeploys: false }, '2.25.0', 'item')
+    expect(n).toBe('Virvi 2.26.0 is out (this scene runs 2.25.0). Download the newest Virvi Manager from virvi.io/downloads and replace it in the scene.')
+  })
+})

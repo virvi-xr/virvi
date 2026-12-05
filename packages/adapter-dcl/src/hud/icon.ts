@@ -23,10 +23,11 @@ export const HUD_ICON_MISSING_HINT =
 
 /**
  * Whether the scene's deployed files (getSceneInformation().content) include the icon: true or false, or null when
- * the list is unknown. Without the file the explorer fills the icon's box with its white tint (LIV-64).
+ * the list is unknown. Without the file the explorer fills the icon's box with its white tint (LIV-64). `src` is the
+ * icon's path when it isn't the default (the Creator Hub item ships its own copy in its folder).
  */
-export function hudIconInScene(content: Array<{ file?: string }> | undefined | null): boolean | null {
+export function hudIconInScene(content: Array<{ file?: string }> | undefined | null, src: string = HUD_ICON_SRC): boolean | null {
   if (!content?.length) return null
-  const want = HUD_ICON_SRC.toLowerCase()
+  const want = src.toLowerCase()
   return content.some((e) => e?.file?.toLowerCase() === want)
 }

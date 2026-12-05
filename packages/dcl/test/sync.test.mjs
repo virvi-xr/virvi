@@ -322,3 +322,13 @@ test('install: icon always; Creator Hub script only in a Creator Hub project, ed
   assert.ok(!fs.existsSync(path.join(dry, 'assets/scene/Scripts')))
   assert.throws(() => install({ cwd: tmp(null), log: () => {} }), /scene\.json/)
 })
+
+test('install: replaces an unedited Virvi Manager script from an older release', () => {
+  const hub = tmp()
+  fs.mkdirSync(path.join(hub, 'assets/scene/Scripts'), { recursive: true })
+  const script = path.join(hub, 'assets/scene/Scripts/VirviManager.ts')
+  fs.copyFileSync(path.join(import.meta.dirname, 'fixtures', 'VirviManager-2.24.ts'), script)
+  const pkgScript = fs.readFileSync(path.join(import.meta.dirname, '..', 'creator-hub', 'VirviManager.ts'), 'utf8')
+  assert.equal(install({ cwd: hub, log: () => {} }).script, 'installed')
+  assert.equal(fs.readFileSync(script, 'utf8'), pkgScript)
+})

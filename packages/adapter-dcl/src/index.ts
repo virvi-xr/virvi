@@ -105,6 +105,14 @@ function placementInFrontOfPlayer(kind: 'image' | 'model') {
   }
 }
 
+/** Set by the first createVirvi call in this scene runtime. */
+let started = false
+
+/** Whether createVirvi has already run in this scene (from code or from the Creator Hub item). */
+export function virviStarted(): boolean {
+  return started
+}
+
 /**
  * Create a Virvi instance for Decentraland SDK 7.
  *
@@ -115,7 +123,14 @@ function placementInFrontOfPlayer(kind: 'image' | 'model') {
  * - everyone else (visitors, guests, wallets without a role) gets no Virvi UI at all, but still
  *   connects content-only when the location is set up, so they see its images, video and models.
  */
-export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHud?: boolean }): Promise<Virvi> {
+export async function createVirvi(config?: Partial<VirviInitConfig> & {
+  enableHud?: boolean
+  /** The HUD launcher icon's scene-relative path, when the scene ships it somewhere other than HUD_ICON_SRC. */
+  hudIconSrc?: string
+  /** How this copy of Virvi got into the scene: npm (default) or the Creator Hub item. Only changes the update notice. */
+  distribution?: 'npm' | 'item'
+}): Promise<Virvi> {
+  started = true
   const adapter = new DclAdapter()
   const virvi = new Virvi(adapter)
   if (config?.analytics !== false) {
@@ -134,7 +149,7 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
   const ensureRenderer = (): DclHUDRenderer | null => {
     if (renderer || !enableHud) return renderer
     try {
-      const r = new DclHUDRenderer()
+      const r = new DclHUDRenderer(config?.hudIconSrc)
       r.init()
       r.updateConnectionState('idle')
       virvi.onStateChange((state: VirviConnectionState, detail?: Record<string, unknown>) => {
@@ -945,7 +960,7 @@ export async function createVirvi(config?: Partial<VirviInitConfig> & { enableHu
     // Act on a status answer; true when it was final (no directory retry needed)
     const act = (status: SetupStatus): boolean => {
       if (status.state === 'member') {
-        updateNotice = hudUpdateNotice(status)
+        updateNotice = hudUpdateNotice(status, undefined, config?.distribution)
         editAreas = status.editAreas ?? null
         connectInBackground(status.sceneId, status.role)
       }
@@ -992,4 +1007,5 @@ export { SHIFT_ACTION } from './transform/input.js'
 export type { VirviInitConfig }
 export { startVirviAnalytics, stopVirviAnalytics, DclAnalyticsProbe, getAnalyticsSceneRef } from './analytics.js'
 export { HUD_ICON_SRC } from './hud/icon.js'
+export { setHudVisible, isHudVisible } from './hud/visibility.js'
 export { placeDeployedModels } from './placements.js'

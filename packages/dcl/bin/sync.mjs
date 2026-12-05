@@ -3,7 +3,7 @@
 // The HUD's launcher icon ships in this package and is copied to one fixed path in the scene.
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
 const MB = 1024 * 1024
@@ -67,8 +67,24 @@ export function installHudAssets({ cwd = process.cwd(), dryRun = false } = {}) {
 
 /**
  * `virvi-dcl install`: the HUD icon, plus, in a Creator Hub project (it has assets/scene), the VirviManager script
- * at assets/scene/Scripts/VirviManager.ts. An edited script is left alone unless `force`.
+ * at assets/scene/Scripts/VirviManager.ts. An edited script is left alone unless `force`; an older release's unedited
+ * script is replaced.
  */
+/** SHA-256 of every VirviManager.ts an older release installed, unedited: install replaces these without --force. */
+const OLD_SCRIPTS = new Set([
+  'a0ccf07197929df52e48b782b0ae210de692a2586da93ae248f632d8c598febe',
+  '03fe9748def442449b251d9e0f51eef4b620aa1a91a7e22def7e69a102ed3e06', // 2.24.0
+])
+
+/** Whether the scene's script is an older release's own, unedited. */
+function isOldScript(cwd) {
+  try {
+    return OLD_SCRIPTS.has(createHash('sha256').update(fs.readFileSync(path.join(cwd, CREATOR_HUB_SCRIPT))).digest('hex'))
+  } catch {
+    return false
+  }
+}
+
 export function install({ cwd = process.cwd(), dryRun = false, force = false, log = console.log } = {}) {
   if (!fs.existsSync(path.join(cwd, 'scene.json'))) throw new Error('Could not read scene.json — run this from your scene folder')
   const pre = dryRun ? '[dry run] ' : ''
@@ -76,7 +92,7 @@ export function install({ cwd = process.cwd(), dryRun = false, force = false, lo
   log(`${pre}${HUD_ICON_FILE}: ${icon === 'installed' ? 'installed' : 'up to date'}`)
   let script = null
   if (fs.existsSync(path.join(cwd, 'assets', 'scene'))) {
-    script = copyIntoScene(cwd, CREATOR_HUB_SCRIPT, CREATOR_HUB_SCRIPT_SRC, { dryRun, overwrite: force })
+    script = copyIntoScene(cwd, CREATOR_HUB_SCRIPT, CREATOR_HUB_SCRIPT_SRC, { dryRun, overwrite: force || isOldScript(cwd) })
     if (script === 'differs') log(`${CREATOR_HUB_SCRIPT} has local changes — left as is (pass --force to replace it)`)
     else log(`${pre}${CREATOR_HUB_SCRIPT}: ${script === 'installed' ? 'installed' : 'up to date'}`)
   }

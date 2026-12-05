@@ -1,6 +1,6 @@
 {
   "name": "@virvixr/dcl",
-  "version": "2.24.0",
+  "version": "2.25.0",
   "description": "Virvi for Decentraland SDK7: analytics, in-world HUD and live scene management. Use from code or as a Creator Hub script.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist .turbo",
     "prepublishOnly": "pnpm run bundle && pnpm test",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --import ./test/ts-resolve.mjs --test test/*.test.mjs"
   },
   "peerDependencies": {
     "@dcl/sdk": ">=7.26.0"

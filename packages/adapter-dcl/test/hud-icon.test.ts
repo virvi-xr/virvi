@@ -19,3 +19,11 @@ it('the hint says how to fix it', () => {
   expect(HUD_ICON_MISSING_HINT).toContain('npx @virvixr/dcl install')
   expect(HUD_ICON_MISSING_HINT).toContain(HUD_ICON_SRC)
 })
+
+describe('a custom icon path (the Creator Hub item ships its own)', () => {
+  it('looks for that path in the deployed files', () => {
+    const src = 'assets/asset-packs/virvi_manager/hud-v.png'
+    expect(hudIconInScene([{ file: src }], src)).toBe(true)
+    expect(hudIconInScene([{ file: HUD_ICON_SRC }], src)).toBe(false)
+  })
+})

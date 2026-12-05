@@ -38,6 +38,7 @@ import { markHudPress } from './hud/press.js'
 import { EditModeBar, NO_EDIT_MODE, type EditModeHUDState } from './hud/EditModeBar.js'
 import { STATUS_LABEL, type HUDRaffle } from './raffle/host.js'
 import { plainText } from './raffle/card.js'
+import { isHudVisible, setHudVisible } from './hud/visibility.js'
 import { HUD_ICON_MISSING_HINT, HUD_ICON_SRC, hudIconDot, hudIconInScene } from './hud/icon.js'
 
 // ---------------------------------------------------------------------------
@@ -64,9 +65,10 @@ interface HUDState {
   budgetLimits: BudgetLimits | null
   worlds: WorldStatus[]
   upgradePrompt: { feature: string; tier: string } | null
-  hudVisible: boolean
   /** The scene was deployed without images/virvi/hud-v.png: draw a text V, not the image (else a white square). */
   hudIconMissing: boolean
+  /** Scene-relative path of the launcher's icon: HUD_ICON_SRC, or the Creator Hub item's own copy. */
+  hudIconSrc: string
 
   // Scene creation
   newSceneName: string
@@ -187,8 +189,8 @@ const state: HUDState = {
   budgetLimits: null,
   worlds: [],
   upgradePrompt: null,
-  hudVisible: true,
   hudIconMissing: false,
+  hudIconSrc: HUD_ICON_SRC,
 
   newSceneName: '',
 
@@ -325,11 +327,11 @@ function HUDToggleButton() {
         justifyContent: 'center',
       }}
       uiBackground={{ color: C.bg }}
-      onMouseDown={() => { markHudPress(); state.hudVisible = !state.hudVisible }}
+      onMouseDown={() => { markHudPress(); setHudVisible(!isHudVisible()) }}
     >
       <UiEntity
         uiTransform={{ width: LAUNCHER_ICON, height: LAUNCHER_ICON, alignItems: 'center', justifyContent: 'center' }}
-        uiBackground={state.hudIconMissing ? undefined : { texture: { src: HUD_ICON_SRC }, textureMode: 'stretch', color: C.text }}
+        uiBackground={state.hudIconMissing ? undefined : { texture: { src: state.hudIconSrc }, textureMode: 'stretch', color: C.text }}
       >
         {state.hudIconMissing && <Label value="V" fontSize={26} color={C.text} textAlign="middle-center" />}
         {/* Status dot, where the symbol's dot is */}
@@ -596,7 +598,7 @@ function SetupOfferScreen() {
       }}
       uiBackground={{ color: C.bg }}
     >
-      <PanelHeader title="Set up Virvi here" onClose={() => { state.hudVisible = false }} />
+      <PanelHeader title="Set up Virvi here" onClose={() => { setHudVisible(false) }} />
       <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 12 }}>
         <Label
           value="Manage this scene's screens, streams and events from here, see its visitor analytics, and invite your crew. You'll be the host."
@@ -1954,7 +1956,7 @@ function VirviHUD() {
       {overlays.map((Overlay, i) => <Overlay key={i} />)}
       <HUDToggleButton />
 
-      {state.hudVisible && (() => {
+      {isHudVisible() && (() => {
         // Land owner/operator/deployer, not set up yet: the one-press setup card
         if (state.setupOffer) {
           return <SetupOfferScreen />
@@ -2040,7 +2042,7 @@ function VirviHUD() {
         return null
       })()}
 
-      {state.hudVisible && state.connectionState === 'connected' && !state.isNewScene && <NotificationToast />}
+      {isHudVisible() && state.connectionState === 'connected' && !state.isNewScene && <NotificationToast />}
       {/* Stays up when the HUD is toggled off, so Done is always reachable */}
       {state.connectionState === 'connected' && state.editMode.active && canEdit() && (
         <EditModeBar s={state.editMode} act={(a, d) => onSceneAction?.(a, d)} />
@@ -2059,9 +2061,10 @@ async function checkHudIcon(): Promise<void> {
   try {
     const { getSceneInformation } = await import('~system/Runtime' as any)
     const info = await getSceneInformation({})
-    if (hudIconInScene(info?.content) === false) {
+    if (hudIconInScene(info?.content, state.hudIconSrc) === false) {
       state.hudIconMissing = true
-      console.log(HUD_ICON_MISSING_HINT)
+      // The default icon is copied by `virvi-dcl install`; an item's icon is in the item's folder
+      console.log(state.hudIconSrc === HUD_ICON_SRC ? HUD_ICON_MISSING_HINT : `[Virvi] ${state.hudIconSrc} is not in this scene, so the HUD launcher shows a plain V. Add the Virvi Manager item again.`)
     }
   } catch {
     // Outside the DCL runtime: keep the image
@@ -2070,6 +2073,11 @@ async function checkHudIcon(): Promise<void> {
 
 export class DclHUDRenderer implements HUDRenderer {
   private initialized = false
+
+  /** `iconSrc`: where the launcher's icon is, when not HUD_ICON_SRC. */
+  constructor(iconSrc?: string) {
+    if (iconSrc) state.hudIconSrc = iconSrc
+  }
 
   init() {
     if (this.initialized) return
@@ -2127,7 +2135,7 @@ export class DclHUDRenderer implements HUDRenderer {
     state.setupOffer = true
     state.setupMessage = message ?? null
     state.connectionState = 'idle'
-    state.hudVisible = true
+    setHudVisible(true)
   }
 
   /** LIV-32: a tenant's areas, from the setup status; null for everyone else. */
