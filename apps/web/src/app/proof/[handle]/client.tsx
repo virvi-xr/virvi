@@ -22,6 +22,10 @@ import {
   type TrustBookAlert,
 } from '@/lib/proof'
 import {
+  fetchPublicProfileAttestations,
+  type PublicReceivedAttestation,
+} from '@/lib/proof-phase2'
+import {
   fetchMyTrustOverview,
   fetchTrustProfile,
   trustTierBadgeClasses,
@@ -48,6 +52,7 @@ export default function ProofProfileClient() {
   const [lookupKey, setLookupKey] = useState('')
   const [profile, setProfile] = useState<PublicProofProfile | null>(null)
   const [trustProfile, setTrustProfile] = useState<TrustProfileData | null>(null)
+  const [receivedAttestations, setReceivedAttestations] = useState<PublicReceivedAttestation[]>([])
   const [myTrust, setMyTrust] = useState<MyTrustOverview | null>(null)
   const [showSendKarma, setShowSendKarma] = useState(false)
   const [karmaNotice, setKarmaNotice] = useState<string | null>(null)
@@ -94,6 +99,11 @@ export default function ProofProfileClient() {
         fetchTrustProfile(data.identity.handle)
           .then((tp) => {
             if (!cancelled) setTrustProfile(tp)
+          })
+          .catch(() => {})
+        fetchPublicProfileAttestations(data.identity.handle)
+          .then((att) => {
+            if (!cancelled && att) setReceivedAttestations(att.attestations)
           })
           .catch(() => {})
       })
@@ -942,6 +952,54 @@ export default function ProofProfileClient() {
                           Unbound {b.revokedAt ? new Date(b.revokedAt).toLocaleString() : '—'}
                           {b.compromiseNote ? ` · ${b.compromiseNote}` : ''}
                         </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Community Peer Attestations (Specific Signed Claims — Not a Score) */}
+            {receivedAttestations.length > 0 && (
+              <section className="mt-8" aria-label="Signed Community Peer Attestations">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-semibold text-white">
+                    Signed Peer Attestations ({receivedAttestations.length})
+                  </h2>
+                  <span className="text-xs text-indigo-300">
+                    Specific revocable vouches · Never a social-credit score
+                  </span>
+                </div>
+                <div className="mt-3 space-y-2.5">
+                  {receivedAttestations.map((att) => (
+                    <div
+                      key={att.id}
+                      className="rounded-xl border border-indigo-900/60 bg-indigo-950/20 p-4 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-full border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-0.5 font-mono text-[11px] font-medium text-indigo-200">
+                            {att.category}
+                          </span>
+                          {att.attesterHandle ? (
+                            <Link
+                              href={`/proof/${encodeURIComponent(att.attesterHandle)}/`}
+                              className="font-semibold text-white hover:text-indigo-300"
+                            >
+                              @{att.attesterHandle}
+                            </Link>
+                          ) : (
+                            <span className="font-mono text-gray-300">{att.attesterIdentity ?? 'Unknown attester'}</span>
+                          )}
+                        </div>
+                        <span className="text-gray-400">
+                          {new Date(att.issuedAt).toLocaleDateString()}
+                          {att.expiresAt ? ` · Expires ${new Date(att.expiresAt).toLocaleDateString()}` : ''}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-sm text-gray-100">&ldquo;{att.statement}&rdquo;</p>
+                      {att.context && (
+                        <p className="mt-1 text-[11px] text-gray-400">Context: {att.context}</p>
                       )}
                     </div>
                   ))}

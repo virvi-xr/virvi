@@ -1,15 +1,48 @@
 import {
   verifyAgentDelegatedStatement,
+  verifyOrgStatement,
   verifyPeerAttestation,
   type AgentDelegatedStatement,
   type AgentStatementVerificationResult,
+  type OrgStatementVerificationResult,
   type PeerAttestationVerificationResult,
   type PublicKeyManifestV1,
 } from '@virvixr/proof-verify'
 import { API_URL } from './config'
 import { fetchPublicManifest } from './proof'
 
-export type Phase2ArtifactKind = 'agent_delegated_statement' | 'peer_attestation' | null
+export type Phase2ArtifactKind =
+  | 'agent_delegated_statement'
+  | 'peer_attestation'
+  | 'org_signed_statement'
+  | null
+
+export interface PublicReceivedAttestation {
+  id: string
+  attestationId: string
+  attesterIdentity?: string
+  attesterHandle?: string
+  attesterDisplayName?: string
+  subjectIdentityUrn: string
+  subjectGenesisFingerprint: string
+  category: string
+  statement: string
+  context: string | null
+  contentSha256: string | null
+  attestationHash: string
+  attestationArtifact: Record<string, unknown>
+  status: 'active' | 'revoked' | 'expired'
+  issuedAt: string
+  expiresAt: string | null
+}
+
+export interface PublicProfileAttestationsResponse {
+  subjectIdentity: string
+  subjectHandle: string
+  subjectGenesisFingerprint: string
+  isReputationScore: false
+  attestations: PublicReceivedAttestation[]
+}
 
 export interface DelegationLiveStatus {
   delegationId: string
@@ -41,6 +74,12 @@ export type Phase2BrowserVerificationOutcome =
       serverStatus: AttestationLiveStatus | null
       checkedAt: string
     }
+  | {
+      kind: 'org_signed_statement'
+      result: OrgStatementVerificationResult
+      registryFreshness: 'live' | 'offline_manifest' | 'unrecognized_identity'
+      checkedAt: string
+    }
 
 export function detectPhase2ArtifactKind(rawJson: string): Phase2ArtifactKind {
   try {
@@ -48,7 +87,24 @@ export function detectPhase2ArtifactKind(rawJson: string): Phase2ArtifactKind {
     if (!parsed || typeof parsed !== 'object') return null
     if (parsed.kind === 'agent_delegated_statement') return 'agent_delegated_statement'
     if (parsed.kind === 'peer_attestation') return 'peer_attestation'
+    if (parsed.kind === 'org_signed_statement') return 'org_signed_statement'
     return null
+  } catch {
+    return null
+  }
+}
+
+export async function fetchPublicProfileAttestations(
+  handleOrUrn: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PublicProfileAttestationsResponse | null> {
+  try {
+    const res = await fetchImpl(
+      `${API_URL}/api/proof/profiles/${encodeURIComponent(handleOrUrn)}/attestations`,
+      { cache: 'no-store' },
+    )
+    if (!res.ok) return null
+    return (await res.json()) as PublicProfileAttestationsResponse
   } catch {
     return null
   }
@@ -87,6 +143,7 @@ export async function fetchPublicAttestationStatus(
 export interface VerifyPhase2BrowserOptions {
   offlineManifest?: PublicKeyManifestV1
   subjectOfflineManifest?: PublicKeyManifestV1
+  memberOfflineManifest?: PublicKeyManifestV1
   expectedAudience?: string
   nowSeconds?: number
   fetchManifest?: (handleOrUrn: string) => Promise<PublicKeyManifestV1>
@@ -142,6 +199,53 @@ export async function verifyPhase2ArtifactInBrowser(
       result,
       registryFreshness,
       serverStatus,
+      checkedAt,
+    }
+  }
+
+  if (kind === 'org_signed_statement') {
+    const auth = parsed.authorization as Record<string, unknown> | undefined
+    const orgUrn = typeof auth?.orgIdentity === 'string' ? auth.orgIdentity : null
+    const memberUrn = typeof auth?.memberIdentity === 'string' ? auth.memberIdentity : null
+
+    let orgManifest: PublicKeyManifestV1 | undefined = options.offlineManifest
+    let memberManifest: PublicKeyManifestV1 | undefined = options.memberOfflineManifest
+    let registryFreshness: 'live' | 'offline_manifest' | 'unrecognized_identity' = options.offlineManifest
+      ? 'offline_manifest'
+      : 'unrecognized_identity'
+
+    if (!options.offlineManifest) {
+      let loadedAny = false
+      if (orgUrn) {
+        try {
+          orgManifest = await manifestLoader(orgUrn)
+          loadedAny = true
+        } catch {
+          orgManifest = undefined
+        }
+      }
+      if (memberUrn && !memberManifest) {
+        try {
+          memberManifest = await manifestLoader(memberUrn)
+          loadedAny = true
+        } catch {
+          memberManifest = undefined
+        }
+      }
+      registryFreshness = loadedAny ? 'live' : 'unrecognized_identity'
+    }
+
+    const result = await verifyOrgStatement(parsed, {
+      orgManifest,
+      memberManifest,
+      expectedAudience: options.expectedAudience || undefined,
+      nowSeconds: options.nowSeconds,
+    })
+
+    return {
+      kind: 'org_signed_statement',
+      result,
+      registryFreshness,
       checkedAt,
     }
   }

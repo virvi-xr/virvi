@@ -6,6 +6,8 @@ import {
   generatePqKeyPair,
   signAgentDelegatedStatement,
   signAgentDelegationGrant,
+  signOrgMemberAuthorization,
+  signOrgStatement,
   signPeerAttestation,
   type PublicKeyManifestV1,
 } from '@virvixr/proof-verify'
@@ -65,6 +67,9 @@ describe('proof-phase2 browser verifier helpers (LIV-274)', () => {
     )
     expect(detectPhase2ArtifactKind(JSON.stringify({ version: 1, kind: 'peer_attestation' }))).toBe(
       'peer_attestation',
+    )
+    expect(detectPhase2ArtifactKind(JSON.stringify({ version: 1, kind: 'org_signed_statement' }))).toBe(
+      'org_signed_statement',
     )
     expect(detectPhase2ArtifactKind(JSON.stringify({ version: 2, mode: 'live' }))).toBeNull()
     expect(detectPhase2ArtifactKind('{bad json')).toBeNull()
@@ -227,5 +232,73 @@ describe('proof-phase2 browser verifier helpers (LIV-274)', () => {
     })
     expect(liveRevoked?.result.valid).toBe(false)
     expect(liveRevoked?.result.errorCode).toBe('ATTESTATION_REVOKED')
+  })
+
+  it('verifies organizational role-scoped member statements in-browser against org and member manifests', async () => {
+    const org = await makeManifestFixture(ALICE_URN, 'virvi_labs', ALICE_GENESIS)
+    const member = await makeManifestFixture(BOB_URN, 'bob', BOB_GENESIS)
+
+    const auth = await signOrgMemberAuthorization(
+      {
+        version: 1,
+        kind: 'org_member_authorization',
+        authorizationId: 'org-auth-web-1',
+        policyVersion: 1,
+        orgIdentity: ALICE_URN,
+        orgHandle: 'virvi_labs',
+        orgGenesisFingerprint: ALICE_GENESIS,
+        memberIdentity: BOB_URN,
+        memberHandle: 'bob',
+        memberGenesisFingerprint: BOB_GENESIS,
+        role: 'org_publisher',
+        scopes: ['org:release'],
+        audience: 'https://virvi.io',
+        issuedAt: NOW - 10,
+        notBefore: NOW - 10,
+        expiresAt: NOW + 86_400,
+        delegable: false,
+        revocationHandle: 'https://virvi.io/api/v1/proof/org/auth/org-auth-web-1/status',
+      },
+      {
+        credentialId: org.credentialId,
+        algorithm: 'ML-DSA-65',
+        publicKeyBase64Url: org.pubB64,
+        secretKey: org.kp.secretKey,
+      },
+    )
+
+    const stmt = await signOrgStatement(
+      {
+        version: 1,
+        kind: 'org_signed_statement',
+        statementId: 'org-stmt-web-1',
+        scope: 'org:release',
+        audience: 'https://virvi.io',
+        issuedAt: NOW,
+        statement: 'Official release signed by Virvi Labs publisher.',
+        authorization: auth,
+      },
+      {
+        credentialId: member.credentialId,
+        algorithm: 'ML-DSA-65',
+        publicKeyBase64Url: member.pubB64,
+        secretKey: member.kp.secretKey,
+      },
+    )
+
+    const out = await verifyPhase2ArtifactInBrowser(JSON.stringify(stmt), {
+      nowSeconds: NOW + 5,
+      fetchManifest: async (urn) => (urn === ALICE_URN ? org.manifest : member.manifest),
+    })
+
+    expect(out?.kind).toBe('org_signed_statement')
+    expect(out?.result.valid).toBe(true)
+    if (out?.kind === 'org_signed_statement') {
+      expect(out.result.actorType).toBe('org_member')
+      expect(out.result.canImpersonateOrgRoot).toBe(false)
+      expect(out.result.canAuthorizePersonalIdentity).toBe(false)
+      expect(out.result.role).toBe('org_publisher')
+      expect(out.result.scope).toBe('org:release')
+    }
   })
 })

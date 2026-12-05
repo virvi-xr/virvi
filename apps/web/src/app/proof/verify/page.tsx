@@ -334,7 +334,7 @@ export default function ProofVerifyPage() {
               rows={8}
               value={proofText}
               onChange={(e) => setProofText(e.target.value)}
-              placeholder='Paste a Virvi Proof v1/v2 JSON, AI agent delegated statement, or peer attestation JSON here'
+              placeholder='Paste a Virvi Proof v1/v2 JSON, AI agent delegated statement, peer attestation, or org statement JSON here'
               className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-950 p-3 font-mono text-xs text-white placeholder-gray-500"
             />
           </div>

@@ -193,6 +193,10 @@ export interface PublicProofEvent {
     | 'recovery_initiated'
     | 'recovery_objected'
     | 'recovery_completed'
+    | 'delegation_created'
+    | 'delegation_revoked'
+    | 'attestation_issued'
+    | 'attestation_revoked'
   actorCredentialId: string | null
   targetCredentialId: string | null
   payload: Record<string, unknown>
@@ -1351,6 +1355,14 @@ export function eventLabel(eventType: PublicProofEvent['eventType']): string {
       return 'Recovery request frozen / objected'
     case 'recovery_completed':
       return 'Time-delayed recovery completed'
+    case 'delegation_created':
+      return 'AI agent scoped delegation granted'
+    case 'delegation_revoked':
+      return 'AI agent scoped delegation revoked'
+    case 'attestation_issued':
+      return 'Community peer attestation signed'
+    case 'attestation_revoked':
+      return 'Community peer attestation revoked'
   }
 }
 

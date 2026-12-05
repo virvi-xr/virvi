@@ -88,6 +88,78 @@ export default function Phase2VerificationCard({ outcome }: Props) {
     )
   }
 
+  if (outcome.kind === 'org_signed_statement') {
+    const { result, registryFreshness, checkedAt } = outcome
+    const valid = result.valid
+
+    return (
+      <section
+        aria-label="Organizational Member Statement Verification"
+        className={`rounded-2xl border p-6 ${
+          valid
+            ? 'border-cyan-500/60 bg-cyan-950/25 text-cyan-100'
+            : 'border-red-700/70 bg-red-950/35 text-red-100'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center rounded-full border border-cyan-400/50 bg-cyan-500/20 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-cyan-200">
+            Org Member Statement (Role-Scoped — Independent Member Signature)
+          </span>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              valid ? 'bg-emerald-500/20 text-emerald-200' : 'bg-red-500/20 text-red-200'
+            }`}
+          >
+            {valid ? 'Cryptographically Valid' : `Invalid (${result.errorCode ?? 'ERROR'})`}
+          </span>
+        </div>
+
+        <h2 className="mt-3 text-lg font-bold text-white">{result.headline}</h2>
+
+        <p className="mt-2 rounded-lg border border-cyan-500/40 bg-black/30 px-3 py-2 text-xs text-cyan-200">
+          Role-scoped organizational signature (<code className="font-mono">actorType: org_member</code>). Signed
+          with the member&apos;s own personal PQ key under an org authorization — cannot impersonate the org root
+          key or substitute for a personal identity proof.
+        </p>
+
+        {!valid && result.errorMessage && (
+          <p role="alert" className="mt-3 text-sm text-red-200">
+            {result.errorMessage}
+          </p>
+        )}
+
+        <dl className="mt-4 grid gap-3 text-xs sm:grid-cols-2">
+          <div className="rounded-lg bg-black/30 p-3">
+            <dt className="text-gray-400">Organization Identity</dt>
+            <dd className="mt-1 break-all font-mono text-gray-100">{result.orgIdentity ?? '—'}</dd>
+          </div>
+          <div className="rounded-lg bg-black/30 p-3">
+            <dt className="text-gray-400">Signing Member Identity</dt>
+            <dd className="mt-1 break-all font-mono text-gray-100">{result.memberIdentity ?? '—'}</dd>
+          </div>
+          <div className="rounded-lg bg-black/30 p-3">
+            <dt className="text-gray-400">Role &amp; Scope</dt>
+            <dd className="mt-1 font-mono text-gray-100">
+              {result.role ?? '—'} · {result.scope ?? '—'}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-black/30 p-3">
+            <dt className="text-gray-400">Audience &amp; Authorization ID</dt>
+            <dd className="mt-1 break-all font-mono text-gray-100">
+              {result.audience ?? '—'} · {result.authorizationId ?? '—'}
+            </dd>
+          </div>
+          <div className="rounded-lg bg-black/30 p-3 sm:col-span-2">
+            <dt className="text-gray-400">Verified In Browser</dt>
+            <dd className="mt-1 font-mono text-gray-300">
+              {registryFreshness} · {checkedAt}
+            </dd>
+          </div>
+        </dl>
+      </section>
+    )
+  }
+
   // kind === 'peer_attestation'
   const { result, registryFreshness, serverStatus, checkedAt } = outcome
   const valid = result.valid
