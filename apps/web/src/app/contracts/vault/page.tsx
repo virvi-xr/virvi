@@ -138,7 +138,7 @@ function PublicVaultContent() {
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                    <dt className="text-gray-400">Anti-Rug Lock Until</dt>
+                    <dt className="text-gray-400">Funder Refund Lock Until</dt>
                     <dd className="mt-1 font-mono text-sm font-semibold text-purple-200">
                       {new Date(chainState.prizePool.refundAfter * 1000).toLocaleDateString()}
                     </dd>

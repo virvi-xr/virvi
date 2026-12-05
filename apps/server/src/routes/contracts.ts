@@ -239,7 +239,10 @@ export default async function contractsRoutes(app: FastifyInstance) {
   })
 
   // Live collaborator recommendations from entered beneficiary wallets (usable in draft builder & detail panel)
-  app.post('/api/contracts/share-recommendations', pre, async (request, reply) => {
+  app.post('/api/contracts/share-recommendations', {
+    ...pre,
+    config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as { wallets?: unknown }
       const rawList = Array.isArray(body.wallets) ? body.wallets.slice(0, 50) : []

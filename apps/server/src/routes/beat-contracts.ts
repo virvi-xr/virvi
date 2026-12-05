@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { authenticate } from '../middleware/auth.js'
 import {
   CustomBeatContractError,
+  buildContractOwnershipMessage,
   deleteCustomBeatContract,
   exportContractMetadataBundle,
   importCustomBeatContract,
@@ -52,6 +53,33 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
         vaultWallet: typeof body.vaultWallet === 'string' ? body.vaultWallet : null,
       })
       return reply.send({ inspection })
+    } catch (err) {
+      return fail(reply, err)
+    }
+  })
+
+  // Generate deterministic EIP-191 ownership verification message for unlinked wallets
+  app.post('/api/beats/contracts/ownership-challenge', pre, async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as Record<string, unknown>
+      const chain = body.chain === undefined ? 'polygon' : body.chain
+      if (!isCustomBeatChain(chain)) {
+        return reply.status(400).send({ error: 'invalid_chain', message: 'Chain must be polygon, base, or polygon-amoy.' })
+      }
+      if (typeof body.address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(body.address.trim())) {
+        return reply.status(400).send({ error: 'invalid_address', message: 'Enter a valid 0x contract address.' })
+      }
+      const vaultWallet =
+        typeof body.vaultWallet === 'string' && /^0x[0-9a-fA-F]{40}$/.test(body.vaultWallet.trim())
+          ? body.vaultWallet.trim()
+          : null
+      const message = buildContractOwnershipMessage({
+        userId: request.user.id,
+        chain,
+        address: body.address.trim(),
+        vaultWallet,
+      })
+      return reply.send({ message })
     } catch (err) {
       return fail(reply, err)
     }

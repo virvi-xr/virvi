@@ -11,7 +11,7 @@ const packageWord = (category: string) => (category === 'building' || category.s
  */
 export type NotificationItem = {
   id: string
-  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | 'event_listing_changed' | string
+  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | 'event_listing_changed' | 'proof_security_alert' | 'contract_payment' | 'contract_distributed' | string
   data: Record<string, unknown>
   createdAt: string
   updatedAt: string
@@ -105,6 +105,16 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     // LIV-248: automatic backups to the owner's storage stopped working
     case 'backup_failed':
       return { text: `Your automatic backup didn't work: ${str(d.error, 'the storage refused it')} Virvi tries again every 3 hours.`, href: '/settings#backups' }
+    // LIV-272: Virvi Proof security alerts (recovery holds, methods, policy changes)
+    case 'proof_security_alert': {
+      const headline = str(d.headline, 'Virvi Proof security update')
+      const handle = typeof d.handle === 'string' && d.handle.trim() ? ` (@${d.handle.trim()})` : ''
+      const detail = typeof d.detail === 'string' && d.detail.trim() ? `: ${d.detail.trim()}` : ''
+      return {
+        text: `${headline}${handle}${detail}`,
+        href: '/identity',
+      }
+    }
     // LIV-275: revenue-sharing contract received incoming funds or auto-distributed
     case 'contract_payment': {
       const name = str(d.contractName, 'Your split contract')
@@ -129,6 +139,10 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
         href: contractId ? `/contracts?id=${contractId}` : '/contracts',
       }
     }
+  }
+  if (!item.kind.startsWith('studio_')) {
+    const fallback = str(d.headline, str(d.message, str(d.title, 'New notification')))
+    return { text: fallback, href: null }
   }
   const design = str(d.designName, 'a design')
   const designId = typeof d.designId === 'string' && d.designId ? d.designId : null

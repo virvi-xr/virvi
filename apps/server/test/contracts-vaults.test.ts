@@ -1,9 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { db } from '../src/db/connection.js'
+import { events } from '../src/db/schema.js'
 import {
+  matchesRuntimeBytecode,
   setVaultChainClientForTest,
   type VaultChainClient,
   type VaultOnChainState,
 } from '../src/contracts/vaults.js'
+import { VAULT_ARTIFACTS } from '../src/contracts/vault-artifacts.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -229,7 +233,30 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
     expect(swapAct.statusCode).toBe(200)
     expect(swapAct.json().to.toLowerCase()).toBe(W_VAULT_2)
 
-    // 3. Pre-Funded Event Prize Pool + Public Attendee Verification
+    // 3. Pre-Funded Event Prize Pool + Public Attendee Verification (requires owning the linked event)
+    const outsider = await createUser({ displayName: 'Outsider' })
+    const outsiderHeaders = { authorization: `Bearer ${tokenFor(outsider)}` }
+    const [ownedEvent] = await db
+      .insert(events)
+      .values({ id: EVENT_UUID, ownerId: owner.id, name: 'DCL Build Jam' })
+      .returning()
+
+    // Outsider cannot attach a spoofed Prize Pool to someone else's event
+    const hijackPrize = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers: outsiderHeaders,
+      payload: {
+        kind: 'prize_pool',
+        name: 'Fake Prize Pool',
+        chain: 'polygon',
+        token: 'USDC',
+        linkedEventId: ownedEvent.id,
+        config: { organizer: W_PAYER, funder: W_PAYER, lockDays: 14 },
+      },
+    })
+    expect(hijackPrize.statusCode).toBe(403)
+
     const prizeRes = await app.inject({
       method: 'POST',
       url: '/api/contracts/vaults',
@@ -239,7 +266,7 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
         name: 'DCL Build Jam Prize Pool',
         chain: 'polygon',
         token: 'USDC',
-        linkedEventId: EVENT_UUID,
+        linkedEventId: ownedEvent.id,
         config: {
           organizer: W_PAYER,
           funder: W_PAYER,
@@ -262,6 +289,20 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
       headers,
       payload: { contractAddress: W_VAULT_3 },
     })
+
+    // Cannot re-confirm an already deployed vault to swap its contractAddress
+    const reconfirm = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${prize.id}/confirm-deploy`,
+      headers,
+      payload: { contractAddress: W_VAULT_1 },
+    })
+    expect(reconfirm.statusCode).toBe(409)
+
+    // Runtime bytecode verifier matches compiled bytecode even when immutable slots differ, and rejects tampered code
+    const sample = VAULT_ARTIFACTS.VirviPrizePool
+    expect(matchesRuntimeBytecode(sample.deployedBytecode, sample.deployedBytecode, sample.immutableRanges)).toBe(true)
+    expect(matchesRuntimeBytecode('0x60806040', sample.deployedBytecode, sample.immutableRanges)).toBe(false)
 
     // Unauthenticated attendee verification by share token & by event ID
     const pubPrize = await app.inject({ method: 'GET', url: `/api/contracts/vaults/public/${prize.shareToken}` })

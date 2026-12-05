@@ -151,3 +151,33 @@ describe('account warnings (LIV-34)', () => {
     })
   })
 })
+
+describe('Virvi Proof security alerts & unknown notification kinds (LIV-272)', () => {
+  it('renders proof_security_alert with headline, handle, detail, and links to /identity', () => {
+    expect(
+      notificationText({
+        ...base,
+        kind: 'proof_security_alert',
+        data: {
+          handle: 'steven',
+          headline: 'Recovery kit added',
+          detail: 'Offline recovery key registered with 48h hold.',
+        },
+      }),
+    ).toEqual({
+      text: 'Recovery kit added (@steven): Offline recovery key registered with 48h hold.',
+      href: '/identity',
+    })
+  })
+
+  it('never falls back to "a design" for unknown non-studio notification kinds', () => {
+    expect(notificationText({ ...base, kind: 'future_feature_notice', data: {} })).toEqual({
+      text: 'New notification',
+      href: null,
+    })
+    expect(notificationText({ ...base, kind: 'future_feature_notice', data: { headline: 'Custom notice' } })).toEqual({
+      text: 'Custom notice',
+      href: null,
+    })
+  })
+})

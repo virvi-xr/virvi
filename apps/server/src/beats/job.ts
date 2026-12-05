@@ -345,6 +345,17 @@ const CUSTOM_DISPENSE_PER_TICK = 10
  * (pre-flight `balanceOf` dedupe, single-recipient `estimateGas` receiver isolation, and vault transfer).
  */
 export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promise<void> {
+  // Avoid nonce collisions with the shared VirviBeat minter when both use the same hot key on a chain:
+  // skip custom sends on any chain that currently has an in-flight shared batch.
+  const busyChains = new Set<string>(
+    (
+      await db
+        .selectDistinct({ chain: beatMintBatches.chain })
+        .from(beatMintBatches)
+        .where(inArray(beatMintBatches.status, ['sending', 'sent']))
+    ).map((x) => x.chain),
+  )
+
   // 1. Ensure token IDs exist on customer-owned VirviBrandedBeat contracts
   const toCreate = await db
     .select({ beat: beats, contract: beatContracts })
@@ -365,6 +376,7 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
     .limit(5)
 
   for (const { beat, contract } of toCreate) {
+    if (busyChains.has(contract.chain)) continue
     try {
       const created = await createEventOnCustomBeatContract(contract, beat.tokenId!, beat.tradeable)
       await db
@@ -405,6 +417,7 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
     .limit(CUSTOM_DISPENSE_PER_TICK)
 
   for (const { claim, beat, contract } of pending) {
+    if (busyChains.has(contract.chain)) continue
     const locked = await db
       .update(beatClaims)
       .set({ status: 'minting', failReason: null })

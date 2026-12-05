@@ -131,6 +131,15 @@ async function ensureWalletChain(eth: Eip1193Provider, chainId: number): Promise
   return from
 }
 
+/** Signs a Virvi contract ownership challenge with the connected browser wallet (EIP-191 personal_sign). */
+export async function signOwnershipMessageInWallet(message: string): Promise<string> {
+  const eth = getBrowserEthereum()
+  const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[]
+  const from = accounts?.[0]
+  if (!from) throw new Error('Connect your wallet to sign the ownership proof.')
+  return (await eth.request({ method: 'personal_sign', params: [message, from] })) as string
+}
+
 /** Connects the user's browser wallet and returns the active 0x address. */
 export async function connectBrowserWalletAddress(): Promise<string> {
   const eth = getBrowserEthereum()

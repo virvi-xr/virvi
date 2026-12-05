@@ -195,6 +195,25 @@ function getProvider(chain: SplitChain): JsonRpcProvider {
 
 const GWEI = 1_000_000_000n
 
+/** Per-chain in-process serialization mutex so concurrent deployments and auto-distribute txs never collide on nonces. */
+const relayerQueues = new Map<string, Promise<unknown>>()
+export async function withRelayerNonceLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = relayerQueues.get(key) ?? Promise.resolve()
+  let release!: () => void
+  const next = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const tail = prev.then(() => next)
+  relayerQueues.set(key, tail)
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+    if (relayerQueues.get(key) === tail) relayerQueues.delete(key)
+  }
+}
+
 /**
  * Polls `eth_getTransactionReceipt` directly instead of calling ethers v6 `tx.wait(1)`.
  *
@@ -326,10 +345,12 @@ const defaultChainClient: ContractsChainClient = {
       )
     }
 
-    const tx = await factory.createSplitDeterministic(tupleArg, effectiveOwner, wallet.address, salt, {
-      maxPriorityFeePerGas: tip,
-      maxFeePerGas: maxFee,
-    })
+    const tx = await withRelayerNonceLock(`contracts:${chain}`, () =>
+      factory.createSplitDeterministic(tupleArg, effectiveOwner, wallet.address, salt, {
+        maxPriorityFeePerGas: tip,
+        maxFeePerGas: maxFee,
+      }),
+    )
 
     const receipt = await waitForTxReceipt(provider, tx.hash)
     if (!receipt || receipt.status !== 1) {
@@ -408,15 +429,17 @@ const defaultChainClient: ContractsChainClient = {
     // - token = payback token (ZeroAddress for native POL/ETH, or ERC-20 address such as Polygon MANA)
     // - nonWaterfallRecipient = splitAddr (other tokens go straight to the split without counting toward payback)
     // - recipients = [...trancheRecipients, splitAddr], thresholds = [...cumulativeThresholds]
-    const tx = await factory.createWaterfallModule(
-      tokenArg,
-      splitAddr,
-      trancheRecipients,
-      trancheThresholds,
-      {
-        maxPriorityFeePerGas: tip,
-        maxFeePerGas: maxFee,
-      },
+    const tx = await withRelayerNonceLock(`contracts:${chain}`, () =>
+      factory.createWaterfallModule(
+        tokenArg,
+        splitAddr,
+        trancheRecipients,
+        trancheThresholds,
+        {
+          maxPriorityFeePerGas: tip,
+          maxFeePerGas: maxFee,
+        },
+      ),
     )
 
     const receipt = await waitForTxReceipt(provider, tx.hash)
@@ -956,27 +979,38 @@ const defaultChainClient: ContractsChainClient = {
     if (!key) {
       throw new ContractsError(503, 'deployer_not_configured', 'Relayer wallet is not configured for auto-distribution.')
     }
+    const meta = SPLIT_CHAIN_META[chain]
     const provider = getProvider(chain)
     const wallet = new Wallet(key, provider)
     const target = getAddress(to)
     const estimated = await provider.estimateGas({ from: wallet.address, to: target, data: calldata })
     const gasLimit = (estimated * 125n) / 100n
     const feeData = await provider.getFeeData()
-    const maxPriorityFeePerGas =
-      chain === 'polygon' && feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas < 30n * GWEI
-        ? 30n * GWEI
-        : feeData.maxPriorityFeePerGas ?? undefined
-    const maxFeePerGas =
-      feeData.maxFeePerGas && maxPriorityFeePerGas && feeData.maxFeePerGas < maxPriorityFeePerGas * 2n
-        ? maxPriorityFeePerGas * 2n
-        : feeData.maxFeePerGas ?? undefined
-    const tx = await wallet.sendTransaction({
-      to: target,
-      data: calldata,
-      gasLimit,
-      ...(maxFeePerGas ? { maxFeePerGas } : {}),
-      ...(maxPriorityFeePerGas ? { maxPriorityFeePerGas } : {}),
-    })
+    const minTip = BigInt(meta.minPriorityFeeGwei) * GWEI
+    const maxFeeCap = BigInt(meta.maxFeeGwei) * GWEI
+    const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip
+      ? feeData.maxPriorityFeePerGas
+      : minTip
+    const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+    const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip
+      ? feeData.maxFeePerGas
+      : base * 2n + tip
+    if (maxFee > maxFeeCap) {
+      throw new ContractsError(
+        503,
+        'gas_too_high',
+        `${meta.label} gas fees are temporarily above our auto-distribute safety cap.`,
+      )
+    }
+    const tx = await withRelayerNonceLock(`contracts:${chain}`, () =>
+      wallet.sendTransaction({
+        to: target,
+        data: calldata,
+        gasLimit,
+        maxFeePerGas: maxFee,
+        maxPriorityFeePerGas: tip,
+      }),
+    )
     const receipt = await waitForTxReceipt(provider, tx.hash, 90_000)
     if (!receipt || receipt.status !== 1) {
       throw new ContractsError(502, 'auto_distribute_reverted', `Auto-distribute transaction ${tx.hash} reverted on-chain.`)

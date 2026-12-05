@@ -565,6 +565,13 @@ async function resolveCustomContract(
   if (!cc) {
     throw new BeatError(404, 'bad_custom_contract', 'That custom contract was not found on your account.')
   }
+  const activeChain = config.beats.chain
+  if (activeChain === 'polygon' && cc.chain === 'polygon-amoy') {
+    throw new BeatError(400, 'bad_custom_contract', 'A Polygon Amoy testnet contract cannot be attached to a mainnet BEAT.')
+  }
+  if (activeChain === 'polygon-amoy' && cc.chain !== 'polygon-amoy' && !c.admin) {
+    throw new BeatError(400, 'bad_custom_contract', 'Select a Polygon Amoy contract while BEATs are in testnet mode.')
+  }
   let externalTokenId: string | null = null
   if (externalTokenIdRaw !== undefined && externalTokenIdRaw !== null && String(externalTokenIdRaw).trim() !== '') {
     const raw = String(externalTokenIdRaw).trim()

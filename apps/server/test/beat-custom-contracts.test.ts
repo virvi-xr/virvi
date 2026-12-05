@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Interface, zeroPadValue } from 'ethers'
+import { Interface, Wallet, zeroPadValue } from 'ethers'
+import { db } from '../src/db/connection.js'
+import { userAuthMethods } from '../src/db/schema.js'
 import {
   buildCompensations,
+  buildContractOwnershipMessage,
   setBeatContractInspectorForTest,
   type ContractInspectionResult,
 } from '../src/beats/custom-contracts.js'
@@ -79,6 +82,12 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
   it('inspects, imports, re-verifies delegation, updates fallback traits, and isolates external contracts across users', async () => {
     const organizer = await createUser({ displayName: 'Roustan' })
     const outsider = await createUser({ displayName: 'Outsider' })
+    // Link VAULT_WALLET to organizer so ownership verification succeeds seamlessly
+    await db.insert(userAuthMethods).values({
+      userId: organizer.id,
+      type: 'wallet',
+      identifier: VAULT_WALLET.toLowerCase(),
+    })
     const orgJwt = tokenFor(organizer)
     const outJwt = tokenFor(outsider)
 
@@ -182,11 +191,40 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
     expect(pitRes.json().contract.standard).toBe('erc721')
     expect(pitRes.json().contract.delegationVerified).toBe(true)
 
-    // 5. Outsider cannot see or mutate organizer's imported contracts
+    // 5. Outsider cannot see, hijack/re-import, or mutate organizer's imported contracts
     const outList = (
       await app.inject({ method: 'GET', url: '/api/beats/contracts', headers: { authorization: `Bearer ${outJwt}` } })
     ).json()
     expect(outList.contracts).toHaveLength(0)
+
+    // Outsider cannot import organizer's delegated-mint contract without owning its on-chain owner()
+    const outHijackMint = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${outJwt}` },
+      payload: {
+        chain: 'polygon',
+        address: PIT_PASS_ADDR,
+        distributionMode: 'delegated_mint',
+        mintFunctionSignature: 'safeMint(address)',
+      },
+    })
+    expect(outHijackMint.statusCode).toBe(403)
+
+    // Outsider cannot import organizer's vault_transfer contract using organizer's vaultWallet
+    const outHijackVault = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${outJwt}` },
+      payload: {
+        chain: 'polygon',
+        address: MEMENTO_ADDR,
+        distributionMode: 'vault_transfer',
+        vaultWallet: VAULT_WALLET,
+        defaultTokenId: '1',
+      },
+    })
+    expect(outHijackVault.statusCode).toBe(403)
 
     const outDel = await app.inject({
       method: 'DELETE',
@@ -195,7 +233,15 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
     })
     expect(outDel.statusCode).toBe(404)
 
-    // 6. Organizer can update overrides & delete unused imported contract
+    // 6. Organizer can update overrides, changing mode resets delegationVerified, and invalid signatures are rejected
+    const badSigPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${memento.id}`,
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: { mintFunctionSignature: 'evilDrain(address)' },
+    })
+    expect(badSigPatch.statusCode).toBe(400)
+
     const patchRes = await app.inject({
       method: 'PATCH',
       url: `/api/beats/contracts/${memento.id}`,
@@ -204,6 +250,16 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
     })
     expect(patchRes.statusCode).toBe(200)
     expect(patchRes.json().contract.defaultTokenId).toBe('2')
+    expect(patchRes.json().contract.delegationVerified).toBe(true)
+
+    const modePatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${memento.id}`,
+      headers: { authorization: `Bearer ${orgJwt}` },
+      payload: { distributionMode: 'delegated_mint' },
+    })
+    expect(modePatch.statusCode).toBe(200)
+    expect(modePatch.json().contract.delegationVerified).toBe(false)
 
     const delRes = await app.inject({
       method: 'DELETE',
@@ -251,9 +307,10 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
     })
   })
 
-  it('prepares customer-owned VirviBrandedBeat bytecode, registers deployed contracts, and never marks custom BEATs retired', async () => {
+  it('prepares customer-owned VirviBrandedBeat bytecode, registers deployed contracts via signed ownership proof, and never marks custom BEATs retired', async () => {
     const organizer = await createUser({ displayName: 'Branded Host' })
     const jwt = tokenFor(organizer)
+    const adminWallet = Wallet.createRandom()
 
     // Temporarily configure a minter key if not set in test env
     const prevKey = process.env.BEAT_MINTER_KEY
@@ -273,7 +330,7 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
           chain: 'polygon',
           collectionName: 'Roustan Live Memento',
           collectionSymbol: 'memento',
-          adminAddress: VAULT_WALLET,
+          adminAddress: adminWallet.address,
         },
       })
       expect(prepRes.statusCode).toBe(200)
@@ -282,11 +339,11 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       expect(prep.chainId).toBe(137)
       expect(prep.collectionName).toBe('Roustan Live Memento')
       expect(prep.collectionSymbol).toBe('MEMENTO')
-      expect(prep.adminAddress.toLowerCase()).toBe(VAULT_WALLET.toLowerCase())
+      expect(prep.adminAddress.toLowerCase()).toBe(adminWallet.address.toLowerCase())
       expect(prep.deployData.startsWith('0x')).toBe(true)
       expect(prep.deployData.length).toBeGreaterThan(20_000)
 
-      // 2. Register freshly deployed branded contract
+      // 2. Register freshly deployed branded contract (requires linked wallet OR signed EIP-191 ownership proof)
       const brandedCaps = {
         canCreateTokenOnChain: true,
         canBatchMint: true,
@@ -306,7 +363,7 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
           standard: 'erc1155',
           name: 'Roustan Live Memento',
           symbol: 'MEMENTO',
-          ownerAddress: VAULT_WALLET,
+          ownerAddress: adminWallet.address,
           recommendedDistributionMode: 'delegated_mint',
           recommendedMintSignature: 'mintTo(uint256,address[])',
           capabilities: brandedCaps,
@@ -314,6 +371,27 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
           delegation: { minterRoleGranted: true, vaultApproved: null, vaultTokenBalance: null },
         }),
       )
+
+      // Unverified registration without linked wallet or signature is rejected
+      const unauthReg = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/register-deployed',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { chain: 'polygon', address: MEMENTO_ADDR, name: 'Roustan Live Memento' },
+      })
+      expect(unauthReg.statusCode).toBe(403)
+
+      // Request ownership challenge and sign with the admin wallet
+      const chalRes = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/ownership-challenge',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { chain: 'polygon', address: MEMENTO_ADDR },
+      })
+      expect(chalRes.statusCode).toBe(200)
+      const expectedMsg = buildContractOwnershipMessage({ userId: organizer.id, chain: 'polygon', address: MEMENTO_ADDR })
+      expect(chalRes.json().message).toBe(expectedMsg)
+      const ownershipSignature = await adminWallet.signMessage(expectedMsg)
 
       const regRes = await app.inject({
         method: 'POST',
@@ -323,6 +401,7 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
           chain: 'polygon',
           address: MEMENTO_ADDR,
           name: 'Roustan Live Memento',
+          ownershipSignature,
         },
       })
       expect(regRes.statusCode).toBe(201)

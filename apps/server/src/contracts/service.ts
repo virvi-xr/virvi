@@ -930,7 +930,7 @@ export async function recommendCollaboratorsForWallets(
     percentBps?: number | null
     isPaybackRecipient?: boolean
   }>,
-  opts: { excludeUserIds?: Set<string>; alreadySharedUserIds?: Set<string> } = {},
+  opts: { excludeUserIds?: Set<string>; alreadySharedUserIds?: Set<string>; includePrivateAuthWallets?: boolean } = {},
 ): Promise<ContractShareRecommendation[]> {
   const valid = wallets.filter((w) => ETH_ADDR_RE.test(w.address.trim()))
   if (valid.length === 0) return []
@@ -942,11 +942,15 @@ export async function recommendCollaboratorsForWallets(
   }
   const addrList = [...byAddrLower.keys()]
 
+  // Only expose public Virvi Proof Ethereum bindings by default so arbitrary wallet queries
+  // cannot enumerate private wallet logins (user_auth_methods).
   const [authMatches, bindingMatches] = await Promise.all([
-    db
-      .select({ userId: userAuthMethods.userId, identifier: userAuthMethods.identifier })
-      .from(userAuthMethods)
-      .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`)),
+    opts.includePrivateAuthWallets
+      ? db
+          .select({ userId: userAuthMethods.userId, identifier: userAuthMethods.identifier })
+          .from(userAuthMethods)
+          .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`))
+      : Promise.resolve([]),
     db
       .select({ ownerUserId: identities.ownerUserId, externalId: identityBindings.externalId })
       .from(identityBindings)
@@ -1353,6 +1357,9 @@ export async function syncMutableSplitUpdateForUser(
       .update(splitContracts)
       .set({
         splitHash: expectedHash,
+        ...(onChain.owner && onChain.owner !== '0x0000000000000000000000000000000000000000'
+          ? { controllerAddress: onChain.owner, controllerAddressLower: onChain.owner.toLowerCase() }
+          : {}),
         updatedAt: now,
       })
       .where(eq(splitContracts.id, detail.id))

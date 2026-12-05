@@ -8,6 +8,7 @@ import {
   sendDeployBrandedBeatTx,
   sendRevokeVirviAccessTx,
   sendSetApprovalForAllTx,
+  signOwnershipMessageInWallet,
   type BeatContractView,
   type ContractInspectionResult,
   type CustomBeatChain,
@@ -112,7 +113,7 @@ export function CustomContractsSection() {
     setError(null)
     setNotice(null)
     try {
-      await api.importCustomBeatContract({
+      const payload = {
         chain: inspection.chain,
         address: inspection.address,
         name: customName.trim() || inspection.name,
@@ -125,7 +126,20 @@ export function CustomContractsSection() {
           fallbackDescription: fallbackDescription.trim() || undefined,
           fallbackImageUrl: fallbackImageUrl.trim() || undefined,
         },
-      })
+      }
+      try {
+        await api.importCustomBeatContract(payload)
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message : ''
+        if (!msg.includes('ownership') && !msg.includes('Link 0x')) throw firstErr
+        const { message } = await api.getBeatContractOwnershipChallenge({
+          chain: inspection.chain,
+          address: inspection.address,
+          vaultWallet: distributionMode === 'vault_transfer' ? vaultWallet.trim() : undefined,
+        })
+        const ownershipSignature = await signOwnershipMessageInWallet(message)
+        await api.importCustomBeatContract({ ...payload, ownershipSignature })
+      }
       setNotice(`Imported ${customName.trim() || inspection.name}! You can verify permissions and use it across your Virvi scenes.`)
       setInspection(null)
       setAddress('')
@@ -194,11 +208,28 @@ export function CustomContractsSection() {
         deployData: deployment.deployData,
       })
       setDeployStep(`Confirmed (${txHash.slice(0, 10)}…). Verifying roles and registering on Virvi…`)
-      await api.registerDeployedBrandedBeat({
-        chain: deployment.chain,
-        address: contractAddress,
-        name: deployment.collectionName,
-      })
+      try {
+        await api.registerDeployedBrandedBeat({
+          chain: deployment.chain,
+          address: contractAddress,
+          name: deployment.collectionName,
+        })
+      } catch (regErr) {
+        const msg = regErr instanceof Error ? regErr.message : ''
+        if (!msg.includes('ownership') && !msg.includes('Link 0x')) throw regErr
+        setDeployStep('Sign the ownership proof in your browser wallet to finish registering…')
+        const { message } = await api.getBeatContractOwnershipChallenge({
+          chain: deployment.chain,
+          address: contractAddress,
+        })
+        const ownershipSignature = await signOwnershipMessageInWallet(message)
+        await api.registerDeployedBrandedBeat({
+          chain: deployment.chain,
+          address: contractAddress,
+          name: deployment.collectionName,
+          ownershipSignature,
+        })
+      }
       setNotice(
         `Deployed ${deployment.collectionName} (${deployment.collectionSymbol}) at ${contractAddress}! Your wallet is the sole owner/admin and Virvi is authorized as a revocable minter.`,
       )

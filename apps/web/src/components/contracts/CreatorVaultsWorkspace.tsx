@@ -36,7 +36,7 @@ const KIND_META: Record<
   },
   prize_pool: {
     title: 'Pre-Funded Event Prize Pool',
-    badge: 'Anti-Rug Lock · Public Proof',
+    badge: 'Funder Refund Lock · Public Proof',
     accent: 'border-purple-900/70',
     summary:
       'Lock tournament or contest prizes on-chain before your event so attendees can verify the prize pool is real, then pay all winners in one transaction.',
@@ -717,11 +717,11 @@ export default function CreatorVaultsWorkspace({
                   <div>
                     <h3 className="text-base font-semibold text-white">Pre-Funded Prize Pool Vault</h3>
                     <p className="text-xs text-gray-400">
-                      Anti-rug lock active until{' '}
+                      Funder refund lock active until{' '}
                       <strong className="text-purple-200">
                         {new Date(chainState.prizePool.refundAfter * 1000).toLocaleString()}
                       </strong>
-                      . Neither organizer nor funder can withdraw before this deadline.
+                      . Funder cannot reclaim unallocated funds before this deadline; the named organizer wallet awards winners (use a Safe multisig for trust-minimized competitions).
                     </p>
                   </div>
                   <span className="rounded-full border border-emerald-700 bg-emerald-950/70 px-3 py-1 font-mono text-xs font-bold text-emerald-300">
@@ -1224,7 +1224,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="prize-lock" className="block font-semibold text-gray-300">
-                  Anti-Rug Lock (Days)
+                  Funder Refund Lock (Days)
                 </label>
                 <input
                   id="prize-lock"

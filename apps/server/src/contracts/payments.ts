@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, eq, inArray } from 'drizzle-orm'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { splitContractPayments, splitContractRecipients, splitContracts } from '../db/schema.js'
@@ -254,6 +254,13 @@ export async function checkoutAndDeploySplit(
   if (contract.status === 'deploying') {
     throw new ContractsError(409, 'deploy_in_progress', 'This split contract is currently deploying on-chain.')
   }
+  if (contract.status === 'payment_pending') {
+    throw new ContractsError(
+      409,
+      'payment_in_progress',
+      'A card checkout is already open for this split contract. Complete or cancel it before starting another.',
+    )
+  }
 
   const quote = splitDeployQuote(contract.chain, contract.kind)
   if (quote.isTestnet && !payer.admin) {
@@ -278,7 +285,7 @@ export async function checkoutAndDeploySplit(
         ? 'credit'
         : method
 
-  // 1. Free testnet, free Virvi admin deploy, or Virvi Credit path: atomic debit (if credit) -> deploy -> auto-refund on failure
+  // 1. Free testnet, free Virvi admin deploy, or Virvi Credit path: atomic status claim + debit -> deploy -> auto-refund on failure
   if (effectiveMethod !== 'card') {
     const chargeCents = effectiveMethod === 'credit' ? quote.amountCents : 0
     if (effectiveMethod === 'credit' && chargeCents > 0) {
@@ -293,6 +300,16 @@ export async function checkoutAndDeploySplit(
     }
 
     const payment = await db.transaction(async (tx) => {
+      // Atomically claim the contract so two concurrent checkout requests can never double-charge or double-deploy
+      const claimed = await tx
+        .update(splitContracts)
+        .set({ status: 'deploying', deployError: null, updatedAt: now })
+        .where(and(eq(splitContracts.id, contract.id), inArray(splitContracts.status, ['draft', 'failed'])))
+        .returning({ id: splitContracts.id })
+      if (claimed.length === 0) {
+        throw new ContractsError(409, 'deploy_in_progress', 'This split contract is already being deployed or paid for.')
+      }
+
       const [pay] = await tx
         .insert(splitContractPayments)
         .values({
@@ -348,22 +365,33 @@ export async function checkoutAndDeploySplit(
     }
   }
 
-  // 2. Stripe Card Checkout path
+  // 2. Stripe Card Checkout path: atomically claim contract before creating a Stripe session
   if (!config.billingEnabled || !config.stripeSecretKey) {
     throw new ContractsError(503, 'billing_unavailable', 'Card payments are not enabled on this server. Pay with Virvi credit instead.')
   }
 
-  const [pay] = await db
-    .insert(splitContractPayments)
-    .values({
-      contractId: contract.id,
-      userId: payer.id,
-      method: 'card',
-      amountCents: quote.amountCents,
-      status: 'pending',
-      createdAt: now,
-    })
-    .returning()
+  const pay = await db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(splitContracts)
+      .set({ status: 'payment_pending', updatedAt: now })
+      .where(and(eq(splitContracts.id, contract.id), inArray(splitContracts.status, ['draft', 'failed'])))
+      .returning({ id: splitContracts.id })
+    if (claimed.length === 0) {
+      throw new ContractsError(409, 'payment_in_progress', 'A checkout or deployment is already in progress for this contract.')
+    }
+    const [inserted] = await tx
+      .insert(splitContractPayments)
+      .values({
+        contractId: contract.id,
+        userId: payer.id,
+        method: 'card',
+        amountCents: quote.amountCents,
+        status: 'pending',
+        createdAt: now,
+      })
+      .returning()
+    return inserted
+  })
 
   let session: { id: string; url: string | null }
   try {
@@ -400,7 +428,13 @@ export async function checkoutAndDeploySplit(
     })
   } catch (err) {
     console.error('[contracts] checkout session failed:', err instanceof Error ? err.message : err)
-    await db.delete(splitContractPayments).where(eq(splitContractPayments.id, pay.id))
+    await db.transaction(async (tx) => {
+      await tx.delete(splitContractPayments).where(eq(splitContractPayments.id, pay.id))
+      await tx
+        .update(splitContracts)
+        .set({ status: contract.status, updatedAt: new Date() })
+        .where(and(eq(splitContracts.id, contract.id), eq(splitContracts.status, 'payment_pending')))
+    })
     throw new ContractsError(502, 'stripe_error', 'Could not start card checkout. Please try again.')
   }
 
@@ -408,11 +442,6 @@ export async function checkoutAndDeploySplit(
     .update(splitContractPayments)
     .set({ stripeSessionId: session.id })
     .where(eq(splitContractPayments.id, pay.id))
-
-  await db
-    .update(splitContracts)
-    .set({ status: 'payment_pending', updatedAt: now })
-    .where(eq(splitContracts.id, contract.id))
 
   return {
     kind: 'stripe_redirect',

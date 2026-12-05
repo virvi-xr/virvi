@@ -34,6 +34,17 @@ import {
 
 export const CONTRACT_SWEEP_EVERY_MS = 60_000
 const CONTRACTS_PER_TICK = 25
+const MAX_FAILURE_BACKOFF_MS = 60 * 60_000
+
+/** Round-robin sweep timestamp per contract so quiet contracts never starve contracts #26+. */
+const lastCheckedMs = new Map<string, number>()
+/** Exponential backoff for contracts whose auto-distribute execution keeps reverting or hitting gas caps. */
+const failureBackoff = new Map<string, { failures: number; nextRetryAtMs: number }>()
+
+export function resetAutoDistributeStateForTest(): void {
+  lastCheckedMs.clear()
+  failureBackoff.clear()
+}
 
 /** Minimum waiting balance required before Virvi auto-distributes, preventing dust spam from burning gas. */
 export const AUTO_DISTRIBUTE_DUST_FLOORS_WEI: Record<string, bigint> = {
@@ -206,14 +217,23 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
   const result: ContractSweepResult = { checked: 0, paymentsNotified: 0, distributionsSent: 0, errors: 0 }
   const client = contractsChainClient()
 
-  const deployed = await db
+  const allDeployed = await db
     .select()
     .from(splitContracts)
     .where(and(eq(splitContracts.status, 'deployed'), isNotNull(splitContracts.contractAddress)))
     .orderBy(desc(splitContracts.autoDistribute), asc(splitContracts.updatedAt))
-    .limit(CONTRACTS_PER_TICK)
 
-  if (deployed.length === 0) return result
+  if (allDeployed.length === 0) return result
+
+  // Fair round-robin selection: prioritize contracts checked least recently so quiet contracts never starve #26+
+  const deployed = [...allDeployed]
+    .sort((a, b) => {
+      const ta = lastCheckedMs.get(a.id) ?? 0
+      const tb = lastCheckedMs.get(b.id) ?? 0
+      if (ta !== tb) return ta - tb
+      return Number(Boolean(b.autoDistribute)) - Number(Boolean(a.autoDistribute))
+    })
+    .slice(0, CONTRACTS_PER_TICK)
 
   const allRecipients = await db
     .select()
@@ -229,6 +249,7 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
   }
 
   for (const contract of deployed) {
+    lastCheckedMs.set(contract.id, now.getTime())
     const recipients = recByContract.get(contract.id) ?? []
     if (!contract.contractAddress || recipients.length === 0) continue
     result.checked++
@@ -242,7 +263,9 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
       return audienceCache
     }
 
-    const canExecute = Boolean(contract.autoDistribute && client.isDeployerConfigured() && client.executeContractCall)
+    const backoff = failureBackoff.get(contract.id)
+    const inBackoff = Boolean(backoff && now.getTime() < backoff.nextRetryAtMs)
+    const canExecute = Boolean(contract.autoDistribute && !inBackoff && client.isDeployerConfigured() && client.executeContractCall)
     let latestTx: string | null = null
     let latestErr: string | null = null
 
@@ -355,6 +378,15 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
             result.errors++
           }
         }
+      }
+
+      if (latestTx) {
+        failureBackoff.delete(contract.id)
+      } else if (latestErr !== null) {
+        const prevFails = failureBackoff.get(contract.id)?.failures ?? 0
+        const nextFails = prevFails + 1
+        const waitMs = Math.min(MAX_FAILURE_BACKOFF_MS, 5 * 60_000 * 2 ** (nextFails - 1))
+        failureBackoff.set(contract.id, { failures: nextFails, nextRetryAtMs: now.getTime() + waitMs })
       }
 
       if (balancesDirty || latestTx || latestErr !== null) {

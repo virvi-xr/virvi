@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
@@ -34,12 +34,32 @@ contract MockSwapRouter02 is ISwapRouter02Minimal {
     }
 }
 
+contract RevertingReceiver {
+    receive() external payable {
+        revert("no native");
+    }
+
+    function claimFromRetainer(VirviStreamRetainer retainer, address to) external returns (uint256) {
+        return retainer.claimDeferredTo(to);
+    }
+
+    function claimFromEscrow(VirviMilestoneEscrow escrow, address to) external returns (uint256) {
+        return escrow.claimPending(to);
+    }
+
+    function claimFromPrizePool(VirviPrizePool pool, address to) external returns (uint256) {
+        return pool.claimPrize(to);
+    }
+}
+
 contract VirviCreatorVaultsTest is Test {
     address internal constant PAYER = address(0x1001);
     address internal constant RECIPIENT = address(0x2002);
+    address internal constant OPERATOR = address(0x2222);
     address internal constant ARBITER = address(0x3003);
     address internal constant WINNER_1 = address(0x4004);
     address internal constant WINNER_2 = address(0x5005);
+    address internal constant SAFE_FALLBACK = address(0x6006);
     address internal constant ATTACKER = address(0x9999);
 
     MockERC20 internal mana;
@@ -55,6 +75,8 @@ contract VirviCreatorVaultsTest is Test {
 
         mana.mint(PAYER, 100_000 ether);
         usdc.mint(PAYER, 100_000 * 1e6);
+        vm.deal(PAYER, 100 ether);
+        vm.deal(ATTACKER, 10 ether);
     }
 
     // ── 1. VirviStreamRetainer (Immutable Vesting + Cancelable Retainer) ─────
@@ -70,23 +92,19 @@ contract VirviCreatorVaultsTest is Test {
         vault.fund(1200 * 1e6);
         vm.stopPrank();
 
-        // Before cliff: 0 withdrawable
         vm.warp(start + 15 days);
         assertEq(vault.withdrawableAmount(), 0);
 
-        // Non-cancelable cannot be canceled even by payer
         vm.prank(PAYER);
         vm.expectRevert(VirviStreamRetainer.NotCancelable.selector);
         vault.cancel();
 
-        // At 60 days (halfway): 600 USDC withdrawable (permissionless withdraw works)
         vm.warp(start + 60 days);
         assertEq(vault.withdrawableAmount(), 600 * 1e6);
-        vm.prank(ATTACKER); // permissionless push still goes strictly to RECIPIENT
+        vm.prank(ATTACKER);
         vault.withdraw();
         assertEq(usdc.balanceOf(RECIPIENT), 600 * 1e6);
 
-        // After end: remaining 600 USDC
         vm.warp(end + 1);
         vault.withdraw();
         assertEq(usdc.balanceOf(RECIPIENT), 1200 * 1e6);
@@ -97,18 +115,15 @@ contract VirviCreatorVaultsTest is Test {
         uint64 end = start + 100 days;
 
         VirviStreamRetainer retainer = new VirviStreamRetainer(PAYER, RECIPIENT, address(usdc), start, start, end, true);
-        // Direct transfer funding works seamlessly via syncDirectDeposits
         vm.prank(PAYER);
         usdc.transfer(address(retainer), 1000 * 1e6);
 
         vm.warp(start + 25 days);
 
-        // Attacker cannot cancel
         vm.prank(ATTACKER);
         vm.expectRevert(VirviStreamRetainer.Unauthorized.selector);
         retainer.cancel();
 
-        // Payer cancels at 25% -> 250 USDC to recipient, 750 USDC back to payer
         uint256 payerBefore = usdc.balanceOf(PAYER);
         vm.prank(PAYER);
         retainer.cancel();
@@ -116,42 +131,93 @@ contract VirviCreatorVaultsTest is Test {
         assertEq(usdc.balanceOf(RECIPIENT), 250 * 1e6);
         assertEq(usdc.balanceOf(PAYER), payerBefore + 750 * 1e6);
         assertTrue(retainer.canceled());
+
+        // Stray ERC-20 tokens sent after cancel can be rescued by payer
+        usdc.mint(address(retainer), 50 * 1e6);
+        vm.prank(PAYER);
+        uint256 rescued = retainer.rescuePostCancel(address(usdc));
+        assertEq(rescued, 50 * 1e6);
+        assertEq(usdc.balanceOf(PAYER), payerBefore + 800 * 1e6);
+    }
+
+    function test_CancelableRetainerCannotBeBlockedByRevertingBeneficiary() public {
+        RevertingReceiver badBeneficiary = new RevertingReceiver();
+        uint64 start = uint64(block.timestamp);
+        uint64 end = start + 100 days;
+
+        VirviStreamRetainer retainer =
+            new VirviStreamRetainer{value: 10 ether}(PAYER, address(badBeneficiary), address(0), start, start, end, true);
+
+        vm.warp(start + 40 days);
+        uint256 payerBefore = PAYER.balance;
+
+        // Payer can still cancel even though badBeneficiary reverts on receive()
+        vm.prank(PAYER);
+        retainer.cancel();
+
+        assertTrue(retainer.canceled());
+        assertEq(PAYER.balance, payerBefore + 6 ether);
+        assertEq(retainer.claimableByBeneficiary(), 4 ether);
+
+        // Payer cannot rescue the beneficiary's reserved claimable balance
+        vm.prank(PAYER);
+        vm.expectRevert(VirviStreamRetainer.NothingToWithdraw.selector);
+        retainer.rescuePostCancel(address(0));
+
+        // Beneficiary can still pull their accrued 4 ether to a working wallet
+        badBeneficiary.claimFromRetainer(retainer, SAFE_FALLBACK);
+        assertEq(SAFE_FALLBACK.balance, 4 ether);
+        assertEq(retainer.claimableByBeneficiary(), 0);
     }
 
     // ── 2. VirviAutoSwapReceiver ("Receive in USDC") ─────────────────────────
 
-    function test_AutoSwapReceiverSwapsToImmutableRecipientAndProtectsRescue() public {
+    function test_AutoSwapReceiverBlocksUntrustedMEVAndAllowsOperatorSwapAndRescue() public {
+        // Recipient is e.g. an immutable Split contract; OPERATOR is the creator's wallet/Safe
         VirviAutoSwapReceiver swapper =
-            new VirviAutoSwapReceiver(RECIPIENT, address(usdc), address(router), address(wpol), 3000);
+            new VirviAutoSwapReceiver(RECIPIENT, OPERATOR, address(usdc), address(router), address(wpol), 3000);
 
-        // Wearable royalties land in MANA (1000 MANA -> 500 USDC at mock rate)
         vm.prank(PAYER);
         mana.transfer(address(swapper), 1000 ether);
 
-        // Rejects zero slippage floor
+        // Untrusted third party / MEV bot CANNOT call swapAndForward with low minAmountOut
+        vm.prank(ATTACKER);
+        vm.expectRevert(VirviAutoSwapReceiver.Unauthorized.selector);
+        swapper.swapAndForward(address(mana), 100, 1);
+
+        // Authorized operator rejects zero slippage floor
+        vm.prank(OPERATOR);
         vm.expectRevert(VirviAutoSwapReceiver.SlippageTooLow.selector);
         swapper.swapAndForward(address(mana), 0, 0);
 
-        // Permissionless swap sends 500 USDC strictly to RECIPIENT
-        vm.prank(ATTACKER);
+        // Authorized operator swaps and funds go strictly to immutable RECIPIENT (not OPERATOR)
+        vm.prank(OPERATOR);
         uint256 out = swapper.swapAndForward(address(mana), 0, 490 * 1e6);
         assertEq(out, 500 * 1e6);
         assertEq(usdc.balanceOf(RECIPIENT), 500 * 1e6);
+        assertEq(usdc.balanceOf(OPERATOR), 0);
 
-        // Rescue is strictly RECIPIENT-only
+        // forwardTargetToken remains permissionless (no slippage risk)
+        usdc.mint(address(swapper), 25 * 1e6);
+        vm.prank(ATTACKER);
+        swapper.forwardTargetToken();
+        assertEq(usdc.balanceOf(RECIPIENT), 525 * 1e6);
+
+        // Rescue is restricted to recipient or operator, and ALWAYS sends to immutable RECIPIENT
         mana.mint(address(swapper), 5 ether);
         vm.prank(ATTACKER);
         vm.expectRevert(VirviAutoSwapReceiver.Unauthorized.selector);
         swapper.rescueToken(address(mana));
 
-        vm.prank(RECIPIENT);
+        vm.prank(OPERATOR);
         swapper.rescueToken(address(mana));
         assertEq(mana.balanceOf(RECIPIENT), 5 ether);
+        assertEq(mana.balanceOf(OPERATOR), 0);
     }
 
     // ── 3. VirviPrizePool (Verifiable Pre-Funded Event Prize Vault) ──────────
 
-    function test_PrizePoolAntiRugLockAndWinnerPayout() public {
+    function test_PrizePoolFunderLockAndWinnerPayoutWithRevertingFallback() public {
         uint64 deadline = uint64(block.timestamp + 14 days);
         VirviPrizePool pool = new VirviPrizePool(PAYER, PAYER, address(usdc), deadline, keccak256("event-123"));
 
@@ -159,12 +225,21 @@ contract VirviCreatorVaultsTest is Test {
         usdc.approve(address(pool), 1000 * 1e6);
         pool.fund(1000 * 1e6);
 
-        // Anti-rug lock: even funder/organizer CANNOT refund before deadline
+        // Funder cannot refund before deadline
         vm.expectRevert(VirviPrizePool.RefundLockedUntilDeadline.selector);
         pool.refundUnclaimed();
         vm.stopPrank();
 
-        // Attacker cannot award winners
+        // Stray token rescue works for non-prize tokens, blocked for prize token
+        mana.mint(address(pool), 10 ether);
+        vm.prank(PAYER);
+        vm.expectRevert(VirviPrizePool.CannotRescuePrizeToken.selector);
+        pool.rescueStrayToken(address(usdc));
+
+        vm.prank(PAYER);
+        pool.rescueStrayToken(address(mana));
+        assertEq(mana.balanceOf(PAYER), 100_010 ether);
+
         address[] memory winners = new address[](2);
         winners[0] = WINNER_1;
         winners[1] = WINNER_2;
@@ -176,7 +251,6 @@ contract VirviCreatorVaultsTest is Test {
         vm.expectRevert(VirviPrizePool.Unauthorized.selector);
         pool.awardWinners(winners, amounts);
 
-        // Organizer pays winners 850 USDC (150 USDC left unallocated)
         vm.prank(PAYER);
         pool.awardWinners(winners, amounts);
         assertEq(usdc.balanceOf(WINNER_1), 600 * 1e6);
@@ -184,21 +258,59 @@ contract VirviCreatorVaultsTest is Test {
         assertEq(pool.totalAwarded(), 850 * 1e6);
         assertEq(pool.prizeBalance(), 150 * 1e6);
 
-        // After deadline, funder recovers unallocated 150 USDC
+        // After deadline, funder recovers unallocated 150 USDC, closing pool
         vm.warp(deadline + 1);
         uint256 funderBefore = usdc.balanceOf(PAYER);
         vm.prank(PAYER);
         pool.refundUnclaimed();
         assertEq(usdc.balanceOf(PAYER), funderBefore + 150 * 1e6);
+
+        // Cannot award or refund again after refunded
+        vm.prank(PAYER);
+        vm.expectRevert(VirviPrizePool.AlreadyRefunded.selector);
+        pool.refundUnclaimed();
+    }
+
+    function test_PrizePoolNativeBatchDoesNotDoSOnRevertingWinner() public {
+        RevertingReceiver badWinner = new RevertingReceiver();
+        uint64 deadline = uint64(block.timestamp + 14 days);
+        VirviPrizePool pool = new VirviPrizePool{value: 5 ether}(PAYER, PAYER, address(0), deadline, keccak256("ev-native"));
+
+        address[] memory winners = new address[](2);
+        winners[0] = address(badWinner);
+        winners[1] = WINNER_1;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = 2 ether;
+        amounts[1] = 2 ether;
+
+        vm.prank(PAYER);
+        pool.awardWinners(winners, amounts);
+
+        // Good winner got paid immediately; bad winner's prize is safely parked and excluded from prizeBalance
+        assertEq(WINNER_1.balance, 2 ether);
+        assertEq(pool.pendingPrizes(address(badWinner)), 2 ether);
+        assertEq(pool.prizeBalance(), 1 ether);
+
+        // Funder refund after deadline ONLY refunds the 1 ether unallocated balance, preserving pending prize
+        vm.warp(deadline + 1);
+        uint256 funderBefore = PAYER.balance;
+        vm.prank(PAYER);
+        pool.refundUnclaimed();
+        assertEq(PAYER.balance, funderBefore + 1 ether);
+
+        // Bad winner claims deferred 2 ether to a working wallet
+        badWinner.claimFromPrizePool(pool, SAFE_FALLBACK);
+        assertEq(SAFE_FALLBACK.balance, 2 ether);
+        assertEq(pool.pendingPrizes(address(badWinner)), 0);
     }
 
     // ── 4. VirviMilestoneEscrow (Commission Milestones & Dispute Safety) ─────
 
-    function test_MilestoneEscrowReleaseAndArbiterDispute() public {
+    function test_MilestoneEscrowReleaseAndDustImmuneArbiterDispute() public {
         uint256[] memory milestones = new uint256[](3);
-        milestones[0] = 250 * 1e6; // Concept
-        milestones[1] = 500 * 1e6; // Build
-        milestones[2] = 250 * 1e6; // Launch
+        milestones[0] = 250 * 1e6;
+        milestones[1] = 500 * 1e6;
+        milestones[2] = 250 * 1e6;
 
         VirviMilestoneEscrow escrow =
             new VirviMilestoneEscrow(PAYER, RECIPIENT, ARBITER, address(usdc), milestones, uint64(block.timestamp + 60 days));
@@ -206,37 +318,72 @@ contract VirviCreatorVaultsTest is Test {
         vm.startPrank(PAYER);
         usdc.approve(address(escrow), 1000 * 1e6);
         escrow.fund(1000 * 1e6);
-
-        // Client releases milestone 0 (250 USDC)
         escrow.releaseMilestone(0);
         assertEq(usdc.balanceOf(RECIPIENT), 250 * 1e6);
 
-        // Cannot double-release milestone 0
         vm.expectRevert(VirviMilestoneEscrow.AlreadyReleased.selector);
         escrow.releaseMilestone(0);
         vm.stopPrank();
 
-        // Provider raises dispute over remaining 750 USDC
         vm.prank(RECIPIENT);
         escrow.raiseDispute();
         assertTrue(escrow.disputed());
 
-        // Client cannot release while disputed
         vm.prank(PAYER);
         vm.expectRevert(VirviMilestoneEscrow.EscrowDisputed.selector);
         escrow.releaseMilestone(1);
 
-        // Attacker cannot resolve dispute
+        // Attacker tries to dust-grief resolveDispute with +1 wei direct ERC-20 transfer
+        usdc.mint(address(escrow), 1);
+
         vm.prank(ATTACKER);
         vm.expectRevert(VirviMilestoneEscrow.Unauthorized.selector);
         escrow.resolveDispute(500 * 1e6, 250 * 1e6);
 
-        // Arbiter resolves 500 to provider, 250 back to client (must sum to exact remaining 750)
+        // Arbiter's resolution STILL SUCCEEDS despite the +1 wei dust front-run!
         uint256 clientBefore = usdc.balanceOf(PAYER);
         vm.prank(ARBITER);
         escrow.resolveDispute(500 * 1e6, 250 * 1e6);
         assertEq(usdc.balanceOf(RECIPIENT), 750 * 1e6);
-        assertEq(usdc.balanceOf(PAYER), clientBefore + 250 * 1e6);
+        assertEq(usdc.balanceOf(PAYER), clientBefore + 250 * 1e6 + 1);
         assertTrue(escrow.resolved());
+    }
+
+    function test_MilestoneEscrowRevertingPartyDoesNotBlockDisputeAndTimeoutWorks() public {
+        RevertingReceiver badClient = new RevertingReceiver();
+        uint256[] memory milestones = new uint256[](1);
+        milestones[0] = 4 ether;
+
+        VirviMilestoneEscrow escrow = new VirviMilestoneEscrow{value: 4 ether}(
+            address(badClient), RECIPIENT, ARBITER, address(0), milestones, 0
+        );
+        vm.prank(RECIPIENT);
+        escrow.raiseDispute();
+
+        // Even though client reverts on native receive, arbiter resolves cleanly and provider gets paid immediately
+        uint256 providerBefore = RECIPIENT.balance;
+        vm.prank(ARBITER);
+        escrow.resolveDispute(3 ether, 1 ether);
+        assertEq(RECIPIENT.balance, providerBefore + 3 ether);
+        assertEq(escrow.claimable(address(badClient)), 1 ether);
+
+        badClient.claimFromEscrow(escrow, SAFE_FALLBACK);
+        assertEq(SAFE_FALLBACK.balance, 1 ether);
+
+        // Bilateral escrow timeout safety valve prevents permanent lockup
+        uint64 valve = uint64(block.timestamp + 30 days);
+        VirviMilestoneEscrow bilateral =
+            new VirviMilestoneEscrow{value: 2 ether}(PAYER, RECIPIENT, address(0), address(0), milestones, valve);
+
+        vm.prank(PAYER);
+        vm.expectRevert(VirviMilestoneEscrow.TimeoutNotReached.selector);
+        bilateral.reclaimAfterTimeout();
+
+        vm.warp(valve + 1);
+        uint256 payerBefore = PAYER.balance;
+        vm.prank(PAYER);
+        bilateral.reclaimAfterTimeout();
+        assertEq(PAYER.balance, payerBefore + 2 ether);
+        assertTrue(bilateral.resolved());
     }
 }

@@ -1,5 +1,7 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
-import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, id as keccakText } from 'ethers'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, id as keccakText, verifyMessage } from 'ethers'
 import { db } from '../db/connection.js'
 import {
   beatContracts,
@@ -9,11 +11,15 @@ import {
   type BeatContractMetadataOverrides,
 } from '../db/schema.js'
 import { config } from '../config.js'
-import { waitForTxReceipt } from '../contracts/chain-client.js'
+import { waitForTxReceipt, withRelayerNonceLock } from '../contracts/chain-client.js'
+import { getUserKnownWalletsLower } from '../contracts/service.js'
+import { matchesRuntimeBytecode } from '../contracts/vaults.js'
 import { buildTokenMetadataJson, collectionMetadata } from './metadata.js'
 import {
   VIRVI_BRANDED_BEAT_BYTECODE,
   VIRVI_BRANDED_BEAT_COMPILER,
+  VIRVI_BRANDED_BEAT_DEPLOYED_BYTECODE,
+  VIRVI_BRANDED_BEAT_IMMUTABLE_RANGES,
   VIRVI_BRANDED_BEAT_SOURCE_URL,
 } from './branded-artifact.js'
 
@@ -218,25 +224,97 @@ function resolveIpfsUrl(raw: string): string {
   return t
 }
 
+const MAX_METADATA_BYTES = 128 * 1024
+const GWEI = 1_000_000_000n
+const MAX_FEE_GWEI_BY_CHAIN: Record<CustomBeatChain, bigint> = {
+  polygon: 1000n,
+  'polygon-amoy': 1000n,
+  base: 100n,
+}
+
+/** Deterministic EIP-191 ownership message proving a user controls a contract's admin/owner or vault wallet. */
+export function buildContractOwnershipMessage(params: {
+  userId: string
+  chain: CustomBeatChain
+  address: string
+  vaultWallet?: string | null
+}): string {
+  const lines = [
+    'Virvi Custom Attendance Contract Ownership Verification',
+    `Account: ${params.userId}`,
+    `Chain: ${params.chain}`,
+    `Contract: ${getAddress(params.address)}`,
+  ]
+  if (params.vaultWallet) {
+    lines.push(`Vault: ${getAddress(params.vaultWallet)}`)
+  }
+  return lines.join('\n')
+}
+
+function isVirviSharedBeatContract(chain: CustomBeatChain, addressLower: string): boolean {
+  const candidates = [config.beats.contracts?.polygon, config.beats.contracts?.['polygon-amoy']]
+    .filter((a): a is string => Boolean(a && ETH_ADDR_RE.test(a.trim())))
+    .map((a) => a.trim().toLowerCase())
+  if (candidates.includes(addressLower)) return true
+  if (chain === 'polygon' && config.beats.contracts?.polygon?.toLowerCase() === addressLower) return true
+  if (chain === 'polygon-amoy' && config.beats.contracts?.['polygon-amoy']?.toLowerCase() === addressLower) return true
+  return false
+}
+
+function isPrivateIpAddress(ip: string): boolean {
+  const v = isIP(ip)
+  if (v === 4) {
+    const parts = ip.split('.').map(Number)
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
+    const [a, b] = parts
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true // CGNAT
+    if (a >= 224) return true // multicast / reserved
+    return false
+  }
+  if (v === 6) {
+    const low = ip.toLowerCase()
+    if (low === '::' || low === '::1') return true
+    if (low.startsWith('fc') || low.startsWith('fd')) return true // ULA (incl. Fly internal fdaa::)
+    if (low.startsWith('fe8') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) return true // link-local
+    if (low.startsWith('::ffff:')) return isPrivateIpAddress(low.slice('::ffff:'.length))
+    return false
+  }
+  return true
+}
+
 function isSafeExternalFetchUrl(urlStr: string): boolean {
   try {
     const u = new URL(urlStr)
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
-    const h = u.hostname.toLowerCase()
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
     if (
       h === 'localhost' ||
-      h === '127.0.0.1' ||
-      h === '::1' ||
       h.endsWith('.local') ||
       h.endsWith('.internal') ||
-      /^10\./.test(h) ||
-      /^192\.168\./.test(h) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(h) ||
-      /^169\.254\./.test(h)
+      h.endsWith('.localhost')
     ) {
       return false
     }
+    if (isIP(h) && isPrivateIpAddress(h)) return false
     return true
+  } catch {
+    return false
+  }
+}
+
+async function resolveAndVerifyPublicUrl(urlStr: string): Promise<boolean> {
+  if (!isSafeExternalFetchUrl(urlStr)) return false
+  try {
+    const u = new URL(urlStr)
+    const host = u.hostname.replace(/^\[|\]$/g, '')
+    if (isIP(host)) return !isPrivateIpAddress(host)
+    const records = await lookup(host, { all: true })
+    if (records.length === 0) return false
+    return records.every((r) => !isPrivateIpAddress(r.address))
   } catch {
     return false
   }
@@ -280,15 +358,22 @@ async function fetchExternalMetadataPreview(
     }
   } else {
     resolvedUrl = resolveIpfsUrl(expanded)
-    if (!isSafeExternalFetchUrl(resolvedUrl)) {
+    if (!(await resolveAndVerifyPublicUrl(resolvedUrl))) {
       return { ...empty, resolvedUrl }
     }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 4_000)
     try {
-      const res = await fetch(resolvedUrl, { signal: controller.signal, headers: { Accept: 'application/json' } })
+      const res = await fetch(resolvedUrl, {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers: { Accept: 'application/json' },
+      })
       if (res.ok) {
-        json = (await res.json()) as Record<string, unknown>
+        const text = await res.text()
+        if (Buffer.byteLength(text, 'utf8') <= MAX_METADATA_BYTES) {
+          json = JSON.parse(text) as Record<string, unknown>
+        }
       }
     } catch {
       return { ...empty, resolvedUrl }
@@ -422,6 +507,7 @@ export async function inspectExternalBeatContract(
 
   const isVirviBranded = Boolean(
     standard === 'erc1155' &&
+      matchesRuntimeBytecode(code, VIRVI_BRANDED_BEAT_DEPLOYED_BYTECODE, VIRVI_BRANDED_BEAT_IMMUTABLE_RANGES) &&
       hasMinterRoleConst &&
       hasReissuerRoleConst &&
       hasMaxBatchConst &&
@@ -612,6 +698,71 @@ export interface ImportCustomBeatContractInput {
   vaultWallet?: unknown
   defaultTokenId?: unknown
   metadataOverrides?: unknown
+  ownershipSignature?: unknown
+}
+
+/**
+ * Verifies the authenticated Virvi account actually controls either:
+ * - the vault wallet (in `vault_transfer` mode), or
+ * - the contract's on-chain `owner()` / admin wallet (in `delegated_mint` mode),
+ * via either an already-linked verified Virvi wallet / Proof binding OR an EIP-191 ownership signature.
+ * Prevents cross-tenant hijacking of another organizer's delegated contract or approved vault.
+ */
+async function assertContractOwnershipProof(params: {
+  userId: string
+  chain: CustomBeatChain
+  contractAddress: string
+  distributionMode: CustomBeatDistributionMode
+  expectedOwnerAddress: string | null
+  vaultWallet: string | null
+  ownershipSignature: unknown
+}): Promise<void> {
+  const requiredWallet =
+    params.distributionMode === 'vault_transfer'
+      ? params.vaultWallet
+      : params.expectedOwnerAddress
+
+  if (!requiredWallet) {
+    throw new CustomBeatContractError(
+      403,
+      'ownership_proof_required',
+      params.distributionMode === 'vault_transfer'
+        ? 'A vault wallet address is required to verify ownership.'
+        : 'Could not determine an on-chain owner/admin address for this contract. Use Pre-Minted Vault Transfer mode with a verified wallet you control.',
+    )
+  }
+
+  const requiredLower = requiredWallet.toLowerCase()
+  const knownWallets = await getUserKnownWalletsLower(params.userId)
+  if (knownWallets.includes(requiredLower)) {
+    return
+  }
+
+  if (typeof params.ownershipSignature === 'string' && params.ownershipSignature.trim()) {
+    const msg = buildContractOwnershipMessage({
+      userId: params.userId,
+      chain: params.chain,
+      address: params.contractAddress,
+      vaultWallet: params.distributionMode === 'vault_transfer' ? params.vaultWallet : null,
+    })
+    try {
+      const recovered = verifyMessage(msg, params.ownershipSignature.trim()).toLowerCase()
+      if (recovered === requiredLower) return
+    } catch {
+      // fall through to 403
+    }
+    throw new CustomBeatContractError(
+      403,
+      'invalid_ownership_signature',
+      `Ownership signature does not match ${getAddress(requiredWallet)}. Sign the verification message with that wallet or link it to your Virvi account.`,
+    )
+  }
+
+  throw new CustomBeatContractError(
+    403,
+    'ownership_proof_required',
+    `Link ${getAddress(requiredWallet)} to your Virvi account (or sign an ownership proof with that wallet) before connecting this contract.`,
+  )
 }
 
 export async function importCustomBeatContract(
@@ -626,6 +777,18 @@ export async function importCustomBeatContract(
 
   if (typeof input.address !== 'string' || !input.address.trim()) {
     throw new CustomBeatContractError(400, 'address_required', 'Contract address is required.')
+  }
+  const cleanAddr = input.address.trim()
+  if (!ETH_ADDR_RE.test(cleanAddr)) {
+    throw new CustomBeatContractError(400, 'invalid_address', 'Contract address must be a valid 0x Ethereum address.')
+  }
+  const normalizedAddrLower = getAddress(cleanAddr).toLowerCase()
+  if (isVirviSharedBeatContract(chain, normalizedAddrLower)) {
+    throw new CustomBeatContractError(
+      400,
+      'virvi_shared_contract_forbidden',
+      "Virvi's shared BEAT contract cannot be imported as a custom contract.",
+    )
   }
 
   const distributionMode: CustomBeatDistributionMode =
@@ -652,6 +815,36 @@ export async function importCustomBeatContract(
     tokenId: defaultTokenId,
     vaultWallet: vaultWalletRaw,
   })
+
+  // Prevent cross-tenant takeover: verify the caller controls the owner/admin or vault wallet
+  await assertContractOwnershipProof({
+    userId,
+    chain,
+    contractAddress: inspected.address,
+    distributionMode,
+    expectedOwnerAddress: inspected.ownerAddress,
+    vaultWallet: vaultWalletRaw ? getAddress(vaultWalletRaw) : null,
+    ownershipSignature: input.ownershipSignature,
+  })
+
+  // Enforce global uniqueness for delegated-mint contracts (and per-vault uniqueness for vault_transfer)
+  const existingOwners = await db
+    .select({ id: beatContracts.id, ownerUserId: beatContracts.ownerUserId, distributionMode: beatContracts.distributionMode, vaultWallet: beatContracts.vaultWallet })
+    .from(beatContracts)
+    .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, inspected.address.toLowerCase()), ne(beatContracts.ownerUserId, userId)))
+  for (const other of existingOwners) {
+    if (
+      distributionMode === 'delegated_mint' ||
+      other.distributionMode === 'delegated_mint' ||
+      (vaultWalletRaw && other.vaultWallet?.toLowerCase() === getAddress(vaultWalletRaw).toLowerCase())
+    ) {
+      throw new CustomBeatContractError(
+        409,
+        'contract_owned_by_another_account',
+        'This contract is already connected to another Virvi account.',
+      )
+    }
+  }
 
   const mintSigRaw =
     typeof input.mintFunctionSignature === 'string' && input.mintFunctionSignature.trim()
@@ -786,6 +979,7 @@ export async function updateCustomBeatContract(
     distributionMode?: unknown
     mintFunctionSignature?: unknown
     metadataOverrides?: unknown
+    ownershipSignature?: unknown
   },
 ): Promise<BeatContractView> {
   if (!UUID_RE.test(contractId)) {
@@ -801,6 +995,8 @@ export async function updateCustomBeatContract(
   }
 
   const patch: Partial<typeof beatContracts.$inferInsert> = { updatedAt: new Date() }
+  let delegationChanged = false
+
   if (typeof input.name === 'string' && input.name.trim().length >= 2) {
     patch.name = input.name.trim().slice(0, 120)
   }
@@ -815,21 +1011,50 @@ export async function updateCustomBeatContract(
   }
   if (input.vaultWallet !== undefined) {
     if (input.vaultWallet === null || input.vaultWallet === '') {
+      if (row.vaultWallet !== null) delegationChanged = true
       patch.vaultWallet = null
     } else if (typeof input.vaultWallet === 'string' && ETH_ADDR_RE.test(input.vaultWallet.trim())) {
-      patch.vaultWallet = getAddress(input.vaultWallet.trim())
+      const nextVault = getAddress(input.vaultWallet.trim())
+      if (nextVault.toLowerCase() !== row.vaultWallet?.toLowerCase()) {
+        await assertContractOwnershipProof({
+          userId,
+          chain: row.chain,
+          contractAddress: row.address,
+          distributionMode: 'vault_transfer',
+          expectedOwnerAddress: null,
+          vaultWallet: nextVault,
+          ownershipSignature: input.ownershipSignature,
+        })
+        delegationChanged = true
+      }
+      patch.vaultWallet = nextVault
     } else {
       throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet must be a valid 0x address.')
     }
   }
   if (input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer') {
+    if (input.distributionMode !== row.distributionMode) delegationChanged = true
     patch.distributionMode = input.distributionMode
   }
   if (input.mintFunctionSignature !== undefined) {
-    patch.mintFunctionSignature =
-      typeof input.mintFunctionSignature === 'string' && input.mintFunctionSignature.trim()
-        ? input.mintFunctionSignature.trim()
-        : null
+    if (input.mintFunctionSignature === null || input.mintFunctionSignature === '') {
+      if (row.mintFunctionSignature !== null) delegationChanged = true
+      patch.mintFunctionSignature = null
+    } else if (typeof input.mintFunctionSignature === 'string') {
+      const sig = input.mintFunctionSignature.trim()
+      const allowed = new Set<string>(SUPPORTED_MINT_SIGNATURES.map((s) => s.value))
+      if (!allowed.has(sig)) {
+        throw new CustomBeatContractError(400, 'unsupported_mint_signature', 'Select a supported mint function signature.')
+      }
+      if (sig !== row.mintFunctionSignature) delegationChanged = true
+      patch.mintFunctionSignature = sig
+    } else {
+      throw new CustomBeatContractError(400, 'unsupported_mint_signature', 'Invalid mint function signature.')
+    }
+  }
+  if (delegationChanged) {
+    patch.delegationVerified = false
+    patch.lastError = 'Configuration changed — re-verify delegation before using for live BEATs.'
   }
   if (input.metadataOverrides !== undefined) {
     patch.metadataOverrides = sanitizeOverrides(input.metadataOverrides)
@@ -949,7 +1174,18 @@ export async function dispenseFromCustomBeatContract(
     }
   }
 
-  // 3. Compensate for missing MintSkipped receiver isolation via pre-flight estimateGas
+  // 3. Enforce per-chain gas fee safety ceiling before signing
+  const feeData = await provider.getFeeData()
+  const maxFeeCap = MAX_FEE_GWEI_BY_CHAIN[contractRow.chain] * GWEI
+  const minTip = contractRow.chain === 'base' ? 1n * GWEI : 30n * GWEI
+  const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip ? feeData.maxPriorityFeePerGas : minTip
+  const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+  const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip ? feeData.maxFeePerGas : base * 2n + tip
+  if (maxFee > maxFeeCap) {
+    throw new CustomBeatContractError(503, 'gas_too_high', `${contractRow.chain} gas fees are temporarily above the safety cap.`)
+  }
+
+  // 4. Compensate for missing MintSkipped receiver isolation via pre-flight estimateGas
   let gasLimit: bigint
   try {
     const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
@@ -958,7 +1194,9 @@ export async function dispenseFromCustomBeatContract(
     return { status: 'skipped_receiver' }
   }
 
-  const tx = await signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit })
+  const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
+    signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
+  )
   const receipt = await waitForTxReceipt(provider, tx.hash)
   if (!receipt || receipt.status !== 1) {
     throw new CustomBeatContractError(502, 'dispense_reverted', 'Custom attendance token transaction reverted on-chain.')
@@ -1014,11 +1252,23 @@ export async function createEventOnCustomBeatContract(
   const already = await contract.exists(id).catch(() => false)
   if (already) return { alreadyExists: true }
 
+  const feeData = await provider.getFeeData()
+  const maxFeeCap = MAX_FEE_GWEI_BY_CHAIN[contractRow.chain] * GWEI
+  const minTip = contractRow.chain === 'base' ? 1n * GWEI : 30n * GWEI
+  const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip ? feeData.maxPriorityFeePerGas : minTip
+  const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+  const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip ? feeData.maxFeePerGas : base * 2n + tip
+  if (maxFee > maxFeeCap) {
+    throw new CustomBeatContractError(503, 'gas_too_high', `${contractRow.chain} gas fees are temporarily above the safety cap.`)
+  }
+
   const iface = new Interface(DISPENSE_ABI)
   const calldata = iface.encodeFunctionData('createBeat', [id, tradeable])
   const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
   const gasLimit = (est * 120n) / 100n
-  const tx = await signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit })
+  const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
+    signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
+  )
   const receipt = await waitForTxReceipt(provider, tx.hash)
   if (!receipt || receipt.status !== 1) {
     throw new CustomBeatContractError(502, 'create_reverted', 'Creating the BEAT id on your branded contract reverted.')
@@ -1121,6 +1371,7 @@ export async function registerDeployedBrandedBeat(
     address?: unknown
     name?: unknown
     metadataOverrides?: unknown
+    ownershipSignature?: unknown
   },
 ): Promise<BeatContractView> {
   const chain: CustomBeatChain =
@@ -1134,10 +1385,48 @@ export async function registerDeployedBrandedBeat(
   if (typeof input.address !== 'string' || !ETH_ADDR_RE.test(input.address.trim())) {
     throw new CustomBeatContractError(400, 'invalid_address', 'Deployed contract address must be a valid 0x address.')
   }
+  const normalizedAddrLower = getAddress(input.address.trim()).toLowerCase()
+  if (isVirviSharedBeatContract(chain, normalizedAddrLower)) {
+    throw new CustomBeatContractError(
+      400,
+      'virvi_shared_contract_forbidden',
+      "Virvi's shared BEAT contract cannot be registered as a customer-owned branded contract.",
+    )
+  }
 
   const inspected = await inspectExternalBeatContract(chain, input.address.trim())
   if (!inspected.hasCode) {
     throw new CustomBeatContractError(400, 'no_contract_code', 'No deployed bytecode found at that address yet. Wait a few seconds for confirmation and retry.')
+  }
+  if (inspected.origin !== 'virvi_branded') {
+    throw new CustomBeatContractError(
+      400,
+      'not_virvi_branded_contract',
+      'The deployed bytecode at that address does not match VirviBrandedBeat.sol. Use Import Existing Contract instead.',
+    )
+  }
+
+  await assertContractOwnershipProof({
+    userId,
+    chain,
+    contractAddress: inspected.address,
+    distributionMode: 'delegated_mint',
+    expectedOwnerAddress: inspected.ownerAddress,
+    vaultWallet: null,
+    ownershipSignature: input.ownershipSignature,
+  })
+
+  const [takenByOther] = await db
+    .select({ id: beatContracts.id })
+    .from(beatContracts)
+    .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, inspected.address.toLowerCase()), ne(beatContracts.ownerUserId, userId)))
+    .limit(1)
+  if (takenByOther) {
+    throw new CustomBeatContractError(
+      409,
+      'contract_owned_by_another_account',
+      'This branded contract is already registered to another Virvi account.',
+    )
   }
 
   const now = new Date()

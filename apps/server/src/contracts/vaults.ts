@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { Contract, Interface, JsonRpcProvider, ZeroAddress, getAddress, keccak256, toUtf8Bytes } from 'ethers'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
-import { creatorVaults } from '../db/schema.js'
+import { creatorVaults, events } from '../db/schema.js'
 import {
   ERC20_MIN_ABI,
   SPLIT_CHAIN_META,
@@ -49,7 +49,31 @@ const escrowIface = new Interface(VAULT_ARTIFACTS.VirviMilestoneEscrow.abi)
 
 export interface VaultChainClient {
   verifyContractCode(chain: SplitChain, address: string): Promise<boolean>
+  verifyDeployedVault?(row: typeof creatorVaults.$inferSelect, address: string): Promise<{ ok: boolean; reason?: string }>
   readVaultState(row: typeof creatorVaults.$inferSelect): Promise<VaultOnChainState>
+}
+
+/**
+ * Compares live on-chain runtime bytecode against a compiled Solc artifact's `deployedBytecode`,
+ * masking out constructor-populated `immutableRanges` (byte offset + byte length).
+ */
+export function matchesRuntimeBytecode(
+  liveCode: string,
+  expectedDeployedBytecode: string,
+  immutableRanges: ReadonlyArray<readonly [number, number]>,
+): boolean {
+  const live = liveCode.toLowerCase().replace(/^0x/, '')
+  const exp = expectedDeployedBytecode.toLowerCase().replace(/^0x/, '')
+  if (!live || live.length !== exp.length || live.length % 2 !== 0) return false
+
+  const liveBuf = Buffer.from(live, 'hex')
+  const expBuf = Buffer.from(exp, 'hex')
+  for (const [start, len] of immutableRanges) {
+    if (start < 0 || len < 0 || start + len > expBuf.length) return false
+    liveBuf.fill(0, start, start + len)
+    expBuf.fill(0, start, start + len)
+  }
+  return liveBuf.equals(expBuf)
 }
 
 export interface VaultOnChainState {
@@ -136,6 +160,119 @@ const defaultVaultChainClient: VaultChainClient = {
     const p = getVaultProvider(chain)
     const code = await p.getCode(getAddress(address))
     return Boolean(code && code !== '0x' && code.length > 4)
+  },
+
+  async verifyDeployedVault(row, address) {
+    const p = getVaultProvider(row.chain)
+    const addr = getAddress(address)
+    const code = await p.getCode(addr)
+    if (!code || code === '0x' || code.length <= 4) {
+      return { ok: false, reason: 'No deployed bytecode was found at that address yet. Wait a few seconds for confirmation and try again.' }
+    }
+
+    const artifactName =
+      row.kind === 'vesting'
+        ? 'VirviStreamRetainer'
+        : row.kind === 'auto_swap'
+          ? 'VirviAutoSwapReceiver'
+          : row.kind === 'prize_pool'
+            ? 'VirviPrizePool'
+            : 'VirviMilestoneEscrow'
+    const artifact = VAULT_ARTIFACTS[artifactName]
+    if (!matchesRuntimeBytecode(code, artifact.deployedBytecode, artifact.immutableRanges)) {
+      return {
+        ok: false,
+        reason: `The deployed bytecode at ${addr} does not match Virvi's verified ${artifactName} contract.`,
+      }
+    }
+
+    const cfg = row.config as Record<string, unknown>
+    const expectedToken = (row.tokenAddress === ZeroAddress ? ZeroAddress : getAddress(row.tokenAddress)).toLowerCase()
+    try {
+      if (row.kind === 'vesting') {
+        const c = new Contract(addr, artifact.abi, p)
+        const [payer, beneficiary, token, startTime, cliffTime, endTime, cancelable] = await Promise.all([
+          c.payer(),
+          c.beneficiary(),
+          c.token(),
+          c.startTime(),
+          c.cliffTime(),
+          c.endTime(),
+          c.cancelable(),
+        ])
+        if (
+          String(payer).toLowerCase() !== String(cfg.payer).toLowerCase() ||
+          String(beneficiary).toLowerCase() !== String(cfg.beneficiary).toLowerCase() ||
+          String(token).toLowerCase() !== expectedToken ||
+          Number(startTime) !== Number(cfg.startTime) ||
+          Number(cliffTime) !== Number(cfg.cliffTime) ||
+          Number(endTime) !== Number(cfg.endTime) ||
+          Boolean(cancelable) !== Boolean(cfg.cancelable)
+        ) {
+          return { ok: false, reason: 'On-chain vesting parameters do not match this draft contract.' }
+        }
+      } else if (row.kind === 'auto_swap') {
+        const c = new Contract(addr, artifact.abi, p)
+        const [recipient, operator, targetToken, swapRouter, wrappedNative, defaultPoolFee] = await Promise.all([
+          c.recipient(),
+          c.operator(),
+          c.targetToken(),
+          c.swapRouter(),
+          c.wrappedNative(),
+          c.defaultPoolFee(),
+        ])
+        const expectedOperator = String(cfg.operator || cfg.recipient).toLowerCase()
+        if (
+          String(recipient).toLowerCase() !== String(cfg.recipient).toLowerCase() ||
+          String(operator).toLowerCase() !== expectedOperator ||
+          String(targetToken).toLowerCase() !== expectedToken ||
+          String(swapRouter).toLowerCase() !== String(cfg.swapRouter).toLowerCase() ||
+          String(wrappedNative).toLowerCase() !== String(cfg.wrappedNative).toLowerCase() ||
+          Number(defaultPoolFee) !== Number(cfg.defaultPoolFee || 3000)
+        ) {
+          return { ok: false, reason: 'On-chain Auto-Swap parameters do not match this draft contract.' }
+        }
+      } else if (row.kind === 'prize_pool') {
+        const c = new Contract(addr, artifact.abi, p)
+        const [organizer, funder, token, refundAfter] = await Promise.all([
+          c.organizer(),
+          c.funder(),
+          c.token(),
+          c.refundAfter(),
+        ])
+        if (
+          String(organizer).toLowerCase() !== String(cfg.organizer).toLowerCase() ||
+          String(funder).toLowerCase() !== String(cfg.funder).toLowerCase() ||
+          String(token).toLowerCase() !== expectedToken ||
+          Number(refundAfter) !== Number(cfg.refundAfter)
+        ) {
+          return { ok: false, reason: 'On-chain Prize Pool parameters do not match this draft contract.' }
+        }
+      } else {
+        const c = new Contract(addr, artifact.abi, p)
+        const [client, provider, arbiter, token, totalBudget] = await Promise.all([
+          c.client(),
+          c.provider(),
+          c.arbiter(),
+          c.token(),
+          c.totalBudget(),
+        ])
+        const expectedArbiter = (cfg.arbiter ? getAddress(String(cfg.arbiter)) : ZeroAddress).toLowerCase()
+        if (
+          String(client).toLowerCase() !== String(cfg.client).toLowerCase() ||
+          String(provider).toLowerCase() !== String(cfg.provider).toLowerCase() ||
+          String(arbiter).toLowerCase() !== expectedArbiter ||
+          String(token).toLowerCase() !== expectedToken ||
+          BigInt(totalBudget) !== BigInt(String(cfg.totalBudgetWei ?? '0'))
+        ) {
+          return { ok: false, reason: 'On-chain Milestone Escrow parameters do not match this draft contract.' }
+        }
+      }
+    } catch {
+      return { ok: false, reason: 'Unable to verify on-chain parameters for this contract.' }
+    }
+
+    return { ok: true }
   },
 
   async readVaultState(row) {
@@ -347,8 +484,11 @@ function buildDeployTxForVault(row: typeof creatorVaults.$inferSelect): {
   }
 
   if (row.kind === 'auto_swap') {
+    const recipient = getAddress(String(cfg.recipient))
+    const operator = cfg.operator ? getAddress(String(cfg.operator)) : recipient
     const args = swapIface.encodeDeploy([
-      getAddress(String(cfg.recipient)),
+      recipient,
+      operator,
       getAddress(row.tokenAddress),
       getAddress(String(cfg.swapRouter)),
       getAddress(String(cfg.wrappedNative)),
@@ -559,14 +699,20 @@ export async function createCreatorVault(
     shareToken = randomBytes(18).toString('base64url')
   } else if (kind === 'auto_swap') {
     const recipient = requireEthAddr(rawCfg.recipient, 'Destination wallet or Split address')
+    const operator =
+      typeof rawCfg.operator === 'string' && rawCfg.operator.trim()
+        ? requireEthAddr(rawCfg.operator, 'Operator wallet')
+        : recipient
     const infra = SWAP_INFRA_BY_CHAIN[chain]
     const fee = Number(rawCfg.defaultPoolFee || 3000)
     if (![100, 500, 3000, 10000].includes(fee)) {
       throw new ContractsError(400, 'invalid_fee_tier', 'Uniswap V3 fee tier must be 100, 500, 3000, or 10000.')
     }
     participantSet.add(recipient.toLowerCase())
+    participantSet.add(operator.toLowerCase())
     configObj = {
       recipient,
+      operator,
       recipientLabel: typeof rawCfg.recipientLabel === 'string' ? rawCfg.recipientLabel.trim().slice(0, 120) : '',
       swapRouter: infra.swapRouter,
       wrappedNative: infra.wrappedNative,
@@ -589,7 +735,19 @@ export async function createCreatorVault(
         amountDisplay: typeof t.amount === 'string' ? t.amount.trim().slice(0, 40) : '',
       }))
     if (typeof input.linkedEventId === 'string' && /^[0-9a-f-]{36}$/i.test(input.linkedEventId.trim())) {
-      linkedEventId = input.linkedEventId.trim()
+      const candidateEventId = input.linkedEventId.trim()
+      const [ev] = await db
+        .select({ id: events.id, ownerId: events.ownerId })
+        .from(events)
+        .where(eq(events.id, candidateEventId))
+        .limit(1)
+      if (!ev) {
+        throw new ContractsError(404, 'event_not_found', 'Linked event was not found.')
+      }
+      if (ev.ownerId !== ownerId && !isAdmin) {
+        throw new ContractsError(403, 'event_not_owned', 'You can only attach a Prize Pool to an event you own.')
+      }
+      linkedEventId = ev.id
     }
     participantSet.add(organizer.toLowerCase())
     participantSet.add(funder.toLowerCase())
@@ -612,6 +770,17 @@ export async function createCreatorVault(
       typeof rawCfg.arbiter === 'string' && rawCfg.arbiter.trim()
         ? requireEthAddr(rawCfg.arbiter, 'Arbiter wallet', true)
         : ZeroAddress
+    if (
+      client.toLowerCase() === providerAddr.toLowerCase() ||
+      (arbiter !== ZeroAddress &&
+        (arbiter.toLowerCase() === client.toLowerCase() || arbiter.toLowerCase() === providerAddr.toLowerCase()))
+    ) {
+      throw new ContractsError(
+        400,
+        'invalid_participants',
+        'Client, creator/builder, and arbiter wallets must be distinct addresses.',
+      )
+    }
     const rawMilestones = Array.isArray(rawCfg.milestones) ? rawCfg.milestones : []
     if (rawMilestones.length < 1 || rawMilestones.length > 20) {
       throw new ContractsError(400, 'invalid_milestones', 'Provide between 1 and 20 milestones.')
@@ -679,19 +848,49 @@ export async function confirmCreatorVaultDeploy(
     .where(and(eq(creatorVaults.id, vaultId), eq(creatorVaults.ownerId, ownerId)))
     .limit(1)
   if (!row) throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
+  if (row.status === 'deployed') {
+    throw new ContractsError(409, 'already_deployed', 'This contract vault is already deployed and locked to its on-chain address.')
+  }
 
   const contractAddress = requireEthAddr(input.contractAddress, 'Deployed contract address')
   const txHash = typeof input.txHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(input.txHash.trim())
     ? input.txHash.trim()
     : null
 
-  const hasCode = await vaultChainClient().verifyContractCode(row.chain, contractAddress)
-  if (!hasCode) {
-    throw new ContractsError(
-      409,
-      'contract_not_found_onchain',
-      'No deployed bytecode was found at that address yet. Wait a few seconds for confirmation and try again.',
+  const [conflict] = await db
+    .select({ id: creatorVaults.id })
+    .from(creatorVaults)
+    .where(
+      and(
+        eq(creatorVaults.chain, row.chain),
+        eq(creatorVaults.status, 'deployed'),
+        sql`lower(${creatorVaults.contractAddress}) = ${contractAddress.toLowerCase()}`,
+      ),
     )
+    .limit(1)
+  if (conflict) {
+    throw new ContractsError(409, 'contract_already_registered', 'That contract address is already registered to another deployed vault.')
+  }
+
+  const client = vaultChainClient()
+  if (client.verifyDeployedVault) {
+    const check = await client.verifyDeployedVault(row, contractAddress)
+    if (!check.ok) {
+      throw new ContractsError(
+        409,
+        'contract_verification_failed',
+        check.reason ?? 'Deployed contract bytecode or immutable parameters could not be verified on-chain.',
+      )
+    }
+  } else {
+    const hasCode = await client.verifyContractCode(row.chain, contractAddress)
+    if (!hasCode) {
+      throw new ContractsError(
+        409,
+        'contract_not_found_onchain',
+        'No deployed bytecode was found at that address yet. Wait a few seconds for confirmation and try again.',
+      )
+    }
   }
 
   const now = new Date()
@@ -704,8 +903,11 @@ export async function confirmCreatorVaultDeploy(
       deployedAt: now,
       updatedAt: now,
     })
-    .where(eq(creatorVaults.id, row.id))
+    .where(and(eq(creatorVaults.id, row.id), eq(creatorVaults.status, 'draft')))
     .returning()
+  if (!updated) {
+    throw new ContractsError(409, 'already_deployed', 'This contract vault is already deployed.')
+  }
 
   return formatVault(updated, ownerId, true)
 }
@@ -714,17 +916,28 @@ export async function listCreatorVaultsForUser(userId: string): Promise<{
   created: CreatorVaultView[]
   participating: CreatorVaultView[]
 }> {
-  const knownWallets = new Set(await getUserKnownWalletsLower(userId))
-  const all = await db.select().from(creatorVaults).orderBy(desc(creatorVaults.createdAt))
+  const knownWallets = await getUserKnownWalletsLower(userId)
 
-  const createdRows = all.filter((r) => r.ownerId === userId)
-  const participatingRows = all.filter(
-    (r) =>
-      r.ownerId !== userId &&
-      r.status === 'deployed' &&
-      Array.isArray(r.participantWallets) &&
-      r.participantWallets.some((w) => knownWallets.has(w.toLowerCase())),
-  )
+  const [createdRows, participatingRows] = await Promise.all([
+    db
+      .select()
+      .from(creatorVaults)
+      .where(eq(creatorVaults.ownerId, userId))
+      .orderBy(desc(creatorVaults.createdAt)),
+    knownWallets.length > 0
+      ? db
+          .select()
+          .from(creatorVaults)
+          .where(
+            and(
+              ne(creatorVaults.ownerId, userId),
+              eq(creatorVaults.status, 'deployed'),
+              sql`${creatorVaults.participantWallets} ?| array[${sql.join(knownWallets.map((w) => sql`${w}`), sql`, `)}]::text[]`,
+            ),
+          )
+          .orderBy(desc(creatorVaults.createdAt))
+      : Promise.resolve([]),
+  ])
 
   return {
     created: await Promise.all(createdRows.map((r) => formatVault(r, userId, false))),
@@ -845,6 +1058,9 @@ export async function encodeVaultActionForUser(
         ? ZeroAddress
         : requireEthAddr(body.inputToken, 'Input token')
     const poolFee = Number(body.poolFee || 0)
+    if (![0, 100, 500, 3000, 10000].includes(poolFee)) {
+      throw new ContractsError(400, 'invalid_fee_tier', 'Pool fee tier must be 0 (default), 100, 500, 3000, or 10000.')
+    }
     const minOut = parsePositiveTokenAmount(body.minAmountOut, view.tokenDecimals, view.tokenSymbol).wei
     return {
       to: view.contractAddress,

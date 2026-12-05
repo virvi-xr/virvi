@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.28;
+pragma solidity 0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -33,13 +33,18 @@ interface IWrappedNative {
  *
  * Security guarantees:
  * - Zero Virvi admin key, zero Virvi fee, zero upgradeability.
- * - Funds from swaps ALWAYS go directly to immutable `recipient` (enforced by router params).
- * - Only `recipient` can call `rescueToken()` for illiquid/unswappable tokens.
+ * - Funds from swaps and rescues ALWAYS go strictly to immutable `recipient`.
+ * - `swapAndForward()` is restricted to `recipient` or the immutable `operator` (creator's wallet/Safe)
+ *   so untrusted third parties cannot sandwich swaps with a low `minAmountOut` or illiquid fee tier.
+ * - `forwardTargetToken()` remains permissionless because it forwards `targetToken` directly without swapping.
+ * - `rescueToken()` is callable by `recipient` or `operator` and forwards unswappable tokens strictly
+ *   to `recipient`, preventing permanent lockup when `recipient` is an immutable Split/Waterfall contract.
  */
 contract VirviAutoSwapReceiver is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     address public immutable recipient;
+    address public immutable operator;
     address public immutable targetToken;
     address public immutable swapRouter;
     address public immutable wrappedNative;
@@ -64,6 +69,7 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
 
     constructor(
         address _recipient,
+        address _operator,
         address _targetToken,
         address _swapRouter,
         address _wrappedNative,
@@ -79,6 +85,7 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
             revert InvalidFeeTier();
         }
         recipient = _recipient;
+        operator = _operator == address(0) ? _recipient : _operator;
         targetToken = _targetToken;
         swapRouter = _swapRouter;
         wrappedNative = _wrappedNative;
@@ -86,6 +93,11 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
     }
 
     receive() external payable {}
+
+    modifier onlyAuthorized() {
+        if (msg.sender != recipient && msg.sender != operator) revert Unauthorized();
+        _;
+    }
 
     /** @notice Permissionlessly forwards any balance already held in `targetToken` straight to `recipient`. */
     function forwardTargetToken() external nonReentrant returns (uint256 amount) {
@@ -96,8 +108,9 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
     }
 
     /**
-     * @notice Permissionlessly swaps the full balance of `inputToken` (or address(0) for native POL/ETH)
-     *         into `targetToken` via Uniswap V3 SwapRouter02, sending output strictly to `recipient`.
+     * @notice Swaps the full balance of `inputToken` (or address(0) for native POL/ETH) into `targetToken`
+     *         via Uniswap V3 SwapRouter02, sending output strictly to `recipient`.
+     *         Restricted to `recipient` or `operator` to prevent MEV sandwich draining via caller-chosen slippage/pool.
      * @param inputToken ERC-20 address or address(0) for native currency.
      * @param poolFee Uniswap V3 pool fee tier (0 uses defaultPoolFee).
      * @param minAmountOut Mandatory non-zero slippage protection floor in `targetToken` units.
@@ -106,7 +119,7 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
         address inputToken,
         uint24 poolFee,
         uint256 minAmountOut
-    ) external nonReentrant returns (uint256 amountOut) {
+    ) external onlyAuthorized nonReentrant returns (uint256 amountOut) {
         if (minAmountOut == 0) revert SlippageTooLow();
 
         uint24 fee = poolFee == 0 ? defaultPoolFee : poolFee;
@@ -121,10 +134,17 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
             IWrappedNative(wrappedNative).deposit{value: nativeBal}();
             tokenIn = wrappedNative;
             amountIn = IERC20(wrappedNative).balanceOf(address(this));
+            if (wrappedNative == targetToken) {
+                if (amountIn < minAmountOut) revert SlippageTooLow();
+                IERC20(targetToken).safeTransfer(recipient, amountIn);
+                emit TargetForwarded(targetToken, amountIn, recipient);
+                return amountIn;
+            }
         } else {
             if (inputToken == targetToken) {
                 amountOut = IERC20(targetToken).balanceOf(address(this));
                 if (amountOut == 0) revert NothingToForward();
+                if (amountOut < minAmountOut) revert SlippageTooLow();
                 IERC20(targetToken).safeTransfer(recipient, amountOut);
                 emit TargetForwarded(targetToken, amountOut, recipient);
                 return amountOut;
@@ -150,9 +170,11 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
         emit SwappedAndForwarded(inputToken, amountIn, targetToken, amountOut, recipient);
     }
 
-    /** @notice Recipient-only escape hatch for tokens without a Uniswap V3 pool. */
-    function rescueToken(address tokenAddr) external nonReentrant {
-        if (msg.sender != recipient) revert Unauthorized();
+    /**
+     * @notice Escape hatch for tokens without a Uniswap V3 pool.
+     *         Callable by `recipient` or `operator`; funds ALWAYS go strictly to immutable `recipient`.
+     */
+    function rescueToken(address tokenAddr) external onlyAuthorized nonReentrant {
         if (tokenAddr == address(0)) {
             uint256 bal = address(this).balance;
             if (bal == 0) revert NothingToForward();

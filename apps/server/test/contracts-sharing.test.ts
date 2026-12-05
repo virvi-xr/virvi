@@ -61,7 +61,7 @@ describe('Contract Sharing & Beneficiary Wallet Recommendations', () => {
     const caraJwt = tokenFor(proofCollab)
     const strangerJwt = tokenFor(stranger)
 
-    // 1. Live recommendations endpoint works even before creating a draft
+    // 1. Live recommendations endpoint recommends only public Virvi Proof Ethereum bindings (never leaks private wallet logins)
     const liveRecRes = await app.inject({
       method: 'POST',
       url: '/api/contracts/share-recommendations',
@@ -76,9 +76,9 @@ describe('Contract Sharing & Beneficiary Wallet Recommendations', () => {
     })
     expect(liveRecRes.statusCode).toBe(200)
     const liveRecs = liveRecRes.json().recommendations
-    expect(liveRecs).toHaveLength(2)
-    expect(liveRecs.map((r: any) => r.userId).sort()).toEqual([walletCollab.id, proofCollab.id].sort())
-    expect(liveRecs.find((r: any) => r.userId === proofCollab.id)?.proofHandle).toBe('caraproof')
+    expect(liveRecs).toHaveLength(1)
+    expect(liveRecs[0].userId).toBe(proofCollab.id)
+    expect(liveRecs[0].proofHandle).toBe('caraproof')
 
     // 2. Create draft split contract with those 3 wallets
     const createRes = await app.inject({
@@ -116,7 +116,7 @@ describe('Contract Sharing & Beneficiary Wallet Recommendations', () => {
     expect(sharesRes.statusCode).toBe(200)
     expect(sharesRes.json().canManage).toBe(true)
     expect(sharesRes.json().shares).toHaveLength(0)
-    expect(sharesRes.json().recommendations).toHaveLength(2)
+    expect(sharesRes.json().recommendations).toHaveLength(1)
 
     // 4. Share with Bob via 1-click recommendation userId (distributor)
     const shareBobRes = await app.inject({
