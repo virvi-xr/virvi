@@ -102,3 +102,12 @@ const { result } = await virvi.proof.verifyLocal(completed.proof, verifyProof, {
 ```
 
 See [Virvi Proof Format v2](/docs/proof/format-v2/).
+
+### Phase 2: Transparency Log, AI Agent Delegations & Peer Attestations
+
+The SDK also exposes the public Phase 2 Virvi Proof endpoints:
+
+- **Merkle Transparency Log:** `virvi.proof.transparencyCheckpoint()`, `virvi.proof.transparencyInclusion(eventId)`, and `virvi.proof.transparencyConsistency(firstSize, secondSize?)` — verify append-only RFC 6962 / SHA-384 history locally with `@virvixr/proof-verify`.
+- **AI Agent Scoped Delegations:** `virvi.proof.delegationStatus(delegationId)` and `virvi.proof.verifyDelegatedStatement({ statement, expectedAudience?, expectedScope? })` — see [AI Agent Scoped Delegation](/docs/proof/agent-delegation/).
+- **Community Peer Attestations:** `virvi.proof.attestationStatus(attestationId)`, `virvi.proof.profileAttestations(handleOrUrn)`, and `virvi.proof.verifyPeerAttestation({ attestation, expectedCategory? })` — specific, revocable signed vouches (`isReputationScore: false`); see [Community Peer Attestations](/docs/proof/peer-attestations/).
+- **Offline Phase 2 Protocols:** [M-of-N Guardian Recovery](/docs/proof/guardian-recovery/) and [Organizational Identities](/docs/proof/org-identities/) ship with standalone offline signers and verifiers in `@virvixr/proof-verify`.

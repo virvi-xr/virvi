@@ -34,7 +34,7 @@ jobs:
       - run: pnpm --filter @virvixr/proof-verify build
       - run: pnpm --filter @virvixr/proof-verify test
       - run: pnpm --filter @virvixr/sdk test
-      - run: node --test scripts/check-no-vlm.test.mjs scripts/release-notes.test.mjs
+      - run: node --test scripts/*.test.mjs
       - run: pnpm --filter @virvixr/web typecheck
       - run: pnpm --filter @virvixr/server typecheck
       - run: pnpm --filter @virvixr/web test
