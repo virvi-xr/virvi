@@ -22,19 +22,21 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
     name: 'Creator track',
     shortDay: 'Wed 5 May',
     day: 'Wednesday 5 May',
-    description: 'Make things with AI, run one scene in every world, and step into it in AR.',
+    description: 'Manage your scenes, sync them to every world, build with AI, and step into them in AR.',
     offerings: [
-      { id: 'studio', name: 'Virvi Studio', session: 'Wed 5 May · 13:15', blurb: 'AI-built wearables, emotes, buildings and decor. We build them live from your ideas.' },
-      { id: 'sync', name: 'Virvi Sync', session: 'Wed 5 May · 14:30', blurb: 'One scene, every world. The Decentraland, Creator Hub, Hyperfy, Quest and Vision Pro HUDs.' },
-      { id: 'ar', name: 'Virvi AR', session: 'Wed 5 May · 15:45', blurb: 'Step into a scene in the real studio.' },
+      { id: 'spaces', name: 'Virvi Spaces', session: 'Wed 5 May · 13:00', blurb: 'Your scenes, media, widgets and live controls across virtual worlds.' },
+      { id: 'sync', name: 'Virvi Sync', session: 'Wed 5 May · 14:00', blurb: 'One scene, every world. The Decentraland, Creator Hub, Hyperfy, Quest and Vision Pro HUDs.' },
+      { id: 'studio', name: 'Virvi Studio', session: 'Wed 5 May · 15:00', blurb: 'AI-built wearables, emotes, buildings and decor. We build them live from your ideas.' },
+      { id: 'ar', name: 'Virvi AR', session: 'Wed 5 May · 16:00', blurb: 'Step into a scene in the real studio.' },
     ],
     agenda: [
       { time: '11:30', title: 'Worlds open' },
       { time: '12:00', title: 'Keynote: Create once. Live everywhere.' },
-      { time: '13:15', title: 'Virvi Studio' },
-      { time: '14:30', title: 'Virvi Sync' },
-      { time: '15:45', title: 'Virvi AR' },
-      { time: '16:45', title: 'Day 1 wrap' },
+      { time: '13:00', title: 'Virvi Spaces' },
+      { time: '14:00', title: 'Virvi Sync' },
+      { time: '15:00', title: 'Virvi Studio' },
+      { time: '16:00', title: 'Virvi AR' },
+      { time: '17:00', title: 'Day 1 wrap' },
     ],
   },
   {
@@ -42,24 +44,25 @@ export const SUMMIT_TRACKS: SummitTrack[] = [
     name: 'Community track',
     shortDay: 'Thu 6 May',
     day: 'Thursday 6 May',
-    description: 'Bring people together, give them something to keep, and find your city.',
+    description: 'Bring people together, reward them for showing up, and find your city.',
     offerings: [
-      { id: 'events', name: 'Virvi Events', session: 'Thu 6 May · 10:15', blurb: 'Venues, live streams on screens, and raffles.' },
-      { id: 'drops', name: 'Virvi Drops', session: 'Thu 6 May · 10:15', blurb: 'Giveaways and rewards for showing up.' },
-      { id: 'beat', name: 'Virvi BEAT', session: 'Thu 6 May · 11:30', blurb: 'Attendance tokens for any event. Everyone claims one live.' },
-      { id: 'cities', name: 'Virvi Cities', session: 'Thu 6 May · 13:30', blurb: 'What’s coming.' },
+      { id: 'events', name: 'Virvi Events', session: 'Thu 6 May · 10:15', blurb: 'Venues, live streams on screens, and interactive event tools.' },
+      { id: 'rewards', name: 'Virvi Rewards', session: 'Thu 6 May · 11:15', blurb: 'Giveaways, raffles, and community rewards for showing up.' },
+      { id: 'beat', name: 'Virvi BEAT', session: 'Thu 6 May · 12:15', blurb: 'Attendance tokens for any event, including custom contracts. Everyone claims one live.' },
+      { id: 'cities', name: 'Virvi Cities', session: 'Thu 6 May · 14:00', blurb: 'What’s coming.' },
     ],
     agenda: [
       { time: '10:00', title: 'Recap' },
-      { time: '10:15', title: 'Virvi Events & Drops' },
-      { time: '11:30', title: 'Virvi BEAT' },
-      { time: '13:30', title: 'Virvi Cities' },
-      { time: '14:30', title: 'Closing: the roadmap, Q&A and the final Drop' },
+      { time: '10:15', title: 'Virvi Events' },
+      { time: '11:15', title: 'Virvi Rewards' },
+      { time: '12:15', title: 'Virvi BEAT' },
+      { time: '14:00', title: 'Virvi Cities' },
+      { time: '15:00', title: 'Closing: the roadmap, Q&A and the final Giveaway' },
     ],
   },
 ]
 
-/** The seven offerings, in interest order. */
+/** The eight offerings, in interest order. */
 export const SUMMIT_OFFERINGS: SummitOffering[] = SUMMIT_TRACKS.flatMap((t) => t.offerings)
 
 export const JOIN_AS_LABELS: Record<SummitJoinAs, string> = { online: 'Online', in_person: 'In person', watch_party: 'Watch party' }

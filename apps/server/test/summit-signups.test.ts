@@ -21,13 +21,13 @@ describe('Virvi Summit sign-ups', () => {
   const asAdmin = async () => `Bearer ${tokenFor(await createUser({ role: 'admin' }))}`
 
   it('stores an online sign-up with its interests, ref and consent time', async () => {
-    const res = await submit({ ...base, email: ' Ana@Example.COM ', name: '  Ana  ', joinAs: 'online', interests: ['beat', 'drops', 'studio', 'ar', 'drops'], ref: 'Discord_1' })
+    const res = await submit({ ...base, email: ' Ana@Example.COM ', name: '  Ana  ', joinAs: 'online', interests: ['beat', 'drops', 'studio', 'ar', 'rewards'], ref: 'Discord_1' })
     expect(res.statusCode).toBe(201)
     expect(res.json()).toEqual({ ok: true })
     const [row] = await rows()
     expect(row).toMatchObject({
       email: 'ana@example.com', name: 'Ana', joinAs: 'online', partySize: null, city: null, expectedGuests: null,
-      interests: ['studio', 'ar', 'drops', 'beat'], source: 'discord_1', inPersonStatus: null,
+      interests: ['studio', 'ar', 'rewards', 'beat'], source: 'discord_1', inPersonStatus: null,
     })
     expect(Math.abs(row.consentAt.getTime() - Date.now())).toBeLessThan(5000)
   })
@@ -136,8 +136,8 @@ describe('Virvi Summit sign-ups', () => {
   })
 
   it('admin lists sign-ups newest first, with totals', async () => {
-    await submit({ ...base, email: 'a@example.com', joinAs: 'online', interests: ['studio', 'drops'], ref: 'discord' })
-    await submit({ ...base, email: 'b@example.com', joinAs: 'in_person', partySize: 3, interests: ['drops'], ref: 'discord' })
+    await submit({ ...base, email: 'a@example.com', joinAs: 'online', interests: ['studio', 'rewards'], ref: 'discord' })
+    await submit({ ...base, email: 'b@example.com', joinAs: 'in_person', partySize: 3, interests: ['rewards'], ref: 'discord' })
     await submit({ ...base, email: 'c@example.com', joinAs: 'in_person', partySize: 2 })
     await submit({ ...base, email: 'd@example.com', joinAs: 'in_person', partySize: 4, ref: 'x' })
     await submit({ ...base, email: 'e@example.com', joinAs: 'watch_party', city: 'Lisbon', expectedGuests: 20 })
@@ -155,7 +155,7 @@ describe('Virvi Summit sign-ups', () => {
     expect(signups[0].createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/)
     expect(totals).toEqual({
       byJoinAs: { online: 1, in_person: 3, watch_party: 1 },
-      byInterest: { studio: 1, sync: 0, ar: 0, events: 0, drops: 2, beat: 0, cities: 0 },
+      byInterest: { spaces: 0, sync: 0, studio: 1, ar: 0, events: 0, rewards: 2, beat: 0, cities: 0 },
       bySource: { discord: 2, x: 1, '(direct)': 2 },
       inPersonPeople: 5, // 3 requested + 2 confirmed; the declined 4 don't count
     })

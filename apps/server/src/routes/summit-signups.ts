@@ -69,10 +69,13 @@ function parseSignup(body: Partial<Record<keyof SummitSignupInput, unknown>> | n
     }
   }
 
+  const normalizeInterest = (v: unknown): unknown => (v === 'drops' ? 'rewards' : v)
   let interests: SummitInterest[] = []
   if (!absent(b.interests)) {
-    if (!Array.isArray(b.interests) || b.interests.some((i) => !SUMMIT_INTERESTS.includes(i as SummitInterest))) return fail('invalid_interest')
-    const picked = new Set(b.interests as SummitInterest[])
+    if (!Array.isArray(b.interests)) return fail('invalid_interest')
+    const mapped = b.interests.map(normalizeInterest)
+    if (mapped.some((i) => !SUMMIT_INTERESTS.includes(i as SummitInterest))) return fail('invalid_interest')
+    const picked = new Set(mapped as SummitInterest[])
     interests = SUMMIT_INTERESTS.filter((i) => picked.has(i))
   }
 
@@ -89,7 +92,9 @@ function toAdmin(r: typeof summitSignups.$inferSelect): AdminSummitSignup {
     partySize: r.partySize,
     city: r.city,
     expectedGuests: r.expectedGuests,
-    interests: r.interests as SummitInterest[],
+    interests: [...new Set((r.interests ?? []).map((i) => (i === 'drops' ? 'rewards' : i)))].filter((i): i is SummitInterest =>
+      SUMMIT_INTERESTS.includes(i as SummitInterest),
+    ),
     source: r.source,
     inPersonStatus: r.inPersonStatus as SummitInPersonStatus | null,
     consentAt: r.consentAt.toISOString(),

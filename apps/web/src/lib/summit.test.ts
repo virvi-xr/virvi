@@ -31,10 +31,10 @@ describe('summitRefFromSearch', () => {
 })
 
 describe('signupFromForm', () => {
-  const form = { email: ' ana@example.com ', name: ' Ana ', joinAs: 'online' as const, partySize: '2', city: 'Lisbon', expectedGuests: '30', interests: ['drops' as const], nickname: '' }
+  const form = { email: ' ana@example.com ', name: ' Ana ', joinAs: 'online' as const, partySize: '2', city: 'Lisbon', expectedGuests: '30', interests: ['rewards' as const], nickname: '' }
 
   it('sends only the details of the chosen way to join', () => {
-    expect(signupFromForm(form, 'x')).toEqual({ email: 'ana@example.com', name: 'Ana', joinAs: 'online', interests: ['drops'], ref: 'x', consent: true, nickname: '' })
+    expect(signupFromForm(form, 'x')).toEqual({ email: 'ana@example.com', name: 'Ana', joinAs: 'online', interests: ['rewards'], ref: 'x', consent: true, nickname: '' })
     expect(signupFromForm({ ...form, joinAs: 'in_person' })).toMatchObject({ joinAs: 'in_person', partySize: 2 })
     expect(signupFromForm({ ...form, joinAs: 'in_person' })).not.toHaveProperty('city')
     expect(signupFromForm({ ...form, joinAs: 'watch_party' })).toMatchObject({ joinAs: 'watch_party', city: 'Lisbon', expectedGuests: 30 })
@@ -91,12 +91,12 @@ describe('signupsCsv', () => {
 
   it('has a header and one line per sign-up', () => {
     const csv = signupsCsv([
-      row({ joinAs: 'in_person', partySize: 2, inPersonStatus: 'confirmed', interests: ['studio', 'drops'], source: 'discord' }),
+      row({ joinAs: 'in_person', partySize: 2, inPersonStatus: 'confirmed', interests: ['studio', 'rewards'], source: 'discord' }),
       row({ email: 'bo@example.com', name: 'Bo', joinAs: 'watch_party', city: 'Lisbon', expectedGuests: 30 }),
     ])
     expect(csv.split('\r\n')).toEqual([
       'Name,Email,How,Party size,In-person status,City,Expected guests,Interests,Source,Signed up',
-      'Ana,ana@example.com,In person,2,confirmed,,,studio drops,discord,2026-11-20T10:00:00.000Z',
+      'Ana,ana@example.com,In person,2,confirmed,,,studio rewards,discord,2026-11-20T10:00:00.000Z',
       'Bo,bo@example.com,Watch party,,,Lisbon,30,,,2026-11-20T10:00:00.000Z',
     ])
   })

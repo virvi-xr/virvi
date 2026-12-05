@@ -11,7 +11,7 @@ const WAYS = [
   },
   {
     title: 'Host a watch party',
-    text: 'Gather people where you are. We’ll send you a host kit: the watch link, QR cards, a slide for the room and a check-in Drop for your guests.',
+    text: 'Gather people where you are. We’ll send you a host kit: the watch link, QR cards, a slide for the room and a check-in BEAT for your guests.',
   },
 ]
 
@@ -38,7 +38,7 @@ export function SummitSections() {
 
       <section aria-labelledby="summit-offerings" className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
         <p className={eyebrow}>What launches</p>
-        <h2 id="summit-offerings" className={`mt-2 ${h2}`}>Seven things, shown live</h2>
+        <h2 id="summit-offerings" className={`mt-2 ${h2}`}>Eight things, shown live</h2>
         <div className="mt-8 grid gap-10 md:grid-cols-2 md:gap-12">
           {SUMMIT_TRACKS.map((t) => (
             <div key={t.id}>

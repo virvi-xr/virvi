@@ -10,12 +10,12 @@ const s = (over: Partial<AdminSummitSignup>): AdminSummitSignup => ({
 })
 const totals: AdminSummitTotals = {
   byJoinAs: { online: 4, in_person: 3, watch_party: 2 },
-  byInterest: { studio: 5, sync: 0, ar: 0, events: 1, drops: 2, beat: 4, cities: 0 },
+  byInterest: { spaces: 3, sync: 0, studio: 5, ar: 0, events: 1, rewards: 2, beat: 4, cities: 0 },
   bySource: { discord: 6, '(direct)': 3 },
   inPersonPeople: 7,
 }
 const signups = [
-  s({ id: 'p1', name: 'Pat', email: 'pat@example.com', joinAs: 'in_person', partySize: 2, inPersonStatus: 'requested', interests: ['studio', 'drops'], source: 'discord' }),
+  s({ id: 'p1', name: 'Pat', email: 'pat@example.com', joinAs: 'in_person', partySize: 2, inPersonStatus: 'requested', interests: ['studio', 'rewards'], source: 'discord' }),
   s({ id: 'w1', name: '<b>Wes</b>', email: 'wes@example.com', joinAs: 'watch_party', city: 'Lisbon', expectedGuests: 30 }),
   s({ id: 'o1' }),
 ]
@@ -29,7 +29,7 @@ describe('AdminSummit', () => {
     expect(html).toContain('3 requests · 7 people')
     expect(html).toContain('Watch parties')
     expect(html).toContain('Virvi Studio: 5')
-    expect(html).toContain('Virvi Drops: 2')
+    expect(html).toContain('Virvi Rewards: 2')
     expect(html).toContain('Virvi BEAT: 4')
     expect(html).not.toContain('Virvi OS')
     expect(html).toContain('discord: 6')
@@ -41,7 +41,7 @@ describe('AdminSummit', () => {
     expect(html).toContain('pat@example.com')
     expect(html).toContain('Party of 2 · requested')
     expect(html).toContain('Lisbon · 30 guests')
-    expect(html).toContain('Virvi Studio, Virvi Drops')
+    expect(html).toContain('Virvi Studio, Virvi Rewards')
     expect(html).toContain('&lt;b&gt;Wes&lt;/b&gt;')
     expect(html).not.toContain('<b>Wes</b>')
   })
