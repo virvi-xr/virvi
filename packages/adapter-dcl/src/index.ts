@@ -1,4 +1,5 @@
 import { Virvi, resolveApiUrl, analyticsUrlFor, handoffUrlFor, dashboardOriginFor, hudStatus, applyLibraryChange, placedMessage } from '@virvixr/core'
+import { sceneRuntime, shareOne } from './scene-runtime.js'
 import { VirviHttpClient } from '@virvixr/client'
 import type { SetupStatus, SceneLibraryItem } from '@virvixr/client'
 import type { VirviConnectionState } from '@virvixr/core'
@@ -105,12 +106,9 @@ function placementInFrontOfPlayer(kind: 'image' | 'model') {
   }
 }
 
-/** Set by the first createVirvi call in this scene runtime. */
-let started = false
-
-/** Whether createVirvi has already run in this scene (from code or from the Creator Hub item). */
+/** Whether Virvi is running (or starting) in this scene, from code or from the Creator Hub item, in any copy. */
 export function virviStarted(): boolean {
-  return started
+  return sceneRuntime().instance !== null
 }
 
 /**
@@ -123,14 +121,21 @@ export function virviStarted(): boolean {
  * - everyone else (visitors, guests, wallets without a role) gets no Virvi UI at all, but still
  *   connects content-only when the location is set up, so they see its images, video and models.
  */
-export async function createVirvi(config?: Partial<VirviInitConfig> & {
+export function createVirvi(config?: CreateVirviConfig): Promise<Virvi> {
+  // One Virvi per scene: a scene's code and a Virvi Manager item (its own copy of this package) share the first one
+  if (virviStarted()) console.log('[Virvi] Virvi is already running in this scene; using it. Call createVirvi once.')
+  return shareOne(() => startVirvi(config))
+}
+
+export type CreateVirviConfig = Partial<VirviInitConfig> & {
   enableHud?: boolean
   /** The HUD launcher icon's scene-relative path, when the scene ships it somewhere other than HUD_ICON_SRC. */
   hudIconSrc?: string
   /** How this copy of Virvi got into the scene: npm (default) or the Creator Hub item. Only changes the update notice. */
   distribution?: 'npm' | 'item'
-}): Promise<Virvi> {
-  started = true
+}
+
+async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
   const adapter = new DclAdapter()
   const virvi = new Virvi(adapter)
   if (config?.analytics !== false) {
@@ -1008,4 +1013,5 @@ export type { VirviInitConfig }
 export { startVirviAnalytics, stopVirviAnalytics, DclAnalyticsProbe, getAnalyticsSceneRef } from './analytics.js'
 export { HUD_ICON_SRC } from './hud/icon.js'
 export { setHudVisible, isHudVisible } from './hud/visibility.js'
+export { sceneRuntime } from './scene-runtime.js'
 export { placeDeployedModels } from './placements.js'

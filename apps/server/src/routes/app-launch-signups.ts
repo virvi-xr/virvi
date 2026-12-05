@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { desc } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import {
   APP_LAUNCH_APPS,
   type AdminAppLaunchSignup,
@@ -14,6 +14,7 @@ import { authenticate } from '../middleware/auth.js'
 import { requireAdmin } from '../auth/admin.js'
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type Parsed = { ok: true; email: string; apps: AppLaunchApp[] } | { ok: false; error: AppLaunchSignupError }
 
@@ -61,5 +62,13 @@ export default async function appLaunchSignupRoutes(app: FastifyInstance) {
     const totals = Object.fromEntries(APP_LAUNCH_APPS.map((a) => [a, signups.filter((s) => s.apps.includes(a)).length])) as Record<AppLaunchApp, number>
     const body: AdminAppLaunchSignups = { signups, totals }
     return reply.send(body)
+  })
+
+  // Deletion on request (the privacy policy's promise), from the admin list
+  app.delete<{ Params: { id: string } }>('/api/admin/app-launch-signups/:id', { preHandler: [authenticate, requireAdmin] }, async (request, reply) => {
+    if (!UUID.test(request.params.id)) return reply.status(404).send({ error: 'not_found' })
+    const gone = await db.delete(appLaunchSignups).where(eq(appLaunchSignups.id, request.params.id)).returning({ id: appLaunchSignups.id })
+    if (!gone.length) return reply.status(404).send({ error: 'not_found' })
+    return reply.status(204).send()
   })
 }

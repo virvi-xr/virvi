@@ -15,21 +15,24 @@
  * transform, so the adapter's setters see no difference and send nothing; a new entity would make the explorer load
  * the model again (a visible pop).
  */
+import { sceneRuntime } from './scene-runtime.js'
 import { engine, Transform, GltfContainer, ColliderLayer, type Entity } from '@dcl/sdk/ecs'
 import { Vector3, Quaternion } from '@dcl/sdk/math'
 import { PLACEMENTS_FILE, decodePlacements, type Placement } from '@virvixr/shared'
 
-/** Placed entities not yet adopted, by instance id. */
-const placed = new Map<string, Entity>()
-/** Once live state has arrived (released), nothing more is placed: it would never be adopted. */
-let released = false
+/**
+ * Placed entities not yet adopted, by instance id, and whether live state has arrived (released: nothing more is
+ * placed, it would never be adopted). Scene-global, so every copy of Virvi in the scene sees the same placements.
+ */
+const state = () => sceneRuntime() as unknown as { placed: Map<string, Entity>; released: boolean }
 
 /** The visible-mesh collision mask the live runtime gives a model with collisions (DclAdapter.setCollider 'mesh'). */
 export const PLACED_COLLISION_MASK = ColliderLayer.CL_PHYSICS
 
 /** Creates each placement not already placed; returns how many are waiting to be adopted. */
 export function placeModels(list: Placement[]): number {
-  if (released) return 0
+  const { placed } = state()
+  if (state().released) return 0
   for (const p of list) {
     if (placed.has(p.instanceId)) continue
     const e = engine.addEntity()
@@ -115,6 +118,7 @@ export async function placeDeployedModels(read: DeployedFileReader = readDeploye
 
 /** Hands over the placed entity for this instance (once); null when none is waiting. */
 export function adoptPlaced(instanceId: string): Entity | null {
+  const { placed } = state()
   const e = placed.get(instanceId)
   if (e === undefined) return null
   placed.delete(instanceId)
@@ -123,13 +127,14 @@ export function adoptPlaced(instanceId: string): Entity | null {
 
 /** Removes every placed entity live state didn't adopt; nothing is placed after this. */
 export function releasePlaced(): void {
-  released = true
+  const { placed } = state()
+  state().released = true
   for (const e of placed.values()) engine.removeEntity(e)
   placed.clear()
 }
 
 /** Tests only: forget every placed entity and start over. */
 export function resetPlacedForTests(): void {
-  placed.clear()
-  released = false
+  state().placed.clear()
+  state().released = false
 }

@@ -11,9 +11,9 @@
  */
 
 import { engine, GltfContainer, MeshRenderer, Transform, VisibilityComponent } from '@dcl/sdk/ecs'
-import { createVirvi, isHudVisible, placeDeployedModels, setHudVisible, virviStarted } from '@virvixr/adapter-dcl'
+import { createVirvi, isHudVisible, placeDeployedModels, sceneRuntime, setHudVisible } from '@virvixr/adapter-dcl'
 import type { Virvi } from '@virvixr/core'
-import { startManager, VirviManagerCore, type ManagedVirvi, type ManagerDeps, type ManagerOptions } from './manager.js'
+import { isOwnBeacon, startManager, VirviManagerCore, type ManagedVirvi, type ManagerDeps, type ManagerOptions } from './manager.js'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -50,8 +50,6 @@ type Entity = any
 // The scene's one manager, and what it touches
 // ---------------------------------------------------------------------------
 
-/** One per scene runtime, shared by every Virvi Manager in the scene. */
-const registry: ManagerDeps<Entity>['registry'] = { active: null }
 
 /**
  * The item's beacon. The Virvi Manager item's root carries `beacon.glb` (so it shows in the editor): that mesh shows
@@ -59,7 +57,7 @@ const registry: ManagerDeps<Entity>['registry'] = { active: null }
  * small marker as a child.
  */
 function beacon(host: Entity, o: { src?: string; visible: boolean }): void {
-  if (o.src && GltfContainer.getOrNull(host)?.src === o.src) {
+  if (o.src && isOwnBeacon(GltfContainer.getOrNull(host)?.src, o.src)) {
     VisibilityComponent.createOrReplace(host, { visible: o.visible })
     return
   }
@@ -70,10 +68,10 @@ function beacon(host: Entity, o: { src?: string; visible: boolean }): void {
 }
 
 const deps: ManagerDeps<Entity> = {
-  registry,
+  // Scene-global: every copy of Virvi in the scene (npm and the item's bundle) shares one manager
+  get registry() { return sceneRuntime() },
   createVirvi: (config) => createVirvi(config) as unknown as Promise<ManagedVirvi>,
   placeDeployedModels,
-  virviStarted,
   setHudVisible,
   isHudVisible,
   beacon,

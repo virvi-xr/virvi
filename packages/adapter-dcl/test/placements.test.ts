@@ -248,3 +248,16 @@ describe("an owner's own scene", () => {
     expect(models().map((m) => m.e)).toEqual([tree])
   })
 })
+
+describe('placements shared across copies of the package (the Creator Hub item ships its own)', () => {
+  it('keeps placed copies in the scene-global state, so another copy neither places them again nor misses them', async () => {
+    const { SCENE_RUNTIME_KEY } = await import('../src/scene-runtime.js')
+    placeModels([at('shared-1')])
+    const rt = (globalThis as any)[SCENE_RUNTIME_KEY]
+    expect([...rt.placed.keys()]).toEqual(['shared-1'])
+    expect(placeModels([at('shared-1')])).toBe(1)
+    expect(models()).toHaveLength(1)
+    rt.released = true
+    expect(placeModels([at('shared-2')])).toBe(0)
+  })
+})

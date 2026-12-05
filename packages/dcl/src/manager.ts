@@ -13,12 +13,10 @@ export interface ManagedVirvi {
 
 /** Everything the manager touches outside itself; index.ts passes the real ones, tests pass fakes. */
 export interface ManagerDeps<E> {
-  /** One per scene runtime: the manager that owns Virvi in this scene, if any. */
-  registry: { active: VirviManagerCore<E> | null }
+  /** One per scene runtime, shared by every copy of Virvi in the scene: the manager that owns the Virvi Manager items. */
+  registry: { active: unknown }
   createVirvi(config: Record<string, unknown>): Promise<ManagedVirvi>
   placeDeployedModels(): Promise<number>
-  /** True when the scene's own code already called createVirvi. */
-  virviStarted(): boolean
   setHudVisible(visible: boolean): void
   isHudVisible(): boolean
   /** Shows or hides the item's beacon: a child of `host` (never `host` itself), using `src` when the item ships one. */
@@ -149,23 +147,35 @@ export class VirviManagerCore<E> {
   }
 }
 
+/** Path text as Creator Hub or a scene might write it: forward slashes, no leading ./, any case. */
+const normPath = (p: string) => p.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
+
 /**
- * Starts the smart item on `host`. A scene runs one Virvi: a second item (or an item in a scene whose code already
- * called createVirvi) gets the existing manager, or none that connects, and says so in the console.
+ * Whether a model path is this item's own beacon: the same file as `beaconSrc`, however the path is written, or the
+ * same item folder and file name under another assets root (assets/asset-packs or assets/custom).
+ */
+export function isOwnBeacon(hostSrc: string | undefined, beaconSrc: string): boolean {
+  if (!hostSrc) return false
+  const host = normPath(hostSrc)
+  const own = normPath(beaconSrc)
+  if (host === own) return true
+  const tail = own.split('/').slice(-2).join('/')
+  return tail.includes('/') && host.endsWith(`/${tail}`)
+}
+
+/**
+ * Starts the smart item on `host`. A scene runs one Virvi: a second item gets the existing manager (and says so in the
+ * console), and an item in a scene whose code already called createVirvi uses that Virvi, which createVirvi hands back.
  */
 export function startManager<E>(host: E, opts: ManagerOptions, deps: ManagerDeps<E>): VirviManagerCore<E> {
   deps.beacon(host, { src: opts.beaconSrc, visible: opts.showBeacon ?? false })
-  const active = deps.registry.active
+  const active = deps.registry.active as VirviManagerCore<E> | null
   if (active) {
     deps.log('[Virvi Manager] Virvi is already running in this scene; this Virvi Manager uses it. One per scene is enough.')
     return active
   }
   const core = new VirviManagerCore<E>(opts, deps)
   deps.registry.active = core
-  if (deps.virviStarted()) {
-    deps.log("[Virvi Manager] This scene's code already started Virvi, so this Virvi Manager doesn't start it again.")
-    return core
-  }
   if (opts.autoConnect ?? true) void core.connect()
   return core
 }

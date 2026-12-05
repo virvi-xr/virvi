@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { startManager } from '../src/manager.ts'
+import { isOwnBeacon, startManager } from '../src/manager.ts'
 
 /** Fakes for everything the manager touches; `calls` records the order of the interesting ones. */
 function fakes(over = {}) {
@@ -20,7 +20,6 @@ function fakes(over = {}) {
     registry: { active: null },
     createVirvi: async (config) => { calls.push('createVirvi'); deps.lastConfig = config; return virvi },
     placeDeployedModels: async () => { calls.push('placeDeployedModels'); return 0 },
-    virviStarted: () => false,
     setHudVisible: (v) => { hud = v },
     isHudVisible: () => hud,
     beacon: (host, o) => { beacons.push({ host, ...o }) },
@@ -44,12 +43,23 @@ test('second start reuses the first', async () => {
   assert.ok(f.calls.some((c) => c.startsWith('log:') && c.includes('already')))
 })
 
-test('a scene that started Virvi from code gets no second start', async () => {
-  const f = fakes({ virviStarted: () => true })
+test('a manager in a scene whose code already started Virvi uses that Virvi (createVirvi hands it back)', async () => {
+  const f = fakes()
   const m = startManager(1, opts(), f.deps)
   await settle()
-  assert.equal(f.calls.includes('createVirvi'), false)
-  assert.equal(m.isConnected(), false)
+  assert.equal(m.isConnected(), true)
+  assert.equal(m.getVirvi(), f.virvi)
+})
+
+test('its own beacon is recognised however Creator Hub wrote the path', () => {
+  const src = 'assets/asset-packs/virvi_manager/beacon.glb'
+  assert.equal(isOwnBeacon(src, src), true)
+  assert.equal(isOwnBeacon('./assets/asset-packs/virvi_manager/beacon.glb', src), true)
+  assert.equal(isOwnBeacon('Assets\\Asset-Packs\\virvi_manager\\Beacon.glb', src), true)
+  assert.equal(isOwnBeacon('assets/custom/virvi_manager/beacon.glb', 'assets/custom/Virvi Manager/beacon.glb'), false)
+  assert.equal(isOwnBeacon('models/chair.glb', src), false)
+  assert.equal(isOwnBeacon('assets/other_item/beacon.glb', src), false)
+  assert.equal(isOwnBeacon(undefined, src), false)
 })
 
 test('beacon hides only its own child', () => {

@@ -1210,6 +1210,7 @@ function useRealApi() {
     // Virvi Summit sign-ups (admin)
     getAdminSummitSignups: () => apiFetch<AdminSummitSignups>('/api/admin/summit/signups'),
     getAdminAppLaunchSignups: () => apiFetch<AdminAppLaunchSignups>('/api/admin/app-launch-signups'),
+    deleteAdminAppLaunchSignup: (id: string) => apiFetch<void>(`/api/admin/app-launch-signups/${encodeURIComponent(id)}`, { method: 'DELETE', userAction: true }),
     setAdminSummitInPerson: (id: string, status: SummitInPersonStatus) =>
       apiFetch<{ signup: AdminSummitSignup }>(`/api/admin/summit/signups/${encodeURIComponent(id)}/in-person`, { method: 'PUT', body: JSON.stringify({ status }), userAction: true }),
 

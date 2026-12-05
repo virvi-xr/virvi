@@ -63,3 +63,28 @@ describe('AR app launch sign-ups', () => {
     expect(body.totals).toEqual({ quest: 2, iphone: 1, vision_pro: 0 })
   })
 })
+
+describe('deleting an AR launch sign-up on request', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  beforeEach(async () => {
+    await resetDb()
+    app = await testApp()
+  })
+  afterEach(async () => { await app.close() })
+
+  it('an admin deletes one sign-up; anyone else is refused', async () => {
+    await app.inject({ method: 'POST', url: '/api/app-launch-signups', payload: { email: 'a@x.com', apps: ['quest'], consent: true }, remoteAddress: '203.0.113.30' })
+    const [row] = await db.select().from(appLaunchSignups)
+    const user = await createUser()
+    const denied = await app.inject({ method: 'DELETE', url: `/api/admin/app-launch-signups/${row.id}`, headers: { authorization: `Bearer ${tokenFor(user)}` } })
+    expect(denied.statusCode).toBe(403)
+    const admin = `Bearer ${tokenFor(await createUser({ role: 'admin' }))}`
+    const res = await app.inject({ method: 'DELETE', url: `/api/admin/app-launch-signups/${row.id}`, headers: { authorization: admin } })
+    expect(res.statusCode).toBe(204)
+    expect(await db.select().from(appLaunchSignups)).toHaveLength(0)
+    const again = await app.inject({ method: 'DELETE', url: `/api/admin/app-launch-signups/${row.id}`, headers: { authorization: admin } })
+    expect(again.statusCode).toBe(404)
+    const bad = await app.inject({ method: 'DELETE', url: '/api/admin/app-launch-signups/not-a-uuid', headers: { authorization: admin } })
+    expect(bad.statusCode).toBe(404)
+  })
+})

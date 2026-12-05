@@ -64,3 +64,9 @@ test('the npm template takes the same settings', () => {
   const ctor = /constructor\(([\s\S]*?)\)\s*\{/.exec(src)[1]
   assert.deepEqual([...ctor.matchAll(/public (\w+)/g)].map((m) => m[1]), PARAMS)
 })
+
+test('the bundle shares one Virvi per scene with any other copy (scene-global state)', () => {
+  const runtime = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'adapter-dcl', 'src', 'scene-runtime.ts'), 'utf8')
+  const key = /SCENE_RUNTIME_KEY = '([^']+)'/.exec(runtime)[1]
+  assert.ok(read('virvi.bundle.js').includes(`"${key}"`) || read('virvi.bundle.js').includes(`'${key}'`), key)
+})

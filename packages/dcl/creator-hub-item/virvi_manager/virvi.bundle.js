@@ -92,9 +92,9 @@ var require_SceneState = __commonJS({
       }
       // ── From the room ──
       handleInit(message) {
-        const state2 = message?.state ?? {};
+        const state3 = message?.state ?? {};
         const before = new Map(this.values);
-        this.values = new Map(Object.entries(state2));
+        this.values = new Map(Object.entries(state3));
         this._ready = true;
         for (const [k, v] of this.values)
           if (!before.has(k) || JSON.stringify(before.get(k)) !== JSON.stringify(v))
@@ -1877,27 +1877,27 @@ var require_showings = __commonJS({
       const d = Math.floor(s / 86400);
       return `${d} ${d === 1 ? "day" : "days"}`;
     };
-    function showingSign(state2) {
-      if (state2.mode === "between") {
-        if (!state2.next || state2.startsIn === null)
+    function showingSign(state3) {
+      if (state3.mode === "between") {
+        if (!state3.next || state3.startsIn === null)
           return null;
-        const title2 = state2.next.title?.trim();
+        const title2 = state3.next.title?.trim();
         return `${title2 ? `Next: ${title2}` : "Next showing"}
-in ${until(state2.startsIn)}`;
+in ${until(state3.startsIn)}`;
       }
-      const items = state2.showing.items;
+      const items = state3.showing.items;
       const feature = items.findIndex((i) => i.kind !== "ad" && playable(i.duration));
       if (feature < 0)
         return null;
-      const title = state2.showing.title?.trim();
-      if (state2.index < feature) {
-        let left = state2.item.duration - state2.offset;
-        for (let i = state2.index + 1; i < feature; i++)
+      const title = state3.showing.title?.trim();
+      if (state3.index < feature) {
+        let left = state3.item.duration - state3.offset;
+        for (let i = state3.index + 1; i < feature; i++)
           if (playable(items[i].duration))
             left += items[i].duration;
         return `${title || "The film"} starts in ${until(left)}`;
       }
-      if (state2.index === feature && title && state2.offset < exports.NOW_SHOWING_S)
+      if (state3.index === feature && title && state3.offset < exports.NOW_SHOWING_S)
         return `Now showing: ${title}`;
       return null;
     }
@@ -2901,6 +2901,17 @@ var require_summit = __commonJS({
   }
 });
 
+// ../shared/dist/app-launch.js
+var require_app_launch = __commonJS({
+  "../shared/dist/app-launch.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.APP_LAUNCH_CONSENT_TEXT = exports.APP_LAUNCH_APPS = void 0;
+    exports.APP_LAUNCH_APPS = ["quest", "iphone", "vision_pro"];
+    exports.APP_LAUNCH_CONSENT_TEXT = "Email me once when this app launches. You can ask us to delete this at any time.";
+  }
+});
+
 // ../shared/dist/cities.js
 var require_cities = __commonJS({
   "../shared/dist/cities.js"(exports) {
@@ -3646,6 +3657,7 @@ var require_dist = __commonJS({
     __exportStar(require_beats(), exports);
     __exportStar(require_terms(), exports);
     __exportStar(require_summit(), exports);
+    __exportStar(require_app_launch(), exports);
     __exportStar(require_cities(), exports);
     __exportStar(require_giveaways(), exports);
     __exportStar(require_kiosk(), exports);
@@ -8285,16 +8297,16 @@ var require_Auth = __commonJS({
         step((generator = generator.apply(thisArg, _arguments || [])).next());
       });
     };
-    var __classPrivateFieldGet = exports && exports.__classPrivateFieldGet || function(receiver, state2, kind, f) {
+    var __classPrivateFieldGet = exports && exports.__classPrivateFieldGet || function(receiver, state3, kind, f) {
       if (kind === "a" && !f) throw new TypeError("Private accessor was defined without a getter");
-      if (typeof state2 === "function" ? receiver !== state2 || !f : !state2.has(receiver)) throw new TypeError("Cannot read private member from an object whose class did not declare it");
-      return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state2.get(receiver);
+      if (typeof state3 === "function" ? receiver !== state3 || !f : !state3.has(receiver)) throw new TypeError("Cannot read private member from an object whose class did not declare it");
+      return kind === "m" ? f : kind === "a" ? f.call(receiver) : f ? f.value : state3.get(receiver);
     };
-    var __classPrivateFieldSet = exports && exports.__classPrivateFieldSet || function(receiver, state2, value, kind, f) {
+    var __classPrivateFieldSet = exports && exports.__classPrivateFieldSet || function(receiver, state3, value, kind, f) {
       if (kind === "m") throw new TypeError("Private method is not writable");
       if (kind === "a" && !f) throw new TypeError("Private accessor was defined without a setter");
-      if (typeof state2 === "function" ? receiver !== state2 || !f : !state2.has(receiver)) throw new TypeError("Cannot write private member to an object whose class did not declare it");
-      return kind === "a" ? f.call(receiver, value) : f ? f.value = value : state2.set(receiver, value), value;
+      if (typeof state3 === "function" ? receiver !== state3 || !f : !state3.has(receiver)) throw new TypeError("Cannot write private member to an object whose class did not declare it");
+      return kind === "a" ? f.call(receiver, value) : f ? f.value = value : state3.set(receiver, value), value;
     };
     var _Auth__initialized;
     var _Auth__initializationPromise;
@@ -9830,9 +9842,9 @@ var require_VideoManager = __commonJS({
         for (const instance of this.instances.values()) {
           if (instance.configSk !== msg.elementId)
             continue;
-          const { state: state2, key } = this.showingState(msg.elementId);
+          const { state: state3, key } = this.showingState(msg.elementId);
           if (instance.showingTick && key === instance.showingKey) {
-            this.updateSign(instance, state2);
+            this.updateSign(instance, state3);
             this.attachShowingCaptions(instance, config);
             continue;
           }
@@ -9841,9 +9853,9 @@ var require_VideoManager = __commonJS({
       }
       showingState(elementId) {
         const entry = this.showings.get(elementId);
-        const state2 = (0, shared_2.screenStateAt)(entry?.showings ?? [], this.now() + (entry?.offsetMs ?? 0));
-        const key = state2.mode === "playing" ? `${state2.showing.showingId}@${state2.showing.startsAt}#${state2.index}` : "between";
-        return { state: state2, key };
+        const state3 = (0, shared_2.screenStateAt)(entry?.showings ?? [], this.now() + (entry?.offsetMs ?? 0));
+        const key = state3.mode === "playing" ? `${state3.showing.showingId}@${state3.showing.startsAt}#${state3.index}` : "between";
+        return { state: state3, key };
       }
       stopShowingClock(instance) {
         this.captions.detach(instance.sk);
@@ -9871,13 +9883,13 @@ var require_VideoManager = __commonJS({
           video: () => {
             if (instance.mediaToken !== token || instance.showingSignText)
               return null;
-            const { state: state2 } = this.showingState(config.sk);
-            return state2.mode === "playing" && state2.item.kind !== "ad" ? state2.item.url : null;
+            const { state: state3 } = this.showingState(config.sk);
+            return state3.mode === "playing" && state3.item.kind !== "ad" ? state3.item.url : null;
           },
           // The show's own clock, which the player is kept to
           seconds: () => {
-            const { state: state2 } = this.showingState(config.sk);
-            return state2.mode === "playing" ? state2.offset : null;
+            const { state: state3 } = this.showingState(config.sk);
+            return state3.mode === "playing" ? state3.offset : null;
           }
         });
       }
@@ -9895,12 +9907,12 @@ var require_VideoManager = __commonJS({
           if (since < SHOWING_CHECK_S)
             return;
           since = 0;
-          const { state: state2, key } = this.showingState(config.sk);
+          const { state: state3, key } = this.showingState(config.sk);
           if (key !== instance.showingKey)
             return this.renderShowing(instance, config);
-          this.updateSign(instance, state2);
-          if (state2.mode === "playing")
-            this.correctDrift(instance, config, state2.item.url, state2.offset, state2.item.duration);
+          this.updateSign(instance, state3);
+          if (state3.mode === "playing")
+            this.correctDrift(instance, config, state3.item.url, state3.offset, state3.item.duration);
         };
         instance.showingTick = tick;
         this.adapter.registerSystem(tick);
@@ -9934,10 +9946,10 @@ var require_VideoManager = __commonJS({
         return { position: (0, math_js_1.add)(position, (0, math_js_1.rotateVector)((0, math_js_1.eulerDegreesToQuat)(rotation), offset2)), rotation, scale: { x: 1, y: 1, z: 1 } };
       }
       /** Rewrite the sign only when its text changes (the countdown ticks once a second). */
-      updateSign(instance, state2) {
+      updateSign(instance, state3) {
         if (!this.adapter.setText)
           return;
-        const text = (0, shared_2.showingSign)(state2) ?? "";
+        const text = (0, shared_2.showingSign)(state3) ?? "";
         if (text === instance.showingSignText)
           return;
         if (instance.showingSign === void 0) {
@@ -9951,19 +9963,19 @@ var require_VideoManager = __commonJS({
         this.adapter.setText(instance.showingSign, text, { fontSize });
       }
       renderShowing(instance, config) {
-        const { state: state2, key } = this.showingState(config.sk);
+        const { state: state3, key } = this.showingState(config.sk);
         const prev = instance.showingKey;
         instance.showingKey = key;
-        this.updateSign(instance, state2);
-        if (state2.mode === "playing") {
+        this.updateSign(instance, state3);
+        if (state3.mode === "playing") {
           instance.showingSeekAt = this.now();
           instance.showingSeeks = 0;
           this.adapter.createVideoPlayer(instance.entity, {
-            src: state2.item.url,
+            src: state3.item.url,
             playing: true,
             loop: false,
             volume: config.volume,
-            position: state2.offset
+            position: state3.offset
           });
           return;
         }
@@ -12822,9 +12834,9 @@ var init_PanelRegistry = __esm({
       /** Show a panel, hiding any other active panel (except notifications). */
       show(panel, data) {
         if (panel !== import_shared.HUDPanelType.NOTIFICATIONS) {
-          for (const [key, state2] of this.panels) {
-            if (key !== import_shared.HUDPanelType.NOTIFICATIONS && key !== panel && state2.visible) {
-              this.panels.set(key, { ...state2, visible: false });
+          for (const [key, state3] of this.panels) {
+            if (key !== import_shared.HUDPanelType.NOTIFICATIONS && key !== panel && state3.visible) {
+              this.panels.set(key, { ...state3, visible: false });
             }
           }
         }
@@ -12832,15 +12844,15 @@ var init_PanelRegistry = __esm({
       }
       /** Hide a specific panel. */
       hide(panel) {
-        const state2 = this.panels.get(panel);
-        if (state2) {
-          this.panels.set(panel, { ...state2, visible: false });
+        const state3 = this.panels.get(panel);
+        if (state3) {
+          this.panels.set(panel, { ...state3, visible: false });
         }
       }
       /** Toggle a panel's visibility. */
       toggle(panel, data) {
-        const state2 = this.getState(panel);
-        if (state2.visible) {
+        const state3 = this.getState(panel);
+        if (state3.visible) {
           this.hide(panel);
           return false;
         } else {
@@ -12854,15 +12866,15 @@ var init_PanelRegistry = __esm({
       }
       /** Hide all panels. */
       hideAll() {
-        for (const [key, state2] of this.panels) {
-          if (state2.visible) {
-            this.panels.set(key, { ...state2, visible: false });
+        for (const [key, state3] of this.panels) {
+          if (state3.visible) {
+            this.panels.set(key, { ...state3, visible: false });
           }
         }
       }
       /** Get all currently visible panels. */
       getVisiblePanels() {
-        return Array.from(this.panels.entries()).filter(([_, state2]) => state2.visible).map(([panel]) => panel);
+        return Array.from(this.panels.entries()).filter(([_, state3]) => state3.visible).map(([panel]) => panel);
       }
     };
   }
@@ -13398,9 +13410,9 @@ var init_HUDManager = __esm({
           return false;
         }
         const nowVisible = this.registry.toggle(panel);
-        const state2 = this.registry.getState(panel);
+        const state3 = this.registry.getState(panel);
         if (nowVisible) {
-          this.renderer.showPanel(panel, state2);
+          this.renderer.showPanel(panel, state3);
           switch (panel) {
             case import_shared8.HUDPanelType.ASSET_BROWSER:
               this.assetBrowser.open();
@@ -13598,11 +13610,11 @@ var require_Virvi = __commonJS({
         this.stateListeners.add(listener);
         return () => this.stateListeners.delete(listener);
       }
-      setState(state2, detail) {
-        this._connectionState = state2;
+      setState(state3, detail) {
+        this._connectionState = state3;
         for (const listener of this.stateListeners) {
           try {
-            listener(state2, detail);
+            listener(state3, detail);
           } catch {
           }
         }
@@ -15247,63 +15259,63 @@ var require_session = __commonJS({
         }
       }
       /** The new draft for this frame, or null when the frame can't be evaluated (draft stays as it is). */
-      compute(state2, ray, surfaceHit) {
-        const out = copyTransform(state2.start);
-        switch (state2.kind) {
+      compute(state3, ray, surfaceHit) {
+        const out = copyTransform(state3.start);
+        switch (state3.kind) {
           case "move-free": {
-            const hit = near(ray, surfaceHit) ?? planeHit(ray, state2.start.position, UP);
+            const hit = near(ray, surfaceHit) ?? planeHit(ray, state3.start.position, UP);
             if (!hit)
               return null;
             out.position = copyVec(hit);
             return out;
           }
           case "move-axis": {
-            const now = axisHit(ray, state2.start.position, state2.axis);
-            if (!state2.grab) {
-              state2.grab = now;
+            const now = axisHit(ray, state3.start.position, state3.axis);
+            if (!state3.grab) {
+              state3.grab = now;
               return null;
             }
             if (!now)
               return null;
-            const along = (0, math_js_1.dot)((0, math_js_1.sub)(now, state2.grab), math_js_1.AXIS_VECTORS[state2.axis]);
-            out.position = (0, math_js_1.add)(state2.start.position, (0, math_js_1.scale)(math_js_1.AXIS_VECTORS[state2.axis], along));
+            const along = (0, math_js_1.dot)((0, math_js_1.sub)(now, state3.grab), math_js_1.AXIS_VECTORS[state3.axis]);
+            out.position = (0, math_js_1.add)(state3.start.position, (0, math_js_1.scale)(math_js_1.AXIS_VECTORS[state3.axis], along));
             return out;
           }
           case "rotate": {
-            const axisVec = math_js_1.AXIS_VECTORS[state2.axis];
-            const angle = planeHit(ray, state2.start.position, axisVec) ? (0, math_js_1.angleOnRing)(ray, state2.start.position, axisVec) : null;
+            const axisVec = math_js_1.AXIS_VECTORS[state3.axis];
+            const angle = planeHit(ray, state3.start.position, axisVec) ? (0, math_js_1.angleOnRing)(ray, state3.start.position, axisVec) : null;
             if (angle === null)
               return null;
-            if (state2.lastAngle !== null)
-              state2.total += wrap180(angle - state2.lastAngle);
-            state2.lastAngle = angle;
-            const delta = this.snapOn ? (0, math_js_1.snap)(state2.total, ROTATE_SNAP_DEGREES) : state2.total;
-            out.rotation = Math.abs(delta) < 1e-6 ? copyVec(state2.start.rotation) : (0, math_js_1.quatToEulerDegrees)((0, math_js_1.quatMultiply)((0, math_js_1.quatFromAxisAngle)(axisVec, delta), state2.startQuat));
+            if (state3.lastAngle !== null)
+              state3.total += wrap180(angle - state3.lastAngle);
+            state3.lastAngle = angle;
+            const delta = this.snapOn ? (0, math_js_1.snap)(state3.total, ROTATE_SNAP_DEGREES) : state3.total;
+            out.rotation = Math.abs(delta) < 1e-6 ? copyVec(state3.start.rotation) : (0, math_js_1.quatToEulerDegrees)((0, math_js_1.quatMultiply)((0, math_js_1.quatFromAxisAngle)(axisVec, delta), state3.startQuat));
             return out;
           }
           case "uniform": {
-            if (state2.grabDistance === null)
+            if (state3.grabDistance === null)
               return null;
-            const hit = planeHit(ray, state2.start.position, state2.normal);
+            const hit = planeHit(ray, state3.start.position, state3.normal);
             if (!hit)
               return null;
-            let factor = (0, math_js_1.length)((0, math_js_1.sub)(hit, state2.start.position)) / state2.grabDistance;
+            let factor = (0, math_js_1.length)((0, math_js_1.sub)(hit, state3.start.position)) / state3.grabDistance;
             if (this.snapOn)
               factor = Math.max(UNIFORM_SNAP_STEP, (0, math_js_1.snap)(factor, UNIFORM_SNAP_STEP));
-            out.scale = floorScale((0, math_js_1.scale)(state2.start.scale, factor));
+            out.scale = floorScale((0, math_js_1.scale)(state3.start.scale, factor));
             return out;
           }
           case "stretch": {
-            if (state2.grabDistance === null)
+            if (state3.grabDistance === null)
               return null;
-            const hit = lineHit(ray, state2.start.position, state2.dir);
+            const hit = lineHit(ray, state3.start.position, state3.dir);
             if (!hit)
               return null;
-            const factor = Math.abs((0, math_js_1.dot)((0, math_js_1.sub)(hit, state2.start.position), state2.dir)) / state2.grabDistance;
-            let size = state2.start.scale[state2.axis] * factor;
+            const factor = Math.abs((0, math_js_1.dot)((0, math_js_1.sub)(hit, state3.start.position), state3.dir)) / state3.grabDistance;
+            let size = state3.start.scale[state3.axis] * factor;
             if (this.snapOn)
               size = Math.max(STRETCH_SNAP_STEP, (0, math_js_1.snap)(size, STRETCH_SNAP_STEP));
-            out.scale[state2.axis] = Math.max(MIN_SCALE, size);
+            out.scale[state3.axis] = Math.max(MIN_SCALE, size);
             return out;
           }
         }
@@ -15343,18 +15355,18 @@ var require_placed_message = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.placedMessage = placedMessage2;
     function placedMessage2(name, d) {
-      const placed2 = `Placed ${name} \u2014`;
+      const placed = `Placed ${name} \u2014`;
       if (!d)
-        return { text: `${placed2} to get it into your World, open this scene's Deploy page in Virvi Studio, or run npx @virvixr/dcl sync and redeploy`, publish: false };
+        return { text: `${placed} to get it into your World, open this scene's Deploy page in Virvi Studio, or run npx @virvixr/dcl sync and redeploy`, publish: false };
       if (d.status === "over_budget")
-        return { text: `${placed2} the scene is past Decentraland's limits for this plot, so it can't go live until something is removed`, publish: false };
+        return { text: `${placed} the scene is past Decentraland's limits for this plot, so it can't go live until something is removed`, publish: false };
       if (d.status === "needs_review")
-        return { text: `${placed2} deploys to your World are paused; check this scene's Deploy page in Virvi Studio`, publish: false };
+        return { text: `${placed} deploys to your World are paused; check this scene's Deploy page in Virvi Studio`, publish: false };
       if (d.mode === "sign")
-        return { text: `${placed2} publish it to see it in your World`, publish: true };
+        return { text: `${placed} publish it to see it in your World`, publish: true };
       if (!d.granted)
-        return { text: `${placed2} Virvi needs your permission to deploy it; give it on this scene's Deploy page in Virvi Studio`, publish: false };
-      return { text: `${placed2} Virvi is adding it to your World; it appears in a minute or two`, publish: false };
+        return { text: `${placed} Virvi needs your permission to deploy it; give it on this scene's Deploy page in Virvi Studio`, publish: false };
+      return { text: `${placed} Virvi is adding it to your World; it appears in a minute or two`, publish: false };
     }
   }
 });
@@ -15452,11 +15464,45 @@ var require_dist3 = __commonJS({
   }
 });
 
+// ../adapter-dcl/dist/scene-runtime.js
+function sceneRuntime() {
+  const g = globalThis;
+  return g[SCENE_RUNTIME_KEY] ??= { instance: null, active: null, placed: /* @__PURE__ */ new Map(), released: false };
+}
+function shareOne(start2) {
+  const rt = sceneRuntime();
+  if (rt.instance)
+    return rt.instance;
+  const p = start2().then((v) => {
+    const destroy = v.destroy.bind(v);
+    v.destroy = async () => {
+      if (rt.instance === p)
+        rt.instance = null;
+      return destroy();
+    };
+    return v;
+  });
+  rt.instance = p;
+  p.catch(() => {
+    if (rt.instance === p)
+      rt.instance = null;
+  });
+  return p;
+}
+var SCENE_RUNTIME_KEY;
+var init_scene_runtime = __esm({
+  "../adapter-dcl/dist/scene-runtime.js"() {
+    "use strict";
+    SCENE_RUNTIME_KEY = "__virviSceneRuntime_v1";
+  }
+});
+
 // ../adapter-dcl/dist/placements.js
 import { engine, Transform, GltfContainer } from "@dcl/sdk/ecs";
 import { Vector3, Quaternion } from "@dcl/sdk/math";
 function placeModels(list) {
-  if (released)
+  const { placed } = state();
+  if (state().released)
     return 0;
   for (const p of list) {
     if (placed.has(p.instanceId))
@@ -15519,6 +15565,7 @@ async function placeDeployedModels(read = readDeployedFile, timeoutSeconds = PLA
   return Promise.race([reading, framesElapsed(timeoutSeconds, () => settled).then(() => 0)]);
 }
 function adoptPlaced(instanceId) {
+  const { placed } = state();
   const e = placed.get(instanceId);
   if (e === void 0)
     return null;
@@ -15526,18 +15573,19 @@ function adoptPlaced(instanceId) {
   return e;
 }
 function releasePlaced() {
-  released = true;
+  const { placed } = state();
+  state().released = true;
   for (const e of placed.values())
     engine.removeEntity(e);
   placed.clear();
 }
-var import_shared9, placed, released, PLACED_COLLISION_MASK, readDeployedFile, PLACEMENTS_READ_TIMEOUT_S;
+var import_shared9, state, PLACED_COLLISION_MASK, readDeployedFile, PLACEMENTS_READ_TIMEOUT_S;
 var init_placements = __esm({
   "../adapter-dcl/dist/placements.js"() {
     "use strict";
+    init_scene_runtime();
     import_shared9 = __toESM(require_dist());
-    placed = /* @__PURE__ */ new Map();
-    released = false;
+    state = () => sceneRuntime();
     PLACED_COLLISION_MASK = 2;
     readDeployedFile = async (fileName) => {
       const { readFile } = await import("~system/Runtime");
@@ -16838,6 +16886,7 @@ import { engine as engine15, GltfContainer as GltfContainer5, MeshRenderer as Me
 
 // ../adapter-dcl/dist/index.js
 var import_core3 = __toESM(require_dist3());
+init_scene_runtime();
 var import_client = __toESM(require_dist2());
 init_DclAdapter();
 init_analytics();
@@ -17659,10 +17708,10 @@ function hudIconInScene(content, src = HUD_ICON_SRC) {
 }
 
 // ../adapter-dcl/dist/DclHUDRenderer.js
-var canEditAll = () => state.sceneRole === "host" || state.sceneRole === "cohost" || state.sceneRole === "editor";
-var isTenant = () => !canEditAll() && !!state.editAreas && state.editAreas.length > 0;
+var canEditAll = () => state2.sceneRole === "host" || state2.sceneRole === "cohost" || state2.sceneRole === "editor";
+var isTenant = () => !canEditAll() && !!state2.editAreas && state2.editAreas.length > 0;
 var canEdit = () => canEditAll() || isTenant();
-var state = {
+var state2 = {
   connectionState: "idle",
   statusMessage: "Initializing...",
   errorMessage: null,
@@ -17776,7 +17825,7 @@ var LAUNCHER_SIZE = 44;
 var LAUNCHER_ICON = 34;
 var LAUNCHER_DOT = hudIconDot(LAUNCHER_ICON);
 function HUDToggleButton() {
-  const dotColor = state.connectionState === "connected" ? C2.virvi : state.connectionState === "error" ? C2.danger : C2.warning;
+  const dotColor = state2.connectionState === "connected" ? C2.virvi : state2.connectionState === "error" ? C2.danger : C2.warning;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: {
@@ -17792,8 +17841,8 @@ function HUDToggleButton() {
     } },
     ReactEcs4.createElement(
       UiEntity4,
-      { uiTransform: { width: LAUNCHER_ICON, height: LAUNCHER_ICON, alignItems: "center", justifyContent: "center" }, uiBackground: state.hudIconMissing ? void 0 : { texture: { src: state.hudIconSrc }, textureMode: "stretch", color: C2.text } },
-      state.hudIconMissing && ReactEcs4.createElement(Label3, { value: "V", fontSize: 26, color: C2.text, textAlign: "middle-center" }),
+      { uiTransform: { width: LAUNCHER_ICON, height: LAUNCHER_ICON, alignItems: "center", justifyContent: "center" }, uiBackground: state2.hudIconMissing ? void 0 : { texture: { src: state2.hudIconSrc }, textureMode: "stretch", color: C2.text } },
+      state2.hudIconMissing && ReactEcs4.createElement(Label3, { value: "V", fontSize: 26, color: C2.text, textAlign: "middle-center" }),
       ReactEcs4.createElement(UiEntity4, { uiTransform: {
         positionType: "absolute",
         position: { left: LAUNCHER_DOT.left, top: LAUNCHER_DOT.top },
@@ -17862,7 +17911,7 @@ function ConnectingScreen() {
     connected: "Connected!",
     error: "Connection failed"
   };
-  const msg = state.statusMessage || messages[state.connectionState] || "Working...";
+  const msg = state2.statusMessage || messages[state2.connectionState] || "Working...";
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: {
@@ -17881,23 +17930,23 @@ function ConnectingScreen() {
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column", alignItems: "center", padding: 16 } },
       ReactEcs4.createElement(Label3, { value: msg, fontSize: 12, color: C2.textDim }),
-      state.connectionState !== "error" && state.connectionState !== "connected" && ReactEcs4.createElement(Label3, { value: "...", fontSize: 18, color: C2.accentText, uiTransform: { margin: { top: 8 } } }),
-      state.connectionState === "error" && state.errorMessage && ReactEcs4.createElement(
+      state2.connectionState !== "error" && state2.connectionState !== "connected" && ReactEcs4.createElement(Label3, { value: "...", fontSize: 18, color: C2.accentText, uiTransform: { margin: { top: 8 } } }),
+      state2.connectionState === "error" && state2.errorMessage && ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", margin: { top: 8 }, padding: 8 }, uiBackground: { color: Color45.create(0.88, 0.28, 0.28, 0.15) } },
-        ReactEcs4.createElement(Label3, { value: state.errorMessage, fontSize: 10, color: C2.dangerText })
+        ReactEcs4.createElement(Label3, { value: state2.errorMessage, fontSize: 10, color: C2.dangerText })
       ),
-      state.connectionState === "error" && ReactEcs4.createElement(
+      state2.connectionState === "error" && ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { margin: { top: 12 } } },
         ReactEcs4.createElement(Button, { label: "Retry", color: C2.accent, onPress: () => onSceneAction?.("retry"), width: 100 })
       )
     ),
-    state.userName && ReactEcs4.createElement(
+    state2.userName && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", margin: { top: 8 } } },
       ReactEcs4.createElement(Divider, null),
-      ReactEcs4.createElement(Label3, { value: `Signed in as ${state.userName}`, fontSize: 10, color: C2.textMuted, uiTransform: { margin: { top: 4 } } })
+      ReactEcs4.createElement(Label3, { value: `Signed in as ${state2.userName}`, fontSize: 10, color: C2.textMuted, uiTransform: { margin: { top: 4 } } })
     )
   );
 }
@@ -17920,16 +17969,16 @@ function SceneSetupScreen() {
         padding: { left: 14, right: 14 }
       }, uiBackground: { color: C2.bgLight } },
       ReactEcs4.createElement(Label3, { value: "Virvi", fontSize: 15, color: C2.text }),
-      ReactEcs4.createElement(Label3, { value: state.userName ? `Welcome, ${state.userName}` : "Scene Setup", fontSize: 10, color: C2.textDim })
+      ReactEcs4.createElement(Label3, { value: state2.userName ? `Welcome, ${state2.userName}` : "Scene Setup", fontSize: 10, color: C2.textDim })
     ),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { padding: { left: 14, right: 14, top: 12, bottom: 14 }, flexDirection: "column" } },
-      state.userScenes.length > 0 && ReactEcs4.createElement(
+      state2.userScenes.length > 0 && ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", flexDirection: "column", margin: { bottom: 12 } } },
         ReactEcs4.createElement(Label3, { value: "Your Scenes", fontSize: 12, color: C2.text, uiTransform: { margin: { bottom: 6 } } }),
-        state.userScenes.slice(0, 5).map((scene, i) => ReactEcs4.createElement(
+        state2.userScenes.slice(0, 5).map((scene, i) => ReactEcs4.createElement(
           UiEntity4,
           { key: scene.id || i, uiTransform: {
             width: "100%",
@@ -17956,16 +18005,16 @@ function SceneSetupScreen() {
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 8 } } },
-        ReactEcs4.createElement(Label3, { value: state.userScenes.length > 0 ? "Or Create New" : "Create Your First Scene", fontSize: 12, color: C2.text, uiTransform: { margin: { bottom: 6 } } }),
+        ReactEcs4.createElement(Label3, { value: state2.userScenes.length > 0 ? "Or Create New" : "Create Your First Scene", fontSize: 12, color: C2.text, uiTransform: { margin: { bottom: 6 } } }),
         ReactEcs4.createElement(Label3, { value: "Scene Name", fontSize: 10, color: C2.textDim, uiTransform: { margin: { bottom: 3 } } }),
-        ReactEcs4.createElement(Input2, { uiTransform: { width: "100%", height: 36 }, uiBackground: { color: C2.bgCard }, color: C2.text, placeholderColor: C2.textMuted, placeholder: "My Awesome Scene", fontSize: 12, value: state.newSceneName, onChange: (value) => {
-          state.newSceneName = value;
+        ReactEcs4.createElement(Input2, { uiTransform: { width: "100%", height: 36 }, uiBackground: { color: C2.bgCard }, color: C2.text, placeholderColor: C2.textMuted, placeholder: "My Awesome Scene", fontSize: 12, value: state2.newSceneName, onChange: (value) => {
+          state2.newSceneName = value;
         } }),
         ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { margin: { top: 10 } } },
           ReactEcs4.createElement(Button, { label: "Create Scene", color: C2.accent, onPress: () => {
-            const name = state.newSceneName.trim() || `${state.userName || "My"}'s Scene`;
+            const name = state2.newSceneName.trim() || `${state2.userName || "My"}'s Scene`;
             onSceneAction?.("create_scene", { name });
           } })
         )
@@ -17994,9 +18043,9 @@ function SetupOfferScreen() {
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column", padding: 12 } },
       ReactEcs4.createElement(Label3, { value: "Manage this scene's screens, streams and events from here, see its visitor analytics, and invite your crew. You'll be the host.", fontSize: 12, color: C2.text, textAlign: "top-left", uiTransform: { width: "100%", height: 64, margin: { bottom: 8 } } }),
-      state.setupMessage && ReactEcs4.createElement(Label3, { value: state.setupMessage, fontSize: 11, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 32, margin: { bottom: 6 } } }),
+      state2.setupMessage && ReactEcs4.createElement(Label3, { value: state2.setupMessage, fontSize: 11, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 32, margin: { bottom: 6 } } }),
       ReactEcs4.createElement(Button, { label: "Set up Virvi here", color: C2.accent, onPress: () => {
-        state.setupOffer = false;
+        state2.setupOffer = false;
         onSceneAction?.("setup_here");
       }, width: 316, height: 40, fontSize: 13 })
     )
@@ -18005,48 +18054,48 @@ function SetupOfferScreen() {
 var roleLabel = (role) => role === "cohost" ? "Co-host" : role === "editor" ? "Editor" : role === "viewer" ? "Viewer" : role;
 var shortWallet = (w) => `${w.slice(0, 6)}\u2026${w.slice(-4)}`;
 function RolesPanel() {
-  const isHost = state.sceneRole === "host";
-  const assigned = new Set([...state.roles.hostWallets, ...state.roles.roles.map((r) => r.wallet)].map((w) => w.toLowerCase()));
+  const isHost = state2.sceneRole === "host";
+  const assigned = new Set([...state2.roles.hostWallets, ...state2.roles.roles.map((r) => r.wallet)].map((w) => w.toLowerCase()));
   const here = nearbyPlayers().filter((p) => !assigned.has(p.address));
-  const add = (wallet) => onSceneAction?.("roles_add", { wallet, role: state.roleDraftRole });
+  const add = (wallet) => onSceneAction?.("roles_add", { wallet, role: state2.roleDraftRole });
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(PanelHeader, { title: "Roles", subtitle: state.currentSceneName || void 0, onClose: () => {
-      state.activePanel = null;
-      state.confirmTransfer = null;
+    ReactEcs4.createElement(PanelHeader, { title: "Roles", subtitle: state2.currentSceneName || void 0, onClose: () => {
+      state2.activePanel = null;
+      state2.confirmTransfer = null;
     } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column", padding: 8 } },
-      state.rolesError && ReactEcs4.createElement(Label3, { value: state.rolesError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
-      state.roles.hostWallets.slice(0, 1).map((w) => ReactEcs4.createElement(
+      state2.rolesError && ReactEcs4.createElement(Label3, { value: state2.rolesError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
+      state2.roles.hostWallets.slice(0, 1).map((w) => ReactEcs4.createElement(
         UiEntity4,
         { key: w, uiTransform: { width: "100%", height: 28, flexDirection: "row", alignItems: "center", padding: { left: 8 }, margin: { bottom: 2 } }, uiBackground: { color: C2.bgCard } },
         ReactEcs4.createElement(Label3, { value: `${shortWallet(w)} \u2014 Host`, fontSize: 12, color: C2.text })
       )),
-      state.roles.roles.map((r) => ReactEcs4.createElement(
+      state2.roles.roles.map((r) => ReactEcs4.createElement(
         UiEntity4,
         { key: r.wallet, uiTransform: { width: "100%", height: 30, flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: { left: 8, right: 4 }, margin: { bottom: 2 } }, uiBackground: { color: C2.bgCard } },
         ReactEcs4.createElement(Label3, { value: `${r.displayName || shortWallet(r.wallet)} \u2014 ${roleLabel(r.role)}${r.role === "editor" && r.area ? " (area)" : ""}`, fontSize: 12, color: C2.text, textAlign: "middle-left", uiTransform: { width: 170 } }),
         ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center" } },
-          isHost && r.role === "cohost" && (state.confirmTransfer === r.wallet ? ReactEcs4.createElement(Button, { label: "Confirm", color: C2.warning, textColor: C2.bg, onPress: () => {
-            state.confirmTransfer = null;
+          isHost && r.role === "cohost" && (state2.confirmTransfer === r.wallet ? ReactEcs4.createElement(Button, { label: "Confirm", color: C2.warning, textColor: C2.bg, onPress: () => {
+            state2.confirmTransfer = null;
             onSceneAction?.("roles_transfer", { wallet: r.wallet });
           }, width: 70, height: 24, fontSize: 10 }) : ReactEcs4.createElement(Button, { label: "Make host", onPress: () => {
-            state.confirmTransfer = r.wallet;
+            state2.confirmTransfer = r.wallet;
           }, width: 70, height: 24, fontSize: 10 })),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           ReactEcs4.createElement(Button, { label: "Remove", color: C2.danger, onPress: () => onSceneAction?.("roles_remove", { wallet: r.wallet }), width: 60, height: 24, fontSize: 10 })
         )
       )),
-      state.confirmTransfer && ReactEcs4.createElement(Label3, { value: `Make ${shortWallet(state.confirmTransfer)} the host? You'll become a co-host.`, fontSize: 10, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 22 } }),
+      state2.confirmTransfer && ReactEcs4.createElement(Label3, { value: `Make ${shortWallet(state2.confirmTransfer)} the host? You'll become a co-host.`, fontSize: 10, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 22 } }),
       ReactEcs4.createElement(Divider, null),
       ReactEcs4.createElement(Label3, { value: "Add as", fontSize: 11, color: C2.textDim, uiTransform: { height: 20 } }),
-      ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", height: 30, flexDirection: "row", justifyContent: "space-between" } }, ["cohost", "editor", "viewer"].map((role) => ReactEcs4.createElement(Button, { key: role, label: roleLabel(role), color: state.roleDraftRole === role ? C2.accent : void 0, onPress: () => {
-        state.roleDraftRole = role;
+      ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", height: 30, flexDirection: "row", justifyContent: "space-between" } }, ["cohost", "editor", "viewer"].map((role) => ReactEcs4.createElement(Button, { key: role, label: roleLabel(role), color: state2.roleDraftRole === role ? C2.accent : void 0, onPress: () => {
+        state2.roleDraftRole = role;
       }, width: 102, height: 26, fontSize: 11 }))),
       ReactEcs4.createElement(Label3, { value: "People here", fontSize: 11, color: C2.textDim, uiTransform: { height: 22 } }),
       here.length === 0 && ReactEcs4.createElement(Label3, { value: "No one else here right now", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
@@ -18056,21 +18105,21 @@ function RolesPanel() {
         ReactEcs4.createElement(Label3, { value: p.name, fontSize: 11, color: C2.text, textAlign: "middle-left", uiTransform: { width: 240 } }),
         ReactEcs4.createElement(Button, { label: "Add", color: C2.accent, onPress: () => add(p.address), width: 60, height: 24, fontSize: 10 })
       )),
-      ReactEcs4.createElement(Input2, { uiTransform: { width: "100%", height: 36, margin: { top: 6, bottom: 6 } }, uiBackground: { color: C2.bgCard }, color: C2.text, placeholderColor: C2.textMuted, placeholder: "or paste a wallet address (0x\u2026)", fontSize: 11, value: state.roleDraftWallet, onChange: (v) => {
-        state.roleDraftWallet = v;
+      ReactEcs4.createElement(Input2, { uiTransform: { width: "100%", height: 36, margin: { top: 6, bottom: 6 } }, uiBackground: { color: C2.bgCard }, color: C2.text, placeholderColor: C2.textMuted, placeholder: "or paste a wallet address (0x\u2026)", fontSize: 11, value: state2.roleDraftWallet, onChange: (v) => {
+        state2.roleDraftWallet = v;
       } }),
       ReactEcs4.createElement(Button, { label: "Add address", color: C2.accent, onPress: () => {
-        const wallet = state.roleDraftWallet.trim();
+        const wallet = state2.roleDraftWallet.trim();
         if (/^0x[0-9a-fA-F]{40}$/.test(wallet))
           add(wallet.toLowerCase());
         else
-          state.rolesError = "That is not a wallet address";
+          state2.rolesError = "That is not a wallet address";
       }, height: 30 })
     )
   );
 }
 function ConnectedBanner() {
-  if (!state.isNewScene)
+  if (!state2.isNewScene)
     return null;
   return ReactEcs4.createElement(
     UiEntity4,
@@ -18087,13 +18136,13 @@ function ConnectedBanner() {
       ReactEcs4.createElement(Label3, { value: "+", fontSize: 14, color: C2.success, uiTransform: { margin: { right: 6 } } }),
       ReactEcs4.createElement(Label3, { value: "Scene Created!", fontSize: 14, color: C2.text })
     ),
-    ReactEcs4.createElement(Label3, { value: `"${state.currentSceneName || "New Scene"}" is ready.`, fontSize: 11, color: C2.textDim }),
+    ReactEcs4.createElement(Label3, { value: `"${state2.currentSceneName || "New Scene"}" is ready.`, fontSize: 11, color: C2.textDim }),
     ReactEcs4.createElement(Label3, { value: "Use the Virvi button to manage your scene.", fontSize: 10, color: C2.textMuted, uiTransform: { margin: { top: 4 } } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { margin: { top: 10 } } },
       ReactEcs4.createElement(Button, { label: "Got it", color: C2.accent, onPress: () => {
-        state.isNewScene = false;
+        state2.isNewScene = false;
       } })
     )
   );
@@ -18109,13 +18158,13 @@ function NavBar() {
     { type: import_shared23.HUDPanelType.WORLD_STATUS, label: "Worlds" },
     { type: import_shared23.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
   ];
-  const hasRoles = state.sceneRole === "host" || state.sceneRole === "cohost";
+  const hasRoles = state2.sceneRole === "host" || state2.sceneRole === "cohost";
   const tabs = [
     ...panels,
     ...hasRoles ? [{ type: import_shared23.HUDPanelType.ROLES, label: "Roles" }] : [],
     ...canEditAll() ? [{ type: import_shared23.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
     // Only in scenes that have widgets: most don't
-    ...canEditAll() && state.widgets.length > 0 ? [{ type: import_shared23.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
+    ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared23.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
     // The HUD only renders the NavBar for connected role holders, so every role gets Stats
     { type: ACTION_STATS, label: "Stats" }
   ];
@@ -18130,20 +18179,20 @@ function NavBar() {
       key: p.type,
       // Equal-width tabs so every label fits on one line, however many tabs there are
       uiTransform: { width: `${100 / tabs.length}%`, height: 36, justifyContent: "center", alignItems: "center" },
-      uiBackground: { color: state.activePanel === p.type ? C2.accent : C2.transparent },
+      uiBackground: { color: state2.activePanel === p.type ? C2.accent : C2.transparent },
       onMouseDown: () => {
         markHudPress();
         if (p.type === ACTION_STATS) {
           onSceneAction?.("open_analytics");
           return;
         }
-        state.activePanel = state.activePanel === p.type ? null : p.type;
-        const opened = state.activePanel === p.type;
-        state.confirmDelete = null;
-        state.confirmClear = null;
-        state.editMessage = null;
+        state2.activePanel = state2.activePanel === p.type ? null : p.type;
+        const opened = state2.activePanel === p.type;
+        state2.confirmDelete = null;
+        state2.confirmClear = null;
+        state2.editMessage = null;
         if (p.type === import_shared23.HUDPanelType.ROLES) {
-          state.confirmTransfer = null;
+          state2.confirmTransfer = null;
           if (opened)
             onSceneAction?.("roles_refresh");
         } else if (p.type === import_shared23.HUDPanelType.SCENE_LAYOUT) {
@@ -18153,20 +18202,20 @@ function NavBar() {
           if (opened && canEdit())
             onSceneAction?.("media_refresh");
         } else if (p.type === import_shared23.HUDPanelType.STREAM_CONTROL) {
-          state.streamPicking = null;
-          state.showingsFor = null;
-          state.offImagePicking = null;
+          state2.streamPicking = null;
+          state2.showingsFor = null;
+          state2.offImagePicking = null;
           if (opened && canEditAll())
             onSceneAction?.("streams_refresh");
         } else if (p.type === import_shared23.HUDPanelType.WIDGETS) {
-          state.widgetsError = null;
-          state.widgetDrafts = {};
+          state2.widgetsError = null;
+          state2.widgetDrafts = {};
         } else if (p.type === import_shared23.HUDPanelType.RAFFLE) {
           if (opened)
             onSceneAction?.("raffle_refresh");
         } else if (p.type === import_shared23.HUDPanelType.EVENT_CONTROL) {
-          state.presetConfirm = null;
-          state.presetDraft = null;
+          state2.presetConfirm = null;
+          state2.presetDraft = null;
           if (opened && canEditAll())
             onSceneAction?.("presets_refresh");
           onPanelAction?.(p.type, "open");
@@ -18175,17 +18224,17 @@ function NavBar() {
         }
       }
     },
-    ReactEcs4.createElement(Label3, { value: p.label, fontSize: tabs.length > 7 ? 10 : 11, textWrap: "nowrap", color: state.activePanel === p.type ? C2.text : C2.textDim, uiTransform: { width: "100%", height: 36 } })
+    ReactEcs4.createElement(Label3, { value: p.label, fontSize: tabs.length > 7 ? 10 : 11, textWrap: "nowrap", color: state2.activePanel === p.type ? C2.text : C2.textDim, uiTransform: { width: "100%", height: 36 } })
   )));
 }
 function EditMessage() {
-  if (!state.editMessage)
+  if (!state2.editMessage)
     return null;
-  const { action } = state.editMessage;
+  const { action } = state2.editMessage;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(Label3, { value: state.editMessage.text, fontSize: 10, color: state.editMessage.error ? C2.dangerText : C2.success, textAlign: "top-left", uiTransform: { width: "100%", height: 24 } }),
+    ReactEcs4.createElement(Label3, { value: state2.editMessage.text, fontSize: 10, color: state2.editMessage.error ? C2.dangerText : C2.success, textAlign: "top-left", uiTransform: { width: "100%", height: 24 } }),
     action && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", margin: { bottom: 6 } } },
@@ -18195,35 +18244,35 @@ function EditMessage() {
 }
 function SceneLayoutPanel2() {
   const editable = canEdit();
-  const elements = state.layout;
+  const elements = state2.layout;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(PanelHeader, { title: "Scene Layout", subtitle: state.currentSceneName || void 0, onClose: () => {
-      state.activePanel = null;
-      state.confirmDelete = null;
-      state.confirmClear = null;
-      state.clicking = null;
-      state.framing = null;
+    ReactEcs4.createElement(PanelHeader, { title: "Scene Layout", subtitle: state2.currentSceneName || void 0, onClose: () => {
+      state2.activePanel = null;
+      state2.confirmDelete = null;
+      state2.confirmClear = null;
+      state2.clicking = null;
+      state2.framing = null;
     } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", padding: 8, flexDirection: "column" } },
       ReactEcs4.createElement(EditMessage, null),
-      isTenant() && ReactEcs4.createElement(Label3, { value: tenantAreaLine(state.editAreas), fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 28, margin: { bottom: 4 } } }),
+      isTenant() && ReactEcs4.createElement(Label3, { value: tenantAreaLine(state2.editAreas), fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 28, margin: { bottom: 4 } } }),
       editable && ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", margin: { bottom: 6 } } },
         ReactEcs4.createElement(Button, { label: "Edit layout", color: C2.accent, height: 30, fontSize: 11, onPress: () => {
-          state.activePanel = null;
+          state2.activePanel = null;
           onSceneAction?.("edit_enter");
         } })
       ),
       elements.length === 0 ? ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", padding: 16, flexDirection: "column", alignItems: "center" } },
-        ReactEcs4.createElement(Label3, { value: state.layoutFailed ? "Couldn't load the layout" : state.layoutLoaded ? "No elements yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
-        state.layoutLoaded && !state.layoutFailed && editable && ReactEcs4.createElement(Label3, { value: "Place images and models from the Assets panel", fontSize: 10, color: C2.textMuted, uiTransform: { margin: { top: 4 } } })
+        ReactEcs4.createElement(Label3, { value: state2.layoutFailed ? "Couldn't load the layout" : state2.layoutLoaded ? "No elements yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
+        state2.layoutLoaded && !state2.layoutFailed && editable && ReactEcs4.createElement(Label3, { value: "Place images and models from the Assets panel", fontSize: 10, color: C2.textMuted, uiTransform: { margin: { top: 4 } } })
       ) : elements.slice(0, 12).map((el) => ReactEcs4.createElement(
         UiEntity4,
         { key: el.id, uiTransform: {
@@ -18242,27 +18291,27 @@ function SceneLayoutPanel2() {
           ReactEcs4.createElement(Label3, { value: el.name || "Unnamed", fontSize: 11, color: el.enabled ? C2.text : C2.textDim, textAlign: "middle-left" }),
           el.copies > 1 && ReactEcs4.createElement(Label3, { value: `\xD7${el.copies}`, fontSize: 10, color: C2.textMuted, uiTransform: { margin: { left: 4 } } })
         ),
-        !editable ? ReactEcs4.createElement(Label3, { value: el.enabled ? "ON" : "OFF", fontSize: 10, color: el.enabled ? C2.success : C2.textDim }) : state.confirmDelete === el.id ? ReactEcs4.createElement(
+        !editable ? ReactEcs4.createElement(Label3, { value: el.enabled ? "ON" : "OFF", fontSize: 10, color: el.enabled ? C2.success : C2.textDim }) : state2.confirmDelete === el.id ? ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center" } },
           ReactEcs4.createElement(Button, { label: "Delete", color: C2.danger, onPress: () => {
-            state.confirmDelete = null;
+            state2.confirmDelete = null;
             onSceneAction?.("layout_delete", { elementId: el.id });
           }, width: 56, height: 24, fontSize: 10 }),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           ReactEcs4.createElement(Button, { label: "Cancel", onPress: () => {
-            state.confirmDelete = null;
+            state2.confirmDelete = null;
           }, width: 56, height: 24, fontSize: 10 })
-        ) : state.confirmClear === el.id ? ReactEcs4.createElement(
+        ) : state2.confirmClear === el.id ? ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center" } },
           ReactEcs4.createElement(Button, { label: "Remove", color: C2.danger, onPress: () => {
-            state.confirmClear = null;
+            state2.confirmClear = null;
             onSceneAction?.("layout_clear", { elementId: el.id });
           }, width: 56, height: 24, fontSize: 10 }),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           ReactEcs4.createElement(Button, { label: "Cancel", onPress: () => {
-            state.confirmClear = null;
+            state2.confirmClear = null;
           }, width: 56, height: 24, fontSize: 10 })
         ) : ReactEcs4.createElement(
           UiEntity4,
@@ -18270,40 +18319,40 @@ function SceneLayoutPanel2() {
           ReactEcs4.createElement(Button, { label: el.enabled ? "Hide" : "Show", color: el.enabled ? void 0 : C2.accent, onPress: () => onSceneAction?.("layout_toggle", { elementId: el.id, enabled: !el.enabled }), width: ROW_BUTTON.toggle, height: 24, fontSize: 10 }),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           ReactEcs4.createElement(Button, { label: "Delete", color: C2.danger, onPress: () => {
-            state.confirmClear = null;
-            state.confirmDelete = el.id;
+            state2.confirmClear = null;
+            state2.confirmDelete = el.id;
           }, width: ROW_BUTTON.delete, height: 24, fontSize: 10 }),
           el.copies > 0 && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           el.copies > 0 && ReactEcs4.createElement(Button, { label: "Clear", onPress: () => {
-            state.confirmDelete = null;
-            state.confirmClear = el.id;
+            state2.confirmDelete = null;
+            state2.confirmClear = el.id;
           }, width: ROW_BUTTON.clear, height: 24, fontSize: 10 }),
           CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
-          CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(Button, { label: "Click", color: state.clicking?.elementId === el.id ? C2.accent : void 0, onPress: () => {
-            state.confirmDelete = null;
-            state.confirmClear = null;
-            state.clickError = null;
-            state.framing = null;
-            state.clicking = state.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) };
+          CLICKABLE_TYPES.has(el.type) && ReactEcs4.createElement(Button, { label: "Click", color: state2.clicking?.elementId === el.id ? C2.accent : void 0, onPress: () => {
+            state2.confirmDelete = null;
+            state2.confirmClear = null;
+            state2.clickError = null;
+            state2.framing = null;
+            state2.clicking = state2.clicking?.elementId === el.id ? null : { elementId: el.id, draft: clickDraftOf(el.click) };
           }, width: ROW_BUTTON.click, height: 24, fontSize: 10 }),
           FRAMEABLE.has(el.type) && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
-          FRAMEABLE.has(el.type) && ReactEcs4.createElement(Button, { label: "Frame", color: state.framing?.elementId === el.id ? C2.accent : void 0, onPress: () => {
-            state.confirmDelete = null;
-            state.confirmClear = null;
-            state.clicking = null;
-            state.frameError = null;
-            state.framing = state.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) };
+          FRAMEABLE.has(el.type) && ReactEcs4.createElement(Button, { label: "Frame", color: state2.framing?.elementId === el.id ? C2.accent : void 0, onPress: () => {
+            state2.confirmDelete = null;
+            state2.confirmClear = null;
+            state2.clicking = null;
+            state2.frameError = null;
+            state2.framing = state2.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) };
           }, width: ROW_BUTTON.frame, height: 24, fontSize: 10 })
         )
       )),
       elements.length > 12 && ReactEcs4.createElement(Label3, { value: `+${elements.length - 12} more \u2014 manage them on the dashboard`, fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
-      state.confirmClear && (() => {
-        const item = elements.find((el) => el.id === state.confirmClear);
+      state2.confirmClear && (() => {
+        const item = elements.find((el) => el.id === state2.confirmClear);
         return item ? ReactEcs4.createElement(Label3, { value: clearCopiesPrompt(item), fontSize: 10, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 30 } }) : null;
       })(),
-      state.confirmDelete && ReactEcs4.createElement(Label3, { value: "Delete this element and all its copies? This can't be undone.", fontSize: 10, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 22 } }),
-      editable && state.clicking && ReactEcs4.createElement(ClickEditor, null),
-      editable && state.framing && ReactEcs4.createElement(FrameEditor, null)
+      state2.confirmDelete && ReactEcs4.createElement(Label3, { value: "Delete this element and all its copies? This can't be undone.", fontSize: 10, color: C2.warning, textAlign: "top-left", uiTransform: { width: "100%", height: 22 } }),
+      editable && state2.clicking && ReactEcs4.createElement(ClickEditor, null),
+      editable && state2.framing && ReactEcs4.createElement(FrameEditor, null)
     )
   );
 }
@@ -18319,22 +18368,22 @@ function rowNameWidth(type) {
   return ROW_INNER - used;
 }
 function FrameEditor() {
-  const f = state.framing;
-  const item = state.layout.find((el) => el.id === f.elementId);
+  const f = state2.framing;
+  const item = state2.layout.find((el) => el.id === f.elementId);
   if (!item)
     return null;
   const d = f.draft;
   const set = (draft) => {
-    if (state.framing)
-      state.framing = { ...state.framing, draft };
+    if (state2.framing)
+      state2.framing = { ...state2.framing, draft };
   };
   const save = () => {
-    const r = frameFromDraft(state.framing.draft);
+    const r = frameFromDraft(state2.framing.draft);
     if (!r.ok) {
-      state.frameError = r.error;
+      state2.frameError = r.error;
       return;
     }
-    state.frameError = null;
+    state2.frameError = null;
     onSceneAction?.("layout_frame", { elementId: f.elementId, frame: r.value });
   };
   return ReactEcs4.createElement(
@@ -18344,7 +18393,7 @@ function FrameEditor() {
     ReactEcs4.createElement(UiEntity4, { uiTransform: { flexDirection: "row", margin: { top: 2, bottom: 4 } } }, FRAME_CHOICES.map(([choice, label]) => ReactEcs4.createElement(
       UiEntity4,
       { key: choice, uiTransform: { margin: { right: 3 } } },
-      ReactEcs4.createElement(Button, { label, color: (choice === "off" ? !d.enabled : d.enabled && d.style === choice) ? C2.accent : void 0, onPress: () => set(withDraftStyle(state.framing.draft, choice)), width: 60, height: 22, fontSize: 10 })
+      ReactEcs4.createElement(Button, { label, color: (choice === "off" ? !d.enabled : d.enabled && d.style === choice) ? C2.accent : void 0, onPress: () => set(withDraftStyle(state2.framing.draft, choice)), width: 60, height: 22, fontSize: 10 })
     ))),
     d.enabled && ReactEcs4.createElement(
       UiEntity4,
@@ -18360,7 +18409,7 @@ function FrameEditor() {
           return ReactEcs4.createElement(
             UiEntity4,
             { key: s.color, uiTransform: { margin: { right: 3 } } },
-            ReactEcs4.createElement(Button, { label: on ? "\u2713" : "", color: Color45.create(c.r, c.g, c.b, 1), textColor: c.r + c.g + c.b > 1.5 ? Color45.create(0, 0, 0, 1) : C2.text, onPress: () => set({ ...state.framing.draft, color: s.color }), width: 26, height: 22, fontSize: 10 })
+            ReactEcs4.createElement(Button, { label: on ? "\u2713" : "", color: Color45.create(c.r, c.g, c.b, 1), textColor: c.r + c.g + c.b > 1.5 ? Color45.create(0, 0, 0, 1) : C2.text, onPress: () => set({ ...state2.framing.draft, color: s.color }), width: 26, height: 22, fontSize: 10 })
           );
         })
       ),
@@ -18369,20 +18418,20 @@ function FrameEditor() {
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
         ReactEcs4.createElement(Label3, { value: "Thickness", fontSize: 10, color: C2.textDim, uiTransform: { width: 60 } }),
-        ReactEcs4.createElement(Button, { label: "-", onPress: () => set(stepThickness(state.framing.draft, -1)), width: 26, height: 22, fontSize: 12 }),
+        ReactEcs4.createElement(Button, { label: "-", onPress: () => set(stepThickness(state2.framing.draft, -1)), width: 26, height: 22, fontSize: 12 }),
         ReactEcs4.createElement(Label3, { value: `${d.thickness}%`, fontSize: 10, color: C2.text, uiTransform: { width: 40 } }),
-        ReactEcs4.createElement(Button, { label: "+", onPress: () => set(stepThickness(state.framing.draft, 1)), width: 26, height: 22, fontSize: 12 })
+        ReactEcs4.createElement(Button, { label: "+", onPress: () => set(stepThickness(state2.framing.draft, 1)), width: 26, height: 22, fontSize: 12 })
       )
     ),
-    state.frameError && ReactEcs4.createElement(Label3, { value: state.frameError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 20 } }),
+    state2.frameError && ReactEcs4.createElement(Label3, { value: state2.frameError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 20 } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { flexDirection: "row", margin: { top: 4 } } },
       ReactEcs4.createElement(Button, { label: "Save", color: C2.accent, onPress: save, width: 56, height: 24, fontSize: 10 }),
       ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
       ReactEcs4.createElement(Button, { label: "Cancel", onPress: () => {
-        state.framing = null;
-        state.frameError = null;
+        state2.framing = null;
+        state2.frameError = null;
       }, width: 56, height: 24, fontSize: 10 })
     )
   );
@@ -18391,22 +18440,22 @@ function ClickInput({ value, placeholder, width, set }) {
   return ReactEcs4.createElement(Input2, { uiTransform: { width, height: 28, margin: { right: 4 } }, uiBackground: { color: C2.bgLight }, color: C2.text, placeholderColor: C2.textMuted, placeholder, fontSize: 10, value, onChange: set });
 }
 function ClickEditor() {
-  const c = state.clicking;
-  const item = state.layout.find((el) => el.id === c.elementId);
+  const c = state2.clicking;
+  const item = state2.layout.find((el) => el.id === c.elementId);
   if (!item)
     return null;
   const d = c.draft;
   const set = (patch2) => {
-    if (state.clicking)
-      state.clicking = { ...state.clicking, draft: { ...state.clicking.draft, ...patch2 } };
+    if (state2.clicking)
+      state2.clicking = { ...state2.clicking, draft: { ...state2.clicking.draft, ...patch2 } };
   };
   const save = () => {
-    const r = clickFromDraft(state.clicking.draft);
+    const r = clickFromDraft(state2.clicking.draft);
     if (!r.ok) {
-      state.clickError = r.error;
+      state2.clickError = r.error;
       return;
     }
-    state.clickError = null;
+    state2.clickError = null;
     onSceneAction?.("layout_click", { elementId: c.elementId, clickEvent: r.value });
   };
   return ReactEcs4.createElement(
@@ -18440,15 +18489,15 @@ function ClickEditor() {
       { uiTransform: { margin: { top: 4 } } },
       ReactEcs4.createElement(ClickInput, { value: d.hoverText, placeholder: "Hover text", width: 200, set: (v) => set({ hoverText: v.slice(0, 60) }) })
     ),
-    state.clickError && ReactEcs4.createElement(Label3, { value: state.clickError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 20 } }),
+    state2.clickError && ReactEcs4.createElement(Label3, { value: state2.clickError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 20 } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { flexDirection: "row", margin: { top: 4 } } },
       ReactEcs4.createElement(Button, { label: "Save", color: C2.accent, onPress: save, width: 56, height: 24, fontSize: 10 }),
       ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
       ReactEcs4.createElement(Button, { label: "Cancel", onPress: () => {
-        state.clicking = null;
-        state.clickError = null;
+        state2.clicking = null;
+        state2.clickError = null;
       }, width: 56, height: 24, fontSize: 10 })
     )
   );
@@ -18462,25 +18511,25 @@ var MEDIA_BADGE = {
 };
 var closeUploadView = () => onSceneAction?.("media_upload_back");
 function RenameRow({ asset }) {
-  const draft = state.renaming?.draft ?? "";
+  const draft = state2.renaming?.draft ?? "";
   const save = () => onSceneAction?.("media_rename", { assetId: asset.id, name: draft });
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", height: 42, flexDirection: "row", alignItems: "center", padding: { left: 6, right: 4 }, margin: { bottom: 2 } }, uiBackground: { color: C2.bgCard } },
     ReactEcs4.createElement(Input2, { uiTransform: { width: 196, height: 36 }, uiBackground: { color: C2.bgLight }, color: C2.text, placeholderColor: C2.textMuted, placeholder: asset.name, fontSize: 11, value: draft, onChange: (v) => {
-      if (state.renaming)
-        state.renaming.draft = v;
+      if (state2.renaming)
+        state2.renaming.draft = v;
     }, onSubmit: save }),
     ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
     ReactEcs4.createElement(Button, { label: "Save", color: C2.accent, onPress: save, width: 48, height: 24, fontSize: 10 }),
     ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
     ReactEcs4.createElement(Button, { label: "Cancel", onPress: () => {
-      state.renaming = null;
+      state2.renaming = null;
     }, width: 52, height: 24, fontSize: 10 })
   );
 }
 function MediaRow({ asset }) {
-  if (state.renaming?.id === asset.id)
+  if (state2.renaming?.id === asset.id)
     return ReactEcs4.createElement(RenameRow, { asset });
   const badge = MEDIA_BADGE[asset.status];
   const placeable = asset.status === "available" || asset.status === "needs_sync";
@@ -18511,7 +18560,7 @@ function MediaRow({ asset }) {
       UiEntity4,
       { uiTransform: { flexDirection: "row" } },
       ReactEcs4.createElement(Button, { label: "Rename", onPress: () => {
-        state.renaming = { id: asset.id, draft: asset.name };
+        state2.renaming = { id: asset.id, draft: asset.name };
       }, width: 52, height: 24, fontSize: 10 }),
       ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
       ReactEcs4.createElement(Button, { label: "Place", color: C2.accent, onPress: () => onSceneAction?.("media_place", { assetId: asset.id }), width: 56, height: 24, fontSize: 10 })
@@ -18520,7 +18569,7 @@ function MediaRow({ asset }) {
   );
 }
 function UploadView() {
-  const { loading, error, token } = state.upload;
+  const { loading, error, token } = state2.upload;
   const expires = token ? new Date(token.expiresAt) : null;
   const hhmm = expires ? `${String(expires.getHours()).padStart(2, "0")}:${String(expires.getMinutes()).padStart(2, "0")}` : "";
   return ReactEcs4.createElement(
@@ -18557,9 +18606,9 @@ function AssetBrowserPanel2() {
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Scene Library", subtitle: "This scene's models and images", onClose: () => {
-      if (state.upload.open)
+      if (state2.upload.open)
         closeUploadView();
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
     ReactEcs4.createElement(
       UiEntity4,
@@ -18568,42 +18617,42 @@ function AssetBrowserPanel2() {
         UiEntity4,
         { uiTransform: { width: "100%", padding: 16, flexDirection: "column", alignItems: "center" } },
         ReactEcs4.createElement(Label3, { value: "Only the host, co-hosts and editors can place models and images", fontSize: 11, color: C2.textDim })
-      ) : state.upload.open ? ReactEcs4.createElement(UploadView, null) : ReactEcs4.createElement(
+      ) : state2.upload.open ? ReactEcs4.createElement(UploadView, null) : ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", flexDirection: "column" } },
         ReactEcs4.createElement(EditMessage, null),
-        state.media.length > 0 && ReactEcs4.createElement(
+        state2.media.length > 0 && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "flex-end", margin: { bottom: 4 } } },
           ReactEcs4.createElement(UploadButton, null)
         ),
-        state.media.length === 0 ? ReactEcs4.createElement(
+        state2.media.length === 0 ? ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", padding: 16, flexDirection: "column", alignItems: "center" } },
-          ReactEcs4.createElement(Label3, { value: state.mediaFailed ? "Couldn't load this scene's models" : state.mediaLoaded ? "No images or models yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
-          state.mediaLoaded && !state.mediaFailed && ReactEcs4.createElement(
+          ReactEcs4.createElement(Label3, { value: state2.mediaFailed ? "Couldn't load this scene's models" : state2.mediaLoaded ? "No images or models yet" : "Loading\u2026", fontSize: 12, color: C2.textDim }),
+          state2.mediaLoaded && !state2.mediaFailed && ReactEcs4.createElement(
             UiEntity4,
             { uiTransform: { margin: { top: 8 } } },
             ReactEcs4.createElement(UploadButton, null)
           )
-        ) : state.media.slice(0, 10).map((asset) => ReactEcs4.createElement(MediaRow, { key: asset.id, asset })),
-        state.media.length > 10 && ReactEcs4.createElement(Label3, { value: `+${state.media.length - 10} more \u2014 place them from the dashboard`, fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } })
+        ) : state2.media.slice(0, 10).map((asset) => ReactEcs4.createElement(MediaRow, { key: asset.id, asset })),
+        state2.media.length > 10 && ReactEcs4.createElement(Label3, { value: `+${state2.media.length - 10} more \u2014 place them from the dashboard`, fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } })
       ),
-      state.budgetUsage && state.budgetLimits && ReactEcs4.createElement(BudgetMeter, { usage: state.budgetUsage, limits: state.budgetLimits })
+      state2.budgetUsage && state2.budgetLimits && ReactEcs4.createElement(BudgetMeter, { usage: state2.budgetUsage, limits: state2.budgetLimits })
     )
   );
 }
 function UpdateNotice() {
-  if (!state.updateNotice)
+  if (!state2.updateNotice)
     return null;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", padding: { left: 10, right: 10, top: 4, bottom: 4 } }, uiBackground: { color: C2.bgCard } },
-    ReactEcs4.createElement(Label3, { value: state.updateNotice, fontSize: 10, color: C2.warning, textAlign: "middle-left", uiTransform: { width: "100%", height: 30 } })
+    ReactEcs4.createElement(Label3, { value: state2.updateNotice, fontSize: 10, color: C2.warning, textAlign: "middle-left", uiTransform: { width: "100%", height: 30 } })
   );
 }
 function SyncNotice() {
-  const n = state.missingModels;
+  const n = state2.missingModels;
   if (n <= 0)
     return null;
   return ReactEcs4.createElement(
@@ -18635,13 +18684,13 @@ function BudgetMeter({ usage, limits }) {
   );
 }
 function EventControlPanel2() {
-  const panelState = state.panelStates.get(import_shared23.HUDPanelType.EVENT_CONTROL);
+  const panelState = state2.panelStates.get(import_shared23.HUDPanelType.EVENT_CONTROL);
   const events = panelState?.events || [];
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Event Control", onClose: () => {
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
     ReactEcs4.createElement(
       UiEntity4,
@@ -18667,24 +18716,24 @@ function EventControlPanel2() {
   );
 }
 function PresetsSection() {
-  const draft = state.presetDraft;
-  const confirm = state.presets.find((p) => p.id === state.presetConfirm);
-  const live = state.presets.find((p) => p.id === state.activePresetId);
-  const names = state.presets.map((p) => p.name);
+  const draft = state2.presetDraft;
+  const confirm = state2.presets.find((p) => p.id === state2.presetConfirm);
+  const live = state2.presets.find((p) => p.id === state2.activePresetId);
+  const names = state2.presets.map((p) => p.name);
   const startNew = () => {
-    state.presetConfirm = null;
-    state.presetsError = null;
-    state.presetDraft = { mode: "new", name: live ? copyName(live.name, names) : "New preset", copy: !!live, targetId: null };
+    state2.presetConfirm = null;
+    state2.presetsError = null;
+    state2.presetDraft = { mode: "new", name: live ? copyName(live.name, names) : "New preset", copy: !!live, targetId: null };
   };
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 10 } } },
     ReactEcs4.createElement(Divider, null),
     ReactEcs4.createElement(Label3, { value: "Presets", fontSize: 11, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: "100%", height: 20 } }),
-    state.presetsError && ReactEcs4.createElement(Label3, { value: state.presetsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
-    !state.presetsLoaded && !state.presetsError && ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
-    state.presets.slice(0, 8).map((p) => {
-      const isLive = p.id === state.activePresetId;
+    state2.presetsError && ReactEcs4.createElement(Label3, { value: state2.presetsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
+    !state2.presetsLoaded && !state2.presetsError && ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
+    state2.presets.slice(0, 8).map((p) => {
+      const isLive = p.id === state2.activePresetId;
       return ReactEcs4.createElement(
         UiEntity4,
         { key: p.id, uiTransform: { width: "100%", height: 30, flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: { left: 8, right: 4 }, margin: { bottom: 2 } }, uiBackground: { color: isLive ? C2.bgHover : C2.bgCard } },
@@ -18693,35 +18742,35 @@ function PresetsSection() {
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center" } },
           ReactEcs4.createElement(Button, { label: "Rename", onPress: () => {
-            state.presetConfirm = null;
-            state.presetsError = null;
-            state.presetDraft = { mode: "rename", name: p.name, copy: false, targetId: p.id };
+            state2.presetConfirm = null;
+            state2.presetsError = null;
+            state2.presetDraft = { mode: "rename", name: p.name, copy: false, targetId: p.id };
           }, width: 60, height: 24, fontSize: 10 }),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 4 } }),
           !isLive && ReactEcs4.createElement(Button, { label: "Make live", color: C2.accent, onPress: () => {
-            state.presetDraft = null;
-            state.presetConfirm = p.id;
+            state2.presetDraft = null;
+            state2.presetConfirm = p.id;
           }, width: 70, height: 24, fontSize: 10 })
         )
       );
     }),
-    state.nextSwitch && ReactEcs4.createElement(
+    state2.nextSwitch && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", height: 28, flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { top: 2 } } },
-      ReactEcs4.createElement(Label3, { value: nextSwitchText(state.nextSwitch, state.presets, Date.now()), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 230 } }),
-      state.nextSwitch.skippable && ReactEcs4.createElement(Button, { label: "Skip", width: 50, height: 24, fontSize: 10, onPress: () => {
-        const n = state.nextSwitch;
-        if (n && !state.presetBusy)
+      ReactEcs4.createElement(Label3, { value: nextSwitchText(state2.nextSwitch, state2.presets, Date.now()), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 230 } }),
+      state2.nextSwitch.skippable && ReactEcs4.createElement(Button, { label: "Skip", width: 50, height: 24, fontSize: 10, onPress: () => {
+        const n = state2.nextSwitch;
+        if (n && !state2.presetBusy)
           onSceneAction?.("presets_skip", { scheduleId: n.scheduleId, at: n.at });
       } })
     ),
-    state.presetSkipped && Date.parse(state.presetSkipped.at) > Date.now() && ReactEcs4.createElement(
+    state2.presetSkipped && Date.parse(state2.presetSkipped.at) > Date.now() && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", height: 28, flexDirection: "row", alignItems: "center", justifyContent: "space-between" } },
       ReactEcs4.createElement(Label3, { value: "Skipped that run. Change schedules on the dashboard.", fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { width: 230 } }),
       ReactEcs4.createElement(Button, { label: "Undo", width: 50, height: 24, fontSize: 10, onPress: () => {
-        const s = state.presetSkipped;
-        if (s && !state.presetBusy)
+        const s = state2.presetSkipped;
+        if (s && !state2.presetBusy)
           onSceneAction?.("presets_unskip", s);
       } })
     ),
@@ -18732,13 +18781,13 @@ function PresetsSection() {
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", height: 28, flexDirection: "row" } },
-        ReactEcs4.createElement(Button, { label: state.presetBusy ? "Switching\u2026" : "Make live", color: C2.warning, textColor: C2.bg, width: 110, height: 26, fontSize: 11, onPress: () => {
-          if (!state.presetBusy)
+        ReactEcs4.createElement(Button, { label: state2.presetBusy ? "Switching\u2026" : "Make live", color: C2.warning, textColor: C2.bg, width: 110, height: 26, fontSize: 11, onPress: () => {
+          if (!state2.presetBusy)
             onSceneAction?.("presets_activate", { presetId: confirm.id });
         } }),
         ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
         ReactEcs4.createElement(Button, { label: "Cancel", width: 80, height: 26, fontSize: 11, onPress: () => {
-          state.presetConfirm = null;
+          state2.presetConfirm = null;
         } })
       )
     ),
@@ -18746,42 +18795,42 @@ function PresetsSection() {
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
       ReactEcs4.createElement(Input2, { uiTransform: { width: "100%", height: 34, margin: { bottom: 4 } }, uiBackground: { color: C2.bgCard }, color: C2.text, placeholderColor: C2.textMuted, placeholder: draft.mode === "new" ? "New preset name" : "Preset name", fontSize: 11, value: draft.name, onChange: (v) => {
-        if (state.presetDraft)
-          state.presetDraft = { ...state.presetDraft, name: v.slice(0, PRESET_NAME_MAX) };
+        if (state2.presetDraft)
+          state2.presetDraft = { ...state2.presetDraft, name: v.slice(0, PRESET_NAME_MAX) };
       } }),
       draft.mode === "new" && live && ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", height: 28, flexDirection: "row", margin: { bottom: 4 } } },
         ReactEcs4.createElement(Button, { label: `Copy of ${presetLabel(live.name)}`, color: draft.copy ? C2.accent : void 0, width: 170, height: 26, fontSize: 10, onPress: () => {
-          if (state.presetDraft)
-            state.presetDraft = { ...state.presetDraft, copy: true, name: copyName(live.name, names) };
+          if (state2.presetDraft)
+            state2.presetDraft = { ...state2.presetDraft, copy: true, name: copyName(live.name, names) };
         } }),
         ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
         ReactEcs4.createElement(Button, { label: "Blank", color: !draft.copy ? C2.accent : void 0, width: 80, height: 26, fontSize: 10, onPress: () => {
-          if (state.presetDraft)
-            state.presetDraft = { ...state.presetDraft, copy: false, name: "New preset" };
+          if (state2.presetDraft)
+            state2.presetDraft = { ...state2.presetDraft, copy: false, name: "New preset" };
         } })
       ),
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { width: "100%", height: 28, flexDirection: "row" } },
-        ReactEcs4.createElement(Button, { label: state.presetBusy ? "Saving\u2026" : draft.mode === "new" ? "Create" : "Save", color: C2.accent, width: 110, height: 26, fontSize: 11, onPress: () => {
+        ReactEcs4.createElement(Button, { label: state2.presetBusy ? "Saving\u2026" : draft.mode === "new" ? "Create" : "Save", color: C2.accent, width: 110, height: 26, fontSize: 11, onPress: () => {
           const name = draft.name.trim();
           if (!name) {
-            state.presetsError = "Give the preset a name";
+            state2.presetsError = "Give the preset a name";
             return;
           }
-          if (state.presetBusy)
+          if (state2.presetBusy)
             return;
           if (draft.mode === "new")
-            onSceneAction?.("presets_create", { name, copyOf: draft.copy ? state.activePresetId : null });
+            onSceneAction?.("presets_create", { name, copyOf: draft.copy ? state2.activePresetId : null });
           else
             onSceneAction?.("presets_rename", { presetId: draft.targetId, name });
         } }),
         ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
         ReactEcs4.createElement(Button, { label: "Cancel", width: 80, height: 26, fontSize: 11, onPress: () => {
-          state.presetDraft = null;
-          state.presetsError = null;
+          state2.presetDraft = null;
+          state2.presetsError = null;
         } })
       )
     ) : ReactEcs4.createElement(
@@ -18792,7 +18841,7 @@ function PresetsSection() {
   );
 }
 function ShowingsList() {
-  const busy = state.streamBusy;
+  const busy = state2.streamBusy;
   const now = Date.now();
   const press5 = (control, showingId, title) => {
     if (!busy)
@@ -18801,10 +18850,10 @@ function ShowingsList() {
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
-    state.showingsNote && ReactEcs4.createElement(Label3, { value: state.showingsNote.text, fontSize: 10, color: state.showingsNote.error ? C2.dangerText : C2.success, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
-    state.showings === null && ReactEcs4.createElement(Label3, { value: SHOWINGS_LOADING, fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
-    state.showings !== null && state.showings.length === 0 && ReactEcs4.createElement(Label3, { value: NO_SHOWINGS, fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }),
-    (state.showings ?? []).map((s) => {
+    state2.showingsNote && ReactEcs4.createElement(Label3, { value: state2.showingsNote.text, fontSize: 10, color: state2.showingsNote.error ? C2.dangerText : C2.success, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
+    state2.showings === null && ReactEcs4.createElement(Label3, { value: SHOWINGS_LOADING, fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
+    state2.showings !== null && state2.showings.length === 0 && ReactEcs4.createElement(Label3, { value: NO_SHOWINGS, fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }),
+    (state2.showings ?? []).map((s) => {
       const row = showingRow(s, now);
       return ReactEcs4.createElement(
         UiEntity4,
@@ -18824,8 +18873,8 @@ function ShowingsList() {
   );
 }
 function FallbackList({ screen: screen2, busy }) {
-  const listed = screen2.fallbacks.map((id) => ({ id, stream: state.communityStreams.find((c) => c.id === id) }));
-  const addable = state.communityStreams.filter((c) => !screen2.fallbacks.includes(c.id)).slice(0, 6);
+  const listed = screen2.fallbacks.map((id) => ({ id, stream: state2.communityStreams.find((c) => c.id === id) }));
+  const addable = state2.communityStreams.filter((c) => !screen2.fallbacks.includes(c.id)).slice(0, 6);
   const send2 = (op) => {
     if (!busy)
       onSceneAction?.("streams_fallbacks", { elementId: screen2.id, ...op });
@@ -18843,24 +18892,24 @@ function FallbackList({ screen: screen2, busy }) {
       ReactEcs4.createElement(Button, { label: "X", color: C2.danger, width: 26, height: 22, fontSize: 10, onPress: () => send2({ remove: id }) })
     )),
     addable.map((c) => ReactEcs4.createElement(Button, { key: c.id, label: `+ ${c.name}${c.live ? " (live)" : ""}`, width: 240, height: 24, fontSize: 10, onPress: () => send2({ add: c.id }) })),
-    state.communityStreams.length === 0 && ReactEcs4.createElement(Label3, { value: "No community streams this scene can show: browse them on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: 240, height: 30 } })
+    state2.communityStreams.length === 0 && ReactEcs4.createElement(Label3, { value: "No community streams this scene can show: browse them on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: 240, height: 30 } })
   );
 }
 function StreamControlPanel2() {
-  const busy = state.streamBusy;
+  const busy = state2.streamBusy;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Stream", subtitle: "Each screen's live stream and off image", onClose: () => {
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
     ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, !canEditAll() ? ReactEcs4.createElement(Label3, { value: "Only the host, co-hosts and editors can change streams", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }) : ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column" } },
-      state.streamsError && ReactEcs4.createElement(Label3, { value: state.streamsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
-      !state.streamsLoaded && !state.streamsError && ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
-      state.streamsLoaded && state.streamScreens.length === 0 && ReactEcs4.createElement(Label3, { value: "No video screens in this scene", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
-      state.streamScreens.map((screen2) => ReactEcs4.createElement(
+      state2.streamsError && ReactEcs4.createElement(Label3, { value: state2.streamsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
+      !state2.streamsLoaded && !state2.streamsError && ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
+      state2.streamsLoaded && state2.streamScreens.length === 0 && ReactEcs4.createElement(Label3, { value: "No video screens in this scene", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
+      state2.streamScreens.map((screen2) => ReactEcs4.createElement(
         UiEntity4,
         { key: screen2.id, uiTransform: { width: "100%", flexDirection: "column", padding: 8, margin: { bottom: 2 } }, uiBackground: { color: C2.bgCard } },
         ReactEcs4.createElement(
@@ -18869,13 +18918,13 @@ function StreamControlPanel2() {
           ReactEcs4.createElement(Label3, { value: screen2.liveOn ? "* LIVE ON" : "  LIVE OFF", fontSize: 10, color: screen2.liveOn ? C2.success : C2.textDim }),
           ReactEcs4.createElement(Label3, { value: screen2.name, fontSize: 11, color: C2.text, uiTransform: { margin: { left: 8 } } })
         ),
-        ReactEcs4.createElement(Label3, { value: screenSourceLabel(screen2, state.streams), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { height: 18 } }),
+        ReactEcs4.createElement(Label3, { value: screenSourceLabel(screen2, state2.streams), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { height: 18 } }),
         ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", margin: { top: 4 } } },
-          ReactEcs4.createElement(Button, { label: state.streamPicking === screen2.id ? "Close list" : "Choose stream", width: 100, height: 24, fontSize: 10, onPress: () => {
-            state.offImagePicking = null;
-            state.streamPicking = state.streamPicking === screen2.id ? null : screen2.id;
+          ReactEcs4.createElement(Button, { label: state2.streamPicking === screen2.id ? "Close list" : "Choose stream", width: 100, height: 24, fontSize: 10, onPress: () => {
+            state2.offImagePicking = null;
+            state2.streamPicking = state2.streamPicking === screen2.id ? null : screen2.id;
           } }),
           ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
           ReactEcs4.createElement(Button, { label: screen2.liveOn ? "Turn live off" : "Turn live on", color: screen2.liveOn ? C2.danger : C2.success, width: 100, height: 24, fontSize: 10, onPress: () => {
@@ -18883,14 +18932,14 @@ function StreamControlPanel2() {
               onSceneAction?.("streams_live", { elementId: screen2.id, enabled: !screen2.liveOn });
           } })
         ),
-        state.streamPicking === screen2.id && ReactEcs4.createElement(
+        state2.streamPicking === screen2.id && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
           ReactEcs4.createElement(Button, { label: DCL_STREAM_LABEL, width: 240, height: 24, fontSize: 10, color: (0, import_shared22.isDclStream)(screen2.liveSrc) ? C2.accent : void 0, onPress: () => {
             if (!busy)
               onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: import_shared22.DCL_STREAM_CHOICE });
           } }),
-          state.streams.length === 0 ? ReactEcs4.createElement(Label3, { value: "No Virvi streams yet: set one up on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }) : state.streams.map((st) => ReactEcs4.createElement(Button, { key: st.id, label: streamOptionLabel(st), width: 240, height: 24, fontSize: 10, color: st.hlsPlaylistUrl === screen2.liveSrc ? C2.accent : void 0, onPress: () => {
+          state2.streams.length === 0 ? ReactEcs4.createElement(Label3, { value: "No Virvi streams yet: set one up on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }) : state2.streams.map((st) => ReactEcs4.createElement(Button, { key: st.id, label: streamOptionLabel(st), width: 240, height: 24, fontSize: 10, color: st.hlsPlaylistUrl === screen2.liveSrc ? C2.accent : void 0, onPress: () => {
             if (!busy)
               onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: st.id });
           } }))
@@ -18898,22 +18947,22 @@ function StreamControlPanel2() {
         ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { top: 4 } } },
-          ReactEcs4.createElement(Label3, { value: offImageLabel(screen2, state.streamImages), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 160, height: 24 } }),
-          ReactEcs4.createElement(Button, { label: state.offImagePicking === screen2.id ? "Close list" : "Change", width: 70, height: 24, fontSize: 10, onPress: () => {
-            state.streamPicking = null;
-            state.offImagePicking = state.offImagePicking === screen2.id ? null : screen2.id;
+          ReactEcs4.createElement(Label3, { value: offImageLabel(screen2, state2.streamImages), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 160, height: 24 } }),
+          ReactEcs4.createElement(Button, { label: state2.offImagePicking === screen2.id ? "Close list" : "Change", width: 70, height: 24, fontSize: 10, onPress: () => {
+            state2.streamPicking = null;
+            state2.offImagePicking = state2.offImagePicking === screen2.id ? null : screen2.id;
           } })
         ),
-        state.offImagePicking === screen2.id && ReactEcs4.createElement(
+        state2.offImagePicking === screen2.id && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
           ReactEcs4.createElement(Label3, { value: "Shown when the screen has nothing to play", fontSize: 10, color: C2.textMuted, uiTransform: { height: 16 } }),
-          state.streamImages.length === 0 && ReactEcs4.createElement(Label3, { value: "No images yet: upload one from the Assets panel", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }),
-          state.streamImages.slice(0, 8).map((img) => ReactEcs4.createElement(Button, { key: img.id, label: img.name, width: 240, height: 24, fontSize: 10, color: img.url === screen2.offImageSrc ? C2.accent : void 0, onPress: () => {
+          state2.streamImages.length === 0 && ReactEcs4.createElement(Label3, { value: "No images yet: upload one from the Assets panel", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }),
+          state2.streamImages.slice(0, 8).map((img) => ReactEcs4.createElement(Button, { key: img.id, label: img.name, width: 240, height: 24, fontSize: 10, color: img.url === screen2.offImageSrc ? C2.accent : void 0, onPress: () => {
             if (!busy)
               onSceneAction?.("streams_off_image", { elementId: screen2.id, url: img.url });
           } })),
-          state.streamImages.length > 8 && ReactEcs4.createElement(Label3, { value: `+${state.streamImages.length - 8} more: choose them on the dashboard`, fontSize: 10, color: C2.textMuted, uiTransform: { height: 16 } }),
+          state2.streamImages.length > 8 && ReactEcs4.createElement(Label3, { value: `+${state2.streamImages.length - 8} more: choose them on the dashboard`, fontSize: 10, color: C2.textMuted, uiTransform: { height: 16 } }),
           screen2.offImageSrc !== "" && ReactEcs4.createElement(Button, { label: "No off image", width: 240, height: 24, fontSize: 10, onPress: () => {
             if (!busy)
               onSceneAction?.("streams_off_image", { elementId: screen2.id, url: "" });
@@ -18922,39 +18971,39 @@ function StreamControlPanel2() {
         ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { top: 4 } } },
-          ReactEcs4.createElement(Label3, { value: fallbackLabel(screen2, state.communityStreams), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 160, height: 24 } }),
-          ReactEcs4.createElement(Button, { label: state.fallbackEditing === screen2.id ? "Close list" : "Fallbacks", width: 70, height: 24, fontSize: 10, onPress: () => {
-            state.streamPicking = null;
-            state.offImagePicking = null;
-            state.fallbackEditing = state.fallbackEditing === screen2.id ? null : screen2.id;
+          ReactEcs4.createElement(Label3, { value: fallbackLabel(screen2, state2.communityStreams), fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 160, height: 24 } }),
+          ReactEcs4.createElement(Button, { label: state2.fallbackEditing === screen2.id ? "Close list" : "Fallbacks", width: 70, height: 24, fontSize: 10, onPress: () => {
+            state2.streamPicking = null;
+            state2.offImagePicking = null;
+            state2.fallbackEditing = state2.fallbackEditing === screen2.id ? null : screen2.id;
           } })
         ),
-        state.fallbackEditing === screen2.id && ReactEcs4.createElement(FallbackList, { screen: screen2, busy }),
+        state2.fallbackEditing === screen2.id && ReactEcs4.createElement(FallbackList, { screen: screen2, busy }),
         screen2.scheduled && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { top: 4 } } },
           ReactEcs4.createElement(Label3, { value: "Schedule mode", fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: 160, height: 24 } }),
-          ReactEcs4.createElement(Button, { label: state.showingsFor === screen2.id ? "Close showings" : "Showings", width: 90, height: 24, fontSize: 10, onPress: () => {
-            if (state.showingsFor === screen2.id) {
-              state.showingsFor = null;
+          ReactEcs4.createElement(Button, { label: state2.showingsFor === screen2.id ? "Close showings" : "Showings", width: 90, height: 24, fontSize: 10, onPress: () => {
+            if (state2.showingsFor === screen2.id) {
+              state2.showingsFor = null;
               return;
             }
-            state.streamPicking = null;
-            state.offImagePicking = null;
+            state2.streamPicking = null;
+            state2.offImagePicking = null;
             onSceneAction?.("showings_open", { elementId: screen2.id });
           } })
         ),
-        screen2.scheduled && state.showingsFor === screen2.id && ReactEcs4.createElement(ShowingsList, null)
+        screen2.scheduled && state2.showingsFor === screen2.id && ReactEcs4.createElement(ShowingsList, null)
       ))
     ))
   );
 }
 function setWidget(w, value) {
-  if (!state.widgetBusy)
+  if (!state2.widgetBusy)
     onSceneAction?.("widget_set", { elementId: w.id, value });
 }
 function WidgetControl({ w }) {
-  const busy = state.widgetBusy;
+  const busy = state2.widgetBusy;
   switch (w.type) {
     case import_shared23.WidgetControlType.TOGGLE:
       return ReactEcs4.createElement(Button, { label: w.value ? "Turn off" : "Turn on", color: w.value ? C2.danger : C2.success, width: 90, height: 24, fontSize: 10, onPress: () => setWidget(w, !w.value) });
@@ -18974,17 +19023,17 @@ function WidgetControl({ w }) {
       return ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
-        ReactEcs4.createElement(Input2, { uiTransform: { width: 150, height: 24, margin: { right: 4 } }, uiBackground: { color: C2.bgLight }, color: C2.text, placeholderColor: C2.textMuted, fontSize: 10, placeholder: isDate ? "YYYY-MM-DD HH:MM" : "New value", value: state.widgetDrafts[w.id] ?? "", onChange: (value) => {
-          state.widgetDrafts = { ...state.widgetDrafts, [w.id]: value.slice(0, WIDGET_TEXT_MAX) };
+        ReactEcs4.createElement(Input2, { uiTransform: { width: 150, height: 24, margin: { right: 4 } }, uiBackground: { color: C2.bgLight }, color: C2.text, placeholderColor: C2.textMuted, fontSize: 10, placeholder: isDate ? "YYYY-MM-DD HH:MM" : "New value", value: state2.widgetDrafts[w.id] ?? "", onChange: (value) => {
+          state2.widgetDrafts = { ...state2.widgetDrafts, [w.id]: value.slice(0, WIDGET_TEXT_MAX) };
         } }),
         ReactEcs4.createElement(Button, { label: "Save", width: 50, height: 24, fontSize: 10, onPress: () => {
           if (busy)
             return;
-          const text = state.widgetDrafts[w.id] ?? "";
+          const text = state2.widgetDrafts[w.id] ?? "";
           if (isDate) {
             const at = parseDatetime(text);
             if (!at) {
-              state.widgetsError = "Write the date and time as YYYY-MM-DD HH:MM, for example 2026-12-31 20:00";
+              state2.widgetsError = "Write the date and time as YYYY-MM-DD HH:MM, for example 2026-12-31 20:00";
               return;
             }
             setWidget(w, at);
@@ -19014,14 +19063,14 @@ function WidgetsPanel() {
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Widgets", subtitle: "The scene's controls: changes reach everyone straight away", onClose: () => {
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { padding: 8, flexDirection: "column" } },
-      state.widgetsError && ReactEcs4.createElement(Label3, { value: state.widgetsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
-      state.widgets.length === 0 && ReactEcs4.createElement(Label3, { value: "No widgets in this scene", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
-      state.widgets.map((w) => ReactEcs4.createElement(
+      state2.widgetsError && ReactEcs4.createElement(Label3, { value: state2.widgetsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
+      state2.widgets.length === 0 && ReactEcs4.createElement(Label3, { value: "No widgets in this scene", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
+      state2.widgets.map((w) => ReactEcs4.createElement(
         UiEntity4,
         { key: w.id, uiTransform: { width: "100%", flexDirection: "column", padding: 8, margin: { bottom: 2 } }, uiBackground: { color: C2.bgCard } },
         ReactEcs4.createElement(
@@ -19045,13 +19094,13 @@ function WorldStatusPanel2() {
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "World Status", onClose: () => {
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
-    ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, state.worlds.length === 0 ? ReactEcs4.createElement(
+    ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, state2.worlds.length === 0 ? ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { padding: 16, alignItems: "center" } },
       ReactEcs4.createElement(Label3, { value: "No connected worlds", fontSize: 12, color: C2.textDim })
-    ) : state.worlds.map((world, i) => ReactEcs4.createElement(
+    ) : state2.worlds.map((world, i) => ReactEcs4.createElement(
       UiEntity4,
       { key: i, uiTransform: {
         width: "100%",
@@ -19071,19 +19120,19 @@ function WorldStatusPanel2() {
   );
 }
 function RafflePanel() {
-  const r = state.raffle;
+  const r = state2.raffle;
   const act = (a) => () => {
-    if (!state.raffleBusy)
+    if (!state2.raffleBusy)
       onSceneAction?.(a);
   };
   const running2 = r?.status === "open" || r?.status === "drawn";
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
-    ReactEcs4.createElement(PanelHeader, { title: "Raffle", subtitle: state.currentSceneName || void 0, onClose: () => {
-      state.activePanel = null;
+    ReactEcs4.createElement(PanelHeader, { title: "Raffle", subtitle: state2.currentSceneName || void 0, onClose: () => {
+      state2.activePanel = null;
     } }),
-    ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", flexDirection: "column", padding: 8 } }, !state.raffleLoaded ? ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }) : !r ? ReactEcs4.createElement(Label3, { value: "No raffle to run. Create one on the dashboard.", fontSize: 11, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 24 } }) : ReactEcs4.createElement(
+    ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", flexDirection: "column", padding: 8 } }, !state2.raffleLoaded ? ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }) : !r ? ReactEcs4.createElement(Label3, { value: "No raffle to run. Create one on the dashboard.", fontSize: 11, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 24 } }) : ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column" } },
       ReactEcs4.createElement(Label3, { value: plainText(r.name), fontSize: 13, color: C2.text, textAlign: "top-left", uiTransform: { width: "100%", height: 22 } }),
@@ -19097,7 +19146,7 @@ function RafflePanel() {
         running2 && ReactEcs4.createElement(Button, { label: "Close", color: C2.danger, onPress: act("raffle_close"), width: 76, height: 28, fontSize: 11 }),
         ReactEcs4.createElement(Button, { label: "Refresh", onPress: act("raffle_refresh"), width: 76, height: 28, fontSize: 11 })
       ),
-      state.raffleBusy && ReactEcs4.createElement(Label3, { value: "One moment\u2026", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } })
+      state2.raffleBusy && ReactEcs4.createElement(Label3, { value: "One moment\u2026", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } })
     ))
   );
 }
@@ -19106,13 +19155,13 @@ function NotificationsPanel() {
     UiEntity4,
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Notifications", onClose: () => {
-      state.activePanel = null;
+      state2.activePanel = null;
     } }),
-    ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, state.notifications.length === 0 ? ReactEcs4.createElement(
+    ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, state2.notifications.length === 0 ? ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { padding: 16, alignItems: "center" } },
       ReactEcs4.createElement(Label3, { value: "No notifications", fontSize: 12, color: C2.textDim })
-    ) : state.notifications.slice(0, 20).map((notif, i) => ReactEcs4.createElement(
+    ) : state2.notifications.slice(0, 20).map((notif, i) => ReactEcs4.createElement(
       UiEntity4,
       { key: i, uiTransform: {
         width: "100%",
@@ -19127,7 +19176,7 @@ function NotificationsPanel() {
   );
 }
 function UpgradePrompt() {
-  if (!state.upgradePrompt)
+  if (!state2.upgradePrompt)
     return null;
   return ReactEcs4.createElement(
     UiEntity4,
@@ -19139,18 +19188,18 @@ function UpgradePrompt() {
       padding: 16
     }, uiBackground: { color: C2.bg }, onMouseDown: markHudPress },
     ReactEcs4.createElement(Label3, { value: "Upgrade Required", fontSize: 16, color: C2.warning }),
-    ReactEcs4.createElement(Label3, { value: `The "${state.upgradePrompt.feature}" feature requires the ${state.upgradePrompt.tier} tier.`, fontSize: 12, color: C2.text, uiTransform: { margin: { top: 8 } } }),
+    ReactEcs4.createElement(Label3, { value: `The "${state2.upgradePrompt.feature}" feature requires the ${state2.upgradePrompt.tier} tier.`, fontSize: 12, color: C2.text, uiTransform: { margin: { top: 8 } } }),
     ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { margin: { top: 12 } } },
       ReactEcs4.createElement(Button, { label: "OK", color: C2.accent, width: 100, onPress: () => {
-        state.upgradePrompt = null;
+        state2.upgradePrompt = null;
       } })
     )
   );
 }
 function NotificationToast() {
-  const recent = state.notifications.slice(0, 3);
+  const recent = state2.notifications.slice(0, 3);
   if (recent.length === 0)
     return null;
   return ReactEcs4.createElement(UiEntity4, { uiTransform: {
@@ -19171,33 +19220,33 @@ function NotificationToast() {
   )));
 }
 function VirviHUD() {
-  const isSetup = state.connectionState !== "connected" || state.isNewScene;
+  const isSetup = state2.connectionState !== "connected" || state2.isNewScene;
   return ReactEcs4.createElement(
     UiEntity4,
     { uiTransform: { width: "100%", height: "100%", positionType: "absolute" } },
     overlays.map((Overlay, i) => ReactEcs4.createElement(Overlay, { key: i })),
     ReactEcs4.createElement(HUDToggleButton, null),
     isHudVisible() && (() => {
-      if (state.setupOffer) {
+      if (state2.setupOffer) {
         return ReactEcs4.createElement(SetupOfferScreen, null);
       }
-      if (state.connectionState === "idle" || state.connectionState === "authenticating" || state.connectionState === "connecting" || state.connectionState === "error") {
+      if (state2.connectionState === "idle" || state2.connectionState === "authenticating" || state2.connectionState === "connecting" || state2.connectionState === "error") {
         return ReactEcs4.createElement(ConnectingScreen, null);
       }
-      if (state.connectionState === "authenticated" || state.connectionState === "discovering_scene") {
-        if (state.userScenes.length > 0 || state.connectionState === "authenticated") {
+      if (state2.connectionState === "authenticated" || state2.connectionState === "discovering_scene") {
+        if (state2.userScenes.length > 0 || state2.connectionState === "authenticated") {
           return ReactEcs4.createElement(SceneSetupScreen, null);
         }
         return ReactEcs4.createElement(ConnectingScreen, null);
       }
-      if (state.connectionState === "scene_ready") {
+      if (state2.connectionState === "scene_ready") {
         return ReactEcs4.createElement(ConnectingScreen, null);
       }
-      if (state.connectionState === "connected") {
-        if (state.isNewScene) {
+      if (state2.connectionState === "connected") {
+        if (state2.isNewScene) {
           return ReactEcs4.createElement(ConnectedBanner, null);
         }
-        if (state.activePanel !== null) {
+        if (state2.activePanel !== null) {
           return ReactEcs4.createElement(
             UiEntity4,
             { uiTransform: {
@@ -19210,15 +19259,15 @@ function VirviHUD() {
             ReactEcs4.createElement(NavBar, null),
             ReactEcs4.createElement(UpdateNotice, null),
             ReactEcs4.createElement(SyncNotice, null),
-            state.activePanel === import_shared23.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
-            state.activePanel === import_shared23.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
-            state.activePanel === import_shared23.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
-            state.activePanel === import_shared23.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
-            state.activePanel === import_shared23.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
-            state.activePanel === import_shared23.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
-            state.activePanel === import_shared23.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
-            state.activePanel === import_shared23.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
-            state.activePanel === import_shared23.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
+            state2.activePanel === import_shared23.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
+            state2.activePanel === import_shared23.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
+            state2.activePanel === import_shared23.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
+            state2.activePanel === import_shared23.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
+            state2.activePanel === import_shared23.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
+            state2.activePanel === import_shared23.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
+            state2.activePanel === import_shared23.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
+            state2.activePanel === import_shared23.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
+            state2.activePanel === import_shared23.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
           );
         }
         return ReactEcs4.createElement(
@@ -19236,8 +19285,8 @@ function VirviHUD() {
       }
       return null;
     })(),
-    isHudVisible() && state.connectionState === "connected" && !state.isNewScene && ReactEcs4.createElement(NotificationToast, null),
-    state.connectionState === "connected" && state.editMode.active && canEdit() && ReactEcs4.createElement(EditModeBar, { s: state.editMode, act: (a, d) => onSceneAction?.(a, d) }),
+    isHudVisible() && state2.connectionState === "connected" && !state2.isNewScene && ReactEcs4.createElement(NotificationToast, null),
+    state2.connectionState === "connected" && state2.editMode.active && canEdit() && ReactEcs4.createElement(EditModeBar, { s: state2.editMode, act: (a, d) => onSceneAction?.(a, d) }),
     ReactEcs4.createElement(UpgradePrompt, null)
   );
 }
@@ -19245,9 +19294,9 @@ async function checkHudIcon() {
   try {
     const { getSceneInformation } = await import("~system/Runtime");
     const info = await getSceneInformation({});
-    if (hudIconInScene(info?.content, state.hudIconSrc) === false) {
-      state.hudIconMissing = true;
-      console.log(state.hudIconSrc === HUD_ICON_SRC ? HUD_ICON_MISSING_HINT : `[Virvi] ${state.hudIconSrc} is not in this scene, so the HUD launcher shows a plain V. Add the Virvi Manager item again.`);
+    if (hudIconInScene(info?.content, state2.hudIconSrc) === false) {
+      state2.hudIconMissing = true;
+      console.log(state2.hudIconSrc === HUD_ICON_SRC ? HUD_ICON_MISSING_HINT : `[Virvi] ${state2.hudIconSrc} is not in this scene, so the HUD launcher shows a plain V. Add the Virvi Manager item again.`);
     }
   } catch {
   }
@@ -19257,7 +19306,7 @@ var DclHUDRenderer = class {
   /** `iconSrc`: where the launcher's icon is, when not HUD_ICON_SRC. */
   constructor(iconSrc) {
     if (iconSrc)
-      state.hudIconSrc = iconSrc;
+      state2.hudIconSrc = iconSrc;
   }
   init() {
     if (this.initialized)
@@ -19269,25 +19318,25 @@ var DclHUDRenderer = class {
   }
   // --- Connection state updates (called by the createVirvi flow) ---
   updateConnectionState(connectionState, detail) {
-    state.connectionState = connectionState;
+    state2.connectionState = connectionState;
     if (detail?.error) {
-      state.errorMessage = String(detail.error);
+      state2.errorMessage = String(detail.error);
     }
     if (detail?.user) {
       const user = detail.user;
-      state.userName = user.displayName || user.email || null;
+      state2.userName = user.displayName || user.email || null;
     }
     if (detail?.scenes) {
-      state.userScenes = detail.scenes;
+      state2.userScenes = detail.scenes;
     }
     if (detail?.sceneId) {
-      state.currentSceneId = detail.sceneId;
+      state2.currentSceneId = detail.sceneId;
     }
     if (detail?.sceneName) {
-      state.currentSceneName = detail.sceneName;
+      state2.currentSceneName = detail.sceneName;
     }
     if (detail?.isNew) {
-      state.isNewScene = true;
+      state2.isNewScene = true;
     }
     const messages = {
       idle: "Initializing...",
@@ -19299,252 +19348,252 @@ var DclHUDRenderer = class {
       connected: "Connected!",
       error: "Something went wrong"
     };
-    state.statusMessage = messages[connectionState] || "";
+    state2.statusMessage = messages[connectionState] || "";
   }
   // --- In-world setup + roles (called by the createVirvi flow) ---
   showSetupOffer(message) {
-    state.setupOffer = true;
-    state.setupMessage = message ?? null;
-    state.connectionState = "idle";
+    state2.setupOffer = true;
+    state2.setupMessage = message ?? null;
+    state2.connectionState = "idle";
     setHudVisible(true);
   }
   /** LIV-32: a tenant's areas, from the setup status; null for everyone else. */
   setEditAreas(areas) {
-    state.editAreas = areas && areas.length ? areas : null;
+    state2.editAreas = areas && areas.length ? areas : null;
   }
   setSceneRole(role) {
-    state.sceneRole = role;
-    state.setupOffer = false;
+    state2.sceneRole = role;
+    state2.setupOffer = false;
     if (role !== "host")
-      state.confirmTransfer = null;
+      state2.confirmTransfer = null;
     if (role === "viewer")
-      state.updateNotice = null;
-    if (role !== "host" && role !== "cohost" && state.activePanel === import_shared23.HUDPanelType.ROLES)
-      state.activePanel = null;
-    if (role === "viewer" && state.activePanel === import_shared23.HUDPanelType.RAFFLE)
-      state.activePanel = null;
-    if (role === "viewer" && state.activePanel === import_shared23.HUDPanelType.WIDGETS)
-      state.activePanel = null;
+      state2.updateNotice = null;
+    if (role !== "host" && role !== "cohost" && state2.activePanel === import_shared23.HUDPanelType.ROLES)
+      state2.activePanel = null;
+    if (role === "viewer" && state2.activePanel === import_shared23.HUDPanelType.RAFFLE)
+      state2.activePanel = null;
+    if (role === "viewer" && state2.activePanel === import_shared23.HUDPanelType.WIDGETS)
+      state2.activePanel = null;
   }
   setUpdateNotice(notice) {
-    state.updateNotice = notice;
+    state2.updateNotice = notice;
   }
   setRoles(data) {
-    state.roles = data;
+    state2.roles = data;
   }
   setRolesError(msg) {
-    state.rolesError = msg;
+    state2.rolesError = msg;
   }
   /** Empty the paste-an-address field after a successful add. */
   clearRoleDraft() {
-    state.roleDraftWallet = "";
+    state2.roleDraftWallet = "";
   }
   // --- Presets (called by the createVirvi flow; LIV-84) ---
   setPresets(list, activeId) {
-    state.presets = list;
+    state2.presets = list;
     if (activeId !== void 0)
-      state.activePresetId = activeId;
-    state.presetsLoaded = true;
-    if (state.presetConfirm && !list.some((p) => p.id === state.presetConfirm))
-      state.presetConfirm = null;
+      state2.activePresetId = activeId;
+    state2.presetsLoaded = true;
+    if (state2.presetConfirm && !list.some((p) => p.id === state2.presetConfirm))
+      state2.presetConfirm = null;
   }
   setNextSwitch(next) {
-    state.nextSwitch = next;
+    state2.nextSwitch = next;
   }
   /** The run just skipped from the HUD (null after Undo). */
   setSkipped(skipped) {
-    state.presetSkipped = skipped;
+    state2.presetSkipped = skipped;
   }
   setActivePreset(id) {
-    state.activePresetId = id;
-    if (state.presetConfirm === id)
-      state.presetConfirm = null;
+    state2.activePresetId = id;
+    if (state2.presetConfirm === id)
+      state2.presetConfirm = null;
   }
   // --- Stream panel (called by the createVirvi flow; LIV-53) ---
   setStreams(screens, streams, images = [], community = []) {
-    state.streamScreens = screens;
-    state.streams = streams;
-    state.streamImages = images;
-    state.communityStreams = community;
-    if (state.fallbackEditing && !screens.some((x) => x.id === state.fallbackEditing))
-      state.fallbackEditing = null;
-    state.streamsLoaded = true;
-    state.streamsError = null;
-    if (state.streamPicking && !screens.some((x) => x.id === state.streamPicking))
-      state.streamPicking = null;
-    if (state.offImagePicking && !screens.some((x) => x.id === state.offImagePicking))
-      state.offImagePicking = null;
-    if (state.showingsFor && !screens.some((x) => x.id === state.showingsFor && x.scheduled))
-      state.showingsFor = null;
+    state2.streamScreens = screens;
+    state2.streams = streams;
+    state2.streamImages = images;
+    state2.communityStreams = community;
+    if (state2.fallbackEditing && !screens.some((x) => x.id === state2.fallbackEditing))
+      state2.fallbackEditing = null;
+    state2.streamsLoaded = true;
+    state2.streamsError = null;
+    if (state2.streamPicking && !screens.some((x) => x.id === state2.streamPicking))
+      state2.streamPicking = null;
+    if (state2.offImagePicking && !screens.some((x) => x.id === state2.offImagePicking))
+      state2.offImagePicking = null;
+    if (state2.showingsFor && !screens.some((x) => x.id === state2.showingsFor && x.scheduled))
+      state2.showingsFor = null;
   }
   setStreamsError(msg) {
-    state.streamsError = msg;
+    state2.streamsError = msg;
   }
   setStreamBusy(busy) {
-    state.streamBusy = busy;
+    state2.streamBusy = busy;
   }
   // --- Widgets panel (LIV-158) ---
   setWidgets(widgets) {
-    state.widgets = widgets;
-    if (widgets.length === 0 && state.activePanel === import_shared23.HUDPanelType.WIDGETS)
-      state.activePanel = null;
+    state2.widgets = widgets;
+    if (widgets.length === 0 && state2.activePanel === import_shared23.HUDPanelType.WIDGETS)
+      state2.activePanel = null;
   }
   setWidgetsError(msg) {
-    state.widgetsError = msg;
+    state2.widgetsError = msg;
   }
   setWidgetBusy(busy) {
-    state.widgetBusy = busy;
+    state2.widgetBusy = busy;
   }
   /** A text or date value was saved: clear its draft. */
   widgetSaved(elementId) {
-    const { [elementId]: _gone, ...rest } = state.widgetDrafts;
-    state.widgetDrafts = rest;
-    state.widgetsError = null;
+    const { [elementId]: _gone, ...rest } = state2.widgetDrafts;
+    state2.widgetDrafts = rest;
+    state2.widgetsError = null;
   }
   /** Open a screen's showings list (null shows "Loading…"), or fill it in. */
   setShowings(elementId, showings) {
-    if (state.showingsFor !== elementId)
-      state.showingsNote = null;
-    state.showingsFor = elementId;
-    state.showings = showings;
+    if (state2.showingsFor !== elementId)
+      state2.showingsNote = null;
+    state2.showingsFor = elementId;
+    state2.showings = showings;
   }
   showingsOpenFor() {
-    return state.showingsFor;
+    return state2.showingsFor;
   }
   setShowingsNote(text, error = false) {
-    state.showingsNote = text ? { text, error } : null;
+    state2.showingsNote = text ? { text, error } : null;
   }
   /** A stream or off image was chosen: close the list. */
   streamChosen() {
-    state.streamPicking = null;
-    state.offImagePicking = null;
+    state2.streamPicking = null;
+    state2.offImagePicking = null;
   }
   setPresetsError(msg) {
-    state.presetsError = msg;
+    state2.presetsError = msg;
   }
   setPresetBusy(busy) {
-    state.presetBusy = busy;
+    state2.presetBusy = busy;
   }
   /** A create or rename went through, or a switch was made: close the draft / confirmation. */
   presetDone() {
-    state.presetDraft = null;
-    state.presetConfirm = null;
-    state.presetsError = null;
+    state2.presetDraft = null;
+    state2.presetConfirm = null;
+    state2.presetsError = null;
   }
   // --- The scene's library (Scene Library panel) + layout editing (called by the createVirvi flow) ---
   setMedia(list) {
-    state.media = list;
-    state.mediaLoaded = true;
-    state.mediaFailed = false;
+    state2.media = list;
+    state2.mediaLoaded = true;
+    state2.mediaFailed = false;
   }
   setLayout(list) {
-    state.layout = list;
-    state.layoutLoaded = true;
-    state.layoutFailed = false;
-    if (state.confirmDelete && !list.some((el) => el.id === state.confirmDelete))
-      state.confirmDelete = null;
-    if (state.confirmClear && !list.some((el) => el.id === state.confirmClear && el.copies > 0))
-      state.confirmClear = null;
-    if (state.clicking && !list.some((el) => el.id === state.clicking.elementId))
-      state.clicking = null;
-    if (state.framing && !list.some((el) => el.id === state.framing.elementId))
-      state.framing = null;
+    state2.layout = list;
+    state2.layoutLoaded = true;
+    state2.layoutFailed = false;
+    if (state2.confirmDelete && !list.some((el) => el.id === state2.confirmDelete))
+      state2.confirmDelete = null;
+    if (state2.confirmClear && !list.some((el) => el.id === state2.confirmClear && el.copies > 0))
+      state2.confirmClear = null;
+    if (state2.clicking && !list.some((el) => el.id === state2.clicking.elementId))
+      state2.clicking = null;
+    if (state2.framing && !list.some((el) => el.id === state2.framing.elementId))
+      state2.framing = null;
   }
   /** A frame was saved (LIV-129): close the editor; or it was refused: say why there. */
   frameSaved(error = null) {
     if (error)
-      state.frameError = error;
+      state2.frameError = error;
     else {
-      state.framing = null;
-      state.frameError = null;
+      state2.framing = null;
+      state2.frameError = null;
     }
   }
   /** A click action was saved (LIV-126): close the editor; or it was refused: say why there. */
   clickSaved(error = null) {
     if (error)
-      state.clickError = error;
+      state2.clickError = error;
     else {
-      state.clicking = null;
-      state.clickError = null;
+      state2.clicking = null;
+      state2.clickError = null;
     }
   }
   /** A media / layout refresh failed: stop showing "Loading…" (the error goes to setEditMessage). */
   setLoadFailed(list) {
     if (list === "media") {
-      state.mediaLoaded = true;
-      state.mediaFailed = true;
+      state2.mediaLoaded = true;
+      state2.mediaFailed = true;
     } else {
-      state.layoutLoaded = true;
-      state.layoutFailed = true;
+      state2.layoutLoaded = true;
+      state2.layoutFailed = true;
     }
   }
   /** Mirrors DclEditMode.state (the bar shows while active). */
   setEditMode(s) {
-    state.editMode = s;
+    state2.editMode = s;
   }
   setRenaming(r) {
-    state.renaming = r;
+    state2.renaming = r;
   }
   setUploadView(v) {
-    state.upload = { ...state.upload, ...v };
+    state2.upload = { ...state2.upload, ...v };
   }
   setMissingModels(n) {
-    state.missingModels = n;
+    state2.missingModels = n;
   }
   /** A one-line result for the Assets / Layout panels (null clears it). */
   setEditMessage(text, error = false, action) {
-    state.editMessage = text === null ? null : { text, error, action };
+    state2.editMessage = text === null ? null : { text, error, action };
   }
   setScenes(scenes) {
-    state.userScenes = scenes;
+    state2.userScenes = scenes;
   }
   setCurrentScene(sceneId, sceneName) {
-    state.currentSceneId = sceneId;
-    state.currentSceneName = sceneName;
+    state2.currentSceneId = sceneId;
+    state2.currentSceneName = sceneName;
   }
   // --- HUDRenderer interface ---
   showPanel(panel, panelState) {
-    state.activePanel = panel;
-    state.panelStates.set(panel, panelState);
+    state2.activePanel = panel;
+    state2.panelStates.set(panel, panelState);
   }
   hidePanel(panel) {
-    if (state.activePanel === panel) {
-      state.activePanel = null;
+    if (state2.activePanel === panel) {
+      state2.activePanel = null;
     }
   }
   renderAssetGrid(assets) {
-    state.assets = assets;
+    state2.assets = assets;
   }
   showTransformGizmo(_entity, _mode) {
   }
   hideTransformGizmo() {
   }
   showNotification(notification) {
-    state.notifications = [notification, ...state.notifications].slice(0, 50);
+    state2.notifications = [notification, ...state2.notifications].slice(0, 50);
     setTimeout(() => {
-      state.notifications = state.notifications.filter((n) => n !== notification);
+      state2.notifications = state2.notifications.filter((n) => n !== notification);
     }, 5e3);
   }
   renderBudgetMeter(usage, limits) {
-    state.budgetUsage = usage;
-    state.budgetLimits = limits;
+    state2.budgetUsage = usage;
+    state2.budgetLimits = limits;
   }
   showUpgradePrompt(feature, tier) {
-    state.upgradePrompt = { feature, tier };
+    state2.upgradePrompt = { feature, tier };
   }
   renderWorldStatusGrid(worlds) {
-    state.worlds = worlds;
+    state2.worlds = worlds;
   }
   // --- Raffle tab (LIV-55) ---
   setRaffle(raffle) {
-    state.raffle = raffle;
-    state.raffleLoaded = true;
+    state2.raffle = raffle;
+    state2.raffleLoaded = true;
   }
   setRaffleBusy(busy) {
-    state.raffleBusy = busy;
+    state2.raffleBusy = busy;
   }
   raffleTabOpen() {
-    return state.activePanel === import_shared23.HUDPanelType.RAFFLE;
+    return state2.activePanel === import_shared23.HUDPanelType.RAFFLE;
   }
   /** Draw an overlay (the raffle's, the BEAT card) inside this HUD's tree (one UI root). Adding one twice is a no-op. */
   addOverlay(component) {
@@ -19840,7 +19889,7 @@ var EditInput = class {
       1
       /* PointerEventType.PET_DOWN */
     ));
-    const released2 = !pointerDown || inputSystem2.isTriggered(
+    const released = !pointerDown || inputSystem2.isTriggered(
       0,
       0
       /* PointerEventType.PET_UP */
@@ -19853,19 +19902,19 @@ var EditInput = class {
       clearHudPress();
       if (!claimed) {
         const handle = this.host.press(p.target);
-        if (handle && !p.released && !released2)
+        if (handle && !p.released && !released)
           this.armed = { handle, direction: p.direction };
       }
     }
     if (this.dragging) {
-      if (released2) {
+      if (released) {
         this.dragging = false;
         this.host.release();
       } else {
         this.host.drag(ray, surfaceHit);
       }
     } else if (this.armed) {
-      if (released2) {
+      if (released) {
         this.armed = null;
       } else if (Vector35.dot(this.armed.direction, ray.direction) < DRAG_THRESHOLD_COS) {
         const { handle } = this.armed;
@@ -19876,7 +19925,7 @@ var EditInput = class {
           this.host.drag(ray, surfaceHit);
       }
     } else if (pressed) {
-      this.pendingPress = { target: this.pick(hits), direction: ray.direction, released: released2, frame: hudPress.now };
+      this.pendingPress = { target: this.pick(hits), direction: ray.direction, released, frame: hudPress.now };
     }
     const shiftDown = inputSystem2.isPressed(SHIFT_ACTION);
     if (this.host.mode === "move") {
@@ -20969,8 +21018,8 @@ function startSceneRaffles(virvi, systems, opts) {
         pendingWon = true;
     });
   });
-  virvi.onStateChange((state2) => {
-    if (state2 === "connected")
+  virvi.onStateChange((state3) => {
+    if (state3 === "connected")
       syncMine();
   });
   const clock = new CheckInClock();
@@ -21087,12 +21136,12 @@ function offerLine(b, now) {
   return parts.join(" ");
 }
 function cardView2(beat, now, ui5 = initialBeatUi(false)) {
-  let state2 = beatState(beat, now, ui5);
-  if (state2 === "offer" && ui5.view === "consent")
-    state2 = "consent";
+  let state3 = beatState(beat, now, ui5);
+  if (state3 === "offer" && ui5.view === "consent")
+    state3 = "consent";
   const base = {
-    state: state2,
-    visible: state2 !== "hidden",
+    state: state3,
+    visible: state3 !== "hidden",
     title: beat?.name ?? "",
     test: !!beat?.test,
     line: null,
@@ -21104,20 +21153,20 @@ function cardView2(beat, now, ui5 = initialBeatUi(false)) {
   };
   if (!beat)
     return base;
-  if (state2 === "guest")
+  if (state3 === "guest")
     return { ...base, line: GUEST_LINE2, actions: [{ id: "dismiss", label: "OK" }] };
-  if (state2 === "hidden" || !isVisitorBeat(beat))
+  if (state3 === "hidden" || !isVisitorBeat(beat))
     return base;
-  const v = view(beat, state2, now, base);
+  const v = view(beat, state3, now, base);
   if (stopAllowed(beat, now, ui5) && !v.actions.some((a) => a.id === "stop"))
     v.actions.push({ id: "stop", label: "Stop tracking" });
   if (ui5.busy && v.actions.length)
     return { ...v, line: WORKING_LINE, actions: [] };
   return v;
 }
-function view(beat, state2, now, base) {
+function view(beat, state3, now, base) {
   const c = beat.myClaim;
-  switch (state2) {
+  switch (state3) {
     case "offer":
       return { ...base, line: offerLine(beat, now), actions: [{ id: "track", label: "Track my attendance" }] };
     case "consent":
@@ -21392,12 +21441,12 @@ function startSceneBeats(virvi, systems, opts) {
         dropClaim(beatId);
     }
   );
-  const unsubscribeState = virvi.onStateChange((state2) => {
+  const unsubscribeState = virvi.onStateChange((state3) => {
     if (disposed)
       return;
-    if (state2 === "idle")
+    if (state3 === "idle")
       return dispose();
-    connected = state2 === "connected";
+    connected = state3 === "connected";
     if (!connected || guest)
       return;
     elapsedMs = 0;
@@ -21443,10 +21492,10 @@ function startSceneBeats(virvi, systems, opts) {
     if (!b || guest)
       return;
     const beatId = b.id;
-    const state2 = beatState(b, now(), ui5);
+    const state3 = beatState(b, now(), ui5);
     switch (action) {
       case "track":
-        if (state2 === "offer" && !ui5.busy)
+        if (state3 === "offer" && !ui5.busy)
           setUi({ view: "consent", note: null });
         return;
       case "cancel":
@@ -21454,7 +21503,7 @@ function startSceneBeats(virvi, systems, opts) {
           setUi({ view: "card" });
         return;
       case "confirm":
-        if (state2 !== "offer" || ui5.view !== "consent" || ui5.busy)
+        if (state3 !== "offer" || ui5.view !== "consent" || ui5.busy)
           return;
         setUi({ busy: true });
         return run(() => virvi.trackBeat(beatId), (r) => {
@@ -21477,7 +21526,7 @@ function startSceneBeats(virvi, systems, opts) {
           setUi({ busy: false, note: beatError(err, "stop") });
         }, true);
       case "claim":
-        if (state2 !== "claimable" || ui5.busy)
+        if (state3 !== "claimable" || ui5.busy)
           return;
         setUi({ busy: true, note: null });
         return run(() => virvi.claimBeat(beatId), (r) => {
@@ -21588,10 +21637,10 @@ function giveawayCardView(g, ui5, now = Date.now()) {
   return ui5.kiosks && v.visible ? { ...v, actions: [...v.actions, CLOSE_ACTION] } : v;
 }
 function cardView3(g, ui5, now) {
-  const state2 = giveawayState(g, ui5, now);
+  const state3 = giveawayState(g, ui5, now);
   const base = {
-    state: state2,
-    visible: state2 !== "hidden",
+    state: state3,
+    visible: state3 !== "hidden",
     title: g?.name ?? "",
     test: !!g?.test,
     line: null,
@@ -21600,22 +21649,22 @@ function cardView3(g, ui5, now) {
     actions: [],
     note: ui5.note
   };
-  if (state2 === "unavailable")
+  if (state3 === "unavailable")
     return { ...base, title: "Giveaway", test: false, line: UNAVAILABLE_LINE, note: null };
   if (!g)
     return base;
-  if (state2 === "guest")
+  if (state3 === "guest")
     return { ...base, line: `Connect a wallet to claim ${g.name}.` };
-  if (state2 === "hidden" || !isVisitorGiveaway(g))
+  if (state3 === "hidden" || !isVisitorGiveaway(g))
     return base;
-  const v = view2(g, state2, ui5, now, base);
+  const v = view2(g, state3, ui5, now, base);
   if (ui5.busy && v.actions.length)
     return { ...v, line: WORKING_LINE, actions: [] };
   return v;
 }
-function view2(g, state2, ui5, now, base) {
+function view2(g, state3, ui5, now, base) {
   const c = g.claim;
-  switch (state2) {
+  switch (state3) {
     case "consent": {
       const yours = ui5.wallet ? `your wallet ${(0, import_shared27.shortWallet)(ui5.wallet)}` : "your wallet";
       return {
@@ -21856,12 +21905,12 @@ function startSceneGiveaways(virvi, systems, opts) {
         dropClaim(giveawayId);
     }
   );
-  const unsubscribeState = virvi.onStateChange((state2) => {
+  const unsubscribeState = virvi.onStateChange((state3) => {
     if (disposed)
       return;
-    if (state2 === "idle")
+    if (state3 === "idle")
       return dispose();
-    connected = state2 === "connected";
+    connected = state3 === "connected";
     if (!connected || guest)
       return;
     elapsedMs = 0;
@@ -21920,10 +21969,10 @@ function startSceneGiveaways(virvi, systems, opts) {
     if (disposed || guest || !g || ui5.busy)
       return;
     const id = g.id;
-    const state2 = giveawayState(g, ui5, now());
+    const state3 = giveawayState(g, ui5, now());
     switch (action) {
       case "agree":
-        if (state2 !== "consent")
+        if (state3 !== "consent")
           return;
         setUi({ busy: true, note: null });
         return run(() => virvi.trackGiveaway(id), (r) => {
@@ -21932,7 +21981,7 @@ function startSceneGiveaways(virvi, systems, opts) {
           setUi({ busy: false, note: null });
         }, (err) => setUi({ busy: false, note: giveawayError(err) }), true);
       case "claim":
-        if (state2 !== "ready")
+        if (state3 !== "ready")
           return;
         setUi({ busy: true, note: null });
         return run(() => virvi.claimGiveaway(id), (r) => {
@@ -22225,6 +22274,7 @@ function hudUpdateNotice(status, current = import_shared30.DCL_HUD_VERSION, dist
 
 // ../adapter-dcl/dist/index.js
 init_analytics();
+init_scene_runtime();
 init_placements();
 var str = (v) => typeof v === "string" && v ? v : void 0;
 var OWNER_CHECK_BACKOFF_MS = [1e4, 2e4, 4e4, 8e4];
@@ -22287,12 +22337,15 @@ function placementInFrontOfPlayer(kind) {
     scale: kind === "image" ? { x: 2, y: 2, z: 1 } : { x: 1, y: 1, z: 1 }
   };
 }
-var started6 = false;
 function virviStarted() {
-  return started6;
+  return sceneRuntime().instance !== null;
 }
-async function createVirvi(config) {
-  started6 = true;
+function createVirvi(config) {
+  if (virviStarted())
+    console.log("[Virvi] Virvi is already running in this scene; using it. Call createVirvi once.");
+  return shareOne(() => startVirvi(config));
+}
+async function startVirvi(config) {
   const adapter = new DclAdapter();
   const virvi = new import_core3.Virvi(adapter);
   if (config?.analytics !== false) {
@@ -22313,8 +22366,8 @@ async function createVirvi(config) {
       const r = new DclHUDRenderer(config?.hudIconSrc);
       r.init();
       r.updateConnectionState("idle");
-      virvi.onStateChange((state2, detail) => {
-        r.updateConnectionState(state2, detail);
+      virvi.onStateChange((state3, detail) => {
+        r.updateConnectionState(state3, detail);
       });
       r.setMissingModels(virvi.missingModels());
       virvi.onModelsMissing((n) => r.setMissingModels(n));
@@ -22433,10 +22486,10 @@ async function createVirvi(config) {
     let editAreas = null;
     let offLibrary = [];
     let roomUp = false;
-    virvi.onStateChange((state2) => {
-      if (state2 === "connected")
+    virvi.onStateChange((state3) => {
+      if (state3 === "connected")
         roomUp = true;
-      else if (state2 === "connecting" || state2 === "error" || state2 === "idle")
+      else if (state3 === "connecting" || state3 === "error" || state3 === "idle")
         roomUp = false;
     });
     virvi.events.on("connection_lost", () => {
@@ -23271,6 +23324,15 @@ var VirviManagerCore = class {
     return this.virvi !== null;
   }
 };
+var normPath = (p) => p.replace(/\\/g, "/").replace(/^\.?\//, "").toLowerCase();
+function isOwnBeacon(hostSrc, beaconSrc) {
+  if (!hostSrc) return false;
+  const host = normPath(hostSrc);
+  const own = normPath(beaconSrc);
+  if (host === own) return true;
+  const tail = own.split("/").slice(-2).join("/");
+  return tail.includes("/") && host.endsWith(`/${tail}`);
+}
 function startManager(host, opts, deps2) {
   deps2.beacon(host, { src: opts.beaconSrc, visible: opts.showBeacon ?? false });
   const active = deps2.registry.active;
@@ -23280,18 +23342,13 @@ function startManager(host, opts, deps2) {
   }
   const core = new VirviManagerCore(opts, deps2);
   deps2.registry.active = core;
-  if (deps2.virviStarted()) {
-    deps2.log("[Virvi Manager] This scene's code already started Virvi, so this Virvi Manager doesn't start it again.");
-    return core;
-  }
   if (opts.autoConnect ?? true) void core.connect();
   return core;
 }
 
 // src/index.ts
-var registry = { active: null };
 function beacon(host, o) {
-  if (o.src && GltfContainer5.getOrNull(host)?.src === o.src) {
+  if (o.src && isOwnBeacon(GltfContainer5.getOrNull(host)?.src, o.src)) {
     VisibilityComponent.createOrReplace(host, { visible: o.visible });
     return;
   }
@@ -23301,10 +23358,12 @@ function beacon(host, o) {
   MeshRenderer5.setBox(child);
 }
 var deps = {
-  registry,
+  // Scene-global: every copy of Virvi in the scene (npm and the item's bundle) shares one manager
+  get registry() {
+    return sceneRuntime();
+  },
   createVirvi: (config) => createVirvi(config),
   placeDeployedModels,
-  virviStarted,
   setHudVisible,
   isHudVisible,
   beacon,
