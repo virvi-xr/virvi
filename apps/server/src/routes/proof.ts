@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
+import type { VirviProofArtifact, VirviProofV2PqSignature } from '@virvixr/proof-verify'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { identities } from '../db/schema.js'
@@ -17,9 +18,11 @@ import {
   exportIdentityArchive,
   finishCredentialEnrollment,
   finishIdentityCreation,
+  finishPqCredentialEnrollment,
   finishRecoveryCompletion,
   finishStepUp,
   getLiveChallenge,
+  getPqCredentialVault,
   getProofArtifactByShortCode,
   getPublicKeyManifest,
   getPublicProfile,
@@ -37,12 +40,14 @@ import {
   startExternalBinding,
   startIdentityCreation,
   startLiveChallengeResponse,
+  startPqCredentialEnrollment,
   startQuickProof,
   startRecoveryChallenge,
   startRecoveryCompletion,
   startRecoveryMethodEnrollment,
   startStepUp,
   updateIdentityProfile,
+  updatePqCredentialVault,
   updateSecurityPolicy,
   uploadIdentityMedia,
   verifyProofServerAssisted,
@@ -176,6 +181,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       recipient?: unknown
       description?: unknown
       ttlSeconds?: unknown
+      requirePostQuantum?: unknown
     }
   }>(
     '/challenges',
@@ -190,6 +196,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           recipient: body.recipient,
           description: body.description,
           ttlSeconds: body.ttlSeconds,
+          requirePostQuantum: body.requirePostQuantum,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -214,14 +221,27 @@ export default async function proofRoutes(app: FastifyInstance) {
     },
   )
 
-  app.post<{ Params: { challengeCode: string } }>(
+  app.post<{
+    Params: { challengeCode: string }
+    Body: {
+      version?: unknown
+      signatureType?: unknown
+      webauthnCredentialId?: unknown
+      pqCredentialId?: unknown
+    }
+  }>(
     '/challenges/:challengeCode/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
     async (request, reply) => {
       try {
+        const body = request.body ?? {}
         const result = await startLiveChallengeResponse({
           userId: request.user.id,
           challengeCode: request.params.challengeCode,
+          version: body.version,
+          signatureType: body.signatureType,
+          webauthnCredentialId: body.webauthnCredentialId,
+          pqCredentialId: body.pqCredentialId,
         })
         return reply.send(result)
       } catch (err) {
@@ -232,7 +252,11 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { challengeCode: string }
-    Body: { ceremonyId?: string; response?: AuthenticationResponseJSON }
+    Body: {
+      ceremonyId?: string
+      response?: AuthenticationResponseJSON
+      pqSignatures?: VirviProofV2PqSignature[]
+    }
   }>(
     '/challenges/:challengeCode/respond',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -243,7 +267,8 @@ export default async function proofRoutes(app: FastifyInstance) {
           userId: request.user.id,
           challengeCode: request.params.challengeCode,
           ceremonyId: body.ceremonyId ?? '',
-          response: body.response as AuthenticationResponseJSON,
+          response: body.response,
+          pqSignatures: Array.isArray(body.pqSignatures) ? body.pqSignatures : undefined,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -258,6 +283,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       expectedChallenge?: string
       expectedIdentity?: string
       expectedRecipient?: string
+      requirePostQuantum?: unknown
     }
   }>(
     '/proofs/verify',
@@ -268,10 +294,11 @@ export default async function proofRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'invalid_input', message: 'proof is required' })
       }
       const result = await verifyProofServerAssisted({
-        proof: body.proof as string,
+        proof: body.proof as string | VirviProofArtifact,
         expectedChallenge: typeof body.expectedChallenge === 'string' ? body.expectedChallenge : undefined,
         expectedIdentity: typeof body.expectedIdentity === 'string' ? body.expectedIdentity : undefined,
         expectedRecipient: typeof body.expectedRecipient === 'string' ? body.expectedRecipient : undefined,
+        requirePostQuantum: body.requirePostQuantum === true,
       })
       return reply.send(result)
     },
@@ -453,6 +480,118 @@ export default async function proofRoutes(app: FastifyInstance) {
     },
   )
 
+  // ── Post-Quantum Credential Enrollment & Opaque Seed Vault (Virvi Proof v2) ──
+
+  app.post<{
+    Params: { id: string }
+    Body: { stepUpToken?: string; label?: unknown; algorithm?: unknown }
+  }>(
+    '/identities/:id/credentials/pq/options',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await startPqCredentialEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          stepUpToken: body.stepUpToken ?? '',
+          label: body.label,
+          algorithm: body.algorithm,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string }
+    Body: {
+      ceremonyId?: string
+      stepUpToken?: string
+      algorithm?: unknown
+      publicKeyRaw?: unknown
+      proofOfPossessionSignature?: unknown
+      encryptedSeedVault?: unknown
+      label?: unknown
+    }
+  }>(
+    '/identities/:id/credentials/pq/verify',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await finishPqCredentialEnrollment({
+          userId: request.user.id,
+          identityId: request.params.id,
+          ceremonyId: body.ceremonyId ?? '',
+          stepUpToken: body.stepUpToken ?? '',
+          algorithm: body.algorithm,
+          publicKeyRaw: body.publicKeyRaw,
+          proofOfPossessionSignature: body.proofOfPossessionSignature,
+          encryptedSeedVault: body.encryptedSeedVault,
+          label: body.label,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { id: string; credentialId: string } }>(
+    '/identities/:id/credentials/:credentialId/vault',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.credentialId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or credential not found' })
+      }
+      try {
+        const result = await getPqCredentialVault({
+          userId: request.user.id,
+          identityId: request.params.id,
+          credentialId: request.params.credentialId,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.put<{
+    Params: { id: string; credentialId: string }
+    Body: { stepUpToken?: string; encryptedSeedVault?: unknown }
+  }>(
+    '/identities/:id/credentials/:credentialId/vault',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id) || !UUID_RE.test(request.params.credentialId)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Identity or credential not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await updatePqCredentialVault({
+          userId: request.user.id,
+          identityId: request.params.id,
+          credentialId: request.params.credentialId,
+          stepUpToken: body.stepUpToken ?? '',
+          encryptedSeedVault: body.encryptedSeedVault ?? null,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
   app.post<{
     Params: { id: string; credentialId: string }
     Body: { stepUpToken?: string; reason?: unknown; archive?: unknown }
@@ -573,6 +712,10 @@ export default async function proofRoutes(app: FastifyInstance) {
       description?: unknown
       ttlSeconds?: unknown
       createShortLink?: unknown
+      version?: unknown
+      signatureType?: unknown
+      webauthnCredentialId?: unknown
+      pqCredentialId?: unknown
     }
   }>(
     '/quick/options',
@@ -592,6 +735,10 @@ export default async function proofRoutes(app: FastifyInstance) {
           description: body.description,
           ttlSeconds: body.ttlSeconds,
           createShortLink: body.createShortLink,
+          version: body.version,
+          signatureType: body.signatureType,
+          webauthnCredentialId: body.webauthnCredentialId,
+          pqCredentialId: body.pqCredentialId,
         })
         return reply.send(result)
       } catch (err) {
@@ -601,7 +748,11 @@ export default async function proofRoutes(app: FastifyInstance) {
   )
 
   app.post<{
-    Body: { ceremonyId?: string; response?: AuthenticationResponseJSON }
+    Body: {
+      ceremonyId?: string
+      response?: AuthenticationResponseJSON
+      pqSignatures?: VirviProofV2PqSignature[]
+    }
   }>(
     '/quick/complete',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -611,7 +762,8 @@ export default async function proofRoutes(app: FastifyInstance) {
         const result = await completeQuickProof({
           userId: request.user.id,
           ceremonyId: body.ceremonyId ?? '',
-          response: body.response as AuthenticationResponseJSON,
+          response: body.response,
+          pqSignatures: Array.isArray(body.pqSignatures) ? body.pqSignatures : undefined,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -798,6 +950,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       requireMultiFactorForHighAssurance?: unknown
       recoveryHoldHours?: unknown
       notifyOnSecurityEvents?: unknown
+      requirePostQuantumProofs?: unknown
     }
   }>(
     '/identities/:id/policy',
@@ -817,6 +970,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           requireMultiFactorForHighAssurance: body.requireMultiFactorForHighAssurance,
           recoveryHoldHours: body.recoveryHoldHours,
           notifyOnSecurityEvents: body.notifyOnSecurityEvents,
+          requirePostQuantumProofs: body.requirePostQuantumProofs,
         })
         return reply.send(result)
       } catch (err) {
@@ -886,6 +1040,7 @@ export default async function proofRoutes(app: FastifyInstance) {
       signature?: unknown
       pqAlgorithm?: unknown
       pqPublicKey?: unknown
+      pqSignature?: unknown
     }
   }>(
     '/identities/:id/recovery-methods/complete',
@@ -908,6 +1063,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           signature: body.signature,
           pqAlgorithm: body.pqAlgorithm,
           pqPublicKey: body.pqPublicKey,
+          pqSignature: body.pqSignature,
         })
         return reply.status(201).send(result)
       } catch (err) {
@@ -972,7 +1128,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string }
-    Body: { ceremonyId?: string; signature?: unknown; reason?: unknown }
+    Body: { ceremonyId?: string; signature?: unknown; pqSignature?: unknown; reason?: unknown }
   }>(
     '/identities/:id/recovery/initiate',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -987,6 +1143,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           identityId: request.params.id,
           ceremonyId: body.ceremonyId ?? '',
           signature: body.signature,
+          pqSignature: body.pqSignature,
           reason: body.reason,
         })
         return reply.status(201).send(result)
@@ -1024,7 +1181,7 @@ export default async function proofRoutes(app: FastifyInstance) {
 
   app.post<{
     Params: { id: string; requestId: string }
-    Body: { signature?: unknown; label?: unknown }
+    Body: { signature?: unknown; pqSignature?: unknown; label?: unknown }
   }>(
     '/identities/:id/recovery/:requestId/complete/options',
     { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
@@ -1039,6 +1196,7 @@ export default async function proofRoutes(app: FastifyInstance) {
           identityId: request.params.id,
           requestId: request.params.requestId,
           signature: body.signature,
+          pqSignature: body.pqSignature,
           label: body.label,
         })
         return reply.send(result)

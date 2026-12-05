@@ -1,5 +1,6 @@
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto'
 import { zipSync, strToU8 } from 'fflate'
+import { PQ_ALGORITHM_LENGTHS, base64UrlToBytes, isAllowedPqAlgorithm, type AllowedPqAlgorithm } from '@virvixr/proof-verify'
 import { canonicalJson, sha384Hex } from './canonical.js'
 import { notify } from '../notifications/notifications.js'
 import { sendEmail } from '../services/email.js'
@@ -7,7 +8,7 @@ import { sendEmail } from '../services/email.js'
 export type RecoveryKeyAlgorithm = 'Ed25519' | 'ES384' | 'ES256'
 
 export const ALLOWED_RECOVERY_ALGORITHMS = new Set<RecoveryKeyAlgorithm>(['Ed25519', 'ES384', 'ES256'])
-export const ALLOWED_PQ_ALGORITHMS = new Set(['ML-DSA-87', 'ML-DSA-65'])
+export const ALLOWED_PQ_ALGORITHMS = new Set<AllowedPqAlgorithm>(['ML-DSA-87', 'ML-DSA-65'])
 
 export const MIN_RECOVERY_HOLD_HOURS = 24
 export const DEFAULT_RECOVERY_HOLD_HOURS = 48
@@ -18,6 +19,7 @@ const ZERO_AAGUID = '00000000-0000-0000-0000-000000000000'
 export interface FactorCredentialInput {
   id: string
   label: string
+  kind?: string
   status: 'active' | 'revoked'
   storageClass: 'device_bound' | 'synced' | 'unknown'
   aaguid: string
@@ -43,10 +45,12 @@ export interface IndependentFactorBucket {
 export interface FactorIndependenceSummary {
   independentFactorCount: number
   activeCredentialCount: number
+  activePqCredentialCount: number
   activeRecoveryMethodCount: number
   deviceBoundCredentialCount: number
   syncedCredentialCount: number
   hasDeviceBoundKey: boolean
+  hasPostQuantumKey: boolean
   hasOfflineRecoveryKit: boolean
   canEnableMultiFactor: boolean
   collapsedSyncedWarning: string | null
@@ -88,7 +92,11 @@ export function analyzeIndependentFactors(
   credentials: FactorCredentialInput[],
   recoveryMethods: FactorRecoveryInput[],
 ): FactorIndependenceSummary {
-  const activeCreds = credentials.filter((c) => c.status === 'active')
+  // Only WebAuthn hardware/passkey credentials count toward independent WebAuthn step-up factor buckets.
+  // PQ companion keys (kind === 'pq_mldsa') provide post-quantum cryptographic strength rather than a second
+  // independent WebAuthn authentication factor.
+  const activeCreds = credentials.filter((c) => c.status === 'active' && (!c.kind || c.kind === 'webauthn'))
+  const activePqCreds = credentials.filter((c) => c.status === 'active' && c.kind === 'pq_mldsa')
   const activeRecovery = recoveryMethods.filter((r) => r.status === 'active')
 
   const bucketMap = new Map<string, IndependentFactorBucket>()
@@ -155,10 +163,12 @@ export function analyzeIndependentFactors(
   return {
     independentFactorCount,
     activeCredentialCount: activeCreds.length,
+    activePqCredentialCount: activePqCreds.length,
     activeRecoveryMethodCount: activeRecovery.length,
     deviceBoundCredentialCount: deviceBoundCount,
     syncedCredentialCount: syncedCount,
     hasDeviceBoundKey,
+    hasPostQuantumKey: activePqCreds.length > 0,
     hasOfflineRecoveryKit,
     canEnableMultiFactor: independentSigningBuckets >= 2,
     collapsedSyncedWarning: collapsedBucket
@@ -228,17 +238,28 @@ export function validateRecoveryPublicKeyJwk(params: {
     throw new Error('publicKeyJwk could not be parsed as a valid cryptographic public key')
   }
 
-  let pqAlgorithm: string | null = null
+  let pqAlgorithm: AllowedPqAlgorithm | null = null
   let pqPublicKey: string | null = null
   if (params.pqAlgorithm !== undefined && params.pqAlgorithm !== null && params.pqAlgorithm !== '') {
-    if (typeof params.pqAlgorithm !== 'string' || !ALLOWED_PQ_ALGORITHMS.has(params.pqAlgorithm)) {
+    if (!isAllowedPqAlgorithm(params.pqAlgorithm)) {
       throw new Error('pqAlgorithm must be ML-DSA-87 or ML-DSA-65 when provided')
     }
-    if (typeof params.pqPublicKey !== 'string' || !/^[A-Za-z0-9_-]{64,16384}$/.test(params.pqPublicKey)) {
+    if (typeof params.pqPublicKey !== 'string' || !params.pqPublicKey.trim()) {
+      throw new Error('pqPublicKey must be valid base64url FIPS 204 key material when pqAlgorithm is set')
+    }
+    const trimmedPq = params.pqPublicKey.trim()
+    let pqBytes: Uint8Array
+    try {
+      pqBytes = base64UrlToBytes(trimmedPq)
+    } catch {
       throw new Error('pqPublicKey must be valid base64url key material when pqAlgorithm is set')
     }
+    const expectedPqLen = PQ_ALGORITHM_LENGTHS[params.pqAlgorithm].publicKey
+    if (pqBytes.byteLength !== expectedPqLen) {
+      throw new Error(`${params.pqAlgorithm} pqPublicKey must be exactly ${expectedPqLen} bytes (got ${pqBytes.byteLength})`)
+    }
     pqAlgorithm = params.pqAlgorithm
-    pqPublicKey = params.pqPublicKey
+    pqPublicKey = trimmedPq
   }
 
   const keyFingerprint = sha384Hex(

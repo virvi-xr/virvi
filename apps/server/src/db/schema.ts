@@ -3898,19 +3898,39 @@ export const identities = pgTable('identities', {
   ownerIdx: index('identities_owner_idx').on(t.ownerUserId),
 }))
 
+export interface PqEncryptedSeedVault {
+  version: 1
+  kdf: 'webauthn-prf-hkdf-sha384' | 'pbkdf2-sha384'
+  cipher: 'aes-256-gcm'
+  /** Base64url salt used for WebAuthn PRF input or PBKDF2 derivation (16-64 bytes). */
+  salt: string
+  /** Base64url 12-byte AES-256-GCM IV. */
+  iv: string
+  /** Base64url AES-256-GCM ciphertext + auth tag of the 32-byte ML-DSA seed (never plaintext). */
+  ciphertext: string
+  /** Optional WebAuthn credential ID (base64url) whose PRF output unwraps this vault. */
+  wrappingCredentialId?: string
+  /** PBKDF2 iteration count (required and >= 310000 when kdf === 'pbkdf2-sha384'). */
+  iterations?: number
+}
+
 export const identityCredentials = pgTable('identity_credentials', {
   id: uuid('id').primaryKey().defaultRandom(),
   identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
-  /** Base64url WebAuthn credential ID (or future standalone key ID). */
+  /** Base64url WebAuthn credential ID or PQ credential ID (`pq_<uuid>`). */
   credentialId: text('credential_id').notNull().unique(),
   label: text('label').notNull(),
-  kind: text('kind').$type<'webauthn' | 'ed25519' | 'ml_dsa_87' | 'hybrid_ed25519_mldsa87'>().notNull().default('webauthn'),
+  kind: text('kind').$type<'webauthn' | 'pq_mldsa' | 'ed25519' | 'ml_dsa_87' | 'hybrid_ed25519_mldsa87'>().notNull().default('webauthn'),
   algorithm: text('algorithm').notNull(),
-  /** Unbounded base64url public key material (COSE for WebAuthn; supports 2-5 KB PQ keys). */
+  /** Unbounded base64url public key material (COSE for WebAuthn; empty for standalone PQ keys). */
   publicKeyCose: text('public_key_cose').notNull(),
-  /** Standard JWK representation for independent verification & public key manifests. */
+  /** Standard JWK representation for WebAuthn credentials in public key manifests. */
   publicKeyJwk: jsonb('public_key_jwk').$type<Record<string, unknown>>(),
-  /** SHA-384 hex digest of `publicKeyCose`. */
+  /** Base64url-encoded raw FIPS 204 ML-DSA public key bytes (1952B for ML-DSA-65, 2592B for ML-DSA-87). */
+  publicKeyRaw: text('public_key_raw'),
+  /** Opaque client-side encrypted seed backup (WebAuthn PRF or passphrase AES-256-GCM). NEVER exposed publicly. */
+  encryptedSeedVault: jsonb('encrypted_seed_vault').$type<PqEncryptedSeedVault | null>(),
+  /** SHA-384 hex digest of `publicKeyCose` (WebAuthn) or canonical PQ key envelope (ML-DSA). */
   keyFingerprint: text('key_fingerprint').notNull(),
   aaguid: text('aaguid').notNull().default('00000000-0000-0000-0000-000000000000'),
   backupEligible: boolean('backup_eligible').notNull().default(false),
@@ -3960,6 +3980,13 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
   payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
   /** Preserved WebAuthn or PQ/hybrid cryptographic assertion authorizing this event. */
   assertion: jsonb('assertion').$type<Record<string, unknown>>(),
+  /** Optional FIPS 204 ML-DSA signature over the canonical continuity log event (manifest v2). */
+  pqSignature: jsonb('pq_signature').$type<{
+    credentialId: string
+    algorithm: 'ML-DSA-65' | 'ML-DSA-87'
+    keyFingerprint: string
+    signature: string
+  } | null>(),
   /** SHA-384 hex digest of the preceding event (`null` for `seq = 1`). */
   prevEventHash: text('prev_event_hash'),
   /** SHA-384 hex digest over canonical event envelope + `prevEventHash`. */
@@ -3978,6 +4005,7 @@ export const identityWebauthnCeremonies = pgTable('identity_webauthn_ceremonies'
     | 'identity_create'
     | 'step_up'
     | 'credential_enroll'
+    | 'pq_credential_enroll'
     | 'quick_proof'
     | 'live_challenge'
     | 'binding_verify'
@@ -4038,6 +4066,8 @@ export const identityChallenges = pgTable('identity_challenges', {
   /** >=256-bit CSPRNG nonce bound into VirviProofV1.challenge. */
   nonce: text('nonce').notNull(),
   context: jsonb('context').$type<{ platform?: string; recipient?: string; description?: string; url?: string }>().notNull().default({}),
+  /** When true, responding to this live challenge requires a Virvi Proof v2 post-quantum or hybrid proof. */
+  requirePostQuantum: boolean('require_post_quantum').notNull().default(false),
   status: text('status').$type<'pending' | 'fulfilled' | 'expired'>().notNull().default('pending'),
   proofArtifact: jsonb('proof_artifact').$type<Record<string, unknown>>(),
   proofShortCode: text('proof_short_code'),
@@ -4101,6 +4131,8 @@ export const identitySecurityPolicies = pgTable('identity_security_policies', {
   /** Minimum hold period in hours before an offline recovery request can enroll a new key (24..168, default 48). */
   recoveryHoldHours: integer('recovery_hold_hours').notNull().default(48),
   notifyOnSecurityEvents: boolean('notify_on_security_events').notNull().default(true),
+  /** When true, new Quick Proofs and Live Challenge responses require Virvi Proof v2 post-quantum hybrid/PQ signing. */
+  requirePostQuantumProofs: boolean('require_post_quantum_proofs').notNull().default(false),
   updatedByCredentialId: uuid('updated_by_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

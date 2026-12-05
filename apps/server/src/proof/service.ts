@@ -14,12 +14,21 @@ import {
 import { isoBase64URL } from '@simplewebauthn/server/helpers'
 import {
   base64UrlToBytes,
+  bytesToBase64Url,
   computeProofChallengeV1,
+  computeProofPayloadV2,
   encodeProofFragment,
+  isAllowedPqAlgorithm,
   verifyProof,
+  type AllowedPqAlgorithm,
+  type AllowedVerificationAlgorithm,
   type PublicKeyManifestV1,
+  type VirviProofArtifact,
   type VirviProofContext,
   type VirviProofV1,
+  type VirviProofV2,
+  type VirviProofV2PqSignature,
+  type VirviProofV2SignatureTarget,
 } from '@virvixr/proof-verify'
 import { db } from '../db/connection.js'
 import {
@@ -44,12 +53,20 @@ import {
   analyzeIndependentFactors,
   areCredentialsIndependent,
   buildIdentityExportZip,
+  buildRecoverySigningBytes,
   dispatchProofSecurityAlert,
   validateRecoveryPublicKeyJwk,
   verifyRecoveryKeySignature,
   type RecoveryKeyAlgorithm,
   type RecoverySigningEnvelope,
 } from './recovery.js'
+import {
+  PROOF_V2_PQ_ENROLL_DOMAIN,
+  PROOF_V2_RECOVERY_DOMAIN,
+  validateEncryptedSeedVault,
+  validatePqPublicKeyAndProofOfPossession,
+  verifyPqRecoverySignature,
+} from './pq.js'
 import {
   buildSiweBindingMessage,
   expectedDnsTxtValue,
@@ -96,6 +113,7 @@ const RESUMABLE_BINDING_KINDS = new Set<BindingKind>(['x', 'github', 'dns', 'web
 export type StepUpAction =
   | 'credential_enroll'
   | 'credential_revoke'
+  | 'pq_vault_update'
   | 'profile_update'
   | 'binding_add'
   | 'binding_revoke'
@@ -256,15 +274,20 @@ async function appendSecurityEvent(
   return created
 }
 
+function credentialRefFor(c: { id: string; kind: string }): string {
+  return c.kind === 'pq_mldsa' ? `pq_${c.id}` : `cred_${c.id}`
+}
+
 function formatPublicCredential(c: typeof identityCredentials.$inferSelect) {
   return {
     id: c.id,
-    reference: `cred_${c.id}`,
+    reference: credentialRefFor(c),
     label: c.label,
     kind: c.kind,
     algorithm: c.algorithm,
     publicKeyCose: c.publicKeyCose,
     publicKeyJwk: c.publicKeyJwk,
+    publicKeyRaw: c.publicKeyRaw ?? null,
     keyFingerprint: c.keyFingerprint,
     shortKeyFingerprint: formatShortFingerprint(c.keyFingerprint),
     aaguid: c.aaguid,
@@ -284,6 +307,15 @@ function formatPublicCredential(c: typeof identityCredentials.$inferSelect) {
   }
 }
 
+function formatOwnerCredential(c: typeof identityCredentials.$inferSelect) {
+  return {
+    ...formatPublicCredential(c),
+    hasEncryptedSeedVault: Boolean(c.encryptedSeedVault),
+    vaultKdf: c.encryptedSeedVault?.kdf ?? null,
+    vaultWrappingCredentialId: c.encryptedSeedVault?.wrappingCredentialId ?? null,
+  }
+}
+
 function formatPublicEvent(e: typeof identitySecurityEvents.$inferSelect) {
   return {
     id: e.id,
@@ -296,6 +328,7 @@ function formatPublicEvent(e: typeof identitySecurityEvents.$inferSelect) {
     eventHash: e.eventHash,
     occurredAt: e.occurredAt.toISOString(),
     hasAssertion: e.assertion !== null,
+    ...(e.pqSignature ? { pqSignature: e.pqSignature } : {}),
   }
 }
 
@@ -672,6 +705,7 @@ export async function startStepUp(params: {
     ![
       'credential_enroll',
       'credential_revoke',
+      'pq_vault_update',
       'profile_update',
       'binding_add',
       'binding_revoke',
@@ -687,16 +721,17 @@ export async function startStepUp(params: {
   }
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
 
-  const activeCreds = await db
+  const allActiveCreds = await db
     .select()
     .from(identityCredentials)
     .where(
       and(
         eq(identityCredentials.identityId, identity.id),
         eq(identityCredentials.status, 'active'),
-        eq(identityCredentials.kind, 'webauthn'),
       ),
     )
+
+  const activeCreds = allActiveCreds.filter((c) => c.kind === 'webauthn')
 
   if (activeCreds.length === 0) {
     throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn credentials')
@@ -706,15 +741,26 @@ export async function startStepUp(params: {
     if (!params.targetCredentialId) {
       throw new ProofError(400, 'invalid_input', 'targetCredentialId is required for credential_revoke')
     }
-    if (activeCreds.length <= 1) {
+    const target = allActiveCreds.find((c) => c.id === params.targetCredentialId)
+    if (!target) {
+      throw new ProofError(404, 'credential_not_found', 'Target active credential not found on this identity')
+    }
+    if (target.kind === 'webauthn' && activeCreds.length <= 1) {
       throw new ProofError(
         409,
         'last_active_credential',
-        'Cannot revoke the last active credential on an identity. Enroll another credential first.',
+        'Cannot revoke the last active WebAuthn credential on an identity. Enroll another credential first.',
       )
     }
-    if (!activeCreds.some((c) => c.id === params.targetCredentialId)) {
-      throw new ProofError(404, 'credential_not_found', 'Target active credential not found on this identity')
+  }
+
+  if (params.action === 'pq_vault_update') {
+    if (!params.targetCredentialId) {
+      throw new ProofError(400, 'invalid_input', 'targetCredentialId is required for pq_vault_update')
+    }
+    const target = allActiveCreds.find((c) => c.id === params.targetCredentialId && c.kind === 'pq_mldsa')
+    if (!target) {
+      throw new ProofError(404, 'credential_not_found', 'Target active PQ credential not found on this identity')
     }
   }
 
@@ -1055,6 +1101,7 @@ async function loadIdentityPolicy(identityId: string, executor: typeof db | DbTx
     requireMultiFactorForHighAssurance: row?.requireMultiFactorForHighAssurance ?? false,
     recoveryHoldHours: row?.recoveryHoldHours ?? DEFAULT_RECOVERY_HOLD_HOURS,
     notifyOnSecurityEvents: row?.notifyOnSecurityEvents ?? true,
+    requirePostQuantumProofs: row?.requirePostQuantumProofs ?? false,
     updatedAt: row?.updatedAt?.toISOString() ?? null,
   }
 }
@@ -1407,7 +1454,321 @@ export async function finishCredentialEnrollment(params: {
   }
 }
 
-// ── 4. Credential Revocation (Requires Step-Up, Never Last Credential) ─────
+// ── 3b. Post-Quantum Credential Enrollment (FIPS 204 ML-DSA + Opaque Seed Vault) ──
+
+export async function startPqCredentialEnrollment(params: {
+  userId: string
+  identityId: string
+  stepUpToken: string
+  label?: unknown
+  algorithm?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.stepUpToken || typeof params.stepUpToken !== 'string') {
+    throw new ProofError(
+      403,
+      'step_up_required',
+      'Fresh WebAuthn user verification from an existing credential is required before enrolling a post-quantum key',
+    )
+  }
+
+  const requestedAlg = params.algorithm ?? 'ML-DSA-65'
+  if (!isAllowedPqAlgorithm(requestedAlg)) {
+    throw new ProofError(400, 'invalid_input', 'PQ algorithm must be "ML-DSA-65" or "ML-DSA-87"')
+  }
+  const algorithm: AllowedPqAlgorithm = requestedAlg
+  const label = cleanText(params.label, 80, 'label', false) || `Post-Quantum Key (${algorithm})`
+
+  // Pre-check that stepUpToken is valid and unconsumed (consumed atomically on finish)
+  const tokenHash = sha384Hex(params.stepUpToken)
+  const [stepUpRow] = await db
+    .select()
+    .from(identityWebauthnCeremonies)
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.stepUpTokenHash, tokenHash),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'step_up'),
+        isNull(identityWebauthnCeremonies.stepUpConsumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .limit(1)
+
+  if (!stepUpRow || stepUpRow.actionContext.action !== 'credential_enroll') {
+    throw new ProofError(403, 'step_up_invalid_or_expired', 'Valid step-up authorization for credential_enroll is required')
+  }
+
+  const challenge = randomBytes(32).toString('base64url')
+  const expiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+  const [ceremony] = await db
+    .insert(identityWebauthnCeremonies)
+    .values({
+      userId: params.userId,
+      identityId: identity.id,
+      purpose: 'pq_credential_enroll',
+      challengeHash: sha384Hex(`pq-enroll:${identity.id}:${challenge}`),
+      challenge,
+      actionContext: {
+        algorithm,
+        label,
+        stepUpCeremonyId: stepUpRow.id,
+      },
+      expiresAt,
+    })
+    .returning()
+
+  return {
+    ceremonyId: ceremony.id,
+    domain: PROOF_V2_PQ_ENROLL_DOMAIN,
+    action: 'enroll_pq_credential' as const,
+    algorithm,
+    label,
+    challenge,
+    identityUrn: identity.urn,
+    genesisFingerprint: identity.genesisFingerprint,
+    expiresAt: expiresAt.toISOString(),
+  }
+}
+
+export async function finishPqCredentialEnrollment(params: {
+  userId: string
+  identityId: string
+  ceremonyId: string
+  stepUpToken: string
+  algorithm?: unknown
+  publicKeyRaw: unknown
+  proofOfPossessionSignature: unknown
+  encryptedSeedVault?: unknown
+  label?: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
+    throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+
+  // Validate opaque encrypted seed vault BEFORE consuming ceremony so client typos fail fast
+  let sanitizedVault: ReturnType<typeof validateEncryptedSeedVault>
+  try {
+    sanitizedVault = validateEncryptedSeedVault(params.encryptedSeedVault)
+  } catch (err) {
+    throw new ProofError(400, 'invalid_seed_vault', err instanceof Error ? err.message : 'Invalid encryptedSeedVault')
+  }
+
+  const [ceremony] = await db
+    .update(identityWebauthnCeremonies)
+    .set({ consumedAt: new Date() })
+    .where(
+      and(
+        eq(identityWebauthnCeremonies.id, params.ceremonyId),
+        eq(identityWebauthnCeremonies.userId, params.userId),
+        eq(identityWebauthnCeremonies.identityId, identity.id),
+        eq(identityWebauthnCeremonies.purpose, 'pq_credential_enroll'),
+        isNull(identityWebauthnCeremonies.consumedAt),
+        gt(identityWebauthnCeremonies.expiresAt, new Date()),
+      ),
+    )
+    .returning()
+
+  if (!ceremony) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'PQ enrollment challenge expired or already used')
+  }
+
+  const expectedAlg = ceremony.actionContext.algorithm as AllowedPqAlgorithm
+  const algorithm = params.algorithm ?? expectedAlg
+  if (algorithm !== expectedAlg) {
+    throw new ProofError(400, 'algorithm_mismatch', `Expected ${expectedAlg} matching enrollment challenge`)
+  }
+
+  const label =
+    (params.label !== undefined ? cleanText(params.label, 80, 'label', false) : '') ||
+    (ceremony.actionContext.label as string) ||
+    `Post-Quantum Key (${expectedAlg})`
+
+  let validatedPq: Awaited<ReturnType<typeof validatePqPublicKeyAndProofOfPossession>>
+  try {
+    validatedPq = await validatePqPublicKeyAndProofOfPossession({
+      algorithm,
+      publicKeyRaw: params.publicKeyRaw,
+      proofOfPossessionSignature: params.proofOfPossessionSignature,
+      identityUrn: identity.urn,
+      genesisFingerprint: identity.genesisFingerprint,
+      challenge: ceremony.challenge,
+    })
+  } catch (err) {
+    throw new ProofError(400, 'invalid_pq_credential', err instanceof Error ? err.message : 'Invalid PQ credential or proof-of-possession signature')
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+
+    const stepUp = await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'credential_enroll',
+    })
+
+    const [dup] = await tx
+      .select({ id: identityCredentials.id })
+      .from(identityCredentials)
+      .where(
+        and(
+          eq(identityCredentials.identityId, identity.id),
+          eq(identityCredentials.keyFingerprint, validatedPq.keyFingerprint),
+        ),
+      )
+      .limit(1)
+    if (dup) {
+      throw new ProofError(409, 'credential_exists', 'This post-quantum public key is already registered on this identity')
+    }
+
+    const rowId = randomUUID()
+    const [credential] = await tx
+      .insert(identityCredentials)
+      .values({
+        id: rowId,
+        identityId: identity.id,
+        credentialId: `pq_${rowId}`,
+        label,
+        kind: 'pq_mldsa',
+        algorithm: validatedPq.algorithm,
+        publicKeyCose: '',
+        publicKeyJwk: null,
+        publicKeyRaw: validatedPq.publicKeyRaw,
+        encryptedSeedVault: sanitizedVault,
+        keyFingerprint: validatedPq.keyFingerprint,
+        aaguid: '00000000-0000-0000-0000-000000000000',
+        backupEligible: Boolean(sanitizedVault),
+        backupState: Boolean(sanitizedVault),
+        storageClass: sanitizedVault ? 'synced' : 'device_bound',
+        attestationType: 'self',
+        transports: [],
+        signCount: 0,
+        status: 'active',
+        isGenesis: false,
+        authorizedByCredentialId: stepUp.authorizingCredentialId,
+      })
+      .returning()
+
+    const event = await appendSecurityEvent(tx, {
+      identityId: identity.id,
+      identityUrn: identity.urn,
+      eventType: 'credential_enrolled',
+      actorCredentialId: stepUp.authorizingCredentialId,
+      targetCredentialId: credential.id,
+      payload: {
+        credentialRef: credentialRefFor(credential),
+        label: credential.label,
+        kind: credential.kind,
+        keyFingerprint: credential.keyFingerprint,
+        algorithm: credential.algorithm,
+        storageClass: credential.storageClass,
+        hasEncryptedSeedVault: Boolean(sanitizedVault),
+        authorizedByCredentialRef: `cred_${stepUp.authorizingCredentialId}`,
+      },
+      assertion: stepUp.assertion,
+    })
+
+    return {
+      credential: formatOwnerCredential(credential),
+      event: formatPublicEvent(event),
+    }
+  })
+}
+
+export async function getPqCredentialVault(params: {
+  userId: string
+  identityId: string
+  credentialId: string
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  const [cred] = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.id, params.credentialId),
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.kind, 'pq_mldsa'),
+      ),
+    )
+    .limit(1)
+  if (!cred) {
+    throw new ProofError(404, 'credential_not_found', 'Post-quantum credential not found on this identity')
+  }
+  return {
+    credentialId: cred.id,
+    reference: credentialRefFor(cred),
+    label: cred.label,
+    algorithm: cred.algorithm,
+    keyFingerprint: cred.keyFingerprint,
+    status: cred.status,
+    encryptedSeedVault: cred.encryptedSeedVault ?? null,
+  }
+}
+
+export async function updatePqCredentialVault(params: {
+  userId: string
+  identityId: string
+  credentialId: string
+  stepUpToken: string
+  encryptedSeedVault: unknown
+}) {
+  const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  let sanitizedVault: ReturnType<typeof validateEncryptedSeedVault>
+  try {
+    sanitizedVault = validateEncryptedSeedVault(params.encryptedSeedVault)
+  } catch (err) {
+    throw new ProofError(400, 'invalid_seed_vault', err instanceof Error ? err.message : 'Invalid encryptedSeedVault')
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
+    const [target] = await tx
+      .select()
+      .from(identityCredentials)
+      .where(
+        and(
+          eq(identityCredentials.id, params.credentialId),
+          eq(identityCredentials.identityId, identity.id),
+          eq(identityCredentials.kind, 'pq_mldsa'),
+          eq(identityCredentials.status, 'active'),
+        ),
+      )
+      .limit(1)
+    if (!target) {
+      throw new ProofError(404, 'credential_not_found', 'Active post-quantum credential not found on this identity')
+    }
+
+    await consumeStepUpToken(tx, {
+      userId: params.userId,
+      identityId: identity.id,
+      stepUpToken: params.stepUpToken,
+      expectedAction: 'pq_vault_update',
+      expectedTargetCredentialId: target.id,
+    })
+
+    const [updated] = await tx
+      .update(identityCredentials)
+      .set({
+        encryptedSeedVault: sanitizedVault,
+        backupEligible: Boolean(sanitizedVault),
+        backupState: Boolean(sanitizedVault),
+        storageClass: sanitizedVault ? 'synced' : 'device_bound',
+      })
+      .where(eq(identityCredentials.id, target.id))
+      .returning()
+
+    return {
+      credential: formatOwnerCredential(updated),
+      encryptedSeedVault: updated.encryptedSeedVault ?? null,
+    }
+  })
+}
+
+// ── 4. Credential Revocation (Requires Step-Up, Never Last WebAuthn Credential) ─────
 
 export async function revokeCredential(params: {
   userId: string
@@ -1438,11 +1799,12 @@ export async function revokeCredential(params: {
     if (!target) {
       throw new ProofError(404, 'credential_not_found', 'Active credential not found on this identity')
     }
-    if (active.length <= 1) {
+    const activeWebAuthn = active.filter((c) => c.kind === 'webauthn')
+    if (target.kind === 'webauthn' && activeWebAuthn.length <= 1) {
       throw new ProofError(
         409,
         'last_active_credential',
-        'Cannot revoke the last active credential on an identity. Enroll another credential first.',
+        'Cannot revoke the last active WebAuthn credential on an identity. Enroll another credential first.',
       )
     }
 
@@ -1482,7 +1844,8 @@ export async function revokeCredential(params: {
       actorCredentialId: stepUp.authorizingCredentialId,
       targetCredentialId: revoked.id,
       payload: {
-        credentialRef: `cred_${revoked.id}`,
+        credentialRef: credentialRefFor(revoked),
+        kind: revoked.kind,
         keyFingerprint: revoked.keyFingerprint,
         reason,
         revokedByCredentialRef: `cred_${stepUp.authorizingCredentialId}`,
@@ -1699,7 +2062,7 @@ export async function listUserIdentities(userId: string) {
     updatedAt: string
     policy: Awaited<ReturnType<typeof loadIdentityPolicy>>
     factorIndependence: ReturnType<typeof analyzeIndependentFactors>
-    credentials: ReturnType<typeof formatPublicCredential>[]
+    credentials: ReturnType<typeof formatOwnerCredential>[]
     bindings: ReturnType<typeof formatPublicBinding>[]
     pendingBindings: Array<{
       ceremonyId: string
@@ -1817,7 +2180,7 @@ export async function listUserIdentities(userId: string) {
       updatedAt: row.updatedAt.toISOString(),
       policy,
       factorIndependence,
-      credentials: creds.map(formatPublicCredential),
+      credentials: creds.map(formatOwnerCredential),
       bindings: bindings.map(formatPublicBinding),
       pendingBindings,
       recoveryMethods: recoveryMethods.map(formatPublicRecoveryMethod),
@@ -1895,11 +2258,12 @@ export async function getPublicProfile(handleOrUrn: string) {
   const formattedBindings = bindings.map(formatPublicBinding)
   const formattedRecoveryMethods = recoveryMethods.map(formatPublicRecoveryMethod)
   const activeCount = formattedCreds.filter((c) => c.status === 'active').length
+  const activePqCount = formattedCreds.filter((c) => c.status === 'active' && c.kind === 'pq_mldsa').length
   const deviceBoundCount = formattedCreds.filter(
-    (c) => c.status === 'active' && c.storageClass === 'device_bound',
+    (c) => c.status === 'active' && c.kind === 'webauthn' && c.storageClass === 'device_bound',
   ).length
   const syncedCount = formattedCreds.filter(
-    (c) => c.status === 'active' && c.storageClass === 'synced',
+    (c) => c.status === 'active' && c.kind === 'webauthn' && c.storageClass === 'synced',
   ).length
   const incidentCount = events.filter((e) => e.eventType === 'incident_notice').length
   const disputedBindingCount = formattedBindings.filter((b) => b.status === 'disputed').length
@@ -1929,6 +2293,8 @@ export async function getPublicProfile(handleOrUrn: string) {
       chainValid: chain.valid,
       brokenAtSeq: chain.brokenAtSeq,
       activeCredentialCount: activeCount,
+      activePqCredentialCount: activePqCount,
+      postQuantumReady: activePqCount > 0,
       deviceBoundCredentialCount: deviceBoundCount,
       syncedCredentialCount: syncedCount,
       independentFactorCount: factorIndependence.independentFactorCount,
@@ -1949,8 +2315,11 @@ export async function getPublicProfile(handleOrUrn: string) {
 export async function getPublicKeyManifest(handleOrUrn: string) {
   const profile = await getPublicProfile(handleOrUrn)
   if (!profile) return null
+  const hasPqMaterial =
+    profile.credentials.some((c) => c.kind === 'pq_mldsa' || Boolean(c.publicKeyRaw)) ||
+    profile.continuityLog.some((e) => Boolean((e as { pqSignature?: unknown }).pqSignature))
   return {
-    manifestVersion: 1 as const,
+    manifestVersion: (hasPqMaterial ? 2 : 1) as 1 | 2,
     hashAlgorithm: 'SHA-384',
     issuer: profile.issuer,
     rpId: profile.rpId,
@@ -1965,12 +2334,122 @@ export async function getPublicKeyManifest(handleOrUrn: string) {
   }
 }
 
-// ── 7. Quick Proof Issuance & Opt-In Short-Link References (LIV-269) ───────
+// ── 7. Quick Proof Issuance & Opt-In Short-Link References (LIV-269 + v2 PQ) ──
 
 const QUICK_PROOF_DEFAULT_TTL_S = 300 // 5 minutes
 const QUICK_PROOF_MIN_TTL_S = 60
 const QUICK_PROOF_MAX_TTL_S = 900 // 15 minutes
 const ARTIFACT_RETAIN_AFTER_EXPIRY_MS = 24 * 3600_000
+
+async function resolveV2SigningSelection(params: {
+  identityId: string
+  signatureType: 'hybrid' | 'pq'
+  webauthnCredentialId?: string
+  pqCredentialId?: string
+}) {
+  const allActive = await db
+    .select()
+    .from(identityCredentials)
+    .where(and(eq(identityCredentials.identityId, params.identityId), eq(identityCredentials.status, 'active')))
+    .orderBy(desc(identityCredentials.createdAt))
+
+  const pqCreds = allActive.filter((c) => c.kind === 'pq_mldsa')
+  if (pqCreds.length === 0) {
+    throw new ProofError(
+      409,
+      'no_active_pq_credentials',
+      'Identity has no active FIPS 204 ML-DSA post-quantum credential. Enroll a PQ key first.',
+    )
+  }
+
+  let pqCred = pqCreds[0]
+  if (params.pqCredentialId) {
+    const cleanPq = params.pqCredentialId.trim()
+    const matched = pqCreds.find((c) => c.id === cleanPq || credentialRefFor(c) === cleanPq)
+    if (!matched) {
+      throw new ProofError(404, 'pq_credential_not_found', 'Requested active post-quantum credential not found on this identity')
+    }
+    pqCred = matched
+  }
+
+  let webauthnCred: (typeof allActive)[number] | null = null
+  if (params.signatureType === 'hybrid') {
+    const webauthnCreds = allActive.filter((c) => c.kind === 'webauthn')
+    if (webauthnCreds.length === 0) {
+      throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials for hybrid signing')
+    }
+    if (params.webauthnCredentialId) {
+      const cleanWa = params.webauthnCredentialId.trim()
+      const matched = webauthnCreds.find(
+        (c) => c.id === cleanWa || `cred_${c.id}` === cleanWa || c.credentialId === cleanWa,
+      )
+      if (!matched) {
+        throw new ProofError(404, 'credential_not_found', 'Requested active WebAuthn credential not found on this identity')
+      }
+      webauthnCred = matched
+    } else {
+      // Prefer device-bound WebAuthn credential if available, otherwise newest active passkey
+      webauthnCred = webauthnCreds.find((c) => c.storageClass === 'device_bound') ?? webauthnCreds[0]
+    }
+  }
+
+  const requiredSignatures: VirviProofV2SignatureTarget[] = []
+  if (webauthnCred) {
+    requiredSignatures.push({
+      type: 'webauthn',
+      credentialId: `cred_${webauthnCred.id}`,
+      algorithm: webauthnCred.algorithm as AllowedVerificationAlgorithm,
+      keyFingerprint: webauthnCred.keyFingerprint,
+    })
+  }
+  requiredSignatures.push({
+    type: 'pq',
+    credentialId: credentialRefFor(pqCred),
+    algorithm: pqCred.algorithm as AllowedPqAlgorithm,
+    keyFingerprint: pqCred.keyFingerprint,
+  })
+
+  return { webauthnCred, pqCred, requiredSignatures }
+}
+
+function parseRequestedProofVersion(params: {
+  rawVersion?: unknown
+  rawSignatureType?: unknown
+  pqCredentialId?: unknown
+  requirePostQuantum: boolean
+}): { version: 1 | 2; signatureType: 'webauthn' | 'hybrid' | 'pq' } {
+  const explicitlyV1 = params.rawVersion === 1 || params.rawVersion === '1'
+  const explicitlyV2 = params.rawVersion === 2 || params.rawVersion === '2'
+  const sigType =
+    params.rawSignatureType === 'hybrid' || params.rawSignatureType === 'pq'
+      ? params.rawSignatureType
+      : undefined
+  const wantsV2 = explicitlyV2 || Boolean(sigType) || Boolean(params.pqCredentialId) || params.requirePostQuantum
+
+  if (params.requirePostQuantum && explicitlyV1) {
+    throw new ProofError(
+      403,
+      'post_quantum_required',
+      'Post-quantum Virvi Proof v2 signing is required by policy or challenge',
+    )
+  }
+  if (params.rawVersion !== undefined && params.rawVersion !== null && !explicitlyV1 && !explicitlyV2) {
+    throw new ProofError(400, 'invalid_input', 'version must be 1 or 2')
+  }
+  if (
+    params.rawSignatureType !== undefined &&
+    params.rawSignatureType !== null &&
+    params.rawSignatureType !== 'webauthn' &&
+    params.rawSignatureType !== 'hybrid' &&
+    params.rawSignatureType !== 'pq'
+  ) {
+    throw new ProofError(400, 'invalid_input', 'signatureType must be "webauthn", "hybrid", or "pq"')
+  }
+  if (!wantsV2) {
+    return { version: 1, signatureType: 'webauthn' }
+  }
+  return { version: 2, signatureType: sigType ?? 'hybrid' }
+}
 
 export async function startQuickProof(params: {
   userId: string
@@ -1981,22 +2460,19 @@ export async function startQuickProof(params: {
   description?: unknown
   ttlSeconds?: unknown
   createShortLink?: unknown
+  version?: unknown
+  signatureType?: unknown
+  webauthnCredentialId?: unknown
+  pqCredentialId?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
-  const activeCreds = await db
-    .select()
-    .from(identityCredentials)
-    .where(
-      and(
-        eq(identityCredentials.identityId, identity.id),
-        eq(identityCredentials.status, 'active'),
-        eq(identityCredentials.kind, 'webauthn'),
-      ),
-    )
-
-  if (activeCreds.length === 0) {
-    throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials')
-  }
+  const policy = await loadIdentityPolicy(identity.id)
+  const requested = parseRequestedProofVersion({
+    rawVersion: params.version,
+    rawSignatureType: params.signatureType,
+    pqCredentialId: params.pqCredentialId,
+    requirePostQuantum: policy.requirePostQuantumProofs,
+  })
 
   const purpose = cleanText(params.purpose, 64, 'purpose', false) || 'identity-verification'
   const platform = cleanText(params.platform, 64, 'platform', false)
@@ -2030,6 +2506,109 @@ export async function startQuickProof(params: {
   const expiresAt = issuedAt + ttlSeconds
   const proofId = randomUUID()
   const challenge = randomBytes(32).toString('base64url') // 256-bit random nonce
+  const ceremonyExpiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
+
+  // ── Virvi Proof v2 (Hybrid WebAuthn + FIPS 204 ML-DSA OR Standalone ML-DSA) ──
+  if (requested.version === 2) {
+    const sigType = requested.signatureType as 'hybrid' | 'pq'
+    const selection = await resolveV2SigningSelection({
+      identityId: identity.id,
+      signatureType: sigType,
+      webauthnCredentialId: typeof params.webauthnCredentialId === 'string' ? params.webauthnCredentialId : undefined,
+      pqCredentialId: typeof params.pqCredentialId === 'string' ? params.pqCredentialId : undefined,
+    })
+
+    const proofClaimsV2 = {
+      version: 2 as const,
+      mode: 'quick' as const,
+      issuer: config.proof.issuer,
+      rpId: config.proof.rpId,
+      identity: identity.urn,
+      handle: identity.handle,
+      purpose,
+      proofId,
+      challenge,
+      issuedAt,
+      notBefore,
+      expiresAt,
+      ...(context ? { context } : {}),
+      signatureType: sigType,
+      requiredSignatures: selection.requiredSignatures,
+    }
+
+    const payload = await computeProofPayloadV2(proofClaimsV2)
+    let options: Awaited<ReturnType<typeof generateAuthenticationOptions>> | null = null
+    if (sigType === 'hybrid' && selection.webauthnCred) {
+      options = await generateAuthenticationOptions({
+        rpID: config.proof.rpId,
+        challenge: base64UrlToBytes(payload.challenge),
+        userVerification: 'required',
+        timeout: CEREMONY_TTL_MS,
+        allowCredentials: [
+          {
+            id: selection.webauthnCred.credentialId,
+            transports: (selection.webauthnCred.transports as AuthenticatorTransportFuture[]) || undefined,
+          },
+        ],
+      })
+    }
+
+    const ceremonyChallenge = options ? options.challenge : payload.challenge
+    const [ceremony] = await db
+      .insert(identityWebauthnCeremonies)
+      .values({
+        userId: params.userId,
+        identityId: identity.id,
+        purpose: 'quick_proof',
+        challengeHash: sha384Hex(`v2:${proofId}:${ceremonyChallenge}`),
+        challenge: ceremonyChallenge,
+        actionContext: {
+          proofVersion: 2,
+          signatureType: sigType,
+          proofClaims: proofClaimsV2,
+          webauthnCredentialRowId: selection.webauthnCred?.id ?? null,
+          pqCredentialRowId: selection.pqCred.id,
+          createShortLink: params.createShortLink === true,
+        },
+        expiresAt: ceremonyExpiresAt,
+      })
+      .returning()
+
+    return {
+      ceremonyId: ceremony.id,
+      expiresAt: ceremonyExpiresAt.toISOString(),
+      proofVersion: 2 as const,
+      signatureType: sigType,
+      proofPreview: proofClaimsV2,
+      canonicalPayload: payload.canonicalPayload,
+      signingBytesBase64Url: bytesToBase64Url(payload.signingBytes),
+      pqCredential: {
+        id: selection.pqCred.id,
+        reference: credentialRefFor(selection.pqCred),
+        label: selection.pqCred.label,
+        algorithm: selection.pqCred.algorithm as AllowedPqAlgorithm,
+        keyFingerprint: selection.pqCred.keyFingerprint,
+        hasEncryptedSeedVault: Boolean(selection.pqCred.encryptedSeedVault),
+      },
+      options,
+    }
+  }
+
+  // ── Virvi Proof v1 (Classical WebAuthn — unchanged) ──────────────────────────
+  const activeCreds = await db
+    .select()
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.identityId, identity.id),
+        eq(identityCredentials.status, 'active'),
+        eq(identityCredentials.kind, 'webauthn'),
+      ),
+    )
+
+  if (activeCreds.length === 0) {
+    throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials')
+  }
 
   const proofClaims = {
     version: 1 as const,
@@ -2062,7 +2641,6 @@ export async function startQuickProof(params: {
     })),
   })
 
-  const ceremonyExpiresAt = new Date(Date.now() + CEREMONY_TTL_MS)
   const [ceremony] = await db
     .insert(identityWebauthnCeremonies)
     .values({
@@ -2072,6 +2650,7 @@ export async function startQuickProof(params: {
       challengeHash: sha384Hex(options.challenge),
       challenge: options.challenge,
       actionContext: {
+        proofVersion: 1,
         proofClaims,
         createShortLink: params.createShortLink === true,
       },
@@ -2082,6 +2661,7 @@ export async function startQuickProof(params: {
   return {
     ceremonyId: ceremony.id,
     expiresAt: ceremonyExpiresAt.toISOString(),
+    proofVersion: 1 as const,
     proofPreview: proofClaims,
     options,
   }
@@ -2090,13 +2670,11 @@ export async function startQuickProof(params: {
 export async function completeQuickProof(params: {
   userId: string
   ceremonyId: string
-  response: AuthenticationResponseJSON
+  response?: AuthenticationResponseJSON
+  pqSignatures?: VirviProofV2PqSignature[]
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
-  }
-  if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
-    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
   }
 
   const [ceremony] = await db
@@ -2117,78 +2695,133 @@ export async function completeQuickProof(params: {
     throw new ProofError(410, 'ceremony_expired_or_used', 'Quick Proof ceremony expired or already used')
   }
 
-  const [cred] = await db
-    .select()
-    .from(identityCredentials)
-    .where(
-      and(
-        eq(identityCredentials.identityId, ceremony.identityId),
-        eq(identityCredentials.credentialId, params.response.id),
-        eq(identityCredentials.status, 'active'),
-      ),
-    )
-    .limit(1)
-
-  if (!cred) {
-    throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
-  }
-
-  let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
-  try {
-    verification = await verifyAuthenticationResponse({
-      response: params.response,
-      expectedChallenge: ceremony.challenge,
-      expectedOrigin: config.proof.expectedOrigins,
-      expectedRPID: config.proof.rpId,
-      requireUserVerification: true,
-      credential: {
-        id: cred.credentialId,
-        publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
-        counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
-        transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
-      },
-    })
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
-    if (/counter/i.test(msg)) {
-      throw new ProofError(409, 'counter_regression', msg)
-    }
-    throw new ProofError(400, 'webauthn_verification_failed', msg)
-  }
-
-  if (!verification.verified || !verification.authenticationInfo.userVerified) {
-    throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
-  }
-
-  const counterCheck = validateSignCount({
-    storageClass: cred.storageClass,
-    previousCount: cred.signCount,
-    newCount: verification.authenticationInfo.newCounter,
-  })
-  if (!counterCheck.ok) {
-    throw new ProofError(409, 'counter_regression', counterCheck.error)
-  }
-
-  await db
-    .update(identityCredentials)
-    .set({ signCount: counterCheck.nextCount, lastUsedAt: new Date() })
-    .where(eq(identityCredentials.id, cred.id))
-
-  const ctx = ceremony.actionContext as {
-    proofClaims: Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+  const rawCtx = ceremony.actionContext as {
+    proofVersion?: 1 | 2
+    signatureType?: 'hybrid' | 'pq'
+    proofClaims: Record<string, unknown>
+    webauthnCredentialRowId?: string | null
+    pqCredentialRowId?: string | null
     createShortLink: boolean
   }
+  const proofVersion = rawCtx.proofVersion === 2 ? 2 : 1
+  const needsWebAuthn = proofVersion === 1 || rawCtx.signatureType === 'hybrid'
 
-  const proof: VirviProofV1 = {
-    ...ctx.proofClaims,
-    credentialId: `cred_${cred.id}`,
-    keyFingerprint: cred.keyFingerprint,
-    assertion: {
-      authenticatorData: params.response.response.authenticatorData,
-      clientDataJSON: params.response.response.clientDataJSON,
-      signature: params.response.response.signature,
-      ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
-    },
+  let verifiedWebAuthnCred: typeof identityCredentials.$inferSelect | null = null
+  if (needsWebAuthn) {
+    if (
+      !params.response ||
+      typeof params.response !== 'object' ||
+      typeof params.response.id !== 'string' ||
+      !params.response.response
+    ) {
+      throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
+    }
+
+    const [cred] = await db
+      .select()
+      .from(identityCredentials)
+      .where(
+        and(
+          eq(identityCredentials.identityId, ceremony.identityId),
+          eq(identityCredentials.credentialId, params.response.id),
+          eq(identityCredentials.kind, 'webauthn'),
+          eq(identityCredentials.status, 'active'),
+        ),
+      )
+      .limit(1)
+
+    if (!cred) {
+      throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
+    }
+    if (proofVersion === 2 && rawCtx.webauthnCredentialRowId && cred.id !== rawCtx.webauthnCredentialRowId) {
+      throw new ProofError(
+        403,
+        'credential_mismatch',
+        'WebAuthn response came from a different credential than committed in v2 requiredSignatures',
+      )
+    }
+
+    let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: params.response,
+        expectedChallenge: ceremony.challenge,
+        expectedOrigin: config.proof.expectedOrigins,
+        expectedRPID: config.proof.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: cred.credentialId,
+          publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
+          counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
+          transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
+      if (/counter/i.test(msg)) {
+        throw new ProofError(409, 'counter_regression', msg)
+      }
+      throw new ProofError(400, 'webauthn_verification_failed', msg)
+    }
+
+    if (!verification.verified || !verification.authenticationInfo.userVerified) {
+      throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+    }
+
+    const counterCheck = validateSignCount({
+      storageClass: cred.storageClass,
+      previousCount: cred.signCount,
+      newCount: verification.authenticationInfo.newCounter,
+    })
+    if (!counterCheck.ok) {
+      throw new ProofError(409, 'counter_regression', counterCheck.error)
+    }
+
+    await db
+      .update(identityCredentials)
+      .set({ signCount: counterCheck.nextCount, lastUsedAt: new Date() })
+      .where(eq(identityCredentials.id, cred.id))
+
+    verifiedWebAuthnCred = cred
+  }
+
+  let proof: VirviProofArtifact
+  if (proofVersion === 2) {
+    if (!Array.isArray(params.pqSignatures) || params.pqSignatures.length === 0) {
+      throw new ProofError(400, 'pq_signature_required', 'Virvi Proof v2 requires FIPS 204 ML-DSA pqSignatures')
+    }
+    const baseV2 = rawCtx.proofClaims as unknown as Omit<VirviProofV2, 'webauthn' | 'pqSignatures'>
+    proof = {
+      ...baseV2,
+      ...(verifiedWebAuthnCred && params.response
+        ? {
+            webauthn: {
+              credentialId: `cred_${verifiedWebAuthnCred.id}`,
+              keyFingerprint: verifiedWebAuthnCred.keyFingerprint,
+              assertion: {
+                authenticatorData: params.response.response.authenticatorData,
+                clientDataJSON: params.response.response.clientDataJSON,
+                signature: params.response.response.signature,
+                ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
+              },
+            },
+          }
+        : {}),
+      pqSignatures: params.pqSignatures,
+    }
+  } else {
+    const baseV1 = rawCtx.proofClaims as unknown as Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+    proof = {
+      ...baseV1,
+      credentialId: `cred_${verifiedWebAuthnCred!.id}`,
+      keyFingerprint: verifiedWebAuthnCred!.keyFingerprint,
+      assertion: {
+        authenticatorData: params.response!.response.authenticatorData,
+        clientDataJSON: params.response!.response.clientDataJSON,
+        signature: params.response!.response.signature,
+        ...(params.response!.response.userHandle ? { userHandle: params.response!.response.userHandle } : {}),
+      },
+    }
   }
 
   // Self-verify the assembled artifact using our standalone offline verifier before returning
@@ -2200,20 +2833,37 @@ export async function completeQuickProof(params: {
     manifest: manifest as unknown as PublicKeyManifestV1,
     expectedOrigins: config.proof.expectedOrigins,
     expectedRpId: config.proof.rpId,
+    requirePostQuantum: proofVersion === 2,
   })
   if (!selfCheck.cryptographicallyValid) {
+    const clientErrCodes = new Set([
+      'PQ_SIGNATURE_INVALID',
+      'PQ_KEY_INVALID',
+      'SIGNATURE_SET_MISMATCH',
+      'SIGNATURE_INVALID',
+      'SCHEMA_INVALID',
+      'UNSIGNED_EXTRA_CLAIMS',
+    ])
+    const status = selfCheck.errorCode && clientErrCodes.has(selfCheck.errorCode) ? 400 : 500
     throw new ProofError(
-      500,
-      'proof_self_check_failed',
+      status,
+      selfCheck.errorCode === 'PQ_SIGNATURE_INVALID' ? 'pq_signature_invalid' : 'proof_self_check_failed',
       `Issued proof failed independent cryptographic verification: ${selfCheck.errorCode}`,
     )
+  }
+
+  if (proofVersion === 2 && rawCtx.pqCredentialRowId) {
+    await db
+      .update(identityCredentials)
+      .set({ lastUsedAt: new Date() })
+      .where(eq(identityCredentials.id, rawCtx.pqCredentialRowId))
   }
 
   const fragmentUrl = `${config.proof.issuer}/proof/verify/#proof=${encodeProofFragment(proof)}`
   let shortCode: string | null = null
   let shareUrl: string | null = null
 
-  if (ctx.createShortLink) {
+  if (rawCtx.createShortLink) {
     // 136 bits of CSPRNG entropy (23 base64url chars) — reference only, never the proof itself
     shortCode = randomBytes(17).toString('base64url')
     const proofExpiresAt = new Date(proof.expiresAt * 1000)
@@ -2232,6 +2882,7 @@ export async function completeQuickProof(params: {
 
   return {
     proof,
+    securityLevel: selfCheck.securityLevel,
     fragmentUrl,
     shortCode,
     shareUrl,
@@ -2252,7 +2903,7 @@ export async function getProofArtifactByShortCode(shortCode: string) {
   return {
     shortCode: row.shortCode,
     mode: row.mode,
-    proof: row.artifact as unknown as VirviProofV1,
+    proof: row.artifact as unknown as VirviProofArtifact,
     createdAt: row.createdAt.toISOString(),
     retainUntil: row.retainUntil.toISOString(),
   }
@@ -2272,6 +2923,7 @@ export async function createLiveChallenge(params: {
   recipient?: unknown
   description?: unknown
   ttlSeconds?: unknown
+  requirePostQuantum?: unknown
 }) {
   const targetStr = cleanText(params.target, 128, 'target', true)
   const identity = await resolvePublicIdentity(targetStr)
@@ -2279,19 +2931,25 @@ export async function createLiveChallenge(params: {
     throw new ProofError(404, 'identity_not_found', 'Target Virvi Proof identity not found')
   }
 
+  const requirePostQuantum = params.requirePostQuantum === true
   const activeCreds = await db
-    .select({ id: identityCredentials.id })
+    .select({ id: identityCredentials.id, kind: identityCredentials.kind })
     .from(identityCredentials)
     .where(
       and(
         eq(identityCredentials.identityId, identity.id),
         eq(identityCredentials.status, 'active'),
-        eq(identityCredentials.kind, 'webauthn'),
       ),
     )
-    .limit(1)
-  if (activeCreds.length === 0) {
+  if (!activeCreds.some((c) => c.kind === 'webauthn')) {
     throw new ProofError(409, 'no_active_credentials', 'Target identity has no active signing credentials')
+  }
+  if (requirePostQuantum && !activeCreds.some((c) => c.kind === 'pq_mldsa')) {
+    throw new ProofError(
+      409,
+      'no_active_pq_credentials',
+      'Target identity has not enrolled a post-quantum ML-DSA key yet',
+    )
   }
 
   const purpose = cleanText(params.purpose, 64, 'purpose', false) || 'identity-verification'
@@ -2332,6 +2990,7 @@ export async function createLiveChallenge(params: {
       purpose,
       nonce,
       context,
+      requirePostQuantum,
       status: 'pending',
       expiresAt,
       retainUntil,
@@ -2342,6 +3001,7 @@ export async function createLiveChallenge(params: {
   return {
     challengeCode: row.challengeCode,
     status: 'pending' as const,
+    requirePostQuantum: row.requirePostQuantum,
     target: {
       urn: identity.urn,
       handle: identity.handle,
@@ -2385,10 +3045,11 @@ export async function getLiveChallenge(challengeCode: string) {
         ? 'expired'
         : 'pending'
 
-  const proof = (row.proofArtifact as unknown as VirviProofV1 | null) ?? null
+  const proof = (row.proofArtifact as unknown as VirviProofArtifact | null) ?? null
   return {
     challengeCode: row.challengeCode,
     status: effectiveStatus,
+    requirePostQuantum: row.requirePostQuantum,
     target: {
       id: identity.id,
       urn: identity.urn,
@@ -2415,6 +3076,10 @@ export async function getLiveChallenge(challengeCode: string) {
 export async function startLiveChallengeResponse(params: {
   userId: string
   challengeCode: string
+  version?: unknown
+  signatureType?: unknown
+  webauthnCredentialId?: unknown
+  pqCredentialId?: unknown
 }) {
   const clean = params.challengeCode.trim()
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(clean)) {
@@ -2450,6 +3115,108 @@ export async function startLiveChallengeResponse(params: {
     throw new ProofError(410, 'challenge_expired', 'This live challenge has expired')
   }
 
+  const policy = await loadIdentityPolicy(identity.id)
+  const requested = parseRequestedProofVersion({
+    rawVersion: params.version,
+    rawSignatureType: params.signatureType,
+    pqCredentialId: params.pqCredentialId,
+    requirePostQuantum: challenge.requirePostQuantum || policy.requirePostQuantumProofs,
+  })
+
+  const issuedAt = Math.floor(Date.now() / 1000)
+  const notBefore = issuedAt
+  const expiresAt = Math.max(issuedAt + 60, Math.floor(challenge.expiresAt.getTime() / 1000))
+  const proofId = randomUUID()
+  const hasContext = Object.keys(challenge.context ?? {}).length > 0
+  const ceremonyExpiresAt = new Date(Math.min(Date.now() + CEREMONY_TTL_MS, challenge.expiresAt.getTime()))
+
+  if (requested.version === 2) {
+    const sigType = requested.signatureType as 'hybrid' | 'pq'
+    const selection = await resolveV2SigningSelection({
+      identityId: identity.id,
+      signatureType: sigType,
+      webauthnCredentialId: typeof params.webauthnCredentialId === 'string' ? params.webauthnCredentialId : undefined,
+      pqCredentialId: typeof params.pqCredentialId === 'string' ? params.pqCredentialId : undefined,
+    })
+
+    const proofClaimsV2 = {
+      version: 2 as const,
+      mode: 'live' as const,
+      issuer: config.proof.issuer,
+      rpId: config.proof.rpId,
+      identity: identity.urn,
+      handle: identity.handle,
+      purpose: challenge.purpose,
+      proofId,
+      challenge: challenge.nonce,
+      issuedAt,
+      notBefore,
+      expiresAt,
+      ...(hasContext ? { context: challenge.context } : {}),
+      signatureType: sigType,
+      requiredSignatures: selection.requiredSignatures,
+    }
+
+    const payload = await computeProofPayloadV2(proofClaimsV2)
+    let options: Awaited<ReturnType<typeof generateAuthenticationOptions>> | null = null
+    if (sigType === 'hybrid' && selection.webauthnCred) {
+      options = await generateAuthenticationOptions({
+        rpID: config.proof.rpId,
+        challenge: base64UrlToBytes(payload.challenge),
+        userVerification: 'required',
+        timeout: Math.min(CEREMONY_TTL_MS, Math.max(30_000, challenge.expiresAt.getTime() - Date.now())),
+        allowCredentials: [
+          {
+            id: selection.webauthnCred.credentialId,
+            transports: (selection.webauthnCred.transports as AuthenticatorTransportFuture[]) || undefined,
+          },
+        ],
+      })
+    }
+
+    const ceremonyChallenge = options ? options.challenge : payload.challenge
+    const [ceremony] = await db
+      .insert(identityWebauthnCeremonies)
+      .values({
+        userId: params.userId,
+        identityId: identity.id,
+        purpose: 'live_challenge',
+        challengeHash: sha384Hex(`v2:${proofId}:${ceremonyChallenge}`),
+        challenge: ceremonyChallenge,
+        actionContext: {
+          proofVersion: 2,
+          signatureType: sigType,
+          challengeCode: challenge.challengeCode,
+          challengeId: challenge.id,
+          proofClaims: proofClaimsV2,
+          webauthnCredentialRowId: selection.webauthnCred?.id ?? null,
+          pqCredentialRowId: selection.pqCred.id,
+        },
+        expiresAt: ceremonyExpiresAt,
+      })
+      .returning()
+
+    return {
+      ceremonyId: ceremony.id,
+      challengeCode: challenge.challengeCode,
+      expiresAt: ceremonyExpiresAt.toISOString(),
+      proofVersion: 2 as const,
+      signatureType: sigType,
+      proofPreview: proofClaimsV2,
+      canonicalPayload: payload.canonicalPayload,
+      signingBytesBase64Url: bytesToBase64Url(payload.signingBytes),
+      pqCredential: {
+        id: selection.pqCred.id,
+        reference: credentialRefFor(selection.pqCred),
+        label: selection.pqCred.label,
+        algorithm: selection.pqCred.algorithm as AllowedPqAlgorithm,
+        keyFingerprint: selection.pqCred.keyFingerprint,
+        hasEncryptedSeedVault: Boolean(selection.pqCred.encryptedSeedVault),
+      },
+      options,
+    }
+  }
+
   const activeCreds = await db
     .select()
     .from(identityCredentials)
@@ -2463,12 +3230,6 @@ export async function startLiveChallengeResponse(params: {
   if (activeCreds.length === 0) {
     throw new ProofError(409, 'no_active_credentials', 'Identity has no active WebAuthn signing credentials')
   }
-
-  const issuedAt = Math.floor(Date.now() / 1000)
-  const notBefore = issuedAt
-  const expiresAt = Math.max(issuedAt + 60, Math.floor(challenge.expiresAt.getTime() / 1000))
-  const proofId = randomUUID()
-  const hasContext = Object.keys(challenge.context ?? {}).length > 0
 
   const proofClaims = {
     version: 1 as const,
@@ -2501,7 +3262,6 @@ export async function startLiveChallengeResponse(params: {
     })),
   })
 
-  const ceremonyExpiresAt = new Date(Math.min(Date.now() + CEREMONY_TTL_MS, challenge.expiresAt.getTime()))
   const [ceremony] = await db
     .insert(identityWebauthnCeremonies)
     .values({
@@ -2511,6 +3271,7 @@ export async function startLiveChallengeResponse(params: {
       challengeHash: sha384Hex(options.challenge),
       challenge: options.challenge,
       actionContext: {
+        proofVersion: 1,
         challengeCode: challenge.challengeCode,
         challengeId: challenge.id,
         proofClaims,
@@ -2523,6 +3284,7 @@ export async function startLiveChallengeResponse(params: {
     ceremonyId: ceremony.id,
     challengeCode: challenge.challengeCode,
     expiresAt: ceremonyExpiresAt.toISOString(),
+    proofVersion: 1 as const,
     proofPreview: proofClaims,
     options,
   }
@@ -2532,13 +3294,11 @@ export async function completeLiveChallengeResponse(params: {
   userId: string
   challengeCode: string
   ceremonyId: string
-  response: AuthenticationResponseJSON
+  response?: AuthenticationResponseJSON
+  pqSignatures?: VirviProofV2PqSignature[]
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
-  }
-  if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
-    throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
   }
 
   const cleanCode = params.challengeCode.trim()
@@ -2582,75 +3342,133 @@ export async function completeLiveChallengeResponse(params: {
   }
 
   const ctx = ceremony.actionContext as {
+    proofVersion?: 1 | 2
+    signatureType?: 'hybrid' | 'pq'
     challengeCode: string
     challengeId: string
-    proofClaims: Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+    proofClaims: Record<string, unknown>
+    webauthnCredentialRowId?: string | null
+    pqCredentialRowId?: string | null
   }
   if (ctx.challengeCode !== cleanCode) {
     throw new ProofError(403, 'challenge_mismatch', 'Signing ceremony does not match this live challenge')
   }
 
-  const [cred] = await db
-    .select()
-    .from(identityCredentials)
-    .where(
-      and(
-        eq(identityCredentials.identityId, ceremony.identityId),
-        eq(identityCredentials.credentialId, params.response.id),
-        eq(identityCredentials.status, 'active'),
-      ),
-    )
-    .limit(1)
-  if (!cred) {
-    throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
-  }
+  const proofVersion = ctx.proofVersion === 2 ? 2 : 1
+  const needsWebAuthn = proofVersion === 1 || ctx.signatureType === 'hybrid'
 
-  let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
-  try {
-    verification = await verifyAuthenticationResponse({
-      response: params.response,
-      expectedChallenge: ceremony.challenge,
-      expectedOrigin: config.proof.expectedOrigins,
-      expectedRPID: config.proof.rpId,
-      requireUserVerification: true,
-      credential: {
-        id: cred.credentialId,
-        publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
-        counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
-        transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
-      },
-    })
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
-    if (/counter/i.test(msg)) {
-      throw new ProofError(409, 'counter_regression', msg)
+  let verifiedWebAuthnCred: typeof identityCredentials.$inferSelect | null = null
+  let nextWebAuthnSignCount: number | null = null
+
+  if (needsWebAuthn) {
+    if (
+      !params.response ||
+      typeof params.response !== 'object' ||
+      typeof params.response.id !== 'string' ||
+      !params.response.response
+    ) {
+      throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
     }
-    throw new ProofError(400, 'webauthn_verification_failed', msg)
+
+    const [cred] = await db
+      .select()
+      .from(identityCredentials)
+      .where(
+        and(
+          eq(identityCredentials.identityId, ceremony.identityId),
+          eq(identityCredentials.credentialId, params.response.id),
+          eq(identityCredentials.kind, 'webauthn'),
+          eq(identityCredentials.status, 'active'),
+        ),
+      )
+      .limit(1)
+    if (!cred) {
+      throw new ProofError(403, 'credential_not_authorized', 'Credential is not an active signing credential for this identity')
+    }
+    if (proofVersion === 2 && ctx.webauthnCredentialRowId && cred.id !== ctx.webauthnCredentialRowId) {
+      throw new ProofError(
+        403,
+        'credential_mismatch',
+        'WebAuthn response came from a different credential than committed in v2 requiredSignatures',
+      )
+    }
+
+    let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: params.response,
+        expectedChallenge: ceremony.challenge,
+        expectedOrigin: config.proof.expectedOrigins,
+        expectedRPID: config.proof.rpId,
+        requireUserVerification: true,
+        credential: {
+          id: cred.credentialId,
+          publicKey: isoBase64URL.toBuffer(cred.publicKeyCose),
+          counter: cred.storageClass === 'synced' ? 0 : cred.signCount,
+          transports: (cred.transports as AuthenticatorTransportFuture[]) || undefined,
+        },
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'WebAuthn signing verification failed'
+      if (/counter/i.test(msg)) {
+        throw new ProofError(409, 'counter_regression', msg)
+      }
+      throw new ProofError(400, 'webauthn_verification_failed', msg)
+    }
+
+    if (!verification.verified || !verification.authenticationInfo.userVerified) {
+      throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
+    }
+
+    const counterCheck = validateSignCount({
+      storageClass: cred.storageClass,
+      previousCount: cred.signCount,
+      newCount: verification.authenticationInfo.newCounter,
+    })
+    if (!counterCheck.ok) {
+      throw new ProofError(409, 'counter_regression', counterCheck.error)
+    }
+    verifiedWebAuthnCred = cred
+    nextWebAuthnSignCount = counterCheck.nextCount
   }
 
-  if (!verification.verified || !verification.authenticationInfo.userVerified) {
-    throw new ProofError(403, 'user_verification_required', 'Fresh biometric or PIN user verification is required')
-  }
-
-  const counterCheck = validateSignCount({
-    storageClass: cred.storageClass,
-    previousCount: cred.signCount,
-    newCount: verification.authenticationInfo.newCounter,
-  })
-  if (!counterCheck.ok) {
-    throw new ProofError(409, 'counter_regression', counterCheck.error)
-  }
-
-  const proof: VirviProofV1 = {
-    ...ctx.proofClaims,
-    credentialId: `cred_${cred.id}`,
-    keyFingerprint: cred.keyFingerprint,
-    assertion: {
-      authenticatorData: params.response.response.authenticatorData,
-      clientDataJSON: params.response.response.clientDataJSON,
-      signature: params.response.response.signature,
-      ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
-    },
+  let proof: VirviProofArtifact
+  if (proofVersion === 2) {
+    if (!Array.isArray(params.pqSignatures) || params.pqSignatures.length === 0) {
+      throw new ProofError(400, 'pq_signature_required', 'Virvi Proof v2 requires FIPS 204 ML-DSA pqSignatures')
+    }
+    const baseV2 = ctx.proofClaims as unknown as Omit<VirviProofV2, 'webauthn' | 'pqSignatures'>
+    proof = {
+      ...baseV2,
+      ...(verifiedWebAuthnCred && params.response
+        ? {
+            webauthn: {
+              credentialId: `cred_${verifiedWebAuthnCred.id}`,
+              keyFingerprint: verifiedWebAuthnCred.keyFingerprint,
+              assertion: {
+                authenticatorData: params.response.response.authenticatorData,
+                clientDataJSON: params.response.response.clientDataJSON,
+                signature: params.response.response.signature,
+                ...(params.response.response.userHandle ? { userHandle: params.response.response.userHandle } : {}),
+              },
+            },
+          }
+        : {}),
+      pqSignatures: params.pqSignatures,
+    }
+  } else {
+    const baseV1 = ctx.proofClaims as unknown as Omit<VirviProofV1, 'credentialId' | 'keyFingerprint' | 'assertion'>
+    proof = {
+      ...baseV1,
+      credentialId: `cred_${verifiedWebAuthnCred!.id}`,
+      keyFingerprint: verifiedWebAuthnCred!.keyFingerprint,
+      assertion: {
+        authenticatorData: params.response!.response.authenticatorData,
+        clientDataJSON: params.response!.response.clientDataJSON,
+        signature: params.response!.response.signature,
+        ...(params.response!.response.userHandle ? { userHandle: params.response!.response.userHandle } : {}),
+      },
+    }
   }
 
   // Self-verify assembled Live Proof mathematically before consuming the challenge
@@ -2664,11 +3482,21 @@ export async function completeLiveChallengeResponse(params: {
     expectedRpId: config.proof.rpId,
     expectedChallenge: proof.challenge,
     expectedIdentity: proof.identity,
+    requirePostQuantum: proofVersion === 2,
   })
   if (!selfCheck.cryptographicallyValid) {
+    const clientErrCodes = new Set([
+      'PQ_SIGNATURE_INVALID',
+      'PQ_KEY_INVALID',
+      'SIGNATURE_SET_MISMATCH',
+      'SIGNATURE_INVALID',
+      'SCHEMA_INVALID',
+      'UNSIGNED_EXTRA_CLAIMS',
+    ])
+    const status = selfCheck.errorCode && clientErrCodes.has(selfCheck.errorCode) ? 400 : 500
     throw new ProofError(
-      500,
-      'proof_self_check_failed',
+      status,
+      selfCheck.errorCode === 'PQ_SIGNATURE_INVALID' ? 'pq_signature_invalid' : 'proof_self_check_failed',
       `Issued live proof failed cryptographic self-check: ${selfCheck.errorCode}`,
     )
   }
@@ -2677,6 +3505,7 @@ export async function completeLiveChallengeResponse(params: {
   const now = new Date()
   const proofExpiresAt = new Date(proof.expiresAt * 1000)
   const retainUntil = new Date(proofExpiresAt.getTime() + ARTIFACT_RETAIN_AFTER_EXPIRY_MS)
+  const fulfillingCredId = verifiedWebAuthnCred?.id ?? ctx.pqCredentialRowId ?? null
 
   // Atomic single-use challenge consumption (race-safe under concurrent requests)
   const [consumed] = await db
@@ -2686,7 +3515,7 @@ export async function completeLiveChallengeResponse(params: {
       consumedAt: now,
       proofArtifact: proof as unknown as Record<string, unknown>,
       proofShortCode: shortCode,
-      fulfilledByCredentialId: cred.id,
+      fulfilledByCredentialId: fulfillingCredId,
     })
     .where(
       and(
@@ -2710,10 +3539,18 @@ export async function completeLiveChallengeResponse(params: {
     throw new ProofError(410, 'challenge_expired', 'This live challenge has expired')
   }
 
-  await db
-    .update(identityCredentials)
-    .set({ signCount: counterCheck.nextCount, lastUsedAt: now })
-    .where(eq(identityCredentials.id, cred.id))
+  if (verifiedWebAuthnCred && nextWebAuthnSignCount !== null) {
+    await db
+      .update(identityCredentials)
+      .set({ signCount: nextWebAuthnSignCount, lastUsedAt: now })
+      .where(eq(identityCredentials.id, verifiedWebAuthnCred.id))
+  }
+  if (proofVersion === 2 && ctx.pqCredentialRowId) {
+    await db
+      .update(identityCredentials)
+      .set({ lastUsedAt: now })
+      .where(eq(identityCredentials.id, ctx.pqCredentialRowId))
+  }
 
   await db.insert(identityProofArtifacts).values({
     shortCode,
@@ -2729,19 +3566,21 @@ export async function completeLiveChallengeResponse(params: {
     challengeCode: consumed.challengeCode,
     status: 'fulfilled' as const,
     proof,
+    securityLevel: selfCheck.securityLevel,
     shortCode,
     fragmentUrl: `${config.proof.issuer}/proof/verify/#proof=${encodeProofFragment(proof)}`,
     verifyUrl: `${config.proof.issuer}/proof/v/${encodeURIComponent(shortCode)}/`,
   }
 }
 
-// ── 9. Server-Assisted Live Proof Verification (LIV-270) ───────────────────
+// ── 9. Server-Assisted Live Proof Verification (LIV-270 + v2 PQ) ───────────
 
 export async function verifyProofServerAssisted(params: {
-  proof: string | VirviProofV1
+  proof: string | VirviProofArtifact
   expectedChallenge?: string
   expectedIdentity?: string
   expectedRecipient?: string
+  requirePostQuantum?: boolean
 }) {
   let rawIdentity: string | null = null
   try {
@@ -2762,6 +3601,7 @@ export async function verifyProofServerAssisted(params: {
     expectedRpId: config.proof.rpId,
     expectedChallenge: params.expectedChallenge?.trim() || undefined,
     expectedIdentity: params.expectedIdentity?.trim() || undefined,
+    requirePostQuantum: params.requirePostQuantum === true,
   })
 
   const expectedRecipient = params.expectedRecipient?.trim()
@@ -3766,6 +4606,7 @@ export async function updateSecurityPolicy(params: {
   requireMultiFactorForHighAssurance?: unknown
   recoveryHoldHours?: unknown
   notifyOnSecurityEvents?: unknown
+  requirePostQuantumProofs?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
 
@@ -3782,6 +4623,10 @@ export async function updateSecurityPolicy(params: {
     typeof params.notifyOnSecurityEvents === 'boolean'
       ? params.notifyOnSecurityEvents
       : currentPolicy.notifyOnSecurityEvents
+  const nextRequirePq =
+    typeof params.requirePostQuantumProofs === 'boolean'
+      ? params.requirePostQuantumProofs
+      : currentPolicy.requirePostQuantumProofs
 
   let nextHoldHours = currentPolicy.recoveryHoldHours
   if (params.recoveryHoldHours !== undefined && params.recoveryHoldHours !== null) {
@@ -3819,6 +4664,13 @@ export async function updateSecurityPolicy(params: {
           : 'Cannot enable multi-factor policy without at least 2 independent active signing credentials (two synced passkeys from the same provider/AAGUID count as 1 factor).',
       )
     }
+    if (nextRequirePq && !factorSummary.hasPostQuantumKey) {
+      throw new ProofError(
+        409,
+        'no_active_pq_credentials',
+        'Cannot require post-quantum proofs before enrolling an active FIPS 204 ML-DSA credential on this identity.',
+      )
+    }
 
     const stepUps = await consumePolicyAwareStepUps(tx, {
       userId: params.userId,
@@ -3838,6 +4690,7 @@ export async function updateSecurityPolicy(params: {
         requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
         recoveryHoldHours: nextHoldHours,
         notifyOnSecurityEvents: nextNotify,
+        requirePostQuantumProofs: nextRequirePq,
         updatedByCredentialId: stepUps.authorizingCredentialId,
         createdAt: now,
         updatedAt: now,
@@ -3849,6 +4702,7 @@ export async function updateSecurityPolicy(params: {
           requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
           recoveryHoldHours: nextHoldHours,
           notifyOnSecurityEvents: nextNotify,
+          requirePostQuantumProofs: nextRequirePq,
           updatedByCredentialId: stepUps.authorizingCredentialId,
           updatedAt: now,
         },
@@ -3865,6 +4719,7 @@ export async function updateSecurityPolicy(params: {
         requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
         recoveryHoldHours: nextHoldHours,
         notifyOnSecurityEvents: nextNotify,
+        requirePostQuantumProofs: nextRequirePq,
         secondAuthorizingCredentialId: stepUps.secondCredentialId,
       },
       assertion: stepUps.assertion,
@@ -3877,6 +4732,7 @@ export async function updateSecurityPolicy(params: {
         requireMultiFactorForHighAssurance: nextRequireMfaHighAssurance,
         recoveryHoldHours: nextHoldHours,
         notifyOnSecurityEvents: nextNotify,
+        requirePostQuantumProofs: nextRequirePq,
         updatedAt: now.toISOString(),
       },
       factorIndependence: factorSummary,
@@ -3973,6 +4829,7 @@ export async function completeRecoveryMethodEnrollment(params: {
   signature: unknown
   pqAlgorithm?: unknown
   pqPublicKey?: unknown
+  pqSignature?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
@@ -4032,6 +4889,29 @@ export async function completeRecoveryMethodEnrollment(params: {
       'invalid_recovery_signature',
       'Offline recovery key proof-of-possession signature did not verify against the supplied public key',
     )
+  }
+
+  if (validatedKey.pqAlgorithm && validatedKey.pqPublicKey) {
+    if (typeof params.pqSignature !== 'string' || !params.pqSignature.trim()) {
+      throw new ProofError(
+        400,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${validatedKey.pqAlgorithm} proof-of-possession signature (pqSignature) is required when registering a PQ recovery key`,
+      )
+    }
+    const pqOk = verifyPqRecoverySignature({
+      pqAlgorithm: validatedKey.pqAlgorithm as AllowedPqAlgorithm,
+      pqPublicKey: validatedKey.pqPublicKey,
+      signingBytes: buildRecoverySigningBytes(envelope),
+      pqSignatureBase64Url: params.pqSignature.trim(),
+    })
+    if (!pqOk) {
+      throw new ProofError(
+        400,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${validatedKey.pqAlgorithm} recovery proof-of-possession signature verification failed`,
+      )
+    }
   }
 
   const out = await db.transaction(async (tx) => {
@@ -4315,6 +5195,7 @@ export async function initiateTimeDelayedRecovery(params: {
   identityId: string
   ceremonyId: string
   signature: unknown
+  pqSignature?: unknown
   reason?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
@@ -4389,6 +5270,31 @@ export async function initiateTimeDelayedRecovery(params: {
     )
   }
 
+  let verifiedPqSig: string | null = null
+  if (method.pqAlgorithm && method.pqPublicKey && isAllowedPqAlgorithm(method.pqAlgorithm)) {
+    if (typeof params.pqSignature !== 'string' || !params.pqSignature.trim()) {
+      throw new ProofError(
+        403,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${method.pqAlgorithm} recovery co-signature (pqSignature) is required for this PQ-protected Offline Recovery Kit`,
+      )
+    }
+    const pqOk = verifyPqRecoverySignature({
+      pqAlgorithm: method.pqAlgorithm,
+      pqPublicKey: method.pqPublicKey,
+      signingBytes: buildRecoverySigningBytes(envelope),
+      pqSignatureBase64Url: params.pqSignature.trim(),
+    })
+    if (!pqOk) {
+      throw new ProofError(
+        403,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${method.pqAlgorithm} recovery co-signature verification failed`,
+      )
+    }
+    verifiedPqSig = params.pqSignature.trim()
+  }
+
   const out = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
 
@@ -4415,6 +5321,7 @@ export async function initiateTimeDelayedRecovery(params: {
       keyFingerprint: method.keyFingerprint,
       envelope,
       signature,
+      ...(verifiedPqSig ? { pqAlgorithm: method.pqAlgorithm, pqDomain: PROOF_V2_RECOVERY_DOMAIN, pqSignature: verifiedPqSig } : {}),
     }
 
     const [requestRow] = await tx
@@ -4589,6 +5496,7 @@ export async function startRecoveryCompletion(params: {
   identityId: string
   requestId: string
   signature: unknown
+  pqSignature?: unknown
   label?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
@@ -4664,6 +5572,31 @@ export async function startRecoveryCompletion(params: {
     throw new ProofError(403, 'invalid_recovery_signature', 'Offline Recovery Root Key completion signature is invalid')
   }
 
+  let verifiedPqCompSig: string | null = null
+  if (method.pqAlgorithm && method.pqPublicKey && isAllowedPqAlgorithm(method.pqAlgorithm)) {
+    if (typeof params.pqSignature !== 'string' || !params.pqSignature.trim()) {
+      throw new ProofError(
+        403,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${method.pqAlgorithm} completion co-signature (pqSignature) is required`,
+      )
+    }
+    const pqOk = verifyPqRecoverySignature({
+      pqAlgorithm: method.pqAlgorithm,
+      pqPublicKey: method.pqPublicKey,
+      signingBytes: buildRecoverySigningBytes(envelope),
+      pqSignatureBase64Url: params.pqSignature.trim(),
+    })
+    if (!pqOk) {
+      throw new ProofError(
+        403,
+        'invalid_pq_recovery_signature',
+        `Post-quantum ${method.pqAlgorithm} recovery completion co-signature verification failed`,
+      )
+    }
+    verifiedPqCompSig = params.pqSignature.trim()
+  }
+
   const existingCreds = await db
     .select({
       credentialId: identityCredentials.credentialId,
@@ -4682,6 +5615,9 @@ export async function startRecoveryCompletion(params: {
       keyFingerprint: method.keyFingerprint,
       envelope,
       signature: params.signature.trim(),
+      ...(verifiedPqCompSig
+        ? { pqAlgorithm: method.pqAlgorithm, pqDomain: PROOF_V2_RECOVERY_DOMAIN, pqSignature: verifiedPqCompSig }
+        : {}),
     },
   }
   const challengeBytes = sha384Bytes(

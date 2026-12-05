@@ -2,13 +2,20 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto'
 import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
-import { verifyProof, type PublicKeyManifestV1 } from '@virvixr/proof-verify'
+import {
+  bytesToBase64Url,
+  generatePqKeyPair,
+  signPqBytes,
+  verifyProof,
+  type PublicKeyManifestV1,
+} from '@virvixr/proof-verify'
 import { unzipSync, strFromU8 } from 'fflate'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { notifications } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { canonicalJson, sha384Hex } from '../src/proof/canonical.js'
+import { PROOF_V2_RECOVERY_DOMAIN } from '../src/proof/pq.js'
 import { buildRecoverySigningBytes, type RecoverySigningEnvelope } from '../src/proof/recovery.js'
 import { setProofRecoveryClock } from '../src/proof/service.js'
 import { resetDb } from './helpers/db.js'
@@ -361,13 +368,18 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
     const identityUrn = created.identity.urn as string
     const genesisFp = created.identity.genesisFingerprint as string
 
-    // Generate a domain-independent Ed25519 Offline Recovery Kit locally (never sent to Virvi!)
+    // Generate a domain-independent Ed25519 + NIST FIPS 204 ML-DSA-87 Offline Recovery Kit locally (never sent to Virvi!)
     const { publicKey: kitPub, privateKey: kitPriv } = generateKeyPairSync('ed25519')
     const publicJwk = kitPub.export({ format: 'jwk' }) as Record<string, unknown>
     const privateJwk = kitPriv.export({ format: 'jwk' }) as Record<string, unknown>
+    const kitPq = await generatePqKeyPair('ML-DSA-87')
 
     const signKit = (envelope: RecoverySigningEnvelope) =>
       cryptoSign(null, buildRecoverySigningBytes(envelope), kitPriv).toString('base64url')
+    const signKitPq = (envelope: RecoverySigningEnvelope) =>
+      bytesToBase64Url(
+        signPqBytes('ML-DSA-87', buildRecoverySigningBytes(envelope), kitPq.secretKey, PROOF_V2_RECOVERY_DOMAIN),
+      )
 
     // 1. Adversarial: sending private key `d` field in publicKeyJwk is REJECTED (400)!
     const kitStep1 = await stepUp(jwt, identityId, primaryKey, 'recovery_method_add')
@@ -395,7 +407,7 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
     expect(leakPrivate.statusCode).toBe(400)
     expect(leakPrivate.json().message).toContain('NEVER be sent to Virvi')
 
-    // 2. Valid Offline Recovery Kit registration (public JWK + proof-of-possession signature + PQ metadata slot)
+    // 2. Valid Offline Recovery Kit registration (public JWK + real FIPS 204 ML-DSA-87 companion key & PoP co-signature)
     const kitStart2 = (
       await app.inject({
         method: 'POST',
@@ -416,7 +428,8 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
         publicKeyJwk: publicJwk,
         signature: signKit(kitStart2.envelope),
         pqAlgorithm: 'ML-DSA-87',
-        pqPublicKey: randomBytes(128).toString('base64url'),
+        pqPublicKey: kitPq.publicKeyRaw,
+        pqSignature: signKitPq(kitStart2.envelope),
       },
     })
     expect(registered.statusCode).toBe(201)
@@ -449,7 +462,7 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
         payload: { recoveryMethodId: methodId },
       })
     ).json()
-    const initSig = signKit({
+    const initEnv1: RecoverySigningEnvelope = {
       domain: 'virvi-proof:recovery:v1',
       action: 'initiate_recovery',
       identityUrn,
@@ -457,12 +470,18 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
       challenge: chal2.challenge,
       recoveryMethodId: methodId,
       reason: 'Testing freeze objection',
-    })
+    }
+    const initSig = signKit(initEnv1)
     const initiated1 = await app.inject({
       method: 'POST',
       url: `/api/proof/identities/${identityId}/recovery/initiate`,
       headers: { authorization: `Bearer ${jwt}` },
-      payload: { ceremonyId: chal2.ceremonyId, signature: initSig, reason: 'Testing freeze objection' },
+      payload: {
+        ceremonyId: chal2.ceremonyId,
+        signature: initSig,
+        pqSignature: signKitPq(initEnv1),
+        reason: 'Testing freeze objection',
+      },
     })
     expect(initiated1.statusCode).toBe(201)
     const req1Id = initiated1.json().recoveryRequest.id as string
@@ -529,7 +548,7 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
         payload: { recoveryMethodId: methodId },
       })
     ).json()
-    const initSig2 = signKit({
+    const initEnv2: RecoverySigningEnvelope = {
       domain: 'virvi-proof:recovery:v1',
       action: 'initiate_recovery',
       identityUrn,
@@ -537,20 +556,26 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
       challenge: chal3.challenge,
       recoveryMethodId: methodId,
       reason: 'Legitimate device replacement',
-    })
+    }
+    const initSig2 = signKit(initEnv2)
     const initiated2 = (
       await app.inject({
         method: 'POST',
         url: `/api/proof/identities/${identityId}/recovery/initiate`,
         headers: { authorization: `Bearer ${jwt}` },
-        payload: { ceremonyId: chal3.ceremonyId, signature: initSig2, reason: 'Legitimate device replacement' },
+        payload: {
+          ceremonyId: chal3.ceremonyId,
+          signature: initSig2,
+          pqSignature: signKitPq(initEnv2),
+          reason: 'Legitimate device replacement',
+        },
       })
     ).json()
     const req2Id = initiated2.recoveryRequest.id as string
 
     // Advance clock past 48h hold
     setProofRecoveryClock(() => tPlus49h)
-    const compSig2 = signKit({
+    const compEnv2: RecoverySigningEnvelope = {
       domain: 'virvi-proof:recovery:v1',
       action: 'complete_recovery',
       identityUrn,
@@ -558,12 +583,13 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
       challenge: chal3.challenge,
       recoveryMethodId: methodId,
       recoveryRequestId: req2Id,
-    })
+    }
+    const compSig2 = signKit(compEnv2)
     const compOptRes = await app.inject({
       method: 'POST',
       url: `/api/proof/identities/${identityId}/recovery/${req2Id}/complete/options`,
       headers: { authorization: `Bearer ${jwt}` },
-      payload: { signature: compSig2, label: 'Recovered Hardware Key' },
+      payload: { signature: compSig2, pqSignature: signKitPq(compEnv2), label: 'Recovered Hardware Key' },
     })
     expect(compOptRes.statusCode).toBe(200)
     const compOpt = compOptRes.json()
