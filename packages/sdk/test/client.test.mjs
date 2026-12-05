@@ -211,3 +211,18 @@ test('virvi.proof Phase 2 delegation and peer attestation helpers call v1 routes
   assert.equal((await v.proof.verifyPeerAttestation({ attestation: { kind: 'peer_attestation' } })).valid, true)
   assert.equal(calls[4].url, 'https://api.example/api/v1/proof/attestations/verify')
 })
+
+test('virvi.proof Phase 2 organizational identity helpers call v1 routes', async () => {
+  const { f, calls } = fakeFetch([
+    [200, { authorizationId: 'org-auth-1', status: 'active', revoked: false }],
+    [200, { orgHandle: 'virvi_labs', verification: { valid: true }, events: [] }],
+    [200, { valid: true, actorType: 'org_member', canImpersonateOrgRoot: false }],
+  ])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+  assert.equal((await v.proof.orgAuthStatus('org-auth-1')).status, 'active')
+  assert.equal(calls[0].url, 'https://api.example/api/v1/proof/org/authorizations/org-auth-1/status')
+  assert.equal((await v.proof.orgAuditTrail('virvi_labs')).verification.valid, true)
+  assert.equal(calls[1].url, 'https://api.example/api/v1/proof/profiles/virvi_labs/org-audit')
+  assert.equal((await v.proof.verifyOrgStatement({ statement: { kind: 'org_signed_statement' } })).actorType, 'org_member')
+  assert.equal(calls[2].url, 'https://api.example/api/v1/proof/org/verify')
+})

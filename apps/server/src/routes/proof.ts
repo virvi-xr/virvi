@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
 import type {
   AgentDelegationScope,
+  OrgRole,
+  OrgSigningScope,
   PeerAttestationCategory,
   ProposedRecoveryCredential,
   VirviProofArtifact,
@@ -40,6 +42,15 @@ import {
   submitGuardianApproval,
   submitGuardianObjection,
 } from '../proof/guardians.js'
+import {
+  appendOrgAuditEvent,
+  getPublicOrgAuditTrail,
+  getPublicOrgAuthorizationStatus,
+  listOrgMemberAuthorizations,
+  registerOrgMemberAuthorization,
+  revokeOrgMemberAuthorization,
+  verifyOrgStatementServerAssisted,
+} from '../proof/orgs.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -1663,6 +1674,143 @@ export default async function proofRoutes(app: FastifyInstance) {
       } catch (err) {
         return handleProofError(err, reply)
       }
+    },
+  )
+
+  // ── Phase 2: Organizational Identities (LIV-274) ───────────────────────────
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/org/authorizations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await listOrgMemberAuthorizations({
+          userId: request.user.id,
+          orgIdentityId: request.params.id,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { authorization?: unknown } }>(
+    '/identities/:id/org/authorizations',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await registerOrgMemberAuthorization({
+          userId: request.user.id,
+          orgIdentityId: request.params.id,
+          authorization: body.authorization ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.delete<{ Params: { id: string; authorizationId: string }; Body?: { reason?: string } }>(
+    '/identities/:id/org/authorizations/:authorizationId',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await revokeOrgMemberAuthorization({
+          userId: request.user.id,
+          orgIdentityId: request.params.id,
+          authorizationIdOrRowId: request.params.authorizationId,
+          reason: body.reason,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { event?: unknown } }>(
+    '/identities/:id/org/audit-events',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await appendOrgAuditEvent({
+          userId: request.user.id,
+          orgIdentityId: request.params.id,
+          event: body.event ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { handleOrUrn: string } }>(
+    '/profiles/:handleOrUrn/org-audit',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const result = await getPublicOrgAuditTrail(request.params.handleOrUrn)
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.get<{ Params: { authorizationId: string } }>(
+    '/org/authorizations/:authorizationId/status',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      try {
+        const status = await getPublicOrgAuthorizationStatus(request.params.authorizationId)
+        return reply.send(status)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Body: {
+      statement?: unknown
+      expectedOrgIdentity?: string
+      expectedRole?: OrgRole
+      expectedScope?: OrgSigningScope
+      expectedAudience?: string
+      expectedContentSha256?: string
+    }
+  }>(
+    '/org/verify',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const body = request.body ?? {}
+      const result = await verifyOrgStatementServerAssisted({
+        statement: body.statement ?? body,
+        expectedOrgIdentity: body.expectedOrgIdentity,
+        expectedRole: body.expectedRole,
+        expectedScope: body.expectedScope,
+        expectedAudience: body.expectedAudience,
+        expectedContentSha256: body.expectedContentSha256,
+      })
+      return reply.send(result)
     },
   )
 }

@@ -3981,6 +3981,8 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
     | 'guardian_set_updated'
     | 'guardian_recovery_approved'
     | 'guardian_recovery_objected'
+    | 'org_member_authorized'
+    | 'org_member_revoked'
   >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
@@ -4310,6 +4312,50 @@ export const identityGuardianObjections = pgTable('identity_guardian_objections'
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   reqIdx: index('identity_guardian_objections_req_idx').on(t.subjectIdentityId, t.recoveryRequestId, t.createdAt),
+}))
+
+/**
+ * Virvi Proof Phase 2 — Organizational Identity Member Authorizations (LIV-274).
+ * Independently revocable, role-scoped member authorizations without shared org private keys.
+ */
+export const identityOrgAuthorizations = pgTable('identity_org_authorizations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  authorizationId: text('authorization_id').notNull().unique(),
+  orgIdentityId: uuid('org_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  memberIdentityId: uuid('member_identity_id').references(() => identities.id, { onDelete: 'set null' }),
+  memberIdentityUrn: text('member_identity_urn').notNull(),
+  memberGenesisFingerprint: text('member_genesis_fingerprint').notNull(),
+  policyVersion: integer('policy_version').notNull(),
+  role: text('role').notNull(),
+  scopes: text('scopes').array().notNull().default(sql`'{}'::text[]`),
+  audience: text('audience').notNull(),
+  authorizationArtifact: jsonb('authorization_artifact').$type<Record<string, unknown>>().notNull(),
+  authorizationHash: text('authorization_hash').notNull(),
+  status: text('status').$type<'active' | 'revoked'>().notNull().default('active'),
+  notBefore: timestamp('not_before', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  revokeReason: text('revoke_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  orgIdx: index('identity_org_authorizations_org_idx').on(t.orgIdentityId, t.status, t.createdAt),
+  memberUrnIdx: index('identity_org_authorizations_member_urn_idx').on(t.memberIdentityUrn, t.status, t.createdAt),
+}))
+
+/** Hash-chained, PQ-signed organizational governance audit trail (LIV-274). */
+export const identityOrgAuditEvents = pgTable('identity_org_audit_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgIdentityId: uuid('org_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  seq: integer('seq').notNull(),
+  eventType: text('event_type').notNull(),
+  actorIdentityUrn: text('actor_identity_urn').notNull(),
+  prevEventHash: text('prev_event_hash'),
+  eventHash: text('event_hash').notNull(),
+  eventArtifact: jsonb('event_artifact').$type<Record<string, unknown>>().notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  orgSeqUq: uniqueIndex('identity_org_audit_events_org_seq_uq').on(t.orgIdentityId, t.seq),
 }))
 
 // ── Virvi Trust Reputation (Dharma & Karma) ──────────────────────────────────

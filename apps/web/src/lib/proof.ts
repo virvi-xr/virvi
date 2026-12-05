@@ -197,6 +197,11 @@ export interface PublicProofEvent {
     | 'delegation_revoked'
     | 'attestation_issued'
     | 'attestation_revoked'
+    | 'guardian_set_updated'
+    | 'guardian_recovery_approved'
+    | 'guardian_recovery_objected'
+    | 'org_member_authorized'
+    | 'org_member_revoked'
   actorCredentialId: string | null
   targetCredentialId: string | null
   payload: Record<string, unknown>
@@ -1363,6 +1368,16 @@ export function eventLabel(eventType: PublicProofEvent['eventType']): string {
       return 'Community peer attestation signed'
     case 'attestation_revoked':
       return 'Community peer attestation revoked'
+    case 'guardian_set_updated':
+      return 'M-of-N guardian recovery set updated'
+    case 'guardian_recovery_approved':
+      return 'Guardian approved recovery request'
+    case 'guardian_recovery_objected':
+      return 'Owner vetoed guardian recovery request'
+    case 'org_member_authorized':
+      return 'Organization member role authorized'
+    case 'org_member_revoked':
+      return 'Organization member authorization revoked'
   }
 }
 

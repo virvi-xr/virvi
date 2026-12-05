@@ -442,6 +442,32 @@ export class VirviClient {
       expectedContentSha256?: string
     }): Promise<Record<string, unknown>> =>
       this.request('POST', '/api/v1/proof/attestations/verify', params),
+    orgAuthStatus: (authorizationId: string): Promise<{
+      authorizationId: string
+      orgIdentity: string
+      orgHandle: string
+      memberIdentity: string
+      role: string
+      scopes: string[]
+      status: 'active' | 'revoked' | 'expired'
+      revoked: boolean
+      revokedAt: string | null
+    }> => this.request('GET', `/api/v1/proof/org/authorizations/${enc(authorizationId)}/status`),
+    orgAuditTrail: (handleOrUrn: string): Promise<{
+      orgIdentity: string
+      orgHandle: string
+      verification: Record<string, unknown>
+      events: Array<Record<string, unknown>>
+    }> => this.request('GET', `/api/v1/proof/profiles/${enc(handleOrUrn)}/org-audit`),
+    verifyOrgStatement: (params: {
+      statement: Record<string, unknown>
+      expectedOrgIdentity?: string
+      expectedRole?: string
+      expectedScope?: string
+      expectedAudience?: string
+      expectedContentSha256?: string
+    }): Promise<Record<string, unknown>> =>
+      this.request('POST', '/api/v1/proof/org/verify', params),
   }
 }
 
