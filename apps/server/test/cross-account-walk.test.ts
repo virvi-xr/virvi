@@ -822,6 +822,11 @@ const CASES: Case[] = [
   { route: 'GET /api/proof/identities/:id/attestations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations` },
   { route: 'POST /api/proof/identities/:id/attestations', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations`, body: () => ({ attestation: {} }) },
   { route: 'DELETE /api/proof/identities/:id/attestations/:attestationId', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/attestations/fake-att-id`, body: () => ({ reason: 'pwn' }) },
+  { route: 'GET /api/proof/identities/:id/guardian-set', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/guardian-set` },
+  { route: 'POST /api/proof/identities/:id/guardian-set', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/guardian-set`, body: () => ({ commitment: {} }) },
+  { route: 'POST /api/proof/identities/:id/guardian-recovery/approve', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/guardian-recovery/approve`, body: () => ({ approval: {} }) },
+  { route: 'POST /api/proof/identities/:id/guardian-recovery/object', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/guardian-recovery/object`, body: () => ({ objection: {} }) },
+  { route: 'POST /api/proof/identities/:id/guardian-recovery/:requestId/evaluate', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/guardian-recovery/fake-req/evaluate`, body: () => ({ proposedCredential: { credentialId: 'x', algorithm: 'ML-DSA-65', keyFingerprint: '0'.repeat(96) }, challengeNonce: '0'.repeat(32) }) },
   // Revenue-Sharing Split Contracts, Shares, Mutable Updates & Share Links (LIV-164 / LIV-169 / LIV-275)
   { route: 'GET /api/contracts/splits/:contractId', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}` },
   { route: 'GET /api/contracts/splits/:contractId/chain', url: (f) => `/api/contracts/splits/${f.bSplitContract.id}/chain` },

@@ -3978,6 +3978,9 @@ export const identitySecurityEvents = pgTable('identity_security_events', {
     | 'delegation_revoked'
     | 'attestation_issued'
     | 'attestation_revoked'
+    | 'guardian_set_updated'
+    | 'guardian_recovery_approved'
+    | 'guardian_recovery_objected'
   >().notNull(),
   actorCredentialId: uuid('actor_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
   targetCredentialId: uuid('target_credential_id').references(() => identityCredentials.id, { onDelete: 'set null' }),
@@ -4255,6 +4258,58 @@ export const identityAttestations = pgTable('identity_attestations', {
 }, (t) => ({
   attesterIdx: index('identity_attestations_attester_idx').on(t.attesterIdentityId, t.status, t.createdAt),
   subjectUrnIdx: index('identity_attestations_subject_urn_idx').on(t.subjectIdentityUrn, t.status, t.createdAt),
+}))
+
+/**
+ * Virvi Proof Phase 2 — M-of-N Guardian Recovery Sets (LIV-274).
+ * Monotonic policyVersion commitment signed by the protected subject identity.
+ */
+export const identityGuardianSets = pgTable('identity_guardian_sets', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  setId: text('set_id').notNull().unique(),
+  identityId: uuid('identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  policyVersion: integer('policy_version').notNull(),
+  threshold: integer('threshold').notNull(),
+  minHoldHours: integer('min_hold_hours').notNull().default(48),
+  guardianSetHash: text('guardian_set_hash').notNull(),
+  commitmentArtifact: jsonb('commitment_artifact').$type<Record<string, unknown>>().notNull(),
+  status: text('status').$type<'active' | 'superseded' | 'revoked'>().notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identityIdx: index('identity_guardian_sets_identity_idx').on(t.identityId, t.status, t.policyVersion),
+}))
+
+/** Individual designated-guardian approvals targeting one specific recovery request & proposed credential. */
+export const identityGuardianApprovals = pgTable('identity_guardian_approvals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  approvalId: text('approval_id').notNull().unique(),
+  guardianSetId: uuid('guardian_set_id').notNull().references(() => identityGuardianSets.id, { onDelete: 'cascade' }),
+  subjectIdentityId: uuid('subject_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  recoveryRequestId: text('recovery_request_id').notNull(),
+  guardianIdentityUrn: text('guardian_identity_urn').notNull(),
+  guardianGenesisFingerprint: text('guardian_genesis_fingerprint').notNull(),
+  proposedCredentialFingerprint: text('proposed_credential_fingerprint').notNull(),
+  challengeNonce: text('challenge_nonce').notNull(),
+  approvalArtifact: jsonb('approval_artifact').$type<Record<string, unknown>>().notNull(),
+  issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  reqIdx: index('identity_guardian_approvals_req_idx').on(t.subjectIdentityId, t.recoveryRequestId, t.createdAt),
+}))
+
+/** Owner objections signed by an active credential of the subject; a single valid objection vetoes recovery. */
+export const identityGuardianObjections = pgTable('identity_guardian_objections', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  objectionId: text('objection_id').notNull().unique(),
+  subjectIdentityId: uuid('subject_identity_id').notNull().references(() => identities.id, { onDelete: 'cascade' }),
+  recoveryRequestId: text('recovery_request_id').notNull(),
+  reason: text('reason').notNull(),
+  objectionArtifact: jsonb('objection_artifact').$type<Record<string, unknown>>().notNull(),
+  issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  reqIdx: index('identity_guardian_objections_req_idx').on(t.subjectIdentityId, t.recoveryRequestId, t.createdAt),
 }))
 
 // ── Virvi Trust Reputation (Dharma & Karma) ──────────────────────────────────

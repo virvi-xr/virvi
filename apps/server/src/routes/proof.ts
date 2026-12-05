@@ -3,6 +3,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simp
 import type {
   AgentDelegationScope,
   PeerAttestationCategory,
+  ProposedRecoveryCredential,
   VirviProofArtifact,
   VirviProofV2PqSignature,
 } from '@virvixr/proof-verify'
@@ -32,6 +33,13 @@ import {
   revokePeerAttestation,
   verifyPeerAttestationServerAssisted,
 } from '../proof/attestations.js'
+import {
+  evaluateGuardianQuorum,
+  getActiveGuardianSet,
+  registerGuardianSet,
+  submitGuardianApproval,
+  submitGuardianObjection,
+} from '../proof/guardians.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -1539,6 +1547,122 @@ export default async function proofRoutes(app: FastifyInstance) {
         expectedContentSha256: body.expectedContentSha256,
       })
       return reply.send(result)
+    },
+  )
+
+  // ── Phase 2: M-of-N Guardian Recovery (LIV-274) ────────────────────────────
+
+  app.get<{ Params: { id: string } }>(
+    '/identities/:id/guardian-set',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const result = await getActiveGuardianSet({
+          userId: request.user.id,
+          identityId: request.params.id,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { commitment?: unknown } }>(
+    '/identities/:id/guardian-set',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await registerGuardianSet({
+          userId: request.user.id,
+          identityId: request.params.id,
+          commitment: body.commitment ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { approval?: unknown } }>(
+    '/identities/:id/guardian-recovery/approve',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await submitGuardianApproval({
+          userId: request.user.id,
+          subjectIdentityId: request.params.id,
+          approval: body.approval ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{ Params: { id: string }; Body: { objection?: unknown } }>(
+    '/identities/:id/guardian-recovery/object',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: CEREMONY_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        const result = await submitGuardianObjection({
+          userId: request.user.id,
+          identityId: request.params.id,
+          objection: body.objection ?? body,
+        })
+        return reply.status(201).send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
+    },
+  )
+
+  app.post<{
+    Params: { id: string; requestId: string }
+    Body: { proposedCredential?: ProposedRecoveryCredential; challengeNonce?: string }
+  }>(
+    '/identities/:id/guardian-recovery/:requestId/evaluate',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      if (!UUID_RE.test(request.params.id)) {
+        return reply.status(404).send({ error: 'identity_not_found', message: 'Identity not found' })
+      }
+      try {
+        const body = request.body ?? {}
+        if (!body.proposedCredential || typeof body.challengeNonce !== 'string') {
+          return reply.status(400).send({
+            error: 'invalid_request',
+            message: 'proposedCredential and challengeNonce are required',
+          })
+        }
+        const result = await evaluateGuardianQuorum({
+          userId: request.user.id,
+          identityId: request.params.id,
+          recoveryRequestId: request.params.requestId,
+          proposedCredential: body.proposedCredential,
+          challengeNonce: body.challengeNonce,
+        })
+        return reply.send(result)
+      } catch (err) {
+        return handleProofError(err, reply)
+      }
     },
   )
 }
