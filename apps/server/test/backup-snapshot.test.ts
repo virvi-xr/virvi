@@ -263,4 +263,33 @@ describe('backupSnapshot', () => {
     expect(select).not.toHaveBeenCalled()
     select.mockRestore()
   })
+
+  it('guards non-UUID sceneId, traversal catalog sources, unsafe pack sourceUrls, and overlong filenames', async () => {
+    await expect(backupSnapshot('not-a-uuid')).rejects.toThrow('Scene not found')
+
+    await db.insert(catalogPacks).values([
+      { id: 'bad-source', name: 'Bad', source: '../../package', license: 'cc-by-nc-3.0', attribution: 'x', sourceUrl: 'https://github.com/virvi/pack' },
+      { id: 'bad-url', name: 'BadUrl', source: 'decentraland', license: 'cc-by-nc-3.0', attribution: 'x', sourceUrl: 'javascript:alert(1)' },
+    ])
+    const longFile = `${'a'.repeat(240)}.png`
+    await db.insert(mediaAssets).values({ ownerId: user.id, filename: longFile, contentType: 'image/png', sizeBytes: 5, publicUrl: `${CDN}/u/${longFile}` })
+    await db.insert(assetLibraryItems).values([
+      { name: 'Trav', storageKey: 't1', cdnUrl: `${CDN}/c/trav.glb`, packId: 'bad-source', sourceRef: 'anything' },
+      { name: 'JsUrl', storageKey: 't2', cdnUrl: `${CDN}/c/jsurl.glb`, packId: 'bad-url', sourceRef: '05_Fantasy_Pack/Anvil_01' },
+    ])
+    const e1 = await createElement(preset.id, { type: 'model', name: 'Trav', properties: { modelSrc: `${CDN}/c/trav.glb` } })
+    const e2 = await createElement(preset.id, { type: 'model', name: 'JsUrl', properties: { modelSrc: `${CDN}/c/jsurl.glb` } })
+    const e3 = await createElement(preset.id, { type: 'image', name: 'Long', properties: { textureSrc: `${CDN}/u/${longFile}` } })
+    for (const e of [e1, e2, e3]) await place(e.id)
+
+    const snap = await backupSnapshot(scene.id)
+    const trav = snap.items.find((i) => i.name === 'Trav')!.assets.model as { kind: string; sourceUrl: string }
+    expect(trav).toMatchObject({ kind: 'reference', sourceUrl: 'https://github.com/virvi/pack' })
+    const jsUrl = snap.items.find((i) => i.name === 'JsUrl')!.assets.model as { kind: string; sourceUrl: string }
+    expect(jsUrl).toMatchObject({ kind: 'reference', sourceUrl: '' })
+    const img = snap.items.find((i) => i.name === 'Long')!.assets.texture as { kind: string; path: string }
+    expect(img.kind).toBe('bundle')
+    expect(img.path.endsWith('.png')).toBe(true)
+    expect(img.path.slice('images/'.length).length).toBeLessThanOrEqual(120)
+  })
 })

@@ -13,6 +13,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { DCL_MAX_FILE_BYTES } from '@virvixr/shared'
+import { isUuid } from '../../auth/scene-from.js'
 import { db } from '../../db/connection.js'
 import { assetLibraryItems, dclWorldDestinations, mediaAssets, sceneImports } from '../../db/schema.js'
 import { IMAGE_MAX_BYTES, MODEL_MAX_BYTES, VIDEO_MAX_BYTES } from '../../storage/upload-policy.js'
@@ -128,6 +129,7 @@ function linking(snap: BackupSnapshot, paths: Set<string>): BackupSnapshot {
 /** The scene's Decentraland destination: `destinationId` when given (the caller checked it is the scene's), else the
  *  most recently deployed one, else the newest. */
 async function destinationOf(sceneId: string, destinationId?: string): Promise<Place | null> {
+  if (!isUuid(sceneId) || (destinationId !== undefined && !isUuid(destinationId))) return null
   const [dest] = await db.select().from(dclWorldDestinations)
     .where(destinationId ? and(eq(dclWorldDestinations.sceneId, sceneId), eq(dclWorldDestinations.id, destinationId)) : eq(dclWorldDestinations.sceneId, sceneId))
     .orderBy(desc(sql`${dclWorldDestinations.lastEntityId} IS NOT NULL`), desc(dclWorldDestinations.updatedAt), desc(dclWorldDestinations.createdAt))
@@ -137,6 +139,7 @@ async function destinationOf(sceneId: string, destinationId?: string): Promise<P
 
 /** The newest import's World or parcels, for an imported scene with no destination (an import that never deployed). */
 async function importPlaceOf(sceneId: string): Promise<Place | null> {
+  if (!isUuid(sceneId)) return null
   const [row] = await db.select().from(sceneImports).where(eq(sceneImports.sceneId, sceneId)).orderBy(desc(sceneImports.createdAt)).limit(1)
   if (!row) return null
   if (row.locationKind === 'parcels') {

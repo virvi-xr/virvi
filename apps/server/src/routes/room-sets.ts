@@ -59,7 +59,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
     { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { scanId, name, options } = request.body ?? {}
-      if (typeof name !== 'string' || name.trim().length < 1 || name.length > 120) {
+      if (typeof name !== 'string' || name.trim().length < 1 || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) {
         return reply.status(400).send({ error: 'invalid_name', message: 'Name must be 1 to 120 characters' })
       }
       if (!isUuid(scanId)) return reply.status(404).send({ error: 'not_found' })

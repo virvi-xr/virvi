@@ -291,6 +291,15 @@ describe('bakeModule', () => {
     const plain = bake(item('image'))
     expect(plain).not.toContain('pointerEventsSystem')
     expect(plain).not.toContain('~system')
+    // Unsafe or malformed click events passed directly are dropped
+    const unsafe = bake(
+      item('image', { click: { type: 1, externalLink: 'javascript:alert(1)' } as any }),
+      item('image', { click: { type: 1, externalLink: 'https://virvi.io:443@evil.example' } as any }),
+      item('image', { click: { type: 4 } as any }),
+    )
+    expect(unsafe).not.toContain('pointerEventsSystem')
+    expect(unsafe).not.toContain('openExternalUrl')
+    expect(unsafe).not.toContain('movePlayerTo')
   })
 
   it.skipIf(!haveSdk)('the output compiles against @dcl/sdk', () => {

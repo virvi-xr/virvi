@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { type Plot, type RoomScanLayout } from '@virvixr/shared'
+import { isUuid } from '../auth/scene-from.js'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, roomScans, roomSets, sceneElements, sceneLibrary, scenePresets } from '../db/schema.js'
 import { createStorage, type StorageProvider } from '../storage/index.js'
@@ -26,6 +27,9 @@ type Exec = typeof db | Tx
 const GLB = 'model/gltf-binary'
 const HEX = /^#[0-9a-f]{6}$/i
 const MAX_SIGN_TEXT = 80
+const MAX_NUDGE_M = 1000
+const MAX_NUDGE_YAW = 3600
+const MAX_MODEL_SRC_LEN = 2048
 
 /** A refusal with the HTTP status and `error` code the routes answer with. */
 export class RoomSetError extends Error {
@@ -65,13 +69,13 @@ export function parseRoomSetOptions(input: unknown, base: RoomSetOptions = DEFAU
     out[k] = o[k] as boolean
   }
   if (o.signText !== undefined) {
-    if (typeof o.signText !== 'string' || o.signText.length > MAX_SIGN_TEXT) return null
+    if (typeof o.signText !== 'string' || o.signText.length > MAX_SIGN_TEXT || /[\x00-\x1f\x7f]/.test(o.signText)) return null
     out.signText = o.signText
   }
   return out
 }
 
-/** One finite { dx, dz, yaw } per room, or null. */
+/** One finite bounded { dx, dz, yaw } per room, or null. */
 export function parseNudges(input: unknown, roomCount: number): Nudge[] | null {
   if (!Array.isArray(input) || input.length !== roomCount) return null
   const out: Nudge[] = []
@@ -79,6 +83,9 @@ export function parseNudges(input: unknown, roomCount: number): Nudge[] | null {
     if (!n || typeof n !== 'object') return null
     const { dx, dz, yaw } = n as Record<string, unknown>
     if (![dx, dz, yaw].every((v) => typeof v === 'number' && Number.isFinite(v))) return null
+    if (Math.abs(dx as number) > MAX_NUDGE_M || Math.abs(dz as number) > MAX_NUDGE_M || Math.abs(yaw as number) > MAX_NUDGE_YAW) {
+      return null
+    }
     out.push({ dx: dx as number, dz: dz as number, yaw: yaw as number })
   }
   return out
@@ -88,7 +95,7 @@ const storedNudges = (row: RoomSetRow): Nudge[] => (Array.isArray(row.nudges) ? 
 
 /** The scan if `userId` owns it. */
 export async function loadOwnedScan(userId: string, scanId: string | null) {
-  if (!scanId) return null
+  if (!isUuid(userId) || !isUuid(scanId)) return null
   const [scan] = await db.select().from(roomScans).where(and(eq(roomScans.id, scanId), eq(roomScans.userId, userId)))
   return scan ?? null
 }
@@ -271,6 +278,7 @@ export async function updateRoomSet(
   setId: string,
   changes: { options?: unknown; nudges?: unknown; snap?: unknown },
 ): Promise<RoomSetRow> {
+  if (!isUuid(userId) || !isUuid(setId)) throw new RoomSetError(404, 'not_found')
   const [row] = await db.select().from(roomSets).where(and(eq(roomSets.id, setId), eq(roomSets.userId, userId)))
   if (!row) throw new RoomSetError(404, 'not_found')
   const options = parseRoomSetOptions(changes.options, row.options as RoomSetOptions)
@@ -318,6 +326,7 @@ export async function updateRoomSet(
 
 /** Generate and upload a copy of the set behind a room-set asset (the snapshot rule), ready for `insertRoomSet`. */
 export async function prepareRoomSetCopy(assetItemId: string, userId: string): Promise<PreparedRoomSet> {
+  if (!isUuid(assetItemId) || !isUuid(userId)) throw new RoomSetError(404, 'not_found')
   const [source] = await db.select().from(roomSets).where(and(eq(roomSets.assetItemId, assetItemId), eq(roomSets.userId, userId)))
   if (!source) throw new RoomSetError(404, 'not_found')
   const scan = await requireScan(userId, source.scanId, new RoomSetError(409, 'scan_deleted'))
@@ -335,7 +344,7 @@ export async function copyRoomSetForScene(assetItemId: string, userId: string): 
 
 /** The set behind the room-set asset whose GLB is `modelSrc`, or null (for any other model, without a query). */
 async function assetSetForModel(modelSrc: unknown): Promise<RoomSetRow | null> {
-  if (typeof modelSrc !== 'string' || !modelSrc.includes('/room-sets/')) return null
+  if (typeof modelSrc !== 'string' || modelSrc.length > MAX_MODEL_SRC_LEN || !modelSrc.includes('/room-sets/')) return null
   const [row] = await db.select().from(roomSets).where(and(eq(roomSets.glbUrl, modelSrc), isNotNull(roomSets.assetItemId)))
   return row ?? null
 }
@@ -350,6 +359,7 @@ export async function prepareRoomSetForPlacement(modelSrc: unknown, sceneId: str
   const source = await assetSetForModel(modelSrc)
   if (!source) return null
   if (source.userId !== userId) {
+    if (!isUuid(sceneId)) throw new RoomSetError(403, 'Forbidden')
     const [linked] = await db
       .select({ id: sceneLibrary.id })
       .from(sceneLibrary)
@@ -370,7 +380,12 @@ export async function prepareRoomSetForPlacement(modelSrc: unknown, sceneId: str
  */
 export async function sceneOwnedRoomSets(where: { elementId: string } | { sceneId: string } | { presetId: string }): Promise<RoomSetRow[]> {
   const owned = isNull(roomSets.assetItemId)
-  if ('elementId' in where) return db.select().from(roomSets).where(and(eq(roomSets.sceneElementId, where.elementId), owned))
+  if ('elementId' in where) {
+    if (!isUuid(where.elementId)) return []
+    return db.select().from(roomSets).where(and(eq(roomSets.sceneElementId, where.elementId), owned))
+  }
+  const targetId = 'presetId' in where ? where.presetId : where.sceneId
+  if (!isUuid(targetId)) return []
   const rows = await db
     .select({ set: roomSets })
     .from(roomSets)
@@ -397,16 +412,18 @@ export async function deleteOrphanedRoomSets(rows: RoomSetRow[]): Promise<void> 
 
 /** Each element's room set id, for the elements that have one: one query. */
 export async function roomSetIdsByElement(elementIds: string[]): Promise<Map<string, string>> {
-  if (elementIds.length === 0) return new Map()
+  const valid = elementIds.filter((id) => isUuid(id))
+  if (valid.length === 0) return new Map()
   const rows = await db
     .select({ id: roomSets.id, elementId: roomSets.sceneElementId })
     .from(roomSets)
-    .where(inArray(roomSets.sceneElementId, elementIds))
+    .where(inArray(roomSets.sceneElementId, valid))
   return new Map(rows.map((r) => [r.elementId!, r.id]))
 }
 
 /** The owner's set with its scan's room labels (null once the scan is deleted). 404 for anyone else. */
 export async function getRoomSet(userId: string, setId: string): Promise<RoomSetRow & { rooms: string[] | null }> {
+  if (!isUuid(userId) || !isUuid(setId)) throw new RoomSetError(404, 'not_found')
   const [row] = await db.select().from(roomSets).where(and(eq(roomSets.id, setId), eq(roomSets.userId, userId)))
   if (!row) throw new RoomSetError(404, 'not_found')
   const scan = await loadOwnedScan(userId, row.scanId)

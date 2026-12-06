@@ -4,7 +4,7 @@
  * managers in packages/core/src/managers), with the rulings R1–R4 of Scene Import Plan 3.
  * Every string is written with JSON.stringify so names and URLs cannot break out of their literals.
  */
-import { normalizeVolume } from '@virvixr/shared'
+import { checkClickEvent, normalizeVolume } from '@virvixr/shared'
 import { FRAMEABLE_TYPES, frameOf, frameParts } from '@virvixr/shared'
 import type { AssetPlan, BackupSnapshot, BakedItem } from './snapshot.js'
 
@@ -130,7 +130,8 @@ const vec3 = (v: { x: number; y: number; z: number }) => `Vector3.create(${num(v
 
 /** The item's click action (LIV-126), as Virvi's runtime runs it (packages/core src/managers/click.ts). */
 function clickLines(it: BakedItem): string[] {
-  const c = it.click
+  const checked = it.click ? checkClickEvent(it.click) : null
+  const c = checked && checked.ok ? checked.value : null
   if (!c) return []
   let run: string
   switch (c.type) {
@@ -143,7 +144,8 @@ function clickLines(it: BakedItem): string[] {
       break
     }
     case 4: {
-      const m = c.moveTo!
+      if (!c.moveTo) return []
+      const m = c.moveTo
       run = `movePlayerTo({ newRelativePosition: ${vec3(m.position)}${m.cameraTarget ? `, cameraTarget: ${vec3(m.cameraTarget)}` : ''} })`
       break
     }

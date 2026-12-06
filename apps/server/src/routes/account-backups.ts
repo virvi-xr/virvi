@@ -55,12 +55,14 @@ export default async function accountBackupRoutes(app: FastifyInstance) {
     try {
       const t = checkTarget(body)
       const existing = await rowOf(userId)
-      // A new secret, or the saved one when only other settings changed (the key ID stayed the same)
+      // A new secret, or the saved one when only non-credential settings changed (endpoint and key ID stayed the same)
       const typed = typeof body.secretAccessKey === 'string' ? body.secretAccessKey.trim() : ''
-      const kept = !typed && existing && existing.accessKeyId === t.accessKeyId ? openSecret(existing.secretEnc) : null
+      const kept = !typed && existing && existing.accessKeyId === t.accessKeyId && existing.endpoint === t.endpoint
+        ? openSecret(existing.secretEnc)
+        : null
       const secret = typed || kept
       if (!secret) throw new BackupError('bad_secret', 'Enter the secret access key.')
-      if (secret.length > 500) throw new BackupError('bad_secret', 'That secret key is too long.')
+      if (secret.length > 500 || /[\x00-\x1f\x7f]/.test(secret)) throw new BackupError('bad_secret', 'Enter a valid secret access key.')
       // Proven before it's saved: a small note, overwritten each time
       try {
         await writeBackupObject({ ...t, secretAccessKey: secret }, `${t.prefix}virvi-backup-check.txt`, new TextEncoder().encode('Virvi can write backups here.\n'), 'text/plain')

@@ -54,10 +54,12 @@ describe('account backups', () => {
     const got = await app.inject({ method: 'GET', url: '/api/me/backup', headers: as(u) })
     expect(got.body).not.toContain('SECRET')
 
-    // Changing only the folder keeps the saved secret; a new key ID needs its own
+    // Changing only the folder keeps the saved secret; a new key ID or endpoint needs its own
     expect((await put(u, { ...SETTINGS, prefix: 'other', secretAccessKey: undefined })).statusCode).toBe(200)
     expect(bucket.get('other/virvi-backup-check.txt')!.target.secretAccessKey).toBe('SECRET-VALUE-123')
     expect((await put(u, { ...SETTINGS, accessKeyId: 'NEWKEY', secretAccessKey: undefined })).json().error).toBe('bad_secret')
+    expect((await put(u, { ...SETTINGS, endpoint: 'https://other.r2.cloudflarestorage.com', secretAccessKey: undefined })).json().error).toBe('bad_secret')
+    expect((await put(u, { ...SETTINGS, secretAccessKey: 'bad\r\nsecret' })).json().error).toBe('bad_secret')
   })
 
   it('backs up now as a dated export that restores, and records it', async () => {
@@ -112,6 +114,9 @@ describe('account backups', () => {
     expect(() => checkTarget({ ...SETTINGS, endpoint: 'https://acct.example.com/\x07bad' })).toThrow(BackupError)
     expect(() => checkTarget({ ...SETTINGS, bucket: 'NO' })).toThrow(BackupError)
     expect(() => checkTarget({ ...SETTINGS, prefix: '../up' })).toThrow(/folder name/)
+    expect(() => checkTarget({ ...SETTINGS, prefix: 'a/./b' })).toThrow(/folder name/)
+    expect(() => checkTarget({ ...SETTINGS, prefix: 'a//b' })).toThrow(/folder name/)
+    expect(() => checkTarget({ ...SETTINGS, accessKeyId: 'AKID\r\nINJECT' })).toThrow(BackupError)
     // A name that resolves to this machine is refused when the real writer connects
     setBackupWriter(null)
     const u = await createUser()

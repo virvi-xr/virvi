@@ -7,7 +7,7 @@ import type { StorageProvider } from '../src/storage/index.js'
 import { glbStats } from '../src/catalog/glb-stats.js'
 import { buildRoomSetGlb, DEFAULT_ROOM_SET_OPTIONS } from '../src/room-scan/build-glb.js'
 import { snapDoors, wallsFromOutline } from '../src/room-scan/geometry.js'
-import { commitRoomSet, copyRoomSetForScene, createRoomSet, insertRoomSet, prepareRoomSet, setRoomSetStorage } from '../src/room-scan/sets.js'
+import { commitRoomSet, copyRoomSetForScene, createRoomSet, getRoomSet, insertRoomSet, loadOwnedScan, prepareRoomSet, roomSetIdsByElement, sceneOwnedRoomSets, setRoomSetStorage, updateRoomSet } from '../src/room-scan/sets.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -114,6 +114,8 @@ describe('room sets', () => {
       const scan = await scanFor(owner)
       expect((await makeAsset(other, { scanId: scan.id, name: 'Mine now', options: {} })).statusCode).toBe(404)
       expect((await makeAsset(owner, { scanId: scan.id, name: 'Bad', options: { style: 'castle' } })).statusCode).toBe(400)
+      expect((await makeAsset(owner, { scanId: scan.id, name: 'Bad\nName', options: {} })).statusCode).toBe(400)
+      expect((await makeAsset(owner, { scanId: scan.id, name: 'Bad', options: { signText: 'hi\x00there' } })).statusCode).toBe(400)
       expect((await makeAsset(owner, { scanId: scan.id, name: '', options: {} })).statusCode).toBe(400)
       expect(files.size).toBe(0)
     })
@@ -189,6 +191,8 @@ describe('room sets', () => {
 
       expect((await put(owner, row.id, { nudges: [{ dx: 0, dz: 0, yaw: 0 }] })).statusCode).toBe(400)
       expect((await put(owner, row.id, { nudges: [{ dx: 0, dz: 0, yaw: 0 }, { dx: 'x', dz: 0, yaw: 0 }] })).statusCode).toBe(400)
+      expect((await put(owner, row.id, { nudges: [{ dx: 1e20, dz: 0, yaw: 0 }, { dx: 0, dz: 0, yaw: 0 }] })).statusCode).toBe(400)
+      expect((await put(owner, row.id, { nudges: [{ dx: 0, dz: 0, yaw: 9999 }, { dx: 0, dz: 0, yaw: 0 }] })).statusCode).toBe(400)
       expect((await put(owner, row.id, { nudges: 'nope' })).statusCode).toBe(400)
 
       const nudges = [{ dx: 0, dz: 0, yaw: 0 }, { dx: -0.05, dz: 0, yaw: 0 }]
@@ -532,6 +536,18 @@ describe('room sets', () => {
       const res = await app.inject({ method: 'GET', url: `/api/room-scans/${big.id}/preview.glb`, headers: bearer(owner) })
       expect(res.statusCode).toBe(422)
       expect(res.json()).toEqual({ error: 'too_big' })
+    })
+  })
+
+  describe('service UUID guards', () => {
+    it('handles non-UUID identifiers cleanly without DB errors', async () => {
+      expect(await loadOwnedScan('not-a-uuid', 'also-bad')).toBeNull()
+      await expect(getRoomSet('not-a-uuid', 'also-bad')).rejects.toMatchObject({ status: 404 })
+      await expect(updateRoomSet('not-a-uuid', 'also-bad', {})).rejects.toMatchObject({ status: 404 })
+      expect(await sceneOwnedRoomSets({ elementId: 'not-a-uuid' })).toEqual([])
+      expect(await sceneOwnedRoomSets({ sceneId: 'not-a-uuid' })).toEqual([])
+      expect(await sceneOwnedRoomSets({ presetId: 'not-a-uuid' })).toEqual([])
+      expect(await roomSetIdsByElement(['not-a-uuid'])).toEqual(new Map())
     })
   })
 })

@@ -86,16 +86,29 @@ export function checkTarget(t: Partial<Record<keyof BackupTarget, unknown>>): Om
   if (!REGION.test(region)) throw new BackupError('bad_region', 'Enter the region, such as us-east-1, or leave it empty.')
   let prefix = s(t.prefix).replace(/^\/+/, '')
   if (prefix && !prefix.endsWith('/')) prefix += '/'
-  if (prefix.length > 200 || /[\\\x00-\x1f\x7f]|\.\.\//.test(prefix)) throw new BackupError('bad_prefix', 'Enter a folder name of letters, numbers and slashes, or leave it empty.')
+  const prefixSegs = prefix ? prefix.slice(0, -1).split('/') : []
+  if (
+    prefix.length > 200 ||
+    /[\\\x00-\x1f\x7f]/.test(prefix) ||
+    prefixSegs.some((seg) => !seg || seg === '.' || seg === '..')
+  ) {
+    throw new BackupError('bad_prefix', 'Enter a folder name of letters, numbers and slashes, or leave it empty.')
+  }
   const accessKeyId = s(t.accessKeyId)
-  if (!accessKeyId || accessKeyId.length > 200) throw new BackupError('bad_key', 'Enter the access key ID.')
+  if (!accessKeyId || accessKeyId.length > 200 || /[\x00-\x1f\x7f]/.test(accessKeyId)) {
+    throw new BackupError('bad_key', 'Enter the access key ID.')
+  }
   return { endpoint: endpoint.origin + endpoint.pathname.replace(/\/+$/, ''), bucket, region, prefix, accessKeyId }
 }
 
 // ── Writing ──
 
 /** Refuses private addresses at connect time (virvi.io only). */
-function guardedLookup(hostname: string, options: any, cb: any) {
+function guardedLookup(hostname: string, options: any, cb?: any) {
+  if (typeof options === 'function') {
+    cb = options
+    options = {}
+  }
   if (config.mode === 'cloud' && isPrivateHostname(hostname)) {
     return cb(new BackupError('private_address', "That storage address isn't on the public internet."))
   }
@@ -108,7 +121,11 @@ function guardedLookup(hostname: string, options: any, cb: any) {
   })
 }
 
-function blockHttpInCloudLookup(hostname: string, options: any, cb: any) {
+function blockHttpInCloudLookup(hostname: string, options: any, cb?: any) {
+  if (typeof options === 'function') {
+    cb = options
+    options = {}
+  }
   if (config.mode === 'cloud') {
     return cb(new BackupError('bad_endpoint', 'The storage address must start with https://.'))
   }
@@ -118,11 +135,17 @@ function blockHttpInCloudLookup(hostname: string, options: any, cb: any) {
 export type BackupWriter = (t: BackupTarget, key: string, body: Uint8Array, contentType: string) => Promise<void>
 
 const s3Writer: BackupWriter = async (t, key, body, contentType) => {
-  const agent = { httpsAgent: new https.Agent({ lookup: guardedLookup as never }), httpAgent: new http.Agent({ lookup: blockHttpInCloudLookup as never }), requestTimeout: 120_000 }
+  // Defense-in-depth at write time (e.g. if mode changed or a stored row predates stricter checks)
+  checkTarget(t)
+  if (!t.secretAccessKey || /[\x00-\x1f\x7f]/.test(t.secretAccessKey)) {
+    throw new BackupError('bad_secret', 'Enter the secret access key.')
+  }
+  const httpsAgent = new https.Agent({ lookup: guardedLookup as never })
+  const httpAgent = new http.Agent({ lookup: blockHttpInCloudLookup as never })
   const client = new S3Client({
     endpoint: t.endpoint, region: t.region, forcePathStyle: true, maxAttempts: 2,
     credentials: { accessKeyId: t.accessKeyId, secretAccessKey: t.secretAccessKey },
-    requestHandler: agent,
+    requestHandler: { httpsAgent, httpAgent, requestTimeout: 120_000 },
   })
   try {
     await client.send(new PutObjectCommand({ Bucket: t.bucket, Key: key, Body: body, ContentType: contentType }))
@@ -130,6 +153,8 @@ const s3Writer: BackupWriter = async (t, key, body, contentType) => {
     throw new BackupError('write_failed', plainS3Error(e))
   } finally {
     client.destroy()
+    httpsAgent.destroy()
+    httpAgent.destroy()
   }
 }
 

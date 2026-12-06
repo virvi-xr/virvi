@@ -4,10 +4,11 @@
  * Only reads; the code generator and project assembler consume the result.
  */
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, inArray } from 'drizzle-orm'
 import { checkClickEvent, type ClickEvent, type Vec3 } from '@virvixr/shared'
+import { isUuid } from '../../auth/scene-from.js'
 import { db } from '../../db/connection.js'
 import { assetLibraryItems, catalogPacks, mediaAssets, roomSets, scenePresets, scenes } from '../../db/schema.js'
 import { withLiveStatus, normalizeUrl } from '../../streaming/live-status.js'
@@ -54,26 +55,56 @@ type Known =
   | { kind: 'bundle'; attribution?: { pack: string; text: string } }
   | { kind: 'reference'; pack: Pack; sourceRef: string | null }
 
+const CATALOG_TAGS_DIR = resolve(CATALOG_DIR, 'tags')
+const SAFE_TAG_SOURCE = /^[a-zA-Z0-9_-]{1,64}$/
+const MAX_TAG_FILES_CACHE = 100
+const MAX_FILENAME_LEN = 120
+
 const tagFiles = new Map<string, { sourceRef: string; file: string }[]>()
 function tagRows(source: string) {
+  if (!SAFE_TAG_SOURCE.test(source)) return []
   let rows = tagFiles.get(source)
   if (!rows) {
+    const filePath = resolve(CATALOG_TAGS_DIR, `${source}.json`)
+    if (!filePath.startsWith(CATALOG_TAGS_DIR + sep)) return []
     try {
-      rows = JSON.parse(readFileSync(resolve(CATALOG_DIR, 'tags', `${source}.json`), 'utf8'))
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      rows = Array.isArray(parsed) ? parsed : []
     } catch (err) {
       console.error(`[backup] catalog tag file ${source}.json could not be read; reference links fall back to the pack page:`, (err as Error).message)
       rows = []
     }
-    tagFiles.set(source, rows!)
+    if (tagFiles.size >= MAX_TAG_FILES_CACHE) {
+      const oldest = tagFiles.keys().next().value
+      if (oldest !== undefined) tagFiles.delete(oldest)
+    }
+    tagFiles.set(source, rows)
   }
-  return rows!
+  return rows
+}
+
+function safePackSourceUrl(raw: string): string {
+  const s = raw.trim()
+  if (!s || /[\x00-\x1f\x7f]/.test(s)) return ''
+  try {
+    const u = new URL(s)
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) return ''
+    return s
+  } catch {
+    return ''
+  }
 }
 
 /** Where a person finds the file: the pack's repo, at the tag file's path minus its leading repo folder. */
 function sourceUrlFor(pack: Pack, sourceRef: string | null): string {
+  const baseUrl = safePackSourceUrl(pack.sourceUrl)
+  if (!baseUrl) return ''
   const file = sourceRef ? tagRows(pack.source).find((r) => r.sourceRef === sourceRef)?.file : undefined
-  const rest = file?.split('/').slice(1).map(encodeURIComponent).join('/')
-  return rest ? `${pack.sourceUrl.replace(/\/$/, '')}/blob/HEAD/${rest}` : pack.sourceUrl
+  const segs = typeof file === 'string'
+    ? file.split('/').slice(1).filter((seg) => seg && seg !== '.' && seg !== '..')
+    : []
+  const rest = segs.map(encodeURIComponent).join('/')
+  return rest ? `${baseUrl.replace(/\/$/, '')}/blob/HEAD/${rest}` : baseUrl
 }
 
 /** Every URL the preset uses, trimmed. */
@@ -126,6 +157,11 @@ function fileName(url: string, use: AssetUse): string {
   }
   base = base.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '')
   if (!base) base = use === 'model' ? 'model.glb' : 'file'
+  if (base.length > MAX_FILENAME_LEN) {
+    const dot = base.lastIndexOf('.')
+    const ext = dot > 0 && base.length - dot <= 16 ? base.slice(dot) : ''
+    base = base.slice(0, MAX_FILENAME_LEN - ext.length) + ext
+  }
   if (use === 'model' && !/\.glb$/i.test(base)) base += '.glb'
   return base
 }
@@ -175,6 +211,7 @@ const pick = (el: Record<string, unknown>, keys: string[]) =>
   Object.fromEntries(keys.filter((k) => el[k] !== undefined).map((k) => [k, el[k]]))
 
 export async function backupSnapshot(sceneId: string): Promise<BackupSnapshot> {
+  if (!isUuid(sceneId)) throw new Error('Scene not found')
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
   if (!scene) throw new Error('Scene not found')
   const presets = await db.query.scenePresets.findMany({
