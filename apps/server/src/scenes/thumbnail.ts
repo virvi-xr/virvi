@@ -6,12 +6,14 @@
  */
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import {
   SCENE_THUMBNAIL_MAX, SCENE_THUMBNAIL_MAX_BYTES, SCENE_THUMBNAIL_MIN, isThumbnailShape,
 } from '@virvixr/shared'
+import { isUuid } from '../auth/scene-from.js'
 import { db } from '../db/connection.js'
 import { scenes } from '../db/schema.js'
+import { liveScene } from './live.js'
 import { assertStorageQuota } from '../media/quota.js'
 import { createStorage, type StorageProvider } from '../storage/index.js'
 
@@ -138,6 +140,7 @@ const KEY_RE = /^scenes\/[^/]+\/thumbnail-([0-9a-f]{16})\.(png|jpg)$/
 
 /** Where a thumbnail is stored: `scenes/<sceneId>/thumbnail-<sha256, 16 hex>.<ext>`. */
 export function thumbnailStorageKey(sceneId: string, t: { data: Buffer; ext: string }): string {
+  if (!isUuid(sceneId)) throw new SceneGone()
   const hash = createHash('sha256').update(t.data).digest('hex').slice(0, 16)
   return `scenes/${sceneId}/thumbnail-${hash}.${t.ext}`
 }
@@ -177,9 +180,10 @@ class Kept extends Error {}
  * deleted. Null when the current thumbnail stays (nothing is left stored). Throws StoreMediaError or SceneGone.
  */
 async function storeThumbnail(sceneId: string, t: ProcessedThumbnail, source: 'upload' | 'import', mayReplace: (c: Current) => boolean): Promise<SceneRow | null> {
+  if (!isUuid(sceneId)) throw new SceneGone()
   const key = thumbnailStorageKey(sceneId, t)
   const current = await db.query.scenes.findFirst({
-    where: eq(scenes.id, sceneId), columns: { ownerId: true, thumbnailBytes: true, thumbnailKey: true, thumbnailSource: true },
+    where: and(eq(scenes.id, sceneId), liveScene()), columns: { ownerId: true, thumbnailBytes: true, thumbnailKey: true, thumbnailSource: true },
   })
   if (!current) throw new SceneGone()
   if (!mayReplace(current)) return null
@@ -191,20 +195,20 @@ async function storeThumbnail(sceneId: string, t: ProcessedThumbnail, source: 'u
     row = await db.transaction(async (tx) => {
       // Serialises replacements of one scene's thumbnail, so each old file is deleted exactly once
       const [locked] = await tx.select({ thumbnailKey: scenes.thumbnailKey, thumbnailSource: scenes.thumbnailSource })
-        .from(scenes).where(eq(scenes.id, sceneId)).for('update')
+        .from(scenes).where(and(eq(scenes.id, sceneId), liveScene())).for('update')
       if (!locked) throw new SceneGone() // deleted while the file uploaded
       if (!mayReplace(locked)) throw new Kept()
       old = locked.thumbnailKey
       const [updated] = await tx.update(scenes)
         .set({ thumbnailUrl: url, thumbnailKey: key, thumbnailBytes: t.data.length, thumbnailSource: source, updatedAt: new Date() })
-        .where(eq(scenes.id, sceneId))
+        .where(and(eq(scenes.id, sceneId), liveScene()))
         .returning()
       return updated
     })
   } catch (err) {
     // A scene that's gone keeps nothing; otherwise the file stays only if it is the scene's thumbnail
     if (err instanceof Kept) {
-      const now = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { thumbnailKey: true } })
+      const now = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), liveScene()), columns: { thumbnailKey: true } })
       if (now?.thumbnailKey !== key) await deleteQuietly(key)
       return null
     }
@@ -241,12 +245,13 @@ export async function setImportedSceneThumbnail(sceneId: string, image: Buffer):
 
 /** Takes the scene's thumbnail off and deletes its file. Nothing to remove is fine. */
 export async function removeSceneThumbnail(sceneId: string): Promise<SceneRow | undefined> {
+  if (!isUuid(sceneId)) return undefined
   const result = await db.transaction(async (tx) => {
-    const [locked] = await tx.select({ thumbnailKey: scenes.thumbnailKey }).from(scenes).where(eq(scenes.id, sceneId)).for('update')
+    const [locked] = await tx.select({ thumbnailKey: scenes.thumbnailKey }).from(scenes).where(and(eq(scenes.id, sceneId), liveScene())).for('update')
     if (!locked) return undefined
     const [updated] = await tx.update(scenes)
       .set({ thumbnailUrl: null, thumbnailKey: null, thumbnailBytes: null, thumbnailSource: null, updatedAt: new Date() })
-      .where(eq(scenes.id, sceneId))
+      .where(and(eq(scenes.id, sceneId), liveScene()))
       .returning()
     return { updated, old: locked.thumbnailKey }
   })
@@ -259,13 +264,14 @@ export async function removeSceneThumbnail(sceneId: string): Promise<SceneRow | 
  * one uploaded in Virvi is never touched (checked under the row lock). True when one was removed.
  */
 export async function removeImportedSceneThumbnail(sceneId: string): Promise<boolean> {
+  if (!isUuid(sceneId)) return false
   const old = await db.transaction(async (tx) => {
     const [locked] = await tx.select({ thumbnailKey: scenes.thumbnailKey, thumbnailSource: scenes.thumbnailSource })
-      .from(scenes).where(eq(scenes.id, sceneId)).for('update')
+      .from(scenes).where(and(eq(scenes.id, sceneId), liveScene())).for('update')
     if (!locked?.thumbnailKey || locked.thumbnailSource !== 'import') return null
     await tx.update(scenes)
       .set({ thumbnailUrl: null, thumbnailKey: null, thumbnailBytes: null, thumbnailSource: null, updatedAt: new Date() })
-      .where(eq(scenes.id, sceneId))
+      .where(and(eq(scenes.id, sceneId), liveScene()))
     return locked.thumbnailKey
   })
   if (old) await deleteQuietly(old)

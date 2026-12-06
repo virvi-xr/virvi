@@ -1,4 +1,5 @@
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, sql } from 'drizzle-orm'
+import { isUuid } from '../auth/scene-from.js'
 import { db } from '../db/connection.js'
 import { sceneState, scenes } from '../db/schema.js'
 import { publishVenueEvent } from '../realtime/bus.js'
@@ -13,6 +14,7 @@ import { publishVenueEvent } from '../realtime/bus.js'
 export const STATE_MAX_KEYS = 100
 export const STATE_MAX_BYTES = 4096
 export const STATE_KEY_RE = /^[A-Za-z0-9_.:-]{1,64}$/
+const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 export const STATE_WRITES = ['staff', 'everyone'] as const
 export type StateWrites = (typeof STATE_WRITES)[number]
 
@@ -25,18 +27,20 @@ export const STATE_ERROR_MESSAGES: Record<StateError, string> = {
 }
 
 export async function getSceneState(sceneId: string): Promise<Record<string, unknown>> {
+  if (!isUuid(sceneId)) return {}
   const rows = await db.select({ key: sceneState.key, value: sceneState.value }).from(sceneState).where(eq(sceneState.sceneId, sceneId))
-  return Object.fromEntries(rows.map((r) => [r.key, r.value]))
+  return Object.fromEntries(rows.filter((r) => !FORBIDDEN_STATE_KEYS.has(r.key)).map((r) => [r.key, r.value]))
 }
 
 export async function stateWritesFor(sceneId: string): Promise<StateWrites> {
+  if (!isUuid(sceneId)) return 'staff'
   const row = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { stateWrites: true } })
   return row?.stateWrites === 'everyone' ? 'everyone' : 'staff'
 }
 
 /** The checks a key and value must pass; null when they're fine. */
 export function checkState(key: unknown, value?: unknown, checkValue = true): StateError | null {
-  if (typeof key !== 'string' || !STATE_KEY_RE.test(key)) return 'bad_key'
+  if (typeof key !== 'string' || !STATE_KEY_RE.test(key) || FORBIDDEN_STATE_KEYS.has(key)) return 'bad_key'
   if (!checkValue) return null
   if (value === undefined || typeof value === 'function') return 'bad_value'
   let json: string
@@ -53,9 +57,12 @@ export function checkState(key: unknown, value?: unknown, checkValue = true): St
 export async function setSceneState(sceneId: string, key: string, value: unknown): Promise<{ ok: true } | { ok: false; error: StateError }> {
   const bad = checkState(key, value)
   if (bad) return { ok: false, error: bad }
+  if (!isUuid(sceneId)) return { ok: false, error: 'bad_key' }
   // Round-trip through JSON so what's stored is what every reader gets (no undefined fields, no Dates)
   const stored = JSON.parse(JSON.stringify(value))
   const result = await db.transaction(async (tx) => {
+    // Serialize per-scene key inserts so concurrent writers cannot bypass STATE_MAX_KEYS
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'scene_state:' + sceneId}))`)
     const existing = await tx.query.sceneState.findFirst({ where: and(eq(sceneState.sceneId, sceneId), eq(sceneState.key, key)), columns: { key: true } })
     if (!existing) {
       const [{ n }] = await tx.select({ n: count() }).from(sceneState).where(eq(sceneState.sceneId, sceneId))
@@ -73,6 +80,7 @@ export async function setSceneState(sceneId: string, key: string, value: unknown
 
 /** True when the key existed. */
 export async function deleteSceneState(sceneId: string, key: string): Promise<boolean> {
+  if (!isUuid(sceneId) || typeof key !== 'string' || !STATE_KEY_RE.test(key) || FORBIDDEN_STATE_KEYS.has(key)) return false
   const gone = await db.delete(sceneState).where(and(eq(sceneState.sceneId, sceneId), eq(sceneState.key, key))).returning({ key: sceneState.key })
   if (gone.length) await publishVenueEvent({ type: 'state_changed', sceneId, key, value: null, deleted: true }).catch(() => {})
   return gone.length > 0

@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { isUuid } from '../auth/scene-from.js'
 import { db } from '../db/connection.js'
 import { sceneActivity, users } from '../db/schema.js'
 import type { AuthUser } from '../middleware/auth.js'
@@ -61,6 +62,7 @@ export async function recordSceneActivity(
   now = new Date(),
 ): Promise<void> {
   try {
+    if (!isUuid(sceneId)) return
     // Nobody to name (a guest): nothing worth a row. A timed rule (LIV-196) is Virvi acting on its own, so it's kept
     if (!actor.userId && !actor.wallet && actor.via !== 'rule') return
     if (FOLDS.has(action) && (await fold(sceneId, actor, action, subject, detail, now))) return
@@ -124,8 +126,9 @@ export const ACTIVITY_PAGE = 50
 
 /** Newest first. `before` pages back: pass the last entry's `at` and `id`. */
 export async function listSceneActivity(sceneId: string, opts: { limit?: number; before?: { at: Date; id: string } } = {}): Promise<{ entries: SceneActivityEntry[]; more: boolean }> {
+  if (!isUuid(sceneId)) return { entries: [], more: false }
   const limit = Math.min(Math.max(1, opts.limit ?? ACTIVITY_PAGE), 200)
-  const b = opts.before
+  const b = opts.before && isUuid(opts.before.id) ? opts.before : undefined
   const rows = await db
     .select()
     .from(sceneActivity)

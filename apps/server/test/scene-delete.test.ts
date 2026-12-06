@@ -399,4 +399,21 @@ describe('deleting a scene (LIV-83)', () => {
     expect(await db.select().from(eventSceneLinks).where(eq(eventSceneLinks.sceneId, theirs.id))).toHaveLength(1)
     expect(await db.select().from(events).where(eq(events.id, unused.id))).toEqual([])
   })
+
+  it('refuses deletion management for a demoted admin with a stale admin actor/token and handles non-UUIDs', async () => {
+    const { mayManageDeletion, sceneForDeletion, softDeleteScene, restoreScene, hardDeleteScene } = await import('../src/scenes/deleted.js')
+    const { users } = await import('../src/db/schema.js')
+    const admin = await createUser({ role: 'admin' })
+    const adminJwt = tokenFor(admin)
+    const { scene } = await createScene(owner, 'Protected')
+
+    await db.update(users).set({ role: 'creator' }).where(eq(users.id, admin.id))
+    expect(await mayManageDeletion({ userId: admin.id, role: 'admin', verified: true, wallet: null, orgId: null }, scene)).toBe(false)
+    expect((await app.inject({ method: 'DELETE', url: `/api/scenes/${scene.id}`, headers: { authorization: `Bearer ${adminJwt}` } })).statusCode).toBe(404)
+
+    expect(await sceneForDeletion('not-a-uuid')).toBeNull()
+    expect(await softDeleteScene('not-a-uuid', owner.id)).toBe(false)
+    expect(await restoreScene('not-a-uuid', owner.id)).toBeNull()
+    expect(await hardDeleteScene('not-a-uuid')).toBe(false)
+  })
 })

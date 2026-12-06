@@ -5,7 +5,7 @@ import { Document, NodeIO } from '@gltf-transform/core'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { modelStats } from '../src/db/schema.js'
-import { measureGlb, measurementsSettled, setModelFetcher } from '../src/scenes/model-stats.js'
+import { MAX_MODEL_STATS_QUEUE, measureGlb, measureMissing, measurementsSettled, setModelFetcher } from '../src/scenes/model-stats.js'
 import { modelsInScene } from '../src/services/dcl/assemble.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, createElement, createInstance, tokenFor } from './helpers/factories.js'
@@ -108,5 +108,20 @@ describe('scene budget with measured models', () => {
 
     // The deploy check reads the measured triangles too
     expect((await modelsInScene(scene.id)).find((m) => m.name === 'Statue')).toMatchObject({ triangles: 3_000, textures: { count: 1, maxPx: 2048 } })
+  })
+
+  it('bounds the in-memory measurement queue and skips overlong model URLs', async () => {
+    const fetched: string[] = []
+    setModelFetcher(async (url) => {
+      fetched.push(url)
+      return new TextEncoder().encode('nope')
+    })
+    const overlong = `${CDN}/m/${'a'.repeat(2100)}.glb`
+    const many = Array.from({ length: MAX_MODEL_STATS_QUEUE + 50 }, (_, i) => `${CDN}/m/q-${i}.glb`)
+    measureMissing([overlong, ...many], new Map())
+    await measurementsSettled()
+    expect(fetched).not.toContain(overlong)
+    // At most CONCURRENCY (2) started immediately + MAX_MODEL_STATS_QUEUE queued
+    expect(fetched.length).toBeLessThanOrEqual(MAX_MODEL_STATS_QUEUE + 2)
   })
 })

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { scenes, sceneCollaborators } from '../src/db/schema.js'
-import { STATE_MAX_KEYS } from '../src/scenes/state.js'
+import { checkState, getSceneState, setSceneState, STATE_MAX_KEYS } from '../src/scenes/state.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 import { startGameServer, joinScene } from './helpers/game-server.js'
@@ -44,6 +44,25 @@ describe('scene state over REST', () => {
     expect(over.json().error).toBe('too_many_keys')
     // Overwriting an existing key is still fine at the limit
     expect((await put('k0', { value: 'again' })).statusCode).toBe(200)
+    // Prototype keys are always rejected
+    for (const bad of ['__proto__', 'constructor', 'prototype']) {
+      expect(checkState(bad, 1)).toBe('bad_key')
+      expect((await put(bad, { value: 1 })).json().error).toBe('bad_key')
+    }
+  })
+
+  it('enforces STATE_MAX_KEYS atomically under concurrent writers', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner)
+    for (let i = 0; i < STATE_MAX_KEYS - 5; i++) {
+      expect((await setSceneState(scene.id, `k${i}`, i)).ok).toBe(true)
+    }
+    const results = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => setSceneState(scene.id, `race_${i}`, i)),
+    )
+    expect(results.filter((r) => r.ok)).toHaveLength(5)
+    expect(results.filter((r) => !r.ok && r.error === 'too_many_keys')).toHaveLength(15)
+    expect(Object.keys(await getSceneState(scene.id))).toHaveLength(STATE_MAX_KEYS)
   })
 
   it('state-settings switches who may write, editors only', async () => {

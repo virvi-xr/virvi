@@ -152,5 +152,6 @@ describe('thumbnail paths', () => {
     expect(deployedThumbnailFile(`scenes/${sceneId}/thumbnail-${hash}.jpg`)).toBe(`images/scene-thumbnail-${hash}.jpg`)
     expect(deployedThumbnailFile(null)).toBeNull()
     expect(deployedThumbnailFile('media/x.png')).toBeNull()
+    expect(() => thumbnailStorageKey('../escape', { data: Buffer.from('abc'), ext: 'png' })).toThrow(/Scene not found/)
   })
 })

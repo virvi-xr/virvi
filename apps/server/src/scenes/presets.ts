@@ -2,6 +2,8 @@ import { and, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { bookings, scenePresets, scenes, venues } from '../db/schema.js'
 import { hasScope, type SceneAccess } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
+import { liveScene } from './live.js'
 import { clonePreset } from '../venues/service.js'
 import { describeSchedule, schedulesUsingPreset, specOf } from './preset-schedules.js'
 import { publishScenePresetsChanged, publishVenueEvent } from '../realtime/bus.js'
@@ -13,11 +15,11 @@ export function canManagePresets(access: SceneAccess): boolean {
   return access.level !== 'grant' && hasScope(access, 'scene.edit')
 }
 
-/** A preset name: trimmed, 1–60 characters. null when it isn't one. */
+/** A preset name: trimmed, 1–60 characters without control characters. null when it isn't one. */
 export function cleanPresetName(input: unknown): string | null {
   if (typeof input !== 'string') return null
   const name = input.trim()
-  return name && name.length <= PRESET_NAME_MAX ? name : null
+  return name && name.length <= PRESET_NAME_MAX && !/[\x00-\x1f\x7f]/.test(name) ? name : null
 }
 
 export interface PresetSummary { id: string; name: string; locale: string | null; createdAt: Date; updatedAt: Date }
@@ -80,7 +82,13 @@ export async function deletePreset(preset: typeof scenePresets.$inferSelect): Pr
 
 /** Make a preset live: every connected scene and open dashboard switches to it. */
 export async function activatePreset(sceneId: string, presetId: string): Promise<void> {
-  await db.update(scenes).set({ activePresetId: presetId, updatedAt: new Date() }).where(eq(scenes.id, sceneId))
+  if (!isUuid(sceneId) || !isUuid(presetId)) return
+  const updated = await db
+    .update(scenes)
+    .set({ activePresetId: presetId, updatedAt: new Date() })
+    .where(and(eq(scenes.id, sceneId), liveScene()))
+    .returning({ id: scenes.id })
+  if (!updated.length) return
   try {
     await publishVenueEvent({ type: 'preset_changed', sceneId, presetId })
   } catch (err) {

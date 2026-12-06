@@ -18,6 +18,8 @@ import {
   scenes, streamingServers, users,
 } from '../db/schema.js'
 import type { Actor } from '../auth/actor.js'
+import { isVirviAdmin } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { destroyHostedWorldsFor, type HostingDeps } from '../hyperfy/hosting.js'
 import { deleteImportFiles, importsGoingWith } from '../services/import/imports.js'
 import { deleteOrphanedRoomSets, sceneOwnedRoomSets } from '../room-scan/sets.js'
@@ -37,6 +39,7 @@ export { liveScene, liveSceneIds, isSceneDeleted } from './live.js'
 
 /** The scene, deleted or not, with the columns deletion needs. */
 export async function sceneForDeletion(sceneId: string) {
+  if (!isUuid(sceneId)) return null
   const [row] = await db.select().from(scenes).where(eq(scenes.id, sceneId))
   return row ?? null
 }
@@ -53,9 +56,10 @@ export async function mayManageDeletion(actor: Actor, scene: DeletableScene): Pr
   if (!actor.userId) return false
   if (actor.trial) return scene.ownerId === actor.userId
   if (!actor.verified) return false
-  if (actor.role === 'admin' || scene.ownerId === actor.userId) return true
+  if (scene.ownerId === actor.userId) return true
+  if (actor.role === 'admin' && (await isVirviAdmin(actor.userId))) return true
   if (scene.restorerIds?.includes(actor.userId)) return true
-  if (!scene.orgId) return false
+  if (!scene.orgId || !isUuid(actor.userId)) return false
   const [m] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)
@@ -72,6 +76,7 @@ async function sceneGone(sceneId: string) {
 
 /** Marks the scene deleted (only if it isn't already); false when it was. Wakes Hyperfy feed polls so they get 404. */
 export async function softDeleteScene(sceneId: string, by: string | null, now = new Date()): Promise<boolean> {
+  if (!isUuid(sceneId)) return false
   const done = await db
     .update(scenes)
     .set({ deletedAt: now, deletedBy: by })
@@ -91,6 +96,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * scenes it deleted, or null when there's no such (live) org.
  */
 export async function softDeleteOrg(orgId: string, by: string | null, now = new Date()): Promise<number | null> {
+  if (!isUuid(orgId)) return null
   const ids = await db.transaction(async (tx) => {
     const [org] = await tx.update(organizations).set({ deletedAt: now, updatedAt: now })
       .where(and(eq(organizations.id, orgId), isNull(organizations.deletedAt))).returning({ id: organizations.id })
@@ -172,6 +178,7 @@ export class RestoreRefused extends Error {
  * deleted (any more). Throws RestoreRefused while a purge is under way.
  */
 export async function restoreScene(sceneId: string, by: string) {
+  if (!isUuid(sceneId) || !isUuid(by)) return null
   const out = await db.transaction(async (tx) => {
     const [scene] = await tx.select().from(scenes).where(eq(scenes.id, sceneId)).for('update')
     if (!scene?.deletedAt) return null
@@ -211,6 +218,7 @@ const PURGE_CLAIM_MS = 30 * 60_000
  * Media and asset library items stay in their owners' libraries. False when there was nothing to purge.
  */
 export async function hardDeleteScene(sceneId: string, opts: { cutoff?: Date; deps?: Partial<HostingDeps> } = {}): Promise<boolean> {
+  if (!isUuid(sceneId)) return false
   const now = new Date()
   const [claimed] = await db.update(scenes).set({ purgingAt: now })
     .where(and(

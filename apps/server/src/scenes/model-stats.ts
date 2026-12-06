@@ -46,9 +46,13 @@ export async function measureGlb(buf: Uint8Array): Promise<ModelCost> {
   return { triangles, textureCount: textures.length, textureBytes, maxTexturePx }
 }
 
+const MAX_URL_LEN = 2048
+export const MAX_MODEL_STATS_QUEUE = 500
+
 export async function statsFor(urls: string[]): Promise<Map<string, ModelStatsRow>> {
-  if (!urls.length) return new Map()
-  const rows = await db.select().from(modelStats).where(inArray(modelStats.url, [...new Set(urls)]))
+  const unique = [...new Set(urls.filter((u) => typeof u === 'string' && u.length > 0 && u.length <= MAX_URL_LEN))]
+  if (!unique.length) return new Map()
+  const rows = await db.select().from(modelStats).where(inArray(modelStats.url, unique))
   return new Map(rows.map((r) => [r.url, r]))
 }
 
@@ -91,11 +95,13 @@ function pump() {
 export function measureMissing(urls: string[], known: Map<string, ModelStatsRow>): number {
   let pending = 0
   for (const url of new Set(urls)) {
+    if (typeof url !== 'string' || url.length > MAX_URL_LEN) continue
     const row = known.get(url)
     // A file that couldn't be read is tried again a day later (a network blip shouldn't stick)
     if ((row && !(row.error && Date.now() - row.measuredAt.getTime() > RETRY_FAILED_MS)) || !localModelFile(url)) continue
     pending++
     if (inFlight.has(url) || queue.includes(url)) continue
+    if (queue.length >= MAX_MODEL_STATS_QUEUE) continue
     queue.push(url)
   }
   pump()
