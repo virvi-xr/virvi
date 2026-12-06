@@ -79,8 +79,20 @@ const LIMIT: Record<Kind, number> = { image: UPLOAD_LIMITS.imageBytes, model: UP
 
 /** Pixels sharp will decode at all: a 64-megapixel photo, not a decompression bomb. */
 const MAX_INPUT_PIXELS = 64_000_000
+/** Maximum raw SVG XML size passed into librsvg to avoid DOM/CPU exhaustion. */
+const MAX_SVG_BYTES = 2 * 1024 * 1024
 /** The long side of a stored image: as big as any Decentraland texture needs. */
 const MAX_SIDE = 4096
+
+/** Rejects SVG constructs that can trigger XXE, entity-expansion DoS, scripting, or external resource fetches. */
+export function isSafeSvg(b: Buffer): boolean {
+  if (b.length === 0 || b.length > MAX_SVG_BYTES) return false
+  const text = b.toString('utf8')
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)) return false
+  if (/<\s*(?:script|foreignObject|xi:include)\b/i.test(text)) return false
+  if (/(?:xlink:)?href\s*=\s*["']\s*(?:https?:|file:|ftp:|php:|javascript:|\/\/)/i.test(text)) return false
+  return true
+}
 
 export class UploadError extends Error {
   constructor(public status: number, public code: string) {
@@ -99,6 +111,12 @@ export async function prepareUpload(b: Buffer, name: string): Promise<Prepared |
   if (asModel) return asModel
   const asSound = sound(b, name)
   if (asSound) return asSound
+  // Pre-screen SVG XML before passing bytes into librsvg (blocks XXE / billion laughs / oversized XML DOM)
+  const headText = b.subarray(0, 1024).toString('utf8')
+  if (/^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE\s+svg|<svg\b)/i.test(headText)) {
+    if (b.length > MAX_SVG_BYTES) throw new UploadError(413, 'file_too_large')
+    if (!isSafeSvg(b)) return null
+  }
   const opts = { failOn: 'error' as const, limitInputPixels: MAX_INPUT_PIXELS }
   let meta: sharp.Metadata
   try {
@@ -108,6 +126,10 @@ export async function prepareUpload(b: Buffer, name: string): Promise<Prepared |
   }
   const keep: Record<string, [string, string]> = { png: ['image/png', 'png'], jpeg: ['image/jpeg', 'jpg'], webp: ['image/webp', 'webp'] }
   if (!meta.format || !['png', 'jpeg', 'webp', 'gif', 'tiff', 'heif', 'svg'].includes(meta.format)) return null
+  if (meta.format === 'svg') {
+    if (b.length > MAX_SVG_BYTES) throw new UploadError(413, 'file_too_large')
+    if (!isSafeSvg(b)) return null
+  }
   if (meta.format !== 'svg' && (meta.width ?? 0) * (meta.height ?? 0) > MAX_INPUT_PIXELS) throw new UploadError(413, 'image_too_large')
   const fit = { width: MAX_SIDE, height: MAX_SIDE, fit: 'inside' as const, withoutEnlargement: true }
   try {

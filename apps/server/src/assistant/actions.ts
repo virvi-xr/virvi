@@ -241,7 +241,11 @@ function tokenMatches(token: string, planId: string, userId: string, rows: Row[]
   const given = Buffer.from(m[1])
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return false
   const hash = Buffer.from(sha256(token))
-  return rows.every((r) => r.confirmationTokenHash != null && timingSafeEqual(Buffer.from(r.confirmationTokenHash), hash))
+  return rows.every((r) => {
+    if (r.confirmationTokenHash == null) return false
+    const stored = Buffer.from(r.confirmationTokenHash)
+    return stored.length === hash.length && timingSafeEqual(stored, hash)
+  })
 }
 
 export async function approvePlan(

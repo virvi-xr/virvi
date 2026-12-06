@@ -79,13 +79,20 @@ export class DockerWorkers {
         CapAdd: ['NET_ADMIN'],
         NanoCpus: 4e9,
         Memory: 8 * 1024 ** 3,
+        MemorySwap: 8 * 1024 ** 3,
+        PidsLimit: 512,
         RestartPolicy: { Name: 'no' },
         ...(config.studioDockerNetwork ? { NetworkMode: config.studioDockerNetwork } : {}),
       },
     })
     const id = String(created.json?.Id ?? '')
     if (!id) throw new DockerError('Docker made no container', 500)
-    await this.startMachine('', id)
+    try {
+      await this.startMachine('', id)
+    } catch (err) {
+      await this.deleteMachine('', id).catch(() => undefined)
+      throw err
+    }
     return { id }
   }
 

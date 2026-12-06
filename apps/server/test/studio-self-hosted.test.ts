@@ -95,7 +95,7 @@ describe('self-hosted Design Studio', () => {
       const [c] = [...docker.containers.values()]
       expect(c.status).toBe('running')
       expect(c.name).toBe(`virvi-design-${d.id}`)
-      expect(c.body.HostConfig).toMatchObject({ CapAdd: ['NET_ADMIN'], NanoCpus: 4e9, Memory: 8 * 1024 ** 3, RestartPolicy: { Name: 'no' }, NetworkMode: 'virvi_default' })
+      expect(c.body.HostConfig).toMatchObject({ CapAdd: ['NET_ADMIN'], NanoCpus: 4e9, Memory: 8 * 1024 ** 3, MemorySwap: 8 * 1024 ** 3, PidsLimit: 512, RestartPolicy: { Name: 'no' }, NetworkMode: 'virvi_default' })
       expect(c.body.Labels).toEqual({ [DOCKER_LABEL]: '1' })
       expect(c.body.Env).toEqual(expect.arrayContaining(['VIRVI_API_URL=http://virvi:3010', `STUDIO_DESIGN_ID=${d.id}`, 'ANTHROPIC_API_KEY=sk-ant-instance-owner']))
       expect(c.body.Env.some((e: string) => e.startsWith('OPENAI_API_KEY='))).toBe(false) // only keys the owner set
@@ -124,6 +124,18 @@ describe('self-hosted Design Studio', () => {
       await ensureWorker((await createDesign(u)).id)
       await expect(ensureWorker((await createDesign(u)).id)).rejects.toThrow(/All 1 studio workers are busy/)
       expect(docker.containers.size).toBe(1)
+    })
+
+    it('deletes a newly created container if starting it fails so the name is not wedged', async () => {
+      const docker = fakeDocker()
+      const flakyCall: DockerCall = async (method, path, body) => {
+        if (method === 'POST' && path.endsWith('/start')) return { status: 500, json: { message: 'boom' } }
+        return docker.call(method, path, body)
+      }
+      setMachineDeps({ fly: new DockerWorkers(flakyCall) as never })
+      const u = await createUser()
+      await expect(ensureWorker((await createDesign(u)).id)).rejects.toThrow(/boom/)
+      expect(docker.containers.size).toBe(0)
     })
   })
 

@@ -149,6 +149,22 @@ describe('studio uploads', () => {
     expect((await sharp((await store.get(uploadKey(d.id, res.json().id)))!.body).metadata()).width).toBe(2048)
   })
 
+  it('rejects SVGs with DOCTYPE/ENTITY, scripts, or external href references', async () => {
+    const u = await createUser()
+    const d = await createDesign(u)
+    const badSvgs: [string, string][] = [
+      ['xxe.svg', '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"><text>&x;</text></svg>'],
+      ['script.svg', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>'],
+      ['ssrf.svg', '<svg xmlns="http://www.w3.org/2000/svg"><image href="http://169.254.169.254/latest/meta-data/" width="10" height="10"/></svg>'],
+      ['file-ref.svg', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="file:///etc/passwd" width="10" height="10"/></svg>'],
+    ]
+    for (const [name, xml] of badSvgs) {
+      const res = await upload(u, d.id, name, Buffer.from(xml))
+      expect(res.statusCode, name).toBe(400)
+      expect(res.json().code).toBe('unsupported_file')
+    }
+  })
+
   it('keeps no row when storing the file fails', async () => {
     const u = await createUser()
     const d = await createDesign(u)

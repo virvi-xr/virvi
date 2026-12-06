@@ -26,23 +26,33 @@ export function signRenderFrame(f: RenderFrame, expiresAt: Date): string {
   return `${config.publicUrl}/api/studio/render-frames/${body}.${mac(body)}`
 }
 
+const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/
+const isSafeSeg = (v: unknown, max = 100): v is string =>
+  typeof v === 'string' && v.length > 0 && v.length <= max && v !== '.' && v !== '..' && SAFE_SEGMENT.test(v)
+const isSafeRelPath = (v: unknown, max = 200): v is string => {
+  if (typeof v !== 'string' || v.length === 0 || v.length > max || v.startsWith('/') || v.includes('\\') || /[\x00-\x1f\x7f]/.test(v)) return false
+  const parts = v.split('/')
+  return parts.length > 0 && parts.every((seg) => isSafeSeg(seg, max))
+}
+
 export function verifyRenderFrame(token: string, now: Date): RenderFrame | null {
   const [body, sig, extra] = token.split('.')
   if (!body || !sig || extra !== undefined) return null
   const want = Buffer.from(mac(body))
   const got = Buffer.from(sig)
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null
-  let c: Record<string, unknown>
+  let parsed: unknown
   try {
-    c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
+    parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
   } catch {
     return null
   }
-  if (typeof c.e !== 'number' || c.e <= now.getTime()) return null
-  const str = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 100
-  if (!str(c.d) || !str(c.r) || !str(c.v) || !str(c.c) || !str(c.j)) return null
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const c = parsed as Record<string, unknown>
+  if (typeof c.e !== 'number' || !Number.isFinite(c.e) || c.e <= now.getTime()) return null
+  if (!isSafeSeg(c.d) || !isSafeSeg(c.r) || !isSafeSeg(c.v) || !isSafeSeg(c.c) || !isSafeSeg(c.j)) return null
   if (!Number.isInteger(c.f) || (c.f as number) < 0 || (c.f as number) > 999) return null
-  return { designId: c.d as string, revisionId: c.r as string, viewKey: c.v as string, category: c.c as string, frame: c.f as number, jobId: c.j as string }
+  return { designId: c.d, revisionId: c.r, viewKey: c.v, category: c.c, frame: c.f as number, jobId: c.j }
 }
 
 /** The frame's path in its job's files, as the contract names it. */
@@ -74,14 +84,15 @@ export function verifyPieceSound(token: string, now: Date): PieceSound | null {
   const want = Buffer.from(soundMac(body))
   const got = Buffer.from(sig)
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null
-  let c: Record<string, unknown>
+  let parsed: unknown
   try {
-    c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
+    parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
   } catch {
     return null
   }
-  if (typeof c.e !== 'number' || c.e <= now.getTime()) return null
-  const str = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 200
-  if (!str(c.d) || !str(c.r) || !str(c.j) || !str(c.p) || (c.p as string).split('/').pop() !== name) return null
-  return { designId: c.d as string, revisionId: c.r as string, jobId: c.j as string, path: c.p as string }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const c = parsed as Record<string, unknown>
+  if (typeof c.e !== 'number' || !Number.isFinite(c.e) || c.e <= now.getTime()) return null
+  if (!isSafeSeg(c.d, 200) || !isSafeSeg(c.r, 200) || !isSafeSeg(c.j, 200) || !isSafeRelPath(c.p, 200) || c.p.split('/').pop() !== name) return null
+  return { designId: c.d, revisionId: c.r, jobId: c.j, path: c.p }
 }

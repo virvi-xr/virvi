@@ -19,12 +19,20 @@ export function openSse(request: FastifyRequest, reply: FastifyReply): Sse {
   const headers: Record<string, string | number | string[]> = {}
   for (const [k, v] of Object.entries(reply.getHeaders())) if (v !== undefined) headers[k] = v as string | number | string[]
   const origin = request.headers.origin
-  if (origin && headers['access-control-allow-origin'] === undefined) {
-    headers['access-control-allow-origin'] = origin
-    headers.vary = 'Origin'
+  if (origin && headers['access-control-allow-origin'] === undefined && !/[\r\n\x00-\x1f\x7f]/.test(origin)) {
+    try {
+      const u = new URL(origin)
+      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin === origin) {
+        headers['access-control-allow-origin'] = origin
+        headers.vary = 'Origin'
+      }
+    } catch {
+      // Ignore malformed Origin header
+    }
   }
   headers['content-type'] = 'text/event-stream'
-  headers['cache-control'] = 'no-cache'
+  headers['cache-control'] = 'no-cache, no-store, no-transform'
+  headers['x-content-type-options'] = 'nosniff'
   headers['x-accel-buffering'] = 'no'
   delete headers['content-length']
 
