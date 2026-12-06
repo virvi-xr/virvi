@@ -5,6 +5,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { eventSceneLinks, events, sceneCodeVersions, sceneElementInstances, sceneElements, scenePresetSchedules, scenePresets, sceneRules, scenes } from '../src/db/schema.js'
+import { EXPORT_FORMAT, EXPORT_VERSION } from '../src/services/export/account.js'
 import { remapIds } from '../src/services/export/import.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createInstance, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
@@ -137,5 +138,44 @@ describe('account import', () => {
   it('swaps ids wherever they appear, keys included', () => {
     const ids = new Map([['a', 'A'], ['b', 'B']])
     expect(remapIds({ x: 'a', y: ['b', 'c'], b: { z: 1 } }, ids)).toEqual({ x: 'A', y: ['B', 'c'], B: { z: 1 } })
+  })
+
+  it('refuses prototype keys in manifest.files and unsafe scene code paths, and drops unsafe thumbnailUrl schemes', async () => {
+    const s = await source()
+    const to = await createUser()
+
+    // Prototype key in manifest.files returns 400 damaged rather than crashing on Object.prototype.toString
+    const protoZip = zipSync({
+      'manifest.json': new TextEncoder().encode(JSON.stringify({ format: EXPORT_FORMAT, version: EXPORT_VERSION, files: [{ path: 'toString', bytes: 1, sha256: '0'.repeat(64) }] })),
+    })
+    const protoRes = await importAs(to, protoZip)
+    expect(protoRes.statusCode).toBe(400)
+    expect(protoRes.json().error).toBe('damaged')
+
+    // Traversal filename in doc.code.files is refused atomically
+    const files = unzipSync(await exportOf(s.from))
+    const path = `scenes/${s.scene.id}/scene.json`
+    const doc = JSON.parse(new TextDecoder().decode(files[path]))
+    const rewrite = (d: unknown) => {
+      files[path] = new TextEncoder().encode(JSON.stringify(d))
+      const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+      for (const f of manifest.files) if (f.path === path) { f.bytes = files[path].byteLength; f.sha256 = createHash('sha256').update(files[path]).digest('hex') }
+      files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    }
+    doc.code = [{ version: 1, files: { 'scene.ts': 'export {}', '../../package.json': '{}' }, message: 'bad' }]
+    rewrite(doc)
+    const badCodeRes = await importAs(to, zipSync(files))
+    expect(badCodeRes.statusCode).toBe(400)
+    expect(badCodeRes.json().error).toBe('damaged')
+    expect(await db.select().from(scenes).where(eq(scenes.ownerId, to.id))).toHaveLength(0)
+
+    // Unsafe thumbnailUrl scheme is dropped rather than stored
+    doc.code = [{ version: 1, files: { 'scene.ts': 'export {}' }, message: 'ok' }]
+    doc.scene.thumbnailUrl = 'javascript:alert(1)'
+    rewrite(doc)
+    const okRes = await importAs(to, zipSync(files))
+    expect(okRes.statusCode).toBe(200)
+    const [imported] = await db.select().from(scenes).where(eq(scenes.ownerId, to.id))
+    expect(imported.thumbnailUrl).toBeNull()
   })
 })

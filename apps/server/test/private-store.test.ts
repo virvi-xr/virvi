@@ -63,7 +63,7 @@ describe.each<[string, () => PrivateStore]>([
 describe('file private store', () => {
   it('refuses keys that escape the store', async () => {
     const s = privateStoreFromUri(`file://${mkdtempSync(join(tmpdir(), 'private-store-'))}`)
-    for (const key of ['imports/../escape', '../escape', 'a/../b', '/etc/x']) {
+    for (const key of ['imports/../escape', '../escape', 'a/../b', '/etc/x', 'a\\..\\b', 'a\0b', '']) {
       await expect(s.put(key, Buffer.from('x'), 'text/plain'), key).rejects.toThrow()
       await expect(s.get(key), key).rejects.toThrow()
     }

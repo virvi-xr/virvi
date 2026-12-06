@@ -18,6 +18,8 @@ import type { SceneFiles } from './files.js'
  */
 export const REMOTE_BUILD_TIMEOUT_MS = 15 * 60_000
 export const SDK_VERSION = '7.30.1'
+export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+const SAFE_SCENE_FILE_NAME = /^[a-z0-9][a-z0-9_-]{0,40}\.ts$/i
 
 const SCENE_JSON = { display: { title: 'Virvi scene', description: 'Built and deployed by Virvi' }, scene: { parcels: ['0,0'], base: '0,0' }, main: 'bin/index.js', ecs7: true, runtimeVersion: '7' }
 const TSCONFIG = {
@@ -38,7 +40,10 @@ export function sourceZip(files: SceneFiles): Buffer {
     'tsconfig.json': strToU8(JSON.stringify(TSCONFIG, null, 2)),
     'src/index.ts': strToU8(ENTRY),
   }
-  for (const [name, body] of Object.entries(files)) entries[`src/custom/${name}`] = strToU8(body)
+  for (const [name, body] of Object.entries(files)) {
+    if (!SAFE_SCENE_FILE_NAME.test(name)) throw new Error(`Invalid scene code filename: ${name}`)
+    entries[`src/custom/${name}`] = strToU8(body)
+  }
   return Buffer.from(zipSync(entries))
 }
 
@@ -73,12 +78,24 @@ export async function startRemoteBuild(row: Row): Promise<void> {
 /** The box's built files: bin/index.js is the version's bundle. False when the token no longer holds (answered once). */
 export async function finishOk(id: string, hash: string, zip: Buffer): Promise<{ ok: true } | { ok: false; reason: string }> {
   let bundle: Uint8Array | undefined
+  let tooBig = false
   try {
-    bundle = unzipSync(zip, { filter: (f) => f.name === 'bin/index.js' })['bin/index.js']
+    bundle = unzipSync(zip, {
+      filter: (f) => {
+        if (f.name !== 'bin/index.js') return false
+        if (f.originalSize > MAX_BUNDLE_BYTES) {
+          tooBig = true
+          throw new Error('bundle too big')
+        }
+        return true
+      },
+    })['bin/index.js']
   } catch {
+    if (tooBig) return { ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' }
     return { ok: false, reason: 'the result is not a readable zip.' }
   }
   if (!bundle?.length) return { ok: false, reason: 'the result has no bin/index.js.' }
+  if (bundle.byteLength > MAX_BUNDLE_BYTES) return { ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' }
   const [row] = await db.select().from(sceneCodeVersions).where(and(eq(sceneCodeVersions.id, id), eq(sceneCodeVersions.buildTokenHash, hash)))
   if (!row) return { ok: false, reason: 'this build was already answered.' }
   const key = `scene-code/${row.sceneId}/${row.version}.js`

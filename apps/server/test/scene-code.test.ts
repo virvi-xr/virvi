@@ -6,7 +6,8 @@ import { resetDb } from './helpers/db.js'
 import { fakeBox, stopFakeBox } from './helpers/fake-box.js'
 import { db } from '../src/db/connection.js'
 import { sceneCodeVersions } from '../src/db/schema.js'
-import { sweepCodeBuilds } from '../src/scene-code/remote-build.js'
+import { strToU8, zipSync } from 'fflate'
+import { finishOk, MAX_BUNDLE_BYTES, sourceZip, sweepCodeBuilds } from '../src/scene-code/remote-build.js'
 import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
 /** LIV-256: a scene's own code: checks, the build, versions. */
@@ -155,5 +156,19 @@ describe('scene code routes, built in the scene-builder box', () => {
 
   it("never builds on Virvi's own servers in production", () => {
     expect(buildDir({ VIRVI_MODE: 'cloud', SCENE_BUILD_DIR: RUNTIME_DIR } as NodeJS.ProcessEnv)).toBeNull()
+  })
+
+  it('refuses path-traversal filenames in sourceZip and oversized bin/index.js in finishOk', async () => {
+    expect(() => sourceZip({ '../../package.json': '{}' })).toThrow(/Invalid scene code filename/)
+    expect(() => sourceZip({ 'scene.ts': 'export {}' })).not.toThrow()
+
+    // Patch central-directory originalSize past MAX_BUNDLE_BYTES to verify pre-inflation rejection
+    const z = zipSync({ 'bin/index.js': strToU8('console.log(1)') })
+    const dv = new DataView(z.buffer, z.byteOffset, z.byteLength)
+    for (let o = 0; o + 46 <= z.length; o++) {
+      if (dv.getUint32(o, true) === 0x02014b50) dv.setUint32(o + 24, MAX_BUNDLE_BYTES + 1, true)
+    }
+    const res = await finishOk('00000000-0000-0000-0000-000000000000', 'hash', Buffer.from(z))
+    expect(res).toEqual({ ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' })
   })
 })

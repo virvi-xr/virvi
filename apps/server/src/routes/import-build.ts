@@ -78,7 +78,12 @@ function readBuiltZip(zip: Buffer): Map<string, Uint8Array> {
     throw new ImportError(400, 'not_a_zip', 'The result is not a readable zip.')
   }
   const files = new Map<string, Uint8Array>()
-  for (const [name, data] of Object.entries(raw)) files.set(pathByName.get(name)!, data)
+  let actualTotal = 0
+  for (const [name, data] of Object.entries(raw)) {
+    actualTotal += data.byteLength
+    if (actualTotal > MAX_BUILT_BYTES) throw new ImportError(413, 'too_big', 'The unzipped result is larger than 500 MB.')
+    files.set(pathByName.get(name)!, data)
+  }
   if (!files.has('scene.json')) throw new ImportError(422, 'no_scene_json', 'The result has no scene.json.')
   return files
 }

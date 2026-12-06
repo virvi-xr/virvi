@@ -18,6 +18,7 @@ export interface SceneFolder {
 }
 
 const MAX_FILES = SCENE_IMPORT_MAX_FILES
+const MAX_ZIP_ENTRIES = 50_000
 const MAX_UNZIPPED_BYTES = SCENE_IMPORT_MAX_UNZIPPED_BYTES
 const DROPPED_DIRS = new Set(['__MACOSX', 'node_modules', 'bin', '.git'])
 
@@ -54,9 +55,12 @@ export function readSceneZip(zip: Uint8Array): SceneFolder {
   // Pass 1: names only (nothing is inflated). Checks paths and decides the wrapper-folder strip.
   const segsByName = new Map<string, string[]>()
   const seen = new Set<string>()
+  let totalEntries = 0
   try {
     unzipSync(zip, {
       filter: (f) => {
+        totalEntries++
+        if (totalEntries > MAX_ZIP_ENTRIES) throw new ImportError(413, 'too_many_files', `That zip has more than ${MAX_ZIP_ENTRIES} entries.`)
         const segs = safeSegments(f.name)
         if (f.name.endsWith('/') || segs.length === 0) return false
         const joined = segs.join('/')
@@ -104,7 +108,12 @@ export function readSceneZip(zip: Uint8Array): SceneFolder {
   }
 
   const files = new Map<string, Uint8Array>()
-  for (const [name, data] of Object.entries(raw)) files.set(relByName.get(name)!.join('/'), data)
+  let actualTotal = 0
+  for (const [name, data] of Object.entries(raw)) {
+    actualTotal += data.byteLength
+    if (actualTotal > MAX_UNZIPPED_BYTES) throw new ImportError(413, 'too_big', 'The unzipped scene is larger than 300 MB.')
+    files.set(relByName.get(name)!.join('/'), data)
+  }
 
   const sceneBytes = files.get('scene.json')
   if (!sceneBytes) throw new ImportError(422, 'no_scene_json', 'The zip has no scene.json.')

@@ -112,7 +112,9 @@ export function r2PrivateStore(uri: string): PrivateStore {
 export function localPrivateStore(dir: string): PrivateStore {
   const root = resolve(dir)
   const path = (area: 'objects' | 'types', key: string) => {
-    if (key.split('/').some((seg) => seg === '..')) throw new Error('private store key escapes its folder')
+    if (!key || key.includes('\0') || key.includes('\\') || key.split('/').some((seg) => seg === '..')) {
+      throw new Error('private store key escapes its folder')
+    }
     const p = resolve(root, area, key)
     if (!p.startsWith(join(root, area) + sep)) throw new Error('private store key escapes its folder')
     return p

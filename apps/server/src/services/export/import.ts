@@ -19,13 +19,14 @@ import {
   sceneRules, scenes,
 } from '../../db/schema.js'
 import { EXPORT_FORMAT, EXPORT_VERSION, type ExportManifest } from './account.js'
+import { checkFiles } from '../../scene-code/files.js'
 
 export class ImportError extends Error {
   constructor(public code: string, message: string) { super(message) }
 }
 
 /** Caps on what one import may hold. */
-export const IMPORT_LIMITS = { zipBytes: 50 * 1024 * 1024, unzippedBytes: 200 * 1024 * 1024, files: 5000, scenes: 500, elements: 20_000 }
+export const IMPORT_LIMITS = { zipBytes: 50 * 1024 * 1024, unzippedBytes: 200 * 1024 * 1024, files: 5000, scenes: 500, events: 5000, elements: 20_000 }
 
 type Row = Record<string, unknown>
 const isObj = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -50,8 +51,13 @@ export function readExport(zip: Uint8Array): Map<string, string> {
     if (e instanceof ImportError) throw e
     throw new ImportError('not_zip', "That isn't a zip file.")
   }
+  let actualTotal = 0
+  for (const bytes of Object.values(raw)) {
+    actualTotal += bytes.byteLength
+    if (actualTotal > IMPORT_LIMITS.unzippedBytes) throw new ImportError('too_big', 'That export unpacks to more than Virvi can import at once.')
+  }
   const text = (b: Uint8Array) => new TextDecoder().decode(b)
-  if (!raw['manifest.json']) throw new ImportError('not_export', "That zip isn't a Virvi export: it has no manifest.json.")
+  if (!Object.prototype.hasOwnProperty.call(raw, 'manifest.json')) throw new ImportError('not_export', "That zip isn't a Virvi export: it has no manifest.json.")
   let manifest: ExportManifest
   try { manifest = JSON.parse(text(raw['manifest.json'])) } catch { throw new ImportError('not_export', "manifest.json isn't readable.") }
   if (manifest?.format !== EXPORT_FORMAT) throw new ImportError('not_export', "That zip isn't a Virvi export.")
@@ -59,7 +65,7 @@ export function readExport(zip: Uint8Array): Map<string, string> {
   if (!Array.isArray(manifest.files)) throw new ImportError('not_export', 'manifest.json lists no files.')
   const out = new Map<string, string>()
   for (const f of manifest.files) {
-    const bytes = typeof f?.path === 'string' ? raw[f.path] : undefined
+    const bytes = typeof f?.path === 'string' && Object.prototype.hasOwnProperty.call(raw, f.path) ? raw[f.path] : undefined
     if (!bytes) throw new ImportError('damaged', `The export is missing ${String(f?.path)}.`)
     if (createHash('sha256').update(bytes).digest('hex') !== f.sha256) throw new ImportError('damaged', `${f.path} doesn't match its checksum: the export was changed or damaged.`)
     out.set(f.path, text(bytes))
@@ -76,6 +82,17 @@ export function remapIds<T>(v: T, ids: Map<string, string>): T {
 }
 
 const str = (v: unknown, max = 10_000): string | null => (typeof v === 'string' ? v.slice(0, max) : null)
+const safeThumbnailUrl = (v: unknown): string | null => {
+  const s = str(v, 2000)?.trim()
+  if (!s) return null
+  if (s.startsWith('/') && !s.startsWith('//')) return s
+  try {
+    const u = new URL(s)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? s : null
+  } catch {
+    return null
+  }
+}
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
 const json = (v: unknown) => (v === undefined ? null : v)
 const date = (v: unknown): Date | null => {
@@ -95,6 +112,7 @@ export async function importExport(files: Map<string, string>, userId: string): 
   if (sceneFiles.length > IMPORT_LIMITS.scenes) throw new ImportError('too_big', `That export has more than ${IMPORT_LIMITS.scenes} scenes.`)
   const sceneDocs = sceneFiles.map((p) => parse(p)).filter(isObj)
   const eventRows = files.has('events.json') ? list(parse('events.json')) : []
+  if (eventRows.length > IMPORT_LIMITS.events) throw new ImportError('too_big', `That export has more than ${IMPORT_LIMITS.events} events.`)
 
   // A new id for every row the export names
   const ids = new Map<string, string>()
@@ -137,7 +155,7 @@ export async function importExport(files: Map<string, string>, userId: string): 
       for (const doc of sceneDocs) {
         const s = doc.scene as Row
         const sceneId = id(s.id)!
-        await tx.insert(scenes).values({ id: sceneId, ownerId: userId, name: str(s.name, 500) ?? 'Imported scene', description: str(s.description), thumbnailUrl: str(s.thumbnailUrl, 2000), createdAt: now, updatedAt: now })
+        await tx.insert(scenes).values({ id: sceneId, ownerId: userId, name: str(s.name, 500) ?? 'Imported scene', description: str(s.description), thumbnailUrl: safeThumbnailUrl(s.thumbnailUrl), createdAt: now, updatedAt: now })
         for (const p of list(doc.presets)) {
           await tx.insert(scenePresets).values({ id: id(p.id)!, sceneId, name: str(p.name, 500) ?? 'Preset', locale: str(p.locale, 20) ?? undefined })
           for (const e of list(p.elements)) {
@@ -182,6 +200,8 @@ export async function importExport(files: Map<string, string>, userId: string): 
         for (const v of list(doc.code)) {
           if (!Number.isInteger(v.version) || !isObj(v.files)) continue
           const filesOf = Object.fromEntries(Object.entries(v.files).filter(([, t]) => typeof t === 'string')) as Record<string, string>
+          const problems = checkFiles(filesOf)
+          if (problems.length > 0) throw new ImportError('damaged', `Scene code version ${v.version} has invalid files: ${problems[0].message}`)
           await tx.insert(sceneCodeVersions).values({ sceneId, version: v.version as number, files: filesOf, message: str(v.message, 500) ?? '', authorId: userId, buildStatus: 'unavailable' })
         }
         if (list(doc.decentraland).length || list(doc.hyperfy).length) skipped.push(`where "${str(s.name, 80)}" deploys: connect it again from this server`)
