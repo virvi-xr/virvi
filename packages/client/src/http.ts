@@ -80,6 +80,9 @@ export class VirviHttpClient {
   private reauthInFlight: Promise<void> | null = null
 
   private async _fetch<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
+    if (!path.startsWith('/') || path.startsWith('//')) {
+      throw new Error(`Invalid API path: ${path}`)
+    }
     const sentToken = this.auth.token
     const url = `${this.baseUrl}${path}`
     const headers: Record<string, string> = {
@@ -292,23 +295,23 @@ export class VirviHttpClient {
   }
 
   async getSceneRoles(sceneId: string): Promise<{ host: { userId: string; displayName: string | null; wallets: string[] }; roles: SceneRoleEntry[] }> {
-    return this._fetch(`/api/scenes/${sceneId}/roles`)
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles`)
   }
 
   async getDclPublishStatus(sceneId: string): Promise<{ destination: null | { id: string; world: string; mode: 'virvi' | 'sign'; status: string; granted: boolean; pending: number; publishUrl: string } }> {
-    return this._fetch(`/api/scenes/${sceneId}/dcl/publish-status`)
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/dcl/publish-status`)
   }
 
   async addSceneRole(sceneId: string, wallet: string, role: 'cohost' | 'editor' | 'viewer'): Promise<{ role: SceneRoleEntry }> {
-    return this._fetch(`/api/scenes/${sceneId}/roles`, { method: 'POST', body: JSON.stringify({ wallet, role }) })
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles`, { method: 'POST', body: JSON.stringify({ wallet, role }) })
   }
 
   async removeSceneRole(sceneId: string, wallet: string): Promise<void> {
-    await this._fetch(`/api/scenes/${sceneId}/roles/${wallet}`, { method: 'DELETE' })
+    await this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles/${encodeURIComponent(wallet)}`, { method: 'DELETE' })
   }
 
   async transferHost(sceneId: string, wallet: string): Promise<{ host: string }> {
-    return this._fetch(`/api/scenes/${sceneId}/transfer-host`, { method: 'POST', body: JSON.stringify({ wallet }) })
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/transfer-host`, { method: 'POST', body: JSON.stringify({ wallet }) })
   }
 
   async createHandoff(): Promise<{ code: string; expiresAt: string }> {
@@ -441,7 +444,7 @@ export class VirviHttpClient {
   }
 
   async getScene(sceneId: string): Promise<{ scene: Scene }> {
-    return this._fetch(`/api/scenes/${sceneId}`)
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}`)
   }
 
   async createScene(name: string, description?: string): Promise<{ scene: Scene; preset: any }> {
@@ -495,14 +498,14 @@ export class VirviHttpClient {
 
   // Elements
   async createElement(presetId: string, data: Record<string, unknown>): Promise<{ element: any }> {
-    return this._fetch(`/api/presets/${presetId}/elements`, {
+    return this._fetch(`/api/presets/${encodeURIComponent(presetId)}/elements`, {
       method: 'POST',
       body: JSON.stringify(data),
     })
   }
 
   async updateElement(elementId: string, data: Record<string, unknown>): Promise<{ element: any }> {
-    return this._fetch(`/api/elements/${elementId}`, {
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     })
@@ -510,7 +513,7 @@ export class VirviHttpClient {
 
   /** The streams a screen in this scene can play: the scene owner's and your own (never a stream key). */
   async getSceneStreams(sceneId: string): Promise<{ streams: { id: string; name: string; hlsPlaylistUrl: string; live: boolean; mine: boolean }[] }> {
-    return this._fetch(`/api/scenes/${sceneId}/streams`)
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/streams`)
   }
 
   /** Community streams a screen can fall back to (LIV-163), up to this scene's rating limit. */
@@ -520,26 +523,26 @@ export class VirviHttpClient {
 
   /** Turn a video screen's live stream on or off. */
   async setElementLive(elementId: string, enabled: boolean): Promise<{ element: any }> {
-    return this._fetch(`/api/elements/${elementId}/live`, { method: 'POST', body: JSON.stringify({ enabled }) })
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/live`, { method: 'POST', body: JSON.stringify({ enabled }) })
   }
 
   /** A Schedule-mode screen's showings, with their next shows (`upcoming`, ISO times; LIV-87). */
   async listShowings(elementId: string): Promise<{ showings: any[] }> {
-    return this._fetch(`/api/elements/${elementId}/showings`)
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/showings`)
   }
 
   /** Host controls (LIV-87): delay the next show by `minutes`, end the one on now, or play it now. */
   async controlShowing(showingId: string, control: 'delay' | 'end' | 'play-now', minutes?: number): Promise<unknown> {
-    return this._fetch(`/api/showings/${showingId}/${control}`, { method: 'POST', body: JSON.stringify(control === 'delay' ? { minutes } : {}) })
+    return this._fetch(`/api/showings/${encodeURIComponent(showingId)}/${encodeURIComponent(control)}`, { method: 'POST', body: JSON.stringify(control === 'delay' ? { minutes } : {}) })
   }
 
   async deleteElement(elementId: string): Promise<void> {
-    await this._fetch(`/api/elements/${elementId}`, { method: 'DELETE' })
+    await this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, { method: 'DELETE' })
   }
 
   // Instances
   async createInstance(elementId: string, data: Record<string, unknown>): Promise<{ instance: any }> {
-    return this._fetch(`/api/elements/${elementId}/instances`, {
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, {
       method: 'POST',
       body: JSON.stringify(data),
     })
@@ -547,11 +550,11 @@ export class VirviHttpClient {
 
   /** Delete every instance of an element; the element stays (LIV-12). */
   async deleteElementInstances(elementId: string): Promise<{ deleted: number }> {
-    return this._fetch(`/api/elements/${elementId}/instances`, { method: 'DELETE' })
+    return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, { method: 'DELETE' })
   }
 
   async updateInstance(instanceId: string, data: Record<string, unknown>): Promise<{ instance: any }> {
-    return this._fetch(`/api/instances/${instanceId}`, {
+    return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     })

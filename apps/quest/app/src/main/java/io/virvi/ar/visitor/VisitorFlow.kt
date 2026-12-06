@@ -23,6 +23,7 @@ object VisitorCopy {
   const val HIDE_BEHIND_WALLS = "Hide behind walls"
   const val LIVE_DEPTH = "Live depth"
   const val OCCLUSION_OFF = "Off"
+  const val SOUND = "Sound"
   const val SPACES = "Spaces"
   const val NO_SPACES = "No spaces yet"
   const val LOOK_AT_RING = "Look at the ARC when you get there"

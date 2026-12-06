@@ -23,6 +23,11 @@ class AppPrefs(context: Context) : VisitorPrefs {
     get() = prefs.getString("occlusion", null)?.let { n -> Occlusion.entries.firstOrNull { it.name == n } } ?: Occlusion.DEPTH
     set(value) = prefs.edit().putString("occlusion", value.name).apply()
 
+  /** Whether video audio plays (mirrors VirviARKit's Sound toggle; muted by default). */
+  var soundOn: Boolean
+    get() = prefs.getBoolean("soundOn", false)
+    set(value) = prefs.edit().putBoolean("soundOn", value).apply()
+
   /**
    * When true, taking the headset off hides the scene but keeps the space loaded; when false (the default) it ends the
    * visit, back at the hint card with nothing loaded. Builders turn it on (plan 3).

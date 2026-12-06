@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { VirviHttpClient } from '@virvixr/client'
+import { VirviAuth, VirviHttpClient } from '@virvixr/client'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const bearer = (init: RequestInit | undefined) => (init?.headers as Record<string, string> | undefined)?.Authorization
@@ -47,5 +47,51 @@ describe('VirviHttpClient re-signs an expired scene pass', () => {
     await expect(client.getSceneLibrary('s1')).rejects.toThrow('HTTP 401')
     client.reauthenticate = async () => { throw new Error('signedFetch failed') }
     await expect(client.getSceneLibrary('s1')).rejects.toThrow('HTTP 401')
+  })
+
+  it('percent-encodes path parameters and rejects protocol-relative paths', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(url)
+      return new Response(null, { status: 204 })
+    }))
+    const client = new VirviHttpClient('https://api.example')
+    client.auth.setTokens('tok', null)
+    await client.removeSceneRole('../other', '0x1/../../admin')
+    expect(urls[0]).toBe('https://api.example/api/scenes/..%2Fother/roles/0x1%2F..%2F..%2Fadmin')
+    await expect((client as any)._fetch('//evil.example/steal')).rejects.toThrow('Invalid API path')
+  })
+})
+
+describe('VirviAuth.isExpired', () => {
+  const b64url = (obj: unknown) =>
+    Buffer.from(JSON.stringify(obj)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+  it('decodes base64url JWT payloads containing - and _ without padding', () => {
+    const auth = new VirviAuth()
+    // Choose a string whose UTF-8 bytes yield both '-' and '_' in base64url (0xfb -> '+', 0xff -> '/')
+    const futureExp = Math.floor(Date.now() / 1000) + 600
+    const payload = b64url({ sub: 'u', note: '???>>>???', exp: futureExp })
+    // Force an unpadded payload with both base64url characters
+    const raw = Buffer.from(JSON.stringify({ sub: '?>?>', exp: futureExp }))
+    const enc = raw.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    expect(enc).toContain('_')
+    auth.setTokens(`hdr.${enc}.sig`, null)
+    expect(auth.isExpired()).toBe(false)
+
+    // Also test '-' character
+    const encDash = Buffer.from(JSON.stringify({ sub: '>>>', exp: futureExp })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+    expect(encDash).toContain('-')
+    auth.setTokens(`hdr.${encDash}.sig`, null)
+    expect(auth.isExpired()).toBe(false)
+
+    // Expired or malformed tokens return true
+    auth.setTokens(`hdr.${b64url({ exp: Math.floor(Date.now() / 1000) - 10 })}.sig`, null)
+    expect(auth.isExpired()).toBe(true)
+    auth.setTokens(`hdr.${b64url({ exp: 'not-a-number' })}.sig`, null)
+    expect(auth.isExpired()).toBe(true)
+    auth.setTokens('not-a-jwt', null)
+    expect(auth.isExpired()).toBe(true)
+    void payload
   })
 })

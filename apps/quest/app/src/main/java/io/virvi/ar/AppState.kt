@@ -38,6 +38,8 @@ class AppState {
   /** The menu shows the report's reason picker in place of its buttons. */
   var reportPicking by mutableStateOf(false)
   var occlusion by mutableStateOf(Occlusion.DEPTH)
+  /** The menu's **Sound** switch (`AppPrefs.soundOn`): unmutes video screens when turned on. */
+  var soundOn by mutableStateOf(false)
   /** The menu's Spaces list is open. */
   var spacesOpen by mutableStateOf(false)
   /** Spaces opened or visited, newest first. */

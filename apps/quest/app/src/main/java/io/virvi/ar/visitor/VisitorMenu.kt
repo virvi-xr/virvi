@@ -37,6 +37,8 @@ interface MenuActions {
   /** Opens the space page for [code] and starts looking it up. */
   fun openSpace(code: String)
   fun setOcclusion(o: Occlusion)
+  /** Toggles audio playback for video screens (`AppPrefs.soundOn` / `SceneRenderer.soundOn`). */
+  fun setSoundOn(on: Boolean)
   fun openBuilder()
   /** Owner only: taking the headset off hides the scene but keeps it loaded (`AppPrefs.keepLoadedBetweenVisitors`). */
   fun setKeepLoaded(on: Boolean)
@@ -94,6 +96,10 @@ fun VisitorMenu(s: AppState, act: MenuActions, developer: Boolean) {
           if (o == s.occlusion) Button({ act.setOcclusion(o) }, m, contentPadding = pad) { text() }
           else OutlinedButton({ act.setOcclusion(o) }, m, contentPadding = pad) { text() }
         }
+      }
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(VisitorCopy.SOUND, color = Color(0xFFE0E0E0), fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(checked = s.soundOn, onCheckedChange = act::setSoundOn)
       }
       Wide(VisitorCopy.SPACES, act::toggleSpaces)
       if (s.spacesOpen) {

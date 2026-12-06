@@ -207,6 +207,8 @@ class MainActivity : AppSystemActivity(), MenuActions, DeveloperActions {
     prefs = AppPrefs(this)
     renderer = SceneRenderer(this)
     state.occlusion = prefs.occlusion
+    state.soundOn = prefs.soundOn
+    renderer.soundOn = prefs.soundOn
     state.keepLoaded = prefs.keepLoadedBetweenVisitors
     // Release builds always use https://virvi.io; debug builds take a `baseUrl` extra (saved for next time).
     state.serverUrl = prefs.baseUrl(intent.getStringExtra("baseUrl"))
@@ -613,6 +615,12 @@ class MainActivity : AppSystemActivity(), MenuActions, DeveloperActions {
     state.occlusion = o
     prefs.occlusion = o
     applyOcclusion()
+  }
+
+  override fun setSoundOn(on: Boolean) {
+    state.soundOn = on
+    prefs.soundOn = on
+    renderer.soundOn = on
   }
 
   override fun setShowWalls(on: Boolean) {
