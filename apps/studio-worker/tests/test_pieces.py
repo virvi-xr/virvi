@@ -314,3 +314,42 @@ def test_every_kind_refuses_sexually_explicit_content():
         assert 'nudity' in text
         rule = text[text.index('sexually explicit') - 200:text.index('sexually explicit') + 300]
         assert 'out/declined.json' in rule
+
+
+def test_invalid_category_folder_name_is_rejected(tmp_path):
+    for bad in ('--category', 'bad name', 'UPPER'):
+        design = tmp_path / bad.replace(' ', '_')
+        lay_out(design, bad, [FIXTURES / 'cap/neon_cap_male.glb'], HAT)
+        pieces, _, error = collect(design, 'wearable', {}, run_checker=False)
+        assert pieces == [] and 'not a valid piece category folder name' in error
+
+
+def test_read_switch_and_read_declined_ignore_symlinked_out_dir(tmp_path):
+    from studio_worker.pieces import read_declined
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'switch.json').write_text('{"kind": "emote"}')
+    (outside / 'declined.json').write_text('{"reason": "off topic"}')
+    design = tmp_path / 'design'
+    design.mkdir()
+    os.symlink(outside, design / 'out')
+    assert read_switch(design, 'wearable') is None
+    assert read_declined(design) is None
+
+
+def test_collect_caps_oversized_piece_json(tmp_path, monkeypatch):
+    from studio_worker import pieces as pieces_mod
+    monkeypatch.setattr(pieces_mod, 'MAX_JSON_BYTES', 32)
+    cap(tmp_path)
+    pieces, _, error = collect(tmp_path, 'wearable', {}, run_checker=False)
+    assert pieces == [] and 'too large' in error
+
+
+def test_emote_sound_rejects_symlink(tmp_path):
+    secret = tmp_path / 'secret.ogg'
+    secret.write_bytes(OGG)
+    d = lay_out(tmp_path / 'design', 'emote', [FIXTURES / 'wave.glb'], {**HAT, 'category': 'emote', 'loop': False})
+    os.symlink(secret, d / 'linked.ogg')
+    pieces, _, error = collect(tmp_path / 'design', 'emote', {}, run_checker=False)
+    assert pieces == [] and 'not a regular file' in error
+

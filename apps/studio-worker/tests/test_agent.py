@@ -258,3 +258,58 @@ def test_root_never_writes_through_a_link_in_the_agents_home(tmp_path):
     assert not (design / '.codex-home' / 'config.toml').is_symlink()
     assert 'model_provider = "studio"' in (design / '.codex-home' / 'config.toml').read_text()
     assert (design / '.grok-home').is_dir() and not (design / '.grok-home').is_symlink()
+
+
+def test_grok_disk_session_rejects_symlinks_and_flag_names(tmp_path):
+    now = time.time()
+    outside = tmp_path / 'outside'
+    (outside / 'sessions' / 'work' / 'escape-sess').mkdir(parents=True)
+
+    # Symlinked .grok-home is refused
+    d1 = tmp_path / 'd1'
+    d1.mkdir()
+    (d1 / '.grok-home').symlink_to(outside)
+    assert agent._grok_disk_session(d1, now - 10) is None
+
+    # Symlinked sessions dir is refused
+    d2 = tmp_path / 'd2'
+    (d2 / '.grok-home').mkdir(parents=True)
+    (d2 / '.grok-home' / 'sessions').symlink_to(outside / 'sessions')
+    assert agent._grok_disk_session(d2, now - 10) is None
+
+    # Flag-like names and symlinked session dirs are skipped; only safe real dirs match
+    d3 = tmp_path / 'd3'
+    parent = d3 / '.grok-home' / 'sessions' / 'work'
+    parent.mkdir(parents=True)
+    (parent / '--disallowed-tools').mkdir()
+    (parent / 'linked-sess').symlink_to(outside)
+    (d3 / '.grok-home' / 'sessions' / 'linked-parent').symlink_to(outside / 'sessions' / 'work')
+    assert agent._grok_disk_session(d3, now - 10) is None
+    (parent / 'sess-valid_1.0').mkdir()
+    assert agent._grok_disk_session(d3, now - 10) == 'sess-valid_1.0'
+
+
+def test_proxy_spent_rejects_booleans_and_non_finite(tmp_path):
+    for payload in ('{"usd": true}', '{"usd": false}', '{"usd": "1.5"}', '{"usd": NaN}', '{"usd": Infinity}'):
+        (tmp_path / 'spent').write_text(payload)
+        assert agent.proxy_spent(tmp_path) is None
+    (tmp_path / 'spent').write_text('{"usd": 1.25}')
+    assert agent.proxy_spent(tmp_path) == pytest.approx(1.25)
+
+
+def test_root_chown_uses_no_dereference_and_end_of_options(tmp_path, monkeypatch):
+    chown_calls = []
+    monkeypatch.setattr(os, 'geteuid', lambda: 0)
+    monkeypatch.setattr(agent.subprocess, 'run', lambda cmd, **kw: chown_calls.append(cmd))
+
+    class _Stop(RuntimeError):
+        pass
+
+    monkeypatch.setattr(agent.subprocess, 'Popen', lambda *a, **kw: (_ for _ in ()).throw(_Stop()))
+    with pytest.raises(_Stop):
+        run_agent('codex', 'gpt-6.1-sol', 'make a cap', None, None, LIMITS, [].append,
+                  command=fake('codex_stream.jsonl'), as_user='agent', cwd=tmp_path)
+    assert chown_calls
+    for cmd in chown_calls:
+        assert cmd[:5] == ['chown', '-R', '-h', 'agent', '--']
+

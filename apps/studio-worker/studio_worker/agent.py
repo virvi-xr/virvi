@@ -5,6 +5,7 @@ killed at the prompt's timeout, or once its running cost passes the prompt's cei
 streams it, and any agent's as the key proxy meters it (proxy_spent), which also counts calls made outside the CLI.
 """
 import json
+import math
 import os
 import queue
 import re
@@ -28,6 +29,8 @@ DEFAULT_TIMEOUT_SEC, DEFAULT_MAX_TURNS, DEFAULT_CEILING_USD = 1500, 80, 3.0
 # Never handed to an agent: the other agent's key, the worker's token, internal API/worker vars, and anything secret
 SECRET = re.compile(r'(_API_KEY|_TOKEN|_SECRET)$')
 WORKER_ONLY_ENV = re.compile(r'^(VIRVI_|STUDIO_WORKER_|STUDIO_DESIGN_ID$|STUDIO_JOB_ID$|STUDIO_IDLE_EXIT_SEC$|KEYPROXY_)')
+SAFE_SESSION_NAME = re.compile(r'^[A-Za-z0-9._][A-Za-z0-9._-]{0,127}$')
+STDERR_KEEP_CHARS = 64 * 1024
 
 
 @dataclass
@@ -257,20 +260,29 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
         if home == '.codex-home':  # rewritten every run: the agent can edit its own home
             _write_no_follow(cwd / home / 'config.toml', CODEX_CONFIG)
         if as_user and os.geteuid() == 0:
-            subprocess.run(['chown', '-R', as_user, str(cwd / home)], check=False)
+            subprocess.run(['chown', '-R', '-h', as_user, '--', str(cwd / home)], check=False)
     cmd = command or command_for(agent, model, prompt, session, limits.get('maxTurns') or DEFAULT_MAX_TURNS)
     if as_user:
         cmd = ['runuser', '-u', as_user, '--'] + cmd
 
     secrets = [v for k, v in os.environ.items() if SECRET.search(k) and v]
-    stream, stderr = _Stream(agent, on_progress, secrets), []
+    stream, stderr_tail = _Stream(agent, on_progress, secrets), ['']
+
+    def _read_stderr() -> None:
+        buf = ''
+        for line in proc.stderr:
+            buf += line
+            if len(buf) > STDERR_KEEP_CHARS * 2:
+                buf = buf[-STDERR_KEEP_CHARS:]
+        stderr_tail[0] = buf[-STDERR_KEEP_CHARS:]
+
     sender = threading.Thread(target=_deliver, args=(stream.progress, on_progress), daemon=True)
     sender.start()
     start, start_wall = time.monotonic(), time.time()
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, start_new_session=True)
     readers = [threading.Thread(target=lambda: [stream.feed(l) for l in proc.stdout], daemon=True),
-               threading.Thread(target=lambda: [stderr.append(l) for l in proc.stderr], daemon=True)]
+               threading.Thread(target=_read_stderr, daemon=True)]
     for t in readers:
         t.start()
     stopped = None
@@ -322,7 +334,7 @@ def run_agent(agent: str, model: str, prompt: str, session: str | None, before: 
     outcome = stopped or ('error' if failed or total is None else 'ok')
     error = None
     if outcome == 'error':
-        error = stream.redact((''.join(stderr) or (stream.result or {}).get('result') or
+        error = stream.redact((stderr_tail[0] or (stream.result or {}).get('result') or
                                'the agent reported no usage')[-2000:])
     elif stopped:
         error = 'stopped at the ' + {'timeout': 'time limit', 'ceiling': 'cost ceiling', 'turns': 'step limit'}[stopped]
@@ -354,16 +366,29 @@ def _hit_max_turns(agent: str, stream: '_Stream') -> bool:
 def _grok_disk_session(cwd: Path, since: float) -> str | None:
     """The session Grok started in this run, from its home ($GROK_HOME/sessions/<cwd>/<id>/), so a Continue after a
     stop resumes it instead of starting blank."""
-    found = [d for d in (cwd / '.grok-home' / 'sessions').glob('*/*')
-             if d.is_dir() and not d.is_symlink() and d.stat().st_mtime >= since - 1]
-    return max(found, key=lambda d: d.stat().st_mtime).name if found else None
+    grok_home = cwd / '.grok-home'
+    sessions_dir = grok_home / 'sessions'
+    if grok_home.is_symlink() or sessions_dir.is_symlink() or not sessions_dir.is_dir():
+        return None
+    found = []
+    try:
+        for parent in sessions_dir.iterdir():
+            if parent.is_symlink() or not parent.is_dir():
+                continue
+            for d in parent.iterdir():
+                if (not d.is_symlink() and d.is_dir() and SAFE_SESSION_NAME.fullmatch(d.name)
+                        and d.lstat().st_mtime >= since - 1):
+                    found.append(d)
+    except OSError:
+        return None
+    return max(found, key=lambda d: d.lstat().st_mtime).name if found else None
 
 
 def proxy_spent(state: Path | None = None) -> float | None:
     """What the key proxy has passed so far, in dollars; None when there's no proxy total to read."""
     try:
         v = json.loads(((state or KEYPROXY_STATE) / 'spent').read_text()).get('usd')
-        return float(v) if isinstance(v, (int, float)) else None
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
     except (OSError, ValueError, AttributeError):
         return None
 

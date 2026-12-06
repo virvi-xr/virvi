@@ -60,4 +60,4 @@ jobs:
 
       - run: pip install pytest numpy pillow anthropic
       - working-directory: apps/studio-worker
-        run: pytest -q tests/test_scope.py tests/test_agent.py tests/test_keyproxy.py tests/test_api.py
+        run: pytest -q tests/test_scope.py tests/test_agent.py tests/test_keyproxy.py tests/test_api.py tests/test_workspace.py tests/test_restore.py

@@ -3,6 +3,7 @@ checker on each piece."""
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -12,6 +13,9 @@ from pathlib import Path
 from . import config, emote_legs, scene
 
 CHECKER_TIMEOUT_SEC = 300
+MAX_JSON_BYTES = 1 * 1024 * 1024
+MAX_GLB_BYTES = 128 * 1024 * 1024
+SAFE_CATEGORY_NAME = re.compile(r'^[a-z0-9_]{1,32}$')
 
 
 @dataclass
@@ -39,7 +43,7 @@ def collect(design: Path, kind: str, hashes: dict, run_checker: bool = True, sta
         return [], None, 'out/ is not a folder'
     proposal, problems = None, []
     try:
-        proposal = json.loads(read_regular(out / 'proposal.json')) if os.path.lexists(out / 'proposal.json') else None
+        proposal = json.loads(read_regular(out / 'proposal.json', MAX_JSON_BYTES)) if os.path.lexists(out / 'proposal.json') else None
     except (UnsafeFile, json.JSONDecodeError) as e:
         problems.append(f'out/proposal.json: {e}')
     pieces = []
@@ -53,8 +57,11 @@ def collect(design: Path, kind: str, hashes: dict, run_checker: bool = True, sta
         if kind == 'scene' and scene.folder_problem(d.name):
             problems.append(scene.folder_problem(d.name))
             continue
+        if kind != 'scene' and not SAFE_CATEGORY_NAME.fullmatch(d.name):
+            problems.append(f'{rel} is not a valid piece category folder name')
+            continue
         try:
-            meta = json.loads(read_regular(d / 'piece.json'))
+            meta = json.loads(read_regular(d / 'piece.json', MAX_JSON_BYTES))
             glbs = [g for g in sorted(d.iterdir()) if g.suffix.lower() == '.glb']
             if not glbs:
                 problems.append(f'{rel}/ has a piece.json but no GLB')
@@ -76,9 +83,9 @@ def collect(design: Path, kind: str, hashes: dict, run_checker: bool = True, sta
             copies, extras = [], []
             for g in glbs:
                 copies.append(staged / g.name)
-                copies[-1].write_bytes(read_regular(g))
+                copies[-1].write_bytes(read_regular(g, MAX_GLB_BYTES))
             if kind == 'emote':
-                sound, problem = emote_sound(d, sum(g.stat().st_size for g in glbs))
+                sound, problem = emote_sound(d, sum(g.stat().st_size for g in copies))
                 if problem:
                     problems.append(problem)
                     continue
@@ -87,7 +94,7 @@ def collect(design: Path, kind: str, hashes: dict, run_checker: bool = True, sta
                 travels = scene.extras(d, meta) if kind == 'scene' else []
             for e in travels:
                 extras.append(staged / e.name)
-                extras[-1].write_bytes(read_regular(e))
+                extras[-1].write_bytes(read_regular(e, MAX_GLB_BYTES))
             (staged / 'piece.json').write_text(json.dumps(meta))
         except UnsafeFile as e:
             problems.append(str(e))
@@ -115,11 +122,12 @@ def collect(design: Path, kind: str, hashes: dict, run_checker: bool = True, sta
 def read_switch(design: Path, kind: str) -> str | None:
     """The kind the agent asked the design to become (out/switch.json, LIV-183): 'wearable' or 'emote', and never the
     design's own kind or a scene. None when there's no valid request."""
-    path = Path(design) / 'out' / 'switch.json'
-    if kind not in ('wearable', 'emote') or not os.path.lexists(path):
+    out = Path(design) / 'out'
+    path = out / 'switch.json'
+    if kind not in ('wearable', 'emote') or out.is_symlink() or not os.path.lexists(path):
         return None
     try:
-        to = json.loads(read_regular(path)).get('kind')
+        to = json.loads(read_regular(path, MAX_JSON_BYTES)).get('kind')
     except (UnsafeFile, json.JSONDecodeError, AttributeError, UnicodeDecodeError):
         return None
     return to if to in ('wearable', 'emote') and to != kind else None
@@ -128,11 +136,12 @@ def read_switch(design: Path, kind: str) -> str | None:
 def read_declined(design: Path) -> str | None:
     """The agent's reason for stopping, from out/declined.json (read once, as a regular file); None when it didn't.
     A file that is there but unreadable still means the agent stopped."""
-    path = Path(design) / 'out' / 'declined.json'
-    if not os.path.lexists(path):
+    out = Path(design) / 'out'
+    path = out / 'declined.json'
+    if out.is_symlink() or not os.path.lexists(path):
         return None
     try:
-        reason = json.loads(read_regular(path)).get('reason')
+        reason = json.loads(read_regular(path, MAX_JSON_BYTES)).get('reason')
     except (UnsafeFile, json.JSONDecodeError, AttributeError, UnicodeDecodeError):
         reason = None
     return str(reason)[:120] if reason else 'no reason given'
@@ -191,7 +200,15 @@ def emote_sound(folder: Path, glb_bytes: int) -> tuple[Path | None, str | None]:
         return None, f'{rel}/ has {len(sounds)} sound files: an emote plays one ({", ".join(f.name for f in sounds)})'
     sound = sounds[0]
     try:
-        data = read_regular(sound)
+        st = os.lstat(sound)
+        if not stat.S_ISREG(st.st_mode):
+            return None, f'{_rel(sound)} is not a regular file'
+        if glb_bytes + st.st_size > ITEM_MAX_BYTES:
+            return None, (f'{rel}/: the GLB and {sound.name} come to {(glb_bytes + st.st_size) / 1048576:.2f} MB; an emote '
+                          'is 3 MB at most with its sound: shorten or compress the sound')
+        data = read_regular(sound, ITEM_MAX_BYTES)
+    except OSError:
+        return None, f'{_rel(sound)} is not a regular file'
     except UnsafeFile as e:
         return None, str(e)
     if not is_sound(data, sound.suffix.lower()):
