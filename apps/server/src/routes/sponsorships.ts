@@ -18,8 +18,9 @@ const PUBLIC_RATE_LIMIT = { max: 60, timeWindow: '1 minute' }
  */
 export default async function sponsorshipsRoutes(app: FastifyInstance) {
   const requireFullAccount = async (request: FastifyRequest, reply: FastifyReply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via) {
       return reply.status(403).send({
         error: 'account_required',
         message: 'Sign in with a full Virvi account to apply for or manage project sponsorships.',

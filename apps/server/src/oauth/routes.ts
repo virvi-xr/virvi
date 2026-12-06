@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { and, eq, gt, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { oauthClients, oauthCodes } from '../db/schema.js'
+import { oauthClients, oauthCodes, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { getSceneAccess } from '../auth/permissions.js'
 import { actorFromClaims } from '../auth/actor.js'
@@ -76,7 +76,8 @@ export default async function oauthRoutes(app: FastifyInstance) {
     if (b.token_endpoint_auth_method !== undefined && b.token_endpoint_auth_method !== 'none') {
       return oauthError(reply, 400, 'invalid_client_metadata', 'Only public clients (token_endpoint_auth_method "none") are supported.')
     }
-    const name = typeof b.client_name === 'string' && b.client_name.trim() ? b.client_name.trim().slice(0, 100) : 'An AI app'
+    const rawName = typeof b.client_name === 'string' ? b.client_name.replace(/[\x00-\x1f\x7f]/g, '').trim() : ''
+    const name = rawName ? rawName.slice(0, 100) : 'An AI app'
     const id = `vc_${b64url(randomBytes(18))}`
     const [row] = await db.insert(oauthClients).values({ id, name, redirectUris: [...new Set(uris as string[])] }).returning()
     return reply.status(201).header('cache-control', 'no-store').send({
@@ -173,6 +174,8 @@ export default async function oauthRoutes(app: FastifyInstance) {
       if (!row || row.clientId !== clientId || row.redirectUri !== redirectUri) return oauthError(reply, 400, 'invalid_grant', 'That code is not valid (used, expired, or for another app).')
       const computedChallenge = b64url(createHash('sha256').update(verifier).digest())
       if (!constantTimeEqualStr(computedChallenge, row.codeChallenge)) return oauthError(reply, 400, 'invalid_grant', 'The code_verifier does not match.')
+      const [owner] = await db.select({ id: users.id, suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, row.userId)).limit(1)
+      if (!owner || owner.suspendedAt) return oauthError(reply, 400, 'invalid_grant', 'This account cannot issue access tokens.')
       const [client] = await db.select({ name: oauthClients.name }).from(oauthClients).where(eq(oauthClients.id, row.clientId))
       const { rawKey } = await issueApiKey({
         userId: row.userId, orgId: null, name: `${client?.name ?? 'An AI app'} (connected app)`,

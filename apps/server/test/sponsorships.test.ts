@@ -311,4 +311,66 @@ describe('Creator Project Sponsorships (LIV-168)', () => {
     expect(badChecksum.statusCode).toBe(400)
     expect(badChecksum.json().error).toBe('invalid_collection_address')
   })
+
+  it('requires https reference URLs, hides suspended accounts from public pitches, locks terminal sponsorships, and sends private no-store', async () => {
+    const creator = await createUser({ name: 'Maker' })
+    const jwt = tokenFor(creator)
+
+    const httpRef = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        title: 'HTTP Test',
+        concept: 'Testing that insecure http:// reference URLs are rejected cleanly.',
+        referenceUrls: ['http://insecure.example/work'],
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(httpRef.statusCode).toBe(400)
+    expect(httpRef.json().error).toBe('invalid_url')
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        title: 'Clean\x07Pitch',
+        concept: 'A public wearable pitch with control chars stripped from its title cleanly.',
+        payoutWallet: CREATOR_WALLET,
+        publicPitch: true,
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    expect(created.json().sponsorship.title).toBe('CleanPitch')
+    const spId = created.json().sponsorship.id
+
+    const overview = await app.inject({ method: 'GET', url: '/api/sponsorships', headers: { authorization: `Bearer ${jwt}` } })
+    expect(overview.statusCode).toBe(200)
+    expect(overview.headers['cache-control']).toBe('private, no-store')
+
+    // Suspending creator immediately removes their pitch from the public board
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, creator.id))
+    const boardWhileSuspended = (await app.inject({ method: 'GET', url: '/api/sponsorships/public' })).json()
+    expect(boardWhileSuspended.pitches).toHaveLength(0)
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, creator.id))
+
+    // Withdrawing makes sponsorship terminal: subsequent creatorSubmissionNote edits fail with 400 already_finalized
+    const withdrew = await app.inject({
+      method: 'PATCH',
+      url: `/api/sponsorships/${spId}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { withdraw: true },
+    })
+    expect(withdrew.statusCode).toBe(200)
+
+    const afterTerminal = await app.inject({
+      method: 'PATCH',
+      url: `/api/sponsorships/${spId}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { creatorSubmissionNote: 'Late edit' },
+    })
+    expect(afterTerminal.statusCode).toBe(400)
+    expect(afterTerminal.json().error).toBe('already_finalized')
+  })
 })

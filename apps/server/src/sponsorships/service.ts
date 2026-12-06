@@ -126,6 +126,9 @@ export interface PublicSponsorshipPitch {
   applicant: Omit<SponsorshipApplicantInfo, 'userId'>
 }
 
+const SINGLE_LINE_CTRL_RE = /[\x00-\x1f\x7f]/g
+const MULTILINE_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g
+
 function normalizeHttpUrl(raw: string, fieldName: string): string {
   const trimmed = raw.trim()
   if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f]/.test(trimmed)) {
@@ -137,7 +140,7 @@ function normalizeHttpUrl(raw: string, fieldName: string): string {
   } catch {
     throw new SponsorshipError(400, 'invalid_url', `${fieldName} must be a valid https:// URL.`)
   }
-  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
     throw new SponsorshipError(400, 'invalid_url', `${fieldName} must start with https:// and contain no credentials.`)
   }
   return parsed.toString()
@@ -357,22 +360,27 @@ function toPublicPitch(view: SponsorshipView): PublicSponsorshipPitch {
 
 export async function listPublicSponsorshipPitches(): Promise<PublicSponsorshipPitch[]> {
   const rows = await db
-    .select()
+    .select({ sp: projectSponsorships })
     .from(projectSponsorships)
+    .innerJoin(users, eq(users.id, projectSponsorships.applicantUserId))
     .where(
       and(
         eq(projectSponsorships.publicPitch, true),
         inArray(projectSponsorships.status, ['submitted', 'in_review']),
+        isNull(users.suspendedAt),
       ),
     )
     .orderBy(desc(projectSponsorships.createdAt))
     .limit(50)
 
-  const enriched = await enrichSponsorshipRows(rows)
+  const enriched = await enrichSponsorshipRows(rows.map((r) => r.sp))
   return enriched.map(toPublicPitch)
 }
 
 export async function listSponsorshipsForUser(userId: string, isAdmin: boolean) {
+  if (!UUID_RE.test(userId)) {
+    return { isAdmin: false, mine: [], publicPitches: await listPublicSponsorshipPitches(), reviewQueue: [], myDesigns: [] }
+  }
   const [mineRows, publicRows, reviewRows, myDesigns] = await Promise.all([
     db
       .select()
@@ -381,12 +389,14 @@ export async function listSponsorshipsForUser(userId: string, isAdmin: boolean) 
       .orderBy(desc(projectSponsorships.createdAt))
       .limit(50),
     db
-      .select()
+      .select({ sp: projectSponsorships })
       .from(projectSponsorships)
+      .innerJoin(users, eq(users.id, projectSponsorships.applicantUserId))
       .where(
         and(
           eq(projectSponsorships.publicPitch, true),
           inArray(projectSponsorships.status, ['submitted', 'in_review']),
+          isNull(users.suspendedAt),
         ),
       )
       .orderBy(desc(projectSponsorships.createdAt))
@@ -414,7 +424,7 @@ export async function listSponsorshipsForUser(userId: string, isAdmin: boolean) 
 
   const [mine, publicEnriched, reviewQueue] = await Promise.all([
     enrichSponsorshipRows(mineRows),
-    enrichSponsorshipRows(publicRows),
+    enrichSponsorshipRows(publicRows.map((r) => r.sp)),
     enrichSponsorshipRows(reviewRows),
   ])
 
@@ -468,12 +478,12 @@ export async function createSponsorshipApplication(
             throw new SponsorshipError(400, 'invalid_platform', 'Platform must be decentraland, hyperfy, ar, or multi.')
           })()
 
-  const title = typeof input.title === 'string' ? input.title.trim() : ''
+  const title = typeof input.title === 'string' ? input.title.replace(SINGLE_LINE_CTRL_RE, '').trim() : ''
   if (title.length < 3 || title.length > 120) {
     throw new SponsorshipError(400, 'invalid_title', 'Give your project a title between 3 and 120 characters.')
   }
 
-  const concept = typeof input.concept === 'string' ? input.concept.trim() : ''
+  const concept = typeof input.concept === 'string' ? input.concept.replace(MULTILINE_CTRL_RE, '').trim() : ''
   if (concept.length < 20 || concept.length > 2500) {
     throw new SponsorshipError(400, 'invalid_concept', 'Describe your concept in 20 to 2,500 characters.')
   }
@@ -561,33 +571,14 @@ export async function updateSponsorshipAsApplicant(
   sponsorshipId: string,
   input: ApplicantUpdateInput,
 ): Promise<SponsorshipView> {
-  if (!UUID_RE.test(sponsorshipId)) {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(sponsorshipId)) {
     throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
   }
 
-  const [row] = await db
-    .select()
-    .from(projectSponsorships)
-    .where(and(eq(projectSponsorships.id, sponsorshipId), eq(projectSponsorships.applicantUserId, userId)))
-    .limit(1)
-
-  if (!row) {
-    throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
-  }
-
-  const now = new Date()
-  const patch: Partial<typeof projectSponsorships.$inferInsert> = { updatedAt: now }
-
-  if (typeof input.publicPitch === 'boolean') {
-    if (row.status !== 'submitted' && row.status !== 'in_review') {
-      throw new SponsorshipError(400, 'cannot_change_visibility', 'Public pitch visibility can only be changed while an application is open.')
-    }
-    patch.publicPitch = input.publicPitch
-  }
-
+  let validatedDesignId: string | null | undefined = undefined
   if (input.studioDesignId !== undefined) {
     if (input.studioDesignId === null || input.studioDesignId === '') {
-      patch.studioDesignId = null
+      validatedDesignId = null
     } else if (typeof input.studioDesignId === 'string' && UUID_RE.test(input.studioDesignId.trim())) {
       const [design] = await db
         .select({ id: studioDesigns.id })
@@ -597,49 +588,83 @@ export async function updateSponsorshipAsApplicant(
       if (!design) {
         throw new SponsorshipError(404, 'design_not_found', 'Linked Design Studio project not found on your account.')
       }
-      patch.studioDesignId = design.id
+      validatedDesignId = design.id
     } else {
       throw new SponsorshipError(400, 'invalid_design_id', 'Invalid Design Studio project ID.')
     }
   }
 
-  if (input.withdraw === true) {
-    if (row.status !== 'submitted' && row.status !== 'in_review') {
-      throw new SponsorshipError(400, 'cannot_withdraw', 'Only submitted or in-review applications can be withdrawn.')
-    }
-    patch.status = 'withdrawn'
-    patch.publicPitch = false
-  }
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(projectSponsorships)
+      .where(and(eq(projectSponsorships.id, sponsorshipId), eq(projectSponsorships.applicantUserId, userId)))
+      .for('update')
 
-  if (input.acceptTerms === true) {
-    if (row.status !== 'approved' && row.status !== 'ready_to_publish') {
-      throw new SponsorshipError(400, 'not_approved', 'Sponsorship terms can only be accepted after approval.')
+    if (!row) {
+      throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
     }
-    if (!row.termsAcceptedAt) {
-      patch.termsAcceptedAt = now
-    }
-  }
 
-  if (input.markReadyToPublish === true) {
-    if (row.status !== 'approved') {
-      throw new SponsorshipError(400, 'not_approved', 'Only approved sponsorships can be marked ready to publish.')
-    }
-    if (!row.termsAcceptedAt && input.acceptTerms !== true) {
-      throw new SponsorshipError(400, 'terms_not_accepted', 'Accept the sponsorship terms before marking your project ready to publish.')
-    }
-    patch.status = 'ready_to_publish'
-    if (typeof input.creatorSubmissionNote === 'string') {
-      patch.creatorSubmissionNote = input.creatorSubmissionNote.trim().slice(0, 1000)
-    }
-  } else if (typeof input.creatorSubmissionNote === 'string') {
-    patch.creatorSubmissionNote = input.creatorSubmissionNote.trim().slice(0, 1000)
-  }
+    const isTerminal = row.status === 'published' || row.status === 'declined' || row.status === 'withdrawn'
+    const now = new Date()
+    const patch: Partial<typeof projectSponsorships.$inferInsert> = { updatedAt: now }
 
-  const [updated] = await db
-    .update(projectSponsorships)
-    .set(patch)
-    .where(eq(projectSponsorships.id, row.id))
-    .returning()
+    if (typeof input.publicPitch === 'boolean') {
+      if (row.status !== 'submitted' && row.status !== 'in_review') {
+        throw new SponsorshipError(400, 'cannot_change_visibility', 'Public pitch visibility can only be changed while an application is open.')
+      }
+      patch.publicPitch = input.publicPitch
+    }
+
+    if (validatedDesignId !== undefined) {
+      if (isTerminal) {
+        throw new SponsorshipError(400, 'already_finalized', `Cannot update a sponsorship that is already ${row.status}.`)
+      }
+      patch.studioDesignId = validatedDesignId
+    }
+
+    if (input.withdraw === true) {
+      if (row.status !== 'submitted' && row.status !== 'in_review') {
+        throw new SponsorshipError(400, 'cannot_withdraw', 'Only submitted or in-review applications can be withdrawn.')
+      }
+      patch.status = 'withdrawn'
+      patch.publicPitch = false
+    }
+
+    if (input.acceptTerms === true) {
+      if (row.status !== 'approved' && row.status !== 'ready_to_publish') {
+        throw new SponsorshipError(400, 'not_approved', 'Sponsorship terms can only be accepted after approval.')
+      }
+      if (!row.termsAcceptedAt) {
+        patch.termsAcceptedAt = now
+      }
+    }
+
+    if (input.markReadyToPublish === true) {
+      if (row.status !== 'approved') {
+        throw new SponsorshipError(400, 'not_approved', 'Only approved sponsorships can be marked ready to publish.')
+      }
+      if (!row.termsAcceptedAt && input.acceptTerms !== true) {
+        throw new SponsorshipError(400, 'terms_not_accepted', 'Accept the sponsorship terms before marking your project ready to publish.')
+      }
+      patch.status = 'ready_to_publish'
+      if (typeof input.creatorSubmissionNote === 'string') {
+        patch.creatorSubmissionNote = input.creatorSubmissionNote.replace(MULTILINE_CTRL_RE, '').trim().slice(0, 1000)
+      }
+    } else if (typeof input.creatorSubmissionNote === 'string') {
+      if (isTerminal) {
+        throw new SponsorshipError(400, 'already_finalized', `Cannot update a sponsorship that is already ${row.status}.`)
+      }
+      patch.creatorSubmissionNote = input.creatorSubmissionNote.replace(MULTILINE_CTRL_RE, '').trim().slice(0, 1000)
+    }
+
+    const [saved] = await tx
+      .update(projectSponsorships)
+      .set(patch)
+      .where(and(eq(projectSponsorships.id, row.id), eq(projectSponsorships.applicantUserId, userId)))
+      .returning()
+    return saved
+  })
 
   const [view] = await enrichSponsorshipRows([updated])
   return view
@@ -672,8 +697,8 @@ export async function reviewSponsorshipApplication(
     throw new SponsorshipError(400, 'invalid_decision', 'Decision must be in_review, approved, or declined.')
   }
 
-  const reviewerNote = typeof input.reviewerNote === 'string' ? input.reviewerNote.trim().slice(0, 1000) : ''
-  const sponsorNameRaw = typeof input.sponsorName === 'string' ? input.sponsorName.trim().slice(0, 80) : ''
+  const reviewerNote = typeof input.reviewerNote === 'string' ? input.reviewerNote.replace(MULTILINE_CTRL_RE, '').trim().slice(0, 1000) : ''
+  const sponsorNameRaw = typeof input.sponsorName === 'string' ? input.sponsorName.replace(SINGLE_LINE_CTRL_RE, '').trim().slice(0, 80) : ''
   const sponsorName = sponsorNameRaw || 'Virvi'
   const now = new Date()
 
@@ -845,27 +870,14 @@ export async function publishSponsorship(
   sponsorshipId: string,
   input: PublishSponsorshipInput,
 ): Promise<SponsorshipView> {
-  if (!UUID_RE.test(sponsorshipId)) {
+  if (!UUID_RE.test(adminUserId) || !UUID_RE.test(sponsorshipId)) {
     throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
   }
 
-  const [row] = await db
-    .select()
-    .from(projectSponsorships)
-    .where(eq(projectSponsorships.id, sponsorshipId))
-    .limit(1)
-
-  if (!row) {
-    throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
-  }
-  if (row.status !== 'approved' && row.status !== 'ready_to_publish' && row.status !== 'published') {
-    throw new SponsorshipError(400, 'not_ready', 'Approve the sponsorship before recording publication details.')
-  }
-
-  let splitContractId = row.splitContractId
+  let validatedSplitContractId: string | null | undefined = undefined
   if (input.splitContractId !== undefined) {
     if (input.splitContractId === null || input.splitContractId === '') {
-      splitContractId = null
+      validatedSplitContractId = null
     } else if (typeof input.splitContractId === 'string' && UUID_RE.test(input.splitContractId.trim())) {
       const [c] = await db
         .select({ id: splitContracts.id })
@@ -875,19 +887,19 @@ export async function publishSponsorship(
       if (!c) {
         throw new SponsorshipError(404, 'contract_not_found', 'Linked split/waterfall contract not found.')
       }
-      splitContractId = c.id
+      validatedSplitContractId = c.id
     } else {
       throw new SponsorshipError(400, 'invalid_contract_id', 'Invalid contract ID.')
     }
   }
 
-  let publishedCollectionAddress = row.publishedCollectionAddress
+  let validatedCollectionAddress: string | null | undefined = undefined
   if (input.publishedCollectionAddress !== undefined) {
     if (input.publishedCollectionAddress === null || input.publishedCollectionAddress === '') {
-      publishedCollectionAddress = null
+      validatedCollectionAddress = null
     } else if (typeof input.publishedCollectionAddress === 'string' && ETH_ADDR_RE.test(input.publishedCollectionAddress.trim())) {
       try {
-        publishedCollectionAddress = getAddress(input.publishedCollectionAddress.trim())
+        validatedCollectionAddress = getAddress(input.publishedCollectionAddress.trim())
       } catch {
         throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address has an invalid checksum.')
       }
@@ -896,37 +908,37 @@ export async function publishSponsorship(
     }
   }
 
-  let publishedMarketplaceUrl = row.publishedMarketplaceUrl
+  let validatedMarketplaceUrl: string | null | undefined = undefined
   if (input.publishedMarketplaceUrl !== undefined) {
     if (input.publishedMarketplaceUrl === null || input.publishedMarketplaceUrl === '') {
-      publishedMarketplaceUrl = null
+      validatedMarketplaceUrl = null
     } else if (typeof input.publishedMarketplaceUrl === 'string') {
-      publishedMarketplaceUrl = normalizeHttpUrl(input.publishedMarketplaceUrl, 'Marketplace URL')
+      validatedMarketplaceUrl = normalizeHttpUrl(input.publishedMarketplaceUrl, 'Marketplace URL')
     } else {
       throw new SponsorshipError(400, 'invalid_url', 'Marketplace URL must be a valid https:// URL.')
     }
   }
 
-  let publishTxHash = row.publishTxHash
+  let validatedPublishTxHash: string | null | undefined = undefined
   if (input.publishTxHash !== undefined) {
     if (input.publishTxHash === null || input.publishTxHash === '') {
-      publishTxHash = null
+      validatedPublishTxHash = null
     } else if (typeof input.publishTxHash === 'string' && TX_HASH_RE.test(input.publishTxHash.trim())) {
-      publishTxHash = input.publishTxHash.trim()
+      validatedPublishTxHash = input.publishTxHash.trim()
     } else {
       throw new SponsorshipError(400, 'invalid_tx_hash', 'Publish transaction hash must be a 0x-prefixed 64-byte hex hash.')
     }
   }
 
-  let creatorshipTransferredTxHash = row.creatorshipTransferredTxHash
+  let validatedCreatorshipTxHash: string | null | undefined = undefined
   if (input.creatorshipTransferredTxHash !== undefined) {
     if (input.creatorshipTransferredTxHash === null || input.creatorshipTransferredTxHash === '') {
-      creatorshipTransferredTxHash = null
+      validatedCreatorshipTxHash = null
     } else if (
       typeof input.creatorshipTransferredTxHash === 'string' &&
       TX_HASH_RE.test(input.creatorshipTransferredTxHash.trim())
     ) {
-      creatorshipTransferredTxHash = input.creatorshipTransferredTxHash.trim()
+      validatedCreatorshipTxHash = input.creatorshipTransferredTxHash.trim()
     } else {
       throw new SponsorshipError(
         400,
@@ -937,25 +949,46 @@ export async function publishSponsorship(
   }
 
   const now = new Date()
-  const [updated] = await db
-    .update(projectSponsorships)
-    .set({
-      status: 'published',
-      sponsorUserId: row.sponsorUserId ?? adminUserId,
-      splitContractId,
-      publishedCollectionAddress,
-      publishedMarketplaceUrl,
-      publishTxHash,
-      creatorshipTransferredTxHash,
-      reviewerNote:
-        typeof input.reviewerNote === 'string' && input.reviewerNote.trim()
-          ? input.reviewerNote.trim().slice(0, 1000)
-          : row.reviewerNote,
-      publishedAt: row.publishedAt ?? now,
-      updatedAt: now,
-    })
-    .where(eq(projectSponsorships.id, row.id))
-    .returning()
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(projectSponsorships)
+      .where(eq(projectSponsorships.id, sponsorshipId))
+      .for('update')
+
+    if (!row) {
+      throw new SponsorshipError(404, 'sponsorship_not_found', 'Sponsorship application not found.')
+    }
+    if (row.status !== 'approved' && row.status !== 'ready_to_publish' && row.status !== 'published') {
+      throw new SponsorshipError(400, 'not_ready', 'Approve the sponsorship before recording publication details.')
+    }
+
+    const cleanNote =
+      typeof input.reviewerNote === 'string'
+        ? input.reviewerNote.replace(MULTILINE_CTRL_RE, '').trim().slice(0, 1000)
+        : ''
+
+    const [saved] = await tx
+      .update(projectSponsorships)
+      .set({
+        status: 'published',
+        sponsorUserId: row.sponsorUserId ?? adminUserId,
+        splitContractId: validatedSplitContractId !== undefined ? validatedSplitContractId : row.splitContractId,
+        publishedCollectionAddress:
+          validatedCollectionAddress !== undefined ? validatedCollectionAddress : row.publishedCollectionAddress,
+        publishedMarketplaceUrl:
+          validatedMarketplaceUrl !== undefined ? validatedMarketplaceUrl : row.publishedMarketplaceUrl,
+        publishTxHash: validatedPublishTxHash !== undefined ? validatedPublishTxHash : row.publishTxHash,
+        creatorshipTransferredTxHash:
+          validatedCreatorshipTxHash !== undefined ? validatedCreatorshipTxHash : row.creatorshipTransferredTxHash,
+        reviewerNote: cleanNote || row.reviewerNote,
+        publishedAt: row.publishedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(projectSponsorships.id, row.id))
+      .returning()
+    return saved
+  })
 
   const [view] = await enrichSponsorshipRows([updated])
   return view

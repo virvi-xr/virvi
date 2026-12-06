@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
+import { eq } from 'drizzle-orm'
+import { db } from '../src/db/connection.js'
+import { users } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 import { redirectAllowed } from '../src/oauth/routes.js'
@@ -118,5 +121,39 @@ describe('OAuth for MCP clients', () => {
     })
     expect(dup.statusCode).toBe(400)
     expect(dup.json().error).toBe('invalid_request')
+  })
+
+  it('strips control chars from client_name and refuses token exchange if the authorizing account was suspended', async () => {
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/oauth/register',
+      payload: { client_name: 'Agent\r\n\x07App', redirect_uris: [REDIRECT] },
+    })
+    expect(reg.statusCode).toBe(201)
+    expect(reg.json().client_name).toBe('AgentApp')
+
+    const owner = await createUser()
+    const { verifier, challenge } = pkce()
+    const ok = await approve(owner, {
+      clientId: reg.json().client_id,
+      redirectUri: REDIRECT,
+      codeChallenge: challenge,
+      codeChallengeMethod: 'S256',
+      access: 'read',
+    })
+    expect(ok.statusCode).toBe(200)
+    const code = new URL(ok.json().redirect).searchParams.get('code')!
+
+    // Suspend the account before the client exchanges the code
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, owner.id))
+    const tok = await exchange({
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      client_id: reg.json().client_id,
+      redirect_uri: REDIRECT,
+    })
+    expect(tok.statusCode).toBe(400)
+    expect(tok.json().error).toBe('invalid_grant')
   })
 })
