@@ -3,6 +3,7 @@ import { CREDIT_MAX, shareLicense } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, assetReports, roomSets, sceneLibrary, scenes, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { isUuid } from '../auth/scene-from.js'
 import { sendEmail } from '../services/email.js'
 import { withoutUploadCode } from './model-uploads.js'
 import { logModeration, noticeTakedown } from './moderation-log.js'
@@ -42,6 +43,7 @@ export function forViewer(asset: Asset, callerId: string | null) {
 }
 
 async function ownModel(assetId: string, userId: string): Promise<Asset> {
+  if (!isUuid(assetId) || !isUuid(userId)) throw new ShareError(404, 'not_found', 'Model not found')
   const asset = await db.query.assetLibraryItems.findFirst({ where: eq(assetLibraryItems.id, assetId) })
   if (!asset) throw new ShareError(404, 'not_found', 'Model not found')
   if (asset.uploadedBy !== userId || asset.packId) throw new ShareError(403, 'forbidden', 'Only the person who added a model can share it')
@@ -62,12 +64,13 @@ export async function shareModel(
   const license = typeof body.license === 'string' ? shareLicense(body.license) : null
   if (!license) throw new ShareError(400, 'unknown_license', 'Pick one of the licenses offered')
   if (body.credit !== undefined && body.credit !== null && typeof body.credit !== 'string') throw new ShareError(400, 'bad_credit', 'credit must be text')
+  if (typeof body.credit === 'string' && /[\x00-\x1f\x7f]/.test(body.credit)) throw new ShareError(400, 'bad_credit', 'credit cannot contain control characters')
   const credit = (typeof body.credit === 'string' ? body.credit.trim() : '') || asset.author?.trim() || user.displayName?.trim() || null
   if (credit && credit.length > CREDIT_MAX) throw new ShareError(400, 'bad_credit', `Keep the credit to ${CREDIT_MAX} characters`)
   const [updated] = await db
     .update(assetLibraryItems)
     .set({ isPublic: true, license: license.id, author: credit, sharedAt: new Date() })
-    .where(eq(assetLibraryItems.id, assetId))
+    .where(and(eq(assetLibraryItems.id, assetId), eq(assetLibraryItems.uploadedBy, user.id)))
     .returning()
   return updated
 }
@@ -75,12 +78,13 @@ export async function shareModel(
 /** Make the owner's model private again. Scenes that already have it keep it. */
 export async function unshareModel(assetId: string, userId: string): Promise<Asset> {
   await ownModel(assetId, userId)
-  const [updated] = await db.update(assetLibraryItems).set({ isPublic: false }).where(eq(assetLibraryItems.id, assetId)).returning()
+  const [updated] = await db.update(assetLibraryItems).set({ isPublic: false }).where(and(eq(assetLibraryItems.id, assetId), eq(assetLibraryItems.uploadedBy, userId))).returning()
   return updated
 }
 
 /** A scene that isn't the owner's has this model in its library. */
 export async function usedByOthers(assetId: string, ownerId: string): Promise<boolean> {
+  if (!isUuid(assetId) || !isUuid(ownerId)) return false
   const [hit] = await db
     .select({ id: sceneLibrary.id })
     .from(sceneLibrary)
@@ -92,6 +96,7 @@ export async function usedByOthers(assetId: string, ownerId: string): Promise<bo
 
 /** The owner deletes a model other scenes use: it leaves their library and stays, private and ownerless, for those scenes. */
 export async function releaseToUsers(assetId: string): Promise<void> {
+  if (!isUuid(assetId)) return
   await db.update(assetLibraryItems).set({ isPublic: false, uploadedBy: null }).where(eq(assetLibraryItems.id, assetId))
 }
 
@@ -99,6 +104,7 @@ const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 /** Report a shared model. `created` is false when this person already has an open report on it. */
 export async function reportModel(assetId: string, reporterId: string, reason: unknown, details: unknown): Promise<{ created: boolean }> {
+  if (!isUuid(assetId) || !isUuid(reporterId)) throw new ShareError(404, 'not_found', 'Model not found')
   if (typeof reason !== 'string' || !(REPORT_REASONS as readonly string[]).includes(reason)) {
     throw new ShareError(400, 'bad_reason', `reason must be one of ${REPORT_REASONS.join(', ')}`)
   }
@@ -146,23 +152,30 @@ export async function listOpenReports() {
 
 /** Virvi takes a model down: it stops being public, its open reports close, and its owner can't share it again. */
 export async function takeDownModel(assetId: string, reason: unknown, adminId: string | null = null): Promise<void> {
+  if (!isUuid(assetId)) throw new ShareError(404, 'not_found', 'Model not found')
   if (typeof reason !== 'string' || !reason.trim() || reason.length > TAKEDOWN_REASON_MAX) {
     throw new ShareError(400, 'bad_reason', `Say why, in at most ${TAKEDOWN_REASON_MAX} characters`)
   }
+  const cleanReason = reason.trim()
   const now = new Date()
-  const [hit] = await db
-    .update(assetLibraryItems)
-    .set({ isPublic: false, takenDownAt: now, takedownReason: reason.trim() })
-    .where(and(eq(assetLibraryItems.id, assetId), sql`${assetLibraryItems.packId} IS NULL`))
-    .returning({ id: assetLibraryItems.id, name: assetLibraryItems.name, uploadedBy: assetLibraryItems.uploadedBy })
+  const hit = await db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(assetLibraryItems)
+      .set({ isPublic: false, takenDownAt: now, takedownReason: cleanReason })
+      .where(and(eq(assetLibraryItems.id, assetId), sql`${assetLibraryItems.packId} IS NULL`))
+      .returning({ id: assetLibraryItems.id, name: assetLibraryItems.name, uploadedBy: assetLibraryItems.uploadedBy })
+    if (!updated) return null
+    await tx.update(assetReports).set({ status: 'taken_down', resolvedAt: now }).where(and(eq(assetReports.assetItemId, assetId), eq(assetReports.status, 'open')))
+    await logModeration({ targetType: 'asset', targetId: assetId, action: 'taken_down', reason: cleanReason, actorId: adminId, ownerId: updated.uploadedBy }, tx)
+    return updated
+  })
   if (!hit) throw new ShareError(404, 'not_found', 'Model not found')
-  await db.update(assetReports).set({ status: 'taken_down', resolvedAt: now }).where(and(eq(assetReports.assetItemId, assetId), eq(assetReports.status, 'open')))
-  await logModeration({ targetType: 'asset', targetId: assetId, action: 'taken_down', reason: reason.trim(), actorId: adminId, ownerId: hit.uploadedBy })
-  await noticeTakedown(hit, reason.trim())
+  await noticeTakedown(hit, cleanReason)
 }
 
 /** Close a report, leaving the model as it is. */
 export async function dismissReport(reportId: string, adminId: string | null = null): Promise<void> {
+  if (!isUuid(reportId)) throw new ShareError(404, 'not_found', 'Report not found')
   const [hit] = await db
     .update(assetReports)
     .set({ status: 'dismissed', resolvedAt: new Date() })

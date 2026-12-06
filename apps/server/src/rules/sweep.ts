@@ -24,5 +24,6 @@ export function startTimedRuleSweep(): () => void {
     }
   }
   const timer = setInterval(tick, TIMED_SWEEP_MS)
+  timer.unref?.()
   return () => clearInterval(timer)
 }

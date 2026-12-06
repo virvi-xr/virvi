@@ -36,12 +36,19 @@ import {
 const settingsUrl = () => `${config.webAppUrl.replace(/\/$/, '')}/settings`
 
 export default async function billingRoutes(app: FastifyInstance) {
+  const requireInteractiveAccount = async (request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean } }, reply: any) => {
+    const u = request.user
+    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey) {
+      return reply.status(403).send({ error: 'account_required', message: 'Sign in with a Virvi account session to manage billing.' })
+    }
+  }
+
   // ── Create Checkout Session ───────────────────────────────────────────
   // By plan name: the price is the server's (STRIPE_PRICE_<PLAN>), never the page's. Stripe sends people back to
   // Settings, the page they started from.
   app.post(
     '/api/billing/checkout',
-    { preHandler: [authenticate], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.billingEnabled) {
         return reply.status(403).send({ error: 'Billing is not enabled on this instance' })
@@ -74,7 +81,7 @@ export default async function billingRoutes(app: FastifyInstance) {
   // ── Create Portal Session ─────────────────────────────────────────────
   app.post(
     '/api/billing/portal',
-    { preHandler: [authenticate], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.billingEnabled) {
         return reply.status(403).send({ error: 'Billing is not enabled on this instance' })
@@ -90,7 +97,8 @@ export default async function billingRoutes(app: FastifyInstance) {
   app.get(
     '/api/billing/plans',
     { preHandler: [authenticate] },
-    async () => {
+    async (_request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
       if (!config.billingEnabled) return { billingEnabled: false, plans: [] }
       const prices = await planPrices()
       return {
@@ -110,6 +118,7 @@ export default async function billingRoutes(app: FastifyInstance) {
     '/api/billing/subscription',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
       if (!config.billingEnabled) {
         return reply.send({
           tier: 'studio', // self-hosted gets everything
@@ -129,6 +138,7 @@ export default async function billingRoutes(app: FastifyInstance) {
     '/api/billing/usage',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
       const sub = await getSubscription(request.user.id)
 
       // Count scenes

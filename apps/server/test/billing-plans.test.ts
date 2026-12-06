@@ -98,4 +98,25 @@ describe('plans and checkout', () => {
     const res = await app.inject({ method: 'GET', url: '/api/billing/plans', headers: await as() })
     expect(res.json()).toEqual({ billingEnabled: false, plans: [] })
   })
+
+  it('refuses API keys on checkout/portal and sends private no-store on billing read endpoints', async () => {
+    const u = await createUser()
+    const jwtHeaders = { authorization: `Bearer ${tokenFor(u)}` }
+    const keyRes = await app.inject({ method: 'POST', url: '/api/keys', headers: jwtHeaders, payload: { name: 'agent' } })
+    const apiKeyHeaders = { authorization: `Bearer ${keyRes.json().key}` }
+
+    const co = await app.inject({ method: 'POST', url: '/api/billing/checkout', headers: apiKeyHeaders, payload: { tier: 'creator' } })
+    expect(co.statusCode).toBe(403)
+    expect(co.json().error).toBe('account_required')
+
+    const portal = await app.inject({ method: 'POST', url: '/api/billing/portal', headers: apiKeyHeaders })
+    expect(portal.statusCode).toBe(403)
+    expect(portal.json().error).toBe('account_required')
+
+    for (const url of ['/api/billing/plans', '/api/billing/subscription', '/api/billing/usage']) {
+      const r = await app.inject({ method: 'GET', url, headers: jwtHeaders })
+      expect(r.statusCode).toBe(200)
+      expect(r.headers['cache-control']).toBe('private, no-store')
+    }
+  })
 })

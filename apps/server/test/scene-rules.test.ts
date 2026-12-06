@@ -331,4 +331,38 @@ describe('selector rules: a video picker', () => {
     await pick('')
     expect([await on(s1.id), await on(s2.id)]).toEqual([false, false])
   })
+
+  it('rejects control-char rule names, sets private no-store, and skips soft-deleted scenes in sweepTimedRules', async () => {
+    const owner = await createUser()
+    const { scene, preset } = await createScene(owner)
+    const clock = await createElement(preset.id, { type: 'widget', name: 'Clock', properties: { controlType: 4, value: '2026-12-01T10:00' } })
+    const poster = await createElement(preset.id, { type: 'image', name: 'Poster', properties: { imageSrc: 'https://x/p.png' } })
+
+    const badName = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/rules`,
+      headers: as(owner),
+      payload: { name: 'Bad\x07Rule', trigger: { type: 'time', widgetId: clock.id, timezone: 'UTC' }, actions: [{ type: 'hide', elementId: poster.id }] },
+    })
+    expect(badName.statusCode).toBe(400)
+    expect(badName.json().error).toBe('bad_name')
+
+    const ok = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/rules`,
+      headers: as(owner),
+      payload: { name: 'Hide on time', trigger: { type: 'time', widgetId: clock.id, timezone: 'UTC' }, actions: [{ type: 'hide', elementId: poster.id }] },
+    })
+    expect(ok.statusCode).toBe(201)
+    expect(ok.headers['cache-control']).toBe('private, no-store')
+
+    const listRes = await app.inject({ method: 'GET', url: `/api/presets/${preset.id}/rules`, headers: as(owner) })
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    // Soft-delete the scene: timed rule sweep must NOT fire on it
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    const ran = await sweepTimedRules(timedRuleChanged, new Date('2026-12-01T10:01:00Z'))
+    expect(ran).toBe(0)
+    expect((await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, poster.id) }))!.enabled).toBe(true)
+  })
 })

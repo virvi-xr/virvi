@@ -9,15 +9,20 @@ import { fromParam, isScenePass, isUuid } from '../auth/scene-from.js'
 import { getSceneLibraryItem, linkToScene, listSceneLibrary, resolveMediaNames, uploadDestination } from '../library/scene-library.js'
 import { storeMedia, StoreMediaError } from '../media/store.js'
 import { storeModel } from '../library/model-uploads.js'
-import { isModelFile } from '../storage/upload-policy.js'
+import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
 import { dclStreamState } from '../streaming/dcl-stream.js'
 import { PackDisabledError } from '../catalog/visibility.js'
 
 const MAX_NAME_URLS = 500
+const MAX_UPLOAD_BASE64_LEN = Math.ceil((VIDEO_MAX_BYTES * 4) / 3) + 16
 
 export default async function sceneLibraryRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   // Malformed ids would reach Postgres as invalid uuids (500); they name nothing, so 404.
   app.addHook('preHandler', async (request, reply) => {
     const p = (request.params ?? {}) as Record<string, unknown>
@@ -127,7 +132,7 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
     const { sceneId, id } = request.params
     const raw = request.body?.name
     const trimmed = typeof raw === 'string' ? raw.trim() : ''
-    if (!trimmed || trimmed.length > 120 || /[\\/]/.test(trimmed)) return reply.status(400).send({ error: 'Name must be 1-120 characters, without slashes' })
+    if (!trimmed || trimmed.length > 120 || /[\\/\x00-\x1f\x7f]/.test(trimmed)) return reply.status(400).send({ error: 'Name must be 1-120 characters, without slashes' })
     const row = await db.query.sceneLibrary.findFirst({ where: and(eq(sceneLibrary.id, id), eq(sceneLibrary.sceneId, sceneId)) })
     if (!row) return reply.status(404).send({ error: 'Not found' })
     const a = await access(request, sceneId)
@@ -165,6 +170,9 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
       const { filename, contentType, data } = request.body ?? {}
       if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {
         return reply.status(400).send({ error: 'filename, contentType and data are required' })
+      }
+      if (data.length > MAX_UPLOAD_BASE64_LEN) {
+        return reply.status(413).send({ error: 'too_large', message: 'File exceeds the maximum upload size.' })
       }
       const dest = await uploadDestination(actorFromClaims(request.user), sceneId)
       if (!dest) return reply.status(403).send({ error: 'forbidden' })

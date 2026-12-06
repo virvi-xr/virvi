@@ -2,6 +2,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, moderationActions, moderationAppeals, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { isUuid } from '../auth/scene-from.js'
 import { sendEmail } from '../services/email.js'
 import { ShareError } from './sharing.js'
 import { emailOwner, escapeHtml, logModeration, modelsLink, oneLine } from './moderation-log.js'
@@ -17,6 +18,7 @@ export const APPEAL_MAX = 2000
 export const RESPONSE_MAX = 1000
 
 export async function appealTakedown(assetId: string, userId: string, message: unknown) {
+  if (!isUuid(assetId) || !isUuid(userId)) throw new ShareError(404, 'not_found', 'Model not found')
   if (typeof message !== 'string' || !message.trim() || message.length > APPEAL_MAX) {
     throw new ShareError(400, 'bad_message', `Say why it should come back, in at most ${APPEAL_MAX} characters`)
   }
@@ -37,6 +39,7 @@ export async function appealTakedown(assetId: string, userId: string, message: u
 
 /** The owner's open (or last) appeal of a model, for its page. */
 export async function appealOf(assetId: string, userId: string) {
+  if (!isUuid(assetId) || !isUuid(userId)) throw new ShareError(404, 'not_found', 'Model not found')
   const asset = await db.query.assetLibraryItems.findFirst({ where: eq(assetLibraryItems.id, assetId), columns: { uploadedBy: true } })
   if (!asset || asset.uploadedBy !== userId) throw new ShareError(404, 'not_found', 'Model not found')
   const [row] = await db.select().from(moderationAppeals).where(and(eq(moderationAppeals.assetItemId, assetId), eq(moderationAppeals.userId, userId))).orderBy(desc(moderationAppeals.createdAt)).limit(1)
@@ -45,6 +48,7 @@ export async function appealOf(assetId: string, userId: string) {
 
 /** Restore (the model can be shared again) or reject an open appeal, telling the owner either way. */
 export async function decideAppeal(appealId: string, decision: 'restored' | 'rejected', response: unknown, adminId: string) {
+  if (!isUuid(appealId)) throw new ShareError(404, 'not_found', 'Appeal not found, or already decided')
   if (response !== undefined && response !== null && (typeof response !== 'string' || response.length > RESPONSE_MAX)) {
     throw new ShareError(400, 'bad_response', `Keep the reply to ${RESPONSE_MAX} characters`)
   }

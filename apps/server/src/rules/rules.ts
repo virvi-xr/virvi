@@ -80,6 +80,7 @@ const bad = (error: string, message: string): RuleError => ({ error, message })
 export async function checkRule(presetId: string, sceneId: string, input: RuleInput, partial = false): Promise<{ name?: string; enabled?: boolean; trigger?: RuleTrigger; actions?: RuleAction[] } | RuleError> {
   const out: { name?: string; enabled?: boolean; trigger?: RuleTrigger; actions?: RuleAction[] } = {}
   if (input.name !== undefined || !partial) {
+    if (typeof input.name === 'string' && /[\x00-\x1f\x7f]/.test(input.name)) return bad('bad_name', "A rule's name cannot contain control characters")
     const name = typeof input.name === 'string' ? input.name.trim() : ''
     if (name.length > RULE_NAME_MAX) return bad('bad_name', `A rule's name can be up to ${RULE_NAME_MAX} characters`)
     out.name = name
@@ -136,7 +137,7 @@ export async function checkRule(presetId: string, sceneId: string, input: RuleIn
         const choices: { option: string; elementId: string }[] = []
         for (const c of a.choices) {
           const el = c && typeof c.elementId === 'string' ? byId.get(c.elementId) : undefined
-          if (!c || typeof c.option !== 'string' || !c.option.trim() || !el || el.type === 'widget') return bad('bad_actions', 'Each option needs an item of this preset')
+          if (!c || typeof c.option !== 'string' || /[\x00-\x1f\x7f]/.test(c.option) || !c.option.trim() || c.option.trim().length > 120 || !el || el.type === 'widget') return bad('bad_actions', 'Each option needs an item of this preset')
           choices.push({ option: c.option.trim(), elementId: c.elementId })
         }
         actions.push({ type: 'choose', choices })
@@ -175,6 +176,7 @@ export async function checkRule(presetId: string, sceneId: string, input: RuleIn
 }
 
 export async function countRules(presetId: string): Promise<number> {
+  if (!UUID.test(presetId)) return 0
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(sceneRules).where(eq(sceneRules.presetId, presetId))
   return n
 }
@@ -285,8 +287,9 @@ export async function copyRules(tx: { select: typeof db.select; insert: typeof d
 
 /** The rules of these presets (the dashboard lists a preset's). */
 export async function rulesOf(presetIds: string[]) {
-  if (!presetIds.length) return []
-  return db.select().from(sceneRules).where(inArray(sceneRules.presetId, presetIds)).orderBy(sceneRules.createdAt)
+  const valid = presetIds.filter((id) => UUID.test(id))
+  if (!valid.length) return []
+  return db.select().from(sceneRules).where(inArray(sceneRules.presetId, valid)).orderBy(sceneRules.createdAt)
 }
 
 
@@ -313,8 +316,11 @@ export async function sweepTimedRules(elementChanged: ElementChangedHook, now = 
   for (const rule of rules) {
     try {
       const t = rule.trigger as Extract<RuleTrigger, { type: 'time' }>
-      const widget = await db.query.sceneElements.findFirst({ where: and(eq(sceneElements.id, t.widgetId), eq(sceneElements.presetId, rule.presetId)), with: { preset: { columns: { sceneId: true } } } })
-      if (!widget?.enabled) continue
+      const widget = await db.query.sceneElements.findFirst({
+        where: and(eq(sceneElements.id, t.widgetId), eq(sceneElements.presetId, rule.presetId)),
+        with: { preset: { columns: { sceneId: true }, with: { scene: { columns: { deletedAt: true } } } } },
+      })
+      if (!widget?.enabled || widget.preset?.scene?.deletedAt) continue
       const value = (widget.properties as Record<string, unknown> | null)?.value
       if (typeof value !== 'string' || value === rule.firedFor) continue
       const due = dueAt(value, t.timezone)
@@ -338,6 +344,7 @@ export const TIMED_SWEEP_MS = 20_000
 
 /** The items of this preset that an enabled click rule starts from. */
 export async function clickRuleTargets(presetId: string): Promise<Set<string>> {
+  if (!UUID.test(presetId)) return new Set()
   const rows = await db.select({ trigger: sceneRules.trigger }).from(sceneRules)
     .where(and(eq(sceneRules.presetId, presetId), eq(sceneRules.enabled, true), sql`${sceneRules.trigger}->>'type' = 'click'`))
   return new Set(rows.map((r) => (r.trigger as Extract<RuleTrigger, { type: 'click' }>).elementId))

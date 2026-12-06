@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneElements, scenePresets, sceneRules } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { recordSceneActivity, requestActor } from '../scenes/activity.js'
-import { checkRule, clickItemsOf, countRules, rulesOf, RULES_PER_PRESET } from '../rules/rules.js'
+import { checkRule, clickItemsOf, rulesOf, RULES_PER_PRESET } from '../rules/rules.js'
 import { describeRule } from '../rules/describe.js'
 import { publishElementChanged } from '../realtime/bus.js'
 
@@ -36,6 +36,10 @@ const view = (r: typeof sceneRules.$inferSelect, names: Awaited<ReturnType<typeo
 /** Scene rules (LIV-196): a preset's "when this widget does this, do that" list. Editors only. */
 export default async function sceneRuleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   async function presetFor(presetId: string, request: any) {
     if (!UUID.test(presetId)) return { status: 404, error: 'Preset not found' }
@@ -64,10 +68,16 @@ export default async function sceneRuleRoutes(app: FastifyInstance) {
   app.post<{ Params: { presetId: string }; Body: Record<string, unknown> }>('/api/presets/:presetId/rules', async (request, reply) => {
     const p = await presetFor(request.params.presetId, request)
     if ('status' in p) return reply.status(p.status!).send({ error: p.error })
-    if ((await countRules(p.preset.id)) >= RULES_PER_PRESET) return reply.status(409).send({ error: 'too_many_rules', message: `A preset can have up to ${RULES_PER_PRESET} rules` })
     const clean = await checkRule(p.preset.id, p.preset.sceneId, request.body ?? {})
     if ('error' in clean) return reply.status(400).send(clean)
-    const [rule] = await db.insert(sceneRules).values({ presetId: p.preset.id, name: clean.name ?? '', enabled: clean.enabled ?? true, trigger: clean.trigger!, actions: clean.actions! }).returning()
+    const rule = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`preset_rules:${p.preset.id}`}))`)
+      const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(sceneRules).where(eq(sceneRules.presetId, p.preset.id))
+      if (n >= RULES_PER_PRESET) return null
+      const [inserted] = await tx.insert(sceneRules).values({ presetId: p.preset.id, name: clean.name ?? '', enabled: clean.enabled ?? true, trigger: clean.trigger!, actions: clean.actions! }).returning()
+      return inserted
+    })
+    if (!rule) return reply.status(409).send({ error: 'too_many_rules', message: `A preset can have up to ${RULES_PER_PRESET} rules` })
     await recordSceneActivity(p.preset.sceneId, requestActor(request.user), 'rule.created', { type: 'rule', id: rule.id, name: rule.name || null })
     await resendClickItems(p.preset.sceneId, p.preset.id, rule.trigger)
     return reply.status(201).send({ rule: view(rule, await namesFor(p.preset.id, p.preset.sceneId)) })

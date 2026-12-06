@@ -1,8 +1,9 @@
-import { and, eq, inArray, lt, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { PackDisabledError, inDisabledPack } from '../catalog/visibility.js'
 import { assetLibraryItems, bookings, mediaAssets, sceneLibrary, scenes, systemFlags } from '../db/schema.js'
 import type { Actor } from '../auth/actor.js'
+import { isUuid } from '../auth/scene-from.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { createStorage } from '../storage/index.js'
@@ -90,6 +91,7 @@ function libraryQuery() {
 }
 
 export async function listSceneLibrary(sceneId: string): Promise<LibraryItem[]> {
+  if (!isUuid(sceneId)) return []
   await expireStaleUploads()
   const rows = await libraryQuery()
     .where(and(eq(sceneLibrary.sceneId, sceneId), ACTIVE_BOOKING))
@@ -99,6 +101,7 @@ export async function listSceneLibrary(sceneId: string): Promise<LibraryItem[]> 
 
 /** One library entry (same shape and visibility as listSceneLibrary), or null. */
 export async function getSceneLibraryItem(sceneId: string, linkId: string): Promise<LibraryItem | null> {
+  if (!isUuid(sceneId) || !isUuid(linkId)) return null
   await expireStaleUploads()
   const [row] = await libraryQuery()
     .where(and(eq(sceneLibrary.sceneId, sceneId), eq(sceneLibrary.id, linkId), ACTIVE_BOOKING))
@@ -202,7 +205,7 @@ export async function resolveMediaNames(sceneId: string, userId: string, urls: s
   ])
   const placed = new Set(rowsOf<{ url: string }>(placedRows).map((r) => r.url))
   const linkedIds = new Set(linked.flatMap((l) => [l.m, l.a]).filter(Boolean))
-  const names: Record<string, string> = {}
+  const names: Record<string, string> = Object.create(null)
   const known = new Set<string>()
   for (const m of media) {
     known.add(m.publicUrl!)
@@ -239,12 +242,14 @@ export async function runStartupBackfill(): Promise<number | null> {
 const MEDIA_SCOPES = ['screens', 'playlist', 'audio'] as const
 
 export async function uploadDestination(actor: Actor, sceneId: string): Promise<{ ownerId: string; bookingId: string | null } | null> {
+  if (!isUuid(sceneId)) return null
+  const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { ownerId: true } })
+  if (!scene) return null
   const access = await getSceneAccess(actor, sceneId)
   if (access.level === 'grant') {
     if (access.booking && MEDIA_SCOPES.some((s) => hasScope(access, s))) return { ownerId: actor.userId!, bookingId: access.booking.bookingId }
     return null
   }
   if (!hasScope(access, 'scene.edit')) return null
-  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { ownerId: true } })
-  return scene ? { ownerId: scene.ownerId, bookingId: null } : null
+  return { ownerId: scene.ownerId, bookingId: null }
 }

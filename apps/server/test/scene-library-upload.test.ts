@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { bookings, mediaAssets, sceneLibrary, sceneRoles, assetLibraryItems, uploadTokens } from '../src/db/schema.js'
+import { bookings, mediaAssets, sceneLibrary, sceneRoles, assetLibraryItems, scenes, uploadTokens } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, createElement, tokenFor } from './helpers/factories.js'
@@ -108,6 +108,33 @@ describe('scene library uploads', () => {
     expect(links[0].addedBy).toBe(owner.id)
     expect((await db.query.assetLibraryItems.findFirst({ where: eq(assetLibraryItems.id, a.json().assetId) }))!.uploadedBy).toBe(owner.id)
     void mediaAssets
+  })
+
+  it('rejects control-char renames, uploads to soft-deleted scenes, and sends private no-store', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner)
+    const jwt = tokenFor(owner)
+
+    const up = await upload(jwt, scene.id)
+    expect(up.statusCode).toBe(201)
+    expect(up.headers['cache-control']).toBe('private, no-store')
+    const linkId = up.json().item.id
+
+    const badRename = await app.inject({
+      method: 'PATCH',
+      url: `/api/scenes/${scene.id}/library/${linkId}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { name: 'Evil\r\nName' },
+    })
+    expect(badRename.statusCode).toBe(400)
+
+    const listRes = await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/library`, headers: { authorization: `Bearer ${jwt}` } })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    const deletedUp = await upload(jwt, scene.id)
+    expect([403, 404]).toContain(deletedUp.statusCode)
   })
 
 })
