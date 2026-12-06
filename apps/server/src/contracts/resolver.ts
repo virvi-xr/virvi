@@ -14,7 +14,7 @@ import { ContractsError } from './validation.js'
  */
 
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/
-const INVISIBLE_RE = /[\u00AD\u200B\u2060\uFEFF]/
+const INVISIBLE_RE = /[\x00-\x1f\x7f\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/
 const DCL_BARE_NAME_RE = /^[a-zA-Z0-9]{1,15}$/
 const DCL_REGISTRAR_ADDRESS = '0x2A187453064356c898cAe034EAed119E1663ACb8'
 const DCL_REGISTRAR_ABI = ['function getOwnerOf(string _subdomain) view returns (address)']
@@ -113,10 +113,12 @@ export async function resolveSplitRecipientInput(rawInput: unknown): Promise<Res
   // Decentraland names (*.dcl.eth) live on-chain in Decentraland's DCLRegistrar contract (standard ENS returns null).
   if ((!resolved || resolved.toLowerCase() === ZeroAddress.toLowerCase()) && source === 'dcl') {
     const subdomain = normalizedName.slice(0, -'.dcl.eth'.length)
-    try {
-      resolved = await resolveDclRegistrarOwner(subdomain)
-    } catch {
-      throw new ContractsError(503, 'ens_unavailable', 'Could not resolve that Decentraland name right now. Try again or paste the 0x address directly.')
+    if (subdomain.length > 0 && subdomain.length <= 63 && !subdomain.includes('.')) {
+      try {
+        resolved = await resolveDclRegistrarOwner(subdomain)
+      } catch {
+        throw new ContractsError(503, 'ens_unavailable', 'Could not resolve that Decentraland name right now. Try again or paste the 0x address directly.')
+      }
     }
   }
 

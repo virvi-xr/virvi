@@ -254,4 +254,61 @@ describe('Creator Project Sponsorships (LIV-168)', () => {
     })
     expect(promotedReview.statusCode).toBe(200)
   })
+
+  it('rejects credentialed reference URLs, BiDi-spoofed wallets, and invalid EIP-55 collection checksums with 400', async () => {
+    const creator = await createUser({ name: 'Builder' })
+    const admin = await createUser({ role: 'admin', name: 'Admin' })
+
+    const badUrl = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${tokenFor(creator)}` },
+      payload: {
+        title: 'Cred URL Test',
+        concept: 'Testing that reference URLs with embedded credentials are rejected cleanly.',
+        referenceUrls: ['https://user:pass@example.com/portfolio'],
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(badUrl.statusCode).toBe(400)
+
+    const bidiWallet = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${tokenFor(creator)}` },
+      payload: {
+        title: 'BiDi Wallet Test',
+        concept: 'Testing that Unicode BiDi override chars in payoutWallet are rejected cleanly.',
+        payoutWallet: `${CREATOR_WALLET}\u202E`,
+      },
+    })
+    expect(bidiWallet.statusCode).toBe(400)
+
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${tokenFor(creator)}` },
+      payload: {
+        title: 'Checksum Test',
+        concept: 'Testing invalid EIP-55 mixed-case checksum on publishedCollectionAddress.',
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(ok.statusCode).toBe(201)
+    const spId = ok.json().sponsorship.id
+    await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${tokenFor(admin)}` },
+      payload: { decision: 'approved', termsModel: 'grant', approvedPrompts: 0, approvedFinalizations: 0 },
+    })
+    const badChecksum = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/publish`,
+      headers: { authorization: `Bearer ${tokenFor(admin)}` },
+      payload: { publishedCollectionAddress: '0xAbCdEf1234567890123456789012345678901234' },
+    })
+    expect(badChecksum.statusCode).toBe(400)
+    expect(badChecksum.json().error).toBe('invalid_collection_address')
+  })
 })

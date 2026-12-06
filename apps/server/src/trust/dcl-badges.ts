@@ -132,6 +132,19 @@ export interface DclBadgeStatusItem {
   tierName: string | null
 }
 
+function safeHttpsImageUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f]/.test(trimmed)) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
 function parseTimestampMs(raw: string | number | null | undefined): number | null {
   if (raw === null || raw === undefined || raw === '') return null
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
@@ -181,11 +194,7 @@ export function evaluateDclTrustBadges(
       if (!Number.isFinite(steps) || steps < def.requiredSteps) continue
     }
 
-    const tierImage =
-      typeof raw.progress?.lastCompletedTierImage === 'string' &&
-      raw.progress.lastCompletedTierImage.startsWith('https://')
-        ? raw.progress.lastCompletedTierImage
-        : def.defaultImageUrl
+    const tierImage = safeHttpsImageUrl(raw.progress?.lastCompletedTierImage) ?? def.defaultImageUrl
 
     const tierName =
       typeof raw.progress?.lastCompletedTierName === 'string' && raw.progress.lastCompletedTierName.trim()
@@ -260,11 +269,43 @@ export async function fetchDclAchievedBadges(
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
     const res = await fetch(`${DCL_BADGES_BASE_URL}/users/${walletLower}/badges`, {
+      redirect: 'error',
       signal: controller.signal,
       headers: { Accept: 'application/json' },
     })
-    if (!res.ok) return null
-    const json = (await res.json()) as { data?: { achieved?: RawDclAchievedBadge[] } }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined)
+      return null
+    }
+    const MAX_BADGE_BYTES = 2 * 1024 * 1024
+    const declaredLen = Number(res.headers.get('content-length') ?? '')
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_BADGE_BYTES) {
+      await res.body?.cancel().catch(() => undefined)
+      return null
+    }
+    let text = ''
+    if (res.body) {
+      const reader = res.body.getReader()
+      const chunks: Uint8Array[] = []
+      let total = 0
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value) continue
+          total += value.byteLength
+          if (total > MAX_BADGE_BYTES) {
+            await reader.cancel().catch(() => undefined)
+            return null
+          }
+          chunks.push(value)
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      text = Buffer.concat(chunks, total).toString('utf8')
+    }
+    const json = (text ? JSON.parse(text) : null) as { data?: { achieved?: RawDclAchievedBadge[] } } | null
     const achieved = Array.isArray(json?.data?.achieved) ? json.data.achieved : []
 
     if (badgeCache.size >= MAX_CACHE_ENTRIES) {

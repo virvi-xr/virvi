@@ -355,6 +355,7 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
               achievedTiers: [{ tierId: 'wearable-designer-starter' }],
               stepsDone: 1,
               lastCompletedTierName: 'Starter',
+              lastCompletedTierImage: 'https://user:pass@evil.example/badge.png',
             },
           },
         ],
@@ -362,6 +363,9 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
         now,
       )
       expect(evaluated.map((b) => b.id)).toEqual(['land_architect', 'wearable_designer'])
+      expect(evaluated.find((b) => b.id === 'wearable_designer')?.imageUrl).toBe(
+        'https://assets-cdn.decentraland.org/wearable_designer/starter/2d/normal.png',
+      )
       expect(dclBadgeSignalWeight(0)).toBe(0)
       expect(dclBadgeSignalWeight(1)).toBe(1)
       expect(dclBadgeSignalWeight(3)).toBe(2)

@@ -128,14 +128,17 @@ export interface PublicSponsorshipPitch {
 
 function normalizeHttpUrl(raw: string, fieldName: string): string {
   const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new SponsorshipError(400, 'invalid_url', `${fieldName} must be a valid https:// URL.`)
+  }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
     throw new SponsorshipError(400, 'invalid_url', `${fieldName} must be a valid https:// URL.`)
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new SponsorshipError(400, 'invalid_url', `${fieldName} must start with https://.`)
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+    throw new SponsorshipError(400, 'invalid_url', `${fieldName} must start with https:// and contain no credentials.`)
   }
   return parsed.toString()
 }
@@ -883,7 +886,11 @@ export async function publishSponsorship(
     if (input.publishedCollectionAddress === null || input.publishedCollectionAddress === '') {
       publishedCollectionAddress = null
     } else if (typeof input.publishedCollectionAddress === 'string' && ETH_ADDR_RE.test(input.publishedCollectionAddress.trim())) {
-      publishedCollectionAddress = getAddress(input.publishedCollectionAddress.trim())
+      try {
+        publishedCollectionAddress = getAddress(input.publishedCollectionAddress.trim())
+      } catch {
+        throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address has an invalid checksum.')
+      }
     } else {
       throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address must be a valid 0x Polygon address.')
     }
