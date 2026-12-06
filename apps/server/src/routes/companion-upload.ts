@@ -15,7 +15,7 @@
  */
 
 import { FastifyInstance } from 'fastify'
-import { randomBytes } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { eq, and, gt, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
@@ -57,14 +57,15 @@ async function minterActor(token: typeof uploadTokens.$inferSelect): Promise<Act
   return { userId: token.userId, role: user?.role ?? 'viewer', wallet: token.minterWallet, verified: token.minterVerified }
 }
 
-/** Generate a short alphanumeric code (6 chars, easy to type on mobile). */
+/** Generate a short alphanumeric code (6 chars, easy to type on mobile, unbiased via randomInt). */
 function generateCode(): string {
   // Use only lowercase + digits, no ambiguous chars (0/o, 1/l)
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789'
-  const bytes = randomBytes(6)
-  return Array.from(bytes)
-    .map((b) => chars[b % chars.length])
-    .join('')
+  let out = ''
+  for (let i = 0; i < 6; i++) {
+    out += chars[randomInt(chars.length)]
+  }
+  return out
 }
 
 /** Integer within [min, max]; fallback when absent or not a number. */
@@ -78,7 +79,13 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
   // ── Create Upload Token (authenticated) ───────────────────────────────
   app.post(
     '/api/upload-tokens',
-    { preHandler: [authenticate], config: { scenePass: { sceneFrom: fromBody('sceneId'), ar: 'personal' } } },
+    {
+      preHandler: [authenticate],
+      config: {
+        scenePass: { sceneFrom: fromBody('sceneId'), ar: 'personal' },
+        rateLimit: { max: 20, timeWindow: '1 minute' },
+      },
+    },
     async (request, reply) => {
       const body = (request.body ?? {}) as {
         sceneId?: string
@@ -124,32 +131,42 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
   )
 
   // ── Validate Token (no auth) ──────────────────────────────────────────
-  app.get('/api/upload/:code', async (request, reply) => {
-    const { code } = request.params as { code: string }
-    const token = await liveToken(code)
-    if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
-    if (token.uploadCount >= token.maxUploads) return reply.status(410).send({ error: 'Upload limit reached' })
-    return reply.send({
-      valid: true,
-      remainingUploads: token.maxUploads - token.uploadCount,
-      expiresAt: token.expiresAt.toISOString(),
-      sceneId: token.sceneId,
-      kinds: token.kinds,
-    })
-  })
+  app.get(
+    '/api/upload/:code',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { code } = request.params as { code: string }
+      const token = await liveToken(code)
+      if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
+      if (token.uploadCount >= token.maxUploads) return reply.status(410).send({ error: 'Upload limit reached' })
+      return reply.header('Cache-Control', 'private, no-store').send({
+        valid: true,
+        remainingUploads: token.maxUploads - token.uploadCount,
+        expiresAt: token.expiresAt.toISOString(),
+        sceneId: token.sceneId,
+        kinds: token.kinds,
+      })
+    },
+  )
 
   // ── QR code of the upload page link (no auth) ─────────────────────────
-  app.get('/api/upload/:code/qr.png', async (request, reply) => {
-    const { code } = request.params as { code: string }
-    const token = await liveToken(code)
-    if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
-    const png = await QRCode.toBuffer(uploadUrlFor(code), { margin: 2, width: 512, errorCorrectionLevel: 'M' })
-    const maxAge = Math.max(0, Math.floor((token.expiresAt.getTime() - Date.now()) / 1000))
-    return reply.header('Cache-Control', `public, max-age=${maxAge}`).type('image/png').send(png)
-  })
+  app.get(
+    '/api/upload/:code/qr.png',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { code } = request.params as { code: string }
+      const token = await liveToken(code)
+      if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
+      const png = await QRCode.toBuffer(uploadUrlFor(code), { margin: 2, width: 512, errorCorrectionLevel: 'M' })
+      return reply.header('Cache-Control', 'private, no-store').type('image/png').send(png)
+    },
+  )
 
   // ── Start an upload (token auth) ──────────────────────────────────────
-  app.post('/api/upload/:code/start', async (request, reply) => {
+  app.post(
+    '/api/upload/:code/start',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const { code } = request.params as { code: string }
     const token = await liveToken(code)
     if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
@@ -204,7 +221,10 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
   })
 
   // ── Send a started upload's bytes (token auth) ────────────────────────
-  app.post('/api/upload/:code/:assetId', async (request, reply) => {
+  app.post(
+    '/api/upload/:code/:assetId',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     const { code, assetId } = request.params as { code: string; assetId: string }
     const token = await liveToken(code)
     if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })

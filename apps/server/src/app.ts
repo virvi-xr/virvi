@@ -147,6 +147,8 @@ export const redactPairingCode = (url: string) =>
     // Revocable split-contract & creator-vault share tokens in API paths and web query strings
     .replace(/^(\/api\/(?:v1\/)?contracts\/(?:public\/share|vaults\/public)\/)[^/?#]+/, '$1:token')
     .replace(/^(\/contracts\/(?:share|vault)\/?\?(?:[^#]*&)?t=)[^&#]*/, '$1:token')
+    // Companion phone-to-world bearer upload codes (/u/<code> and /api/upload/<code>/...)
+    .replace(/^(\/(?:api\/(?:v1\/)?upload|u)\/)[^/?#]+/, '$1:code')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

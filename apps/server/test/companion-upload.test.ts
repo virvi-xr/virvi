@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { mediaAssets, sceneLibrary, sceneRoles, uploadTokens } from '../src/db/schema.js'
 import { config } from '../src/config.js'
+import { redactPairingCode } from '../src/app.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -159,15 +160,30 @@ describe('companion uploads', () => {
     expect(res.statusCode).toBe(204)
   })
 
-  it('serves a QR png for a live code and 404 otherwise', async () => {
+  it('serves a QR png for a live code with private no-store caching and 404 otherwise', async () => {
     const s = await setup()
     const t = await mint(s.editor, s.scene.id)
+    const info = await app.inject({ method: 'GET', url: `/api/upload/${t.code}` })
+    expect(info.statusCode).toBe(200)
+    expect(info.headers['cache-control']).toBe('private, no-store')
     const qr = await app.inject({ method: 'GET', url: `/api/upload/${t.code}/qr.png` })
     expect(qr.statusCode).toBe(200)
     expect(qr.headers['content-type']).toBe('image/png')
+    expect(qr.headers['cache-control']).toBe('private, no-store')
     expect(qr.rawPayload.subarray(0, 4).toString('hex')).toBe('89504e47')
     await db.update(uploadTokens).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(uploadTokens.code, t.code))
     expect((await app.inject({ method: 'GET', url: `/api/upload/${t.code}/qr.png` })).statusCode).toBe(404)
+  })
+
+  it('redacts companion bearer upload codes from server access logs', () => {
+    expect(redactPairingCode('/u/abc234')).toBe('/u/:code')
+    expect(redactPairingCode('/u/abc234/?ref=qr')).toBe('/u/:code/?ref=qr')
+    expect(redactPairingCode('/api/upload/abc234')).toBe('/api/upload/:code')
+    expect(redactPairingCode('/api/upload/abc234/qr.png')).toBe('/api/upload/:code/qr.png')
+    expect(redactPairingCode('/api/upload/abc234/start')).toBe('/api/upload/:code/start')
+    expect(redactPairingCode('/api/v1/upload/abc234/asset-123')).toBe('/api/v1/upload/:code/asset-123')
+    // Must not touch /api/upload-tokens (no slash after upload)
+    expect(redactPairingCode('/api/upload-tokens')).toBe('/api/upload-tokens')
   })
 
   it('unlinking a failed upload deletes the asset; unlinking a ready one keeps it', async () => {

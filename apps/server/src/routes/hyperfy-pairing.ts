@@ -78,7 +78,7 @@ export default async function hyperfyPairingRoutes(app: FastifyInstance) {
     }
   })
 
-  app.get('/api/hyperfy/pair/:code/qr.png', async (request, reply) => {
+  app.get('/api/hyperfy/pair/:code/qr.png', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const code = codeParam(request, reply)
     if (!code) return
     const info = await pairingForApproval(code)
