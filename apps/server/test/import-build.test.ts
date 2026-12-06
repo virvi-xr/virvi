@@ -7,8 +7,9 @@ import { sceneImports } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { memoryPrivateStore, setImportStore } from '../src/storage/private-store.js'
 import {
-  buildsAvailable, flyBuildRunner, getBuildRunner, setBuildRunner, setOnBuildDone, startBuild, type BuildRunner,
+  buildsAvailable, buildTokenMatches, flyBuildRunner, getBuildRunner, hashBuildToken, setBuildRunner, setOnBuildDone, startBuild, type BuildRunner,
 } from '../src/services/import/build-runner.js'
+import { createImport } from '../src/services/import/imports.js'
 import { sweepBuilds } from '../src/services/import/build-sweep.js'
 import { resultWork, uploadWork } from '../src/services/import/import-work.js'
 import { resetDb } from './helpers/db.js'
@@ -333,5 +334,34 @@ describe('scene import builds', () => {
     expect(r.finishedAt).toBeTruthy()
     expect(fake.stopped).toEqual([])
     expect((await row(recent)).status).toBe('uploaded')
+  })
+
+  it('refuses oversized build tokens and malformed stored hashes', async () => {
+    const { id } = await building()
+    const oversized = 'a'.repeat(300)
+    expect((await app.inject({ method: 'GET', url: `${B}/${id}/source`, headers: auth(oversized) })).statusCode).toBe(401)
+    expect(buildTokenMatches(oversized, hashBuildToken(oversized))).toBe(false)
+    expect(buildTokenMatches('valid-token', 'not-a-sha256-hex')).toBe(false)
+  })
+
+  it('refuses a parcels build result that injects a non-.eth worldConfiguration', async () => {
+    const owner = await createUser()
+    const parcelScene = JSON.stringify({ main: 'bin/index.js', runtimeVersion: '7', scene: { parcels: ['0,0'], base: '0,0' } })
+    const rowCreated = await createImport({
+      userId: owner.id,
+      location: { kind: 'parcels', base: '0,0', parcels: ['0,0'] },
+      kind: 'sdk7',
+      scene: { newName: 'Parcels' },
+    })
+    await store.put(rowCreated.sourceKey, Buffer.from(zipSync({ 'scene.json': strToU8(parcelScene) })), 'application/zip')
+    await startBuild(rowCreated.id)
+    const token = fake.started[fake.started.length - 1]!.env.BUILD_TOKEN
+    const badResult = Buffer.from(zipSync({
+      'scene.json': strToU8(JSON.stringify({ main: 'bin/index.js', runtimeVersion: '7', scene: { parcels: ['0,0'], base: '0,0' }, worldConfiguration: { name: 'not-eth' } })),
+    }))
+    const res = await postResult(rowCreated.id, token, badResult)
+    expect(res.statusCode).toBe(422)
+    expect(res.json().error).toBe('result_refused')
+    expect((await row(rowCreated.id)).status).toBe('failed')
   })
 })

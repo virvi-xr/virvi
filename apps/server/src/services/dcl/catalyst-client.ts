@@ -39,18 +39,68 @@ export class CatalystError extends Error {
 const READ_TIMEOUT_MS = 10_000
 const CONTENT_TIMEOUT_MS = 120_000
 const WRITE_TIMEOUT_MS = 120_000
+const MAX_ERROR_BODY_BYTES = 16 * 1024
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
 
 async function readBody(res: Response): Promise<string> {
+  if (!res.body) return ''
   try {
-    return await res.text()
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (total + value.byteLength > MAX_ERROR_BODY_BYTES) {
+        const remaining = MAX_ERROR_BODY_BYTES - total
+        if (remaining > 0) chunks.push(value.subarray(0, remaining))
+        await reader.cancel().catch(() => {})
+        break
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+    return Buffer.concat(chunks).toString('utf8')
   } catch {
     return ''
   }
 }
 
+async function readJson<T>(res: Response): Promise<T> {
+  const declared = res.headers.get('content-length')
+  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > MAX_JSON_BODY_BYTES) {
+    await res.body?.cancel().catch(() => {})
+    throw new CatalystError(0, '', `Catalyst: JSON response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+  }
+  if (!res.body) throw new CatalystError(0, '', 'Catalyst: empty JSON response')
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new CatalystError(0, '', `Catalyst: JSON response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+      }
+      chunks.push(value)
+    }
+  } catch (err) {
+    if (err instanceof CatalystError) throw err
+    throw new CatalystError(0, '', `Catalyst: reading JSON failed: ${(err as Error).message}`)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as T
+  } catch (err) {
+    throw new CatalystError(0, '', `Catalyst: invalid JSON: ${(err as Error).message}`)
+  }
+}
+
 async function request(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+    return await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
   } catch (err) {
     throw new CatalystError(0, '', `Catalyst unreachable: ${(err as Error).message}`)
   }
@@ -66,7 +116,7 @@ export class HttpCatalystClient implements ContentServer {
       READ_TIMEOUT_MS,
     )
     if (!res.ok) throw new CatalystError(res.status, await readBody(res))
-    const list = (await res.json()) as Array<{ id?: string; pointers?: string[]; content?: ContentRef[]; metadata?: SceneMetadata }>
+    const list = await readJson<Array<{ id?: string; pointers?: string[]; content?: ContentRef[]; metadata?: SceneMetadata }>>(res)
     const out = new Map<string, LiveEntity>()
     for (const e of Array.isArray(list) ? list : []) {
       if (!e?.id || !e.metadata) continue
@@ -91,6 +141,7 @@ export class HttpCatalystClient implements ContentServer {
 
   async hasContent(hash: string) {
     const res = await request(`${this.base}/content/contents/${encodeURIComponent(hash)}`, { method: 'HEAD' }, READ_TIMEOUT_MS)
+    await res.body?.cancel().catch(() => {})
     if (res.status === 404) return false
     if (!res.ok) throw new CatalystError(res.status, '')
     return true
@@ -98,6 +149,7 @@ export class HttpCatalystClient implements ContentServer {
 
   async contentSize(hash: string) {
     const res = await request(`${this.base}/content/contents/${encodeURIComponent(hash)}`, { method: 'HEAD' }, READ_TIMEOUT_MS)
+    await res.body?.cancel().catch(() => {})
     if (res.status === 404) return null
     if (!res.ok) throw new CatalystError(res.status, '')
     const len = res.headers.get('content-length')
@@ -106,7 +158,10 @@ export class HttpCatalystClient implements ContentServer {
 
   async getContent(hash: string) {
     const res = await request(`${this.base}/content/contents/${encodeURIComponent(hash)}`, {}, CONTENT_TIMEOUT_MS)
-    if (res.status === 404) return null
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
     if (!res.ok) throw new CatalystError(res.status, await readBody(res))
     const tooBig = () => new CatalystError(0, '', `Catalyst: ${hash} is over the ${DCL_MAX_FILE_BYTES} byte file limit`)
     if (Number(res.headers.get('content-length') ?? 0) > DCL_MAX_FILE_BYTES) {

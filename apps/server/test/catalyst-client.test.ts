@@ -83,6 +83,15 @@ describe('HttpCatalystClient', () => {
     expect(await client.getContent('nope')).toBeNull()
     expect(fetchFn).toHaveBeenCalled()
   })
+
+  it('sets redirect: error and refuses oversized JSON responses from liveEntities', async () => {
+    const fetchFn = stubFetch(() => json([]))
+    await client.liveEntities({ kind: 'parcels', worldName: null, parcels: ['0,0'] })
+    expect((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe('error')
+
+    stubFetch(() => new Response('[]', { status: 200, headers: { 'content-length': String(3 * 1024 * 1024) } }))
+    await expect(client.liveEntities({ kind: 'parcels', worldName: null, parcels: ['0,0'] })).rejects.toBeInstanceOf(CatalystError)
+  })
 })
 
 describe('contentServerFor', () => {

@@ -148,6 +148,14 @@ describe('downloadThumbnail', () => {
     const loop = vi.fn(async () => new Response(null, { status: 302, headers: { location: 'https://first.example.com/t.png' } }))
     expect(await reason(downloadThumbnail('https://first.example.com/t.png', { fetchImpl: loop, lookup: publicLookup }))).toMatch(/too many redirects/)
   })
+
+  it('refuses URLs with embedded credentials, control characters, or excessive length', async () => {
+    const fetchImpl = answering(PNG)
+    expect(await reason(downloadThumbnail('https://user:pass@cdn.example.com/t.png', { fetchImpl, lookup: publicLookup }))).toMatch(/credentials/)
+    expect(await reason(downloadThumbnail('https://cdn.example.com/t.png\r\nX-Inject: 1', { fetchImpl, lookup: publicLookup }))).toMatch(/valid URL/)
+    expect(await reason(downloadThumbnail(`https://cdn.example.com/${'a'.repeat(2100)}.png`, { fetchImpl, lookup: publicLookup }))).toMatch(/valid URL/)
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
 })
 
 describe('guardedAgent', () => {

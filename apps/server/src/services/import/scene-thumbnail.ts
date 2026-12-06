@@ -40,6 +40,7 @@ export interface DownloadOptions {
 
 const TIMEOUT_MS = 10_000
 const MAX_REDIRECTS = 3
+const MAX_URL_LENGTH = 2048
 const MB = (n: number) => `${Math.round(n / (1024 * 1024))} MB`
 const SCHEME = /^[a-z][a-z0-9+.-]+:/i
 const defaultAgent = guardedAgent()
@@ -60,6 +61,9 @@ function bounded<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
  * The https URL, checked to be public (every address it resolves to) before `signal` aborts. Throws ThumbnailUnusable.
  */
 async function publicHttps(raw: string, signal: AbortSignal, lookup?: Lookup): Promise<URL> {
+  if (raw.length > MAX_URL_LENGTH || /[\x00-\x1f\x7f]/.test(raw)) {
+    throw new ThumbnailUnusable('its link is not a valid URL')
+  }
   let u: URL
   try {
     u = new URL(raw)
@@ -67,6 +71,7 @@ async function publicHttps(raw: string, signal: AbortSignal, lookup?: Lookup): P
     throw new ThumbnailUnusable('its link is not a valid URL')
   }
   if (u.protocol !== 'https:') throw new ThumbnailUnusable('its link must be https')
+  if (u.username || u.password) throw new ThumbnailUnusable('its link must not include credentials')
   try {
     await bounded(assertPublicHttpUrl(u.href, { lookup }), signal)
   } catch {
@@ -85,7 +90,8 @@ export async function downloadThumbnail(url: string, opts: DownloadOptions = {})
   const tooBig = new ThumbnailUnusable(`it is over ${MB(maxBytes)}`)
   const signal = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
   const fetchImpl: FetchLike = opts.fetchImpl ?? (undiciFetch as unknown as FetchLike)
-  const dispatcher = opts.lookup ? guardedAgent(opts.lookup) : defaultAgent
+  const customDispatcher = opts.lookup ? guardedAgent(opts.lookup) : null
+  const dispatcher = customDispatcher ?? defaultAgent
   try {
     let target = await publicHttps(url, signal, opts.lookup)
     for (let hop = 0; ; hop++) {
@@ -125,6 +131,8 @@ export async function downloadThumbnail(url: string, opts: DownloadOptions = {})
     if (err instanceof ThumbnailUnusable) throw err
     if (signal.aborted) throw new ThumbnailUnusable(TOO_SLOW)
     throw new ThumbnailUnusable("it couldn't be downloaded")
+  } finally {
+    await customDispatcher?.close().catch(() => {})
   }
 }
 

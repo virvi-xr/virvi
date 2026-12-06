@@ -127,4 +127,29 @@ describe('readSceneZip', () => {
     for (let i = 0; i < 1999; i++) files[`f/${i}.txt`] = new Uint8Array(0)
     expect(readSceneZip(zip(files)).files.size).toBe(2000)
   })
+  it('refuses ASCII control characters in zip entry names', () => {
+    expect(code(() => readSceneZip(zip({ 'scene.json': enc(world), 'src/a\nb.ts': strToU8('x') })))).toEqual([422, 'unsafe_path'])
+    expect(code(() => readSceneZip(zip({ 'scene.json': enc(world), 'src/a\rb.ts': strToU8('x') })))).toEqual([422, 'unsafe_path'])
+    expect(code(() => readSceneZip(zip({ 'scene.json': enc(world), 'src/a\x1fb.ts': strToU8('x') })))).toEqual([422, 'unsafe_path'])
+  })
+  it('refuses a stored-entry zip bomb declaring originalSize = 0 with huge compressed size', () => {
+    const z = zipSync({ 'scene.json': [enc(world), { level: 0 }], 'bomb.bin': [strToU8('tiny'), { level: 0 }] })
+    const dv = new DataView(z.buffer, z.byteOffset, z.byteLength)
+    for (let o = 0; o + 46 <= z.length; o++) {
+      if (dv.getUint32(o, true) !== 0x02014b50) continue
+      const nameLen = dv.getUint16(o + 28, true)
+      const name = new TextDecoder().decode(z.subarray(o + 46, o + 46 + nameLen))
+      if (name === 'bomb.bin') {
+        // Forge originalSize = 0 while setting stored compressed size > 300 MB
+        dv.setUint32(o + 20, 301 * 1024 * 1024, true)
+        dv.setUint32(o + 24, 0, true)
+      }
+    }
+    expect(code(() => readSceneZip(z))).toEqual([413, 'too_big'])
+  })
+  it('refuses scene.json with more than 400 parcels', () => {
+    const many = Array.from({ length: 401 }, (_, i) => `${i},0`)
+    const j = { ...parcels, scene: { parcels: many, base: '0,0' } }
+    expect(code(() => readSceneZip(zip({ 'scene.json': enc(j) })))).toEqual([422, 'bad_scene_json'])
+  })
 })

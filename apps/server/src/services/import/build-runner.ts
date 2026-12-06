@@ -27,11 +27,14 @@ export const BUILD_CPUS = 2
 export const BUILD_MEMORY_MB = 4096
 export const BUILD_FAILED_MESSAGE = "The scene didn't build. The build log says why."
 
+const SHA256_HEX = /^[0-9a-f]{64}$/i
+const MAX_BUILD_TOKEN_CHARS = 256
+
 export const hashBuildToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
 /** Constant-time check of a presented token against a stored hash; a missing hash never matches. */
 export function buildTokenMatches(token: string, hash: string | null): boolean {
-  if (!token || !hash) return false
+  if (!token || token.length > MAX_BUILD_TOKEN_CHARS || !hash || !SHA256_HEX.test(hash)) return false
   const a = Buffer.from(hashBuildToken(token), 'hex')
   const b = Buffer.from(hash, 'hex')
   return a.length === b.length && timingSafeEqual(a, b)

@@ -62,18 +62,69 @@ const READ_TIMEOUT_MS = 10_000
 /** A content file can be up to 50 MB. */
 const CONTENT_TIMEOUT_MS = 120_000
 const WRITE_TIMEOUT_MS = 120_000
+const MAX_ERROR_BODY_BYTES = 16 * 1024
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+const MAX_WORLD_ENTITIES = 100
 
 async function readBody(res: Response): Promise<string> {
+  if (!res.body) return ''
   try {
-    return await res.text()
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (total + value.byteLength > MAX_ERROR_BODY_BYTES) {
+        const remaining = MAX_ERROR_BODY_BYTES - total
+        if (remaining > 0) chunks.push(value.subarray(0, remaining))
+        await reader.cancel().catch(() => {})
+        break
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+    return Buffer.concat(chunks).toString('utf8')
   } catch {
     return ''
   }
 }
 
+async function readJson<T>(res: Response): Promise<T> {
+  const declared = res.headers.get('content-length')
+  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > MAX_JSON_BODY_BYTES) {
+    await res.body?.cancel().catch(() => {})
+    throw new WorldsError(0, '', `Worlds server: JSON response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+  }
+  if (!res.body) throw new WorldsError(0, '', 'Worlds server: empty JSON response')
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_JSON_BODY_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new WorldsError(0, '', `Worlds server: JSON response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+      }
+      chunks.push(value)
+    }
+  } catch (err) {
+    if (err instanceof WorldsError) throw err
+    throw new WorldsError(0, '', `Worlds server: reading JSON failed: ${(err as Error).message}`)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as T
+  } catch (err) {
+    throw new WorldsError(0, '', `Worlds server: invalid JSON: ${(err as Error).message}`)
+  }
+}
+
 async function request(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+    return await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
   } catch (err) {
     throw new WorldsError(0, '', `Worlds server unreachable: ${(err as Error).message}`)
   }
@@ -87,9 +138,12 @@ export class HttpWorldsClient implements WorldsClient {
   /** GET returning parsed JSON, or null on 404. Any other non-2xx throws. */
   private async getJson<T>(path: string): Promise<T | null> {
     const res = await request(`${this.base}${path}`, {}, READ_TIMEOUT_MS)
-    if (res.status === 404) return null
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
     if (!res.ok) throw new WorldsError(res.status, await readBody(res))
-    return (await res.json()) as T
+    return await readJson<T>(res)
   }
 
   async getWorldEntities(world: string): Promise<LiveEntity[]> {
@@ -98,6 +152,9 @@ export class HttpWorldsClient implements WorldsClient {
       const m = /^urn:decentraland:entity:([^?]+)/.exec(urn)
       return m ? [m[1]] : []
     })
+    if (ids.length > MAX_WORLD_ENTITIES) {
+      throw new WorldsError(0, '', `Worlds server: too many live entities (${ids.length})`)
+    }
     const out: LiveEntity[] = []
     for (const id of ids) {
       const e = await this.getJson<{ pointers?: string[]; content?: ContentRef[]; metadata?: SceneMetadata }>(`/contents/${encodeURIComponent(id)}`)
@@ -124,6 +181,9 @@ export class HttpWorldsClient implements WorldsClient {
   }
 
   async sendSigned(req: SignedRequest, chain: AuthChain, timeoutMs = WRITE_TIMEOUT_MS): Promise<void> {
+    if (!req.path.startsWith('/') || req.path.startsWith('//') || /[\x00-\x1f\x7f]/.test(req.path)) {
+      throw new WorldsError(0, '', 'Worlds server: invalid signed request path')
+    }
     const headers: Record<string, string> = {
       'x-identity-timestamp': String(req.timestamp),
       'x-identity-metadata': req.metadata,
@@ -138,6 +198,7 @@ export class HttpWorldsClient implements WorldsClient {
     }
     const res = await request(`${this.base}${req.path}`, { method: req.method, headers, body }, Math.min(timeoutMs, WRITE_TIMEOUT_MS))
     if (!res.ok) throw new WorldsError(res.status, await readBody(res))
+    await res.body?.cancel().catch(() => {})
   }
 
   async getDeployers(world: string) {
@@ -160,6 +221,7 @@ export class HttpWorldsClient implements WorldsClient {
 
   async hasContent(hash: string) {
     const res = await request(`${this.base}/contents/${encodeURIComponent(hash)}`, { method: 'HEAD' }, READ_TIMEOUT_MS)
+    await res.body?.cancel().catch(() => {})
     if (res.status === 404) return false
     if (!res.ok) throw new WorldsError(res.status, '')
     return true
@@ -167,6 +229,7 @@ export class HttpWorldsClient implements WorldsClient {
 
   async contentSize(hash: string) {
     const res = await request(`${this.base}/contents/${encodeURIComponent(hash)}`, { method: 'HEAD' }, READ_TIMEOUT_MS)
+    await res.body?.cancel().catch(() => {})
     if (res.status === 404) return null
     if (!res.ok) throw new WorldsError(res.status, '')
     const len = res.headers.get('content-length')
@@ -175,7 +238,10 @@ export class HttpWorldsClient implements WorldsClient {
 
   async getContent(hash: string) {
     const res = await request(`${this.base}/contents/${encodeURIComponent(hash)}`, {}, CONTENT_TIMEOUT_MS)
-    if (res.status === 404) return null
+    if (res.status === 404) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
     if (!res.ok) throw new WorldsError(res.status, await readBody(res))
     // No Decentraland file is over the limit, so a bigger body is never read in full
     const tooBig = () => new WorldsError(0, '', `Worlds server: ${hash} is over the ${DCL_MAX_FILE_BYTES} byte file limit`)

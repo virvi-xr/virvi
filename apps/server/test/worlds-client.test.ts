@@ -146,6 +146,27 @@ describe('HttpWorldsClient', () => {
     stubFetch(() => json({}, 404))
     expect(await client.getWalletStats('0xAB')).toBeNull()
   })
+
+  it('sets redirect: error on requests and rejects unsafe sendSigned paths', async () => {
+    const fetchFn = stubFetch(() => json({}))
+    await client.sendSigned({ method: 'PUT', path: '/world/foo.dcl.eth/permissions', metadata: '{}', timestamp: 1 }, chain)
+    expect((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe('error')
+
+    fetchFn.mockClear()
+    for (const badPath of ['//evil.test/x', 'https://evil.test/x', 'world/no-slash', '/ok\r\nX-Hdr: 1']) {
+      await expect(client.sendSigned({ method: 'PUT', path: badPath, metadata: '{}', timestamp: 1 }, chain)).rejects.toBeInstanceOf(WorldsError)
+    }
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it('rejects oversized JSON responses and excessive entity counts', async () => {
+    stubFetch(() => new Response('{}', { status: 200, headers: { 'content-length': String(3 * 1024 * 1024) } }))
+    await expect(client.getWalletStats('0xAB')).rejects.toBeInstanceOf(WorldsError)
+
+    const many = Array.from({ length: 101 }, (_, i) => `urn:decentraland:entity:bafy${i}`)
+    stubFetch(() => json({ configurations: { scenesUrn: many } }))
+    await expect(client.getWorldEntities('big.dcl.eth')).rejects.toThrow(/too many live entities/)
+  })
 })
 
 describe('HttpDclDirectory.getOwnedNames', () => {

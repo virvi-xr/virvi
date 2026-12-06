@@ -18,7 +18,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MB = 1024 * 1024
 const RESULT_LIMIT = 200 * MB
 const MAX_BUILT_FILES = 5000
+const MAX_BUILT_ZIP_ENTRIES = 50_000
 const MAX_BUILT_BYTES = 500 * MB
+const MAX_BUILD_TOKEN_CHARS = 256
 /** The box sends at most 64 KB of log tail; anything up to this is kept as sent. */
 const FAILED_LOG_LIMIT = 256 * 1024
 /** Ruling R9: X-Build-Log is base64 of at most the last 8 KB of the log. */
@@ -36,7 +38,9 @@ async function buildAuth(request: FastifyRequest, reply: FastifyReply) {
   const { id } = request.params as { id?: string }
   const auth = request.headers.authorization
   const token = auth?.startsWith('Bearer ') ? auth.slice(7) : ''
-  const [row] = token && id && UUID.test(id) ? await db.select().from(sceneImports).where(eq(sceneImports.id, id)) : []
+  const [row] = token && token.length <= MAX_BUILD_TOKEN_CHARS && id && UUID.test(id)
+    ? await db.select().from(sceneImports).where(eq(sceneImports.id, id))
+    : []
   if (!row || !buildTokenMatches(token, row.buildTokenHash)) return reply.status(401).send({ error: 'invalid_build_token' })
   request.sceneImport = row
 }
@@ -53,11 +57,16 @@ function headerLog(raw: string | string[] | undefined): Buffer | null {
 function readBuiltZip(zip: Buffer): Map<string, Uint8Array> {
   const pathByName = new Map<string, string>()
   const seen = new Set<string>()
+  let totalEntries = 0
   let total = 0
   let raw: Record<string, Uint8Array>
   try {
     raw = unzipSync(zip, {
       filter: (f) => {
+        totalEntries++
+        if (totalEntries > MAX_BUILT_ZIP_ENTRIES) {
+          throw new ImportError(413, 'too_many_files', `The result has more than ${MAX_BUILT_ZIP_ENTRIES} zip entries.`)
+        }
         if (f.name.endsWith('/')) return false
         // The box zips paths it built itself, so anything odd is refused rather than normalised
         if (f.name.includes('\\')) throw new ImportError(422, 'unsafe_path', `Unsafe path in the result: ${f.name.slice(0, 200)}`)
@@ -67,7 +76,10 @@ function readBuiltZip(zip: Buffer): Map<string, Uint8Array> {
         if (seen.has(path)) throw new ImportError(422, 'unsafe_path', `Duplicate path in the result: ${path.slice(0, 200)}`)
         seen.add(path)
         if (seen.size > MAX_BUILT_FILES) throw new ImportError(413, 'too_many_files', `The result has more than ${MAX_BUILT_FILES} files.`)
-        total += f.originalSize
+        if (!Number.isFinite(f.originalSize) || !Number.isFinite(f.size) || f.originalSize < 0 || f.size < 0) {
+          throw new ImportError(400, 'not_a_zip', 'The result is not a readable zip.')
+        }
+        total += f.compression === 0 ? Math.max(f.originalSize, f.size) : f.originalSize
         if (total > MAX_BUILT_BYTES) throw new ImportError(413, 'too_big', 'The unzipped result is larger than 500 MB.')
         pathByName.set(f.name, path)
         return true
@@ -89,11 +101,18 @@ function readBuiltZip(zip: Buffer): Map<string, Uint8Array> {
 }
 
 /** The World, parcels and base a scene.json names, or null when it can't be read. */
-function placeOf(bytes: Uint8Array | undefined): { world: string | null; parcels: string; base: unknown } | null {
+function placeOf(bytes: Uint8Array | undefined): { world: string | null; hasWorldConfig: boolean; parcels: string; base: unknown } | null {
   if (!bytes) return null
   try {
-    const j = JSON.parse(new TextDecoder().decode(bytes)) as { worldConfiguration?: { name?: unknown }; scene?: { parcels?: unknown; base?: unknown } }
-    return { world: worldNameOf(j?.worldConfiguration?.name), parcels: JSON.stringify(j?.scene?.parcels ?? null), base: j?.scene?.base ?? null }
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const j = parsed as { worldConfiguration?: { name?: unknown }; scene?: { parcels?: unknown; base?: unknown } }
+    return {
+      world: worldNameOf(j.worldConfiguration?.name),
+      hasWorldConfig: j.worldConfiguration !== undefined && j.worldConfiguration !== null,
+      parcels: JSON.stringify(j.scene?.parcels ?? null),
+      base: j.scene?.base ?? null,
+    }
   } catch {
     return null
   }
@@ -105,7 +124,9 @@ function placeOf(bytes: Uint8Array | undefined): { world: string | null; parcels
  */
 async function movedReason(imp: SceneImport, files: Map<string, Uint8Array>): Promise<string | null> {
   const built = placeOf(files.get('scene.json'))
-  if (built?.world !== imp.worldName) return `the build changed the World in scene.json from ${imp.worldName} to ${built?.world ?? 'none'}.`
+  if (!built || built.world !== imp.worldName || (imp.worldName === null && built.hasWorldConfig)) {
+    return `the build changed the World in scene.json from ${imp.worldName} to ${built?.world ?? 'none'}.`
+  }
   const source = await getImportStore().get(imp.sourceKey)
   let uploaded: ReturnType<typeof placeOf> = null
   try {
