@@ -20,7 +20,9 @@ export async function verifyTurnstile(token: string | undefined, ip: string): Pr
   try {
     const res = await (fetchImpl ?? fetch)(VERIFY_URL, {
       method: 'POST',
+      redirect: 'error',
       body: new URLSearchParams({ secret: config.turnstileSecretKey, response: token, remoteip: ip }),
+      signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) return false
     const data = (await res.json()) as { success?: boolean }

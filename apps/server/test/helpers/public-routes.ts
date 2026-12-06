@@ -73,12 +73,42 @@ export const PUBLIC_EXACT = [
   'GET /api/studio/render-frames/*', // the signed frame token is the auth (no bearer)
   'GET /api/studio/piece-sounds/*', // the signed sound token is the auth (no bearer)
   'GET /api/beats/metadata/:chain/:file', // public: BEAT token metadata and contract.json for wallets and marketplaces (LIV-11); dark unless BEAT_ENABLED
+  'GET /api/beats/metadata/:chain/:contractAddress/:file', // public: custom BEAT contract metadata and token JSON for wallets and marketplaces
   'GET /api/wallets/:address/beats', // public: the BEATs a wallet holds, for virvi.io/w/<wallet> (LIV-185); only what the chain shows, never accounts or names
+  'POST /api/app-launch-signups', // public: app launch notify-me sign-up form
+  'GET /api/downloads/virvi-manager.zip', // public: latest Virvi Manager desktop zip download
+  'GET /api/downloads/virvi-manager-:version.zip', // public: versioned Virvi Manager desktop zip download
+  'GET /api/downloads/info', // public: Virvi Manager release version metadata
+  'GET /api/welcome-back/:code', // public: welcome-back code preview (the code itself is the auth)
   'GET /api/health', // health check
   'GET /api/trust/stats', // public: Virvi Trust reputation rules & totals
   'GET /api/trust/leaderboard', // public: Virvi Trust community reputation directory
   'GET /api/trust/profiles/:handleOrUrn', // public: per-identity Virvi Trust Karma/Dharma profile
+  'GET /api/proof/handle-available', // public: Virvi Proof handle availability check
+  'GET /api/proof/profiles/:handleOrUrn', // public: Virvi Proof public identity profile
+  'GET /api/proof/profiles/:handleOrUrn/manifest.json', // public: Virvi Proof Public Key Manifest v1/v2
   'GET /api/proof/profiles/:handleOrUrn/og.png', // public: 1200x630 Open Graph PNG social card for Virvi Proof profiles
+  'GET /api/proof/artifacts/:shortCode', // public: opt-in Virvi Proof short reference link
+  'GET /api/proof/transparency/checkpoint', // public: RFC 6962 Merkle transparency checkpoint
+  'GET /api/proof/transparency/inclusion/:eventId', // public: RFC 6962 Merkle inclusion proof
+  'GET /api/proof/transparency/consistency', // public: RFC 6962 Merkle consistency proof
+  'POST /api/proof/challenges', // public: creates a live challenge for an identity to sign
+  'GET /api/proof/challenges/:challengeCode', // public: fetches live challenge details
+  'POST /api/proof/proofs/verify', // public: server-assisted Virvi Proof verification
+  'GET /api/proof/delegations/:delegationId/status', // public: delegation revocation/expiry status
+  'POST /api/proof/delegations/verify', // public: server-assisted delegated agent statement verification
+  'GET /api/proof/profiles/:handleOrUrn/attestations', // public: received peer attestations
+  'GET /api/proof/attestations/:attestationId/status', // public: peer attestation revocation/expiry status
+  'POST /api/proof/attestations/verify', // public: server-assisted peer attestation verification
+  'GET /api/proof/profiles/:handleOrUrn/org-audit', // public: org hash-chained audit trail
+  'GET /api/proof/org/authorizations/:authorizationId/status', // public: org member authorization status
+  'POST /api/proof/org/verify', // public: server-assisted org statement verification
+  'GET /api/contracts/public/share/:token', // public: capability-token contract share link
+  'GET /api/contracts/vaults/public/:token', // public: capability-token public vault summary
+  'GET /api/contracts/vaults/by-event/:eventId', // public: public vault badge lookup by event
+  'GET /api/sponsorships/public', // public: public sponsorship marketplace listings
+  'GET /api/public/venues', // public: public venue directory
+  'GET /api/public/venues/:venueId/availability', // public: public venue availability slots
   'GET /api/status', // public status page (LIV-40): component states, uptime and incidents, nothing personal
   'GET /api/transparency', // what this server says it runs (LIV-165): public by design
   'GET /.well-known/security.txt', // security contact (LIV-165)

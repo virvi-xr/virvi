@@ -14,7 +14,7 @@
  *   X-Identity-Metadata
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { verify, requireSigner } from '@dcl/crypto-middleware'
 
 const SCENE_SIGNER = 'decentraland-kernel-scene'
@@ -84,8 +84,13 @@ export async function verifyDclSceneRequest(
   if (rawBody !== null && rawBody.length > 0) {
     const signed = str(m, 'hashPayload')
     if (signed === null && opts.allowUnsignedBody) bodySigned = false
-    else if (signed !== createHash('sha256').update(rawBody, 'utf8').digest('hex')) {
-      throw new Error(`body does not match signed hash (${signed ? 'hashPayload differs' : 'no hashPayload'})`)
+    else {
+      const expected = createHash('sha256').update(rawBody, 'utf8').digest('hex')
+      const got = signed ? Buffer.from(signed.toLowerCase(), 'utf8') : null
+      const want = Buffer.from(expected, 'utf8')
+      if (!got || got.length !== want.length || !timingSafeEqual(got, want)) {
+        throw new Error(`body does not match signed hash (${signed ? 'hashPayload differs' : 'no hashPayload'})`)
+      }
     }
   }
   return {

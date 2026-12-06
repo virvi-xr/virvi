@@ -163,6 +163,7 @@ export class FlyApi {
     try {
       res = await this.fetchFn(`${this.baseUrl}${path}`, {
         method,
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${this.token}`,
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),

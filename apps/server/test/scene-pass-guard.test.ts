@@ -311,6 +311,14 @@ describe('scene pass guard', () => {
       }
       const roles = await app.inject({ method: 'GET', url: `/api/scenes/${f.scene.id}/roles`, headers: { authorization: `Bearer ${tokenFor(f.owner)}` } })
       expect(JSON.stringify(roles.json())).not.toContain(cohost)
+
+      // Non-scenePass account route also fails closed with hyperfy_pass_not_allowed (even without scenePass config)
+      const keys = await app.inject({ method: 'GET', url: '/api/keys', headers: h })
+      expect([keys.statusCode, keys.json().error]).toEqual([403, 'hyperfy_pass_not_allowed'])
+
+      // Oversized Bearer token (> 8 KiB) is rejected upfront with 401
+      const huge = await app.inject({ method: 'GET', url: '/api/keys', headers: { authorization: `Bearer virvi_${'a'.repeat(9000)}` } })
+      expect(huge.statusCode).toBe(401)
     })
 
     it('the HUD routes still take a Hyperfy pass', async () => {

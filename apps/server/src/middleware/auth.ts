@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { apiKeys, users } from '../db/schema.js'
-import '../auth/scene-from.js' // FastifyContextConfig.scenePass
+import { isUuid } from '../auth/scene-from.js' // FastifyContextConfig.scenePass
 import { pairingLive } from '../hyperfy/pairing.js'
 import { deviceLive, devicePersonal } from '../ar/devices.js'
 import { dclHudNeedsRedeploy } from '../auth/hud-protocol.js'
@@ -115,6 +115,9 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     }
 
     const token = authHeader.slice(7)
+    if (!token || token.length > 8192) {
+      return reply.status(401).send({ error: 'Unauthorized', message: 'Invalid or missing token' })
+    }
 
     // ── API Key auth ──────────────────────────────────────────────────────
     if (token.startsWith('virvi_')) {
@@ -197,6 +200,7 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     }
     if (isSuspended(decoded.id)) return reply.status(403).send(ACCOUNT_SUSPENDED)
     if (decoded.kind === 'trial') {
+      if (!isUuid(decoded.id)) return reply.status(401).send({ error: 'trial_ended' })
       // The row decides: a converted or deleted trial's token is over, whatever the route.
       const [row] = await db.select({ isTrial: users.isTrial, trialLastActiveAt: users.trialLastActiveAt }).from(users).where(eq(users.id, decoded.id)).limit(1)
       if (!row?.isTrial) return reply.status(401).send({ error: 'trial_ended' })
@@ -234,7 +238,7 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
       return reply.status(401).send({ error: 'pairing_revoked' })
     }
     // Default deny for Hyperfy passes too: only routes that opt in (the HUD's) take one.
-    if (decoded.via === 'hyperfy' && request.routeOptions.config?.scenePass && !request.routeOptions.config.scenePass.hyperfy) {
+    if (decoded.via === 'hyperfy' && !request.routeOptions.config?.scenePass?.hyperfy) {
       return reply.status(403).send({ error: 'hyperfy_pass_not_allowed' })
     }
     // An AR pass lives only as long as its headset, and works only on the routes the headset uses (`ar: true`).
@@ -289,6 +293,7 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
 export function registerJwt(app: FastifyInstance, secret: string) {
   return app.register(import('@fastify/jwt'), {
     secret,
-    sign: { expiresIn: '15m' },
+    sign: { expiresIn: '15m', algorithm: 'HS256' },
+    verify: { algorithms: ['HS256'] },
   })
 }
