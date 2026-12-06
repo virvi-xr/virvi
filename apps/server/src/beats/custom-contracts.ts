@@ -1,7 +1,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
-import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, id as keccakText, verifyMessage } from 'ethers'
+import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, getCreateAddress, id as keccakText, verifyMessage } from 'ethers'
 import { db } from '../db/connection.js'
 import {
   beatContracts,
@@ -74,7 +74,10 @@ const PROBE_ABI = [
 
 const DISPENSE_ABI = [
   'function exists(uint256 id) external view returns (bool)',
+  'function closed(uint256 id) external view returns (bool)',
+  'function minted(uint256 id, address account) external view returns (bool)',
   'function createBeat(uint256 id, bool isTradeable) external',
+  'function closeBeat(uint256 id) external',
   'function mintTo(uint256 id, address[] to) external returns (uint256)',
   'function mint(address to, uint256 id, uint256 amount, bytes data) external',
   'function mint(address to, uint256 id, uint256 amount) external',
@@ -85,6 +88,7 @@ const DISPENSE_ABI = [
   'function balanceOf(address account, uint256 id) external view returns (uint256)',
   'function balanceOf(address owner) external view returns (uint256)',
   'event TransferSingle(address indexed operator, address indexed from, address indexed to, uint256 id, uint256 value)',
+  'event MintSkipped(uint256 indexed id, address indexed to)',
   'event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)',
 ] as const
 
@@ -181,14 +185,20 @@ function rpcUrlForCustomChain(chain: CustomBeatChain): string {
   return config.beats.rpc['polygon-amoy']
 }
 
-const rpcProviders = new Map<CustomBeatChain, JsonRpcProvider>()
+const rpcProviders = new Map<string, JsonRpcProvider>()
 function getCustomProvider(chain: CustomBeatChain): JsonRpcProvider {
-  let p = rpcProviders.get(chain)
+  const url = rpcUrlForCustomChain(chain)
+  const key = `${chain}:${url}`
+  let p = rpcProviders.get(key)
   if (!p) {
-    p = new JsonRpcProvider(rpcUrlForCustomChain(chain), { name: chain, chainId: CHAIN_IDS[chain] }, { staticNetwork: true })
-    rpcProviders.set(chain, p)
+    p = new JsonRpcProvider(url, { name: chain, chainId: CHAIN_IDS[chain] }, { staticNetwork: true, cacheTimeout: -1 })
+    rpcProviders.set(key, p)
   }
   return p
+}
+
+export function contractScopedMetadataBaseUri(chain: CustomBeatChain, contractAddress: string): string {
+  return `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${chain}/${contractAddress.toLowerCase()}/`
 }
 
 export function buildCompensations(
@@ -1276,6 +1286,168 @@ export async function createEventOnCustomBeatContract(
   return { alreadyExists: false, txHash: receipt.hash }
 }
 
+export const BRANDED_MINT_BATCH_SIZE = 50
+const BRANDED_RECEIVER_GAS_BUFFER = 140_000n
+const BRANDED_MAX_BATCH_GAS_LIMIT = 15_000_000n
+
+export interface BrandedBatchMintResult {
+  txHash: string
+  blockNumber: number
+  /** Lowercased wallet addresses confirmed minted via TransferSingle in this tx. */
+  minted: Set<string>
+  /** Lowercased wallet addresses skipped by VirviBrandedBeat's MintSkipped receiver isolation. */
+  skipped: Set<string>
+  /** Lowercased wallet addresses already minted prior to this tx (idempotent on-chain skip). */
+  alreadyMinted: Set<string>
+}
+
+/**
+ * Batch-mints a BEAT token ID to up to 50 recipients in a single `mintTo(uint256,address[])` transaction
+ * on a customer-owned `VirviBrandedBeat` contract (LIV-247).
+ */
+export async function batchMintOnBrandedBeatContract(
+  contractRow: typeof beatContracts.$inferSelect,
+  tokenId: string | number | bigint,
+  toWallets: string[],
+): Promise<BrandedBatchMintResult> {
+  const key = config.beats.minterKey || config.contracts.deployerKey
+  if (!key) {
+    throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
+  }
+  if (contractRow.origin !== 'virvi_branded' || contractRow.distributionMode !== 'delegated_mint') {
+    throw new CustomBeatContractError(400, 'unsupported_mint_signature', 'Batch minting is only supported for VirviBrandedBeat contracts.')
+  }
+
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  for (const w of toWallets) {
+    if (!ETH_ADDR_RE.test(w)) continue
+    const checksummed = getAddress(w)
+    const lower = checksummed.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      deduped.push(checksummed)
+    }
+    if (deduped.length >= BRANDED_MINT_BATCH_SIZE) break
+  }
+  if (deduped.length === 0) {
+    throw new CustomBeatContractError(400, 'no_recipients', 'At least one valid recipient wallet is required.')
+  }
+
+  const id = BigInt(tokenId)
+  const provider = getCustomProvider(contractRow.chain)
+  const signer = new Wallet(key, provider)
+  const iface = new Interface(DISPENSE_ABI)
+  const calldata = iface.encodeFunctionData('mintTo', [id, deduped])
+
+  const feeData = await provider.getFeeData()
+  const maxFeeCap = MAX_FEE_GWEI_BY_CHAIN[contractRow.chain] * GWEI
+  const minTip = contractRow.chain === 'base' ? 1n * GWEI : 30n * GWEI
+  const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip ? feeData.maxPriorityFeePerGas : minTip
+  const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+  const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip ? feeData.maxFeePerGas : base * 2n + tip
+  if (maxFee > maxFeeCap) {
+    throw new CustomBeatContractError(503, 'gas_too_high', `${contractRow.chain} gas fees are temporarily above the safety cap.`)
+  }
+
+  let est: bigint
+  try {
+    est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
+  } catch {
+    throw new CustomBeatContractError(502, 'dispense_reverted', 'Branded BEAT batch mint estimate reverted on-chain.')
+  }
+  // Reserve enough gas headroom so VirviBrandedBeat's RECEIVER_GAS (120k) isolation guard can skip
+  // a reverting/gas-burning smart wallet without running the outer batch transaction out of gas.
+  const padded = (est * 125n) / 100n
+  const withReceiverRoom = est + BRANDED_RECEIVER_GAS_BUFFER * BigInt(deduped.length)
+  const unclamped = padded > withReceiverRoom ? padded : withReceiverRoom
+  const gasLimit = unclamped > BRANDED_MAX_BATCH_GAS_LIMIT ? BRANDED_MAX_BATCH_GAS_LIMIT : unclamped
+
+  const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
+    signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
+  )
+  const receipt = await waitForTxReceipt(provider, tx.hash)
+  if (!receipt || receipt.status !== 1) {
+    throw new CustomBeatContractError(502, 'dispense_reverted', 'Branded BEAT batch mint transaction reverted on-chain.')
+  }
+
+  const minted = new Set<string>()
+  const skipped = new Set<string>()
+  const contractLower = contractRow.address.toLowerCase()
+  for (const log of receipt.logs ?? []) {
+    if (log.address.toLowerCase() !== contractLower) continue
+    try {
+      const parsed = iface.parseLog({ topics: [...log.topics], data: log.data })
+      if (!parsed) continue
+      if (parsed.name === 'TransferSingle' && BigInt(parsed.args.id) === id) {
+        minted.add(String(parsed.args.to).toLowerCase())
+      } else if (parsed.name === 'MintSkipped' && BigInt(parsed.args.id) === id) {
+        skipped.add(String(parsed.args.to).toLowerCase())
+      }
+    } catch {
+      // Ignore unrelated logs
+    }
+  }
+
+  const alreadyMinted = new Set<string>()
+  for (const lower of seen) {
+    if (!minted.has(lower) && !skipped.has(lower)) {
+      alreadyMinted.add(lower)
+    }
+  }
+
+  return {
+    txHash: receipt.hash,
+    blockNumber: Number(receipt.blockNumber),
+    minted,
+    skipped,
+    alreadyMinted,
+  }
+}
+
+/**
+ * Closes a finished or cancelled BEAT token ID on a customer-owned `VirviBrandedBeat` contract (idempotent).
+ */
+export async function closeEventOnCustomBeatContract(
+  contractRow: typeof beatContracts.$inferSelect,
+  tokenId: string | number | bigint,
+): Promise<{ alreadyClosed: boolean; txHash?: string }> {
+  const key = config.beats.minterKey || config.contracts.deployerKey
+  if (!key) {
+    throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
+  }
+  const id = BigInt(tokenId)
+  const provider = getCustomProvider(contractRow.chain)
+  const signer = new Wallet(key, provider)
+  const contract = new Contract(contractRow.address, DISPENSE_ABI, signer)
+
+  const already = await contract.closed(id).catch(() => false)
+  if (already) return { alreadyClosed: true }
+
+  const feeData = await provider.getFeeData()
+  const maxFeeCap = MAX_FEE_GWEI_BY_CHAIN[contractRow.chain] * GWEI
+  const minTip = contractRow.chain === 'base' ? 1n * GWEI : 30n * GWEI
+  const tip = feeData.maxPriorityFeePerGas && feeData.maxPriorityFeePerGas > minTip ? feeData.maxPriorityFeePerGas : minTip
+  const base = feeData.gasPrice ?? feeData.maxFeePerGas ?? minTip
+  const maxFee = feeData.maxFeePerGas && feeData.maxFeePerGas > base * 2n + tip ? feeData.maxFeePerGas : base * 2n + tip
+  if (maxFee > maxFeeCap) {
+    throw new CustomBeatContractError(503, 'gas_too_high', `${contractRow.chain} gas fees are temporarily above the safety cap.`)
+  }
+
+  const iface = new Interface(DISPENSE_ABI)
+  const calldata = iface.encodeFunctionData('closeBeat', [id])
+  const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
+  const gasLimit = (est * 120n) / 100n
+  const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
+    signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
+  )
+  const receipt = await waitForTxReceipt(provider, tx.hash)
+  if (!receipt || receipt.status !== 1) {
+    throw new CustomBeatContractError(502, 'close_reverted', 'Closing the BEAT id on your branded contract reverted.')
+  }
+  return { alreadyClosed: false, txHash: receipt.hash }
+}
+
 export interface BrandedBeatDeployPrep {
   chain: CustomBeatChain
   chainId: number
@@ -1284,6 +1456,8 @@ export interface BrandedBeatDeployPrep {
   adminAddress: string
   minterAddress: string
   baseUri: string
+  predictedAddress: string | null
+  deployerNonce: number | null
   deployData: string
   compiler: string
   sourceUrl: string
@@ -1292,12 +1466,17 @@ export interface BrandedBeatDeployPrep {
 /**
  * Encodes deployment bytecode for a customer-owned `VirviBrandedBeat` contract (LIV-247).
  * The organizer signs and broadcasts this transaction from their own wallet so Virvi NEVER holds admin keys.
+ * When `deployerNonce` is supplied (and no custom `baseUri` override is set), deterministically derives
+ * the contract's `CREATE` address so `baseUri` points straight at the contract-scoped metadata endpoint
+ * (`/api/beats/metadata/<chain>/<contractAddress>/`) from block 0.
  */
 export function prepareBrandedBeatDeploy(input: {
   chain?: unknown
   collectionName?: unknown
   collectionSymbol?: unknown
   adminAddress?: unknown
+  deployerAddress?: unknown
+  deployerNonce?: unknown
   baseUri?: unknown
 }): BrandedBeatDeployPrep {
   const chain: CustomBeatChain =
@@ -1322,6 +1501,24 @@ export function prepareBrandedBeatDeploy(input: {
     throw new CustomBeatContractError(400, 'invalid_admin', 'Provide a valid 0x owner/admin wallet address.')
   }
   const adminAddress = getAddress(input.adminAddress.trim())
+  const deployerAddress =
+    typeof input.deployerAddress === 'string' && input.deployerAddress.trim()
+      ? ETH_ADDR_RE.test(input.deployerAddress.trim())
+        ? getAddress(input.deployerAddress.trim())
+        : (() => {
+            throw new CustomBeatContractError(400, 'invalid_deployer', 'Provide a valid 0x deployer wallet address.')
+          })()
+      : adminAddress
+
+  let deployerNonce: number | null = null
+  if (input.deployerNonce !== undefined && input.deployerNonce !== null && input.deployerNonce !== '') {
+    const parsed = typeof input.deployerNonce === 'number' ? input.deployerNonce : Number(input.deployerNonce)
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new CustomBeatContractError(400, 'invalid_nonce', 'Deployer nonce must be a non-negative integer.')
+    }
+    deployerNonce = parsed
+  }
+
   const minterAddress = virviMinterAddress()
   if (!minterAddress) {
     throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter wallet is not configured yet.')
@@ -1334,7 +1531,11 @@ export function prepareBrandedBeatDeploy(input: {
     )
   }
 
-  const defaultBase = `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${chain}/`
+  const predictedAddress =
+    deployerNonce !== null ? getCreateAddress({ from: deployerAddress, nonce: deployerNonce }) : null
+  const defaultBase = predictedAddress
+    ? contractScopedMetadataBaseUri(chain, predictedAddress)
+    : `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${chain}/`
   const rawBase = typeof input.baseUri === 'string' && input.baseUri.trim() ? input.baseUri.trim() : defaultBase
   const baseUri = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
   if (!/^(https?:\/\/|ipfs:\/\/)/i.test(baseUri)) {
@@ -1355,6 +1556,8 @@ export function prepareBrandedBeatDeploy(input: {
     adminAddress,
     minterAddress,
     baseUri,
+    predictedAddress,
+    deployerNonce,
     deployData,
     compiler: VIRVI_BRANDED_BEAT_COMPILER,
     sourceUrl: VIRVI_BRANDED_BEAT_SOURCE_URL,

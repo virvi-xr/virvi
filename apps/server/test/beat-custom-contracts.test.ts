@@ -321,7 +321,7 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
     }
 
     try {
-      // 1. Prepare bytecode for customer-owned VirviBrandedBeat deployment
+      // 1. Prepare bytecode for customer-owned VirviBrandedBeat deployment (with deployerNonce -> contract-scoped baseUri)
       const prepRes = await app.inject({
         method: 'POST',
         url: '/api/beats/contracts/deploy-prepare',
@@ -331,6 +331,8 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
           collectionName: 'Roustan Live Memento',
           collectionSymbol: 'memento',
           adminAddress: adminWallet.address,
+          deployerAddress: adminWallet.address,
+          deployerNonce: 7,
         },
       })
       expect(prepRes.statusCode).toBe(200)
@@ -340,6 +342,9 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       expect(prep.collectionName).toBe('Roustan Live Memento')
       expect(prep.collectionSymbol).toBe('MEMENTO')
       expect(prep.adminAddress.toLowerCase()).toBe(adminWallet.address.toLowerCase())
+      expect(prep.predictedAddress).toMatch(/^0x[0-9a-fA-F]{40}$/)
+      expect(prep.deployerNonce).toBe(7)
+      expect(prep.baseUri).toContain(`/api/beats/metadata/polygon/${prep.predictedAddress.toLowerCase()}/`)
       expect(prep.deployData.startsWith('0x')).toBe(true)
       expect(prep.deployData.length).toBeGreaterThan(20_000)
 

@@ -1720,7 +1720,7 @@ function useRealApi() {
     listCustomBeatContracts: () => apiFetch<CustomBeatContractsListResponse>('/api/beats/contracts'),
     inspectCustomBeatContract: (body: { chain: string; address: string; tokenId?: string; vaultWallet?: string }) =>
       apiFetch<{ inspection: ContractInspectionResult }>('/api/beats/contracts/inspect', { method: 'POST', body: JSON.stringify(body) }),
-    prepareBrandedBeatDeploy: (body: { chain: string; collectionName: string; collectionSymbol: string; adminAddress: string; baseUri?: string }) =>
+    prepareBrandedBeatDeploy: (body: { chain: string; collectionName: string; collectionSymbol: string; adminAddress: string; deployerAddress?: string; deployerNonce?: number; baseUri?: string }) =>
       apiFetch<{ deployment: BrandedBeatDeployPrep }>('/api/beats/contracts/deploy-prepare', { method: 'POST', body: JSON.stringify(body) }),
     getBeatContractOwnershipChallenge: (body: { chain: string; address: string; vaultWallet?: string }) =>
       apiFetch<{ message: string }>('/api/beats/contracts/ownership-challenge', { method: 'POST', body: JSON.stringify(body) }),

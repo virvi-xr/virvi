@@ -10,7 +10,13 @@ import {
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beatContracts, beatHoldings, beatMintBatches, beatPayments, beats } from '../db/schema.js'
-import { createEventOnCustomBeatContract, dispenseFromCustomBeatContract } from './custom-contracts.js'
+import {
+  BRANDED_MINT_BATCH_SIZE,
+  batchMintOnBrandedBeatContract,
+  closeEventOnCustomBeatContract,
+  createEventOnCustomBeatContract,
+  dispenseFromCustomBeatContract,
+} from './custom-contracts.js'
 import { withLock } from '../errors/jobs.js'
 import { recordJobFailure } from '../errors/record.js'
 import { BEAT_GAS_PER_RECIPIENT } from './abi.js'
@@ -398,7 +404,142 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
     }
   }
 
-  // 2. Dispense ready claims for custom / imported attendance token contracts
+  // 2A. Batch-mint ready claims on customer-owned VirviBrandedBeat contracts (up to 50 recipients per tx)
+  const brandedCandidates = await db
+    .select({ claim: beatClaims, beat: beats, contract: beatContracts })
+    .from(beatClaims)
+    .innerJoin(beats, eq(beats.id, beatClaims.beatId))
+    .innerJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
+    .where(and(
+      isNotNull(beats.customContractId),
+      inArray(beats.status, ['live', 'ended']),
+      isNotNull(beats.createdOnChainAt),
+      isNull(beats.closedOnChainAt),
+      eq(beatClaims.status, 'claimed'),
+      isNotNull(beatClaims.wallet),
+      notHeld(now),
+      eq(beatContracts.origin, 'virvi_branded'),
+      eq(beatContracts.distributionMode, 'delegated_mint'),
+      eq(beatContracts.delegationVerified, true),
+    ))
+    .orderBy(asc(beatClaims.claimedAt), asc(beatClaims.id))
+    .limit(BRANDED_MINT_BATCH_SIZE * 4)
+
+  const brandedGroups = new Map<
+    string,
+    { beat: typeof beats.$inferSelect; contract: typeof beatContracts.$inferSelect; claims: (typeof beatClaims.$inferSelect)[] }
+  >()
+  for (const row of brandedCandidates) {
+    if (busyChains.has(row.contract.chain)) continue
+    let grp = brandedGroups.get(row.beat.id)
+    if (!grp) {
+      if (brandedGroups.size >= 5) continue
+      grp = { beat: row.beat, contract: row.contract, claims: [] }
+      brandedGroups.set(row.beat.id, grp)
+    }
+    if (grp.claims.length < BRANDED_MINT_BATCH_SIZE) {
+      grp.claims.push(row.claim)
+    }
+  }
+
+  for (const { beat, contract, claims } of brandedGroups.values()) {
+    const targetTokenId =
+      beat.externalTokenId ??
+      contract.defaultTokenId ??
+      (beat.tokenId !== null ? String(beat.tokenId) : null)
+    if (!targetTokenId) continue
+
+    const claimIds = claims.map((c) => c.id)
+    const lockedRows = await db
+      .update(beatClaims)
+      .set({ status: 'minting', failReason: null })
+      .where(and(inArray(beatClaims.id, claimIds), eq(beatClaims.status, 'claimed')))
+      .returning({ id: beatClaims.id })
+    if (!lockedRows.length) continue
+
+    const lockedIds = new Set(lockedRows.map((x) => x.id))
+    const lockedClaims = claims.filter((c) => lockedIds.has(c.id))
+    const wallets = lockedClaims.map((c) => c.wallet!)
+
+    try {
+      const res = await batchMintOnBrandedBeatContract(contract, targetTokenId, wallets)
+      const mintedClaimIds: string[] = []
+      let skippedCount = 0
+
+      await db.transaction(async (tx) => {
+        const contractLower = lc(contract.address)
+        const holdingTokenId = /^\d+$/.test(targetTokenId) ? BigInt(targetTokenId) : null
+
+        for (const claim of lockedClaims) {
+          const wLower = lc(claim.wallet!)
+          if (res.skipped.has(wLower)) {
+            await tx
+              .update(beatClaims)
+              .set({ status: 'failed', failReason: 'receiver_rejected' })
+              .where(eq(beatClaims.id, claim.id))
+            skippedCount++
+            continue
+          }
+
+          const wasAlready = res.alreadyMinted.has(wLower)
+          await tx
+            .update(beatClaims)
+            .set({
+              status: 'minted',
+              mintedAt: now,
+              mintTx: res.txHash,
+              failReason: null,
+            })
+            .where(eq(beatClaims.id, claim.id))
+          if (!wasAlready) mintedClaimIds.push(claim.id)
+
+          if (holdingTokenId !== null) {
+            await tx
+              .insert(beatHoldings)
+              .values({
+                chain: contract.chain as BeatChain,
+                contract: contractLower,
+                tokenId: holdingTokenId,
+                wallet: wLower,
+                balance: '1',
+                updatedBlock: res.blockNumber,
+              })
+              .onConflictDoUpdate({
+                target: [beatHoldings.chain, beatHoldings.contract, beatHoldings.tokenId, beatHoldings.wallet],
+                set: {
+                  balance: wasAlready
+                    ? sql`greatest(${beatHoldings.balance}, 1)`
+                    : sql`${beatHoldings.balance} + 1`,
+                  updatedBlock: res.blockNumber,
+                },
+              })
+          }
+        }
+        await freeze(tx, beat.id, now)
+      })
+
+      r.sent++
+      r.confirmed++
+      r.failed += skippedCount
+      if (mintedClaimIds.length > 0) {
+        await notifyBeatsMinted(mintedClaimIds).catch(() => {})
+      }
+      console.log(
+        `[beats] branded batch mint for BEAT ${beat.id} on ${contract.chain}: ${mintedClaimIds.length} minted, ${skippedCount} skipped`,
+      )
+    } catch (err) {
+      const code = (err as { code?: string })?.code
+      const isRevert = code === 'dispense_reverted' || code === 'unsupported_mint_signature'
+      await db
+        .update(beatClaims)
+        .set(isRevert ? { status: 'failed', failReason: code ?? 'reverted' } : { status: 'claimed', failReason: null })
+        .where(and(inArray(beatClaims.id, lockedClaims.map((c) => c.id)), eq(beatClaims.status, 'minting')))
+      if (isRevert) r.failed += lockedClaims.length
+      console.error(`[beats] branded batch mint failed for BEAT ${beat.id}:`, safeErr(err))
+    }
+  }
+
+  // 2B. Single-recipient dispense for external imported ERC-1155/ERC-721 contracts & vault transfers
   const pending = await db
     .select({ claim: beatClaims, beat: beats, contract: beatContracts })
     .from(beatClaims)
@@ -411,7 +552,10 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
       isNotNull(beatClaims.wallet),
       notHeld(now),
       eq(beatContracts.delegationVerified, true),
-      or(eq(beatContracts.origin, 'external_imported'), isNotNull(beats.createdOnChainAt)),
+      or(
+        eq(beatContracts.origin, 'external_imported'),
+        and(eq(beatContracts.origin, 'virvi_branded'), eq(beatContracts.distributionMode, 'vault_transfer'), isNotNull(beats.createdOnChainAt)),
+      ),
     ))
     .orderBy(asc(beatClaims.claimedAt), asc(beatClaims.id))
     .limit(CUSTOM_DISPENSE_PER_TICK)
@@ -501,6 +645,48 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
         .where(and(eq(beatClaims.id, claim.id), eq(beatClaims.status, 'minting')))
       if (isRevert) r.failed++
       console.error(`[beats] custom dispense failed for BEAT ${beat.id}:`, safeErr(err))
+    }
+  }
+
+  // 3. Close finished or cancelled BEATs on customer-owned VirviBrandedBeat contracts (same grace/claim guard as VirviBeat)
+  const toClose = await db
+    .select({ beat: beats, contract: beatContracts })
+    .from(beats)
+    .innerJoin(beatContracts, eq(beatContracts.id, beats.customContractId))
+    .where(and(
+      isNotNull(beats.customContractId),
+      isNotNull(beats.createdOnChainAt),
+      isNull(beats.closedOnChainAt),
+      isNotNull(beats.tokenId),
+      eq(beatContracts.origin, 'virvi_branded'),
+      eq(beatContracts.delegationVerified, true),
+      or(
+        and(
+          eq(beats.status, 'ended'),
+          lte(beats.endsAt, new Date(now.getTime() - BEAT_CLAIM_GRACE_MS)),
+          sql`not ${holdsClose}`,
+        ),
+        eq(beats.status, 'cancelled'),
+      ),
+    ))
+    .orderBy(asc(beats.endsAt))
+    .limit(5)
+
+  for (const { beat, contract } of toClose) {
+    if (busyChains.has(contract.chain)) continue
+    try {
+      const closed = await closeEventOnCustomBeatContract(contract, beat.tokenId!)
+      await db
+        .update(beats)
+        .set({ closedOnChainAt: now, updatedAt: now })
+        .where(eq(beats.id, beat.id))
+      if (!closed.alreadyClosed) {
+        r.sent++
+        r.confirmed++
+      }
+      console.log(`[beats] custom branded BEAT ${beat.id} closed on ${contract.chain} (${contract.address})`)
+    } catch (err) {
+      console.error(`[beats] custom branded BEAT ${beat.id} close failed:`, safeErr(err))
     }
   }
 }

@@ -4,10 +4,13 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useApi } from '@/lib/api'
 import { shortAddr } from '@/lib/contracts'
 import {
+  CUSTOM_BEAT_CHAIN_IDS,
   connectBrowserWalletAddress,
+  getBrowserWalletDeployContext,
   sendDeployBrandedBeatTx,
   sendRevokeVirviAccessTx,
   sendSetApprovalForAllTx,
+  sendSetBaseUriTx,
   signOwnershipMessageInWallet,
   type BeatContractView,
   type ContractInspectionResult,
@@ -191,15 +194,20 @@ export function CustomContractsSection() {
   async function handleDeployBranded(e: FormEvent) {
     e.preventDefault()
     setDeploying(true)
-    setDeployStep('Preparing verified VirviBrandedBeat bytecode…')
+    setDeployStep('Connecting wallet and reading deployment nonce…')
     setError(null)
     setNotice(null)
     try {
+      const targetChainId = CUSTOM_BEAT_CHAIN_IDS[deployChain]
+      const { from: deployerAddress, nonce: deployerNonce } = await getBrowserWalletDeployContext(targetChainId)
+      setDeployStep('Preparing verified VirviBrandedBeat bytecode…')
       const { deployment } = await api.prepareBrandedBeatDeploy({
         chain: deployChain,
         collectionName: deployName.trim(),
         collectionSymbol: deploySymbol.trim().toUpperCase(),
         adminAddress: deployAdmin.trim(),
+        deployerAddress,
+        deployerNonce,
         baseUri: deployBaseUri.trim() || undefined,
       })
       setDeployStep('Confirm the deployment transaction in your browser wallet…')
@@ -207,6 +215,29 @@ export function CustomContractsSection() {
         chainId: deployment.chainId,
         deployData: deployment.deployData,
       })
+      // If another pending wallet transaction shifted the nonce mid-deploy, update baseURI to the actual address
+      let syncedBaseUriNote = ''
+      if (
+        !deployBaseUri.trim() &&
+        deployment.predictedAddress &&
+        contractAddress.toLowerCase() !== deployment.predictedAddress.toLowerCase() &&
+        deployerAddress.toLowerCase() === deployment.adminAddress.toLowerCase()
+      ) {
+        try {
+          setDeployStep('Syncing contract-scoped metadata URI after nonce shift…')
+          const actualBaseUri = deployment.baseUri.replace(
+            deployment.predictedAddress.toLowerCase(),
+            contractAddress.toLowerCase(),
+          )
+          await sendSetBaseUriTx({
+            chainId: deployment.chainId,
+            contractAddress,
+            baseUri: actualBaseUri,
+          })
+        } catch {
+          syncedBaseUriNote = ' Note: another wallet tx shifted your nonce — call setBaseURI to point metadata to the final contract address.'
+        }
+      }
       setDeployStep(`Confirmed (${txHash.slice(0, 10)}…). Verifying roles and registering on Virvi…`)
       try {
         await api.registerDeployedBrandedBeat({
@@ -231,7 +262,7 @@ export function CustomContractsSection() {
         })
       }
       setNotice(
-        `Deployed ${deployment.collectionName} (${deployment.collectionSymbol}) at ${contractAddress}! Your wallet is the sole owner/admin and Virvi is authorized as a revocable minter.`,
+        `Deployed ${deployment.collectionName} (${deployment.collectionSymbol}) at ${contractAddress}! Your wallet is the sole owner/admin and Virvi is authorized as a revocable minter.${syncedBaseUriNote}`,
       )
       setDeployName('')
       setDeploySymbol('')

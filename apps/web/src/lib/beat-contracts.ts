@@ -93,6 +93,12 @@ export interface CustomBeatContractsListResponse {
   contracts: BeatContractView[]
 }
 
+export const CUSTOM_BEAT_CHAIN_IDS: Record<CustomBeatChain, number> = {
+  polygon: 137,
+  base: 8453,
+  'polygon-amoy': 80002,
+}
+
 export interface BrandedBeatDeployPrep {
   chain: CustomBeatChain
   chainId: number
@@ -101,6 +107,8 @@ export interface BrandedBeatDeployPrep {
   adminAddress: string
   minterAddress: string
   baseUri: string
+  predictedAddress: string | null
+  deployerNonce: number | null
   deployData: string
   compiler: string
   sourceUrl: string
@@ -147,6 +155,49 @@ export async function connectBrowserWalletAddress(): Promise<string> {
   const from = accounts?.[0]
   if (!from) throw new Error('No wallet account was selected.')
   return from
+}
+
+/**
+ * Connects the browser wallet, switches to `chainId`, and reads the deployer's current pending nonce so the
+ * server can derive the deterministic CREATE address and set a contract-scoped `baseUri` in the constructor.
+ */
+export async function getBrowserWalletDeployContext(chainId: number): Promise<{ from: string; nonce: number }> {
+  const eth = getBrowserEthereum()
+  const from = await ensureWalletChain(eth, chainId)
+  const rawNonce = (await eth.request({
+    method: 'eth_getTransactionCount',
+    params: [from, 'pending'],
+  })) as string
+  const nonce = Number.parseInt(rawNonce, 16)
+  if (!Number.isSafeInteger(nonce) || nonce < 0) {
+    throw new Error('Unable to read wallet transaction nonce.')
+  }
+  return { from, nonce }
+}
+
+/** Encodes `setBaseURI(string)` (`0x55f804b3`) calldata without external ABI dependencies. */
+export function encodeSetBaseUriCalldata(baseUri: string): string {
+  const bytes = new TextEncoder().encode(baseUri)
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  const paddedLen = Math.ceil(bytes.length / 32) * 64
+  const offsetWord = (32).toString(16).padStart(64, '0')
+  const lenWord = bytes.length.toString(16).padStart(64, '0')
+  return `0x55f804b3${offsetWord}${lenWord}${hex.padEnd(paddedLen, '0')}`
+}
+
+/** Sends `setBaseURI(string)` from the owner's connected wallet to update a VirviBrandedBeat metadata URL. */
+export async function sendSetBaseUriTx(params: {
+  chainId: number
+  contractAddress: string
+  baseUri: string
+}): Promise<string> {
+  const eth = getBrowserEthereum()
+  const from = await ensureWalletChain(eth, params.chainId)
+  const data = encodeSetBaseUriCalldata(params.baseUri)
+  return (await eth.request({
+    method: 'eth_sendTransaction',
+    params: [{ from, to: params.contractAddress, data }],
+  })) as string
 }
 
 /**
