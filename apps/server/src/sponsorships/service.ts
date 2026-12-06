@@ -1,5 +1,7 @@
+import { isIP } from 'node:net'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { getAddress } from 'ethers'
+import { ZeroAddress, getAddress } from 'ethers'
+import { isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
 import { db } from '../db/connection.js'
 import {
   identities,
@@ -143,7 +145,18 @@ function normalizeHttpUrl(raw: string, fieldName: string): string {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
     throw new SponsorshipError(400, 'invalid_url', `${fieldName} must start with https:// and contain no credentials.`)
   }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  if (!host || isPrivateHostname(host) || (isIP(host) !== 0 && isPrivateAddress(host))) {
+    throw new SponsorshipError(400, 'invalid_url', `${fieldName} must point to a public https:// host.`)
+  }
   return parsed.toString()
+}
+
+function parseStrictNumber(raw: unknown, defaultValue: number): number {
+  if (raw === undefined) return defaultValue
+  if (typeof raw === 'number') return raw
+  if (typeof raw === 'string' && raw.trim() !== '') return Number(raw.trim())
+  return Number.NaN
 }
 
 function parseReferenceUrls(raw: unknown): string[] {
@@ -499,7 +512,7 @@ export async function createSponsorshipApplication(
     const [design] = await db
       .select({ id: studioDesigns.id })
       .from(studioDesigns)
-      .where(and(eq(studioDesigns.id, rawId), eq(studioDesigns.ownerId, userId)))
+      .where(and(eq(studioDesigns.id, rawId), eq(studioDesigns.ownerId, userId), isNull(studioDesigns.archivedAt)))
       .limit(1)
     if (!design) {
       throw new SponsorshipError(404, 'design_not_found', 'Linked Design Studio project was not found on your account.')
@@ -518,6 +531,9 @@ export async function createSponsorshipApplication(
       throw new SponsorshipError(err.status, err.code, err.message)
     }
     throw err
+  }
+  if (resolvedWallet.address === ZeroAddress) {
+    throw new SponsorshipError(400, 'invalid_wallet', 'Payout wallet cannot be the zero address.')
   }
 
   const requestedStudioSupport = input.requestedStudioSupport !== false
@@ -583,7 +599,7 @@ export async function updateSponsorshipAsApplicant(
       const [design] = await db
         .select({ id: studioDesigns.id })
         .from(studioDesigns)
-        .where(and(eq(studioDesigns.id, input.studioDesignId.trim()), eq(studioDesigns.ownerId, userId)))
+        .where(and(eq(studioDesigns.id, input.studioDesignId.trim()), eq(studioDesigns.ownerId, userId), isNull(studioDesigns.archivedAt)))
         .limit(1)
       if (!design) {
         throw new SponsorshipError(404, 'design_not_found', 'Linked Design Studio project not found on your account.')
@@ -718,7 +734,7 @@ export async function reviewSponsorshipApplication(
     termsModel = rawTerms as SponsorshipTermsModel
 
     if (termsModel === 'recoup_then_split') {
-      const pct = input.creatorSharePercent === undefined ? 70 : Number(input.creatorSharePercent)
+      const pct = parseStrictNumber(input.creatorSharePercent, 70)
       if (!Number.isFinite(pct) || pct < 1 || pct > 99) {
         throw new SponsorshipError(400, 'invalid_creator_share', 'Creator split share must be between 1% and 99%.')
       }
@@ -727,31 +743,26 @@ export async function reviewSponsorshipApplication(
       creatorShareBps = 10_000
     }
 
-    const promptsNum = input.approvedPrompts === undefined ? 30 : Number(input.approvedPrompts)
+    const promptsNum = parseStrictNumber(input.approvedPrompts, 30)
     if (!Number.isInteger(promptsNum) || promptsNum < 0 || promptsNum > 500) {
       throw new SponsorshipError(400, 'invalid_prompts', 'Approved Studio prompts must be an integer between 0 and 500.')
     }
     approvedPrompts = promptsNum
 
-    const finNum = input.approvedFinalizations === undefined ? 1 : Number(input.approvedFinalizations)
+    const finNum = parseStrictNumber(input.approvedFinalizations, 1)
     if (!Number.isInteger(finNum) || finNum < 0 || finNum > 10) {
       throw new SponsorshipError(400, 'invalid_finalizations', 'Approved Studio finalizations must be an integer between 0 and 10.')
     }
     approvedFinalizations = finNum
 
     coverSubmissionFee = input.coverSubmissionFee !== false
-    const feeUsd = input.estimatedSubmissionFeeUsd === undefined ? (coverSubmissionFee ? 100 : 0) : Number(input.estimatedSubmissionFeeUsd)
+    const feeUsd = parseStrictNumber(input.estimatedSubmissionFeeUsd, coverSubmissionFee ? 100 : 0)
     if (!Number.isFinite(feeUsd) || feeUsd < 0 || feeUsd > 2000) {
       throw new SponsorshipError(400, 'invalid_submission_fee', 'Estimated submission fee must be between $0 and $2,000.')
     }
     estimatedSubmissionFeeUsdCents = Math.round(feeUsd * 100)
 
-    const multRaw =
-      input.recoupMultiplierPct === undefined
-        ? termsModel === 'grant'
-          ? 100
-          : 110
-        : Number(input.recoupMultiplierPct)
+    const multRaw = parseStrictNumber(input.recoupMultiplierPct, termsModel === 'grant' ? 100 : 110)
     if (!Number.isInteger(multRaw) || multRaw < 100 || multRaw > 200) {
       throw new SponsorshipError(400, 'invalid_recoup_multiplier', 'Recoupment multiplier must be between 100% and 200%.')
     }
@@ -773,6 +784,9 @@ export async function reviewSponsorshipApplication(
     }
 
     if (decision === 'in_review') {
+      if (row.status !== 'submitted' && row.status !== 'in_review') {
+        throw new SponsorshipError(400, 'invalid_transition', `Cannot move a ${row.status} sponsorship back to in_review.`)
+      }
       const [next] = await tx
         .update(projectSponsorships)
         .set({
@@ -804,6 +818,23 @@ export async function reviewSponsorshipApplication(
         .returning()
       return next
     }
+
+    if (row.status === 'ready_to_publish') {
+      throw new SponsorshipError(
+        400,
+        'invalid_transition',
+        'Cannot re-review or overwrite terms after the creator has accepted terms and marked ready to publish.',
+      )
+    }
+
+    // If financial terms changed on an already-approved sponsorship, clear termsAcceptedAt so the creator must re-accept.
+    const termsChanged =
+      row.status === 'approved' &&
+      (row.termsModel !== termsModel ||
+        row.creatorShareBps !== creatorShareBps ||
+        row.coverSubmissionFee !== coverSubmissionFee ||
+        row.estimatedSubmissionFeeUsdCents !== estimatedSubmissionFeeUsdCents ||
+        row.recoupMultiplierPct !== recoupMultiplierPct)
 
     // Approved: idempotently grant Studio prompts + finalizations once per sponsorship
     let creditsGrantedAt = row.creditsGrantedAt
@@ -843,6 +874,7 @@ export async function reviewSponsorshipApplication(
         estimatedSubmissionFeeUsdCents,
         recoupMultiplierPct,
         creditsGrantedAt,
+        termsAcceptedAt: termsChanged ? null : row.termsAcceptedAt,
         reviewerNote,
         reviewedAt: now,
         updatedAt: now,
@@ -902,6 +934,9 @@ export async function publishSponsorship(
         validatedCollectionAddress = getAddress(input.publishedCollectionAddress.trim())
       } catch {
         throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address has an invalid checksum.')
+      }
+      if (validatedCollectionAddress === ZeroAddress) {
+        throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address cannot be the zero address.')
       }
     } else {
       throw new SponsorshipError(400, 'invalid_collection_address', 'Collection address must be a valid 0x Polygon address.')

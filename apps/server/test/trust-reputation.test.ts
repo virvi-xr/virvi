@@ -556,6 +556,26 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
       })
       expect(cleanGift.statusCode).toBe(201)
       expect(cleanGift.json().gift.reason).toBe('Great build!')
+
+      // Trial sessions cannot access interactive trust routes
+      const trialJwt = tokenFor(alice, { trial: true })
+      const trialMe = await app.inject({
+        method: 'GET',
+        url: '/api/trust/me',
+        headers: { authorization: `Bearer ${trialJwt}` },
+      })
+      expect(trialMe.statusCode).toBe(403)
+      expect(trialMe.json().error).toBe('account_session_required')
+
+      // Passing a foreign/nonexistent identityId to sync-contributions returns 404 instead of falling back
+      const foreignSync = await app.inject({
+        method: 'POST',
+        url: '/api/trust/sync-contributions',
+        headers: { authorization: `Bearer ${tokenFor(alice)}` },
+        payload: { identityId: '00000000-0000-4000-8000-000000000099' },
+      })
+      expect(foreignSync.statusCode).toBe(404)
+      expect(foreignSync.json().error).toBe('identity_not_found')
     })
   })
 })

@@ -22,7 +22,7 @@ async function requireInteractiveAccount(request: FastifyRequest, reply: Fastify
   await authenticate(request, reply)
   if (reply.sent) return
   const u = request.user
-  if (!u || u.kind !== 'account' || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+  if (!u || u.kind !== 'account' || u.guest || u.trial || u.via || u.viaApiKey || u.readOnlyKey) {
     return reply.status(403).send({
       error: 'account_session_required',
       message: 'Virvi Trust reputation actions require an interactive Virvi account session.',
@@ -110,9 +110,14 @@ export default async function trustRoutes(app: FastifyInstance) {
               ),
             )
             .limit(1)
+          if (!matched) {
+            return reply.status(404).send({
+              error: 'identity_not_found',
+              message: 'Requested Virvi Proof identity was not found on your account.',
+            })
+          }
           ident = matched
-        }
-        if (!ident) {
+        } else {
           const [fallback] = await db
             .select({ id: identities.id })
             .from(identities)

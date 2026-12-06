@@ -373,4 +373,163 @@ describe('Creator Project Sponsorships (LIV-168)', () => {
     expect(afterTerminal.statusCode).toBe(400)
     expect(afterTerminal.json().error).toBe('already_finalized')
   })
+
+  it('blocks API keys, private/ZeroAddress inputs, boolean numeric coercion, and illegal review transitions while clearing termsAcceptedAt on terms change', async () => {
+    const creator = await createUser({ name: 'Creator' })
+    const admin = await createUser({ role: 'admin', name: 'Admin' })
+    const creatorJwt = tokenFor(creator)
+    const adminJwt = tokenFor(admin)
+    const apiKeyJwt = tokenFor(creator, { viaApiKey: true })
+    const adminApiKeyJwt = tokenFor(admin, { viaApiKey: true })
+
+    // 1. API keys are rejected from sponsorship endpoints
+    const apiKeyGet = await app.inject({
+      method: 'GET',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${apiKeyJwt}` },
+    })
+    expect(apiKeyGet.statusCode).toBe(403)
+    expect(apiKeyGet.json().error).toBe('account_required')
+
+    // 2. Rejects ZeroAddress payoutWallet & localhost/private reference URLs
+    const zeroWallet = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${creatorJwt}` },
+      payload: {
+        title: 'Zero Payout',
+        concept: 'Attempting to submit a sponsorship application with a zero payout address.',
+        payoutWallet: '0x0000000000000000000000000000000000000000',
+      },
+    })
+    expect(zeroWallet.statusCode).toBe(400)
+
+    const privateRef = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${creatorJwt}` },
+      payload: {
+        title: 'Private Ref URL',
+        concept: 'Attempting to submit a sponsorship application with a loopback reference URL.',
+        referenceUrls: ['https://127.0.0.1/internal'],
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(privateRef.statusCode).toBe(400)
+    expect(privateRef.json().error).toBe('invalid_url')
+
+    // 3. Create a valid sponsorship for review/state-machine checks
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${creatorJwt}` },
+      payload: {
+        title: 'State Machine Wearable',
+        concept: 'Testing sponsorship review coercion and terms-acceptance state transitions.',
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    const spId = created.json().sponsorship.id
+
+    // Admin API key cannot review
+    const adminApiReview = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminApiKeyJwt}` },
+      payload: { decision: 'in_review' },
+    })
+    expect(adminApiReview.statusCode).toBe(403)
+
+    // Boolean & empty-string numeric fields are rejected instead of coerced to 1/0
+    const boolPrompts = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { decision: 'approved', termsModel: 'grant', approvedPrompts: true },
+    })
+    expect(boolPrompts.statusCode).toBe(400)
+    expect(boolPrompts.json().error).toBe('invalid_prompts')
+
+    const emptyFee = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { decision: 'approved', termsModel: 'grant', estimatedSubmissionFeeUsd: '' },
+    })
+    expect(emptyFee.statusCode).toBe(400)
+    expect(emptyFee.json().error).toBe('invalid_submission_fee')
+
+    // Approve -> creator accepts terms -> admin changes terms -> termsAcceptedAt is cleared!
+    const approve1 = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { decision: 'approved', termsModel: 'grant', approvedPrompts: 0, approvedFinalizations: 0 },
+    })
+    expect(approve1.statusCode).toBe(200)
+
+    const accepted = await app.inject({
+      method: 'PATCH',
+      url: `/api/sponsorships/${spId}`,
+      headers: { authorization: `Bearer ${creatorJwt}` },
+      payload: { acceptTerms: true },
+    })
+    expect(accepted.statusCode).toBe(200)
+    expect(accepted.json().sponsorship.termsAcceptedAt).toBeTruthy()
+
+    // Cannot downgrade approved -> in_review
+    const downgrade = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { decision: 'in_review' },
+    })
+    expect(downgrade.statusCode).toBe(400)
+    expect(downgrade.json().error).toBe('invalid_transition')
+
+    // Changing financial terms on approved sponsorship clears termsAcceptedAt so creator must re-accept
+    const changedTerms = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: {
+        decision: 'approved',
+        termsModel: 'recoup_then_split',
+        creatorSharePercent: 60,
+        approvedPrompts: 0,
+        approvedFinalizations: 0,
+      },
+    })
+    expect(changedTerms.statusCode).toBe(200)
+    expect(changedTerms.json().sponsorship.termsAcceptedAt).toBeNull()
+
+    // Re-accept & mark ready_to_publish -> subsequent review is blocked
+    const ready = await app.inject({
+      method: 'PATCH',
+      url: `/api/sponsorships/${spId}`,
+      headers: { authorization: `Bearer ${creatorJwt}` },
+      payload: { acceptTerms: true, markReadyToPublish: true },
+    })
+    expect(ready.statusCode).toBe(200)
+
+    const overwriteReady = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { decision: 'approved', termsModel: 'grant', approvedPrompts: 0, approvedFinalizations: 0 },
+    })
+    expect(overwriteReady.statusCode).toBe(400)
+    expect(overwriteReady.json().error).toBe('invalid_transition')
+
+    // ZeroAddress rejected on publish
+    const zeroCollection = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/publish`,
+      headers: { authorization: `Bearer ${adminJwt}` },
+      payload: { publishedCollectionAddress: '0x0000000000000000000000000000000000000000' },
+    })
+    expect(zeroCollection.statusCode).toBe(400)
+    expect(zeroCollection.json().error).toBe('invalid_collection_address')
+  })
 })
