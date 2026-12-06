@@ -129,9 +129,19 @@ def _prompt_job(job, client, design, render_fn, command, as_user, result, checke
         if fix.get('categories') is not None:  # confirms the frames wore only the selection
             result['worn'] = sorted(fix['categories'])
     saved = copy.deepcopy(state)
-    for answered in ('proposal.json', 'declined.json', 'switch.json'):  # an earlier prompt's; don't read it as this one's
-        if os.path.lexists(design / 'out' / answered):
-            os.unlink(design / 'out' / answered)
+    try:
+        out_fd = os.open(design / 'out', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        out_fd = None
+    if out_fd is not None:
+        try:
+            for answered in ('proposal.json', 'declined.json', 'switch.json'):  # an earlier prompt's; don't read it as this one's
+                try:
+                    os.unlink(answered, dir_fd=out_fd)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(out_fd)
     totals = state.totals.get(agent)
     before = Usage(**totals) if totals else None
     uploads = fetch_uploads(job, client, design)
@@ -319,23 +329,37 @@ def _chosen(pieces: list[Piece], categories) -> list[Piece]:
     return pieces if categories is None else [p for p in pieces if p.category in categories]
 
 
+EMOTE_NAME = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
 def _clipping_frames(design, kind, fix, render_fn, as_user) -> str | None:
     """Writes 16 frames of the reported emote, every piece worn, to review/clipping/<emote>/. Returns an error."""
-    out = design / 'review' / 'clipping' / fix['emote']
-    if out.exists():
-        shutil.rmtree(out)
+    emote = fix.get('emote') if isinstance(fix, dict) else None
+    if not isinstance(emote, str) or not EMOTE_NAME.fullmatch(emote):
+        return f'invalid emote name: {emote!r}'
+    review_dir = design / 'review'
+    clipping_dir = review_dir / 'clipping'
+    for parent in (review_dir, clipping_dir):
+        if os.path.lexists(parent) and (parent.is_symlink() or not parent.is_dir()):
+            os.unlink(parent)
+    out = clipping_dir / emote
+    if os.path.lexists(out):
+        if out.is_symlink() or not out.is_dir():
+            os.unlink(out)
+        else:
+            shutil.rmtree(out)
     with tempfile.TemporaryDirectory(prefix='studio-stage-') as stage:
         pieces, _, error = collect(design, kind, {}, run_checker=False, stage=Path(stage))
         pieces = _chosen(pieces, fix.get('categories'))
         if error or not pieces:
             return error or 'the design has no pieces'
         r = render_fn(_worn(pieces), {'bodyShape': fix['bodyShape'], 'outfit': fix['outfit'],
-                                      'emote': fix['emote'], 'mode': 'walk', 'sample': renderer.EMOTE_SAMPLE}, out)
+                                      'emote': emote, 'mode': 'walk', 'sample': renderer.EMOTE_SAMPLE}, out)
     if not r['ok']:
         return r['error']
     if as_user:
         import subprocess
-        subprocess.run(['chown', '-R', as_user, str(design / 'review')], check=False)
+        subprocess.run(['chown', '-R', '-h', as_user, '--', str(review_dir)], check=False)
     return None
 
 

@@ -60,7 +60,7 @@ class BadRequest(Exception):
 def normal_usage(u: dict) -> dict[str, int]:
     """Anthropic's, OpenAI's and xAI's usage shapes as input (uncached), cached input, cache writes and output."""
     def n(v) -> int:
-        return v if isinstance(v, int) and v >= 0 else 0
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
     details = u.get('input_tokens_details') or u.get('prompt_tokens_details') or {}
     cached = n(u.get('cache_read_input_tokens')) or n(details.get('cached_tokens') if isinstance(details, dict) else 0)
     written = n(u.get('cache_creation_input_tokens'))
@@ -115,7 +115,7 @@ class Meter:
             return None
         try:
             v = json.loads((self.dir / 'limit').read_text()).get('usd')
-            return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
         except (OSError, ValueError, AttributeError):
             return None
 
@@ -352,7 +352,10 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
                         out += part
                         remaining -= len(part)
                     self.rfile.readline(65536)
-            raw_len = self.headers.get('content-length')
+            cl_headers = self.headers.get_all('content-length') or []
+            if len(cl_headers) > 1:
+                raise BadRequest('duplicate content-length')
+            raw_len = cl_headers[0] if cl_headers else None
             if raw_len is None or raw_len == '':
                 return b''
             try:
@@ -397,16 +400,20 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
                 return self._refuse()
             encoding = self.headers.get('content-encoding')
             plain = body
+            decoded_upstream = False
             if refuse_body is not None:  # a body it can't decode can't be checked, so it isn't forwarded
                 decoded = _decoded(body, encoding, max_bytes=max_body_bytes)
                 if decoded is None or refuse_body(decoded):
                     return self._refuse()
                 plain = decoded
+                decoded_upstream = bool(encoding and encoding.strip().lower() != 'identity')
             elif meter is not None and encoding and encoding.strip().lower() != 'identity':
                 decoded = _decoded(body, encoding, max_bytes=max_body_bytes)
                 if decoded is None:
                     return self._refuse(400, b'{"error":"unsupported or oversized content-encoding"}')
                 plain = decoded
+                decoded_upstream = True
+            forward_body = plain if decoded_upstream else body
             charge = None
             if meter is not None:
                 if self.command in ('POST', 'PUT', 'PATCH'):
@@ -417,15 +424,16 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
                         return self._refuse(429, b'{"error":{"type":"concurrency_limit","message":"too many concurrent requests"}}')
                 elif meter.over():
                     return self._refuse(429, b'{"error":{"type":"cost_ceiling","message":"this run reached its cost ceiling"}}')
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in REQUEST_DROP}
+            drop_headers = REQUEST_DROP | ({'content-encoding'} if decoded_upstream else set())
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in drop_headers}
             headers['Host'] = up.netloc
             headers['Accept-Encoding'] = 'identity'
             headers[header] = f'Bearer {key}' if header == 'authorization' else key
-            if body or self.command in ('POST', 'PUT', 'PATCH'):
-                headers['Content-Length'] = str(len(body))
+            if forward_body or self.command in ('POST', 'PUT', 'PATCH'):
+                headers['Content-Length'] = str(len(forward_body))
             try:
                 conn = connect()
-                conn.request(self.command, (up.path.rstrip('/') + self.path) or '/', body=body or None, headers=headers)
+                conn.request(self.command, (up.path.rstrip('/') + self.path) or '/', body=forward_body or None, headers=headers)
                 resp = conn.getresponse()
             except Exception as err:  # the provider is unreachable: say so without echoing anything sent
                 if charge is not None:

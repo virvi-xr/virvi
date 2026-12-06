@@ -66,9 +66,12 @@ def server():
 
 
 def test_api_rejects_non_http_base_url():
-    for bad in ('file:///etc/passwd', 'ftp://example.com', 'javascript:alert(1)', '/relative', ''):
+    for bad in ('file:///etc/passwd', 'ftp://example.com', 'javascript:alert(1)', '/relative', '',
+                'https://user:pass@example.com', 'https://example.com\r\n'):
         with pytest.raises(ValueError):
             Api(bad, 'tok', 'd1')
+    with pytest.raises(ValueError):
+        Api('https://example.com', 'tok\r\nX-Inject: 1', 'd1')
 
 
 def test_api_never_follows_redirects(server):

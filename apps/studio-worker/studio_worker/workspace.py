@@ -37,10 +37,13 @@ def state_dir(design: Path) -> Path:
     return Path(design).with_name(Path(design).name + '-state')
 
 
-def pack(design: Path, state: Path) -> bytes:
-    """A tar.gz of design/ (the agent's files) and state/ (the worker's). Only regular files and directories go
-    in: a symlink the agent made is left out, so restoring never follows one."""
+def pack(design: Path, state: Path,
+         max_members: int = MAX_WORKSPACE_MEMBERS, max_bytes: int = MAX_WORKSPACE_BYTES) -> bytes:
+    """A tar.gz of design/ (the agent's files) and state/ (the worker's). Only single-linked regular files and
+    directories go in (within member and byte budgets): symlinks and hardlinks the agent made are left out."""
     buf = io.BytesIO()
+    member_count = 0
+    total_bytes = 0
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for prefix, root in (('design', Path(design)), ('state', Path(state))):
             for dirpath, dirnames, filenames in os.walk(root):
@@ -53,8 +56,14 @@ def pack(design: Path, state: Path) -> bytes:
                     rel = path.relative_to(root).as_posix()
                     if any(rel == d for d in NOT_SAVED):
                         continue
-                    st = path.lstat()
+                    try:
+                        st = path.lstat()
+                    except OSError:
+                        continue
                     if stat.S_ISDIR(st.st_mode):
+                        member_count += 1
+                        if member_count > max_members:
+                            raise ValueError(f'workspace exceeds {max_members} members')
                         tar.add(path, arcname=f'{prefix}/{rel}', recursive=False)
                     elif stat.S_ISREG(st.st_mode):
                         try:
@@ -62,8 +71,15 @@ def pack(design: Path, state: Path) -> bytes:
                         except OSError:
                             continue
                         with os.fdopen(fd, 'rb') as f:
-                            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                            fst = os.fstat(f.fileno())
+                            if not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1:
                                 continue
+                            member_count += 1
+                            if member_count > max_members:
+                                raise ValueError(f'workspace exceeds {max_members} members')
+                            total_bytes += max(0, fst.st_size)
+                            if total_bytes > max_bytes:
+                                raise ValueError(f'workspace exceeds {max_bytes} bytes')
                             info = tar.gettarinfo(arcname=f'{prefix}/{rel}', fileobj=f)
                             tar.addfile(info, f)
     return buf.getvalue()
@@ -80,10 +96,12 @@ def unpack(data: bytes, design: Path, state: Path,
             raise ValueError(f'workspace archive exceeds {max_members} members')
         declared_bytes = 0
         for m in members:
-            if '\\' in m.name or '\x00' in m.name:
+            if '\\' in m.name or any(ord(c) < 0x20 or ord(c) == 0x7f for c in m.name):
                 raise ValueError(f'workspace member has unsafe path: {m.name}')
+            raw_parts = m.name.rstrip('/').split('/')
             parts = PurePosixPath(m.name).parts
-            if not parts or parts[0] not in roots or any(x in ('..', '') for x in parts) or PurePosixPath(m.name).is_absolute():
+            if (not parts or parts[0] not in roots or any(x in ('..', '.', '') for x in raw_parts)
+                    or PurePosixPath(m.name).is_absolute()):
                 raise ValueError(f'workspace member outside design/ and state/: {m.name}')
             if not (m.isfile() or m.isdir()):
                 raise ValueError(f'workspace member is not a file or directory: {m.name}')

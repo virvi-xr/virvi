@@ -63,9 +63,13 @@ class ApiError(Exception):
 class Api:
     def __init__(self, base_url: str, token: str, design_id: str, backoff: float = 2.0,
                  max_binary_bytes: int = MAX_BINARY_BYTES, max_json_bytes: int = MAX_JSON_BYTES):
-        parsed = urlsplit(base_url)
-        if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+        if not isinstance(base_url, str) or any(ord(c) < 0x20 or ord(c) == 0x7f for c in base_url):
             raise ValueError('base_url must be an http or https URL')
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.username or parsed.password:
+            raise ValueError('base_url must be an http or https URL without embedded credentials')
+        if not isinstance(token, str) or any(ord(c) < 0x20 or ord(c) == 0x7f for c in token):
+            raise ValueError('token must not contain control characters')
         self.base = base_url.rstrip('/') + '/api/studio/worker'
         self._token = token
         self.design = design_id

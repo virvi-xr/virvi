@@ -540,3 +540,38 @@ def test_meter_pre_reserves_before_forwarding_under_parallel_burst(tmp_path):
         gate.set()
         srv.shutdown()
         up.shutdown()
+
+
+def test_duplicate_content_length_and_bool_usage_rejected_and_gzip_forwarded_plain(upstream, tmp_path):
+    import gzip
+    assert keyproxy.normal_usage({'input_tokens': True, 'output_tokens': False}) == {
+        'input': 0, 'cachedInput': 0, 'cacheWrite': 0, 'output': 0,
+    }
+    (tmp_path / 'limit').write_text('{"usd": true}')
+    assert keyproxy.Meter(str(tmp_path), TABLE).limit() is None
+
+    # Duplicate Content-Length headers (CL/CL smuggling) must be refused with 400
+    srv = xai(upstream)
+    try:
+        c = http.client.HTTPConnection('127.0.0.1', srv.server_address[1], timeout=5)
+        c.putrequest('POST', '/v1/responses')
+        c.putheader('Authorization', 'Bearer studio-proxy')
+        c.putheader('Content-Length', '2')
+        c.putheader('Content-Length', '2')
+        c.endheaders(b'{}')
+        resp = c.getresponse()
+        assert resp.status == 400
+        resp.read()
+        c.close()
+
+        # Allowed gzipped xAI body is forwarded decompressed without content-encoding (no parser differential)
+        plain = b'{"tools":[{"type":"function","function":{"name":"f"}}]}'
+        _, r = post(srv, {'authorization': 'Bearer studio-proxy', 'content-encoding': 'gzip'},
+                    path='/v1/responses', body=gzip.compress(plain))
+        assert r.status == 200
+        r.read()
+        assert len(Upstream.seen) == 1
+        assert Upstream.seen[0]['body'] == plain
+        assert 'content-encoding' not in Upstream.seen[0]['headers']
+    finally:
+        srv.shutdown()

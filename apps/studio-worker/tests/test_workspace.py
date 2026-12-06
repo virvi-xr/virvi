@@ -124,3 +124,28 @@ def test_unpack_rejects_root_file_and_backslash_names(tmp_path):
     bs.size = 1
     with pytest.raises(ValueError, match='unsafe path'):
         unpack(tar_with((bs, b'x')), *dirs(tmp_path / 'r2'))
+
+    ctrl = tarfile.TarInfo('design/a\nb.txt')
+    ctrl.size = 1
+    with pytest.raises(ValueError, match='unsafe path'):
+        unpack(tar_with((ctrl, b'x')), *dirs(tmp_path / 'r3'))
+
+
+def test_pack_skips_hardlinks_and_enforces_limits(tmp_path):
+    design, state = dirs(tmp_path)
+    design.mkdir(parents=True)
+    save_state(state, State())
+    secret = tmp_path / 'host_secret.txt'
+    secret.write_text('top-secret')
+    os.link(secret, design / 'linked_secret.txt')
+    (design / 'ok.txt').write_text('hello')
+
+    restored, restored_state = tmp_path / 'r/design', tmp_path / 'r/state'
+    unpack(pack(design, state), restored, restored_state)
+    assert (restored / 'ok.txt').read_text() == 'hello'
+    assert not (restored / 'linked_secret.txt').exists()
+
+    with pytest.raises(ValueError, match='bytes'):
+        pack(design, state, max_bytes=2)
+    with pytest.raises(ValueError, match='members'):
+        pack(design, state, max_members=1)

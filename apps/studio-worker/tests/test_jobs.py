@@ -1,5 +1,6 @@
-import re
 import io
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -901,3 +902,38 @@ def test_an_old_switch_request_is_not_read_again(api, tmp_path):
     (tmp_path / 'out' / 'switch.json').write_text('{"kind": "emote"}')
     result = run(api, tmp_path, prompt_job(selectedSlots=None, prompt='hm'), 'claude_stream.jsonl')
     assert 'switchKind' not in result
+
+
+def test_clipping_frames_rejects_traversal_and_never_follows_symlinks(tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    victim = outside / 'keep.txt'
+    victim.write_text('do not delete')
+    design = tmp_path / 'design'
+    design.mkdir()
+
+    # Path traversal in fix['emote'] must be rejected before touching the filesystem
+    err = jobs._clipping_frames(design, 'wearable', {'emote': '../../outside', 'bodyShape': 'male', 'outfit': 'default'},
+                                lambda *a, **kw: {'ok': True}, None)
+    assert err and 'invalid emote name' in err
+    assert victim.exists()
+
+    # Agent-planted symlink at design/review is unlinked, never followed or rmtree'd
+    os.symlink(outside, design / 'review')
+    err2 = jobs._clipping_frames(design, 'wearable', {'emote': 'wave', 'bodyShape': 'male', 'outfit': 'default'},
+                                 lambda *a, **kw: {'ok': True}, None)
+    assert err2  # no pieces, so returns error cleanly
+    assert victim.exists()
+    assert not os.path.lexists(design / 'review')
+
+
+def test_prompt_job_does_not_unlink_through_symlinked_out_dir(api, tmp_path):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    victim = outside / 'proposal.json'
+    victim.write_text('keep')
+    design = tmp_path / 'design'
+    design.mkdir()
+    os.symlink(outside, design / 'out')
+    run(api, design, prompt_job(selectedSlots=None, prompt='hi'), 'claude_stream.jsonl')
+    assert victim.exists()
