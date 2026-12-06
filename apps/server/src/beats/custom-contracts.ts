@@ -96,7 +96,22 @@ const DISPENSE_ABI = [
 
 const ETH_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
 const UINT_RE = /^\d+$/
+const MAX_UINT256 = (1n << 256n) - 1n
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CTRL_RE = /[\x00-\x1f\x7f]/g
+
+function isValidUint256String(raw: string): boolean {
+  if (!UINT_RE.test(raw) || raw.length > 78) return false
+  try {
+    return BigInt(raw) <= MAX_UINT256
+  } catch {
+    return false
+  }
+}
+
+function stripCtrl(s: string): string {
+  return s.replace(CTRL_RE, '').trim()
+}
 
 export class CustomBeatContractError extends Error {
   constructor(
@@ -273,10 +288,12 @@ function isVirviSharedBeatContract(chain: CustomBeatChain, addressLower: string)
   return false
 }
 
-function isSafeExternalFetchUrl(urlStr: string): boolean {
+function isSafeExternalFetchUrl(urlStr: string, opts: { httpsOnly?: boolean } = {}): boolean {
+  if (!urlStr || urlStr.length > 2048 || /[\x00-\x1f\x7f]/.test(urlStr)) return false
   try {
     const u = new URL(urlStr)
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    if (opts.httpsOnly ? u.protocol !== 'https:' : u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    if (u.username || u.password) return false
     const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
     if (!h || isPrivateHostname(h)) return false
     if (isIP(h) && isPrivateAddress(h)) return false
@@ -450,7 +467,7 @@ export async function inspectExternalBeatContract(
   const address = getAddress(cleanAddr)
 
   const cleanTokenId = opts.tokenId?.trim() || null
-  if (cleanTokenId !== null && !UINT_RE.test(cleanTokenId)) {
+  if (cleanTokenId !== null && !isValidUint256String(cleanTokenId)) {
     throw new CustomBeatContractError(400, 'invalid_token_id', 'Token ID must be a non-negative integer.')
   }
 
@@ -623,22 +640,24 @@ function sanitizeOverrides(raw: unknown): BeatContractMetadataOverrides {
   if (!raw || typeof raw !== 'object') return {}
   const obj = raw as Record<string, unknown>
   const out: BeatContractMetadataOverrides = {}
-  if (typeof obj.fallbackName === 'string' && obj.fallbackName.trim()) {
-    out.fallbackName = obj.fallbackName.trim().slice(0, 120)
+  if (typeof obj.fallbackName === 'string') {
+    const cleaned = stripCtrl(obj.fallbackName).slice(0, 120)
+    if (cleaned) out.fallbackName = cleaned
   }
-  if (typeof obj.fallbackDescription === 'string' && obj.fallbackDescription.trim()) {
-    out.fallbackDescription = obj.fallbackDescription.trim().slice(0, 1000)
+  if (typeof obj.fallbackDescription === 'string') {
+    const cleaned = obj.fallbackDescription.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 1000)
+    if (cleaned) out.fallbackDescription = cleaned
   }
   if (typeof obj.fallbackImageUrl === 'string' && obj.fallbackImageUrl.trim()) {
     const u = resolveIpfsUrl(obj.fallbackImageUrl.trim())
-    if (!isSafeExternalFetchUrl(u)) {
+    if (!isSafeExternalFetchUrl(u, { httpsOnly: true })) {
       throw new CustomBeatContractError(400, 'invalid_image_url', 'Fallback image URL must be a valid https:// or ipfs:// URL.')
     }
     out.fallbackImageUrl = u
   }
   if (typeof obj.externalUrl === 'string' && obj.externalUrl.trim()) {
     const u = obj.externalUrl.trim()
-    if (!isSafeExternalFetchUrl(u)) {
+    if (!isSafeExternalFetchUrl(u, { httpsOnly: true })) {
       throw new CustomBeatContractError(400, 'invalid_url', 'External URL must be a valid https:// URL.')
     }
     out.externalUrl = u
@@ -677,6 +696,13 @@ function formatContractRow(
 }
 
 export async function listCustomBeatContractsForUser(userId: string) {
+  if (!UUID_RE.test(userId)) {
+    return {
+      virviMinterAddress: virviMinterAddress(),
+      supportedMintSignatures: SUPPORTED_MINT_SIGNATURES,
+      contracts: [],
+    }
+  }
   const rows = await db
     .select()
     .from(beatContracts)
@@ -824,7 +850,7 @@ export async function importCustomBeatContract(
     typeof input.defaultTokenId === 'string' && input.defaultTokenId.trim()
       ? input.defaultTokenId.trim()
       : null
-  if (defaultTokenId !== null && !UINT_RE.test(defaultTokenId)) {
+  if (defaultTokenId !== null && !isValidUint256String(defaultTokenId)) {
     throw new CustomBeatContractError(400, 'invalid_token_id', 'Default token ID must be a non-negative integer.')
   }
 
@@ -844,25 +870,6 @@ export async function importCustomBeatContract(
     ownershipSignature: input.ownershipSignature,
   })
 
-  // Enforce global uniqueness for delegated-mint contracts (and per-vault uniqueness for vault_transfer)
-  const existingOwners = await db
-    .select({ id: beatContracts.id, ownerUserId: beatContracts.ownerUserId, distributionMode: beatContracts.distributionMode, vaultWallet: beatContracts.vaultWallet })
-    .from(beatContracts)
-    .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, inspected.address.toLowerCase()), ne(beatContracts.ownerUserId, userId)))
-  for (const other of existingOwners) {
-    if (
-      distributionMode === 'delegated_mint' ||
-      other.distributionMode === 'delegated_mint' ||
-      (vaultWalletRaw && other.vaultWallet?.toLowerCase() === getAddress(vaultWalletRaw).toLowerCase())
-    ) {
-      throw new CustomBeatContractError(
-        409,
-        'contract_owned_by_another_account',
-        'This contract is already connected to another Virvi account.',
-      )
-    }
-  }
-
   const mintSigRaw =
     typeof input.mintFunctionSignature === 'string' && input.mintFunctionSignature.trim()
       ? input.mintFunctionSignature.trim()
@@ -879,10 +886,8 @@ export async function importCustomBeatContract(
     }
   }
 
-  const displayName =
-    typeof input.name === 'string' && input.name.trim().length >= 2
-      ? input.name.trim().slice(0, 120)
-      : inspected.name
+  const cleanedInputName = typeof input.name === 'string' ? stripCtrl(input.name) : ''
+  const displayName = cleanedInputName.length >= 2 ? cleanedInputName.slice(0, 120) : stripCtrl(inspected.name) || 'Imported Contract'
 
   const overrides = sanitizeOverrides(input.metadataOverrides)
   const delegationVerified =
@@ -890,50 +895,75 @@ export async function importCustomBeatContract(
       ? inspected.delegation.minterRoleGranted === true
       : inspected.delegation.vaultApproved === true
 
+  const addressLower = inspected.address.toLowerCase()
+  const normalizedVault = vaultWalletRaw ? getAddress(vaultWalletRaw) : null
   const now = new Date()
-  const [created] = await db
-    .insert(beatContracts)
-    .values({
-      ownerUserId: userId,
-      chain,
-      address: inspected.address,
-      addressLower: inspected.address.toLowerCase(),
-      name: displayName,
-      symbol: inspected.symbol,
-      origin: inspected.origin,
-      standard: inspected.standard,
-      distributionMode,
-      mintFunctionSignature: distributionMode === 'delegated_mint' ? mintSigRaw : null,
-      vaultWallet: vaultWalletRaw ? getAddress(vaultWalletRaw) : null,
-      defaultTokenId,
-      capabilities: inspected.capabilities,
-      metadataOverrides: overrides,
-      delegationVerified,
-      delegationCheckedAt: now,
-      lastError: null,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: [beatContracts.ownerUserId, beatContracts.chain, beatContracts.addressLower],
-      set: {
+  const created = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`beat_contract:${chain}:${addressLower}`}))`)
+    // Enforce global uniqueness for delegated-mint contracts (and per-vault uniqueness for vault_transfer)
+    const existingOwners = await tx
+      .select({ id: beatContracts.id, ownerUserId: beatContracts.ownerUserId, distributionMode: beatContracts.distributionMode, vaultWallet: beatContracts.vaultWallet })
+      .from(beatContracts)
+      .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, addressLower), ne(beatContracts.ownerUserId, userId)))
+    for (const other of existingOwners) {
+      if (
+        distributionMode === 'delegated_mint' ||
+        other.distributionMode === 'delegated_mint' ||
+        (normalizedVault && other.vaultWallet?.toLowerCase() === normalizedVault.toLowerCase())
+      ) {
+        throw new CustomBeatContractError(
+          409,
+          'contract_owned_by_another_account',
+          'This contract is already connected to another Virvi account.',
+        )
+      }
+    }
+
+    const [row] = await tx
+      .insert(beatContracts)
+      .values({
+        ownerUserId: userId,
+        chain,
+        address: inspected.address,
+        addressLower,
         name: displayName,
         symbol: inspected.symbol,
         origin: inspected.origin,
         standard: inspected.standard,
         distributionMode,
         mintFunctionSignature: distributionMode === 'delegated_mint' ? mintSigRaw : null,
-        vaultWallet: vaultWalletRaw ? getAddress(vaultWalletRaw) : null,
+        vaultWallet: normalizedVault,
         defaultTokenId,
         capabilities: inspected.capabilities,
         metadataOverrides: overrides,
         delegationVerified,
         delegationCheckedAt: now,
         lastError: null,
+        createdAt: now,
         updatedAt: now,
-      },
-    })
-    .returning()
+      })
+      .onConflictDoUpdate({
+        target: [beatContracts.ownerUserId, beatContracts.chain, beatContracts.addressLower],
+        set: {
+          name: displayName,
+          symbol: inspected.symbol,
+          origin: inspected.origin,
+          standard: inspected.standard,
+          distributionMode,
+          mintFunctionSignature: distributionMode === 'delegated_mint' ? mintSigRaw : null,
+          vaultWallet: normalizedVault,
+          defaultTokenId,
+          capabilities: inspected.capabilities,
+          metadataOverrides: overrides,
+          delegationVerified,
+          delegationCheckedAt: now,
+          lastError: null,
+          updatedAt: now,
+        },
+      })
+      .returning()
+    return row
+  })
 
   return formatContractRow(created, 0)
 }
@@ -942,7 +972,7 @@ export async function verifyCustomBeatContractDelegation(
   userId: string,
   contractId: string,
 ): Promise<{ contract: BeatContractView; inspection: ContractInspectionResult }> {
-  if (!UUID_RE.test(contractId)) {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(contractId)) {
     throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
   }
   const [row] = await db
@@ -977,7 +1007,7 @@ export async function verifyCustomBeatContractDelegation(
           : 'Vault wallet has not approved Virvi dispenser via setApprovalForAll yet.',
       updatedAt: now,
     })
-    .where(eq(beatContracts.id, row.id))
+    .where(and(eq(beatContracts.id, row.id), eq(beatContracts.ownerUserId, userId)))
     .returning()
 
   return {
@@ -999,7 +1029,7 @@ export async function updateCustomBeatContract(
     ownershipSignature?: unknown
   },
 ): Promise<BeatContractView> {
-  if (!UUID_RE.test(contractId)) {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(contractId)) {
     throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
   }
   const [row] = await db
@@ -1014,45 +1044,97 @@ export async function updateCustomBeatContract(
   const patch: Partial<typeof beatContracts.$inferInsert> = { updatedAt: new Date() }
   let delegationChanged = false
 
-  if (typeof input.name === 'string' && input.name.trim().length >= 2) {
-    patch.name = input.name.trim().slice(0, 120)
+  if (typeof input.name === 'string') {
+    const cleaned = stripCtrl(input.name)
+    if (cleaned.length >= 2) patch.name = cleaned.slice(0, 120)
   }
   if (input.defaultTokenId !== undefined) {
     if (input.defaultTokenId === null || input.defaultTokenId === '') {
       patch.defaultTokenId = null
-    } else if (typeof input.defaultTokenId === 'string' && UINT_RE.test(input.defaultTokenId.trim())) {
+    } else if (typeof input.defaultTokenId === 'string' && isValidUint256String(input.defaultTokenId.trim())) {
       patch.defaultTokenId = input.defaultTokenId.trim()
     } else {
       throw new CustomBeatContractError(400, 'invalid_token_id', 'Default token ID must be a non-negative integer.')
     }
   }
+
+  const nextMode: CustomBeatDistributionMode =
+    input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer'
+      ? input.distributionMode
+      : row.distributionMode
+  if (nextMode !== row.distributionMode) {
+    delegationChanged = true
+    patch.distributionMode = nextMode
+  }
+
+  let nextVault = row.vaultWallet
+  let vaultChanged = false
   if (input.vaultWallet !== undefined) {
     if (input.vaultWallet === null || input.vaultWallet === '') {
       if (row.vaultWallet !== null) delegationChanged = true
+      nextVault = null
       patch.vaultWallet = null
     } else if (typeof input.vaultWallet === 'string' && ETH_ADDR_RE.test(input.vaultWallet.trim())) {
-      const nextVault = getAddress(input.vaultWallet.trim())
-      if (nextVault.toLowerCase() !== row.vaultWallet?.toLowerCase()) {
-        await assertContractOwnershipProof({
-          userId,
-          chain: row.chain,
-          contractAddress: row.address,
-          distributionMode: 'vault_transfer',
-          expectedOwnerAddress: null,
-          vaultWallet: nextVault,
-          ownershipSignature: input.ownershipSignature,
-        })
+      const normalized = getAddress(input.vaultWallet.trim())
+      if (normalized.toLowerCase() !== row.vaultWallet?.toLowerCase()) {
+        vaultChanged = true
         delegationChanged = true
       }
-      patch.vaultWallet = nextVault
+      nextVault = normalized
+      patch.vaultWallet = normalized
     } else {
       throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet must be a valid 0x address.')
     }
   }
-  if (input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer') {
-    if (input.distributionMode !== row.distributionMode) delegationChanged = true
-    patch.distributionMode = input.distributionMode
+
+  // Switching to or remaining in vault_transfer requires a verified vault wallet
+  if (nextMode === 'vault_transfer' && !nextVault) {
+    throw new CustomBeatContractError(
+      400,
+      'vault_wallet_required',
+      'Provide the holder wallet address that owns the pre-minted tokens for vault transfer mode.',
+    )
   }
+  if (vaultChanged && nextVault) {
+    await assertContractOwnershipProof({
+      userId,
+      chain: row.chain,
+      contractAddress: row.address,
+      distributionMode: 'vault_transfer',
+      expectedOwnerAddress: null,
+      vaultWallet: nextVault,
+      ownershipSignature: input.ownershipSignature,
+    })
+  } else if (nextMode === 'vault_transfer' && row.distributionMode !== 'vault_transfer' && nextVault) {
+    await assertContractOwnershipProof({
+      userId,
+      chain: row.chain,
+      contractAddress: row.address,
+      distributionMode: 'vault_transfer',
+      expectedOwnerAddress: null,
+      vaultWallet: nextVault,
+      ownershipSignature: input.ownershipSignature,
+    })
+  }
+
+  // Switching from vault_transfer to delegated_mint MUST prove control of the contract's on-chain owner()
+  // so a token holder cannot escalate into delegated minting on someone else's contract.
+  if (nextMode === 'delegated_mint' && row.distributionMode !== 'delegated_mint') {
+    const inspected = await inspectExternalBeatContract(row.chain, row.address, {
+      tokenId: patch.defaultTokenId !== undefined ? patch.defaultTokenId : row.defaultTokenId,
+      vaultWallet: nextVault,
+    })
+    await assertContractOwnershipProof({
+      userId,
+      chain: row.chain,
+      contractAddress: row.address,
+      distributionMode: 'delegated_mint',
+      expectedOwnerAddress: inspected.ownerAddress,
+      vaultWallet: null,
+      ownershipSignature: input.ownershipSignature,
+    })
+  }
+
   if (input.mintFunctionSignature !== undefined) {
     if (input.mintFunctionSignature === null || input.mintFunctionSignature === '') {
       if (row.mintFunctionSignature !== null) delegationChanged = true
@@ -1077,42 +1159,71 @@ export async function updateCustomBeatContract(
     patch.metadataOverrides = sanitizeOverrides(input.metadataOverrides)
   }
 
-  const [updated] = await db
-    .update(beatContracts)
-    .set(patch)
-    .where(eq(beatContracts.id, row.id))
-    .returning()
+  const updated = await db.transaction(async (tx) => {
+    if (nextMode !== row.distributionMode || vaultChanged) {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`beat_contract:${row.chain}:${row.addressLower}`}))`)
+      const existingOwners = await tx
+        .select({ id: beatContracts.id, distributionMode: beatContracts.distributionMode, vaultWallet: beatContracts.vaultWallet })
+        .from(beatContracts)
+        .where(and(eq(beatContracts.chain, row.chain), eq(beatContracts.addressLower, row.addressLower), ne(beatContracts.ownerUserId, userId)))
+      for (const other of existingOwners) {
+        if (
+          nextMode === 'delegated_mint' ||
+          other.distributionMode === 'delegated_mint' ||
+          (nextVault && other.vaultWallet?.toLowerCase() === nextVault.toLowerCase())
+        ) {
+          throw new CustomBeatContractError(
+            409,
+            'contract_owned_by_another_account',
+            'This contract is already connected to another Virvi account.',
+          )
+        }
+      }
+    }
+    const [saved] = await tx
+      .update(beatContracts)
+      .set(patch)
+      .where(and(eq(beatContracts.id, row.id), eq(beatContracts.ownerUserId, userId)))
+      .returning()
+    if (!saved) {
+      throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
+    }
+    return saved
+  })
 
   return formatContractRow(updated, 0)
 }
 
 export async function deleteCustomBeatContract(userId: string, contractId: string): Promise<void> {
-  if (!UUID_RE.test(contractId)) {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(contractId)) {
     throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
   }
-  const [row] = await db
-    .select({ id: beatContracts.id })
-    .from(beatContracts)
-    .where(and(eq(beatContracts.id, contractId), eq(beatContracts.ownerUserId, userId)))
-    .limit(1)
-  if (!row) {
-    throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
-  }
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`beat_contract_delete:${contractId}`}))`)
+    const [row] = await tx
+      .select({ id: beatContracts.id })
+      .from(beatContracts)
+      .where(and(eq(beatContracts.id, contractId), eq(beatContracts.ownerUserId, userId)))
+      .limit(1)
+    if (!row) {
+      throw new CustomBeatContractError(404, 'contract_not_found', 'Imported contract not found.')
+    }
 
-  const [inUse] = await db
-    .select({ id: beats.id })
-    .from(beats)
-    .where(and(eq(beats.customContractId, row.id), inArray(beats.status, ['paid', 'live'])))
-    .limit(1)
-  if (inUse) {
-    throw new CustomBeatContractError(
-      409,
-      'contract_in_use',
-      'This contract is attached to an active or paid BEAT event and cannot be removed right now.',
-    )
-  }
+    const [inUse] = await tx
+      .select({ id: beats.id })
+      .from(beats)
+      .where(and(eq(beats.customContractId, row.id), inArray(beats.status, ['paid', 'live'])))
+      .limit(1)
+    if (inUse) {
+      throw new CustomBeatContractError(
+        409,
+        'contract_in_use',
+        'This contract is attached to an active or paid BEAT event and cannot be removed right now.',
+      )
+    }
 
-  await db.delete(beatContracts).where(eq(beatContracts.id, row.id))
+    await tx.delete(beatContracts).where(and(eq(beatContracts.id, row.id), eq(beatContracts.ownerUserId, userId)))
+  })
 }
 
 /**
@@ -1495,7 +1606,7 @@ export function prepareBrandedBeatDeploy(input: {
             throw new CustomBeatContractError(400, 'invalid_chain', 'Chain must be polygon, base, or polygon-amoy.')
           })()
 
-  const collectionName = typeof input.collectionName === 'string' ? input.collectionName.trim() : ''
+  const collectionName = typeof input.collectionName === 'string' ? stripCtrl(input.collectionName) : ''
   const collectionSymbol = typeof input.collectionSymbol === 'string' ? input.collectionSymbol.trim().toUpperCase() : ''
   if (!collectionName || Buffer.byteLength(collectionName, 'utf8') > 64) {
     throw new CustomBeatContractError(400, 'invalid_name', 'Collection name must be 1 to 64 bytes.')
@@ -1545,8 +1656,18 @@ export function prepareBrandedBeatDeploy(input: {
     : `${config.publicUrl.replace(/\/+$/, '')}/api/beats/metadata/${chain}/`
   const rawBase = typeof input.baseUri === 'string' && input.baseUri.trim() ? input.baseUri.trim() : defaultBase
   const baseUri = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
-  if (!/^(https?:\/\/|ipfs:\/\/)/i.test(baseUri)) {
-    throw new CustomBeatContractError(400, 'invalid_base_uri', 'Base URI must start with https://, http://, or ipfs://.')
+  if (baseUri.length > 512 || /[\x00-\x1f\x7f\s]/.test(baseUri) || !/^(https?:\/\/|ipfs:\/\/)/i.test(baseUri)) {
+    throw new CustomBeatContractError(400, 'invalid_base_uri', 'Base URI must be a valid https://, http://, or ipfs:// URI (max 512 chars).')
+  }
+  if (/^https?:\/\//i.test(baseUri)) {
+    try {
+      const parsed = new URL(baseUri)
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+        throw new Error('bad')
+      }
+    } catch {
+      throw new CustomBeatContractError(400, 'invalid_base_uri', 'Base URI must be a valid https://, http://, or ipfs:// URI (max 512 chars).')
+    }
   }
 
   const encodedArgs = AbiCoder.defaultAbiCoder().encode(
@@ -1626,38 +1747,63 @@ export async function registerDeployedBrandedBeat(
     ownershipSignature: input.ownershipSignature,
   })
 
-  const [takenByOther] = await db
-    .select({ id: beatContracts.id })
-    .from(beatContracts)
-    .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, inspected.address.toLowerCase()), ne(beatContracts.ownerUserId, userId)))
-    .limit(1)
-  if (takenByOther) {
-    throw new CustomBeatContractError(
-      409,
-      'contract_owned_by_another_account',
-      'This branded contract is already registered to another Virvi account.',
-    )
-  }
-
   const now = new Date()
-  const label =
-    typeof input.name === 'string' && input.name.trim()
-      ? input.name.trim().slice(0, 80)
-      : inspected.name
+  const cleanedLabel = typeof input.name === 'string' ? stripCtrl(input.name) : ''
+  const label = cleanedLabel ? cleanedLabel.slice(0, 80) : stripCtrl(inspected.name) || 'Branded BEAT'
 
   const delegationVerified = inspected.delegation.minterRoleGranted === true
-
   const addressLower = inspected.address.toLowerCase()
-  const [existing] = await db
-    .select()
-    .from(beatContracts)
-    .where(and(eq(beatContracts.ownerUserId, userId), eq(beatContracts.chain, chain), eq(beatContracts.addressLower, addressLower)))
-    .limit(1)
 
-  if (existing) {
-    const [updated] = await db
-      .update(beatContracts)
-      .set({
+  const saved = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`beat_contract:${chain}:${addressLower}`}))`)
+    const [takenByOther] = await tx
+      .select({ id: beatContracts.id })
+      .from(beatContracts)
+      .where(and(eq(beatContracts.chain, chain), eq(beatContracts.addressLower, addressLower), ne(beatContracts.ownerUserId, userId)))
+      .limit(1)
+    if (takenByOther) {
+      throw new CustomBeatContractError(
+        409,
+        'contract_owned_by_another_account',
+        'This branded contract is already registered to another Virvi account.',
+      )
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(beatContracts)
+      .where(and(eq(beatContracts.ownerUserId, userId), eq(beatContracts.chain, chain), eq(beatContracts.addressLower, addressLower)))
+      .limit(1)
+
+    if (existing) {
+      const [updated] = await tx
+        .update(beatContracts)
+        .set({
+          address: inspected.address,
+          addressLower,
+          name: label,
+          symbol: inspected.symbol,
+          origin: 'virvi_branded',
+          standard: 'erc1155',
+          distributionMode: 'delegated_mint',
+          mintFunctionSignature: 'mintTo(uint256,address[])',
+          capabilities: inspected.capabilities,
+          metadataOverrides: sanitizeOverrides(input.metadataOverrides ?? existing.metadataOverrides),
+          delegationVerified,
+          delegationCheckedAt: now,
+          lastError: delegationVerified ? null : 'MINTER_ROLE is not currently granted to Virvi’s minter address.',
+          updatedAt: now,
+        })
+        .where(and(eq(beatContracts.id, existing.id), eq(beatContracts.ownerUserId, userId)))
+        .returning()
+      return updated
+    }
+
+    const [created] = await tx
+      .insert(beatContracts)
+      .values({
+        ownerUserId: userId,
+        chain,
         address: inspected.address,
         addressLower,
         name: label,
@@ -1666,42 +1812,19 @@ export async function registerDeployedBrandedBeat(
         standard: 'erc1155',
         distributionMode: 'delegated_mint',
         mintFunctionSignature: 'mintTo(uint256,address[])',
+        vaultWallet: null,
+        defaultTokenId: null,
         capabilities: inspected.capabilities,
-        metadataOverrides: sanitizeOverrides(input.metadataOverrides ?? existing.metadataOverrides),
+        metadataOverrides: sanitizeOverrides(input.metadataOverrides),
         delegationVerified,
         delegationCheckedAt: now,
         lastError: delegationVerified ? null : 'MINTER_ROLE is not currently granted to Virvi’s minter address.',
-        updatedAt: now,
       })
-      .where(eq(beatContracts.id, existing.id))
       .returning()
-    return formatContractRow(updated, 0)
-  }
+    return created
+  })
 
-  const [created] = await db
-    .insert(beatContracts)
-    .values({
-      ownerUserId: userId,
-      chain,
-      address: inspected.address,
-      addressLower,
-      name: label,
-      symbol: inspected.symbol,
-      origin: 'virvi_branded',
-      standard: 'erc1155',
-      distributionMode: 'delegated_mint',
-      mintFunctionSignature: 'mintTo(uint256,address[])',
-      vaultWallet: null,
-      defaultTokenId: null,
-      capabilities: inspected.capabilities,
-      metadataOverrides: sanitizeOverrides(input.metadataOverrides),
-      delegationVerified,
-      delegationCheckedAt: now,
-      lastError: delegationVerified ? null : 'MINTER_ROLE is not currently granted to Virvi’s minter address.',
-    })
-    .returning()
-
-  return formatContractRow(created, 0)
+  return formatContractRow(saved, 0)
 }
 
 /**
@@ -1709,7 +1832,7 @@ export async function registerDeployedBrandedBeat(
  * (LIV-247 customer independence: organizers can pin these files and call `setBaseURI("ipfs://.../")` anytime).
  */
 export async function exportContractMetadataBundle(userId: string, contractId: string) {
-  if (!UUID_RE.test(contractId)) {
+  if (!UUID_RE.test(userId) || !UUID_RE.test(contractId)) {
     throw new CustomBeatContractError(404, 'contract_not_found', 'Contract not found.')
   }
   const [cc] = await db

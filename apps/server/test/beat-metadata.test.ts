@@ -178,4 +178,14 @@ describe('BEAT public metadata (LIV-11)', () => {
     expect((await meta('polygon-amoy', '1.json')).statusCode).toBe(404)
     expect((await meta('polygon-amoy', 'contract.json')).statusCode).toBe(404)
   })
+
+  it('enforces chain isolation on both shared and contract-scoped metadata endpoints', async () => {
+    const customAddr = '0x4444444444444444444444444444444444444444'
+    await seed({ chain: 'polygon-amoy', tokenId: 1, contractAddress: customAddr })
+    // Shared /base/1.json must NOT leak a polygon-amoy BEAT
+    expect((await meta('base', '1.json')).statusCode).toBe(404)
+    // Contract-scoped endpoint on the wrong chain must NOT leak another chain's BEAT
+    expect((await get(`/api/beats/metadata/polygon/${customAddr}/1.json`)).statusCode).toBe(404)
+    expect((await get(`/api/beats/metadata/polygon-amoy/${customAddr}/1.json`)).statusCode).toBe(200)
+  })
 })

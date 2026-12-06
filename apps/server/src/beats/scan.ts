@@ -62,8 +62,15 @@ const badCode = () => new BeatError(400, 'bad_code', "That isn't a wallet, a .et
 
 /** Who a scanned or typed code is: a wallet (and the account it signs in to), a .eth name's wallet, or a pass's account. */
 async function identify(code: unknown, now: Date): Promise<{ wallet: string | null; name: string | null; owner?: { userId: string }; pass: boolean }> {
-  const walletOwner = async (wallet: string) => (await db.select({ userId: userAuthMethods.userId }).from(userAuthMethods)
-    .where(and(eq(userAuthMethods.type, 'wallet'), eq(userAuthMethods.identifier, wallet))).limit(1))[0]
+  const walletOwner = async (wallet: string) => {
+    const rows = await db
+      .select({ userId: userAuthMethods.userId, metadata: userAuthMethods.metadata })
+      .from(userAuthMethods)
+      .where(and(eq(userAuthMethods.type, 'wallet'), eq(userAuthMethods.identifier, wallet)))
+      .limit(5)
+    const verified = rows.find((r) => (r.metadata as { verified?: boolean } | null)?.verified === true)
+    return verified ? { userId: verified.userId } : undefined
+  }
   const wallet = walletFromScan(code)
   if (wallet) return { wallet, name: null, owner: await walletOwner(wallet), pass: false }
   const name = nameFromScan(code)

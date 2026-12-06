@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
-import { beatClaims, beats, beatScenes, mediaAssets, sceneCollaborators } from '../src/db/schema.js'
+import { beatClaims, beats, beatScenes, mediaAssets, sceneCollaborators, userAuthMethods } from '../src/db/schema.js'
 import { nameFromScan, walletFromScan } from '../src/beats/scan.js'
 import { ensResolver } from '../src/beats/recipient.js'
 import { resetDb } from './helpers/db.js'
@@ -190,5 +190,22 @@ describe('POST /api/beats/:beatId/scan', () => {
     expect(res.statusCode).toBe(200)
     expect(res.json().svg).toMatch(/^<svg/)
     expect(res.json().refreshInMs).toBeLessThanOrEqual(60_000)
+  })
+
+  it('does not attribute a scanned wallet claim to an account with an unverified wallet auth method', async () => {
+    const b = await seed()
+    const wallet = randomWallet()
+    const attacker = await createUser()
+    await db.insert(userAuthMethods).values({
+      userId: attacker.id,
+      type: 'wallet',
+      identifier: wallet.toLowerCase(),
+      metadata: { verified: false },
+    })
+    const res = await scan(b.id, wallet)
+    expect(res.statusCode, res.body).toBe(200)
+    const [claim] = await db.select().from(beatClaims).where(eq(beatClaims.beatId, b.id))
+    expect(claim.wallet).toBe(wallet.toLowerCase())
+    expect(claim.userId).toBeNull()
   })
 })

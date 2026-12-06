@@ -19,9 +19,14 @@ import {
  * Customer-owned & imported external attendance token contract routes (LIV-247 Phase 1).
  */
 export default async function beatContractsRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const requireFullAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via) {
       return reply.status(403).send({
         error: 'account_required',
         message: 'Sign in with a full Virvi account to connect custom attendance token contracts.',

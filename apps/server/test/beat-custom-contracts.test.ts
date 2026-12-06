@@ -459,4 +459,128 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       else process.env.BEAT_MINTER_KEY = prevKey
     }
   })
+
+  it('blocks vault_transfer -> delegated_mint privilege escalation, enforces vault/URL/uint256 validation, and sets private no-store', async () => {
+    const holder = await createUser({ displayName: 'Token Holder' })
+    const holderWallet = Wallet.createRandom().address
+    const trueOwnerWallet = Wallet.createRandom().address
+    await db.insert(userAuthMethods).values({
+      userId: holder.id,
+      type: 'wallet',
+      identifier: holderWallet.toLowerCase(),
+      metadata: { verified: true },
+    })
+    const holderJwt = tokenFor(holder)
+
+    setBeatContractInspectorForTest(async (chain, address) =>
+      makeExternalInspection({
+        chain,
+        address,
+        ownerAddress: trueOwnerWallet,
+        delegation: { minterRoleGranted: true, vaultApproved: true, vaultTokenBalance: '5' },
+      }),
+    )
+
+    // 1. Holder legitimately imports contract in vault_transfer mode using their own holderWallet
+    const imported = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: {
+        chain: 'polygon',
+        address: MEMENTO_ADDR,
+        distributionMode: 'vault_transfer',
+        vaultWallet: holderWallet,
+        defaultTokenId: '1',
+      },
+    })
+    expect(imported.statusCode).toBe(201)
+    expect(imported.headers['cache-control']).toBe('private, no-store')
+    const contractId = imported.json().contract.id
+
+    // 2. Holder attempts to escalate from vault_transfer -> delegated_mint without owning trueOwnerWallet
+    const escalate = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${contractId}`,
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: {
+        distributionMode: 'delegated_mint',
+        mintFunctionSignature: 'mint(address,uint256,uint256,bytes)',
+      },
+    })
+    expect(escalate.statusCode).toBe(403)
+    expect(escalate.json().error).toBe('ownership_proof_required')
+
+    // 3. Clearing vaultWallet while staying in vault_transfer mode is rejected
+    const clearVault = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${contractId}`,
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: { vaultWallet: null },
+    })
+    expect(clearVault.statusCode).toBe(400)
+    expect(clearVault.json().error).toBe('vault_wallet_required')
+
+    // 4. Rejects uint256 overflow tokenId, http:// and credentialed override URLs
+    const overflowId = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${contractId}`,
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: { defaultTokenId: (1n << 256n).toString() },
+    })
+    expect(overflowId.statusCode).toBe(400)
+    expect(overflowId.json().error).toBe('invalid_token_id')
+
+    const httpImg = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${contractId}`,
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: { metadataOverrides: { fallbackImageUrl: 'http://cdn.example/img.png' } },
+    })
+    expect(httpImg.statusCode).toBe(400)
+    expect(httpImg.json().error).toBe('invalid_image_url')
+
+    const credUrl = await app.inject({
+      method: 'PATCH',
+      url: `/api/beats/contracts/${contractId}`,
+      headers: { authorization: `Bearer ${holderJwt}` },
+      payload: { metadataOverrides: { externalUrl: 'https://user:pass@evil.example/a' } },
+    })
+    expect(credUrl.statusCode).toBe(400)
+    expect(credUrl.json().error).toBe('invalid_url')
+
+    // 5. GET /api/beats/contracts sends private, no-store
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${holderJwt}` },
+    })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    // 6. deploy-prepare rejects credentialed or oversized baseUri
+    const { config } = await import('../src/config.js')
+    const prevCfgKey = config.beats.minterKey
+    if (!config.beats.minterKey) {
+      config.beats.minterKey = '0x0000000000000000000000000000000000000000000000000000000000000001'
+    }
+    try {
+      const badBase = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/deploy-prepare',
+        headers: { authorization: `Bearer ${holderJwt}` },
+        payload: {
+          chain: 'polygon',
+          collectionName: 'Test Event',
+          collectionSymbol: 'TEST',
+          adminAddress: holderWallet,
+          baseUri: 'https://user:pass@evil.example/meta/',
+        },
+      })
+      expect(badBase.statusCode).toBe(400)
+      expect(badBase.json().error).toBe('invalid_base_uri')
+    } finally {
+      config.beats.minterKey = prevCfgKey
+    }
+  })
 })

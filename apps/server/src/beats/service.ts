@@ -575,7 +575,7 @@ async function resolveCustomContract(
   let externalTokenId: string | null = null
   if (externalTokenIdRaw !== undefined && externalTokenIdRaw !== null && String(externalTokenIdRaw).trim() !== '') {
     const raw = String(externalTokenIdRaw).trim()
-    if (!UINT_STR.test(raw)) {
+    if (!UINT_STR.test(raw) || raw.length > 78 || BigInt(raw) > (1n << 256n) - 1n) {
       throw new BeatError(400, 'bad_custom_contract', 'Token ID must be a non-negative integer.')
     }
     externalTokenId = raw

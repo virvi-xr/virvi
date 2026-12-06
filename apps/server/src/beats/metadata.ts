@@ -115,26 +115,32 @@ export function buildTokenMetadataJson(
 
 export async function tokenMetadata(chain: BeatChain | 'base', id: bigint, contractAddress?: string) {
   const idText = id.toString()
+  if (!contractAddress && chain === 'base') return null
   const conds = [
     or(inArray(beats.status, SHOWN), isNotNull(beats.createdOnChainTx), isNotNull(beats.createdOnChainAt)),
     or(sql`${beats.tokenId} = ${idText}::bigint`, eq(beats.externalTokenId, idText)),
   ]
   if (contractAddress) {
     conds.push(sql`lower(${beats.contractAddress}) = ${contractAddress.toLowerCase()}`)
-  } else if (chain !== 'base') {
-    conds.push(eq(beats.chain, chain))
+  } else {
+    conds.push(eq(beats.chain, chain as BeatChain))
   }
-  const [b] = await db.select().from(beats).where(and(...conds)).limit(1)
-  if (!b) return null
-  const [media, cc] = await Promise.all([
-    b.imageUrl || !b.imageMediaId ? Promise.resolve(null) : db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, b.imageMediaId), columns: { publicUrl: true } }),
-    b.customContractId ? db.select().from(beatContracts).where(eq(beatContracts.id, b.customContractId)).limit(1).then((r) => r[0] ?? null) : Promise.resolve(null),
-  ])
-  return buildTokenMetadataJson(b, {
-    mediaUrl: media?.publicUrl ?? null,
-    chainLabel: chainLabelOf(cc?.chain ?? b.chain),
-    overrides: cc?.metadataOverrides ?? null,
-  })
+  const rows = await db.select().from(beats).where(and(...conds)).limit(10)
+  for (const b of rows) {
+    const [media, cc] = await Promise.all([
+      b.imageUrl || !b.imageMediaId ? Promise.resolve(null) : db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, b.imageMediaId), columns: { publicUrl: true } }),
+      b.customContractId ? db.select().from(beatContracts).where(eq(beatContracts.id, b.customContractId)).limit(1).then((r) => r[0] ?? null) : Promise.resolve(null),
+    ])
+    // Enforce chain scoping for contract-scoped metadata so a contract address on one chain never leaks another chain's BEAT
+    const effectiveChain = cc?.chain ?? b.chain
+    if (effectiveChain !== chain) continue
+    return buildTokenMetadataJson(b, {
+      mediaUrl: media?.publicUrl ?? null,
+      chainLabel: chainLabelOf(effectiveChain),
+      overrides: cc?.metadataOverrides ?? null,
+    })
+  }
+  return null
 }
 
 /** ERC-7572 collection metadata (standards M3). Supports customer-owned branded collections when `contract` is provided. */
