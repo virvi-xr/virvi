@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
+import { noteSuspension, resetSuspensions } from '../src/auth/suspensions.js'
 import { sceneRoles, sceneElements, sceneElementInstances, sceneCollaborators, scenePresets, scenes, users } from '../src/db/schema.js'
 import { createVenue, createBooking, addGrant, revokeGrant } from '../src/venues/service.js'
 import { resetDb } from './helpers/db.js'
@@ -333,5 +334,33 @@ describe('VirviSceneRoom auth', () => {
     const r = await c.joinOrCreate('virvi_scene', { sceneId: scene.id, sessionToken: tokenFor(cohost), clientType: 'host' })
     await watcher.waitFor('host_joined')
     r.leave()
+  })
+
+  it('rejects malformed UUIDs in WS messages cleanly and blocks mid-session suspended users', async () => {
+    const s = await scene()
+    const owner = await joinScene(gs.url, s.scene.id, tokenFor(s.owner))
+    await owner.waitFor('scene_preset_update')
+
+    // Malformed UUIDs return not_found cleanly instead of Postgres 22P02
+    owner.room.send('scene_change_preset', { presetId: 'not-a-uuid' })
+    expect((await owner.waitFor('virvi_error')).code).toBe('not_found')
+
+    owner.room.send('scene_preset_update', update('not-a-uuid', { liveSrc: 'x' }))
+    expect((await owner.waitFor('virvi_error')).code).toBe('not_found')
+
+    owner.room.send('transform_draft', { sk: 'not-a-uuid', element: 'video', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } })
+    expect((await owner.waitFor('virvi_error')).code).toBe('not_found')
+
+    // Suspending the connected owner mid-session immediately strips scene edit rights
+    await db.update(users).set({ suspendedAt: new Date(), suspendedReason: 'abuse' }).where(eq(users.id, s.owner.id))
+    noteSuspension(s.owner.id, true)
+    owner.room.send('scene_preset_update', update(s.screen.id, { liveSrc: 'https://suspended/x.m3u8' }))
+    expect((await owner.waitFor('virvi_error')).code).toBe('forbidden')
+
+    // Cold suspension cache on fresh join treats suspended user as anonymous
+    resetSuspensions()
+    const fresh = await joinScene(gs.url, s.scene.id, tokenFor(s.owner))
+    expect((await fresh.waitFor('auth_status')).authenticated).toBe(false)
+    resetSuspensions()
   })
 })

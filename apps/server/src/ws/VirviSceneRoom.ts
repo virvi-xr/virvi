@@ -23,11 +23,12 @@ import {
 import { dispatchPlatformCallbacks } from '../integrations/platform-hooks.js'
 import { config } from '../config.js'
 import { verifySessionToken, type SessionClaims } from '../auth/tokens.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { pairingActive, pairingLive } from '../hyperfy/pairing.js'
 import { deviceActive, deviceLive } from '../ar/devices.js'
 import { ANONYMOUS, type Actor } from '../auth/actor.js'
-import { checkedActor } from '../auth/admin.js'
+import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { runClickRules, withRuleClickElement, withRuleClicks } from '../rules/rules.js'
 import { elementChanged } from '../routes/scenes.js'
 import { checkState, deleteSceneState, getSceneState, setSceneState, stateWritesFor, STATE_ERROR_MESSAGES } from '../scenes/state.js'
@@ -187,6 +188,7 @@ export class VirviSceneRoom extends Room {
   }
 
   async onAuth(_client: Client, options: JoinOptions): Promise<Actor> {
+    await freshSuspensions()
     const claims = verifySessionToken(options?.sessionToken)
     // A blocked wallet's pass or session is refused outright (LIV-11 reissue)
     if (await claimsWalletBlocked(claims)) throw new Error('wallet_blocked')
@@ -222,19 +224,28 @@ export class VirviSceneRoom extends Room {
 
     // ── Scene pass renewal: a fresh pass for the same user and this scene extends the session ──
     this.onMessage('auth_renew', async (client: Client, message: any) => {
-      const claims = verifySessionToken(message?.sessionToken)
       const actor = client.auth as Actor
+      let claims: SessionClaims | null
+      let suspended: boolean
       let blocked: boolean
       let revoked: boolean
       try {
+        await freshSuspensions()
+        claims = verifySessionToken(message?.sessionToken)
+        suspended = isSuspended(actor?.userId) || isSuspended(claims?.id)
         // A wallet blocked since the join (LIV-11 reissue): the connection ends at this renewal
-        blocked = await claimsWalletBlocked(claims)
-        revoked = !blocked && await VirviSceneRoom.linkedPassRevoked(claims)
+        blocked = !suspended && await claimsWalletBlocked(claims)
+        revoked = !suspended && !blocked && await VirviSceneRoom.linkedPassRevoked(claims)
       } catch (err) {
         // M-9: a database error is never a silent lapse: the client is told to try again, and retries with a backoff
         // (core Virvi.ts); the pass it holds keeps working until it expires
         console.error('[VirviSceneRoom] auth_renew check failed:', err instanceof Error ? err.message : err)
         client.send('virvi_error', { code: 'auth_unavailable', messageType: 'auth_renew' })
+        return
+      }
+      if (suspended) {
+        client.send('virvi_error', { code: 'account_suspended', messageType: 'auth_renew' })
+        client.leave(4003)
         return
       }
       if (blocked) {
@@ -773,13 +784,22 @@ export class VirviSceneRoom extends Room {
   private async getAccess(client: Client): Promise<SceneAccess> {
     const passExp = this.passExpiry.get(client.sessionId)
     if (passExp !== undefined && Date.now() >= passExp) return this.lookupAccess(ANONYMOUS)
+    // LIV-34: a user suspended mid-session loses all scene access without waiting for disconnect.
+    await freshSuspensions().catch(() => {})
+    const currentActor = client.auth as Actor | undefined
+    if (isSuspended(currentActor?.userId)) return this.lookupAccess(ANONYMOUS)
     // A revoked pairing or headset (or an ended shared session) ends the session's access within the 10 s live cache.
     const link = this.linkedPass.get(client.sessionId)
     if (link && !(await (link.via === 'ar' ? deviceLive(link.id) : pairingLive(link.id)))) return this.lookupAccess(ANONYMOUS)
     const cached = this.accessCache.get(client.sessionId)
     if (cached && Date.now() - cached.at < VirviSceneRoom.ACCESS_TTL_MS) return cached.access
     const generation = this.accessGeneration
-    const access = await this.lookupAccess(client.auth as Actor)
+    let actor = client.auth as Actor
+    if (actor?.role === 'admin' && !(await isVirviAdmin(actor.userId))) {
+      actor = { ...actor, role: 'viewer' }
+      client.auth = actor
+    }
+    const access = await this.lookupAccess(actor)
     // A venue event during the lookup may have made this result stale: use it once, don't cache it.
     if (generation === this.accessGeneration) this.accessCache.set(client.sessionId, { access, at: Date.now() })
     return access

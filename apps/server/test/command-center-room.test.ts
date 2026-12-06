@@ -1,8 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createRequire } from 'node:module'
 import { Client } from 'colyseus.js'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { events, eventSceneLinks } from '../src/db/schema.js'
+import { events, eventSceneLinks, users } from '../src/db/schema.js'
+import { noteSuspension, resetSuspensions } from '../src/auth/suspensions.js'
 import { VirviCommandCenterRoom } from '../src/ws/VirviCommandCenterRoom.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, createScene, tokenFor } from './helpers/factories.js'
@@ -90,5 +92,32 @@ describe('VirviCommandCenterRoom cross_world_update', () => {
     const o = await join(url, event.id, tokenFor(a))
     o.room.send('cross_world_update', { action: { presetId: 'x' } })
     expect((await o.waitFor('cross_world_dispatched')).targetScenes).toEqual([mine.id])
+  })
+
+  it('blocks suspended users even on a cold cache and revokes demoted admins mid-session', async () => {
+    const owner = await createUser()
+    const admin = await createUser({ role: 'admin' })
+    const [event] = await db.insert(events).values({ ownerId: owner.id, name: 'Live' }).returning()
+
+    // Cold suspension cache: DB suspension still blocks join
+    await db.update(users).set({ suspendedAt: new Date(), suspendedReason: 'abuse' }).where(eq(users.id, owner.id))
+    resetSuspensions()
+    await expect(join(url, event.id, tokenFor(owner))).rejects.toThrow()
+    await db.update(users).set({ suspendedAt: null, suspendedReason: null }).where(eq(users.id, owner.id))
+    resetSuspensions()
+
+    // Admin demoted while connected immediately loses cross_world_update rights
+    const a = await join(url, event.id, tokenFor(admin))
+    await db.update(users).set({ role: 'creator' }).where(eq(users.id, admin.id))
+    a.room.send('cross_world_update', { action: { presetId: 'z' } })
+    expect((await a.waitFor('virvi_error')).code).toBe('forbidden')
+
+    // Owner suspended while connected is rejected on cross_world_update
+    const o = await join(url, event.id, tokenFor(owner))
+    await db.update(users).set({ suspendedAt: new Date(), suspendedReason: 'spam' }).where(eq(users.id, owner.id))
+    noteSuspension(owner.id, true)
+    o.room.send('cross_world_update', { action: { presetId: 'z' } })
+    expect((await o.waitFor('virvi_error')).code).toBe('account_suspended')
+    resetSuspensions()
   })
 })

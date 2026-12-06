@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneElementInstances, sceneElements, scenePresets, scenes, venues } from '../db/schema.js'
 import { canWriteElement, diffKeys, hasScope, tenantMayChangeItem, tenantMayPlace, type SceneAccess, type SceneScope } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
 
 /** The element/instance ids the guard authorized; the room must act on these, not re-derive them. */
 export interface GuardTarget {
@@ -59,7 +60,7 @@ export async function authorizeVideoControl(access: SceneAccess, sceneId: string
   const live = liveScope(access, 'screens')
   if (!live.ok || access.level !== 'grant') return live
   // Crew may only drive rentable screens in their own booking preset.
-  const el = typeof elementId === 'string' && elementId ? await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } }) : undefined
+  const el = isUuid(elementId) ? await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } }) : undefined
   if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
   const rentable = access.booking!.rentableElementIds
   if (el.presetId !== access.booking!.bookingPresetId) return FORBIDDEN
@@ -81,7 +82,7 @@ export async function authorizeSceneMessage(access: SceneAccess, sceneId: string
       return hasScope(access, 'moderation') ? OK_BROADCAST : FORBIDDEN
     case 'scene_change_preset': {
       const presetId = message?.presetId || message?.id
-      const preset = presetId && (await db.query.scenePresets.findFirst({ where: eq(scenePresets.id, presetId) }))
+      const preset = isUuid(presetId) ? await db.query.scenePresets.findFirst({ where: eq(scenePresets.id, presetId) }) : undefined
       if (!preset || preset.sceneId !== sceneId) return NOT_FOUND
       const live = liveScope(access, 'presets')
       if (!live.ok || access.level !== 'grant') return live
@@ -95,7 +96,7 @@ export async function authorizeSceneMessage(access: SceneAccess, sceneId: string
       if (!hasScope(access, 'scene.edit') && access.level !== 'tenant') return FORBIDDEN
       // Same lookup as the instance case of scene_preset_update; any preset of this scene is fine.
       const sk = message?.sk
-      if (typeof sk !== 'string' || !sk) return NOT_FOUND
+      if (!isUuid(sk)) return NOT_FOUND
       const inst = await db.query.sceneElementInstances.findFirst({
         where: eq(sceneElementInstances.id, sk),
         with: { element: { with: { preset: true } } },
@@ -129,6 +130,7 @@ async function authorizePresetUpdate(access: SceneAccess, sceneId: string, messa
     const instanceId = isInstance ? instanceData?.sk || instanceData?.id || id : null
     const elementId = isInstance ? instanceData?.elementId || elementData?.sk || elementData?.id : elementData?.sk || elementData?.id || id
     if (instanceId && action !== 'create') {
+      if (!isUuid(instanceId)) return NOT_FOUND
       const inst = await db.query.sceneElementInstances.findFirst({
         where: eq(sceneElementInstances.id, instanceId),
         with: { element: { with: { preset: true } } },
@@ -137,7 +139,7 @@ async function authorizePresetUpdate(access: SceneAccess, sceneId: string, messa
       if (!inst || inst.element.preset.sceneId !== sceneId) return NOT_FOUND
       return { ok: true, broadcast: await isActive(sceneId, inst.element.presetId), target: { instanceId: inst.id } }
     }
-    if (!elementId) return NOT_FOUND
+    if (!isUuid(elementId)) return NOT_FOUND
     const el = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } })
     if (!el && isDelete) return OK_BROADCAST
     if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
@@ -145,7 +147,7 @@ async function authorizePresetUpdate(access: SceneAccess, sceneId: string, messa
   }
 
   const elementId = elementData?.sk || elementData?.id || id
-  if (!elementId) return NOT_FOUND
+  if (!isUuid(elementId)) return NOT_FOUND
   const el = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } })
   if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
   const data = (elementData ?? {}) as Record<string, unknown>
@@ -175,14 +177,14 @@ async function authorizeTenantUpdate(access: SceneAccess, sceneId: string, messa
   if (isInstance) {
     if (action === 'create') {
       const elementId = instanceData?.elementId || elementData?.sk || elementData?.id
-      if (!elementId) return NOT_FOUND
+      if (!isUuid(elementId)) return NOT_FOUND
       const el = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } })
       if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
       if (!tenantMayPlace(access, instanceData?.position, instanceData?.parent)) return OUTSIDE
       return { ok: true, broadcast: await isActive(sceneId, el.presetId), target: { elementId: el.id } }
     }
     const instanceId = instanceData?.sk || instanceData?.id || id
-    if (!instanceId) return NOT_FOUND
+    if (!isUuid(instanceId)) return NOT_FOUND
     const inst = await db.query.sceneElementInstances.findFirst({ where: eq(sceneElementInstances.id, instanceId), with: { element: { with: { preset: true } } } })
     if (!inst || inst.element.preset.sceneId !== sceneId) return NOT_FOUND
     if (!tenantMayPlace(access, inst.position, inst.parentInstanceId)) return OUTSIDE
@@ -192,7 +194,7 @@ async function authorizeTenantUpdate(access: SceneAccess, sceneId: string, messa
   }
   if (action !== 'update' && !DELETE_ACTIONS.has(action)) return FORBIDDEN
   const elementId = elementData?.sk || elementData?.id || id
-  if (!elementId) return NOT_FOUND
+  if (!isUuid(elementId)) return NOT_FOUND
   const el = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } })
   if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
   if (!tenantMayChangeItem(access, await copiesOf(el.id))) return OUTSIDE

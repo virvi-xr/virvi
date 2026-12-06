@@ -18,9 +18,10 @@ import { db } from '../db/connection.js'
 import { events, eventSceneLinks } from '../db/schema.js'
 import { dispatchCrossWorldAction, eventWorldsStatus } from '../realtime/cross-world.js'
 import { verifySessionToken } from '../auth/tokens.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { type Actor } from '../auth/actor.js'
-import { checkedActor } from '../auth/admin.js'
+import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { accessibleSceneIds } from '../routes/command-center.js'
 
@@ -37,6 +38,7 @@ export class VirviCommandCenterRoom extends Room {
   private statusInterval: ReturnType<typeof setInterval> | null = null
 
   async onAuth(_client: Client, options: JoinOptions): Promise<Actor> {
+    await freshSuspensions()
     const claims = verifySessionToken(options?.sessionToken)
     if (await claimsWalletBlocked(claims)) throw new Error('Unauthorized') // a blocked wallet (LIV-11 reissue)
     const actor = await checkedActor(claims) // an admin claim is checked against the database
@@ -64,11 +66,25 @@ export class VirviCommandCenterRoom extends Room {
       }
 
       try {
-        // Same rule as POST /api/command-center/:eventId/broadcast: event owner or admin.
+        await freshSuspensions()
+        if (isSuspended(actor.userId)) {
+          client.send('virvi_error', { code: 'account_suspended', messageType: 'cross_world_update' })
+          client.leave(4003)
+          return
+        }
+        const isAdmin = actor.role === 'admin' && (await isVirviAdmin(actor.userId))
+        const effectiveActor: Actor = isAdmin ? actor : actor.role === 'admin' ? { ...actor, role: 'viewer' } : actor
+        if (actor.role === 'admin' && !isAdmin) client.auth = effectiveActor
+
+        // Same rule as POST /api/command-center/:eventId/broadcast: event owner or live DB admin.
         const event = await db.query.events.findFirst({ where: eq(events.id, this.eventId), columns: { ownerId: true } })
-        if (!event || (event.ownerId !== actor.userId && actor.role !== 'admin')) {
+        if (!event || (event.ownerId !== actor.userId && !isAdmin)) {
           return client.send('virvi_error', { code: 'forbidden', messageType: 'cross_world_update' })
         }
+
+        const msg = message && typeof message === 'object' ? (message as Record<string, unknown>) : {}
+        const rawAction = msg.action ?? msg.data
+        const action = rawAction && typeof rawAction === 'object' && !Array.isArray(rawAction) ? (rawAction as Record<string, unknown>) : {}
 
         // Get all scenes linked to this event
         const links = await db
@@ -76,12 +92,11 @@ export class VirviCommandCenterRoom extends Room {
           .from(eventSceneLinks)
           .where(eq(eventSceneLinks.eventId, this.eventId))
 
-        let sceneIds = await accessibleSceneIds(actor, links.map((l) => l.sceneId))
-        if (Array.isArray(message.targetScenes)) {
-          const allowed = new Set(message.targetScenes.filter((id: unknown): id is string => typeof id === 'string'))
+        let sceneIds = await accessibleSceneIds(effectiveActor, links.map((l) => l.sceneId))
+        if (Array.isArray(msg.targetScenes)) {
+          const allowed = new Set(msg.targetScenes.filter((id: unknown): id is string => typeof id === 'string'))
           sceneIds = sceneIds.filter((id) => allowed.has(id))
         }
-        const action = (message.action || message.data || {}) as Record<string, unknown>
 
         // Fan out to live Colyseus VirviSceneRooms (DCL, Hyperfy, AR) via the venue bus
         // AND to HTTP platform callbacks (Second Life / custom webhooks).

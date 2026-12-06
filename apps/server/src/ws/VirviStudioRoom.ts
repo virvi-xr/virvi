@@ -16,6 +16,7 @@ import { db } from '../db/connection.js'
 import { studioDesigns } from '../db/schema.js'
 import { config } from '../config.js'
 import { verifySessionToken } from '../auth/tokens.js'
+import { freshSuspensions } from '../auth/suspensions.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { type Actor } from '../auth/actor.js'
 import { checkedActor } from '../auth/admin.js'
@@ -37,6 +38,7 @@ export class VirviStudioRoom extends Room {
   private relay: ((e: StudioEvent) => void) | null = null
 
   async onAuth(_client: Client, options: JoinOptions): Promise<Actor> {
+    await freshSuspensions()
     const claims = verifySessionToken(options?.sessionToken)
     if (await claimsWalletBlocked(claims)) throw new Error('Unauthorized') // a blocked wallet (LIV-11 reissue)
     const actor = await checkedActor(claims)
