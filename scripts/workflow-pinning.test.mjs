@@ -58,3 +58,41 @@ test('every workflow declares explicit top-level permissions and job timeouts', 
     )
   }
 })
+
+test('no workflow interpolates ${{ ... }} expressions directly inside run: shell blocks', () => {
+  const files = listWorkflowFiles()
+  const unsafe = []
+  for (const file of files) {
+    const lines = readFileSync(join(WORKFLOWS_DIR, file), 'utf8').split(/\r?\n/)
+    let inRunBlock = false
+    let runIndent = 0
+    lines.forEach((line, idx) => {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) return
+      const indent = line.length - line.trimStart().length
+      if (inRunBlock && indent <= runIndent) {
+        inRunBlock = false
+      }
+      const singleRun = line.match(/^(\s*)(?:-\s*)?run:\s*(.*)$/)
+      if (singleRun) {
+        const body = singleRun[2].trim()
+        if (body === '|' || body === '>' || body === '|-' || body === '>-') {
+          inRunBlock = true
+          runIndent = singleRun[1].length
+        } else if (body.includes('${{')) {
+          unsafe.push(`${file}:${idx + 1} -> ${body}`)
+        }
+        return
+      }
+      if (inRunBlock && line.includes('${{')) {
+        unsafe.push(`${file}:${idx + 1} -> ${trimmed}`)
+      }
+    })
+  }
+  assert.deepEqual(
+    unsafe,
+    [],
+    `Found GitHub Actions expressions inside run: shell blocks (pass via env: instead):\n${unsafe.join('\n')}`,
+  )
+})
+

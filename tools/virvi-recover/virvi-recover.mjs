@@ -16,14 +16,14 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only. Copyright Livication LLC. Source: https://github.com/virvi-xr/virvi
 
-import { readFileSync, mkdirSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
+import { readFileSync, mkdirSync, writeFileSync, existsSync, lstatSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** This tool's release (GitHub release virvi-recover-v<version>); bump it with every change. */
-export const TOOL_VERSION = '1.1.1'
+export const TOOL_VERSION = '1.1.2'
 export const FORMAT = 'virvi-account-export'
 export const KNOWN_VERSION = 1
 export const MAX_ZIP_ENTRIES = 10_000
@@ -43,15 +43,20 @@ export function isSafeEntryPath(name) {
 /** The zip's files, path to bytes. Stored and deflated entries; not ZIP64 or encrypted ones. */
 export function readZip(buf, { maxEntries = MAX_ZIP_ENTRIES, maxBytes = MAX_UNCOMPRESSED_BYTES } = {}) {
   if (buf.length < 22) throw new RecoverError("That isn't a zip file.")
-  // The end of central directory record: the last PK\x05\x06 within the final 64 KB + 22 bytes
+  // The end of central directory record: the last PK\x05\x06 whose comment reaches the end of the file
   let eocd = -1
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+    if (buf.readUInt32LE(i) === 0x06054b50 && i + 22 + buf.readUInt16LE(i + 20) === buf.length) {
+      eocd = i
+      break
+    }
   }
   if (eocd < 0) throw new RecoverError("That isn't a zip file.")
   const count = buf.readUInt16LE(eocd + 10)
+  const cdSize = buf.readUInt32LE(eocd + 12)
   let p = buf.readUInt32LE(eocd + 16)
-  if (count === 0xffff || p === 0xffffffff) throw new RecoverError('That zip is in ZIP64 form, which this tool does not read. Unzip it with your computer and zip it again.')
+  if (count === 0xffff || cdSize === 0xffffffff || p === 0xffffffff) throw new RecoverError('That zip is in ZIP64 form, which this tool does not read. Unzip it with your computer and zip it again.')
+  if (p + cdSize > eocd) throw new RecoverError('The zip is damaged: its file list is broken.')
   if (count > maxEntries) throw new RecoverError(`That zip has more than ${maxEntries} entries, which this tool refuses to read.`, 1)
   const files = new Map()
   let totalBytes = 0
@@ -65,6 +70,9 @@ export function readZip(buf, { maxEntries = MAX_ZIP_ENTRIES, maxBytes = MAX_UNCO
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
     const local = buf.readUInt32LE(p + 42)
+    if (compressed === 0xffffffff || size === 0xffffffff || local === 0xffffffff) {
+      throw new RecoverError('That zip is in ZIP64 form, which this tool does not read. Unzip it with your computer and zip it again.')
+    }
     if (p + 46 + nameLen + extraLen + commentLen > buf.length) throw new RecoverError('The zip is damaged: its file list is broken.')
     const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8')
     p += 46 + nameLen + extraLen + commentLen
@@ -102,16 +110,38 @@ export function verify(files) {
   if (!m) return { problems: ["There's no manifest.json: this isn't a Virvi export, or it was unzipped and zipped without it."], manifest: null }
   let manifest
   try { manifest = JSON.parse(m.toString('utf8')) } catch { return { problems: ["manifest.json isn't readable."], manifest: null } }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    return { problems: ["manifest.json isn't a valid JSON object."], manifest: null }
+  }
   if (manifest.format !== FORMAT) problems.push(`manifest.json says it's "${manifest.format}", not a Virvi account export.`)
-  if (typeof manifest.version !== 'number') problems.push('manifest.json has no version.')
+  if (!Number.isInteger(manifest.version) || manifest.version < 1) problems.push('manifest.json has no valid version.')
   else if (manifest.version > KNOWN_VERSION) problems.push(`This export is version ${manifest.version}; this tool knows version ${KNOWN_VERSION}. Get the newest tool.`)
+  if (!Array.isArray(manifest.files)) {
+    problems.push('manifest.json has no files list.')
+    return { problems, manifest }
+  }
   const listed = new Set()
-  for (const f of Array.isArray(manifest.files) ? manifest.files : []) {
+  for (const f of manifest.files) {
+    if (!f || typeof f !== 'object' || typeof f.path !== 'string') {
+      problems.push('manifest.json contains an invalid file entry.')
+      continue
+    }
+    if (!isSafeEntryPath(f.path) || f.path === 'manifest.json') {
+      problems.push(`Unsafe manifest entry path: ${f.path}`)
+      continue
+    }
+    if (listed.has(f.path)) {
+      problems.push(`Duplicate manifest entry: ${f.path}`)
+      continue
+    }
     listed.add(f.path)
     const b = files.get(f.path)
     if (!b) { problems.push(`Missing: ${f.path}`); continue }
-    if (b.length !== f.bytes) problems.push(`Wrong size: ${f.path} (${b.length} bytes, the manifest says ${f.bytes})`)
-    else if (sha256(b) !== f.sha256) problems.push(`Changed or damaged: ${f.path} (its SHA-256 doesn't match)`)
+    if (!Number.isInteger(f.bytes) || f.bytes < 0 || b.length !== f.bytes) {
+      problems.push(`Wrong size: ${f.path} (${b.length} bytes, the manifest says ${f.bytes})`)
+    } else if (typeof f.sha256 !== 'string' || sha256(b) !== f.sha256) {
+      problems.push(`Changed or damaged: ${f.path} (its SHA-256 doesn't match)`)
+    }
   }
   for (const path of files.keys()) if (path !== 'manifest.json' && !listed.has(path)) problems.push(`Not in the manifest (added later?): ${path}`)
   return { problems, manifest }
@@ -194,11 +224,23 @@ export function extract(files, dir) {
     throw new RecoverError(`Refusing ${dir}: destination folder is not a real directory.`, 1)
   }
   const plan = []
+  const seenLower = new Set()
+  const parentDirs = new Set()
   for (const [path, bytes] of files) {
     if (!isSafeEntryPath(path)) throw new RecoverError(`Refusing ${path}: it would land outside ${root}.`, 1)
+    const lower = path.toLowerCase()
+    if (seenLower.has(lower)) throw new RecoverError(`Refusing ${path}: collides with another file name.`, 1)
+    seenLower.add(lower)
+    const parts = path.split('/')
+    for (let i = 1; i < parts.length; i++) parentDirs.add(parts.slice(0, i).join('/').toLowerCase())
     const to = resolve(root, path)
     if (!to.startsWith(root + sep)) throw new RecoverError(`Refusing ${path}: it would land outside ${root}.`, 1)
     plan.push([path, to, bytes])
+  }
+  for (const [path] of plan) {
+    if (parentDirs.has(path.toLowerCase())) {
+      throw new RecoverError(`Refusing ${path}: conflicts with a folder of the same name.`, 1)
+    }
   }
   for (const [path, to, bytes] of plan) {
     const parts = path.split('/')
@@ -222,11 +264,18 @@ export function extract(files, dir) {
 
 // ── The command line ──
 
-const fmt = (iso) => (iso ? new Date(iso).toISOString().replace('T', ' ').replace(/:\d\d\.\d{3}Z$/, ' UTC') : '?')
+const fmt = (iso) => {
+  if (!iso) return '?'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '?' : d.toISOString().replace('T', ' ').replace(/:\d\d\.\d{3}Z$/, ' UTC')
+}
 
 function load(path) {
   if (!path) throw new RecoverError('Name the export zip, for example: node virvi-recover.mjs verify virvi-export.zip')
   if (!existsSync(path)) throw new RecoverError(`There's no file at ${path}.`)
+  const st = statSync(path)
+  if (!st.isFile()) throw new RecoverError(`${path} is not a regular file.`)
+  if (st.size > MAX_UNCOMPRESSED_BYTES) throw new RecoverError(`That zip exceeds this tool's ${MAX_UNCOMPRESSED_BYTES}-byte limit.`, 1)
   return readZip(readFileSync(path))
 }
 

@@ -34,19 +34,26 @@ jobs:
 
       - name: Build settings
         id: args
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_WSS_URL: ${{ vars.NEXT_PUBLIC_WSS_URL }}
+          NEXT_PUBLIC_DOCS_URL: ${{ vars.NEXT_PUBLIC_DOCS_URL }}
+          NEXT_PUBLIC_DISCORD_URL: ${{ vars.NEXT_PUBLIC_DISCORD_URL }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
         run: |
           echo "release=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          delim="ARGS_$(openssl rand -hex 8)"
           {
-            echo 'list<<ARGS'
-            echo "NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}"
-            echo "NEXT_PUBLIC_WSS_URL=${{ vars.NEXT_PUBLIC_WSS_URL }}"
-            echo "NEXT_PUBLIC_DOCS_URL=${{ vars.NEXT_PUBLIC_DOCS_URL }}"
-            echo "NEXT_PUBLIC_DISCORD_URL=${{ vars.NEXT_PUBLIC_DISCORD_URL }}"
-            echo "NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}"
-            echo "NEXT_PUBLIC_RELEASE=${GITHUB_SHA::12}"
-            echo "VIRVI_COMMIT=${GITHUB_SHA}"
-            echo "VIRVI_BUILD_URL=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo 'ARGS'
+            echo "list<<${delim}"
+            printf 'NEXT_PUBLIC_API_URL=%s\n' "$NEXT_PUBLIC_API_URL"
+            printf 'NEXT_PUBLIC_WSS_URL=%s\n' "$NEXT_PUBLIC_WSS_URL"
+            printf 'NEXT_PUBLIC_DOCS_URL=%s\n' "$NEXT_PUBLIC_DOCS_URL"
+            printf 'NEXT_PUBLIC_DISCORD_URL=%s\n' "$NEXT_PUBLIC_DISCORD_URL"
+            printf 'NEXT_PUBLIC_TURNSTILE_SITE_KEY=%s\n' "$NEXT_PUBLIC_TURNSTILE_SITE_KEY"
+            printf 'NEXT_PUBLIC_RELEASE=%s\n' "${GITHUB_SHA::12}"
+            printf 'VIRVI_COMMIT=%s\n' "${GITHUB_SHA}"
+            printf 'VIRVI_BUILD_URL=%s/%s/actions/runs/%s\n' "${GITHUB_SERVER_URL}" "${GITHUB_REPOSITORY}" "${GITHUB_RUN_ID}"
+            echo "${delim}"
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -83,11 +90,11 @@ jobs:
 
       # Two builds of one commit must give the same website files, or nobody could check them
       - name: Rebuild from scratch and compare
+        env:
+          BUILD_ARGS_LIST: ${{ steps.args.outputs.list }}
         run: |
           args=()
-          while IFS= read -r kv; do [ -n "$kv" ] && args+=(--build-arg "$kv"); done <<'ARGS'
-          ${{ steps.args.outputs.list }}
-          ARGS
+          while IFS= read -r kv; do [ -n "$kv" ] && args+=(--build-arg "$kv"); done <<< "$BUILD_ARGS_LIST"
           docker buildx build --no-cache --load --target builder "${args[@]}" -t rebuild .
           cid=$(docker create rebuild)
           docker cp "$cid:/app/apps/web/out/release-manifest.json" rebuilt-manifest.json
@@ -108,7 +115,9 @@ jobs:
           path: release-manifest.json
 
       - name: Promote verified image to main
-        run: docker buildx imagetools create --tag "${IMAGE}:main" "${IMAGE}@${{ steps.push.outputs.digest }}"
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: docker buildx imagetools create --tag "${IMAGE}:main" "${IMAGE}@${IMAGE_DIGEST}"
 
   # Release notes on Discord for every push to main (scripts/release-notes.mjs): the date, the release as /transparency
   # names it, and the push's commits. The webhook is the DISCORD_RELEASE_WEBHOOK secret; without it this does nothing.
