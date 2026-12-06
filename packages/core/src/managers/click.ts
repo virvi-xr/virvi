@@ -1,7 +1,7 @@
 import type { EntityHandle, Vec3, VirviPlatformAdapter } from '@virvixr/shared'
 
 /**
- * Click actions on placed items (LIV-126), as old VLM's ClickEvent.service ran them: open a link (Decentraland asks
+ * Click actions on placed items (LIV-126), matching legacy ClickEvent.service behavior: open a link (Decentraland asks
  * first), play a sound, move the player, or teleport. An instance's own action wins unless its type is NONE.
  * STREAM was never defined, so it does nothing.
  */
@@ -24,11 +24,15 @@ export function effectiveClick(own: unknown, element: unknown): Click | null {
   return e && typeOf(e) !== NONE ? e : null
 }
 
-/** An http(s) address, trimmed; anything else (javascript:, a bare name) is no action. No URL class in the scene runtime. */
+const SAFE_HTTP_URL = /^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
+const TELEPORT_DEST = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i
+const URL_MAX = 2000
+
+/** An http(s) address, trimmed; anything else (javascript:, credentials, control chars) is no action. No URL class in the scene runtime. */
 const httpUrl = (v: unknown): string | null => {
   if (typeof v !== 'string') return null
   const t = v.trim()
-  return /^https?:\/\/[^\s/?#]+[^\s]*$/i.test(t) ? t : null
+  return t.length <= URL_MAX && SAFE_HTTP_URL.test(t) ? t : null
 }
 
 const vec = (v: unknown): Vec3 | null => {
@@ -57,8 +61,8 @@ export function clickRun(click: Click | null, adapter: VirviPlatformAdapter, ent
       return () => adapter.movePlayer(position, target)
     }
     case TELEPORT: {
-      const to = typeof click!.teleportTo === 'string' ? click!.teleportTo.trim() : ''
-      return to ? () => adapter.teleportPlayer(to) : null
+      const to = typeof click!.teleportTo === 'string' ? click!.teleportTo.replace(/\s+/g, '') : ''
+      return TELEPORT_DEST.test(to) ? () => adapter.teleportPlayer(to.toLowerCase()) : null
     }
     default:
       return null

@@ -750,22 +750,28 @@ export class DclAdapter implements VirviPlatformAdapter {
   // ---------------------------------------------------------------------------
 
   async openUrl(url: string): Promise<void> {
+    const trimmed = typeof url === 'string' ? url.trim() : ''
+    if (!trimmed || trimmed.length > 2000 || !/^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(trimmed)) {
+      return
+    }
     try {
       const { openExternalUrl } = await import(
         '~system/RestrictedActions' as any
       )
-      openExternalUrl({ url })
+      openExternalUrl({ url: trimmed })
     } catch {
       // Not available outside DCL runtime
     }
   }
 
   async teleportPlayer(destination: string): Promise<void> {
+    const clean = typeof destination === 'string' ? destination.replace(/\s+/g, '').toLowerCase() : ''
+    if (!/^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/.test(clean)) return
     try {
       const { requestTeleport } = await import(
         '~system/UserActionModule' as any
       )
-      requestTeleport({ destination })
+      requestTeleport({ destination: clean })
     } catch {
       // Not available outside DCL runtime
     }

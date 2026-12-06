@@ -18,9 +18,11 @@ export function streamerLive(streams: Array<{ identity?: unknown }> | null | und
   return !!streams?.some((s) => typeof s?.identity === 'string' && s.identity.endsWith('-streamer'))
 }
 
+const ZONE_REALM_HOST = /^https?:\/\/(?:[^/?#:@\s]+\.)?decentraland\.zone(?::\d{1,5})?(?:[/?#]|$)/i
+
 /** Decentraland's comms gatekeeper for the realm: its .zone one for test realms, else .org. */
 export function gatekeeperUrl(realmBaseUrl?: string | null): string {
-  const zone = typeof realmBaseUrl === 'string' && /decentraland\.zone/i.test(realmBaseUrl)
+  const zone = typeof realmBaseUrl === 'string' && ZONE_REALM_HOST.test(realmBaseUrl.trim())
   return `https://comms-gatekeeper.decentraland.${zone ? 'zone' : 'org'}/scene-stream-access`
 }
 

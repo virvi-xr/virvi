@@ -332,3 +332,20 @@ test('install: replaces an unedited Virvi Manager script from an older release',
   assert.equal(install({ cwd: hub, log: () => {} }).script, 'installed')
   assert.equal(fs.readFileSync(script, 'utf8'), pkgScript)
 })
+
+test('rejects invalid/credentialed server URLs, credentialed model URLs, and oversized model lists', async () => {
+  const cwd = tmp()
+  await assert.rejects(sync({ cwd, server: 'file:///etc/passwd', fetch: stub([]), log: () => {} }), /Invalid server URL/)
+  await assert.rejects(sync({ cwd, server: 'https://user:pass@api.test', fetch: stub([]), log: () => {} }), /Invalid server URL/)
+
+  const badModels = [
+    model('cred', 5, { url: 'https://user:pass@cdn.virvi.io/u/cred.glb' }),
+    model('ctrl', 5, { url: 'https://cdn.virvi.io/u/ctrl.glb\r\nX-Inject: 1' }),
+    model('ok', 5),
+  ]
+  const r = await run(cwd, stub(badModels))
+  assert.deepEqual(r.downloaded, ['models/virvi/ok.glb'])
+
+  const hugeList = Array.from({ length: 2001 }, (_, i) => model(`m${i}`, 1))
+  await assert.rejects(run(cwd, stub(hugeList)), /too many entries/)
+})

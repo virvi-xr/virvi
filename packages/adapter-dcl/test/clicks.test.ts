@@ -31,4 +31,16 @@ describe('HUD click actions', () => {
     expect(clickLabel({ type: 1, externalLink: 'https://www.tickets.example/x' })).toBe('On click: Opens tickets.example')
     expect(clickLabel(null)).toBe('On click: Nothing')
   })
+
+  it('rejects credential-spoofing and control-character links', () => {
+    for (const bad of [
+      'https://virvi.io@evil.example/steal',
+      'https://virvi.io:443@evil.example/steal',
+      'https://tickets.example/a\x00b',
+      'https://tickets.example/a\x1fb',
+    ]) {
+      expect(clickFromDraft({ ...clickDraftOf(null), kind: 'link', link: bad }).ok, bad).toBe(false)
+      expect(clickLabel({ type: 1, externalLink: bad })).toBe('On click: Opens a link')
+    }
+  })
 })

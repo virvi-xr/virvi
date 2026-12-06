@@ -38,7 +38,7 @@ export function smartItemConfig(o: {
     ...(o.enableAnalytics ? {} : { analytics: false }),
     // Only set sceneId if actually provided (empty string = no scene)
     ...(o.sceneId ? { sceneId: o.sceneId } : {}),
-    ...(isDefaultServer(server) ? {} : { apiUrl: server, wssUrl: wss || server.replace(/^http/, 'ws') }),
+    ...(isDefaultServer(server) ? {} : { apiUrl: server, wssUrl: wss || server.replace(/^http(s?):\/\//i, (_, s) => `ws${s.toLowerCase()}://`) }),
     ...(isDefaultServer(server) && wss ? { wssUrl: wss } : {}),
     ...(o.debug ? { debug: true } : {}),
   }

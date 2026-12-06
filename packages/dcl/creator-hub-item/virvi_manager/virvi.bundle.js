@@ -687,11 +687,13 @@ var require_models = __commonJS({
     Object.defineProperty(exports, "__esModule", { value: true });
     exports.localModelFile = localModelFile2;
     function localModelFile2(url) {
-      const m = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(url);
+      if (/[\x00-\x1f\x7f\\]/.test(url))
+        return null;
+      const m = /^https?:\/\/[^/?#@\s]+(\/[^?#]*)/i.exec(url);
       if (!m)
         return null;
       const base = m[1].split("/").pop() ?? "";
-      if (!/\.glb$/i.test(base))
+      if (!/\.glb$/i.test(base) || base.includes(".."))
         return null;
       return `models/virvi/${base}`;
     }
@@ -1773,7 +1775,7 @@ var require_hud_protocol = __commonJS({
     exports.REDEPLOY_REQUIRED = "redeploy_required";
     exports.HUD_VERSION_HEADER = "x-virvi-hud-version";
     exports.DCL_HUD_VERSION = "2.25.0";
-    exports.DCL_HUD_LATEST = "2.24.0";
+    exports.DCL_HUD_LATEST = "2.25.0";
     function parseHudVersion(v) {
       if (typeof v !== "string")
         return null;
@@ -1915,7 +1917,7 @@ var require_click_actions = __commonJS({
     var index_js_1 = require_enums();
     exports.HOVER_TEXT_MAX = 60;
     var URL_MAX = 2e3;
-    var HTTP = /^https?:\/\/([^\s/?#:]+)[^\s]*$/i;
+    var HTTP = /^https?:\/\/([^\s/?#:@\x00-\x1f\x7f]+)(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i;
     var TELEPORT = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i;
     var fail = (error) => ({ ok: false, error });
     var link = (v) => {
@@ -2259,6 +2261,39 @@ var require_frames = __commonJS({
         );
       }
       return parts;
+    }
+  }
+});
+
+// ../shared/dist/stereo.js
+var require_stereo = __commonJS({
+  "../shared/dist/stereo.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.VIDEO_STEREO_HINTS = exports.VIDEO_STEREO_LABELS = exports.VIDEO_STEREO_MODES = void 0;
+    exports.checkStereoMode = checkStereoMode;
+    exports.readStereoMode = readStereoMode;
+    exports.VIDEO_STEREO_MODES = ["none", "sbs", "tb"];
+    exports.VIDEO_STEREO_LABELS = {
+      none: "2D (Normal)",
+      sbs: "3D Side-by-Side (SBS)",
+      tb: "3D Top-Bottom (Over-Under)"
+    };
+    exports.VIDEO_STEREO_HINTS = {
+      none: "Standard flat video on all devices.",
+      sbs: "Left and right eyes packed side-by-side in one frame \u2014 renders in 3D on VR headsets and crops to one eye on phones.",
+      tb: "Left and right eyes stacked top-and-bottom \u2014 renders in 3D on VR headsets and crops to one eye on phones."
+    };
+    var isStereoMode = (v) => typeof v === "string" && exports.VIDEO_STEREO_MODES.includes(v);
+    function checkStereoMode(raw) {
+      if (raw === null || raw === void 0 || raw === "none")
+        return { ok: true, value: null };
+      if (!isStereoMode(raw))
+        return { ok: false, error: "Choose a video format: 2D (none), Side-by-Side (sbs), or Top-Bottom (tb)." };
+      return { ok: true, value: raw };
+    }
+    function readStereoMode(raw) {
+      return isStereoMode(raw) ? raw : "none";
     }
   }
 });
@@ -2837,14 +2872,19 @@ var require_beats = __commonJS({
     function beatTopupCents(fromCap, toCap, p) {
       return beatPriceCents(toCap, p) - beatPriceCents(fromCap, p);
     }
+    function explorerBaseFor(chain) {
+      if (chain === "base")
+        return "https://basescan.org";
+      return exports.BEAT_CHAIN_INFO[chain].explorer;
+    }
     function beatTxUrl(chain, hash) {
-      return `${exports.BEAT_CHAIN_INFO[chain].explorer}/tx/${hash}`;
+      return `${explorerBaseFor(chain)}/tx/${hash}`;
     }
     function beatAddressUrl(chain, address) {
-      return `${exports.BEAT_CHAIN_INFO[chain].explorer}/address/${address}`;
+      return `${explorerBaseFor(chain)}/address/${address}`;
     }
     function beatTokenUrl(chain, contract, tokenId) {
-      return `${exports.BEAT_CHAIN_INFO[chain].explorer}/token/${contract}?a=${tokenId}`;
+      return `${explorerBaseFor(chain)}/token/${contract}?a=${tokenId}`;
     }
     exports.BEAT_LOCATION_TYPES = ["scene", "online", "in_person"];
     exports.BEAT_LOCATION_MAX = { platform: 60, url: 500, venue: 100, city: 80, country: 60, address: 200, mapUrl: 500 };
@@ -2881,7 +2921,7 @@ var require_summit = __commonJS({
     exports.SUMMIT_NO_SOURCE = exports.SUMMIT_LIMITS = exports.SUMMIT_IN_PERSON_STATUSES = exports.SUMMIT_INTERESTS = exports.SUMMIT_JOIN_AS = void 0;
     exports.summitRef = summitRef;
     exports.SUMMIT_JOIN_AS = ["online", "in_person", "watch_party"];
-    exports.SUMMIT_INTERESTS = ["studio", "sync", "ar", "events", "drops", "beat", "cities"];
+    exports.SUMMIT_INTERESTS = ["spaces", "sync", "studio", "ar", "events", "rewards", "beat", "cities"];
     exports.SUMMIT_IN_PERSON_STATUSES = ["requested", "confirmed", "declined"];
     exports.SUMMIT_LIMITS = {
       maxText: 200,
@@ -3314,6 +3354,12 @@ var require_notification_groups = __commonJS({
         label: "Decentraland streams",
         description: "Before Decentraland's 4-hour limit stops your stream, when it does, and before your stream key expires",
         kinds: ["dcl_stream_ending", "dcl_stream_stopped", "dcl_stream_key_expiring", "dcl_stream_key_expired"]
+      },
+      {
+        id: "contracts",
+        label: "Contract payments",
+        description: "When a split or waterfall contract you receive from gets paid or automatically distributes funds",
+        kinds: ["contract_payment", "contract_distributed"]
       }
     ];
     function notificationGroupOf(kind) {
@@ -3652,6 +3698,7 @@ var require_dist = __commonJS({
     __exportStar(require_scene_thumbnail(), exports);
     __exportStar(require_placements(), exports);
     __exportStar(require_frames(), exports);
+    __exportStar(require_stereo(), exports);
     __exportStar(require_errors(), exports);
     __exportStar(require_raffles(), exports);
     __exportStar(require_beats(), exports);
@@ -3878,7 +3925,14 @@ var require_auth = __commonJS({
         if (!this.token)
           return true;
         try {
-          const payload = JSON.parse(atob(this.token.split(".")[1]));
+          const parts = this.token.split(".");
+          if (parts.length !== 3 || !parts[1])
+            return true;
+          const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+          const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, "=");
+          const payload = JSON.parse(atob(padded));
+          if (typeof payload?.exp !== "number" || !Number.isFinite(payload.exp))
+            return true;
           return payload.exp * 1e3 < Date.now() + 3e4;
         } catch {
           return true;
@@ -3919,6 +3973,9 @@ var require_http = __commonJS({
       defaultHeaders = {};
       reauthInFlight = null;
       async _fetch(path, options = {}, retried = false) {
+        if (!path.startsWith("/") || path.startsWith("//")) {
+          throw new Error(`Invalid API path: ${path}`);
+        }
         const sentToken = this.auth.token;
         const url = `${this.baseUrl}${path}`;
         const headers = {
@@ -4117,19 +4174,19 @@ var require_http = __commonJS({
         }
       }
       async getSceneRoles(sceneId) {
-        return this._fetch(`/api/scenes/${sceneId}/roles`);
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles`);
       }
       async getDclPublishStatus(sceneId) {
-        return this._fetch(`/api/scenes/${sceneId}/dcl/publish-status`);
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/dcl/publish-status`);
       }
       async addSceneRole(sceneId, wallet, role) {
-        return this._fetch(`/api/scenes/${sceneId}/roles`, { method: "POST", body: JSON.stringify({ wallet, role }) });
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles`, { method: "POST", body: JSON.stringify({ wallet, role }) });
       }
       async removeSceneRole(sceneId, wallet) {
-        await this._fetch(`/api/scenes/${sceneId}/roles/${wallet}`, { method: "DELETE" });
+        await this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles/${encodeURIComponent(wallet)}`, { method: "DELETE" });
       }
       async transferHost(sceneId, wallet) {
-        return this._fetch(`/api/scenes/${sceneId}/transfer-host`, { method: "POST", body: JSON.stringify({ wallet }) });
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/transfer-host`, { method: "POST", body: JSON.stringify({ wallet }) });
       }
       async createHandoff() {
         return this._fetch("/api/auth/handoff", { method: "POST", body: "{}" });
@@ -4232,7 +4289,7 @@ var require_http = __commonJS({
         return this._fetch(`/api/presets/${encodeURIComponent(presetId)}/activate`, { method: "POST", body: "{}" });
       }
       async getScene(sceneId) {
-        return this._fetch(`/api/scenes/${sceneId}`);
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}`);
       }
       async createScene(name, description) {
         return this._fetch("/api/scenes", {
@@ -4272,20 +4329,20 @@ var require_http = __commonJS({
       }
       // Elements
       async createElement(presetId, data) {
-        return this._fetch(`/api/presets/${presetId}/elements`, {
+        return this._fetch(`/api/presets/${encodeURIComponent(presetId)}/elements`, {
           method: "POST",
           body: JSON.stringify(data)
         });
       }
       async updateElement(elementId, data) {
-        return this._fetch(`/api/elements/${elementId}`, {
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, {
           method: "PUT",
           body: JSON.stringify(data)
         });
       }
       /** The streams a screen in this scene can play: the scene owner's and your own (never a stream key). */
       async getSceneStreams(sceneId) {
-        return this._fetch(`/api/scenes/${sceneId}/streams`);
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/streams`);
       }
       /** Community streams a screen can fall back to (LIV-163), up to this scene's rating limit. */
       async listCommunityStreams() {
@@ -4293,32 +4350,32 @@ var require_http = __commonJS({
       }
       /** Turn a video screen's live stream on or off. */
       async setElementLive(elementId, enabled) {
-        return this._fetch(`/api/elements/${elementId}/live`, { method: "POST", body: JSON.stringify({ enabled }) });
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/live`, { method: "POST", body: JSON.stringify({ enabled }) });
       }
       /** A Schedule-mode screen's showings, with their next shows (`upcoming`, ISO times; LIV-87). */
       async listShowings(elementId) {
-        return this._fetch(`/api/elements/${elementId}/showings`);
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/showings`);
       }
       /** Host controls (LIV-87): delay the next show by `minutes`, end the one on now, or play it now. */
       async controlShowing(showingId, control, minutes2) {
-        return this._fetch(`/api/showings/${showingId}/${control}`, { method: "POST", body: JSON.stringify(control === "delay" ? { minutes: minutes2 } : {}) });
+        return this._fetch(`/api/showings/${encodeURIComponent(showingId)}/${encodeURIComponent(control)}`, { method: "POST", body: JSON.stringify(control === "delay" ? { minutes: minutes2 } : {}) });
       }
       async deleteElement(elementId) {
-        await this._fetch(`/api/elements/${elementId}`, { method: "DELETE" });
+        await this._fetch(`/api/elements/${encodeURIComponent(elementId)}`, { method: "DELETE" });
       }
       // Instances
       async createInstance(elementId, data) {
-        return this._fetch(`/api/elements/${elementId}/instances`, {
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, {
           method: "POST",
           body: JSON.stringify(data)
         });
       }
       /** Delete every instance of an element; the element stays (LIV-12). */
       async deleteElementInstances(elementId) {
-        return this._fetch(`/api/elements/${elementId}/instances`, { method: "DELETE" });
+        return this._fetch(`/api/elements/${encodeURIComponent(elementId)}/instances`, { method: "DELETE" });
       }
       async updateInstance(instanceId, data) {
-        return this._fetch(`/api/instances/${instanceId}`, {
+        return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
           method: "PUT",
           body: JSON.stringify(data)
         });
@@ -9502,11 +9559,14 @@ var require_click = __commonJS({
       const e = asClick(element);
       return e && typeOf(e) !== NONE ? e : null;
     }
+    var SAFE_HTTP_URL = /^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i;
+    var TELEPORT_DEST = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i;
+    var URL_MAX = 2e3;
     var httpUrl = (v) => {
       if (typeof v !== "string")
         return null;
       const t = v.trim();
-      return /^https?:\/\/[^\s/?#]+[^\s]*$/i.test(t) ? t : null;
+      return t.length <= URL_MAX && SAFE_HTTP_URL.test(t) ? t : null;
     };
     var vec = (v) => {
       const o = v && typeof v === "object" ? v : null;
@@ -9534,8 +9594,8 @@ var require_click = __commonJS({
           return () => adapter.movePlayer(position, target);
         }
         case TELEPORT: {
-          const to = typeof click.teleportTo === "string" ? click.teleportTo.trim() : "";
-          return to ? () => adapter.teleportPlayer(to) : null;
+          const to = typeof click.teleportTo === "string" ? click.teleportTo.replace(/\s+/g, "") : "";
+          return TELEPORT_DEST.test(to) ? () => adapter.teleportPlayer(to.toLowerCase()) : null;
         }
         default:
           return null;
@@ -16834,16 +16894,23 @@ var init_DclAdapter = __esm({
       // Player Actions
       // ---------------------------------------------------------------------------
       async openUrl(url) {
+        const trimmed = typeof url === "string" ? url.trim() : "";
+        if (!trimmed || trimmed.length > 2e3 || !/^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(trimmed)) {
+          return;
+        }
         try {
           const { openExternalUrl } = await import("~system/RestrictedActions");
-          openExternalUrl({ url });
+          openExternalUrl({ url: trimmed });
         } catch {
         }
       }
       async teleportPlayer(destination) {
+        const clean = typeof destination === "string" ? destination.replace(/\s+/g, "").toLowerCase() : "";
+        if (!/^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/.test(clean))
+          return;
         try {
           const { requestTeleport } = await import("~system/UserActionModule");
-          requestTeleport({ destination });
+          requestTeleport({ destination: clean });
         } catch {
         }
       }
@@ -22052,8 +22119,9 @@ var KEY_CHECK_S = 30 * 60;
 function streamerLive(streams) {
   return !!streams?.some((s) => typeof s?.identity === "string" && s.identity.endsWith("-streamer"));
 }
+var ZONE_REALM_HOST = /^https?:\/\/(?:[^/?#:@\s]+\.)?decentraland\.zone(?::\d{1,5})?(?:[/?#]|$)/i;
 function gatekeeperUrl(realmBaseUrl) {
-  const zone = typeof realmBaseUrl === "string" && /decentraland\.zone/i.test(realmBaseUrl);
+  const zone = typeof realmBaseUrl === "string" && ZONE_REALM_HOST.test(realmBaseUrl.trim());
   return `https://comms-gatekeeper.decentraland.${zone ? "zone" : "org"}/scene-stream-access`;
 }
 function parseKeyTimes(body) {
@@ -23224,7 +23292,7 @@ function smartItemConfig(o) {
     ...o.enableAnalytics ? {} : { analytics: false },
     // Only set sceneId if actually provided (empty string = no scene)
     ...o.sceneId ? { sceneId: o.sceneId } : {},
-    ...isDefaultServer(server) ? {} : { apiUrl: server, wssUrl: wss || server.replace(/^http/, "ws") },
+    ...isDefaultServer(server) ? {} : { apiUrl: server, wssUrl: wss || server.replace(/^http(s?):\/\//i, (_, s) => `ws${s.toLowerCase()}://`) },
     ...isDefaultServer(server) && wss ? { wssUrl: wss } : {},
     ...o.debug ? { debug: true } : {}
   };

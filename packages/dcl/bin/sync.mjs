@@ -10,6 +10,8 @@ const MB = 1024 * 1024
 const FILE_RE = /^models\/virvi\/[A-Za-z0-9._-]+\.glb$/i
 const MANIFEST = 'models/virvi/.virvi-sync.json'
 const MAX_DOWNLOAD = 60 * MB
+const MAX_LIST_BYTES = 5 * MB
+const MAX_LIST_MODELS = 2000
 const TIMEOUT_MS = 60000
 const LIST_TIMEOUT_MS = 30000
 const TMP_RE = /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.virvi-tmp$/
@@ -154,7 +156,20 @@ function sizeOfScene(cwd) {
   return total
 }
 
+function isSafeHttpUrl(raw) {
+  if (typeof raw !== 'string' || /[\x00-\x1f\x7f]/.test(raw)) return false
+  try {
+    const u = new URL(raw)
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password
+  } catch {
+    return false
+  }
+}
+
 async function fetchModels(fetchFn, server, location, timeoutMs = LIST_TIMEOUT_MS) {
+  if (!isSafeHttpUrl(server)) {
+    throw new Error(`Invalid server URL "${server}" — must be http:// or https:// without credentials`)
+  }
   const url = `${server.replace(/\/+$/, '')}/api/setup/models?location=${encodeURIComponent(location)}`
   let res
   try {
@@ -166,21 +181,61 @@ async function fetchModels(fetchFn, server, location, timeoutMs = LIST_TIMEOUT_M
     throw e
   }
   if (res.status === 404) {
+    await res.body?.cancel?.().catch(() => {})
     throw new Error("This location isn't set up in Virvi yet — walk into your deployed scene and press Set up Virvi here")
   }
-  if (res.status === 400) throw new Error(`The server rejected the location "${location}" as invalid (use --location gc:<x>,<y> or world:<name>)`)
-  if (res.status === 429) throw new Error('Rate limited by the Virvi server — wait a minute and try again')
-  if (!res.ok) throw new Error(`Virvi server returned HTTP ${res.status}`)
-  const body = await res.json()
+  if (res.status === 400) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error(`The server rejected the location "${location}" as invalid (use --location gc:<x>,<y> or world:<name>)`)
+  }
+  if (res.status === 429) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error('Rate limited by the Virvi server — wait a minute and try again')
+  }
+  if (!res.ok) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error(`Virvi server returned HTTP ${res.status}`)
+  }
+  const declared = Number(res.headers?.get?.('content-length'))
+  if (declared > MAX_LIST_BYTES) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error('Model list response from the Virvi server is too large')
+  }
+  let body
+  if (res.body?.getReader) {
+    const chunks = []
+    let n = 0
+    const reader = res.body.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      n += value.byteLength
+      if (n > MAX_LIST_BYTES) {
+        await reader.cancel().catch(() => {})
+        throw new Error('Model list response from the Virvi server is too large')
+      }
+      chunks.push(value)
+    }
+    body = JSON.parse(Buffer.concat(chunks, n).toString('utf8'))
+  } else {
+    body = await res.json()
+  }
   if (!body || !Array.isArray(body.models)) throw new Error('Unexpected response from the Virvi server')
+  if (body.models.length > MAX_LIST_MODELS) throw new Error('Model list from the Virvi server has too many entries')
   return body.models
 }
 
 async function download(fetchFn, url, dest) {
   const res = await fetchFn(url, { signal: AbortSignal.timeout(TIMEOUT_MS) })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  if (!res.ok) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error(`HTTP ${res.status}`)
+  }
   const declared = Number(res.headers?.get?.('content-length'))
-  if (declared > MAX_DOWNLOAD) throw new Error('file too large')
+  if (declared > MAX_DOWNLOAD) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error('file too large')
+  }
   let buf
   if (res.body?.getReader) {
     const chunks = []
@@ -203,6 +258,7 @@ async function download(fetchFn, url, dest) {
   }
   const tmpFile = `${dest}.${randomUUID()}.virvi-tmp`
   try {
+    if (isSymlink(dest)) throw new Error('destination became a symlink')
     fs.writeFileSync(tmpFile, buf)
     fs.renameSync(tmpFile, dest)
   } catch (e) {
@@ -274,10 +330,7 @@ export async function sync({ cwd = process.cwd(), server = DEFAULT_SERVER, locat
 
   for (const m of listed) {
     const abs = safePath(cwd, m?.file)
-    let urlOk = false
-    try {
-      urlOk = ['http:', 'https:'].includes(new URL(m?.url).protocol)
-    } catch {}
+    const urlOk = isSafeHttpUrl(m?.url)
     if (!abs || !urlOk) {
       // A plain models/virvi/<name>.glb whose name has characters the sync won't write (old uploads)
       const badName = urlOk && typeof m?.file === 'string' && /^models\/virvi\/[^/\\]+\.glb$/i.test(m.file) && !m.file.includes('..')

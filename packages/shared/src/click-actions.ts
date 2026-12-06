@@ -8,7 +8,7 @@ import type { ClickEvent, Vec3 } from './types/math.js'
 
 export const HOVER_TEXT_MAX = 60
 const URL_MAX = 2000
-const HTTP = /^https?:\/\/([^\s/?#:]+)[^\s]*$/i
+const HTTP = /^https?:\/\/([^\s/?#:@\x00-\x1f\x7f]+)(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
 /** Decentraland parcel coordinates ("52,-20"), or its own "magic" and "crowd" destinations. */
 const TELEPORT = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i
 

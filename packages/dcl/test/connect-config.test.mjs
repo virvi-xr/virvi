@@ -42,3 +42,8 @@ test('debug passes through', () => {
   assert.equal(smartItemConfig({ ...base, enableAnalytics: true, debug: true }).debug, true)
   assert.equal('debug' in smartItemConfig({ ...base, enableAnalytics: true }), false)
 })
+
+test('uppercase HTTPS server derives wssUrl properly', () => {
+  const c = smartItemConfig({ ...base, serverUrl: 'HTTPS://my.server', enableAnalytics: true })
+  assert.equal(c.wssUrl, 'wss://my.server')
+})

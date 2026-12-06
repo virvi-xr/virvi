@@ -15,6 +15,8 @@ describe("Decentraland stream state (LIV-245)", () => {
     expect(parseKeyTimes('nope')).toBeNull()
     expect(gatekeeperUrl('https://realm-provider.decentraland.org/main')).toBe('https://comms-gatekeeper.decentraland.org/scene-stream-access')
     expect(gatekeeperUrl('https://peer.decentraland.zone')).toBe('https://comms-gatekeeper.decentraland.zone/scene-stream-access')
+    expect(gatekeeperUrl('https://evil.example/decentraland.zone')).toBe('https://comms-gatekeeper.decentraland.org/scene-stream-access')
+    expect(gatekeeperUrl('https://peer.decentraland.zone.evil.example')).toBe('https://comms-gatekeeper.decentraland.org/scene-stream-access')
   })
   it('sends on a change and as a heartbeat while on; the key only for staff, and only its times', async () => {
     let streams: Array<{ identity: string }> = []

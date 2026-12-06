@@ -1919,7 +1919,7 @@ interface ManagerOptions {
 declare class DclAdapter implements VirviPlatformAdapter {
     /** Sent with every request, so the server can tell an old HUD to redeploy (426 redeploy_required). */
     readonly hudProtocol = 1;
-    readonly hudVersion = "2.24.0";
+    readonly hudVersion = "2.25.0";
     /** Models with collisions on: the GltfContainer visible-mesh mask to (re)apply whenever their model is set. */
     private meshCollisionMasks;
     private videoPlayerEntities;
@@ -2050,24 +2050,6 @@ declare function startVirviAnalytics(opts?: {
 /** Stop the shared collector (sends session.leave and flushes). A later start creates a new one. */
 declare function stopVirviAnalytics(): Promise<void>;
 
-/**
- * The deployed placements snapshot (LIV-134, `virvi/placements.json`, written by the server for Virvi-built scenes).
- *
- * placeDeployedModels() reads it with the SDK's readFile and creates each placed model (Transform + GltfContainer)
- * before anything talks to Virvi. Decentraland's LOD/map builder runs scenes for 90 frames with no network and
- * made-up scene metadata, so these entities are the only way Virvi models reach the map and the distant view; visitors
- * also see the buildings before the live scene arrives.
- *
- * Handoff: when the live scene arrives, the model manager adopts each entity by its instance id (adoptPlaced, through
- * DclAdapter.adoptEntity), so nothing is removed and recreated; whatever live state didn't adopt (deleted copies,
- * another preset, models it can't load) is removed (releasePlaced, at the live scene's init or preset switch). If Virvi
- * never connects, they stay.
- *
- * Ruling (LIV-134): adopt rather than delete-and-recreate — why: the adopted entity already has the same model and
- * transform, so the adapter's setters see no difference and send nothing; a new entity would make the explorer load
- * the model again (a visible pop).
- */
-
 type DeployedFileReader = (fileName: string) => Promise<Uint8Array | null | undefined>;
 /**
  * Places the scene's deployed snapshot; returns how many models were placed. A scene without one (or an unreadable
@@ -2091,13 +2073,14 @@ declare function placeDeployedModels(read?: DeployedFileReader, timeoutSeconds?:
  * - everyone else (visitors, guests, wallets without a role) gets no Virvi UI at all, but still
  *   connects content-only when the location is set up, so they see its images, video and models.
  */
-declare function createVirvi(config?: Partial<VirviInitConfig> & {
+declare function createVirvi(config?: CreateVirviConfig): Promise<Virvi>;
+type CreateVirviConfig = Partial<VirviInitConfig> & {
     enableHud?: boolean;
     /** The HUD launcher icon's scene-relative path, when the scene ships it somewhere other than HUD_ICON_SRC. */
     hudIconSrc?: string;
     /** How this copy of Virvi got into the scene: npm (default) or the Creator Hub item. Only changes the update notice. */
     distribution?: 'npm' | 'item';
-}): Promise<Virvi>;
+};
 
 /**
  * Virvi for Decentraland SDK 7: createVirvi for scene code, and the Creator Hub smart item.
