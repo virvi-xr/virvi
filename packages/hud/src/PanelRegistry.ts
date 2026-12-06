@@ -26,6 +26,7 @@ export class PanelRegistry {
 
   /** Show a panel, hiding any other active panel (except notifications). */
   show(panel: HUDPanelType, data?: Record<string, unknown>): void {
+    if (!this.panels.has(panel)) return
     // Close other panels (except notifications which overlay)
     if (panel !== HUDPanelType.NOTIFICATIONS) {
       for (const [key, state] of this.panels) {

@@ -43,9 +43,28 @@ import type {
   Vec3,
   Quat,
 } from '@virvixr/shared'
-import { localModelFile, DCL_HUD_PROTOCOL, DCL_HUD_VERSION } from '@virvixr/shared'
+import { localModelFile, DCL_HUD_PROTOCOL, DCL_HUD_VERSION, CAPTION_MAX_BYTES } from '@virvixr/shared'
 import { adoptPlaced, releasePlaced } from './placements.js'
 import { mannequinShape } from './mannequin.js'
+
+const SAFE_EXTERNAL_URL_RE = /^https?:\/\/([^\s/?#:@\\\x00-\x1f\x7f]+)(?::(\d{1,5}))?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
+
+/** Strict http(s) URL check for DCL runtime sinks (no credentials, no backslashes in host, valid TCP port, <= 2000 chars). */
+export function isSafeExternalUrl(url: string): boolean {
+  if (typeof url !== 'string') return false
+  const trimmed = url.trim()
+  if (!trimmed || trimmed.length > 2000) return false
+  const m = SAFE_EXTERNAL_URL_RE.exec(trimmed)
+  if (!m) return false
+  if (m[2] !== undefined) {
+    const port = Number(m[2])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false
+  }
+  return true
+}
+
+const isFiniteVec3 = (v: Vec3 | undefined): v is Vec3 =>
+  !!v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)
 
 /** Decentraland's entity limit for a scene, from its scene.json metadata: 200 per parcel; undefined when unknown. */
 export function maxEntitiesFor(metadataJson: string | undefined): number | undefined {
@@ -300,10 +319,12 @@ export class DclAdapter implements VirviPlatformAdapter {
     this.meshCollisionMasks.delete(handle as Entity)
     this.hoverEntities.delete(handle as number)
     this.videoEndWatchers.delete(handle as number)
+    this.positionWatched.delete(handle as number)
     engine.removeEntity(handle as Entity)
     // Clean up associated video player entity
     const vpEntity = this.videoPlayerEntities.get(handle as number)
     if (vpEntity) {
+      this.positionReports.delete(vpEntity)
       engine.removeEntity(vpEntity)
       this.videoPlayerEntities.delete(handle as number)
     }
@@ -730,9 +751,19 @@ export class DclAdapter implements VirviPlatformAdapter {
 
   /** A caption file (LIV-42): the scene's own fetch, which Decentraland allows for https URLs. */
   async fetchText(url: string): Promise<string> {
-    const res = await fetch(url)
+    const trimmed = typeof url === 'string' ? url.trim() : ''
+    if (!isSafeExternalUrl(trimmed)) throw new Error('Invalid text URL')
+    const res = await fetch(trimmed)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    return await res.text()
+    const declared = Number(res.headers?.get?.('content-length'))
+    if (Number.isFinite(declared) && declared > CAPTION_MAX_BYTES) {
+      throw new Error('Response too large')
+    }
+    const text = await res.text()
+    if (text.length > CAPTION_MAX_BYTES) {
+      throw new Error('Response too large')
+    }
+    return text
   }
 
   setText(entity: EntityHandle, text: string, opts: { fontSize: number }): void {
@@ -751,7 +782,7 @@ export class DclAdapter implements VirviPlatformAdapter {
 
   async openUrl(url: string): Promise<void> {
     const trimmed = typeof url === 'string' ? url.trim() : ''
-    if (!trimmed || trimmed.length > 2000 || !/^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i.test(trimmed)) {
+    if (!isSafeExternalUrl(trimmed)) {
       return
     }
     try {
@@ -781,6 +812,8 @@ export class DclAdapter implements VirviPlatformAdapter {
     position: Vec3,
     cameraTarget?: Vec3,
   ): Promise<void> {
+    if (!isFiniteVec3(position)) return
+    if (cameraTarget !== undefined && !isFiniteVec3(cameraTarget)) return
     try {
       const { movePlayerTo } = await import(
         '~system/RestrictedActions' as any

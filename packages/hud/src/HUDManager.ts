@@ -85,57 +85,67 @@ export class HUDManager {
     if (this.initialized) return
     this.initialized = true
 
+    const validPanels = new Set<string>(Object.values(HUDPanelType))
+    const asRecord = (v: unknown): Record<string, unknown> | null =>
+      v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
     // Listen for command center status updates → world status panel
     this.colyseus.onMessage('command_center_status', (message: unknown) => {
-      const msg = message as { worlds?: WorldStatus[] }
-      if (msg.worlds) {
-        this.worldStatus.update(msg.worlds)
+      const msg = asRecord(message)
+      if (msg && Array.isArray(msg.worlds)) {
+        this.worldStatus.update(msg.worlds as WorldStatus[])
       }
     })
 
     // Listen for video status → stream control + notification
     this.colyseus.onMessage('scene_video_status', (message: unknown) => {
-      const msg = message as { sk?: string; isLive?: boolean }
-      if (msg.sk !== undefined) {
-        this.streamControl.updateStreamInfo(msg.sk, { isLive: msg.isLive ?? false })
+      const msg = asRecord(message)
+      if (msg && typeof msg.sk === 'string' && msg.sk) {
+        const isLive = msg.isLive === true
+        this.streamControl.updateStreamInfo(msg.sk, { isLive })
         this.notifications.push({
-          type: msg.isLive ? 'stream_live' : 'stream_offline',
-          title: msg.isLive ? 'Stream is live' : 'Stream went offline',
+          type: isLive ? 'stream_live' : 'stream_offline',
+          title: isLive ? 'Stream is live' : 'Stream went offline',
         })
       }
     })
 
     // Listen for host join/leave → notifications
     this.colyseus.onMessage('host_joined', (message: unknown) => {
-      const msg = message as { displayName?: string }
+      const msg = asRecord(message)
+      const name = typeof msg?.displayName === 'string' ? msg.displayName.trim().slice(0, 80) : ''
       this.notifications.push({
         type: 'visitor_enter',
-        title: `${msg.displayName || 'Someone'} joined as host`,
+        title: `${name || 'Someone'} joined as host`,
       })
     })
 
     this.colyseus.onMessage('host_left', (message: unknown) => {
-      const msg = message as { displayName?: string }
+      const msg = asRecord(message)
+      const name = typeof msg?.displayName === 'string' ? msg.displayName.trim().slice(0, 80) : ''
       this.notifications.push({
         type: 'visitor_leave',
-        title: `${msg.displayName || 'Someone'} left`,
+        title: `${name || 'Someone'} left`,
       })
     })
 
     // Listen for HUD state updates from other clients
     this.colyseus.onMessage('hud_state_update', (message: unknown) => {
-      const msg = message as { panel?: string; visible?: boolean; state?: Record<string, unknown> }
-      if (msg.panel && msg.visible !== undefined) {
-        if (msg.visible) {
-          this.registry.show(msg.panel as HUDPanelType, msg.state)
-          this.renderer.showPanel(msg.panel as HUDPanelType, {
-            visible: true,
-            data: msg.state,
-          })
-        } else {
-          this.registry.hide(msg.panel as HUDPanelType)
-          this.renderer.hidePanel(msg.panel as HUDPanelType)
-        }
+      const msg = asRecord(message)
+      if (!msg || typeof msg.panel !== 'string' || !validPanels.has(msg.panel) || typeof msg.visible !== 'boolean') {
+        return
+      }
+      const panel = msg.panel as HUDPanelType
+      const state = asRecord(msg.state) ?? undefined
+      if (msg.visible) {
+        this.registry.show(panel, state)
+        this.renderer.showPanel(panel, {
+          visible: true,
+          data: state,
+        })
+      } else {
+        this.registry.hide(panel)
+        this.renderer.hidePanel(panel)
       }
     })
 
