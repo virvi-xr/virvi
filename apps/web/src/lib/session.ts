@@ -1,11 +1,14 @@
 export interface ScenePass { sceneId: string; locationId: string | null }
 
 export function payloadOf(token: string): Record<string, unknown> | null {
-  const part = token.split('.')[1]
-  if (!part) return null
+  const parts = token.split('.')
+  if (parts.length !== 3 || !parts[1]) return null
   try {
-    const json = typeof atob === 'function' ? atob(part.replace(/-/g, '+').replace(/_/g, '/')) : Buffer.from(part, 'base64url').toString()
-    return JSON.parse(json)
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')
+    const json = typeof atob === 'function' ? atob(padded) : Buffer.from(parts[1], 'base64url').toString()
+    const parsed = JSON.parse(json)
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
   } catch { return null }
 }
 

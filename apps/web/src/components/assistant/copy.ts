@@ -38,9 +38,12 @@ export function activityDate(iso: string, timeZone?: string): string {
 /** True when the JWT's `exp` is within `ms` of `now`, or can't be read (renew to be safe). */
 export function tokenExpiresWithin(token: string, ms: number, now = Date.now()): boolean {
   try {
-    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    const { exp } = JSON.parse(atob(part)) as { exp?: number }
-    if (typeof exp !== 'number') return true
+    const parts = token.split('.')
+    if (parts.length !== 3 || !parts[1]) return true
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=')
+    const { exp } = JSON.parse(atob(padded)) as { exp?: number }
+    if (typeof exp !== 'number' || !Number.isFinite(exp)) return true
     return exp * 1000 - now < ms
   } catch {
     return true

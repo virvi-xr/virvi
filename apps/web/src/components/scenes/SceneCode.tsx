@@ -3,6 +3,7 @@
 // doesn't change the live scene; previews and deploys come next. The Assistant can write here too.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { buildLine, lineDiff, liveLine, newFileName, previewLine, problemText, type CodePreview, type CodeVersion, type SceneCode as Code } from '@/lib/scene-code'
 
 const box = 'rounded-lg border border-gray-800 bg-gray-900'
@@ -143,14 +144,17 @@ export function SceneCode({ sceneId }: { sceneId: string }) {
         {code.live ? <button type="button" onClick={() => void setLive(null)} className="text-blue-300 hover:text-blue-200">Stop using code</button> : null}
       </div>
 
-      {preview.current && (
+      {preview.current && (() => {
+        const previewHref = safeHttpUrl(preview.current.link)
+        return (
         <div className={`${box} flex flex-wrap items-center gap-3 p-3 text-sm`} role="status">
           <span className="text-gray-200">{previewLine(preview.current)}</span>
-          {preview.current.link && <a href={preview.current.link} target="_blank" rel="noreferrer" className="rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">Open in Decentraland</a>}
+          {previewHref && <a href={previewHref} target="_blank" rel="noopener noreferrer" className="rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">Open in Decentraland</a>}
           <button type="button" onClick={() => void endPreview()} className="text-gray-300 hover:text-white">End preview</button>
           <span className="w-full text-xs text-gray-400">Only people with the link can visit. It shows your code&apos;s version, not your live scene, and ends on its own after 2 hours.</span>
         </div>
-      )}
+        )
+      })()}
 
       <div className="grid gap-3 md:grid-cols-[12rem_1fr]">
         <div className="space-y-1">

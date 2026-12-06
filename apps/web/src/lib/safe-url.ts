@@ -18,6 +18,17 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
 }
 
 /**
+ * Ensures an API path is a single-leading-slash relative path before attaching a Bearer token,
+ * preventing protocol-relative (`//evil.example`) or absolute URL exfiltration.
+ */
+export function safeApiPath(path: string): string {
+  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(path)) {
+    throw new Error('Invalid API path')
+  }
+  return path
+}
+
+/**
  * Encodes an SVG string as a `data:image/svg+xml` URL for use inside `<img src=...>`.
  * Browsers strictly disable script execution and external subresource loads inside `<img>`,
  * removing any need for `dangerouslySetInnerHTML`.

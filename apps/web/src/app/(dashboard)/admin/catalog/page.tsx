@@ -5,6 +5,7 @@ import type { CatalogPack } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { licenseLabel } from '@/lib/catalog'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { badgeClass, PageHeader, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import { countLabel } from '@/lib/format'
 
@@ -56,10 +57,12 @@ export default function CatalogPacksPage() {
               <tr><th className="p-3">Pack</th><th className="p-3">Source</th><th className="p-3">License</th><th className="p-3 text-right">Models</th><th className="p-3 text-right">Available</th></tr>
             </thead>
             <tbody>
-              {packs.map((p) => (
+              {packs.map((p) => {
+                const sourceHref = safeHttpUrl(p.sourceUrl)
+                return (
                 <tr key={p.id} className="border-t border-gray-800">
                   <td className="p-3">{p.name}<div className="text-[10px] text-gray-500">{p.id}</div></td>
-                  <td className="p-3 text-gray-400"><a href={p.sourceUrl} target="_blank" rel="noreferrer" className="hover:text-white">{p.source}</a></td>
+                  <td className="p-3 text-gray-400">{sourceHref ? <a href={sourceHref} target="_blank" rel="noopener noreferrer" className="hover:text-white">{p.source}</a> : p.source}</td>
                   <td className="p-3 text-gray-400">{licenseLabel(p.license)}</td>
                   <td className="p-3 text-right text-gray-400">{p.modelCount}</td>
                   <td className="p-3 text-right">
@@ -73,7 +76,8 @@ export default function CatalogPacksPage() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </table>
         </TableScroll>

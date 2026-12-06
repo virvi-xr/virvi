@@ -53,6 +53,11 @@ describe('tokenUserId', () => {
   it('reads the user id from a token', () => {
     expect(tokenUserId(tok({ id: 'u1', kind: 'trial' }))).toBe('u1')
     expect(tokenUserId(tok({ sub: 'u2' }))).toBe('u2')
+    // Unpadded base64url payloads with '-' and '_' decode cleanly
+    const t = tok({ id: 'u3', pad: '?>?>' })
+    expect(t.split('.')[1]).toContain('_')
+    expect(tokenUserId(t)).toBe('u3')
+    expect(tokenUserId('a.b')).toBeNull()
     expect(tokenUserId('garbage')).toBeNull()
   })
 })

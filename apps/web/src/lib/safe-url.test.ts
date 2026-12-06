@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safeHttpUrl, svgToDataUrl } from './safe-url'
+import { safeApiPath, safeHttpUrl, svgToDataUrl } from './safe-url'
 
 describe('safeHttpUrl', () => {
   it('accepts valid http and https URLs', () => {
@@ -41,5 +41,18 @@ describe('svgToDataUrl', () => {
     expect(svgToDataUrl('<div>hi</div>')).toBeNull()
     expect(svgToDataUrl('')).toBeNull()
     expect(svgToDataUrl(null)).toBeNull()
+  })
+})
+
+describe('safeApiPath', () => {
+  it('accepts single-leading-slash relative paths', () => {
+    expect(safeApiPath('/api/scenes')).toBe('/api/scenes')
+    expect(safeApiPath('/api/scenes/123?tab=a')).toBe('/api/scenes/123?tab=a')
+  })
+
+  it('rejects protocol-relative, absolute, backslash, control-char, and empty paths', () => {
+    for (const bad of ['//evil.example/steal', 'https://evil.example/steal', 'api/scenes', '', '/api/\r\nx', '/api\\x']) {
+      expect(() => safeApiPath(bad), bad).toThrow('Invalid API path')
+    }
   })
 })

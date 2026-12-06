@@ -1,5 +1,6 @@
 import type { AssistantStreamEvent } from '@virvixr/shared'
 import { API_URL } from '../config'
+import { safeApiPath } from '../safe-url'
 
 /**
  * Reads server-sent events out of a text chunk. Frames end at a blank line; `:` comments (pings) are ignored.
@@ -35,7 +36,8 @@ export async function streamAssistant(
   onEvent: (e: AssistantStreamEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(`${API_URL}${url}`, {
+  const safePath = safeApiPath(url)
+  const res = await fetch(`${API_URL}${safePath}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),

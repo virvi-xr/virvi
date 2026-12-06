@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { Badge, PageHeader, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import {
   barHeights, hourlyBuckets, kindLabel, sinceLabel,
@@ -24,6 +25,7 @@ function Bars({ values, labels, height = 48, label }: { values: number[]; labels
 }
 
 function SigLine({ s, onOpen, extra }: { s: ErrorSignatureSummary; onOpen: (id: string) => void; extra?: React.ReactNode }) {
+  const issueHref = safeHttpUrl(s.linearIssueUrl)
   return (
     <tr className="border-t border-gray-800 hover:bg-gray-900/60">
       <td className="max-w-xl p-2">
@@ -31,7 +33,7 @@ function SigLine({ s, onOpen, extra }: { s: ErrorSignatureSummary; onOpen: (id: 
         <div className="mt-1 flex flex-wrap gap-1.5">
           <Badge>{kindLabel(s.kind)}</Badge>
           {s.expected && <Badge tone="info">expected: {s.expected}</Badge>}
-          {s.linearIssueKey && <a href={s.linearIssueUrl ?? '#'} target="_blank" rel="noreferrer"><Badge tone="violet">{s.linearIssueKey}</Badge></a>}
+          {s.linearIssueKey && (issueHref ? <a href={issueHref} target="_blank" rel="noopener noreferrer"><Badge tone="violet">{s.linearIssueKey}</Badge></a> : <Badge tone="violet">{s.linearIssueKey}</Badge>)}
           {s.userReports > 0 && <Badge tone="warning">{s.userReports} reports</Badge>}
           {extra}
         </div>

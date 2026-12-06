@@ -7,6 +7,7 @@ import type { Collection } from './collection'
 import { createContext, useCallback, useContext, useMemo } from 'react'
 import { useAuth } from './auth'
 import { API_URL } from './config'
+import { safeApiPath } from './safe-url'
 import type { Plan } from './billing'
 import { requestHeaders } from './request-headers'
 import { reporter } from './errors/reporter'
@@ -363,13 +364,14 @@ function useRealApi() {
    * what they were doing and may offer a report (LIV-66 §4). Every other call is background: recorded, never prompted.
    */
   const apiFetch = useCallback(async <T = any>(path: string, options: RequestInit & { signUpCtx?: BlockedCtx; userAction?: boolean } = {}): Promise<T> => {
+    const safePath = safeApiPath(path)
     const { signUpCtx, userAction, ...init } = options
     const send = async (bearer: string | null) => {
       const started = performance.now()
       const method = init.method ?? 'GET'
       // The access token ran out: renew it with the stored refresh token (or follow the account a trial became) and send once more
-      const res = await sendRecovering((b) => fetch(`${API_URL}${path}`, { ...init, headers: requestHeaders(b, init) }), bearer, { swapToStoredAccount, renew })
-      const done = { method, path, status: res.status, ms: performance.now() - started, requestId: res.headers.get('x-request-id') }
+      const res = await sendRecovering((b) => fetch(`${API_URL}${safePath}`, { ...init, headers: requestHeaders(b, init) }), bearer, { swapToStoredAccount, renew })
+      const done = { method, path: safePath, status: res.status, ms: performance.now() - started, requestId: res.headers.get('x-request-id') }
       if (res.ok) {
         reporter.apiDone({ ...done, ok: true })
         return { res, err: null as any }
@@ -403,7 +405,8 @@ function useRealApi() {
 
   /** An authenticated file download. A trial refused with `account_required` is asked to sign up, then the download is tried once more. */
   const downloadBlob = useCallback(async (path: string, fallbackName: string, signUpCtx?: BlockedCtx): Promise<{ blob: Blob; filename: string }> => {
-    let res = await fetch(`${API_URL}${path}`, { headers: requestHeaders(token, {}) })
+    const safePath = safeApiPath(path)
+    let res = await fetch(`${API_URL}${safePath}`, { headers: requestHeaders(token, {}) })
     if (!res.ok) {
       let err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
       const blocked = user?.trial ? accountRequired({ status: res.status, body: err }) : null
@@ -411,18 +414,19 @@ function useRealApi() {
         let fresh: string | null = null
         try { fresh = await openSignUp({ action: blocked.action, ctx: signUpCtx ?? {} }) } catch {}
         if (fresh) {
-          res = await fetch(`${API_URL}${path}`, { headers: requestHeaders(fresh, {}) })
+          res = await fetch(`${API_URL}${safePath}`, { headers: requestHeaders(fresh, {}) })
           if (!res.ok) err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
         }
       }
       if (!res.ok) {
-        reporter.apiDone({ method: 'GET', path, status: res.status, ms: 0, requestId: res.headers.get('x-request-id'), ok: false, body: err })
+        reporter.apiDone({ method: 'GET', path: safePath, status: res.status, ms: 0, requestId: res.headers.get('x-request-id'), ok: false, body: err })
         dropDeadSession(res.status, err)
         throw Object.assign(new Error(err.error || `API error ${res.status}`), { status: res.status, body: err })
       }
     }
     const m = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')
-    return { blob: await res.blob(), filename: m?.[1] ?? fallbackName }
+    const rawName = m?.[1]?.replace(/[/\\\u0000-\u001f\u007f]/g, '_').trim()
+    return { blob: await res.blob(), filename: rawName || fallbackName }
   }, [token, user?.trial, dropDeadSession])
 
   // One object per session: effects and callbacks that depend on `api` (or one of its functions) run once, not on

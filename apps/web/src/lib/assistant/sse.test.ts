@@ -49,4 +49,12 @@ describe('streamAssistant', () => {
     await streamAssistant('/u', {}, 't', (e) => got.push(e), new AbortController().signal)
     expect(got).toEqual([{ type: 'text', delta: 'h' }, { type: 'done', messageId: 'm' }])
   })
+
+  it('refuses protocol-relative or absolute paths before sending the Bearer token', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(streamAssistant('//evil.example/steal', {}, 'secret-tok', () => {}, new AbortController().signal)).rejects.toThrow('Invalid API path')
+    await expect(streamAssistant('https://evil.example/steal', {}, 'secret-tok', () => {}, new AbortController().signal)).rejects.toThrow('Invalid API path')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
 })
