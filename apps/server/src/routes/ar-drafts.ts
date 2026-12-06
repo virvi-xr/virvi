@@ -101,10 +101,18 @@ export async function endArDraftForSave(deviceId: string, sceneId: string, sk: s
   if (release(sceneId, sk, arKey(deviceId))) await relayEnd(sceneId, sk, false)
 }
 
+const MAX_TRACKED_DEVICES = 5000
+
 /** A headset's session ended or it was revoked: its drafts end unsaved. */
 onDeviceEnded(async (deviceId) => {
   draftTimes.delete(deviceId)
+  draftSeq.delete(deviceId)
+  deviceEndedAt.delete(deviceId)
   deviceEndedAt.set(deviceId, ++endEpoch)
+  if (deviceEndedAt.size > MAX_TRACKED_DEVICES) {
+    const oldest = deviceEndedAt.keys().next().value
+    if (oldest !== undefined) deviceEndedAt.delete(oldest)
+  }
   await Promise.all(releaseAll(arKey(deviceId)).map(({ sceneId, sk }) => relayEnd(sceneId, sk, false)))
 })
 
@@ -112,6 +120,9 @@ export default async function arDraftRoutes(app: FastifyInstance) {
   // Encapsulated: only this plugin's routes.
   app.addHook('onRequest', async (request) => {
     arrivedAt.set(request, endEpoch)
+  })
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
   })
 
   app.post<{ Body: Record<string, any> }>(
@@ -174,7 +185,7 @@ export default async function arDraftRoutes(app: FastifyInstance) {
       if (!pass) return
       const { deviceId, sceneId } = pass
       const sk = request.body?.sk
-      if (typeof sk !== 'string') return reply.status(400).send({ error: 'bad_request' })
+      if (typeof sk !== 'string' || !sk || sk.length > 128) return reply.status(400).send({ error: 'bad_request' })
       markEnded(deviceId, sk)
       if (release(sceneId, sk, arKey(deviceId))) await relayEnd(sceneId, sk, !!request.body.saved)
       return reply.status(204).send()

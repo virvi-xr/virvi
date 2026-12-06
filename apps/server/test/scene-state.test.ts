@@ -23,6 +23,7 @@ describe('scene state over REST', () => {
     expect((await app.inject({ method: 'PUT', url: url('doors'), headers: as(owner), payload: { value: { open: true, at: 3 } } })).statusCode).toBe(200)
     expect((await app.inject({ method: 'PUT', url: url('score'), headers: as(owner), payload: { value: 0 } })).statusCode).toBe(200)
     const got = await app.inject({ method: 'GET', url: url(), headers: as(owner) })
+    expect(got.headers['cache-control']).toBe('private, no-store')
     expect(got.json()).toMatchObject({ state: { doors: { open: true, at: 3 }, score: 0 }, writes: 'staff', limits: { keys: STATE_MAX_KEYS, valueBytes: 4096 } })
     expect((await app.inject({ method: 'GET', url: url(), headers: as(stranger) })).statusCode).toBe(403)
     expect((await app.inject({ method: 'PUT', url: url('x'), headers: as(stranger), payload: { value: 1 } })).statusCode).toBe(403)

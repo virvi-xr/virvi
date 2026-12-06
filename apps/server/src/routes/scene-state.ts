@@ -12,6 +12,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** Scene state (LIV-158) over REST: read with any scene access, write as an editor. The room sends it in-world. */
 export default async function sceneStateRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   async function gate(sceneId: string, request: any, write: boolean) {
     if (!UUID.test(sceneId)) return { status: 404, error: 'Scene not found' }

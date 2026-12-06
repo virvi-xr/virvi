@@ -5,7 +5,7 @@ import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess } from '../auth/permissions.js'
 import { fromSpace, markerByCode, markerSceneByCode, mayBuild, spaceScene } from '../ar/access.js'
-import { fromParam } from '../auth/scene-from.js'
+import { fromParam, isUuid } from '../auth/scene-from.js'
 import { sceneSnapshot } from '../hyperfy/snapshot.js'
 import { feedShowings } from '../hyperfy/showings.js'
 import { arSpaceSnapshot } from '../ar/snapshot.js'
@@ -101,11 +101,18 @@ async function withShowings(version: string, scene: Parameters<typeof feedShowin
 }
 
 export default async function arFeedRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (request, reply) => {
+    if (request.headers.authorization && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+  })
+
   app.get<{ Params: { code: string } }>(
     '/api/ar/markers/by-code/:code',
     { config: { scenePass: { sceneFrom: markerSceneByCode, ar: true } } },
     async (request, reply) => {
       if (!(await signInIfPresent(request, reply))) return
+      if (!request.params.code || request.params.code.length > 64) return reply.status(404).send({ error: 'not_found' })
       const marker = await markerByCode(request.params.code)
       if (!marker) return reply.status(404).send({ error: 'not_found' })
       if (!marker.published && !(await isBuilder(request, marker.sceneId))) return reply.status(404).send({ error: 'not_found' })
@@ -123,11 +130,12 @@ export default async function arFeedRoutes(app: FastifyInstance) {
   // The Virvi app's ARC lookup: a space marker (by-code's published / builder rule) or the ARC of an event BEAT.
   app.get<{ Params: { code: string } }>('/api/app/arcs/:code', async (request, reply) => {
     if (!(await signInIfPresent(request, reply))) return
+    if (!request.params.code || request.params.code.length > 64) return reply.status(404).send({ error: 'not_found' })
     const arc = await lookupArc(request.params.code, (sceneId) => isBuilder(request, sceneId))
     if (!arc) return reply.status(404).send({ error: 'not_found' })
     // A signed-in caller gets the BEAT's card with the ARC (their claim and wallets); anonymous callers get the bare answer
     if (arc.kind === 'beat' && request.user?.kind === 'account') {
-      return reply.send({ ...arc, card: await appBeatCard(arc.beatId, request.user.id) })
+      return reply.header('Cache-Control', 'private, no-store').send({ ...arc, card: await appBeatCard(arc.beatId, request.user.id) })
     }
     return reply.send(arc)
   })
@@ -174,6 +182,7 @@ export default async function arFeedRoutes(app: FastifyInstance) {
       if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
       if (!(await signInIfPresent(request, reply))) return
       const sceneId = request.params.id
+      if (!isUuid(sceneId)) return reply.status(404).send({ error: 'not_found' })
       // Builders only: a visitor, or a signed-in caller who may not build, gets the same 404 as a missing scene.
       if (!(await isBuilder(request, sceneId))) return reply.status(404).send({ error: 'not_found' })
 

@@ -85,7 +85,14 @@ describe("What's on reports", () => {
 
   it('only site admins see and act on reports', async () => {
     const u = await createUser()
+    const admin = await createUser({ role: 'admin' })
     expect((await app.inject({ method: 'GET', url: '/api/admin/listing-reports', headers: as(u) })).statusCode).toBe(403)
     expect((await app.inject({ method: 'GET', url: '/api/admin/listing-reports' })).statusCode).toBe(401)
+    const ok = await app.inject({ method: 'GET', url: '/api/admin/listing-reports', headers: as(admin) })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('private, no-store')
+
+    const e = await dclEvent('Check controls')
+    expect((await report(e.id, { reason: 'other', details: 'bad\u0000details' })).statusCode).toBe(400)
   })
 })

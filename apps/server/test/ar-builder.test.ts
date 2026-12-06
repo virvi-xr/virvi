@@ -127,7 +127,14 @@ describe('AR builder: alignment saves and per-space adjustments', () => {
   it('refuses a malformed adjustment', async () => {
     expect((await adjust(spaceId, instanceId, as(owner), { dPosition: { x: 1 } })).statusCode).toBe(400)
     expect((await adjust(spaceId, instanceId, as(owner), { ...ADJ, scaleFactor: { x: 0, y: 1, z: 1 } })).statusCode).toBe(400)
+    expect((await adjust(spaceId, instanceId, as(owner), { ...ADJ, scaleFactor: { x: 5000, y: 1, z: 1 } })).statusCode).toBe(400)
+    expect((await adjust(spaceId, instanceId, as(owner), { ...ADJ, dPosition: { x: 1e9, y: 0, z: 0 } })).statusCode).toBe(400)
+    expect((await pose({ x: 1e9 })).statusCode).toBe(400)
     expect((await adjust(spaceId, 'not-a-uuid')).statusCode).toBe(400)
+    expect((await app.inject({ method: 'DELETE', url: `/api/ar/spaces/${spaceId}/adjustments/not-a-uuid`, headers: as(owner) })).statusCode).toBe(404)
+    const okPose = await pose({ x: 1 })
+    expect(okPose.statusCode).toBe(200)
+    expect(okPose.headers['cache-control']).toBe('private, no-store')
   })
 
   it('deleting the instance drops the adjustment', async () => {

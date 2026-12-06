@@ -270,7 +270,11 @@ describe('scene draft feed for headset builders', () => {
     const stranger = await createUser()
     expect((await sceneFeed(sceneId)).statusCode).toBe(404)
     expect((await sceneFeed(sceneId, undefined, as(stranger))).statusCode).toBe(404)
+    expect((await sceneFeed('not-a-uuid', undefined, as(owner))).statusCode).toBe(404)
     expect((await sceneFeed(sceneId, undefined, await scenePass(owner, other.scene.id))).statusCode).toBe(403)
+    const authed = await sceneFeed(sceneId, undefined, as(owner))
+    expect(authed.statusCode).toBe(200)
+    expect(authed.headers['cache-control']).toBe('private, no-store')
   })
 
   it('holds until the scene changes when since matches', async () => {

@@ -54,6 +54,9 @@ async function upcomingEvents(sceneId: string, now = new Date()) {
 
 export default async function sceneDeleteRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   /**
    * The scene and whether the caller may manage its deletion; replies itself (404/403) and returns null otherwise.
@@ -148,11 +151,20 @@ export default async function sceneDeleteRoutes(app: FastifyInstance) {
       const scene = await managed(request, reply, false)
       if (!scene) return reply
       const raw = request.body?.remove
-      if (raw !== undefined && (!Array.isArray(raw) || !raw.every(isUuid))) return reply.status(400).send({ error: 'bad_remove', message: 'remove must be a list of ids' })
+      if (raw !== undefined && (!Array.isArray(raw) || raw.length > 50 || !raw.every(isUuid))) {
+        return reply.status(400).send({ error: 'bad_remove', message: 'remove must be a list of ids' })
+      }
       const remove = (raw as string[] | undefined) ?? []
       // What the dialog showed live on each Decentraland destination (id → entity id, or null for nothing)
       const rawSeen = request.body?.seen
-      if (rawSeen !== undefined && (typeof rawSeen !== 'object' || rawSeen === null || !Object.entries(rawSeen).every(([k, v]) => isUuid(k) && (v === null || typeof v === 'string')))) {
+      if (
+        rawSeen !== undefined &&
+        (typeof rawSeen !== 'object' ||
+          rawSeen === null ||
+          Array.isArray(rawSeen) ||
+          Object.keys(rawSeen).length > 50 ||
+          !Object.entries(rawSeen).every(([k, v]) => isUuid(k) && (v === null || (typeof v === 'string' && v.length <= 256))))
+      ) {
         return reply.status(400).send({ error: 'bad_seen', message: 'seen must map destination ids to entity ids' })
       }
       const seen = rawSeen as Record<string, string | null> | undefined

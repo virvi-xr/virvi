@@ -35,12 +35,22 @@ export function setFeedHoldMs(ms: number): void {
 }
 
 export default async function hyperfyFeedRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
+  const worldFromAuth = async (auth: string | undefined) => {
+    if (!auth?.startsWith('Bearer ')) return null
+    const raw = auth.slice(7)
+    if (!raw || raw.length > 512) return null
+    return findWorldByKey(raw)
+  }
+
   app.post(
     '/api/hyperfy/analytics',
     { logLevel: 'warn' }, // world-key auth; default rate limit stays
     async (request, reply) => {
-      const auth = request.headers.authorization
-      const world = auth?.startsWith('Bearer ') ? await findWorldByKey(auth.slice(7)) : null
+      const world = await worldFromAuth(request.headers.authorization)
       if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
       const checked = checkHyperfyAnalyticsBatch(request.body, Date.now())
       if (!checked.ok) return reply.status(400).send({ error: checked.error })
@@ -53,8 +63,7 @@ export default async function hyperfyFeedRoutes(app: FastifyInstance) {
     '/api/hyperfy/rule-click',
     { logLevel: 'warn', config: { rateLimit: false } },
     async (request, reply) => {
-      const auth = request.headers.authorization
-      const world = auth?.startsWith('Bearer ') ? await findWorldByKey(auth.slice(7)) : null
+      const world = await worldFromAuth(request.headers.authorization)
       if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
       const limit = clickLimiter.take(`world:${world.id}`, 1, RULE_CLICK_LIMIT.capacity, RULE_CLICK_LIMIT.refillPerSec)
       if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
@@ -79,8 +88,7 @@ export default async function hyperfyFeedRoutes(app: FastifyInstance) {
   app.get('/api/hyperfy/beat', { logLevel: 'warn', config: { rateLimit: false } }, async (request, reply) => {
     const limit = limiter.take(`ip:${request.ip}`, 1, FEED_LIMIT.capacity, FEED_LIMIT.refillPerSec)
     if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
-    const auth = request.headers.authorization
-    const world = auth?.startsWith('Bearer ') ? await findWorldByKey(auth.slice(7)) : null
+    const world = await worldFromAuth(request.headers.authorization)
     if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
     const body: HyperfyBeatResponse = { beat: await worldBeat(world.sceneId) }
     return reply.header('Cache-Control', 'no-store').send(body)
@@ -100,8 +108,7 @@ export default async function hyperfyFeedRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const limit = limiter.take(`ip:${request.ip}`, 1, FEED_LIMIT.capacity, FEED_LIMIT.refillPerSec)
       if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
-      const auth = request.headers.authorization
-      const world = auth?.startsWith('Bearer ') ? await findWorldByKey(auth.slice(7)) : null
+      const world = await worldFromAuth(request.headers.authorization)
       if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
 
       const now = Date.now()
