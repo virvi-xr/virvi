@@ -10,7 +10,12 @@ export const PROOF_V2_PQ_KEY_DOMAIN = 'virvi-proof:pq-key:v2'
 export const PROOF_V2_EVENT_DOMAIN = 'virvi-proof:event:v2'
 export const MAX_PROOF_BYTES = 65_536 // 64 KB — supports ML-DSA-65 / ML-DSA-87 hybrid signatures
 
-export function canonicalJson(value: unknown): string {
+const MAX_CANONICAL_DEPTH = 64
+
+export function canonicalJson(value: unknown, depth = 0): string {
+  if (depth > MAX_CANONICAL_DEPTH) {
+    throw new Error('Maximum canonical JSON nesting depth exceeded')
+  }
   if (value === null) return 'null'
   const t = typeof value
   if (t === 'boolean') return value ? 'true' : 'false'
@@ -22,14 +27,14 @@ export function canonicalJson(value: unknown): string {
   }
   if (t === 'string') return JSON.stringify(value)
   if (Array.isArray(value)) {
-    return `[${value.map((item) => (item === undefined ? 'null' : canonicalJson(item))).join(',')}]`
+    return `[${value.map((item) => (item === undefined ? 'null' : canonicalJson(item, depth + 1))).join(',')}]`
   }
   if (t === 'object') {
     const obj = value as Record<string, unknown>
     const keys = Object.keys(obj)
       .filter((k) => obj[k] !== undefined)
       .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k], depth + 1)}`).join(',')}}`
   }
   throw new Error(`Unsupported canonical JSON type: ${t}`)
 }
@@ -54,7 +59,7 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 export function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
-  if (typeof input !== 'string' || !/^[A-Za-z0-9_-]*$/.test(input)) {
+  if (typeof input !== 'string' || input.length % 4 === 1 || !/^[A-Za-z0-9_-]*$/.test(input)) {
     throw new Error('Invalid base64url string')
   }
   const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4)

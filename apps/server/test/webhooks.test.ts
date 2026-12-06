@@ -193,6 +193,15 @@ describe('webhooks', () => {
     // Prototype-pollution keys in signature header are ignored cleanly
     expect(verifySignature('whsec_x', body, `__proto__=polluted,${hdr}`, { now: at })).toBe(true)
     expect(({} as any).polluted).toBeUndefined()
+    // Duplicate keys, non-finite/negative tolerance, invalid Date, oversized headers, and non-string inputs fail closed
+    expect(verifySignature('whsec_x', body, `t=1,${hdr}`, { now: at })).toBe(false)
+    expect(verifySignature('whsec_x', body, `${hdr},v1=${'0'.repeat(64)}`, { now: at })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: at, toleranceSeconds: Number.NaN })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: at, toleranceSeconds: Number.POSITIVE_INFINITY })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: at, toleranceSeconds: -1 })).toBe(false)
+    expect(verifySignature('whsec_x', body, hdr, { now: new Date('invalid') })).toBe(false)
+    expect(verifySignature('whsec_x', body, `${hdr},pad=${'a'.repeat(5000)}`, { now: at })).toBe(false)
+    expect(verifySignature('whsec_x', null as any, hdr, { now: at })).toBe(false)
   })
 
   it('rejects control chars in webhook URLs and malformed 36-char hyphen IDs without 500', async () => {

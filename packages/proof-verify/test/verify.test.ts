@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { createHash, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto'
 import {
   MAX_PROOF_BYTES,
+  base64UrlToBytes,
   bytesToBase64Url,
   canonicalJson,
   computeProofChallengeV1,
@@ -322,5 +323,27 @@ describe('@virvixr/proof-verify offline verifier (LIV-269)', () => {
     expect(() =>
       derToRawEcdsa(Uint8Array.of(0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01), 32),
     ).toThrow(/zero INTEGER/)
+  })
+
+  it('bounds canonicalJson recursion depth and rejects mathematically invalid base64url lengths', () => {
+    // Deeply nested objects/arrays must fail closed before overflowing the call stack
+    let nestedObj: Record<string, unknown> = { leaf: 1 }
+    for (let i = 0; i < 70; i++) nestedObj = { child: nestedObj }
+    expect(() => canonicalJson(nestedObj)).toThrow(/nesting depth exceeded/)
+
+    let nestedArr: unknown[] = [1]
+    for (let i = 0; i < 70; i++) nestedArr = [nestedArr]
+    expect(() => canonicalJson(nestedArr)).toThrow(/nesting depth exceeded/)
+
+    // Valid depth within limit still serializes canonically
+    let okObj: Record<string, unknown> = { b: 2, a: 1 }
+    for (let i = 0; i < 10; i++) okObj = { n: okObj }
+    expect(canonicalJson(okObj)).toContain('{"a":1,"b":2}')
+
+    // base64url strings of length 4k+1 are mathematically invalid (only 6 bits in final quantum)
+    expect(() => base64UrlToBytes('A')).toThrow(/Invalid base64url/)
+    expect(() => base64UrlToBytes('AAAAA')).toThrow(/Invalid base64url/)
+    expect(Array.from(base64UrlToBytes(''))).toEqual([])
+    expect(Array.from(base64UrlToBytes('AQ'))).toEqual([1])
   })
 })

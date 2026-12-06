@@ -232,6 +232,67 @@ test('VirviClient.request rejects relative and protocol-relative paths to protec
   const v = new VirviClient({ apiKey: 'virvi_k1_secret', baseUrl: 'https://api.example', fetch: f })
   await assert.rejects(() => v.request('GET', '@evil.example/steal'), /single '\/'/)
   await assert.rejects(() => v.request('GET', '//evil.example/steal'), /single '\/'/)
+  await assert.rejects(() => v.request('GET', '/\\evil.example/steal'), /single '\/'/)
+  await assert.rejects(() => v.request('GET', '/api/v1/scenes\r\nX-Injected: 1'), /single '\/'/)
   await assert.rejects(() => v.request('GET', 'api/v1/scenes'), /single '\/'/)
   assert.equal(calls.length, 0)
+})
+
+test('VirviClient constructor validates apiKey and baseUrl against control chars, non-http schemes, and embedded credentials', () => {
+  assert.throws(() => new VirviClient({ apiKey: 'virvi_k1_bad\r\nX-Header: 1' }), /needs an apiKey/)
+  assert.throws(() => new VirviClient({ apiKey: 'k', baseUrl: 'ftp://api.example' }), /http\(s\) URL/)
+  assert.throws(() => new VirviClient({ apiKey: 'k', baseUrl: 'https://user:pass@api.example' }), /embedded credentials/)
+  assert.throws(() => new VirviClient({ apiKey: 'k', baseUrl: 'https://api.example\r\n' }), /http\(s\) URL/)
+  assert.throws(() => new VirviClient({ apiKey: 'k', baseUrl: 'not-a-url' }), /http\(s\) URL/)
+})
+
+test('verifyWebhook rejects duplicate keys, non-finite tolerance/now, oversized headers, and non-string inputs', async () => {
+  const secret = 'whsec_hardened'
+  const body = JSON.stringify({ id: 'd3', type: 'webhook.test', createdAt: '2026-11-28T00:00:00Z', data: { ok: true } })
+  const now = new Date('2026-11-28T00:00:10Z')
+  const t = Math.floor(now.getTime() / 1000)
+  const v1 = createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')
+  const valid = `t=${t},v1=${v1}`
+
+  // Duplicate timestamp or signature keys must fail closed (no header smuggling)
+  assert.equal(await verifyWebhook(body, `t=1,t=${t},v1=${v1}`, secret, { now }), null)
+  assert.equal(await verifyWebhook(body, `t=${t},v1=${'0'.repeat(64)},v1=${v1}`, secret, { now }), null)
+  // NaN / Infinity / negative toleranceSeconds or invalid Date must fail closed (must not bypass replay window)
+  assert.equal(await verifyWebhook(body, valid, secret, { now, toleranceSeconds: Number.NaN }), null)
+  assert.equal(await verifyWebhook(body, valid, secret, { now, toleranceSeconds: Number.POSITIVE_INFINITY }), null)
+  assert.equal(await verifyWebhook(body, valid, secret, { now, toleranceSeconds: -1 }), null)
+  assert.equal(await verifyWebhook(body, valid, secret, { now: new Date('invalid') }), null)
+  // Oversized header and non-string inputs must fail closed
+  assert.equal(await verifyWebhook(body, `${valid},pad=${'a'.repeat(5000)}`, secret, { now }), null)
+  assert.equal(await verifyWebhook(/** @type {any} */ (null), valid, secret, { now }), null)
+  assert.equal(await verifyWebhook(body, /** @type {any} */ (12345), secret, { now }), null)
+})
+
+test('virvi.proof.verifyLocal skips manifest fetch on oversized or control-char untrusted proof.identity', async () => {
+  const { f, calls } = fakeFetch([])
+  const v = new VirviClient({ apiKey: 'virvi_k1_test', baseUrl: 'https://api.example', fetch: f })
+  let receivedOpts = null
+  const fakeVerifier = async (_p, opts) => {
+    receivedOpts = opts
+    return { overallStatus: 'invalid', cryptographicallyValid: false }
+  }
+
+  const badControl = await v.proof.verifyLocal({ version: 2, identity: 'alice\r\nInjected' }, fakeVerifier)
+  assert.equal(badControl.manifest, null)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(receivedOpts, {})
+
+  const badLong = await v.proof.verifyLocal({ version: 2, identity: 'a'.repeat(200) }, fakeVerifier)
+  assert.equal(badLong.manifest, null)
+  assert.equal(calls.length, 0)
+})
+
+test('virvi.proof.waitForChallenge falls back safely on NaN intervalMs and timeoutMs', async () => {
+  const { f, calls } = fakeFetch([
+    [200, { challengeCode: 'ch_nan', status: 'fulfilled', proof: { version: 2 } }],
+  ])
+  const v = new VirviClient({ apiKey: 'k', fetch: f })
+  const res = await v.proof.waitForChallenge('ch_nan', { intervalMs: Number.NaN, timeoutMs: Number.NaN })
+  assert.equal(res.status, 'fulfilled')
+  assert.equal(calls.length, 1)
 })

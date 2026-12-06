@@ -206,6 +206,7 @@ export interface VirviClientOptions {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 const enc = encodeURIComponent
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
 export class VirviClient {
   private readonly base: string
@@ -213,15 +214,30 @@ export class VirviClient {
   private readonly f: typeof fetch
 
   constructor(opts: VirviClientOptions) {
-    if (!opts?.apiKey) throw new Error('VirviClient needs an apiKey (virvi.io Settings → API Keys)')
+    if (!opts?.apiKey || typeof opts.apiKey !== 'string' || CONTROL_CHAR_RE.test(opts.apiKey)) {
+      throw new Error('VirviClient needs an apiKey (virvi.io Settings → API Keys)')
+    }
+    const rawBase = opts.baseUrl ?? 'https://api.virvi.io'
+    if (typeof rawBase !== 'string' || CONTROL_CHAR_RE.test(rawBase)) {
+      throw new Error('VirviClient baseUrl must be a valid http(s) URL')
+    }
+    let parsedBase: URL
+    try {
+      parsedBase = new URL(rawBase)
+    } catch {
+      throw new Error('VirviClient baseUrl must be a valid http(s) URL')
+    }
+    if ((parsedBase.protocol !== 'https:' && parsedBase.protocol !== 'http:') || parsedBase.username || parsedBase.password) {
+      throw new Error('VirviClient baseUrl must be an http(s) URL without embedded credentials')
+    }
     this.key = opts.apiKey
-    this.base = (opts.baseUrl ?? 'https://api.virvi.io').replace(/\/+$/, '')
+    this.base = rawBase.replace(/\/+$/, '')
     this.f = opts.fetch ?? globalThis.fetch.bind(globalThis)
   }
 
   /** Any route (such as '/api/v1/scenes'), for what the typed methods don't cover yet. Throws VirviApiError for a non-2xx answer. */
   async request<T = unknown>(method: Method, path: string, body?: unknown): Promise<T> {
-    if (!path.startsWith('/') || path.startsWith('//')) {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\') || CONTROL_CHAR_RE.test(path)) {
       throw new Error(`VirviClient path must start with a single '/': ${path}`)
     }
     const res = await this.f(`${this.base}${path}`, {
@@ -316,8 +332,11 @@ export class VirviClient {
       this.request<ProofChallengeStatus>('GET', `/api/v1/proof/challenges/${enc(challengeCode)}`),
     /** Polls a live challenge until it is fulfilled or expired, or rejects on timeout / AbortSignal. */
     waitForChallenge: async (challengeCode: string, opts: WaitForChallengeOptions = {}): Promise<ProofChallengeStatus> => {
-      const intervalMs = Math.max(200, opts.intervalMs ?? 2000)
-      const deadline = Date.now() + (opts.timeoutMs ?? 120_000)
+      const rawInterval = opts.intervalMs
+      const intervalMs = typeof rawInterval === 'number' && Number.isFinite(rawInterval) ? Math.max(200, rawInterval) : 2000
+      const rawTimeout = opts.timeoutMs
+      const timeoutMs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 120_000
+      const deadline = Date.now() + timeoutMs
       for (;;) {
         if (opts.signal?.aborted) throw opts.signal.reason ?? new Error('Challenge polling aborted')
         const state = await this.proof.getChallenge(challengeCode)
@@ -352,7 +371,8 @@ export class VirviClient {
       try {
         const parsed = typeof proof === 'string' ? JSON.parse(proof) : proof
         if (parsed && typeof parsed === 'object' && typeof (parsed as { identity?: unknown }).identity === 'string') {
-          identity = (parsed as { identity: string }).identity
+          const rawId = (parsed as { identity: string }).identity.trim()
+          if (rawId && rawId.length <= 128 && !CONTROL_CHAR_RE.test(rawId)) identity = rawId
         }
       } catch {
         // Let localVerifyProof return INVALID_JSON
@@ -507,18 +527,23 @@ function sameText(a: string, b: string): boolean {
 export async function verifyWebhook<T = Record<string, unknown>>(
   rawBody: string, signatureHeader: string | null | undefined, secret: string, opts: { toleranceSeconds?: number; now?: Date } = {},
 ): Promise<WebhookPayload<T> | null> {
-  if (!signatureHeader || !secret) return null
+  if (typeof rawBody !== 'string' || typeof signatureHeader !== 'string' || !signatureHeader || signatureHeader.length > 4096 || typeof secret !== 'string' || !secret) {
+    return null
+  }
   const parts: Record<string, string> = Object.create(null)
   for (const segment of signatureHeader.split(',')) {
     const i = segment.indexOf('=')
     if (i <= 0) continue
-    parts[segment.slice(0, i).trim()] = segment.slice(i + 1).trim()
+    const k = segment.slice(0, i).trim()
+    if (!k || k in parts) return null
+    parts[k] = segment.slice(i + 1).trim()
   }
   if (!parts.t || !/^\d+$/.test(parts.t) || !parts.v1 || !/^[0-9a-f]{64}$/.test(parts.v1)) return null
   const t = Number(parts.t)
-  if (!Number.isFinite(t)) return null
   const now = (opts.now ?? new Date()).getTime() / 1000
-  if (Math.abs(now - t) > (opts.toleranceSeconds ?? 300)) return null
+  const tolerance = opts.toleranceSeconds ?? 300
+  if (!Number.isFinite(t) || !Number.isFinite(now) || !Number.isFinite(tolerance) || tolerance < 0) return null
+  if (Math.abs(now - t) > tolerance) return null
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
   const expected = hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${parts.t}.${rawBody}`)))
   if (!sameText(expected, parts.v1)) return null

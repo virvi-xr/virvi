@@ -69,12 +69,16 @@ export function verifySignature(
   header: string | null | undefined,
   opts: { toleranceSeconds?: number; now?: Date } = {},
 ): boolean {
-  if (!secret || !header) return false
+  if (typeof secret !== 'string' || !secret || typeof body !== 'string' || typeof header !== 'string' || !header || header.length > 4096) {
+    return false
+  }
   const parts: Record<string, string> = Object.create(null)
   for (const segment of header.split(',')) {
     const idx = segment.indexOf('=')
     if (idx <= 0) continue
-    parts[segment.slice(0, idx).trim()] = segment.slice(idx + 1).trim()
+    const k = segment.slice(0, idx).trim()
+    if (!k || k in parts) return false
+    parts[k] = segment.slice(idx + 1).trim()
   }
   const tRaw = parts.t
   const v1 = parts.v1
@@ -82,7 +86,9 @@ export function verifySignature(
   const t = Number(tRaw)
   const nowSec = (opts.now ?? new Date()).getTime() / 1000
   const tolerance = opts.toleranceSeconds ?? 300
-  if (!Number.isFinite(t) || Math.abs(nowSec - t) > tolerance) return false
+  if (!Number.isFinite(t) || !Number.isFinite(nowSec) || !Number.isFinite(tolerance) || tolerance < 0 || Math.abs(nowSec - t) > tolerance) {
+    return false
+  }
   const expected = createHmac('sha256', secret).update(`${tRaw}.${body}`).digest('hex')
   const a = Buffer.from(v1, 'utf8')
   const b = Buffer.from(expected, 'utf8')
