@@ -46,9 +46,14 @@ test('serves a playlist with CORS and no-cache; traversal and unknown files 404'
     assert.equal(await res.text(), '#EXTM3U\n')
     assert.equal((await fetch(`${base}/streams/pb1/missing.ts`)).status, 404)
     assert.equal((await fetch(`${base}/streams/%2e%2e/secret.m3u8`)).status, 404)
-    // Symlinks inside output dir are rejected
+    // Symlinks inside output dir are rejected (both leaf files and symlinked parent directories)
     fs.symlinkSync(path.join(dir, 'secret.m3u8'), path.join(dir, 'pb1', 'link.m3u8'))
     assert.equal((await fetch(`${base}/streams/pb1/link.m3u8`)).status, 404)
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hls-outside-'))
+    fs.writeFileSync(path.join(outside, 'escape.m3u8'), 'escaped')
+    fs.symlinkSync(outside, path.join(dir, 'escape-dir'))
+    assert.equal((await fetch(`${base}/streams/escape-dir/escape.m3u8`)).status, 404)
   } finally {
     await close()
   }

@@ -1,9 +1,22 @@
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
 export function createApiClient(opts: { apiUrl: string; webhookKey: string; fetch?: FetchFn; timeoutMs?: number }) {
+  if (typeof opts.apiUrl !== 'string' || CONTROL_CHAR_RE.test(opts.apiUrl)) {
+    throw new Error('apiUrl must be a valid http(s) URL')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(opts.apiUrl)
+  } catch {
+    throw new Error('apiUrl must be a valid http(s) URL')
+  }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+    throw new Error('apiUrl must be an http(s) URL without embedded credentials')
+  }
   const base = opts.apiUrl.replace(/\/+$/, '')
   const fetchFn: FetchFn = opts.fetch ?? ((u, i) => globalThis.fetch(u, i))
-  const timeoutMs = opts.timeoutMs ?? 5000
+  const timeoutMs = typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : 5000
   const headers = { 'Content-Type': 'application/json', ...(opts.webhookKey ? { 'X-Webhook-Key': opts.webhookKey } : {}) }
   const call = (path: string, init: RequestInit = {}) =>
     fetchFn(`${base}${path}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })

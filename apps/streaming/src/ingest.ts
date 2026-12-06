@@ -22,8 +22,11 @@ export interface IngestDeps {
   maxStreams?: number
 }
 
+const PLAYBACK_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
+
 /** Validates the full `/<app>/<streamKey>` RTMP path so untrusted prefixes (e.g. `@host` or `..`) never reach FFmpeg. */
 export function keyFromPath(streamPath: string): string {
+  if (typeof streamPath !== 'string') return ''
   const m = /^\/[A-Za-z0-9_-]{1,32}\/([A-Za-z0-9_-]{1,128})$/.exec(streamPath)
   return m ? m[1] : ''
 }
@@ -73,7 +76,7 @@ export function createIngest(deps: IngestDeps) {
       playbackId = null
     }
     if (s.closed) return // the publisher left while we checked
-    if (!playbackId || live.has(streamKey) || live.size >= maxStreams) {
+    if (!playbackId || !PLAYBACK_ID_RE.test(playbackId) || live.has(streamKey) || live.size >= maxStreams) {
       sessions.delete(sessionId)
       deps.reject(sessionId)
       return
@@ -85,10 +88,18 @@ export function createIngest(deps: IngestDeps) {
       cleanups.delete(playbackId)
     }
     // Start from an empty folder: a re-publish must not append to the previous stream's playlist
-    deps.removeOutput(playbackId)
-    live.add(streamKey)
-    s.transcoding = true
-    deps.startTranscode(streamKey, streamPath, playbackId)
+    try {
+      deps.removeOutput(playbackId)
+      live.add(streamKey)
+      s.transcoding = true
+      deps.startTranscode(streamKey, streamPath, playbackId)
+    } catch {
+      live.delete(streamKey)
+      s.transcoding = false
+      sessions.delete(sessionId)
+      deps.reject(sessionId)
+      return
+    }
 
     const ready = await deps.waitForPlaylist(playbackId)
     if (s.closed) return // onDonePublish already stopped it; it was never announced

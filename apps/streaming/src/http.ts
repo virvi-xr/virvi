@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createReadStream, lstatSync } from 'node:fs'
-import { extname } from 'node:path'
+import { createReadStream, lstatSync, realpathSync } from 'node:fs'
+import path, { extname } from 'node:path'
 import { resolveHlsPath } from './hls.js'
 
 const MIME_TYPES: Record<string, string> = {
@@ -9,9 +9,12 @@ const MIME_TYPES: Record<string, string> = {
   '.mp4': 'video/mp4',
 }
 
-function isRegularFile(filePath: string): boolean {
+function isRegularFileInside(outputDir: string, filePath: string): boolean {
   try {
-    return lstatSync(filePath).isFile()
+    if (!lstatSync(filePath).isFile()) return false
+    const realRoot = realpathSync(outputDir)
+    const realFile = realpathSync(filePath)
+    return realFile.startsWith(realRoot + path.sep)
   } catch {
     return false
   }
@@ -45,7 +48,7 @@ export function createHttpHandler(opts: { outputDir: string; activeCount: () => 
     if (url.startsWith('/streams/')) {
       const filePath = resolveHlsPath(opts.outputDir, url)
       const mime = filePath ? MIME_TYPES[extname(filePath)] : undefined
-      if (!filePath || !mime || !isRegularFile(filePath)) {
+      if (!filePath || !mime || !isRegularFileInside(opts.outputDir, filePath)) {
         res.writeHead(404, { 'X-Content-Type-Options': 'nosniff' })
         res.end('Not found')
         return
@@ -60,7 +63,9 @@ export function createHttpHandler(opts: { outputDir: string; activeCount: () => 
         res.end()
         return
       }
-      createReadStream(filePath).on('error', () => res.destroy()).pipe(res)
+      const stream = createReadStream(filePath)
+      res.on('close', () => stream.destroy())
+      stream.on('error', () => res.destroy()).pipe(res)
       return
     }
 

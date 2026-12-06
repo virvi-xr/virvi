@@ -41,3 +41,9 @@ test('notify posts streamKey/status; liveKeys returns the list', async () => {
   assert.ok(!('hlsUrl' in bodies[0]))
   assert.deepEqual(await api.liveKeys(), ['a', 'b'])
 })
+
+test('createApiClient rejects non-http(s), control-char, or credentialed apiUrl', () => {
+  assert.throws(() => createApiClient({ apiUrl: 'ftp://api.test', webhookKey: 'sec' }), /http\(s\)/)
+  assert.throws(() => createApiClient({ apiUrl: 'https://user:pass@api.test', webhookKey: 'sec' }), /credentials/)
+  assert.throws(() => createApiClient({ apiUrl: 'https://api.test\r\n', webhookKey: 'sec' }), /http\(s\)/)
+})

@@ -141,3 +141,20 @@ test('capacity: publishes beyond maxStreams are rejected', async () => {
   assert.ok(!log.some((l) => l.startsWith('start:k2')))
   assert.equal(ing.liveCount(), 1)
 })
+
+test('defense-in-depth: rejects invalid playbackId and rolls back live slot if startTranscode throws', async () => {
+  const { d: badPbDeps, log: badPbLog } = deps(async () => '../escape')
+  const ingBad = createIngest(badPbDeps)
+  await ingBad.onPrePublish('s1', '/live/k1')
+  assert.deepEqual(badPbLog, ['reject:s1'])
+  assert.equal(ingBad.liveCount(), 0)
+
+  const { d: throwDeps, log: throwLog } = deps(ok, {
+    startTranscode: () => { throw new Error('spawn failed') },
+  })
+  const ingThrow = createIngest(throwDeps)
+  await ingThrow.onPrePublish('s1', '/live/k1')
+  assert.deepEqual(throwLog, ['rm:pb-k1', 'reject:s1'])
+  assert.equal(ingThrow.isLive('k1'), false)
+  assert.equal(ingThrow.liveCount(), 0)
+})

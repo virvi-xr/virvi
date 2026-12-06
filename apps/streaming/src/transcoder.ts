@@ -35,10 +35,21 @@ interface ActiveTranscode {
   startedAt: Date
 }
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+
 /** Redacts a secret stream key before logging (anyone holding a stream key can publish). */
 function maskKey(streamKey: string): string {
   if (streamKey.length <= 6) return '***'
   return `${streamKey.slice(0, 3)}…${streamKey.slice(-3)}`
+}
+
+function validateTranscodeOptions(options: TranscodeOptions): void {
+  if (typeof options.rtmpUrl !== 'string' || !options.rtmpUrl.startsWith('rtmp://') || CONTROL_CHAR_RE.test(options.rtmpUrl)) {
+    throw new Error('Transcoder rtmpUrl must be a valid rtmp:// URL without control characters')
+  }
+  if (typeof options.outputDir !== 'string' || !options.outputDir || options.outputDir.startsWith('-') || CONTROL_CHAR_RE.test(options.outputDir)) {
+    throw new Error('Transcoder outputDir must be a valid non-option filesystem path')
+  }
 }
 
 export class Transcoder {
@@ -56,6 +67,7 @@ export class Transcoder {
    * Start transcoding an RTMP stream to HLS.
    */
   start(options: TranscodeOptions): void {
+    validateTranscodeOptions(options)
     const label = maskKey(options.streamKey)
     if (this.active.has(options.streamKey)) {
       console.log(`[transcoder] Already transcoding ${label}`)
@@ -71,14 +83,22 @@ export class Transcoder {
     console.log(`[transcoder] Starting FFmpeg for ${label}`)
 
     const proc = this.spawn(this.ffmpegPath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'ignore', 'pipe'],
     })
 
     proc.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line.includes('error') || line.includes('Error')) {
-        console.error(`[transcoder:${label}] ${line.split(options.streamKey).join(label)}`)
+        const safeLine = options.streamKey ? line.split(options.streamKey).join(label) : line
+        console.error(`[transcoder:${label}] ${safeLine}`)
       }
+    })
+
+    proc.on('error', (err) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      const safeMsg = options.streamKey ? msg.split(options.streamKey).join(label) : msg
+      console.error(`[transcoder] FFmpeg spawn error for ${label}: ${safeMsg}`)
+      if (this.active.get(options.streamKey)?.process === proc) this.active.delete(options.streamKey)
     })
 
     proc.on('exit', (code) => {
