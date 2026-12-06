@@ -91,6 +91,9 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
   }
 
   async function handle(request: FastifyRequest, msg: Rpc) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      return rpcError(null, -32600, 'Invalid request')
+    }
     const { id, method, params } = msg
     const isNotification = id === undefined || id === null
     if (msg.jsonrpc !== '2.0' || typeof method !== 'string') return isNotification ? null : rpcError(id, -32600, 'Invalid request')
@@ -178,10 +181,12 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
 
   // A read-only key may post here: the protocol is POST, and this route offers such a key only the read tools
   app.post('/mcp', { preHandler: [authenticate], config: { readOnlyKeyOk: true } }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store').header('Pragma', 'no-cache')
     if (request.user.kind && request.user.kind !== 'account') return reply.status(403).send(rpcError(null, -32001, 'Sign in with a Virvi API key'))
     const body = request.body as Rpc | Rpc[] | undefined
     if (!body || typeof body !== 'object') return reply.status(400).send(rpcError(null, -32700, 'Parse error'))
     if (Array.isArray(body)) {
+      if (body.length === 0) return reply.status(400).send(rpcError(null, -32600, 'Invalid request'))
       // A batch is capped and run one message at a time, so one request can't fan out into hundreds of tool calls
       if (body.length > MAX_BATCH) return reply.status(400).send(rpcError(null, -32600, `A batch can hold at most ${MAX_BATCH} messages`))
       const out: unknown[] = []

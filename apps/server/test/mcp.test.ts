@@ -215,4 +215,27 @@ describe('MCP resources and prompts (LIV-170)', () => {
       }
     }
   })
+
+  it('rejects empty batches and malformed non-object batch elements without 500 and sets no-store headers', async () => {
+    const key = (await app.inject({ method: 'POST', url: '/api/keys', headers: { authorization: `Bearer ${tokenFor(await createUser())}` }, payload: { name: 'a' } })).json().key
+    const empty = await app.inject({ method: 'POST', url: '/mcp', headers: { authorization: `Bearer ${key}` }, payload: [] })
+    expect(empty.statusCode).toBe(400)
+    expect(empty.json().error.code).toBe(-32600)
+    expect(empty.headers['cache-control']).toBe('private, no-store')
+    expect(empty.headers['pragma']).toBe('no-cache')
+
+    const mixed = await app.inject({
+      method: 'POST',
+      url: '/mcp',
+      headers: { authorization: `Bearer ${key}` },
+      payload: [null, 123, { jsonrpc: '2.0', id: 7, method: 'ping' }],
+    })
+    expect(mixed.statusCode).toBe(200)
+    expect(mixed.headers['cache-control']).toBe('private, no-store')
+    expect(mixed.json()).toEqual([
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } },
+      { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } },
+      { jsonrpc: '2.0', id: 7, result: {} },
+    ])
+  })
 })

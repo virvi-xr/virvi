@@ -45,9 +45,20 @@ export default async function appBeatRoutes(app: FastifyInstance) {
 
   // ── App Attest ─────────────────────────────────────────────────────────────
 
-  app.get('/api/app/attest/challenge', async (request, reply) => reply.send({ challenge: await issueChallenge(request.user.id) }))
+  app.get(
+    '/api/app/attest/challenge',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) =>
+      reply
+        .header('Cache-Control', 'private, no-store')
+        .header('Pragma', 'no-cache')
+        .send({ challenge: await issueChallenge(request.user.id) }),
+  )
 
-  app.post('/api/app/attest/register', async (request, reply) => {
+  app.post(
+    '/api/app/attest/register',
+    { config: { rateLimit: { max: 15, timeWindow: '15 minutes' } } },
+    async (request, reply) => {
     try {
       return reply.status(201).send(await registerKey(request.user.id, body(request)))
     } catch (e) {

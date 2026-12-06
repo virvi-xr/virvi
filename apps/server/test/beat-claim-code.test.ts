@@ -126,4 +126,22 @@ describe('claiming with the door code', () => {
     await db.update(beats).set({ allowedClaims: ['scan', 'code'] }).where(eq(beats.id, b.id))
     expect(await availableBeat(sceneA)).toBeNull()
   })
+
+  it('sets no-store cache headers on door claim codes, opened tickets, and personal BEAT passes', async () => {
+    const b = await seed()
+    const codeRes = await app.inject({ method: 'GET', url: `/api/beats/${b.id}/claim-code`, headers: as(host) })
+    expect(codeRes.statusCode).toBe(200)
+    expect(codeRes.headers['cache-control']).toBe('private, no-store')
+    expect(codeRes.headers['pragma']).toBe('no-cache')
+
+    const openRes = await open(codeRes.json().code)
+    expect(openRes.statusCode).toBe(200)
+    expect(openRes.headers['cache-control']).toBe('no-store')
+    expect(openRes.headers['pragma']).toBe('no-cache')
+
+    const passRes = await app.inject({ method: 'GET', url: '/api/beats/pass', headers: as(host) })
+    expect(passRes.statusCode).toBe(200)
+    expect(passRes.headers['cache-control']).toBe('private, no-store')
+    expect(passRes.headers['pragma']).toBe('no-cache')
+  })
 })

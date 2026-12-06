@@ -182,4 +182,11 @@ describe('App Attest', () => {
       }
     })
   })
+
+  it('sets private no-store headers on App Attest challenge responses', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/app/attest/challenge', headers: { authorization: `Bearer ${tokenFor(user)}` } })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('private, no-store')
+    expect(res.headers['pragma']).toBe('no-cache')
+  })
 })

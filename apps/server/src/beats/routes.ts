@@ -71,7 +71,10 @@ export default async function beatRoutes(app: FastifyInstance) {
     const limit = openLimiter.take(`ip:${request.ip}`, 1, 30, 0.5)
     if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', message: 'Too many tries. Wait a moment.' })
     try {
-      return reply.send(await openClaimCode(request.body?.code))
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .send(await openClaimCode(request.body?.code))
     } catch (e) {
       return fail(reply, e)
     }
@@ -154,6 +157,7 @@ export default async function beatRoutes(app: FastifyInstance) {
       const { pdf, code } = await beatArcPdf(request.params.beatId, style as MarkerStyle)
       return reply
         .header('content-type', 'application/pdf')
+        .header('cache-control', 'private, no-store')
         .header('content-disposition', `attachment; filename="virvi-arc-${code}-beat${style === 'inverted' ? '-inverted' : ''}.pdf"`)
         .send(pdf)
     } catch (e) {
@@ -180,7 +184,10 @@ export default async function beatRoutes(app: FastifyInstance) {
   // Show a claim code (LIV-181, method 2): the host's door screen asks for the current code every 30 seconds
   app.get<{ Params: { beatId: string } }>('/api/beats/:beatId/claim-code', async (request, reply) => {
     try {
-      return reply.send(await claimCodeFor(await caller(request), request.params.beatId))
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .header('Pragma', 'no-cache')
+        .send(await claimCodeFor(await caller(request), request.params.beatId))
     } catch (e) {
       return fail(reply, e)
     }
@@ -198,7 +205,10 @@ export default async function beatRoutes(app: FastifyInstance) {
   // Your BEAT pass (LIV-181): the signed-in person's QR code for the door, for when they have no wallet to show
   app.get('/api/beats/pass', async (request, reply) => {
     try {
-      return reply.send(await passQr(request.user.id))
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .header('Pragma', 'no-cache')
+        .send(await passQr(request.user.id))
     } catch (e) {
       return fail(reply, e)
     }
@@ -256,7 +266,10 @@ export default async function beatRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post<{ Params: { beatId: string } }>('/api/beats/:beatId/checkout', async (request, reply) => {
+  app.post<{ Params: { beatId: string } }>(
+    '/api/beats/:beatId/checkout',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     try {
       return reply.send(await checkoutBeat(await caller(request), request.params.beatId, body(request)))
     } catch (e) {
@@ -264,7 +277,10 @@ export default async function beatRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post<{ Params: { beatId: string } }>('/api/beats/:beatId/cap', async (request, reply) => {
+  app.post<{ Params: { beatId: string } }>(
+    '/api/beats/:beatId/cap',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     try {
       return reply.send(await raiseBeatCap(await caller(request), request.params.beatId, body(request)))
     } catch (e) {
@@ -288,7 +304,10 @@ export default async function beatRoutes(app: FastifyInstance) {
     return reply.send(await listMyReissueRequests(c.userId))
   })
 
-  app.post('/api/beats/reissue-requests', async (request, reply) => {
+  app.post(
+    '/api/beats/reissue-requests',
+    { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    async (request, reply) => {
     const c = reissueCaller(request, reply)
     if (!c) return reply
     try {
