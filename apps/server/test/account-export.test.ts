@@ -45,6 +45,7 @@ describe('account export', () => {
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toBe('application/zip')
     expect(res.headers['cache-control']).toBe('private, no-store')
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
     const files = unzipSync(new Uint8Array(res.rawPayload))
     const all = Object.values(files).map(dec).join('\n')
 

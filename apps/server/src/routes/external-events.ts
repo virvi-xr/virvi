@@ -19,15 +19,21 @@ import { events } from '../db/schema.js'
  */
 const PLATFORMS = ['decentraland', 'hyperfy', 'vrchat', 'secondlife', 'other'] as const
 const FEED_NAME_MAX = 60
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&')
 
 export default async function externalEventRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   app.get<{ Querystring: { platform?: string; q?: string; live?: string; from?: string; to?: string } }>('/api/external-events', async (request) => {
     const now = new Date()
     const { platform, q, live } = request.query
     const from = request.query.from ? new Date(request.query.from) : null
     const to = request.query.to ? new Date(request.query.to) : null
+    const search = q?.trim() ? escapeLike(q.trim().slice(0, 80)) : ''
     const visible = or(inArray(externalEvents.sourceKey, [...BUILT_IN_SOURCES]), eq(eventFeeds.public, true), eq(eventFeeds.addedBy, request.user.id))
     const upcoming = sql`coalesce(${externalEvents.endsAt}, ${externalEvents.startsAt} + interval '2 hours') >= ${now.toISOString()}::timestamptz`
     // Which platforms have anything coming up, whatever the filters: the page offers only those
@@ -40,7 +46,7 @@ export default async function externalEventRoutes(app: FastifyInstance) {
         visible, eq(externalEvents.status, 'active'),
         upcoming,
         ...(platform && (PLATFORMS as readonly string[]).includes(platform) ? [eq(externalEvents.platform, platform)] : []),
-        ...(q && q.trim() ? [or(ilike(externalEvents.title, `%${q.trim().slice(0, 80)}%`), ilike(externalEvents.organiser, `%${q.trim().slice(0, 80)}%`))] : []),
+        ...(search ? [or(ilike(externalEvents.title, `%${search}%`), ilike(externalEvents.organiser, `%${search}%`))] : []),
         ...(live === 'true' ? [lte(externalEvents.startsAt, now)] : []),
         ...(from && !Number.isNaN(from.getTime()) ? [gte(externalEvents.startsAt, from)] : []),
         ...(to && !Number.isNaN(to.getTime()) ? [lte(externalEvents.startsAt, to)] : []),
@@ -70,7 +76,16 @@ export default async function externalEventRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { url?: unknown; name?: unknown; platform?: unknown } }>('/api/event-feeds', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
     const raw = typeof request.body?.url === 'string' ? request.body.url.trim().replace(/^webcal:\/\//i, 'https://') : ''
-    if (!/^https:\/\/\S+$/.test(raw) || raw.length > 1000) return reply.status(400).send({ error: 'bad_url', message: 'Paste the calendar\'s link: it starts with https:// or webcal://.' })
+    let validUrl = false
+    if (/^https:\/\/\S+$/.test(raw) && raw.length <= 1000 && !/[\x00-\x1f\x7f]/.test(raw)) {
+      try {
+        const u = new URL(raw)
+        validUrl = u.protocol === 'https:' && !u.username && !u.password
+      } catch {
+        validUrl = false
+      }
+    }
+    if (!validUrl) return reply.status(400).send({ error: 'bad_url', message: 'Paste the calendar\'s link: it starts with https:// or webcal://.' })
     const name = typeof request.body?.name === 'string' ? request.body.name.trim().slice(0, FEED_NAME_MAX) : ''
     if (!name) return reply.status(400).send({ error: 'bad_name', message: 'Give the calendar a name.' })
     const platform = (PLATFORMS as readonly string[]).includes(String(request.body?.platform)) ? String(request.body?.platform) : 'other'

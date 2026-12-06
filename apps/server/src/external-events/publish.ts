@@ -88,7 +88,7 @@ export function signedHeaders(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const key = k.toLowerCase()
-    if (!/^x-identity-(auth-chain-\d{1,2}|timestamp|metadata)$/.test(key) || typeof v !== 'string' || v.length > 4000) continue
+    if (!/^x-identity-(auth-chain-\d{1,2}|timestamp|metadata)$/.test(key) || typeof v !== 'string' || v.length > 4000 || /[\x00-\x1f\x7f]/.test(v)) continue
     out[key] = v
   }
   if (!out['x-identity-auth-chain-0'] || !out['x-identity-timestamp'] || out['x-identity-metadata'] !== '{}') {
@@ -98,10 +98,30 @@ export function signedHeaders(raw: unknown): Record<string, string> {
 }
 
 export type DclPost = (body: DclListing, headers: Record<string, string>) => Promise<{ status: number; body: unknown }>
+const MAX_DCL_RESPONSE_BYTES = 128 * 1024
 const realPost: DclPost = async (body, headers) => {
   const res = await undiciFetch(DCL_EVENTS_POST, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(15_000) })
   let parsed: unknown = null
-  try { parsed = await res.json() } catch { parsed = null }
+  if (res.body) {
+    try {
+      const reader = res.body.getReader()
+      const chunks: Buffer[] = []
+      let total = 0
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > MAX_DCL_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => {})
+          break
+        }
+        chunks.push(Buffer.from(value))
+      }
+      if (total <= MAX_DCL_RESPONSE_BYTES) parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      parsed = null
+    }
+  }
   return { status: res.status, body: parsed }
 }
 let post: DclPost = realPost
@@ -133,7 +153,7 @@ export async function publishToDcl(user: { id: string; role: string }, eventId: 
   const endsAt = new Date(startsAt.getTime() + l.duration)
   const [row] = await db.insert(externalEvents).values({
     sourceKey: 'decentraland', platform: 'decentraland', externalId: id, title: l.name, description: l.description, startsAt, endsAt,
-    location: l.server ?? `${l.x},${l.y}`, url: `https://decentraland.org/events/event/?id=${id}`, status: 'pending', lastSeenAt: now,
+    location: l.server ?? `${l.x},${l.y}`, url: `https://decentraland.org/events/event/?id=${encodeURIComponent(id)}`, status: 'pending', lastSeenAt: now,
   }).onConflictDoUpdate({ target: [externalEvents.sourceKey, externalEvents.externalId], set: { status: 'pending' } }).returning()
   await db.insert(eventExternalLinks).values({ eventId, externalEventId: row.id, relation: 'published', seenStartsAt: startsAt, seenEndsAt: endsAt, seenStatus: 'pending' }).onConflictDoNothing()
   return { externalId: id, status: 'pending' as const, url: row.url }

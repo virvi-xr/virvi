@@ -88,6 +88,7 @@ describe('publishing to Decentraland', () => {
     expect((await publish(ev.id, { 'x-identity-auth-chain-0': 'x' })).json().error).toBe('bad_signature')
     expect(await db.select().from(externalEvents)).toEqual([])
     expect(signedHeaders({ ...SIGNED, 'X-Identity-Timestamp': '1' })['x-identity-timestamp']).toBe('1')
+    expect(() => signedHeaders({ ...SIGNED, 'x-identity-timestamp': '1\r\nX-Injected: 1' })).toThrow()
     void as
     void eq
   })

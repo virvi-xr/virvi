@@ -91,12 +91,17 @@ const signatureRequired = { error: 'signature_required', message: 'Sign the requ
  * sends (a guest). The analytics collector calls these; nothing here returns or logs a wallet or a visitor id.
  */
 export default async function analyticsConsentRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   // warn: keep per-request logs (which include the client IP and the visitor id in the query) out of the logs
-  const opts = { logLevel: 'warn' as const }
+  const readOpts = { logLevel: 'warn' as const, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }
+  const writeOpts = { logLevel: 'warn' as const, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }
 
   app.get<{ Querystring: { visitorId?: string; sceneId?: string; realm?: string; baseParcel?: string; worldName?: string } }>(
     '/api/analytics/consent',
-    opts,
+    readOpts,
     async (request, reply) => {
       const signer = await signerOf(request)
       const visitorId = visitorIdOf(request.query?.visitorId)
@@ -111,7 +116,7 @@ export default async function analyticsConsentRoutes(app: FastifyInstance) {
   )
 
   app.post<{ Body: { decision?: unknown; version?: unknown; visitorId?: unknown; scene?: unknown; platform?: unknown } }>(
-    '/api/analytics/consent', opts, async (request, reply) => {
+    '/api/analytics/consent', writeOpts, async (request, reply) => {
       const body = request.body && typeof request.body === 'object' ? request.body : {}
       if (!isPrivacyDecision(body.decision)) return reply.status(400).send({ error: 'decision must be accept or decline' })
       const signer = await signerOf(request)

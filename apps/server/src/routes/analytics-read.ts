@@ -92,13 +92,21 @@ export function mergeVideo(objs: unknown[]): Record<string, { plays: number; wat
 }
 
 function mergeCounts(objs: unknown[]): Record<string, number> {
-  const out: Record<string, number> = {}
-  for (const o of objs) for (const [k, v] of Object.entries((o as Record<string, number>) ?? {})) out[k] = (out[k] ?? 0) + Number(v)
+  const out: Record<string, number> = Object.create(null)
+  for (const o of objs) {
+    for (const [k, v] of Object.entries((o as Record<string, number>) ?? {})) {
+      out[k] = (out[k] ?? 0) + Number(v)
+    }
+  }
   return out
 }
 
 export default async function analyticsReadRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   if (!deleteSweepTimer) {
     deleteSweepTimer = setInterval(() => deleteLimiter.sweep(), 60_000)
     deleteSweepTimer.unref()
@@ -264,6 +272,7 @@ export default async function analyticsReadRoutes(app: FastifyInstance) {
       .select({ id: analyticsSessions.id })
       .from(analyticsSessions)
       .where(and(eq(analyticsSessions.sceneId, scene.id), gte(analyticsSessions.lastSeenAt, since)))
+      .limit(5000)
     const ids = live.map((s) => s.id)
     const positions = ids.length
       ? rowsOf<{ x: number; y: number; z: number }>(

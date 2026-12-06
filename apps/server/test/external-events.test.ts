@@ -192,4 +192,17 @@ describe('sync and Discover', () => {
     expect((await syncExternalEvents()).failed).toEqual(['secondlife'])
     expect(await discover(me, '?platform=secondlife')).toHaveLength(1)
   })
+
+  it('escapes SQL LIKE wildcards in search, rejects credentialed/control-char feed URLs, and sends private no-store', async () => {
+    const me = await createUser()
+    await syncExternalEvents()
+    const wildcard = await app.inject({ method: 'GET', url: '/api/external-events?q=%25', headers: as(me) })
+    expect(wildcard.statusCode).toBe(200)
+    expect(wildcard.headers['cache-control']).toBe('private, no-store')
+    expect(wildcard.json().events).toEqual([])
+    const feedsRes = await app.inject({ method: 'GET', url: '/api/event-feeds', headers: as(me) })
+    expect(feedsRes.headers['cache-control']).toBe('private, no-store')
+    expect((await app.inject({ method: 'POST', url: '/api/event-feeds', headers: as(me), payload: { url: 'https://user:pass@cal.example/a.ics', name: 'Bad' } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'POST', url: '/api/event-feeds', headers: as(me), payload: { url: 'https://cal.example/a\x07.ics', name: 'Bad2' } })).statusCode).toBe(400)
+  })
 })

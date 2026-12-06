@@ -19,7 +19,8 @@ export class LinkError extends Error {
 type User = { id: string; role: string; orgId?: string | null }
 type Listing = typeof externalEvents.$inferSelect
 
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+const UUID_EXACT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** A listing the user may see in Discover: Decentraland's, a shared calendar's, or one of their own calendars'. */
 async function visibleListing(user: User, where: ReturnType<typeof eq>): Promise<Listing | null> {
@@ -33,11 +34,11 @@ async function visibleListing(user: User, where: ReturnType<typeof eq>): Promise
 /** A listing by id, or by a pasted link: a Decentraland event page (its id) or the listing's own link. */
 export async function findListing(user: User, ref: { externalEventId?: unknown; url?: unknown }): Promise<Listing> {
   let found: Listing | null = null
-  if (typeof ref.externalEventId === 'string' && UUID.test(ref.externalEventId)) {
+  if (typeof ref.externalEventId === 'string' && UUID_EXACT.test(ref.externalEventId)) {
     found = await visibleListing(user, eq(externalEvents.id, ref.externalEventId))
-  } else if (typeof ref.url === 'string' && ref.url.trim()) {
+  } else if (typeof ref.url === 'string' && ref.url.trim() && ref.url.trim().length <= 2048) {
     const url = ref.url.trim()
-    const dclId = /decentraland\.org/i.test(url) ? UUID.exec(url)?.[0] : undefined
+    const dclId = /decentraland\.org/i.test(url) ? UUID_IN_TEXT.exec(url)?.[0] : undefined
     found = dclId
       ? await visibleListing(user, and(eq(externalEvents.sourceKey, 'decentraland'), eq(externalEvents.externalId, dclId))!)
       : await visibleListing(user, eq(externalEvents.url, url))
@@ -47,7 +48,7 @@ export async function findListing(user: User, ref: { externalEventId?: unknown; 
 }
 
 async function ownEvent(user: User, eventId: string) {
-  if (!UUID.test(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
+  if (!UUID_EXACT.test(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
   const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) })
   if (!ev) throw new LinkError(404, 'not_found', 'Event not found')
   if (ev.ownerId !== user.id && user.role !== 'admin') throw new LinkError(403, 'forbidden', 'Forbidden')
@@ -79,7 +80,7 @@ export async function linkListing(user: User, eventId: string, ref: { externalEv
 
 export async function unlinkListing(user: User, eventId: string, linkId: string): Promise<void> {
   await ownEvent(user, eventId)
-  const done = UUID.test(linkId) ? await db.delete(eventExternalLinks).where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId))).returning() : []
+  const done = UUID_EXACT.test(linkId) ? await db.delete(eventExternalLinks).where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId))).returning() : []
   if (!done.length) throw new LinkError(404, 'not_found', 'Link not found')
 }
 
@@ -106,6 +107,7 @@ export async function linkedListings(eventId: string) {
 /** Update to match: the event takes the listing's times (presets and showings that follow the event move too). */
 export async function matchListing(user: User, eventId: string, linkId: string) {
   await ownEvent(user, eventId)
+  if (!UUID_EXACT.test(linkId)) throw new LinkError(404, 'not_found', 'Link not found')
   const [row] = await db.select({ link: eventExternalLinks, l: externalEvents }).from(eventExternalLinks)
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId)))
@@ -119,6 +121,7 @@ export async function matchListing(user: User, eventId: string, linkId: string) 
 /** Keep mine: the change is noted as seen, and the event stays as it is. */
 export async function acknowledgeListing(user: User, eventId: string, linkId: string) {
   await ownEvent(user, eventId)
+  if (!UUID_EXACT.test(linkId)) throw new LinkError(404, 'not_found', 'Link not found')
   const [row] = await db.select({ l: externalEvents }).from(eventExternalLinks)
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId)))

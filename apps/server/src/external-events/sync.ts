@@ -12,9 +12,11 @@ import { notifyChangedListings } from './links.js'
  */
 export const EXTERNAL_SYNC_MS = 15 * 60_000
 const AHEAD_MS = 30 * 86_400_000
+const MAX_FEED_EVENTS = 1000
 
 async function store(sourceKey: string, platform: string, feedId: string | null, events: NormalEvent[], now: Date): Promise<number> {
-  const keep = events.filter((e) => (e.endsAt ?? e.startsAt).getTime() >= now.getTime() && e.startsAt.getTime() <= now.getTime() + AHEAD_MS)
+  const upcoming = events.filter((e) => (e.endsAt ?? e.startsAt).getTime() >= now.getTime() && e.startsAt.getTime() <= now.getTime() + AHEAD_MS)
+  const keep = feedId !== null ? upcoming.slice(0, MAX_FEED_EVENTS) : upcoming
   for (const e of keep) {
     await db.insert(externalEvents).values({ sourceKey, platform, feedId, ...e, status: 'active', lastSeenAt: now })
       .onConflictDoUpdate({

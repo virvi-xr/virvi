@@ -72,4 +72,15 @@ describe('linking events to listings', () => {
     expect((await app.inject({ method: 'DELETE', url: `/api/events/${ev.id}/external-links/${linkId}`, headers: as(me) })).statusCode).toBe(204)
     expect(await links()).toEqual([])
   })
+
+  it('rejects malformed and unanchored UUIDs cleanly with 404 instead of 500', async () => {
+    const l = await listing()
+    const [ev] = await db.insert(events).values({ ownerId: me.id, name: 'Mine' }).returning()
+    const junkUuid = `${l.id}-extra`
+    expect((await app.inject({ method: 'POST', url: `/api/external-events/${junkUuid}/create-event`, headers: as(me) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/external-links`, headers: as(me), payload: { externalEventId: junkUuid } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/external-links/not-a-uuid/match`, headers: as(me) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/external-links/not-a-uuid/keep`, headers: as(me) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/api/events/${ev.id}/external-links/${junkUuid}`, headers: as(me) })).statusCode).toBe(404)
+  })
 })

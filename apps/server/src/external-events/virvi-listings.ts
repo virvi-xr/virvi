@@ -75,7 +75,16 @@ export async function setListing(user: { id: string; role: string }, eventId: st
   if (body.listed !== undefined) set.listedPublic = body.listed === true
   if (body.goUrl !== undefined) {
     const raw = typeof body.goUrl === 'string' ? body.goUrl.trim() : ''
-    if (raw && (!/^https:\/\/[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(raw) || raw.length > GO_URL_MAX)) {
+    let validGoUrl = !raw
+    if (raw && raw.length <= GO_URL_MAX && !/[\x00-\x1f\x7f]/.test(raw) && /^https:\/\/[^\s/]+\.[^\s/]+(\/\S*)?$/i.test(raw)) {
+      try {
+        const u = new URL(raw)
+        validGoUrl = u.protocol === 'https:' && !u.username && !u.password
+      } catch {
+        validGoUrl = false
+      }
+    }
+    if (!validGoUrl) {
       throw new LinkError(400, 'bad_url', 'The address must start with https:// (for example https://myworld.example.com).')
     }
     set.goUrl = raw || null

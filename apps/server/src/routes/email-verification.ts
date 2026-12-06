@@ -5,6 +5,11 @@ import { EmailVerifyError, emailStatus, resendVerification, verifyEmailToken } f
 
 /** Email verification (LIV-161): open a link, see the status, send another link. */
 export default async function emailVerificationRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const fail = (reply: FastifyReply, err: unknown) => {
     if (!(err instanceof EmailVerifyError)) throw err
     if (err.retryAfterSec) reply.header('retry-after', String(err.retryAfterSec))
