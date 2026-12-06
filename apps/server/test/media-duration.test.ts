@@ -37,6 +37,21 @@ describe('probeDuration', () => {
   })
   it('calls bytes that are not a video unreadable', async () => {
     expect(await probeDuration(Buffer.alloc(500, 1))).toEqual({ ok: false, reason: 'unreadable' })
+    expect(await probeDuration('-version')).toEqual({ ok: false, reason: 'unreadable' })
+    expect(await probeDuration('a\0b')).toEqual({ ok: false, reason: 'unreadable' })
+  })
+  it('measures an HTTP video URL using HTTP protocols only (without enabling file://)', async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': String(mp4.length) })
+      res.end(mp4)
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    const { port } = server.address() as AddressInfo
+    try {
+      expect(await probeDuration(`http://127.0.0.1:${port}/red.mp4`)).toEqual({ ok: true, seconds: expect.closeTo(2.5, 0) })
+    } finally {
+      server.close()
+    }
   })
   it('never follows links inside a fake video (an HLS playlist uploaded as MP4)', async () => {
     let hits = 0

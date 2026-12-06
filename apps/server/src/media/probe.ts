@@ -19,7 +19,7 @@ export type ProbeResult =
  */
 const FORMATS = 'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm'
 const LOCAL_PROTOCOLS = 'file'
-const URL_PROTOCOLS = 'file,http,https,tcp,tls'
+const HTTP_PROTOCOLS = 'http,https,tcp,tls'
 
 /** ffprobe's `format=duration` output → seconds rounded to the millisecond, or null for anything but a positive length. */
 export function parseDuration(stdout: string): number | null {
@@ -35,7 +35,7 @@ function ffprobe(input: string, protocols: string, timeoutMs: number): Promise<P
       process.env.FFPROBE_PATH || 'ffprobe',
       [
         '-v', 'error', '-protocol_whitelist', protocols, '-format_whitelist', FORMATS,
-        '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', input,
+        '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', '-i', input,
       ],
       { timeout: timeoutMs, maxBuffer: 64 * 1024 },
       (err, stdout) => {
@@ -54,7 +54,11 @@ function ffprobe(input: string, protocols: string, timeoutMs: number): Promise<P
  * file that can't be written counts as ffprobe being unavailable.
  */
 export async function probeDuration(input: Buffer | string, timeoutMs = PROBE_TIMEOUT_MS): Promise<ProbeResult> {
-  if (typeof input === 'string') return ffprobe(input, URL_PROTOCOLS, timeoutMs)
+  if (typeof input === 'string') {
+    if (!input || input.startsWith('-') || input.includes('\0')) return { ok: false, reason: 'unreadable' }
+    const protocols = /^https?:\/\//i.test(input) ? HTTP_PROTOCOLS : LOCAL_PROTOCOLS
+    return ffprobe(input, protocols, timeoutMs)
+  }
   const path = join(tmpdir(), `virvi-probe-${randomUUID()}`)
   try {
     await writeFile(path, input)

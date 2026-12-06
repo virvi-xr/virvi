@@ -6,7 +6,6 @@ and links are never saved or followed."""
 import io
 import json
 import os
-import shutil
 import stat
 import subprocess
 import tarfile
@@ -19,6 +18,9 @@ from .config import AGENT_USER
 IMAGE_OWNED = ('.claude/skills', '.agents/skills')
 # What a saved workspace leaves out: the image's skills, and the owner's uploads, which come from Virvi with every prompt
 NOT_SAVED = (*IMAGE_OWNED, 'uploads')
+# Upper bounds on a restored workspace archive (defends against tar-bomb OOM/disk exhaustion)
+MAX_WORKSPACE_MEMBERS = 10_000
+MAX_WORKSPACE_BYTES = 512 * 1024 * 1024
 
 
 @dataclass
@@ -55,35 +57,62 @@ def pack(design: Path, state: Path) -> bytes:
                     if stat.S_ISDIR(st.st_mode):
                         tar.add(path, arcname=f'{prefix}/{rel}', recursive=False)
                     elif stat.S_ISREG(st.st_mode):
-                        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f:
+                        try:
+                            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                        except OSError:
+                            continue
+                        with os.fdopen(fd, 'rb') as f:
+                            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                                continue
                             info = tar.gettarinfo(arcname=f'{prefix}/{rel}', fileobj=f)
                             tar.addfile(info, f)
     return buf.getvalue()
 
 
-def unpack(data: bytes, design: Path, state: Path) -> None:
+def unpack(data: bytes, design: Path, state: Path,
+           max_members: int = MAX_WORKSPACE_MEMBERS, max_bytes: int = MAX_WORKSPACE_BYTES) -> None:
     """Restores a workspace. Only regular files and directories under design/ or state/ are accepted; anything else
     fails the whole restore before anything is written. Files are created without following any existing link."""
     roots = {'design': Path(design), 'state': Path(state)}
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
         members = tar.getmembers()
+        if len(members) > max_members:
+            raise ValueError(f'workspace archive exceeds {max_members} members')
+        declared_bytes = 0
         for m in members:
+            if '\\' in m.name or '\x00' in m.name:
+                raise ValueError(f'workspace member has unsafe path: {m.name}')
             parts = PurePosixPath(m.name).parts
             if not parts or parts[0] not in roots or any(x in ('..', '') for x in parts) or PurePosixPath(m.name).is_absolute():
                 raise ValueError(f'workspace member outside design/ and state/: {m.name}')
             if not (m.isfile() or m.isdir()):
                 raise ValueError(f'workspace member is not a file or directory: {m.name}')
+            if m.isfile():
+                if len(parts) < 2:
+                    raise ValueError(f'workspace member cannot replace root directory: {m.name}')
+                declared_bytes += max(0, m.size)
+                if declared_bytes > max_bytes:
+                    raise ValueError(f'workspace archive exceeds {max_bytes} bytes')
         for root in roots.values():
             root.mkdir(parents=True, exist_ok=True)
+        written_bytes = 0
         for m in members:
             parts = PurePosixPath(m.name).parts
             target = _safe_dir(roots[parts[0]], parts[1:-1] if m.isfile() else parts[1:])
             if m.isfile():
                 fd = os.open(target / parts[-1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+                src = tar.extractfile(m)
                 with os.fdopen(fd, 'wb') as out:
-                    shutil.copyfileobj(tar.extractfile(m), out)
+                    while src is not None:
+                        chunk = src.read(64 * 1024)
+                        if not chunk:
+                            break
+                        written_bytes += len(chunk)
+                        if written_bytes > max_bytes:
+                            raise ValueError(f'workspace archive exceeds {max_bytes} bytes')
+                        out.write(chunk)
     if os.geteuid() == 0:
-        subprocess.run(['chown', '-R', AGENT_USER, str(design)], check=False)
+        subprocess.run(['chown', '-R', '-h', AGENT_USER, '--', str(design)], check=False)
 
 
 def _safe_dir(root: Path, parts) -> Path:

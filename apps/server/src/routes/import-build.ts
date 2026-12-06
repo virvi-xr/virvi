@@ -109,7 +109,9 @@ async function movedReason(imp: SceneImport, files: Map<string, Uint8Array>): Pr
   const source = await getImportStore().get(imp.sourceKey)
   let uploaded: ReturnType<typeof placeOf> = null
   try {
-    uploaded = source ? placeOf(unzipSync(source.body, { filter: (f) => f.name === 'scene.json' })['scene.json']) : null
+    uploaded = source
+      ? placeOf(unzipSync(source.body, { filter: (f) => f.name === 'scene.json' && f.originalSize <= 2 * MB })['scene.json'])
+      : null
   } catch { /* unreadable: refused below */ }
   if (!uploaded) return 'the uploaded scene.json could not be read to check the build against it.'
   if (built.parcels !== uploaded.parcels || built.base !== uploaded.base) return 'the build changed scene.parcels or scene.base in scene.json.'

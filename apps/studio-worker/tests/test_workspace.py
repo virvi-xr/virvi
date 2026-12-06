@@ -94,3 +94,33 @@ def test_switching_agent_carries_the_conversation():
 
 def test_state_survives_missing_file(tmp_path):
     assert load_state(tmp_path) == State()
+
+
+def test_unpack_enforces_member_and_byte_limits(tmp_path):
+    a = tarfile.TarInfo('design/a.txt')
+    a.size = 6
+    b = tarfile.TarInfo('design/b.txt')
+    b.size = 6
+    archive = tar_with((a, b'123456'), (b, b'123456'))
+
+    d1, s1 = tmp_path / 'm/design', tmp_path / 'm/state'
+    with pytest.raises(ValueError, match='members'):
+        unpack(archive, d1, s1, max_members=1)
+    assert not (d1 / 'a.txt').exists()
+
+    d2, s2 = tmp_path / 'b/design', tmp_path / 'b/state'
+    with pytest.raises(ValueError, match='bytes'):
+        unpack(archive, d2, s2, max_bytes=10)
+    assert not (d2 / 'a.txt').exists()
+
+
+def test_unpack_rejects_root_file_and_backslash_names(tmp_path):
+    root_file = tarfile.TarInfo('design')
+    root_file.size = 1
+    with pytest.raises(ValueError, match='root directory'):
+        unpack(tar_with((root_file, b'x')), *dirs(tmp_path / 'r1'))
+
+    bs = tarfile.TarInfo('design/a\\b.txt')
+    bs.size = 1
+    with pytest.raises(ValueError, match='unsafe path'):
+        unpack(tar_with((bs, b'x')), *dirs(tmp_path / 'r2'))
