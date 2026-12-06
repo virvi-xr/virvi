@@ -37,11 +37,13 @@
  * deployment no longer holds.
  */
 import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
+import { fetch as undiciFetch } from 'undici'
 import { DCL_MAX_FILE_BYTES, DEPLOYED_THUMBNAIL_RE, frameEntitiesIn, frameEntityCount, PLACEMENTS_FILE, encodePlacements, localModelFile, type Placement, type Vec3 } from '@virvixr/shared'
 import { config } from '../../config.js'
 import { db } from '../../db/connection.js'
 import { assetLibraryItems, mediaAssets, modelStats, sceneElementInstances, sceneElements, sceneImports, scenes } from '../../db/schema.js'
 import { assertPublicHttpUrl } from '../../net/public-url.js'
+import { guardedAgent } from '../../net/public-agent.js'
 import { deployedThumbnailFile } from '../../scenes/thumbnail.js'
 import { buildEntity, dclHash, type ContentRef, type SceneMetadata } from './entity.js'
 import { DCL_RUNTIME_VERSION, runtimeFiles } from './runtime.js'
@@ -369,6 +371,9 @@ export function builtByVirvi(metadata: { virvi?: { runtime?: unknown } } | undef
   return typeof metadata?.virvi?.runtime === 'number'
 }
 
+const assembleAgent = guardedAgent()
+const nativeFetch = globalThis.fetch
+
 /**
  * A fetcher for Virvi-hosted files of at most `maxBytes`: the host check, the public-address check, and the cap
  * enforced while streaming. Failures are ModelRefused with a reason naming `what` (FileTooBig over the cap). `signal`
@@ -384,13 +389,26 @@ export function virviFileFetcher(maxBytes: number, what: string, signal?: AbortS
       throw new ModelRefused((e as Error).message)
     }
     const timeout = AbortSignal.timeout(60_000)
-    const res = await fetch(url, { redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
-    if (!res.ok) throw new ModelRefused(`${what} download failed (${res.status})`)
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const res =
+      globalThis.fetch === nativeFetch
+        ? await undiciFetch(url, { dispatcher: assembleAgent, redirect: 'error', signal: combined })
+        : await globalThis.fetch(url, { redirect: 'error', signal: combined })
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      throw new ModelRefused(`${what} download failed (${res.status})`)
+    }
     const lenHeader = res.headers.get('content-length')
     if (lenHeader !== null) {
       const declared = Number(lenHeader)
-      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared)) throw new ModelRefused(`${what} has an invalid content-length`)
-      if (declared > maxBytes) throw new FileTooBig(tooBig)
+      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared)) {
+        await res.body?.cancel().catch(() => {})
+        throw new ModelRefused(`${what} has an invalid content-length`)
+      }
+      if (declared > maxBytes) {
+        await res.body?.cancel().catch(() => {})
+        throw new FileTooBig(tooBig)
+      }
     }
     if (!res.body) throw new ModelRefused(`${what} download had no body`)
     // Enforce the cap while streaming: content-length may be absent or wrong.

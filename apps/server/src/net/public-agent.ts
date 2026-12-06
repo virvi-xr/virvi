@@ -3,7 +3,7 @@
  * connects to is the one it checked (no DNS rebinding between assertPublicHttpUrl and the connection).
  */
 import { Agent } from 'undici'
-import { defaultLookup, isPrivateAddress } from './public-url.js'
+import { defaultLookup, isPrivateAddress, isPrivateHostname } from './public-url.js'
 
 export type Lookup = (host: string) => Promise<string[]>
 
@@ -11,6 +11,9 @@ export function guardedAgent(lookup: Lookup = defaultLookup, opts: { allowPrivat
   return new Agent({
     connect: {
       lookup: (host: string, options: any, cb: any) => {
+        if (!opts.allowPrivate?.() && isPrivateHostname(host)) {
+          return cb(new Error(`Refusing non-public host ${host}`))
+        }
         lookup(host).then(
           (addresses) => {
             if (!opts.allowPrivate?.() && (addresses.length === 0 || addresses.some(isPrivateAddress))) {

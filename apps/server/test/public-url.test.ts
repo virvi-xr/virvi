@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import { fetch as undiciFetch } from 'undici'
 import { assertPublicHttpUrl, UnsafeUrlError } from '../src/net/public-url.js'
+import { guardedAgent } from '../src/net/public-agent.js'
 
 const pub = async () => ['93.184.216.34']
 
@@ -39,12 +41,18 @@ describe('assertPublicHttpUrl', () => {
     'http://[2002:c0a8:101:1::1]/',
     'http://[2002:a9fe:a9fe::1]/',
     'http://localhost/',
+    'http://localhost../',
+    'http://ip6-localhost/',
+    'http://ip6-loopback/',
     'http://app.localhost/',
     'http://foo.railway.internal/',
     'http://db.internal/',
+    'http://svc.flycast/',
     'http://printer.local/',
     'http://router.home.arpa/',
     'http://nas.lan/',
+    'https://example.com/\r\nX-Injected: 1',
+    'https://example.com/\x00foo',
     // IPv6 special-use & tunneling SSRF bypass ranges (Teredo, site-local, discard, doc, benchmarking, SIIT)
     'http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/',
     'http://[fec0::1]/',
@@ -101,5 +109,17 @@ describe('assertPublicHttpUrl', () => {
   it('allowPrivate accepts a local listener but still requires http(s)', async () => {
     await expect(assertPublicHttpUrl('http://127.0.0.1:9999/', { allowPrivate: true })).resolves.toBeInstanceOf(URL)
     await expect(assertPublicHttpUrl('ftp://127.0.0.1/', { allowPrivate: true })).rejects.toBeInstanceOf(UnsafeUrlError)
+  })
+
+  it('guardedAgent refuses private hostnames before calling DNS lookup', async () => {
+    const lookup = vi.fn(async () => ['93.184.216.34'])
+    const agent = guardedAgent(lookup)
+    try {
+      await expect(undiciFetch('http://db.flycast/', { dispatcher: agent })).rejects.toThrow()
+      await expect(undiciFetch('http://app.internal/', { dispatcher: agent })).rejects.toThrow()
+      expect(lookup).not.toHaveBeenCalled()
+    } finally {
+      await agent.close()
+    }
   })
 })

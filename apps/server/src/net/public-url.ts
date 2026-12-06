@@ -91,11 +91,14 @@ export function isPrivateAddress(ip: string): boolean {
 }
 
 export function isPrivateHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
   return (
     host === 'localhost' ||
+    host === 'ip6-localhost' ||
+    host === 'ip6-loopback' ||
     host.endsWith('.localhost') ||
     host.endsWith('.internal') ||
+    host.endsWith('.flycast') ||
     host.endsWith('.local') ||
     host.endsWith('.home.arpa') ||
     host.endsWith('.lan')
@@ -103,6 +106,9 @@ export function isPrivateHostname(hostname: string): boolean {
 }
 
 export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = {}): Promise<URL> {
+  if (typeof url !== 'string' || /[\x00-\x1f\x7f]/.test(url)) {
+    throw new UnsafeUrlError('Invalid URL')
+  }
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -114,7 +120,7 @@ export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = 
   }
   if (opts.allowPrivate) return parsed
 
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
   if (isPrivateHostname(host)) {
     throw new UnsafeUrlError('Host is not public')
   }

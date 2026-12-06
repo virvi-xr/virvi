@@ -23,7 +23,18 @@ export interface NormalEvent {
 
 const MAX_TEXT = { title: 200, description: 4000, other: 500 }
 const clip = (s: unknown, n: number): string => (typeof s === 'string' ? s.trim().slice(0, n) : '')
-const httpsOrNull = (s: unknown): string | null => (typeof s === 'string' && /^https:\/\/\S+$/.test(s.trim()) ? s.trim().slice(0, 1000) : null)
+const httpsOrNull = (s: unknown): string | null => {
+  if (typeof s !== 'string') return null
+  const t = s.trim()
+  if (!t || t.length > 1000 || /[\x00-\x1f\x7f\s]/.test(t) || !t.startsWith('https://')) return null
+  try {
+    const u = new URL(t)
+    if (u.protocol !== 'https:' || u.username || u.password) return null
+    return t
+  } catch {
+    return null
+  }
+}
 const dateOrNull = (s: unknown): Date | null => {
   if (typeof s !== 'string') return null
   const d = new Date(s)
@@ -225,6 +236,14 @@ export async function fetchPublicText(url: string, max = 2_000_000): Promise<str
     if (!res.ok || !res.body) {
       await res.body?.cancel().catch(() => {})
       throw new Error(`HTTP ${res.status}`)
+    }
+    const lenHeader = res.headers.get('content-length')
+    if (lenHeader !== null) {
+      const declared = Number(lenHeader.trim())
+      if (Number.isFinite(declared) && declared > max) {
+        await res.body.cancel().catch(() => {})
+        throw new Error('too large')
+      }
     }
     const reader = res.body.getReader()
     const chunks: Buffer[] = []
