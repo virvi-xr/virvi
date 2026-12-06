@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ringMarkerSvg, type ArFloorView, type ArMarkerView, type ArSpaceView } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { svgToDataUrl } from '@/lib/safe-url'
 import { ConfirmAction } from '@/components/ui'
 import { useAuth } from '@/lib/auth'
 import {
@@ -69,7 +70,7 @@ function MarkerCard({ marker, busy, run }: { marker: ArMarkerView; busy: boolean
   const [diameterErr, setDiameterErr] = useState<string | null>(null)
   const [resized, setResized] = useState(false)
   const [dlError, setDlError] = useState<string | null>(null)
-  const svg = useMemo(() => ringMarkerSvg(marker.ringId, marker.diameterMm), [marker.ringId, marker.diameterMm])
+  const svgDataUrl = useMemo(() => svgToDataUrl(ringMarkerSvg(marker.ringId, marker.diameterMm)), [marker.ringId, marker.diameterMm])
   useEffect(() => setDiameter(String(marker.diameterMm)), [marker.diameterMm])
   const [copied, setCopied] = useState(false)
   const aligned = alignmentStatus(marker) === 'aligned'
@@ -101,8 +102,11 @@ function MarkerCard({ marker, busy, run }: { marker: ArMarkerView; busy: boolean
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-950/40 p-4 flex flex-col gap-4 sm:flex-row">
       <div className="w-40 shrink-0">
-        {/* Our own generator's output, never user markup */}
-        <div className="rounded-lg bg-white p-2 [&>svg]:h-auto [&>svg]:w-full" dangerouslySetInnerHTML={{ __html: svg }} />
+        {svgDataUrl && (
+          <div className="rounded-lg bg-white p-2">
+            <img src={svgDataUrl} alt={`ARC marker ${marker.code}`} className="h-auto w-full" />
+          </div>
+        )}
         <p className="mt-2 text-center font-mono text-xs text-gray-400">{marker.code}</p>
       </div>
       <div className="flex-1 space-y-3 text-sm">

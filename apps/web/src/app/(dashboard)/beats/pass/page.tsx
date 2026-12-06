@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { svgToDataUrl } from '@/lib/safe-url'
 
 /** Your BEAT pass (LIV-181): a QR code for the door, for claiming without a wallet to show. Changes every minute. */
 export default function BeatPassPage() {
@@ -18,7 +19,8 @@ export default function BeatPassPage() {
       try {
         const r = await api.getBeatPass()
         if (!alive) return
-        if (r.svg.trimStart().startsWith('<svg')) setSvg(r.svg)
+        const dataUrl = svgToDataUrl(r.svg)
+        if (dataUrl) setSvg(dataUrl)
         setError(null)
         timer = setTimeout(load, Math.max(1000, r.refreshInMs + 200))
       } catch (e: any) {
@@ -38,7 +40,7 @@ export default function BeatPassPage() {
       <h1 className="text-2xl font-semibold text-white">Your BEAT pass</h1>
       <p className="text-sm text-gray-300">At an in-person event, show this to the staff at the door. Scanning it claims the event&apos;s BEAT for your account: it goes to your wallet, or waits until you link one.</p>
       {error && <p role="status" className="text-sm text-amber-300">{error}</p>}
-      {svg ? <div className="mx-auto w-full rounded-2xl bg-white p-4" role="img" aria-label="Your BEAT pass" dangerouslySetInnerHTML={{ __html: svg }} />
+      {svg ? <div className="mx-auto w-full rounded-2xl bg-white p-4"><img src={svg} alt="Your BEAT pass" className="h-auto w-full" /></div>
         : <p className="text-sm text-gray-400">Loading…</p>}
       <p className="text-xs text-gray-400">It changes every minute, so a screenshot shared with someone else soon stops working.</p>
     </div>

@@ -6,6 +6,7 @@ import { eventIcs, eventIdFromPath, isOn, progressOf, spotlightTime, whenLine, w
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
 import { ArrowUpRightIcon } from '@/components/icons'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { Poster, WorldTag } from './Poster'
 import { ReportListing } from './ReportListing'
 
@@ -99,8 +100,8 @@ export function WhatsOnEvent() {
                 )}
               </div>
               <div className="mt-8 flex flex-wrap gap-3">
-                {e.url && !ended && (
-                  <a href={e.url} target="_blank" rel="noreferrer" className="clip-corner inline-flex items-center gap-2 bg-accent px-7 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
+                {safeHttpUrl(e.url) && !ended && (
+                  <a href={safeHttpUrl(e.url)!} target="_blank" rel="noreferrer" className="clip-corner inline-flex items-center gap-2 bg-accent px-7 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
                     {on ? 'Go there now' : 'Go there'} <ArrowUpRightIcon size={15} />
                   </a>
                 )}

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { svgToDataUrl } from '@/lib/safe-url'
 
 /** Show a claim code (LIV-181): a QR at the door that changes every 30 seconds; attendees scan it to claim. */
 export default function ShowClaimCode() {
@@ -22,8 +23,9 @@ export default function ShowClaimCode() {
       try {
         const r = await api.getBeatClaimCode(beatId)
         if (!alive) return
-        // Only our own server's QR drawing is shown
-        if (r.svg.trimStart().startsWith('<svg')) setQr({ svg: r.svg, url: r.url, until: Date.now() + r.refreshInMs })
+        // Render QR SVG via <img src="data:image/svg+xml,..."> so scripts can never execute
+        const dataUrl = svgToDataUrl(r.svg)
+        if (dataUrl) setQr({ svg: dataUrl, url: r.url, until: Date.now() + r.refreshInMs })
         setError(null)
         timer = setTimeout(load, Math.max(1000, r.refreshInMs + 200))
       } catch (e: any) {
@@ -50,8 +52,9 @@ export default function ShowClaimCode() {
       <p className="text-sm text-gray-300">Open your phone&apos;s camera and point it at the code.</p>
       {error && <p role="status" className="text-sm text-amber-300">{error}</p>}
       {qr ? (
-        <div className="mx-auto w-full max-w-sm rounded-2xl bg-white p-4" aria-label="Claim code" role="img"
-          dangerouslySetInnerHTML={{ __html: qr.svg }} />
+        <div className="mx-auto w-full max-w-sm rounded-2xl bg-white p-4">
+          <img src={qr.svg} alt="Claim code" className="h-auto w-full" />
+        </div>
       ) : <p className="text-sm text-gray-400">Loading…</p>}
       <p className="text-xs text-gray-400" aria-live="off">A new code in {left}s. Codes stop working about a minute after they change, so a photo shared online won&apos;t work.</p>
     </div>

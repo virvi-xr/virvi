@@ -5,6 +5,7 @@ import type { AdminAdvertiserLead } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { PageHeader, PrimaryButton, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
 
@@ -67,7 +68,7 @@ export default function AdminAdvertisersPage() {
                   <td className="p-2">{l.name ?? '—'}</td>
                   <td className="p-2">{l.company ?? '—'}</td>
                   <td className="p-2">
-                    {l.website ? <a href={l.website} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">{l.website}</a> : '—'}
+                    {safeHttpUrl(l.website) ? <a href={safeHttpUrl(l.website)!} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 underline underline-offset-2">{l.website}</a> : '—'}
                   </td>
                   <td className="p-2 max-w-xs whitespace-pre-wrap text-gray-300">{l.message ?? '—'}</td>
                   <td className="p-2 whitespace-nowrap text-gray-400">{dateFmt.format(new Date(l.createdAt))}</td>

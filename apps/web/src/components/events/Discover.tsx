@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth'
 import { discoverEmpty, discoverQuery, discoverWhen, platformLabel, platformOptions, type DiscoverEvent, type EventFeed } from '@/lib/discover'
 import { Badge, EmptyState, SearchField, SelectField, Skeleton } from '@/components/ui'
 import { ArrowUpRightIcon, CalendarIcon } from '@/components/icons'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
@@ -86,8 +87,8 @@ export function Discover() {
                 <p className="truncate text-xs text-gray-400">{[e.organiser, e.location, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(' · ')}</p>
                 <p className="mt-1 text-xs text-gray-500">From {e.source}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-3">
-                  {e.url && (
-                    <a href={e.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">
+                  {safeHttpUrl(e.url) && (
+                    <a href={safeHttpUrl(e.url)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">
                       Go there <ArrowUpRightIcon size={12} />
                     </a>
                   )}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deniedRedirect, parseAuthorize, redirectHost } from './oauth'
+import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from './oauth'
 
 describe('OAuth approval page (LIV-170)', () => {
   const ok = '?response_type=code&client_id=vc_1&redirect_uri=https%3A%2F%2Fclaude.ai%2Fcb&code_challenge=abc&code_challenge_method=S256&state=s1&scope=read'
@@ -10,6 +10,23 @@ describe('OAuth approval page (LIV-170)', () => {
     expect(parseAuthorize(ok.replace('S256', 'plain')).ok).toBe(false)
     expect(parseAuthorize(ok.replace('response_type=code', 'response_type=token')).ok).toBe(false)
     expect(parseAuthorize('?response_type=code&client_id=vc_1').ok).toBe(false)
+  })
+  it('refuses unsafe redirect_uri schemes, non-loopback http, credentials, and fragments', () => {
+    expect(isSafeOAuthRedirectUri('https://claude.ai/cb')).toBe(true)
+    expect(isSafeOAuthRedirectUri('http://127.0.0.1:8787/cb')).toBe(true)
+    expect(isSafeOAuthRedirectUri('http://localhost:3000/cb')).toBe(true)
+    expect(isSafeOAuthRedirectUri('http://[::1]:3000/cb')).toBe(true)
+    for (const bad of [
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'http://evil.example/cb',
+      'https://user:pass@claude.ai/cb',
+      'https://claude.ai/cb#frag',
+    ]) {
+      expect(isSafeOAuthRedirectUri(bad), bad).toBe(false)
+      expect(parseAuthorize(`?response_type=code&client_id=vc_1&redirect_uri=${encodeURIComponent(bad)}&code_challenge=abc&code_challenge_method=S256`).ok, bad).toBe(false)
+      expect(() => deniedRedirect({ redirectUri: bad, state: 's1' }), bad).toThrow()
+    }
   })
   it("Deny goes back to the app's own redirect with access_denied and its state", () => {
     expect(deniedRedirect({ redirectUri: 'https://claude.ai/cb?x=1', state: 's1' })).toBe('https://claude.ai/cb?x=1&error=access_denied&state=s1')

@@ -5,7 +5,7 @@ import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 import { signinPath } from '@/lib/landing-route'
-import { deniedRedirect, parseAuthorize, redirectHost } from '@/lib/oauth'
+import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from '@/lib/oauth'
 
 type Client = { clientId: string; name: string; redirectUris: string[] }
 
@@ -62,6 +62,7 @@ export default function OAuthAuthorizePage() {
         clientId: client.clientId, redirectUri: req.value.redirectUri, codeChallenge: req.value.codeChallenge, codeChallengeMethod: 'S256',
         state: req.value.state, access, ...(limit ? { sceneIds: chosen } : {}),
       })
+      if (!isSafeOAuthRedirectUri(redirect)) throw new Error('Refused unsafe redirect URL.')
       window.location.href = redirect
     } catch (err: any) {
       setError(err?.message ?? "Couldn't connect the app. Try again.")

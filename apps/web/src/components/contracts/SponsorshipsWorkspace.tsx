@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { useApi } from '@/lib/api'
 import { shortAddr, type SplitContractSummary } from '@/lib/contracts'
 import {
@@ -394,17 +395,21 @@ export default function SponsorshipsWorkspace({
               Design Studio: {sp.linkedDesign.name}
             </Link>
           )}
-          {sp.referenceUrls.map((url, idx) => (
-            <a
-              key={url}
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-blue-300 underline underline-offset-2 hover:text-white"
-            >
-              Reference {idx + 1} ↗
-            </a>
-          ))}
+          {sp.referenceUrls.map((url, idx) => {
+            const safe = safeHttpUrl(url)
+            if (!safe) return null
+            return (
+              <a
+                key={url}
+                href={safe}
+                target="_blank"
+                rel="noreferrer"
+                className="text-blue-300 underline underline-offset-2 hover:text-white"
+              >
+                Reference {idx + 1} ↗
+              </a>
+            )
+          })}
         </div>
 
         {/* Approved Terms & Support Summary */}
@@ -1305,17 +1310,21 @@ export default function SponsorshipsWorkspace({
                     </div>
                     {pitch.referenceUrls.length > 0 && (
                       <div className="flex flex-wrap gap-3">
-                        {pitch.referenceUrls.map((url, idx) => (
-                          <a
-                            key={url}
-                            href={url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-blue-300 underline underline-offset-2 hover:text-white"
-                          >
-                            Reference {idx + 1} ↗
-                          </a>
-                        ))}
+                        {pitch.referenceUrls.map((url, idx) => {
+                          const safe = safeHttpUrl(url)
+                          if (!safe) return null
+                          return (
+                            <a
+                              key={url}
+                              href={safe}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-300 underline underline-offset-2 hover:text-white"
+                            >
+                              Reference {idx + 1} ↗
+                            </a>
+                          )
+                        })}
                       </div>
                     )}
                   </div>
