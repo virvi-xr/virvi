@@ -373,13 +373,52 @@ describe('AR headset pairing and the AR pass', () => {
   })
 
   it('codes are kept out of logs', () => {
-    for (const url of ['/api/ar/pair/ABC234/approve', '/api/ar/pair/ABC234', '/api/ar/pair/ABC234/claim', '/pair/headset/ABC234']) {
+    for (const url of [
+      '/api/ar/pair/ABC234/approve',
+      '/api/v1/ar/pair/ABC234/approve',
+      '/api/v1/hyperfy/pair/ABC234/claim',
+      '/api/ar/pair/ABC234',
+      '/api/ar/pair/ABC234/claim',
+      '/pair/headset/ABC234',
+      '/api/hyperfy/beat-qr.png?c=SIGNED_CODE_XYZ',
+      '/api/v1/hyperfy/beat-qr.png?c=SIGNED_CODE_XYZ',
+    ]) {
       expect(redactPairingCode(url)).not.toContain('ABC234')
+      expect(redactPairingCode(url)).not.toContain('SIGNED_CODE_XYZ')
     }
     expect(redactPairingCode('/api/ar/pair/ABC234/approve')).toBe('/api/ar/pair/:code/approve')
+    expect(redactPairingCode('/api/v1/ar/pair/ABC234/approve')).toBe('/api/v1/ar/pair/:code/approve')
+    expect(redactPairingCode('/api/hyperfy/beat-qr.png?c=SIGNED_CODE_XYZ')).toBe('/api/hyperfy/beat-qr.png?c=:code')
     expect(redactPairingCode('/pair/headset/ABC234')).toBe('/pair/headset/:code')
     // A social sign-in's provider code and state, and the website's hand-off code (LIV-258)
     expect(redactPairingCode('/api/auth/google/callback?code=4/SECRET&state=abc')).toBe('/api/auth/google/callback?:redacted')
     expect(redactPairingCode('/auth/callback/?code=SECRET&state=abc')).toBe('/auth/callback/?:redacted')
+  })
+
+  it('sets no-store cache headers on pairing code, claim, and pass mint responses', async () => {
+    const owner = await createUser({ wallet: randomWallet() })
+    const a = await sceneWithSpace(owner)
+
+    const started = await start()
+    expect(started.statusCode).toBe(200)
+    expect(started.headers['cache-control']).toBe('no-store')
+    expect(started.headers['pragma']).toBe('no-cache')
+    const { code } = started.json()
+
+    const info = await app.inject({ method: 'GET', url: `/api/ar/pair/${code}`, headers: as(owner) })
+    expect(info.statusCode).toBe(200)
+    expect(info.headers['cache-control']).toBe('private, no-store')
+    expect(info.headers['pragma']).toBe('no-cache')
+
+    expect((await approve(code, owner, 'personal')).statusCode).toBe(200)
+    const claimed = await claim(code)
+    expect(claimed.statusCode).toBe(200)
+    expect(claimed.headers['cache-control']).toBe('no-store')
+    expect(claimed.headers['pragma']).toBe('no-cache')
+
+    const minted = await mint(claimed.json().deviceId, a.space.id)
+    expect(minted.statusCode).toBe(200)
+    expect(minted.headers['cache-control']).toBe('no-store')
+    expect(minted.headers['pragma']).toBe('no-cache')
   })
 })

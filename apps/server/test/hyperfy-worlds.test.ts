@@ -107,6 +107,8 @@ describe('connect-your-own Hyperfy world', () => {
   it('creating a world returns a virviw_ key once and stores only its hash', async () => {
     const res = await connect()
     expect(res.statusCode).toBe(201)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.headers['pragma']).toBe('no-cache')
     const { world, key } = res.json()
     expect(key).toMatch(/^virviw_[0-9a-f]{64}$/)
     expect(world).toMatchObject({ sceneId, name: 'My world', kind: 'self', lastSeenAt: null, keyPrefix: key.slice(0, 12) })
@@ -595,6 +597,20 @@ describe('hosted Hyperfy world routes', () => {
       expect(destroyed).toEqual([])
       expect((await sceneRow(sceneId)).deletedAt).not.toBeNull()
       expect(await row(w.id)).toBeDefined()
+    })
+
+    it('sets no-store cache headers on rotate-key and admin-code credential responses', async () => {
+      const w = await hostedRunning()
+      installFakes()
+      const adminRes = await call(owner, 'POST', `/api/hyperfy/worlds/${w.id}/admin-code`)
+      expect(adminRes.statusCode).toBe(200)
+      expect(adminRes.headers['cache-control']).toBe('no-store')
+      expect(adminRes.headers['pragma']).toBe('no-cache')
+
+      const rotateRes = await call(owner, 'POST', `/api/hyperfy/worlds/${w.id}/rotate-key`)
+      expect(rotateRes.statusCode).toBe(200)
+      expect(rotateRes.headers['cache-control']).toBe('no-store')
+      expect(rotateRes.headers['pragma']).toBe('no-cache')
     })
   })
 })

@@ -7,7 +7,7 @@ import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess, isHostAccess } from '../auth/permissions.js'
 import { checkEditArea, describeEditArea, type EditArea } from '@virvixr/shared'
 import { verifiedWalletsOf } from '../analytics/claims.js'
-import { fromParam } from '../auth/scene-from.js'
+import { fromParam, isUuid } from '../auth/scene-from.js'
 import { listSceneActivity, recordSceneActivity, requestActor } from '../scenes/activity.js'
 
 const WALLET_RE = /^0x[0-9a-f]{40}$/
@@ -17,6 +17,10 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
 
   async function guard(request: FastifyRequest<{ Params: { sceneId: string } }>, reply: FastifyReply, hostOnly = false) {
+    if (!isUuid(request.params.sceneId)) {
+      reply.status(404).send({ error: 'Not found' })
+      return null
+    }
     const access = await getSceneAccess(actorFromClaims(request.user), request.params.sceneId)
     if (!(hostOnly ? isHostAccess(access) : isFullAccess(access))) {
       reply.status(403).send({ error: 'Forbidden' })
@@ -126,7 +130,7 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
       before = { at: when, id }
     }
     const limit = request.query.limit ? Number(request.query.limit) : undefined
-    if (limit !== undefined && !Number.isInteger(limit)) return reply.status(400).send({ error: 'bad_limit' })
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) return reply.status(400).send({ error: 'bad_limit' })
     return reply.send(await listSceneActivity(scene.id, { before, limit }))
   })
 }

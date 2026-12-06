@@ -121,4 +121,19 @@ describe('scene roles API', () => {
       expect(list.map((c: any) => c.email).sort()).toEqual([host.email, collab.email].sort())
     }
   })
+
+  it('rejects malformed sceneId UUIDs cleanly for admins and bounds activity limit', async () => {
+    const admin = await createUser({ role: 'admin', wallet: randomWallet() })
+    const { scene } = await createScene(admin)
+
+    // Admin with malformed sceneId gets 404 (never Postgres 500)
+    const badRoles = await call('GET', '/api/scenes/not-a-uuid/roles', tokenFor(admin))
+    expect(badRoles.statusCode).toBe(404)
+
+    // Out-of-range activity limits rejected with 400
+    expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=0`, tokenFor(admin))).statusCode).toBe(400)
+    expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=-5`, tokenFor(admin))).statusCode).toBe(400)
+    expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=500`, tokenFor(admin))).statusCode).toBe(400)
+    expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=25`, tokenFor(admin))).statusCode).toBe(200)
+  })
 })

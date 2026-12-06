@@ -133,7 +133,9 @@ export function apiV1Rewrite(url: string): string {
  * loads the web page /pair/<code>): log the route shape, never the code.
  */
 export const redactPairingCode = (url: string) =>
-  url.replace(/^(\/api\/(?:hyperfy|ar)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:headset\/)?|s\/))[^/?#]+/, '$1:code')
+  url.replace(/^(\/api\/(?:v1\/)?(?:hyperfy|ar)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:headset\/)?|s\/))[^/?#]+/, '$1:code')
+    // Hyperfy signed BEAT QR code query param
+    .replace(/^(\/api\/(?:v1\/)?hyperfy\/beat-qr\.png\?(?:[^#]*&)?c=)[^&#]*/, '$1:code')
     // a Design Studio invite link's token is its credential (LIV-159), the page's and the API's
     .replace(/^(\/(?:api\/studio\/invite-links|studio\/invite)\/)[^/?#]+/, '$1:token')
     // ...and the sign-in page's `next` back to it, raw or encoded (the rest of that value goes with it)

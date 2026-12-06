@@ -107,7 +107,7 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { sceneId?: string; name?: string; kind?: string; endsAt?: string | null } }>(
     '/api/hyperfy/worlds',
-    { preHandler: createPreHandler },
+    { preHandler: createPreHandler, config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
     async (request, reply) => {
       const sceneId = String(request.body?.sceneId ?? '')
       const name = String(request.body?.name ?? '').trim()
@@ -124,7 +124,11 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
         }
         try {
           const { world, adminCode } = await createHostedWorld({ ownerId: request.user.id, sceneId, name, endsAt })
-          return reply.status(202).send({ world, adminCode })
+          return reply
+            .header('Cache-Control', 'no-store')
+            .header('Pragma', 'no-cache')
+            .status(202)
+            .send({ world, adminCode })
         } catch (err) {
           return hostingFailure(reply, err)
         }
@@ -136,7 +140,11 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
         .insert(hyperfyWorlds)
         .values({ sceneId, ownerId: request.user.id, name, keyHash: key.hash, keyPrefix: key.prefix })
         .returning()
-      return reply.status(201).send({ world: worldSummary(world), key: key.raw })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send({ world: worldSummary(world), key: key.raw })
     },
   )
 
@@ -200,7 +208,10 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
     },
   )
 
-  app.post<{ Params: { id: string } }>('/api/hyperfy/worlds/:id/restore', { preHandler }, async (request, reply) => {
+  app.post<{ Params: { id: string } }>(
+    '/api/hyperfy/worlds/:id/restore',
+    { preHandler, config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    async (request, reply) => {
     const found = await worldForCaller(request, request.params.id)
     if (!found) return reply.status(404).send({ error: 'World not found' })
     if (found.kind !== 'hosted') return reply.status(409).send({ error: 'not_restorable', message: "This world can't be restored" })
@@ -212,11 +223,17 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post<{ Params: { id: string } }>('/api/hyperfy/worlds/:id/admin-code', { preHandler }, async (request, reply) => {
+  app.post<{ Params: { id: string } }>(
+    '/api/hyperfy/worlds/:id/admin-code',
+    { preHandler, config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    async (request, reply) => {
     const found = await worldForCaller(request, request.params.id)
     if (!found) return reply.status(404).send({ error: 'World not found' })
     try {
-      return { adminCode: await revealAdminCode(found.id) }
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .send({ adminCode: await revealAdminCode(found.id) })
     } catch (err) {
       return hostingFailure(reply, err)
     }
@@ -230,14 +247,20 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
     return { worlds: rows.map(worldSummary) }
   })
 
-  app.post<{ Params: { id: string } }>('/api/hyperfy/worlds/:id/rotate-key', { preHandler }, async (request, reply) => {
+  app.post<{ Params: { id: string } }>(
+    '/api/hyperfy/worlds/:id/rotate-key',
+    { preHandler, config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    async (request, reply) => {
     const found = await worldForCaller(request, request.params.id)
     if (!found) return reply.status(404).send({ error: 'World not found' })
     if (found.kind === 'hosted') {
       try {
         const { key } = await rotateHostedWorldKey(found.id)
         const [world] = await db.select().from(hyperfyWorlds).where(eq(hyperfyWorlds.id, found.id))
-        return { world: worldSummary(world), key }
+        return reply
+          .header('Cache-Control', 'no-store')
+          .header('Pragma', 'no-cache')
+          .send({ world: worldSummary(world), key })
       } catch (err) {
         return hostingFailure(reply, err)
       }
@@ -248,7 +271,10 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
       .set({ keyHash: key.hash, keyPrefix: key.prefix })
       .where(eq(hyperfyWorlds.id, found.id))
       .returning()
-    return { world: worldSummary(world), key: key.raw }
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ world: worldSummary(world), key: key.raw })
   })
 
   app.delete<{ Params: { id: string } }>('/api/hyperfy/worlds/:id', { preHandler }, async (request, reply) => {

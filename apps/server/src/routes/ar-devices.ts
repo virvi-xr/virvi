@@ -69,17 +69,17 @@ export default async function arDeviceRoutes(app: FastifyInstance) {
     }
     const { code, codeExpiresAt } = await startDevicePairing(body.secretHash.toLowerCase(), deviceName, purpose)
     const res: ArPairStartResponse = { code, approveUrl: approveUrlFor(code), codeExpiresAt: codeExpiresAt.toISOString() }
-    return reply.send(res)
+    return reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(res)
   })
 
-  app.get('/api/ar/pair/:code', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
+  app.get('/api/ar/pair/:code', { preHandler: [authenticate], config: { trial: true, rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!accountOrTrial(request, reply)) return
     const code = codeParam(request, reply)
     if (!code) return
     const info = await devicePairingForApproval(code)
     if (!info) return reply.status(404).send({ error: 'not_found' })
     const res: ArPairApprovalInfo = { deviceName: info.deviceName, codeExpiresAt: info.codeExpiresAt.toISOString(), purpose: info.purpose }
-    return reply.send(res)
+    return reply.header('Cache-Control', 'private, no-store').header('Pragma', 'no-cache').send(res)
   })
 
   app.post('/api/ar/pair/:code/approve', { preHandler: [authenticate], config: { trial: true, rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -122,7 +122,7 @@ export default async function arDeviceRoutes(app: FastifyInstance) {
     const result = await claimDevicePairing(app, code, secret)
     if (result === 'bad_secret') return reply.status(401).send({ error: 'bad_secret' })
     if (result === 'expired') return reply.status(404).send({ error: 'not_found' })
-    return reply.send(result)
+    return reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(result)
   })
 
   const deviceError = (reply: FastifyReply, error: 'bad_secret' | 'device_revoked' | 'no_access' | 'not_found' | 'personal_only') =>
@@ -138,7 +138,7 @@ export default async function arDeviceRoutes(app: FastifyInstance) {
     const result = typeof sceneId === 'string' ? await mintArPassForScene(app, id, secret, sceneId) : await mintArPass(app, id, secret, spaceId as string)
     if (typeof result === 'string') return deviceError(reply, result)
     const res: ArPassResponse = { pass: result.pass, passExpiresAt: result.passExpiresAt.toISOString(), sceneId: result.sceneId }
-    return reply.send(res)
+    return reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(res)
   })
 
   app.post('/api/ar/devices/:id/end', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {

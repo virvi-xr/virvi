@@ -121,7 +121,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Import and save an external ERC-1155 / ERC-721 contract
-  app.post('/api/beats/contracts', pre, async (request, reply) => {
+  app.post('/api/beats/contracts', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const contract = await importCustomBeatContract(request.user.id, body)
