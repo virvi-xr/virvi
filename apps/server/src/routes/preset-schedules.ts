@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, count, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { scenePresets, scenePresetScheduleRuns, scenePresetSchedules, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -10,6 +10,7 @@ import { fromParam, fromPresetSchedule } from '../auth/scene-from.js'
 import { describeSchedule, findClash, listSchedules, parseScheduleInput, ScheduleError, skippedStarts, skipRun, specOf, unskipRun, withEventTimes, withRuns, type ScheduleInput } from '../scenes/preset-schedules.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_SCHEDULES_PER_SCENE = 100
 
 /**
  * Scheduled presets (LIV-86): for the same people who manage presets (hosts, co-hosts, editors). Booking crew and
@@ -53,15 +54,17 @@ export default async function presetScheduleRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/preset-schedules', { config: { scenePass: { sceneFrom: fromParam('sceneId') } } }, async (request, reply) => {
     const { sceneId } = request.params
-    if (!UUID_RE.test(sceneId) || !(await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { id: true } }))) return reply.status(404).send({ error: 'Scene not found' })
+    if (!UUID_RE.test(sceneId) || !(await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { id: true } }))) return reply.status(404).send({ error: 'Scene not found' })
     if (!(await allowed(request, sceneId))) return reply.status(403).send({ error: 'Forbidden' })
     return reply.send(await listSchedules(sceneId))
   })
 
   app.post<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/preset-schedules', async (request, reply) => {
     const { sceneId } = request.params
-    if (!UUID_RE.test(sceneId) || !(await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { id: true } }))) return reply.status(404).send({ error: 'Scene not found' })
+    if (!UUID_RE.test(sceneId) || !(await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { id: true } }))) return reply.status(404).send({ error: 'Scene not found' })
     if (!(await allowed(request, sceneId))) return reply.status(403).send({ error: 'Forbidden' })
+    const [{ n }] = await db.select({ n: count() }).from(scenePresetSchedules).where(eq(scenePresetSchedules.sceneId, sceneId))
+    if (Number(n) >= MAX_SCHEDULES_PER_SCENE) return reply.status(409).send({ error: 'too_many_schedules', message: `A scene can have up to ${MAX_SCHEDULES_PER_SCENE} schedules.` })
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       // A schedule for an event takes its times from the event, so its own time fields may be left out
@@ -79,6 +82,8 @@ export default async function presetScheduleRoutes(app: FastifyInstance) {
     const { scheduleId } = request.params
     const row = UUID_RE.test(scheduleId) ? await db.query.scenePresetSchedules.findFirst({ where: eq(scenePresetSchedules.id, scheduleId) }) : undefined
     if (!row) { reply.status(404).send({ error: 'Schedule not found' }); return null }
+    const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, row.sceneId), isNull(scenes.deletedAt)), columns: { id: true } })
+    if (!scene) { reply.status(404).send({ error: 'Schedule not found' }); return null }
     if (!(await allowed(request, row.sceneId))) { reply.status(403).send({ error: 'Forbidden' }); return null }
     return row
   }

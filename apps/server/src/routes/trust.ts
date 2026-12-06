@@ -22,7 +22,7 @@ async function requireInteractiveAccount(request: FastifyRequest, reply: Fastify
   await authenticate(request, reply)
   if (reply.sent) return
   const u = request.user
-  if (!u || u.kind !== 'account' || u.guest || u.viaApiKey || u.readOnlyKey) {
+  if (!u || u.kind !== 'account' || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
     return reply.status(403).send({
       error: 'account_session_required',
       message: 'Virvi Trust reputation actions require an interactive Virvi account session.',
@@ -77,7 +77,11 @@ export default async function trustRoutes(app: FastifyInstance) {
     { preHandler: [requireInteractiveAccount] },
     async (request, reply) => {
       try {
-        return reply.send(await getMyTrustOverview(request.user.id, request.query?.identityId))
+        const selectedId = request.query?.identityId
+        if (selectedId !== undefined && selectedId !== '' && !UUID_RE.test(selectedId)) {
+          return reply.status(400).send({ error: 'invalid_identity_id', message: 'identityId must be a valid UUID.' })
+        }
+        return reply.send(await getMyTrustOverview(request.user.id, selectedId || undefined))
       } catch (err) {
         return handleTrustError(err, reply)
       }

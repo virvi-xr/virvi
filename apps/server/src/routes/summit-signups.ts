@@ -72,7 +72,7 @@ function parseSignup(body: Partial<Record<keyof SummitSignupInput, unknown>> | n
   const normalizeInterest = (v: unknown): unknown => (v === 'drops' ? 'rewards' : v)
   let interests: SummitInterest[] = []
   if (!absent(b.interests)) {
-    if (!Array.isArray(b.interests)) return fail('invalid_interest')
+    if (!Array.isArray(b.interests) || b.interests.length > 50) return fail('invalid_interest')
     const mapped = b.interests.map(normalizeInterest)
     if (mapped.some((i) => !SUMMIT_INTERESTS.includes(i as SummitInterest))) return fail('invalid_interest')
     const picked = new Set(mapped as SummitInterest[])
@@ -157,7 +157,7 @@ export default async function summitSignupRoutes(app: FastifyInstance) {
     const rows = await db.select().from(summitSignups).orderBy(desc(summitSignups.createdAt))
     const signups = rows.map(toAdmin)
     const body: AdminSummitSignups = { signups, totals: summitTotals(signups) }
-    return reply.send(body)
+    return reply.header('Cache-Control', 'private, no-store').send(body)
   })
 
   app.put<{ Params: { id: string }; Body: { status?: unknown } }>(

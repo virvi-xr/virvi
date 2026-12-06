@@ -74,7 +74,7 @@ export default async function advertiserLeadRoutes(app: FastifyInstance) {
   )
 
   app.get('/api/admin/advertiser-leads', { preHandler: [authenticate, requireAdmin] }, async (_request, reply) => {
-    const rows = await db.select().from(advertiserLeads).orderBy(desc(advertiserLeads.createdAt))
+    const rows = await db.select().from(advertiserLeads).orderBy(desc(advertiserLeads.createdAt)).limit(1000)
     const leads: AdminAdvertiserLead[] = rows.map((r) => ({
       id: r.id,
       email: r.email,
@@ -86,6 +86,6 @@ export default async function advertiserLeadRoutes(app: FastifyInstance) {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
     }))
-    return reply.send({ leads })
+    return reply.header('Cache-Control', 'private, no-store').send({ leads })
   })
 }

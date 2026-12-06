@@ -22,7 +22,7 @@ function parse(body: Partial<Record<keyof AppLaunchSignupInput, unknown>> | null
   const b = body ?? {}
   const email = (typeof b.email === 'string' ? b.email.trim() : '').toLowerCase()
   if (email.length > 254 || !EMAIL.test(email)) return { ok: false, error: 'invalid_email' }
-  if (!Array.isArray(b.apps) || b.apps.length === 0) return { ok: false, error: 'apps_required' }
+  if (!Array.isArray(b.apps) || b.apps.length === 0 || b.apps.length > 20) return { ok: false, error: 'apps_required' }
   if (b.apps.some((a) => !APP_LAUNCH_APPS.includes(a as AppLaunchApp))) return { ok: false, error: 'invalid_app' }
   if (b.consent !== true) return { ok: false, error: 'consent_required' }
   // In the list's own order, each once
@@ -61,7 +61,7 @@ export default async function appLaunchSignupRoutes(app: FastifyInstance) {
     const signups = rows.map(toAdmin)
     const totals = Object.fromEntries(APP_LAUNCH_APPS.map((a) => [a, signups.filter((s) => s.apps.includes(a)).length])) as Record<AppLaunchApp, number>
     const body: AdminAppLaunchSignups = { signups, totals }
-    return reply.send(body)
+    return reply.header('Cache-Control', 'private, no-store').send(body)
   })
 
   // Deletion on request (the privacy policy's promise), from the admin list
