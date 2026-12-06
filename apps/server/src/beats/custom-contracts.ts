@@ -1,4 +1,3 @@
-import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, getCreateAddress, id as keccakText, verifyMessage } from 'ethers'
@@ -11,6 +10,7 @@ import {
   type BeatContractMetadataOverrides,
 } from '../db/schema.js'
 import { config } from '../config.js'
+import { assertPublicHttpUrl, isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
 import { waitForTxReceipt, withRelayerNonceLock } from '../contracts/chain-client.js'
 import { getUserKnownWalletsLower } from '../contracts/service.js'
 import { matchesRuntimeBytecode } from '../contracts/vaults.js'
@@ -271,45 +271,13 @@ function isVirviSharedBeatContract(chain: CustomBeatChain, addressLower: string)
   return false
 }
 
-function isPrivateIpAddress(ip: string): boolean {
-  const v = isIP(ip)
-  if (v === 4) {
-    const parts = ip.split('.').map(Number)
-    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
-    const [a, b] = parts
-    if (a === 0 || a === 10 || a === 127) return true
-    if (a === 169 && b === 254) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 100 && b >= 64 && b <= 127) return true // CGNAT
-    if (a >= 224) return true // multicast / reserved
-    return false
-  }
-  if (v === 6) {
-    const low = ip.toLowerCase()
-    if (low === '::' || low === '::1') return true
-    if (low.startsWith('fc') || low.startsWith('fd')) return true // ULA (incl. Fly internal fdaa::)
-    if (low.startsWith('fe8') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) return true // link-local
-    if (low.startsWith('::ffff:')) return isPrivateIpAddress(low.slice('::ffff:'.length))
-    return false
-  }
-  return true
-}
-
 function isSafeExternalFetchUrl(urlStr: string): boolean {
   try {
     const u = new URL(urlStr)
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
-    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '')
-    if (
-      h === 'localhost' ||
-      h.endsWith('.local') ||
-      h.endsWith('.internal') ||
-      h.endsWith('.localhost')
-    ) {
-      return false
-    }
-    if (isIP(h) && isPrivateIpAddress(h)) return false
+    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+    if (!h || isPrivateHostname(h)) return false
+    if (isIP(h) && isPrivateAddress(h)) return false
     return true
   } catch {
     return false
@@ -317,17 +285,42 @@ function isSafeExternalFetchUrl(urlStr: string): boolean {
 }
 
 async function resolveAndVerifyPublicUrl(urlStr: string): Promise<boolean> {
-  if (!isSafeExternalFetchUrl(urlStr)) return false
   try {
-    const u = new URL(urlStr)
-    const host = u.hostname.replace(/^\[|\]$/g, '')
-    if (isIP(host)) return !isPrivateIpAddress(host)
-    const records = await lookup(host, { all: true })
-    if (records.length === 0) return false
-    return records.every((r) => !isPrivateIpAddress(r.address))
+    await assertPublicHttpUrl(urlStr)
+    return true
   } catch {
     return false
   }
+}
+
+async function readTextBounded(res: Response, maxBytes: number): Promise<string | null> {
+  const lenHeader = res.headers.get('content-length')
+  if (lenHeader !== null) {
+    const declared = Number(lenHeader)
+    if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > maxBytes) return null
+  }
+  if (!res.body) {
+    const text = await res.text()
+    return Buffer.byteLength(text, 'utf8') <= maxBytes ? text : null
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
 }
 
 function substituteErc1155Id(uri: string, tokenId: string): string {
@@ -361,8 +354,11 @@ async function fetchExternalMetadataPreview(
 
   if (expanded.startsWith('data:application/json;base64,')) {
     try {
-      const decoded = Buffer.from(expanded.slice('data:application/json;base64,'.length), 'base64').toString('utf8')
-      json = JSON.parse(decoded) as Record<string, unknown>
+      const b64 = expanded.slice('data:application/json;base64,'.length)
+      if (b64.length > Math.ceil((MAX_METADATA_BYTES * 4) / 3) + 4) return empty
+      const rawBuf = Buffer.from(b64, 'base64')
+      if (rawBuf.byteLength > MAX_METADATA_BYTES) return empty
+      json = JSON.parse(rawBuf.toString('utf8')) as Record<string, unknown>
     } catch {
       return empty
     }
@@ -380,8 +376,8 @@ async function fetchExternalMetadataPreview(
         headers: { Accept: 'application/json' },
       })
       if (res.ok) {
-        const text = await res.text()
-        if (Buffer.byteLength(text, 'utf8') <= MAX_METADATA_BYTES) {
+        const text = await readTextBounded(res, MAX_METADATA_BYTES)
+        if (text !== null) {
           json = JSON.parse(text) as Record<string, unknown>
         }
       }
@@ -400,7 +396,8 @@ async function fetchExternalMetadataPreview(
       : typeof json?.image_url === 'string' && json.image_url.trim()
         ? json.image_url.trim()
         : null
-  const image = rawImg ? resolveIpfsUrl(rawImg) : null
+  const candidateImage = rawImg ? resolveIpfsUrl(rawImg) : null
+  const image = candidateImage && isSafeExternalFetchUrl(candidateImage) ? candidateImage : null
   const attributesCount = Array.isArray(json?.attributes) ? json.attributes.length : 0
 
   const missingTraits: Array<'name' | 'description' | 'image'> = []

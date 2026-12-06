@@ -1,4 +1,6 @@
 import sharp from 'sharp'
+import { config } from '../config.js'
+import { assertPublicHttpUrl } from '../net/public-url.js'
 
 /**
  * A BEAT's image size, read from the stored file itself: the media row's `metadata` is whatever the client declared
@@ -8,14 +10,50 @@ export type ImageSizeReader = (url: string) => Promise<{ width: number; height: 
 
 const MAX_BYTES = 10 * 1024 * 1024
 
-/** The file at a URL, at most 10 MB; null when it can't be read. */
+/** True only when `url` points at this server's own /uploads/ path (used by local/single-mode media storage). */
+function isOwnLocalUploadUrl(url: string): boolean {
+  try {
+    const target = new URL(url)
+    const own = new URL(config.publicUrl)
+    return target.origin === own.origin && target.pathname.startsWith('/uploads/')
+  } catch {
+    return false
+  }
+}
+
+/** The file at a URL, at most 10 MB; null when it can't be read or fails SSRF checks. */
 async function fetchBytes(url: string): Promise<Buffer | null> {
   try {
+    await assertPublicHttpUrl(url, { allowPrivate: isOwnLocalUploadUrl(url) })
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
     if (!res.ok) return null
-    if (Number(res.headers.get('content-length') ?? 0) > MAX_BYTES) return null
-    const buf = Buffer.from(await res.arrayBuffer())
-    return buf.length > MAX_BYTES ? null : buf
+    const lenHeader = res.headers.get('content-length')
+    if (lenHeader !== null) {
+      const declared = Number(lenHeader)
+      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > MAX_BYTES) return null
+    }
+    if (!res.body) {
+      const buf = Buffer.from(await res.arrayBuffer())
+      return buf.length > MAX_BYTES ? null : buf
+    }
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > MAX_BYTES) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    return Buffer.concat(chunks, total)
   } catch {
     return null
   }
