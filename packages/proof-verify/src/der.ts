@@ -22,6 +22,9 @@ export function derToRawEcdsa(der: Uint8Array, coordinateBytes: number): Uint8Ar
     for (let i = 0; i < lenBytes; i++) {
       seqLen = (seqLen << 8) | der[offset++]
     }
+    if ((lenBytes === 1 && seqLen < 128) || (lenBytes === 2 && seqLen < 256)) {
+      throw new Error('Malformed ECDSA DER signature: non-canonical SEQUENCE length')
+    }
   }
   if (offset + seqLen !== der.length) {
     throw new Error('Malformed ECDSA DER signature: length mismatch or trailing bytes')
@@ -41,12 +44,18 @@ export function derToRawEcdsa(der: Uint8Array, coordinateBytes: number): Uint8Ar
         throw new Error('Malformed ECDSA DER signature: invalid INTEGER length')
       }
       len = der[offset++]
+      if (len < 128) {
+        throw new Error('Malformed ECDSA DER signature: non-canonical INTEGER length')
+      }
     }
     if (len === 0 || offset + len > der.length) {
       throw new Error('Malformed ECDSA DER signature: truncated INTEGER value')
     }
     const slice = der.subarray(offset, offset + len)
     offset += len
+    if ((slice[0] & 0x80) !== 0) {
+      throw new Error('Malformed ECDSA DER signature: negative INTEGER')
+    }
     // Strip single leading zero sign-padding byte if present
     let start = 0
     if (slice.length > 1 && slice[0] === 0x00) {
@@ -58,6 +67,9 @@ export function derToRawEcdsa(der: Uint8Array, coordinateBytes: number): Uint8Ar
     const stripped = slice.subarray(start)
     if (stripped.length > coordinateBytes) {
       throw new Error('Malformed ECDSA DER signature: INTEGER exceeds curve coordinate size')
+    }
+    if (stripped.every((b) => b === 0)) {
+      throw new Error('Malformed ECDSA DER signature: zero INTEGER')
     }
     return stripped
   }

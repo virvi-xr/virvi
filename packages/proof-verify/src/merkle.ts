@@ -70,8 +70,8 @@ function concatPrefix(prefix: number, ...parts: Uint8Array[]): Uint8Array<ArrayB
 /** Largest power of 2 strictly less than `n` (for n >= 2). */
 function largestPowerOfTwoLessThan(n: number): number {
   let k = 1
-  while (k << 1 < n) {
-    k <<= 1
+  while (k * 2 < n) {
+    k *= 2
   }
   return k
 }
@@ -166,12 +166,13 @@ export async function verifyInclusionProof(proof: MerkleInclusionProof): Promise
   if (!proof || proof.algorithm !== TRANSPARENCY_TREE_ALGORITHM) return false
   const { leafIndex, treeSize, leafHash, rootHash, auditPath } = proof
   if (
-    !Number.isInteger(leafIndex) ||
-    !Number.isInteger(treeSize) ||
+    !Number.isSafeInteger(leafIndex) ||
+    !Number.isSafeInteger(treeSize) ||
     treeSize < 1 ||
     leafIndex < 0 ||
     leafIndex >= treeSize ||
-    !Array.isArray(auditPath)
+    !Array.isArray(auditPath) ||
+    auditPath.length > 64
   ) {
     return false
   }
@@ -186,23 +187,23 @@ export async function verifyInclusionProof(proof: MerkleInclusionProof): Promise
     return false
   }
 
-  let fn = leafIndex
-  let sn = treeSize - 1
+  let fn = BigInt(leafIndex)
+  let sn = BigInt(treeSize - 1)
   for (const sibling of pathBytes) {
-    if (sn === 0) return false
-    if ((fn & 1) === 1 || fn === sn) {
+    if (sn === 0n) return false
+    if ((fn & 1n) === 1n || fn === sn) {
       hash = await merkleNodeHash(sibling, hash)
-      while (fn !== 0 && (fn & 1) === 0) {
-        fn >>= 1
-        sn >>= 1
+      while (fn !== 0n && (fn & 1n) === 0n) {
+        fn >>= 1n
+        sn >>= 1n
       }
     } else {
       hash = await merkleNodeHash(hash, sibling)
     }
-    fn >>= 1
-    sn >>= 1
+    fn >>= 1n
+    sn >>= 1n
   }
-  return sn === 0 && constantTimeEqual(hash, expectedRoot)
+  return sn === 0n && constantTimeEqual(hash, expectedRoot)
 }
 
 async function subproof(
@@ -266,11 +267,12 @@ export async function verifyConsistencyProof(proof: MerkleConsistencyProof): Pro
   if (!proof || proof.algorithm !== TRANSPARENCY_TREE_ALGORITHM) return false
   const { firstSize, secondSize, firstRoot, secondRoot, proofPath } = proof
   if (
-    !Number.isInteger(firstSize) ||
-    !Number.isInteger(secondSize) ||
+    !Number.isSafeInteger(firstSize) ||
+    !Number.isSafeInteger(secondSize) ||
     firstSize < 1 ||
     firstSize > secondSize ||
-    !Array.isArray(proofPath)
+    !Array.isArray(proofPath) ||
+    proofPath.length > 64
   ) {
     return false
   }
@@ -290,32 +292,34 @@ export async function verifyConsistencyProof(proof: MerkleConsistencyProof): Pro
   }
   if (pathBytes.length === 0) return false
 
-  const isPowerOfTwo = (firstSize & (firstSize - 1)) === 0
+  const firstBi = BigInt(firstSize)
+  const secondBi = BigInt(secondSize)
+  const isPowerOfTwo = (firstBi & (firstBi - 1n)) === 0n
   const nodes = isPowerOfTwo ? [firstRootBytes, ...pathBytes] : pathBytes
 
-  let fn = firstSize - 1
-  let sn = secondSize - 1
-  while ((fn & 1) === 1) {
-    fn >>= 1
-    sn >>= 1
+  let fn = firstBi - 1n
+  let sn = secondBi - 1n
+  while ((fn & 1n) === 1n) {
+    fn >>= 1n
+    sn >>= 1n
   }
 
   let fr = nodes[0]
   let sr = nodes[0]
   for (const c of nodes.slice(1)) {
-    if (sn === 0) return false
-    if ((fn & 1) === 1 || fn === sn) {
+    if (sn === 0n) return false
+    if ((fn & 1n) === 1n || fn === sn) {
       fr = await merkleNodeHash(c, fr)
       sr = await merkleNodeHash(c, sr)
-      while (fn !== 0 && (fn & 1) === 0) {
-        fn >>= 1
-        sn >>= 1
+      while (fn !== 0n && (fn & 1n) === 0n) {
+        fn >>= 1n
+        sn >>= 1n
       }
     } else {
       sr = await merkleNodeHash(sr, c)
     }
-    fn >>= 1
-    sn >>= 1
+    fn >>= 1n
+    sn >>= 1n
   }
-  return sn === 0 && constantTimeEqual(fr, firstRootBytes) && constantTimeEqual(sr, secondRootBytes)
+  return sn === 0n && constantTimeEqual(fr, firstRootBytes) && constantTimeEqual(sr, secondRootBytes)
 }

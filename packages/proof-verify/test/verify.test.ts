@@ -278,4 +278,49 @@ describe('@virvixr/proof-verify offline verifier (LIV-269)', () => {
     const verified = await verifyProof(decodedJson, { manifest, nowSeconds: now + 5 })
     expect(verified.overallStatus).toBe('valid')
   })
+
+  it('fails closed on revoked credential missing/invalid revokedAt, null clientDataJSON, and non-canonical/negative DER signatures', async () => {
+    const { proof, manifest, now } = await makeSignedVector()
+
+    // Revoked credential without revokedAt must fail closed (never treated as revoked_after_issuance)
+    const revokedNoDate: PublicKeyManifestV1 = {
+      ...manifest,
+      credentials: [{ ...manifest.credentials[0], status: 'revoked', revokedAt: null }],
+    }
+    const resNoDate = await verifyProof(proof, { manifest: revokedNoDate, nowSeconds: now + 5 })
+    expect(resNoDate.overallStatus).toBe('invalid')
+    expect(resNoDate.errorCode).toBe('CREDENTIAL_REVOKED_BEFORE_ISSUANCE')
+
+    // Revoked credential with unparseable revokedAt must fail closed
+    const revokedBadDate: PublicKeyManifestV1 = {
+      ...manifest,
+      credentials: [{ ...manifest.credentials[0], status: 'revoked', revokedAt: 'not-a-date' }],
+    }
+    const resBadDate = await verifyProof(proof, { manifest: revokedBadDate, nowSeconds: now + 5 })
+    expect(resBadDate.overallStatus).toBe('invalid')
+    expect(resBadDate.errorCode).toBe('CREDENTIAL_REVOKED_BEFORE_ISSUANCE')
+
+    // clientDataJSON decoding to JSON null must return SCHEMA_INVALID, not throw TypeError
+    const nullClientDataProof: VirviProofV1 = {
+      ...proof,
+      assertion: {
+        ...proof.assertion,
+        clientDataJSON: bytesToBase64Url(new TextEncoder().encode('null')),
+      },
+    }
+    const resNullCd = await verifyProof(nullClientDataProof, { manifest, nowSeconds: now + 5 })
+    expect(resNullCd.overallStatus).toBe('invalid')
+    expect(resNullCd.errorCode).toBe('SCHEMA_INVALID')
+
+    // Non-canonical long-form DER length and negative INTEGER must be rejected
+    expect(() =>
+      derToRawEcdsa(Uint8Array.of(0x30, 0x81, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01), 32),
+    ).toThrow(/non-canonical SEQUENCE length/)
+    expect(() =>
+      derToRawEcdsa(Uint8Array.of(0x30, 0x06, 0x02, 0x01, 0x80, 0x02, 0x01, 0x01), 32),
+    ).toThrow(/negative INTEGER/)
+    expect(() =>
+      derToRawEcdsa(Uint8Array.of(0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x01), 32),
+    ).toThrow(/zero INTEGER/)
+  })
 })

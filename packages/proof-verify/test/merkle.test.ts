@@ -101,4 +101,41 @@ describe('RFC 6962 / SHA-384 Merkle Transparency Log (@virvixr/proof-verify)', (
     expect(await verifyConsistencyProof({ ...legit, proofPath: [...legit.proofPath, 'a'.repeat(96)] })).toBe(false)
     expect(await verifyConsistencyProof({ ...legit, secondRoot: flipHexChar(legit.secondRoot) })).toBe(false)
   })
+
+  it('handles >32-bit tree sizes safely without bitwise wraparound or infinite loops', async () => {
+    const h = 'a'.repeat(96)
+    // Previously firstSize = 2**32 caused an infinite loop via signed 32-bit (-1 >> 1 === -1)
+    expect(
+      await verifyConsistencyProof({
+        algorithm: 'SHA-384-RFC6962',
+        firstSize: 0x1_0000_0000,
+        secondSize: 0x1_0000_0001,
+        firstRoot: h,
+        secondRoot: h,
+        proofPath: [h],
+      }),
+    ).toBe(false)
+    // Previously treeSize = 2**32 + 1 wrapped sn >>= 1 to 0 after 1 step
+    expect(
+      await verifyInclusionProof({
+        algorithm: 'SHA-384-RFC6962',
+        leafIndex: 0,
+        treeSize: 0x1_0000_0001,
+        leafHash: h,
+        rootHash: h,
+        auditPath: [h],
+      }),
+    ).toBe(false)
+    // Reject oversized proof paths (>64)
+    expect(
+      await verifyInclusionProof({
+        algorithm: 'SHA-384-RFC6962',
+        leafIndex: 0,
+        treeSize: 2,
+        leafHash: h,
+        rootHash: h,
+        auditPath: Array(65).fill(h),
+      }),
+    ).toBe(false)
+  })
 })

@@ -405,7 +405,7 @@ export async function verifyAgentDelegationGrant(
     if (cred.keyFingerprint.toLowerCase() !== sig.keyFingerprint.toLowerCase()) {
       return failGrant('ISSUER_SIGNATURE_INVALID', 'Issuer keyFingerprint mismatch with manifest')
     }
-    if (cred.status === 'revoked') {
+    if (cred.status === 'revoked' || cred.revokedAt) {
       return failGrant('ISSUER_CREDENTIAL_REVOKED', 'Authorizing issuer credential has been revoked')
     }
     trustedPubRaw = cred.publicKeyRaw

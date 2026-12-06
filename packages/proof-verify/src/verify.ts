@@ -288,7 +288,11 @@ export async function verifyManifestEventChain(
     if (ev.seq !== i + 1 || ev.prevEventHash !== expectedPrev) {
       return { valid: false, checkedCount: i, brokenAtSeq: ev.seq, pqSignedCount }
     }
-    const occurredAtIso = new Date(ev.occurredAt).toISOString()
+    const occurredAtMs = Date.parse(ev.occurredAt)
+    if (!Number.isFinite(occurredAtMs)) {
+      return { valid: false, checkedCount: i, brokenAtSeq: ev.seq, pqSignedCount }
+    }
+    const occurredAtIso = new Date(occurredAtMs).toISOString()
     const recomputed = await sha384Hex(
       canonicalJson({
         domain: PROOF_V1_EVENT_DOMAIN,
@@ -933,9 +937,10 @@ async function verifyWebAuthnLeg(params: {
     revokedAt = cred.revokedAt ?? null
     revokeReason = cred.revokeReason ?? null
 
-    if (cred.status === 'revoked') {
-      const revokedSec = cred.revokedAt ? Math.floor(new Date(cred.revokedAt).getTime() / 1000) : 0
-      if (revokedSec > 0 && revokedSec <= proof.issuedAt) {
+    if (cred.status === 'revoked' || cred.revokedAt) {
+      const revokedMs = cred.revokedAt ? Date.parse(cred.revokedAt) : Number.NaN
+      const revokedSec = Number.isFinite(revokedMs) ? Math.floor(revokedMs / 1000) : null
+      if (revokedSec === null || revokedSec <= proof.issuedAt) {
         return {
           ok: false,
           result: fail(
@@ -1000,12 +1005,16 @@ async function verifyWebAuthnLeg(params: {
   }
 
   // Parse and verify clientDataJSON
-  let clientData: { type?: unknown; challenge?: unknown; origin?: unknown }
+  let parsedClientData: unknown
   try {
-    clientData = JSON.parse(utf8Decode(clientDataBytes))
+    parsedClientData = JSON.parse(utf8Decode(clientDataBytes))
   } catch {
     return { ok: false, result: fail('SCHEMA_INVALID', 'Malformed clientDataJSON in WebAuthn assertion', proof) }
   }
+  if (!isPlainObject(parsedClientData)) {
+    return { ok: false, result: fail('SCHEMA_INVALID', 'Malformed clientDataJSON in WebAuthn assertion', proof) }
+  }
+  const clientData = parsedClientData as { type?: unknown; challenge?: unknown; origin?: unknown }
 
   if (clientData.type !== 'webauthn.get') {
     return {
@@ -1165,9 +1174,10 @@ async function verifyPqLeg(params: {
     revokedAt = cred.revokedAt ?? null
     revokeReason = cred.revokeReason ?? null
 
-    if (cred.status === 'revoked') {
-      const revokedSec = cred.revokedAt ? Math.floor(new Date(cred.revokedAt).getTime() / 1000) : 0
-      if (revokedSec > 0 && revokedSec <= proof.issuedAt) {
+    if (cred.status === 'revoked' || cred.revokedAt) {
+      const revokedMs = cred.revokedAt ? Date.parse(cred.revokedAt) : Number.NaN
+      const revokedSec = Number.isFinite(revokedMs) ? Math.floor(revokedMs / 1000) : null
+      if (revokedSec === null || revokedSec <= proof.issuedAt) {
         return {
           ok: false,
           result: fail(
@@ -1363,7 +1373,10 @@ export async function verifyProof(
     return fail('RP_ID_HASH_MISMATCH', `Proof rpId "${proof.rpId}" does not match expected "${options.expectedRpId}"`, proof)
   }
 
-  if (options.expectedChallenge && proof.challenge !== options.expectedChallenge) {
+  if (
+    options.expectedChallenge &&
+    !constantTimeEqual(utf8Encode(proof.challenge), utf8Encode(options.expectedChallenge))
+  ) {
     return fail('CHALLENGE_MISMATCH', 'Proof challenge nonce does not match the expected live challenge', proof)
   }
 
