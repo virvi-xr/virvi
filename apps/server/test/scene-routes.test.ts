@@ -195,4 +195,30 @@ describe('scene routes enforce collaborator roles', () => {
       expect((await put(s.editor, c.id, { parentInstanceId: b.id, position: { x: 0, y: 0, z: 0 } })).statusCode).toBe(200)
     })
   })
+
+  it('rejects malformed UUID params with 404 and invalid element types or blank scene names with 400', async () => {
+    const s = await setup()
+    expect((await app.inject({ method: 'GET', url: '/api/scenes/not-a-uuid', headers: as(s.owner) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PUT', url: '/api/scenes/not-a-uuid', headers: as(s.owner), payload: { name: 'X' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/scenes/not-a-uuid/presets', headers: as(s.owner), payload: { name: 'P' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/presets/not-a-uuid/elements', headers: as(s.owner), payload: { type: 'image', name: 'X' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PUT', url: '/api/elements/not-a-uuid', headers: as(s.owner), payload: { name: 'X' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/elements/not-a-uuid/live', headers: as(s.owner), payload: { enabled: true } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: '/api/elements/not-a-uuid', headers: as(s.owner) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/elements/not-a-uuid/instances', headers: as(s.owner), payload: {} })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: '/api/elements/not-a-uuid/instances', headers: as(s.owner) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PUT', url: '/api/instances/not-a-uuid', headers: as(s.owner), payload: {} })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: '/api/instances/not-a-uuid', headers: as(s.owner) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/api/scenes/not-a-uuid/collaborators', headers: as(s.owner) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PUT', url: `/api/scenes/${s.scene.id}/collaborators/not-a-uuid`, headers: as(s.owner), payload: { role: 'viewer' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/api/scenes/${s.scene.id}/collaborators/not-a-uuid`, headers: as(s.owner) })).statusCode).toBe(404)
+
+    // Invalid element type returns 400 (not Postgres enum 500)
+    expect((await app.inject({ method: 'POST', url: `/api/presets/${s.preset.id}/elements`, headers: as(s.owner), payload: { type: 'bogus_type', name: 'Bad' } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PUT', url: `/api/elements/${s.element.id}`, headers: as(s.owner), payload: { type: 'bogus_type' } })).statusCode).toBe(400)
+
+    // Blank / overlong scene name on POST returns 400
+    expect((await app.inject({ method: 'POST', url: '/api/scenes', headers: as(s.owner), payload: { name: '   ' } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'POST', url: '/api/scenes', headers: as(s.owner), payload: { name: 'a'.repeat(121) } })).statusCode).toBe(400)
+  })
 })

@@ -137,6 +137,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** Same limit as the New Scene Wizard. */
 const SCENE_NAME_MAX = 120
+const VALID_ELEMENT_TYPES = new Set(['image', 'video', 'nft', 'sound', 'widget', 'model', 'custom', 'ad_space', 'claim_point'])
 /** What a tenant (LIV-32) may add in their area: plain media, no ad spaces, kiosks or widgets. */
 const TENANT_TYPES = new Set(['model', 'image', 'video', 'sound'])
 
@@ -381,9 +382,11 @@ export default async function sceneRoutes(app: FastifyInstance) {
   // ── POST /api/scenes — create scene ──────────────────────────────────────
 
   app.post<{ Body: CreateSceneBody }>('/api/scenes', async (request, reply) => {
-    const { name, description } = request.body
+    const body = (request.body ?? {}) as Partial<CreateSceneBody>
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    const description = typeof body.description === 'string' ? body.description : undefined
 
-    if (!name) {
+    if (!name || name.length > SCENE_NAME_MAX) {
       return reply.status(400).send({ error: 'name is required' })
     }
 
@@ -425,6 +428,9 @@ export default async function sceneRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId', { config: { scenePass: { sceneFrom: fromParam('sceneId'), hyperfy: true, ar: true }, trial: true } }, async (request, reply) => {
     const { sceneId } = request.params
+    if (!UUID_RE.test(sceneId)) {
+      return reply.status(404).send({ error: 'Scene not found' })
+    }
 
     const scene = await db.query.scenes.findFirst({
       where: eq(scenes.id, sceneId),
@@ -484,9 +490,11 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromParam('sceneId'), hyperfy: true, ar: 'personal' }, trial: true } },
     async (request, reply) => {
       const { sceneId } = request.params
-      const { name, description, activePresetId } = request.body
-      const communityMaxRating = (request.body as { communityMaxRating?: unknown }).communityMaxRating
-      const privacyButton = (request.body as { privacyButton?: unknown }).privacyButton
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+      const body = (request.body ?? {}) as Partial<CreateSceneBody> & { activePresetId?: string; communityMaxRating?: unknown; privacyButton?: unknown }
+      const { name, description, activePresetId } = body
+      const communityMaxRating = body.communityMaxRating
+      const privacyButton = body.privacyButton
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
@@ -556,7 +564,10 @@ export default async function sceneRoutes(app: FastifyInstance) {
   // Hosts, co-hosts and editors (scene.edit). The body is { fileData: base64 } of the cropped 16:9 image.
 
   // The body limit is a 2 MB image as base64 plus the JSON around it: Fastify answers 413 before buffering more
-  app.put<{ Params: { sceneId: string }; Body: { fileData?: unknown } }>('/api/scenes/:sceneId/thumbnail', { bodyLimit: bodyLimitFor(SCENE_THUMBNAIL_MAX_BYTES) }, async (request, reply) => {
+  app.put<{ Params: { sceneId: string }; Body: { fileData?: unknown } }>(
+    '/api/scenes/:sceneId/thumbnail',
+    { bodyLimit: bodyLimitFor(SCENE_THUMBNAIL_MAX_BYTES), config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    async (request, reply) => {
     const { sceneId } = request.params
     if (!UUID_RE.test(sceneId) || !(await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { id: true } }))) {
       return reply.status(404).send({ error: 'Scene not found' })
@@ -608,6 +619,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromParam('sceneId') }, trial: true } },
     async (request, reply) => {
       const { sceneId } = request.params
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
       const body = request.body ?? {}
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
@@ -686,11 +698,16 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromPreset, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { presetId } = request.params
-      if (!tidyClick(request.body, reply)) return reply
-      const { type, name, enabled, customId, customRendering, clickEvent, properties } = request.body
+      if (!UUID_RE.test(presetId)) return reply.status(404).send({ error: 'Preset not found' })
+      const body = (request.body ?? {}) as Partial<CreateElementBody>
+      if (!tidyClick(body, reply)) return reply
+      const { type, name, enabled, customId, customRendering, clickEvent, properties } = body
 
-      if (!type || !name) {
+      if (!type || !name || typeof type !== 'string' || typeof name !== 'string') {
         return reply.status(400).send({ error: 'type and name are required' })
+      }
+      if (!VALID_ELEMENT_TYPES.has(type)) {
+        return reply.status(400).send({ error: 'Invalid element type' })
       }
 
       // Verify preset exists and user has access
@@ -761,7 +778,12 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { elementId } = request.params
-      if (!tidyClick(request.body, reply)) return reply
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
+      const body = (request.body ?? {}) as Partial<CreateElementBody>
+      if (body.type !== undefined && (typeof body.type !== 'string' || !VALID_ELEMENT_TYPES.has(body.type))) {
+        return reply.status(400).send({ error: 'Invalid element type' })
+      }
+      if (!tidyClick(body, reply)) return reply
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -770,11 +792,11 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!element) return reply.status(404).send({ error: 'Element not found' })
       const access = await accessFor(request, element.preset.sceneId)
       const propertyKeys =
-        request.body.properties !== undefined
-          ? diffKeys(element.properties as Record<string, unknown> | null, request.body.properties as Record<string, unknown>)
+        body.properties !== undefined
+          ? diffKeys(element.properties as Record<string, unknown> | null, body.properties as Record<string, unknown>)
           : []
       const fieldKeys = (['type', 'name', 'enabled', 'customId', 'customRendering', 'clickEvent'] as const).filter(
-        (k) => request.body[k] !== undefined && JSON.stringify(request.body[k]) !== JSON.stringify((element as any)[k]),
+        (k) => body[k] !== undefined && JSON.stringify(body[k]) !== JSON.stringify((element as any)[k]),
       )
       if (access.level === 'tenant') {
         // Only an item whose every copy is inside the area, and it stays the same kind of item
@@ -784,14 +806,14 @@ export default async function sceneRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'Forbidden' })
       }
       // A trial may keep what an element already is (a locked type, a room set placed before); only a new one is refused (LIV-138)
-      const trialRefusal = request.user.trial ? trialElementChangeRefusal(element, request.body) : null
+      const trialRefusal = request.user.trial ? trialElementChangeRefusal(element, body) : null
       if (trialRefusal) return refuseTrial(request, reply, trialRefusal)
-      if (!tidyFrame(request.body.type ?? element.type, element.properties, request.body, reply)) return reply
-      if (!(await tidyKiosk(request, reply, request.body.type ?? element.type, element, element.preset.sceneId))) return reply
+      if (!tidyFrame(body.type ?? element.type, element.properties, body, reply)) return reply
+      if (!(await tidyKiosk(request, reply, body.type ?? element.type, element, element.preset.sceneId))) return reply
 
       const updates: Record<string, unknown> = { updatedAt: new Date() }
       for (const key of ['type', 'name', 'enabled', 'customId', 'customRendering', 'clickEvent', 'properties'] as const) {
-        if (request.body[key] !== undefined) updates[key] = request.body[key]
+        if (body[key] !== undefined) updates[key] = body[key]
       }
 
       const [updated] = await db
@@ -829,6 +851,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: 'personal' }, trial: true } },
     async (request, reply) => {
       const { elementId } = request.params
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
       const enabled = request.body?.enabled
       if (typeof enabled !== 'boolean') return reply.status(400).send({ error: 'enabled must be a boolean' })
 
@@ -862,6 +885,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { elementId } = request.params
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -897,7 +921,9 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { elementId } = request.params
-      if (!tidyClick(request.body, reply)) return reply
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
+      const body = (request.body ?? {}) as CreateInstanceBody
+      if (!tidyClick(body, reply)) return reply
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -908,7 +934,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!hasScope(access, 'scene.edit')) {
         if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
         // A tenant (LIV-32) places top-level copies inside their area
-        if (!tenantMayPlace(access, request.body?.position, request.body?.parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
+        if (!tenantMayPlace(access, body.position, body.parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
       }
 
       const {
@@ -922,7 +948,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
         parentInstanceId,
         withCollisions,
         properties,
-      } = request.body
+      } = body
       const parent = await checkParentInstance(element.presetId, parentInstanceId)
       if (!parent.ok) return reply.status(400).send({ error: 'bad_parent', message: parent.message })
 
@@ -961,7 +987,9 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromInstance, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { instanceId } = request.params
-      if (!tidyClick(request.body, reply)) return reply
+      if (!UUID_RE.test(instanceId)) return reply.status(404).send({ error: 'Instance not found' })
+      const body = (request.body ?? {}) as UpdateInstanceBody
+      if (!tidyClick(body, reply)) return reply
 
       const instance = await db.query.sceneElementInstances.findFirst({
         where: eq(sceneElementInstances.id, instanceId),
@@ -972,7 +1000,6 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!hasScope(access, 'scene.edit')) {
         if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
         // A tenant (LIV-32): a copy inside their area, staying inside it and top-level
-        const body = request.body ?? {}
         const stays = body.position === undefined || tenantMayPlace(access, body.position, null)
         if (!tenantMayPlace(access, instance.position, instance.parentInstanceId) || !stays || (body.parentInstanceId !== undefined && body.parentInstanceId !== null)) {
           return reply.status(403).send(outsideAreaReply(access))
@@ -991,10 +1018,10 @@ export default async function sceneRoutes(app: FastifyInstance) {
         'withCollisions',
         'properties',
       ] as const) {
-        if (request.body[key] !== undefined) updates[key] = request.body[key]
+        if (body[key] !== undefined) updates[key] = body[key]
       }
-      if (request.body.parentInstanceId !== undefined) {
-        const parent = await checkParentInstance(instance.element.presetId, request.body.parentInstanceId, instanceId)
+      if (body.parentInstanceId !== undefined) {
+        const parent = await checkParentInstance(instance.element.presetId, body.parentInstanceId, instanceId)
         if (!parent.ok) return reply.status(400).send({ error: 'bad_parent', message: parent.message })
         updates.parentInstanceId = parent.parentInstanceId
       }
@@ -1023,6 +1050,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromInstance }, trial: true } },
     async (request, reply) => {
       const { instanceId } = request.params
+      if (!UUID_RE.test(instanceId)) return reply.status(404).send({ error: 'Instance not found' })
 
       const instance = await db.query.sceneElementInstances.findFirst({
         where: eq(sceneElementInstances.id, instanceId),
@@ -1054,6 +1082,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     { config: { scenePass: { sceneFrom: fromElement, hyperfy: true, ar: true }, trial: true } },
     async (request, reply) => {
       const { elementId } = request.params
+      if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -1091,6 +1120,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
     '/api/scenes/:sceneId/collaborators',
     async (request, reply) => {
       const { sceneId } = request.params
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
@@ -1132,13 +1162,17 @@ export default async function sceneRoutes(app: FastifyInstance) {
 
   // ── POST /api/scenes/:sceneId/collaborators — add collaborator ─────────
 
-  app.post<{ Params: { sceneId: string }; Body: { email: string; role: string } }>(
+  app.post<{ Params: { sceneId: string }; Body: { email?: unknown; role?: unknown } }>(
     '/api/scenes/:sceneId/collaborators',
+    { config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const { sceneId } = request.params
-      const { email, role } = request.body
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+      const body = (request.body ?? {}) as { email?: unknown; role?: unknown }
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+      const role = body.role
 
-      if (!email || !role) {
+      if (!email || email.length > 254 || !role) {
         return reply.status(400).send({ error: 'email and role are required' })
       }
       if (role !== 'editor' && role !== 'viewer') {
@@ -1202,15 +1236,17 @@ export default async function sceneRoutes(app: FastifyInstance) {
 
   // ── PUT /api/scenes/:sceneId/collaborators/:userId — update role ───────
 
-  app.put<{ Params: { sceneId: string; userId: string }; Body: { role: string } }>(
+  app.put<{ Params: { sceneId: string; userId: string }; Body: { role?: unknown } }>(
     '/api/scenes/:sceneId/collaborators/:userId',
     async (request, reply) => {
       const { sceneId, userId } = request.params
-      const { role } = request.body
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+      const role = (request.body as { role?: unknown } | null)?.role
 
       if (!role || (role !== 'editor' && role !== 'viewer')) {
         return reply.status(400).send({ error: 'role must be editor or viewer' })
       }
+      if (!UUID_RE.test(userId)) return reply.status(404).send({ error: 'Collaborator not found' })
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
@@ -1255,6 +1291,8 @@ export default async function sceneRoutes(app: FastifyInstance) {
     '/api/scenes/:sceneId/collaborators/:userId',
     async (request, reply) => {
       const { sceneId, userId } = request.params
+      if (!UUID_RE.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+      if (!UUID_RE.test(userId)) return reply.status(404).send({ error: 'Collaborator not found' })
 
       const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
