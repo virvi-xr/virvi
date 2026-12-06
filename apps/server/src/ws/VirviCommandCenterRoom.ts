@@ -24,6 +24,7 @@ import { type Actor } from '../auth/actor.js'
 import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { accessibleSceneIds } from '../routes/command-center.js'
+import { RelayLimiter } from './relay-limit.js'
 
 interface JoinOptions {
   sessionToken: string
@@ -36,6 +37,8 @@ export class VirviCommandCenterRoom extends Room {
   private eventId: string = ''
   private userId: string = ''
   private statusInterval: ReturnType<typeof setInterval> | null = null
+  private broadcasting = false
+  private readonly relayLimit = new RelayLimiter()
 
   async onAuth(_client: Client, options: JoinOptions): Promise<Actor> {
     await freshSuspensions()
@@ -57,6 +60,9 @@ export class VirviCommandCenterRoom extends Room {
       const actor = client.auth as Actor
       if (!actor?.userId || !actor.verified) {
         return client.send('virvi_error', { code: 'forbidden', messageType: 'cross_world_update' })
+      }
+      if (!this.relayLimit.take(client.sessionId, 'cross_world_update')) {
+        return client.send('virvi_error', { code: 'rate_limited', messageType: 'cross_world_update' })
       }
       console.log(`[VirviCommandCenter] cross_world_update from ${client.sessionId}`)
 
@@ -118,8 +124,9 @@ export class VirviCommandCenterRoom extends Room {
 
     // ── Start periodic status broadcasts ───────────────────────────────
     this.statusInterval = setInterval(() => {
-      this.broadcastStatus()
+      void this.broadcastStatus()
     }, 5000) // Every 5 seconds
+    this.statusInterval.unref?.()
   }
 
   async onJoin(client: Client, options: JoinOptions) {
@@ -138,6 +145,7 @@ export class VirviCommandCenterRoom extends Room {
   }
 
   onLeave(client: Client) {
+    this.relayLimit.forget(client.sessionId)
     console.log(`[VirviCommandCenter] Client left: ${client.sessionId}`)
   }
 
@@ -152,8 +160,8 @@ export class VirviCommandCenterRoom extends Room {
    * Gather status from all worlds linked to the event and broadcast.
    */
   private async broadcastStatus() {
-    if (this.clients.length === 0) return
-
+    if (this.clients.length === 0 || this.broadcasting) return
+    this.broadcasting = true
     try {
       const { worlds, aggregate } = this.eventId
         ? await eventWorldsStatus(this.eventId)
@@ -167,6 +175,8 @@ export class VirviCommandCenterRoom extends Room {
       })
     } catch (err) {
       console.error('[VirviCommandCenter] Error broadcasting status:', err)
+    } finally {
+      this.broadcasting = false
     }
   }
 }

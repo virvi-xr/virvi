@@ -7,6 +7,7 @@ import { config } from '../config.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent } from '../net/public-agent.js'
 import { withLock } from '../errors/jobs.js'
+import { isUuid } from '../auth/scene-from.js'
 
 /**
  * Webhooks (LIV-39, LIV-273): an account registers an https endpoint and the events it wants; Virvi POSTs each event
@@ -69,7 +70,7 @@ export function verifySignature(
   opts: { toleranceSeconds?: number; now?: Date } = {},
 ): boolean {
   if (!secret || !header) return false
-  const parts: Record<string, string> = {}
+  const parts: Record<string, string> = Object.create(null)
   for (const segment of header.split(',')) {
     const idx = segment.indexOf('=')
     if (idx <= 0) continue
@@ -89,7 +90,7 @@ export function verifySignature(
 }
 
 export async function checkWebhookUrl(url: unknown): Promise<string> {
-  if (typeof url !== 'string' || url.length > 500) throw new WebhookError(400, 'bad_url', 'Give the endpoint URL, up to 500 characters.')
+  if (typeof url !== 'string' || url.length > 500 || /[\x00-\x1f\x7f]/.test(url)) throw new WebhookError(400, 'bad_url', 'Give the endpoint URL, up to 500 characters.')
   let u: URL
   try { u = new URL(url) } catch { throw new WebhookError(400, 'bad_url', "That isn't a URL.") }
   if (u.username || u.password) throw new WebhookError(400, 'bad_url', 'Webhook URLs must not contain embedded credentials.')
@@ -245,7 +246,7 @@ export async function createWebhook(userId: string, body: { url?: unknown; event
 }
 
 async function own(userId: string, id: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null
+  if (!isUuid(id)) return null
   const [row] = await db.select().from(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
   return row ?? null
 }

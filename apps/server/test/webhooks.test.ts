@@ -190,6 +190,18 @@ describe('webhooks', () => {
     expect(verifySignature('whsec_x', body, hdr, { now: new Date(at.getTime() - 301_000) })).toBe(false)
     expect(verifySignature('whsec_x', body, 't=,v1=' + '0'.repeat(64), { now: new Date(0) })).toBe(false)
     expect(verifySignature('whsec_x', body, undefined, { now: at })).toBe(false)
+    // Prototype-pollution keys in signature header are ignored cleanly
+    expect(verifySignature('whsec_x', body, `__proto__=polluted,${hdr}`, { now: at })).toBe(true)
+    expect(({} as any).polluted).toBeUndefined()
+  })
+
+  it('rejects control chars in webhook URLs and malformed 36-char hyphen IDs without 500', async () => {
+    const u = await createUser()
+    const badUrl = await as(u, 'POST', '/api/webhooks', { url: 'https://example.com/hook\r\nX-Test: 1', events: ['deployment.finished'] })
+    expect(badUrl.statusCode).toBe(400)
+    // 36 hyphens previously matched /^[0-9a-f-]{36}$/i and hit Postgres UUID cast error
+    const badId = await as(u, 'DELETE', `/api/webhooks/${'-'.repeat(36)}`)
+    expect(badId.statusCode).toBe(404)
   })
 
   it('delivers signed Virvi Proof security webhooks to the identity owner only', async () => {

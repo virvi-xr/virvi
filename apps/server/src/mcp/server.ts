@@ -114,7 +114,7 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
       case 'prompts/get': {
         const p = PROMPTS.find((x) => x.name === params?.name)
         if (!p) return rpcError(id, -32602, `Unknown prompt: ${String(params?.name)}`)
-        const a = (params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}) as Record<string, string>
+        const a = (params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {}) as Record<string, string>
         const missing = p.arguments.filter((x) => x.required && !(typeof a[x.name] === 'string' && a[x.name].trim())).map((x) => x.name)
         if (missing.length) return rpcError(id, -32602, `Missing argument: ${missing.join(', ')}`)
         return result(id, { description: p.description, messages: [{ role: 'user', content: { type: 'text', text: p.text(a) } }] })
@@ -135,7 +135,7 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
       case 'resources/read': {
         const uri = typeof params?.uri === 'string' ? params.uri : ''
         if (uri === GUIDE_URI) return result(id, { contents: [{ uri, mimeType: 'text/markdown', text: GUIDE }] })
-        const m = /^virvi:\/\/scene\/([0-9a-f-]{36})$/i.exec(uri)
+        const m = /^virvi:\/\/scene\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(uri)
         if (!m) return rpcError(id, -32002, `Resource not found: ${uri}`)
         const r = await runTool(await callerCtx(app, request), 'get_scene', { sceneId: m[1] })
         if (!r.ok) return rpcError(id, -32002, r.error)
@@ -147,7 +147,7 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
         return result(id, { tools: toolsFor(readOnly) })
       case 'tools/call': {
         const name = typeof params?.name === 'string' ? params.name : ''
-        const args = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {}
+        const args = params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments) ? params.arguments : {}
         const own = OWN_TOOLS.find((t) => t.name === name)
         const shared = own ? undefined : assistantTools().find((t) => t.name === name)
         if ((!own && !shared) || (readOnly && (own ? own.write : shared!.effect !== 'read'))) return rpcError(id, -32602, `Unknown tool: ${name}`)
@@ -180,7 +180,7 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
   }
 
   // A read-only key may post here: the protocol is POST, and this route offers such a key only the read tools
-  app.post('/mcp', { preHandler: [authenticate], config: { readOnlyKeyOk: true } }, async (request, reply) => {
+  app.post('/mcp', { preHandler: [authenticate], config: { readOnlyKeyOk: true, rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store').header('Pragma', 'no-cache')
     if (request.user.kind && request.user.kind !== 'account') return reply.status(403).send(rpcError(null, -32001, 'Sign in with a Virvi API key'))
     const body = request.body as Rpc | Rpc[] | undefined
@@ -201,7 +201,7 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
   })
 
   // No server-sent stream and no sessions: GET and DELETE are not offered (the spec allows 405)
-  const notAllowed = (_r: FastifyRequest, reply: FastifyReply) => reply.status(405).header('allow', 'POST').send({ error: 'Use POST' })
+  const notAllowed = (_r: FastifyRequest, reply: FastifyReply) => reply.status(405).header('allow', 'POST').header('Cache-Control', 'private, no-store').send({ error: 'Use POST' })
   app.get('/mcp', { preHandler: [authenticate] }, notAllowed)
   app.delete('/mcp', { preHandler: [authenticate] }, notAllowed)
 }

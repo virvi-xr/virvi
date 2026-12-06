@@ -29,6 +29,7 @@ import { pairingActive, pairingLive } from '../hyperfy/pairing.js'
 import { deviceActive, deviceLive } from '../ar/devices.js'
 import { ANONYMOUS, type Actor } from '../auth/actor.js'
 import { checkedActor, isVirviAdmin } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { runClickRules, withRuleClickElement, withRuleClicks } from '../rules/rules.js'
 import { elementChanged } from '../routes/scenes.js'
 import { checkState, deleteSceneState, getSceneState, setSceneState, stateWritesFor, STATE_ERROR_MESSAGES } from '../scenes/state.js'
@@ -224,6 +225,10 @@ export class VirviSceneRoom extends Room {
 
     // ── Scene pass renewal: a fresh pass for the same user and this scene extends the session ──
     this.onMessage('auth_renew', async (client: Client, message: any) => {
+      if (!this.relayLimit.take(client.sessionId, 'auth_renew')) {
+        client.send('virvi_error', { code: 'rate_limited', messageType: 'auth_renew' })
+        return
+      }
       const actor = client.auth as Actor
       let claims: SessionClaims | null
       let suspended: boolean
@@ -520,7 +525,7 @@ export class VirviSceneRoom extends Room {
     // Anyone in the scene may click a placed item; the item's click rules run on the server, shared with everyone.
     // Limited per client; only items of the live preset count.
     this.onMessage('rule_click', async (client, message) => {
-      const elementId = typeof message?.elementId === 'string' ? message.elementId : null
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
       if (!elementId || !this.sceneId || !this.relayLimit.take(client.sessionId, 'rule_click')) return
       try {
         const presetId = await this.getActivePresetId()

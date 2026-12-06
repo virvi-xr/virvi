@@ -190,6 +190,8 @@ describe('MCP resources and prompts (LIV-170)', () => {
     const other = await createScene(await createUser())
     expect((await rpc(key, 'resources/read', { uri: `virvi://scene/${other.scene.id}` })).error.code).toBe(-32002)
     expect((await rpc(key, 'resources/read', { uri: 'file:///etc/passwd' })).error.code).toBe(-32002)
+    // 36 hyphens is not a valid UUID and must be rejected before querying Postgres
+    expect((await rpc(key, 'resources/read', { uri: `virvi://scene/${'-'.repeat(36)}` })).error.code).toBe(-32002)
   })
 
   it('offers starter prompts that fill in their arguments', async () => {
@@ -200,6 +202,7 @@ describe('MCP resources and prompts (LIV-170)', () => {
     expect(got.messages[0]).toMatchObject({ role: 'user', content: { type: 'text' } })
     expect(got.messages[0].content.text).toContain('"Club"')
     expect((await rpc(key, 'prompts/get', { name: 'weekly_report', arguments: {} })).error.message).toMatch(/Missing argument: scene/)
+    expect((await rpc(key, 'prompts/get', { name: 'weekly_report', arguments: ['Club'] })).error.message).toMatch(/Missing argument: scene/)
     expect((await rpc(key, 'prompts/get', { name: 'nope' })).error.code).toBe(-32602)
   })
 
