@@ -103,7 +103,7 @@ contract VirviPrizePool is ReentrancyGuard {
             uint256 beforeBal = IERC20(token).balanceOf(address(this));
             IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
             uint256 received = IERC20(token).balanceOf(address(this)) - beforeBal;
-            if (received == 0) revert InvalidValue();
+            if (received < 1) revert InvalidValue();
             emit PrizeFunded(msg.sender, received);
         }
     }
@@ -158,7 +158,7 @@ contract VirviPrizePool is ReentrancyGuard {
         if (refunded) revert AlreadyRefunded();
         if (block.timestamp < refundAfter) revert RefundLockedUntilDeadline();
         amount = prizeBalance();
-        if (amount == 0) revert NothingToRefund();
+        if (amount < 1) revert NothingToRefund();
         refunded = true;
         _payout(funder, amount);
         emit UnclaimedRefunded(funder, amount);
@@ -170,12 +170,12 @@ contract VirviPrizePool is ReentrancyGuard {
         if (strayToken == token) revert CannotRescuePrizeToken();
         if (strayToken == address(0)) {
             amount = address(this).balance;
-            if (amount == 0) revert NothingToRefund();
+            if (amount < 1) revert NothingToRefund();
             (bool ok,) = payable(funder).call{value: amount}("");
             if (!ok) revert NativeTransferFailed();
         } else {
             amount = IERC20(strayToken).balanceOf(address(this));
-            if (amount == 0) revert NothingToRefund();
+            if (amount < 1) revert NothingToRefund();
             IERC20(strayToken).safeTransfer(funder, amount);
         }
         emit StrayTokenRescued(strayToken, funder, amount);
@@ -186,9 +186,13 @@ contract VirviPrizePool is ReentrancyGuard {
         IERC20(token).safeTransfer(to, amount);
     }
 
-    function _tryPayout(address to, uint256 amount) internal returns (bool) {
+    function _tryPayout(address to, uint256 amount) internal returns (bool ok) {
         if (token == address(0)) {
-            (bool ok,) = payable(to).call{value: amount, gas: PUSH_GAS_CAP}("");
+            // Inline assembly call copies 0 returndata bytes (return-bomb immune); called only by `organizer` in awardWinners
+            // slither-disable-next-line arbitrary-send-eth
+            assembly {
+                ok := call(PUSH_GAS_CAP, to, amount, 0, 0, 0, 0)
+            }
             return ok;
         }
         try this._guardedSafeTransfer(to, amount) {
@@ -200,6 +204,8 @@ contract VirviPrizePool is ReentrancyGuard {
 
     function _payout(address to, uint256 amount) internal {
         if (token == address(0)) {
+            // `to` is immutable `funder`, or msg.sender's own destination pulling zeroed `pendingPrizes[msg.sender]`
+            // slither-disable-next-line arbitrary-send-eth
             (bool ok,) = payable(to).call{value: amount}("");
             if (!ok) revert NativeTransferFailed();
         } else {

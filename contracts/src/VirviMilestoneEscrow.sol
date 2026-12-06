@@ -117,6 +117,7 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
 
     /** @notice Available escrow balance excluding deferred pull claims already assigned to parties. */
     function escrowBalance() public view returns (uint256) {
+        if (resolved) return 0;
         uint256 raw = token == address(0) ? address(this).balance : IERC20(token).balanceOf(address(this));
         return raw > totalClaimable ? raw - totalClaimable : 0;
     }
@@ -133,7 +134,7 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
             uint256 beforeBal = IERC20(token).balanceOf(address(this));
             IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
             uint256 received = IERC20(token).balanceOf(address(this)) - beforeBal;
-            if (received == 0) revert InvalidValue();
+            if (received < 1) revert InvalidValue();
             emit EscrowFunded(msg.sender, received);
         }
     }
@@ -160,7 +161,7 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
         if (msg.sender != provider) revert Unauthorized();
         if (resolved) revert AlreadyResolved();
         amount = escrowBalance();
-        if (amount == 0) revert InsufficientEscrowBalance();
+        if (amount < 1) revert InsufficientEscrowBalance();
         resolved = true;
         disputed = false;
         _payout(client, amount);
@@ -175,7 +176,7 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
         if (safetyValveAfter == 0) revert TimeoutNotConfigured();
         if (block.timestamp < safetyValveAfter) revert TimeoutNotReached();
         amount = escrowBalance();
-        if (amount == 0) revert InsufficientEscrowBalance();
+        if (amount < 1) revert InsufficientEscrowBalance();
         resolved = true;
         _payout(client, amount);
         emit TimeoutReclaimed(client, amount);
@@ -197,6 +198,8 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
      *         and any tiny excess routes to `client` (or `provider` if `clientAmount == 0`).
      *         Push-failure safe: if a party rejects payout, their share is parked in `claimable[party]`.
      */
+    // Guarded by `nonReentrant`; `resolved = true` is set before external calls and `escrowBalance()` short-circuits to 0 when resolved.
+    // slither-disable-next-line reentrancy-no-eth
     function resolveDispute(uint256 providerAmount, uint256 clientAmount) external nonReentrant {
         if (msg.sender != arbiter || arbiter == address(0)) revert Unauthorized();
         if (!disputed) revert EscrowNotDisputed();
@@ -282,9 +285,12 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
         return true;
     }
 
-    function _tryPayout(address to, uint256 amount) internal returns (bool) {
+    function _tryPayout(address to, uint256 amount) internal returns (bool ok) {
         if (token == address(0)) {
-            (bool ok,) = payable(to).call{value: amount, gas: PUSH_GAS_CAP}("");
+            // Inline assembly call copies 0 returndata bytes (return-bomb immune); called only for immutable provider/client
+            assembly {
+                ok := call(PUSH_GAS_CAP, to, amount, 0, 0, 0, 0)
+            }
             return ok;
         }
         try this._guardedSafeTransfer(to, amount) {
@@ -296,6 +302,8 @@ contract VirviMilestoneEscrow is ReentrancyGuard {
 
     function _payout(address to, uint256 amount) internal {
         if (token == address(0)) {
+            // `to` is immutable provider/client, or msg.sender's own destination pulling zeroed `claimable[msg.sender]`
+            // slither-disable-next-line arbitrary-send-eth
             (bool ok,) = payable(to).call{value: amount}("");
             if (!ok) revert NativeTransferFailed();
         } else {

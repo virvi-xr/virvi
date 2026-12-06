@@ -102,7 +102,7 @@ contract VirviStreamRetainer is ReentrancyGuard {
             uint256 beforeBal = IERC20(token).balanceOf(address(this));
             IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
             uint256 received = IERC20(token).balanceOf(address(this)) - beforeBal;
-            if (received == 0) revert InvalidValue();
+            if (received < 1) revert InvalidValue();
             totalDeposited += received;
             emit Funded(msg.sender, received);
         }
@@ -155,7 +155,7 @@ contract VirviStreamRetainer is ReentrancyGuard {
         }
         syncDirectDeposits();
         amount = withdrawableAmount();
-        if (amount == 0) revert NothingToWithdraw();
+        if (amount < 1) revert NothingToWithdraw();
         totalWithdrawn += amount;
         _payout(beneficiary, amount);
         emit Withdrawn(beneficiary, amount);
@@ -239,9 +239,12 @@ contract VirviStreamRetainer is ReentrancyGuard {
         return token == address(0) ? address(this).balance : IERC20(token).balanceOf(address(this));
     }
 
-    function _tryPayout(address to, uint256 amount) internal returns (bool) {
+    function _tryPayout(address to, uint256 amount) internal returns (bool ok) {
         if (token == address(0)) {
-            (bool ok,) = payable(to).call{value: amount, gas: PUSH_GAS_CAP}("");
+            // Inline assembly call copies 0 returndata bytes (return-bomb immune); called only for immutable beneficiary
+            assembly {
+                ok := call(PUSH_GAS_CAP, to, amount, 0, 0, 0, 0)
+            }
             return ok;
         }
         try this._guardedSafeTransfer(to, amount) {

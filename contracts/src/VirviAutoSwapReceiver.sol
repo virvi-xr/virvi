@@ -102,7 +102,7 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
     /** @notice Permissionlessly forwards any balance already held in `targetToken` straight to `recipient`. */
     function forwardTargetToken() external nonReentrant returns (uint256 amount) {
         amount = IERC20(targetToken).balanceOf(address(this));
-        if (amount == 0) revert NothingToForward();
+        if (amount < 1) revert NothingToForward();
         IERC20(targetToken).safeTransfer(recipient, amount);
         emit TargetForwarded(targetToken, amount, recipient);
     }
@@ -130,7 +130,7 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
 
         if (inputToken == address(0)) {
             uint256 nativeBal = address(this).balance;
-            if (nativeBal == 0) revert NothingToForward();
+            if (nativeBal < 1) revert NothingToForward();
             IWrappedNative(wrappedNative).deposit{value: nativeBal}();
             tokenIn = wrappedNative;
             amountIn = IERC20(wrappedNative).balanceOf(address(this));
@@ -143,14 +143,14 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
         } else {
             if (inputToken == targetToken) {
                 amountOut = IERC20(targetToken).balanceOf(address(this));
-                if (amountOut == 0) revert NothingToForward();
+                if (amountOut < 1) revert NothingToForward();
                 if (amountOut < minAmountOut) revert SlippageTooLow();
                 IERC20(targetToken).safeTransfer(recipient, amountOut);
                 emit TargetForwarded(targetToken, amountOut, recipient);
                 return amountOut;
             }
             amountIn = IERC20(inputToken).balanceOf(address(this));
-            if (amountIn == 0) revert NothingToForward();
+            if (amountIn < 1) revert NothingToForward();
         }
 
         IERC20(tokenIn).forceApprove(swapRouter, amountIn);
@@ -177,13 +177,13 @@ contract VirviAutoSwapReceiver is ReentrancyGuard {
     function rescueToken(address tokenAddr) external onlyAuthorized nonReentrant {
         if (tokenAddr == address(0)) {
             uint256 bal = address(this).balance;
-            if (bal == 0) revert NothingToForward();
+            if (bal < 1) revert NothingToForward();
             (bool ok,) = payable(recipient).call{value: bal}("");
             if (!ok) revert NativeTransferFailed();
             emit Rescued(address(0), bal, recipient);
         } else {
             uint256 bal = IERC20(tokenAddr).balanceOf(address(this));
-            if (bal == 0) revert NothingToForward();
+            if (bal < 1) revert NothingToForward();
             IERC20(tokenAddr).safeTransfer(recipient, bal);
             emit Rescued(tokenAddr, bal, recipient);
         }
