@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import Stripe from 'stripe'
 import { verifyWebhookEvent } from '../src/billing/webhook-verify.js'
+import { getTierLimits, handleWebhookEvent, TIER_LIMITS } from '../src/integrations/stripe.js'
+import { openSecret, sealSecret } from '../src/backups/store.js'
 import { testApp } from './helpers/factories.js'
 
 const secret = 'whsec_test_secret'
@@ -77,5 +79,27 @@ describe('POST /api/billing/webhook', () => {
     // 404 when billing is disabled in tests; otherwise 400/503. Never 200.
     expect([400, 404, 503]).toContain(res.statusCode)
     await app.close()
+  })
+
+  it('ignores subscription checkouts missing valid metadata without crashing and keeps getTierLimits prototype-safe', async () => {
+    expect(getTierLimits('toString')).toBe(TIER_LIMITS.free)
+    expect(getTierLimits('constructor')).toBe(TIER_LIMITS.free)
+    await expect(
+      handleWebhookEvent({
+        type: 'checkout.session.completed',
+        data: { object: { mode: 'subscription', metadata: {}, subscription: 'sub_1', customer: 'cus_1' } },
+      }),
+    ).resolves.toBeUndefined()
+  })
+
+  it('backup secret unsealer rejects truncated GCM tags and wrong IV lengths', () => {
+    const sealed = sealSecret('super-secret')
+    expect(openSecret(sealed)).toBe('super-secret')
+    const [v, iv, tag, ct] = sealed.split(':')
+    const shortTag = Buffer.from(tag, 'base64').subarray(0, 4).toString('base64')
+    const shortIv = Buffer.from(iv, 'base64').subarray(0, 8).toString('base64')
+    expect(openSecret([v, iv, shortTag, ct].join(':'))).toBeNull()
+    expect(openSecret([v, shortIv, tag, ct].join(':'))).toBeNull()
+    expect(openSecret(`${sealed}:extra`)).toBeNull()
   })
 })

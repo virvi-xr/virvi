@@ -25,11 +25,16 @@ export function newGiveawayWallet(): { address: string; keyEnc: string } {
 /** The wallet behind a sealed key, connected to `provider` if given. A bad seal throws key_unreadable (never any key material). */
 export function giveawaySigner(keyEnc: string, provider?: Provider): Wallet {
   const unreadable = () => new GiveawayError(500, 'key_unreadable', "This giveaway wallet can't be used.")
-  const [version, iv, tag, ct] = keyEnc.split(':')
+  const parts = keyEnc.split(':')
+  if (parts.length !== 4) throw unreadable()
+  const [version, iv, tag, ct] = parts
   if (version !== 'v1' || !iv || !tag || !ct) throw unreadable()
   try {
-    const decipher = createDecipheriv('aes-256-gcm', secret(), Buffer.from(iv, 'base64'))
-    decipher.setAuthTag(Buffer.from(tag, 'base64'))
+    const ivBuf = Buffer.from(iv, 'base64')
+    const tagBuf = Buffer.from(tag, 'base64')
+    if (ivBuf.length !== 12 || tagBuf.length !== 16) throw unreadable()
+    const decipher = createDecipheriv('aes-256-gcm', secret(), ivBuf, { authTagLength: 16 })
+    decipher.setAuthTag(tagBuf)
     const key = Buffer.concat([decipher.update(Buffer.from(ct, 'base64')), decipher.final()]).toString('utf8')
     return new Wallet(key, provider)
   } catch {

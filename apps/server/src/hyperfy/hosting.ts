@@ -112,10 +112,15 @@ function encryptAdminCode(code: string): string {
 }
 
 function decryptAdminCode(data: string): string {
-  const [ivHex, authTagHex, encrypted] = data.split(':')
+  const parts = data.split(':')
+  if (parts.length !== 3) throw new Error('Invalid encrypted admin code format')
+  const [ivHex, authTagHex, encrypted] = parts
   if (!ivHex || !authTagHex || !encrypted) throw new Error('Invalid encrypted admin code format')
-  const decipher = createDecipheriv(ALGORITHM, secretKey(), Buffer.from(ivHex, 'hex'))
-  decipher.setAuthTag(Buffer.from(authTagHex, 'hex'))
+  const ivBuf = Buffer.from(ivHex, 'hex')
+  const tagBuf = Buffer.from(authTagHex, 'hex')
+  if (ivBuf.length !== 16 || tagBuf.length !== 16) throw new Error('Invalid encrypted admin code format')
+  const decipher = createDecipheriv(ALGORITHM, secretKey(), ivBuf, { authTagLength: 16 })
+  decipher.setAuthTag(tagBuf)
   let decrypted = decipher.update(encrypted, 'hex', 'utf8')
   decrypted += decipher.final('utf8')
   return decrypted

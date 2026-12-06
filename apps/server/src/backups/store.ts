@@ -42,11 +42,16 @@ export function sealSecret(plain: string): string {
 
 /** The secret, or null when it can't be opened (JWT_SECRET changed): the owner enters it again. */
 export function openSecret(sealed: string): string | null {
-  const [v, iv, tag, ct] = sealed.split(':')
+  const parts = sealed.split(':')
+  if (parts.length !== 4) return null
+  const [v, iv, tag, ct] = parts
   if (v !== 'v1' || !iv || !tag || !ct) return null
   try {
-    const d = createDecipheriv('aes-256-gcm', sealKey(), Buffer.from(iv, 'base64'))
-    d.setAuthTag(Buffer.from(tag, 'base64'))
+    const ivBuf = Buffer.from(iv, 'base64')
+    const tagBuf = Buffer.from(tag, 'base64')
+    if (ivBuf.length !== 12 || tagBuf.length !== 16) return null
+    const d = createDecipheriv('aes-256-gcm', sealKey(), ivBuf, { authTagLength: 16 })
+    d.setAuthTag(tagBuf)
     return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8')
   } catch {
     return null
@@ -81,7 +86,7 @@ export function checkTarget(t: Partial<Record<keyof BackupTarget, unknown>>): Om
   if (!REGION.test(region)) throw new BackupError('bad_region', 'Enter the region, such as us-east-1, or leave it empty.')
   let prefix = s(t.prefix).replace(/^\/+/, '')
   if (prefix && !prefix.endsWith('/')) prefix += '/'
-  if (prefix.length > 200 || /[\\\u0000-\u001f]|\.\.\//.test(prefix)) throw new BackupError('bad_prefix', 'Enter a folder name of letters, numbers and slashes, or leave it empty.')
+  if (prefix.length > 200 || /[\\\x00-\x1f\x7f]|\.\.\//.test(prefix)) throw new BackupError('bad_prefix', 'Enter a folder name of letters, numbers and slashes, or leave it empty.')
   const accessKeyId = s(t.accessKeyId)
   if (!accessKeyId || accessKeyId.length > 200) throw new BackupError('bad_key', 'Enter the access key ID.')
   return { endpoint: endpoint.origin + endpoint.pathname.replace(/\/+$/, ''), bucket, region, prefix, accessKeyId }

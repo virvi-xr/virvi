@@ -57,4 +57,15 @@ describe('giveaway wallet keys', () => {
     config.giveaways.walletSecret = Buffer.alloc(32, 9)
     expect(() => giveawaySigner(w.keyEnc)).toThrowError(expect.objectContaining({ code: 'key_unreadable' }))
   })
+
+  it('rejects truncated GCM auth tags, wrong IV lengths, and extra segments', () => {
+    withSecret()
+    const w = newGiveawayWallet()
+    const [v, iv, tag, ct] = w.keyEnc.split(':')
+    const shortTag = Buffer.from(tag, 'base64').subarray(0, 4).toString('base64')
+    const shortIv = Buffer.from(iv, 'base64').subarray(0, 8).toString('base64')
+    expect(() => giveawaySigner([v, iv, shortTag, ct].join(':'))).toThrowError(expect.objectContaining({ code: 'key_unreadable' }))
+    expect(() => giveawaySigner([v, shortIv, tag, ct].join(':'))).toThrowError(expect.objectContaining({ code: 'key_unreadable' }))
+    expect(() => giveawaySigner(`${w.keyEnc}:extra`)).toThrowError(expect.objectContaining({ code: 'key_unreadable' }))
+  })
 })

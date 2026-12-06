@@ -9,6 +9,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { subscriptions, users } from '../db/schema.js'
 import { config } from '../config.js'
+import { isUuid } from '../auth/scene-from.js'
 
 // ---------------------------------------------------------------------------
 // Stripe client (lazy-loaded to avoid crash when key is missing)
@@ -260,10 +261,11 @@ export async function getSubscription(userId: string) {
     }
   }
 
+  const safeTier = Object.hasOwn(TIER_LIMITS, sub.tier) ? (sub.tier as SubscriptionTier) : 'free'
   return {
     ...sub,
-    tier: sub.tier as SubscriptionTier,
-    limits: TIER_LIMITS[sub.tier as SubscriptionTier] || TIER_LIMITS.free,
+    tier: safeTier,
+    limits: TIER_LIMITS[safeTier],
   }
 }
 
@@ -271,7 +273,7 @@ export async function getSubscription(userId: string) {
  * Get tier limits for a given tier name.
  */
 export function getTierLimits(tier: string): TierLimits {
-  return TIER_LIMITS[tier as SubscriptionTier] || TIER_LIMITS.free
+  return Object.hasOwn(TIER_LIMITS, tier) ? TIER_LIMITS[tier as SubscriptionTier] : TIER_LIMITS.free
 }
 
 // ---------------------------------------------------------------------------
@@ -393,12 +395,13 @@ export async function handleWebhookEvent(event: any): Promise<void> {
   switch (event.type) {
     case 'checkout.session.completed': {
       const session = event.data.object
-      if (session.mode === 'subscription') {
-        await activateSubscription(
-          session.metadata.vlm_user_id,
-          session.subscription,
-          session.customer,
-        )
+      if (session?.mode === 'subscription') {
+        const userId = session.metadata?.vlm_user_id
+        const subId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id
+        const custId = typeof session.customer === 'string' ? session.customer : session.customer?.id
+        if (isUuid(userId) && typeof subId === 'string' && subId && typeof custId === 'string' && custId) {
+          await activateSubscription(userId, subId, custId)
+        }
       }
       break
     }
