@@ -1,5 +1,8 @@
 package io.virvi.ar.api
 
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -8,6 +11,25 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+
+private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+
+private fun readBounded(stream: InputStream?, maxBytes: Int = MAX_API_RESPONSE_BYTES): String {
+  if (stream == null) return ""
+  stream.use { input ->
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+      val n = input.read(buf)
+      if (n < 0) break
+      total += n
+      if (total > maxBytes) throw IOException("response exceeds $maxBytes bytes")
+      out.write(buf, 0, n)
+    }
+    return out.toString(Charsets.UTF_8.name())
+  }
+}
 
 sealed interface ApiResult<out T> {
   data class Ok<T>(val value: T) : ApiResult<T>
@@ -215,6 +237,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
           c.connectTimeout = 15_000
           c.readTimeout = 15_000
           c.useCaches = false
+          c.instanceFollowRedirects = false
           c.setRequestProperty("X-Virvi-App-Version", userAgentVersion.toString())
           if (!token.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
           if (!token.isNullOrEmpty() && !deviceId.isNullOrEmpty()) c.setRequestProperty("X-Virvi-Device", deviceId)
@@ -225,7 +248,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
             c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
           }
           val status = c.responseCode
-          val text = (if (status in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+          val text = readBounded(if (status in 200..299) c.inputStream else c.errorStream)
           AppResponse.Response(status, text)
         } catch (e: java.io.IOException) {
           AppResponse.Offline
@@ -287,6 +310,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
           c.connectTimeout = 15_000
           c.readTimeout = 15_000
           c.useCaches = false
+          c.instanceFollowRedirects = false
           c.setRequestProperty("X-Virvi-App-Version", userAgentVersion.toString())
           if (!token.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
           if (body != null) {
@@ -295,8 +319,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
           }
           val status = c.responseCode
-          val text =
-              (if (status in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+          val text = readBounded(if (status in 200..299) c.inputStream else c.errorStream)
           val given = if (status in 200..299) null else answer(status, text)
           when {
             given != null -> BuilderCall.Ok(given)
@@ -331,6 +354,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
           c.connectTimeout = 15_000
           c.readTimeout = readTimeoutMs
           c.useCaches = false
+          c.instanceFollowRedirects = false
           c.setRequestProperty("X-Virvi-App-Version", userAgentVersion.toString())
           if (!token.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $token")
           val code = c.responseCode
@@ -338,7 +362,7 @@ class ArApi(baseUrl: String, private val userAgentVersion: Int = 1) {
             code == 404 -> ApiResult.NotFound
             code == 429 -> ApiResult.RateLimited
             code in 200..299 -> {
-              val body = c.inputStream.bufferedReader().use { it.readText() }
+              val body = readBounded(c.inputStream)
               parse(body)?.let { ApiResult.Ok(it) } ?: ApiResult.Failed(code)
             }
             else -> ApiResult.Failed(code)

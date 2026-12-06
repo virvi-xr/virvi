@@ -373,17 +373,29 @@ public actor Downloads {
         return d
     }()
 
+    private static let maxDownloadBytes: Int64 = 100 * 1024 * 1024
+
     public func file(for src: String) async throws -> URL {
         if let t = inflight[src] { return try await t.value }
         let dir = self.dir
         let t = Task<URL, Error> {
-            guard let url = URL(string: src) else { throw URLError(.badURL) }
+            guard let url = URL(string: src),
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "https" || scheme == "http") else { throw URLError(.badURL) }
             let hash = SHA256.hash(data: Data(src.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
             let ext = extOf(src)
             let dest = dir.appendingPathComponent(ext.isEmpty ? hash : "\(hash).\(ext)")
             if FileManager.default.fileExists(atPath: dest.path) { return dest }
             let (tmp, resp) = try await URLSession.shared.download(from: url)
-            if let code = (resp as? HTTPURLResponse)?.statusCode, code >= 400 { throw URLError(.badServerResponse) }
+            if let code = (resp as? HTTPURLResponse)?.statusCode, code >= 400 {
+                try? FileManager.default.removeItem(at: tmp)
+                throw URLError(.badServerResponse)
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? NSNumber)?.int64Value ?? resp.expectedContentLength
+            if size > Self.maxDownloadBytes {
+                try? FileManager.default.removeItem(at: tmp)
+                throw URLError(.dataLengthExceedsMaximum)
+            }
             try? FileManager.default.removeItem(at: dest)
             try FileManager.default.moveItem(at: tmp, to: dest)
             return dest

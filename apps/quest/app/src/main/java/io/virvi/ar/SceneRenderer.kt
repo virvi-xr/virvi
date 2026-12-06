@@ -104,6 +104,21 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
       }
     }
 
+  /** Whether video audio plays (mirrors VirviARKit's `soundOn`; muted by default until Sound is enabled). */
+  var soundOn = false
+    set(value) {
+      if (field != value) {
+        field = value
+        syncVolume()
+      }
+    }
+
+  private fun syncVolume() {
+    for (s in shown.values) {
+      s.player?.volume = if (soundOn) s.item.volume.toFloat().coerceIn(0f, 1f) else 0f
+    }
+  }
+
   private var plan: List<RenderItem> = emptyList()
   private val shown = mutableMapOf<String, Shown>()
 
@@ -391,7 +406,7 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
             repeatMode =
                 if (item.loop || item.playlist.size > 1) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
           }
-          volume = 0f // muted, like the other spikes until Sound is on
+          volume = if (soundOn) item.volume.toFloat().coerceIn(0f, 1f) else 0f
           prepare()
           playWhenReady = appliedMedia && !paused
         }
@@ -428,14 +443,40 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
     val bitmap =
         try {
           withContext(Dispatchers.IO) {
-            val c = URL(src).openConnection() as HttpURLConnection
+            val parsed = URL(src)
+            require(parsed.protocol.equals("https", ignoreCase = true) || parsed.protocol.equals("http", ignoreCase = true)) {
+              "unsupported image scheme: ${parsed.protocol}"
+            }
+            val c = parsed.openConnection() as HttpURLConnection
             c.connectTimeout = IMAGE_CONNECT_TIMEOUT_MS
             c.readTimeout = IMAGE_READ_TIMEOUT_MS
-            try {
-              c.inputStream.use { BitmapFactory.decodeStream(it) }
-            } finally {
-              c.disconnect()
+            val bytes =
+                try {
+                  if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
+                  c.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                      val n = input.read(buf)
+                      if (n < 0) break
+                      total += n
+                      if (total > MAX_IMAGE_BYTES) error("image exceeds $MAX_IMAGE_BYTES bytes")
+                      out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                  }
+                } finally {
+                  c.disconnect()
+                }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > MAX_IMAGE_DIM || bounds.outHeight / sample > MAX_IMAGE_DIM) {
+              sample *= 2
             }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
           } ?: error("could not decode image")
         } catch (e: Exception) {
           Log.w(TAG, "image failed: $src ${e.message}")
@@ -463,6 +504,8 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
     const val FADE_MS = 400L
     private const val IMAGE_CONNECT_TIMEOUT_MS = 15_000
     private const val IMAGE_READ_TIMEOUT_MS = 30_000
+    private const val MAX_IMAGE_BYTES = 16 * 1024 * 1024
+    private const val MAX_IMAGE_DIM = 4096
     private var nextPanelId = 1_600_000
   }
 }
