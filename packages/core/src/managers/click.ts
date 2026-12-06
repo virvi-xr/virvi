@@ -24,22 +24,31 @@ export function effectiveClick(own: unknown, element: unknown): Click | null {
   return e && typeOf(e) !== NONE ? e : null
 }
 
-const SAFE_HTTP_URL = /^https?:\/\/[^\s/?#:@\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
+const SAFE_HTTP_URL = /^https?:\/\/[^\s/?#:@\\\x00-\x1f\x7f]+(?::(\d{1,5}))?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
 const TELEPORT_DEST = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i
 const URL_MAX = 2000
 
-/** An http(s) address, trimmed; anything else (javascript:, credentials, control chars) is no action. No URL class in the scene runtime. */
+/** An http(s) address, trimmed; anything else (javascript:, credentials, control chars, backslash host) is no action. No URL class in the scene runtime. */
 const httpUrl = (v: unknown): string | null => {
   if (typeof v !== 'string') return null
   const t = v.trim()
-  return t.length <= URL_MAX && SAFE_HTTP_URL.test(t) ? t : null
+  if (t.length > URL_MAX) return null
+  const m = SAFE_HTTP_URL.exec(t)
+  if (!m) return null
+  if (m[1] !== undefined) {
+    const port = Number(m[1])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  }
+  return t
 }
 
 const vec = (v: unknown): Vec3 | null => {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : null
   if (!o) return null
-  const [x, y, z] = [o.x, o.y, o.z].map(Number)
-  return [x, y, z].every(Number.isFinite) ? { x, y, z } : null
+  const [x, y, z] = [o.x, o.y, o.z]
+  return typeof x === 'number' && typeof y === 'number' && typeof z === 'number' && Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+    ? { x, y, z }
+    : null
 }
 
 /** What clicking does, or null when the action is NONE, undefined, or missing what it needs. */

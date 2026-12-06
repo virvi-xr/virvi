@@ -4,7 +4,7 @@
  * While a language is on, the line for the video's current time shows along the screen's bottom edge. Files are read
  * once each. Sandbox-agnostic: app.ts passes its node factory and fetch.
  */
-import { captionAt, captionLangs, nextCaptionLang, parseCaptions, type CaptionCue, type CaptionTrack } from '@virvixr/shared'
+import { captionAt, captionLangs, checkCaptionTracks, nextCaptionLang, parseCaptions, type CaptionCue, type CaptionTrack } from '@virvixr/shared'
 import type { ScriptFetch } from './poller.js'
 
 /** World UI is 1 cm a pixel. */
@@ -36,9 +36,7 @@ export function ccText(lang: string | null, tracks: readonly CaptionTrack[]): st
 
 /** The caption tracks a scene gave a video element, checked. */
 export function captionTracksOf(raw: unknown): CaptionTrack[] {
-  if (!Array.isArray(raw)) return []
-  return raw.filter((t): t is CaptionTrack => !!t && typeof t === 'object' &&
-    ['video', 'lang', 'label', 'src'].every((k) => typeof (t as Record<string, unknown>)[k] === 'string'))
+  return checkCaptionTracks(raw)
 }
 
 /** Reads each caption file once; a failed read shows nothing and is tried again later. */

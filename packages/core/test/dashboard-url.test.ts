@@ -36,6 +36,9 @@ describe('dashboardOriginFor', () => {
     expect(dashboardOriginFor('not a url')).toBeNull()
     expect(dashboardOriginFor('http://[::1]:3010')).toBeNull()
     expect(dashboardOriginFor('https://user:pw@virvi.example.com')).toBeNull()
+    expect(dashboardOriginFor('https://evil.com\\@api.virvi.io')).toBeNull()
+    expect(dashboardOriginFor('https://api.virvi.io:99999')).toBeNull()
+    expect(dashboardOriginFor('https://api.virvi.io\r\nX-Inject: 1')).toBeNull()
     expect(dashboardOriginFor('')).toBeNull()
   })
   it('dashboardUrlFor keeps its virvi.io fallback for those', () => {

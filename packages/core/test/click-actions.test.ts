@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
+import { checkClickEvent } from '@virvixr/shared'
 import { SceneManager } from '../src/SceneManager.js'
 import { VirviStorageImpl } from '../src/storage.js'
 import { EventBus } from '../src/events/EventBus.js'
 
-/** Click actions on placed items (LIV-126), as old VLM's ClickEvent.service ran them. */
+/** Click actions on placed items (LIV-126), as the legacy ClickEvent.service ran them. */
 function setup() {
   let next = 1
   const clicks = new Map<number, { opts: any; cb: () => void }>()
@@ -82,8 +83,15 @@ describe('click actions on placed items', () => {
 
     const b = setup()
     init(b.sm, 'images', { textureSrc: 'https://cdn/x/a.png', clickEvent: { type: 1, externalLink: 'javascript:alert(1)' } })
+    init(b.sm, 'images', { textureSrc: 'https://cdn/x/a.png', clickEvent: { type: 1, externalLink: 'https://evil.com\\@virvi.io' } })
+    init(b.sm, 'images', { textureSrc: 'https://cdn/x/a.png', clickEvent: { type: 1, externalLink: 'https://virvi.io:99999/x' } })
+    init(b.sm, 'images', { textureSrc: 'https://cdn/x/a.png', clickEvent: { type: 4, moveTo: { position: { x: null, y: 0, z: 0 } } } })
     init(b.sm, 'models', { modelSrc: 'm.glb', clickEvent: { type: 3 } }) // STREAM isn't defined: nothing to do
     expect(b.clicks.size).toBe(0)
+
+    expect(checkClickEvent({ type: 1, externalLink: 'https://evil.com\\@virvi.io' }).ok).toBe(false)
+    expect(checkClickEvent({ type: 1, externalLink: 'https://virvi.io:70000' }).ok).toBe(false)
+    expect(checkClickEvent({ type: 1, externalLink: 'https://virvi.io:443/ok' }).ok).toBe(true)
   })
 
   it('an edit to the click is applied to every copy, and clearing it removes the click', () => {

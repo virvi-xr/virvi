@@ -8,7 +8,7 @@ import type { ClickEvent, Vec3 } from './types/math.js'
 
 export const HOVER_TEXT_MAX = 60
 const URL_MAX = 2000
-const HTTP = /^https?:\/\/([^\s/?#:@\x00-\x1f\x7f]+)(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
+const HTTP = /^https?:\/\/([^\s/?#:@\\\x00-\x1f\x7f]+)(?::(\d{1,5}))?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
 /** Decentraland parcel coordinates ("52,-20"), or its own "magic" and "crowd" destinations. */
 const TELEPORT = /^(-?\d{1,3},-?\d{1,3}|magic|crowd)$/i
 
@@ -19,7 +19,14 @@ const fail = (error: string): ClickCheck => ({ ok: false, error })
 const link = (v: unknown): string | null => {
   if (typeof v !== 'string') return null
   const t = v.trim()
-  return t.length <= URL_MAX && HTTP.test(t) ? t : null
+  if (t.length > URL_MAX) return null
+  const m = HTTP.exec(t)
+  if (!m) return null
+  if (m[2] !== undefined) {
+    const port = Number(m[2])
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  }
+  return t
 }
 
 const vec = (v: unknown): Vec3 | null => {

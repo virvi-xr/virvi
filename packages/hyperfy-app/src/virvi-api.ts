@@ -185,7 +185,7 @@ export class VirviApi {
 
   /** POST /api/showings/:id/{delay,end,play-now}: delay the next show by `minutes`, end the one on now, or play now. */
   controlShowing(showingId: string, control: 'delay' | 'end' | 'play-now', minutes?: number): Promise<ApiResult<unknown>> {
-    return this.call('POST', `/api/showings/${encodeURIComponent(showingId)}/${control}`, control === 'delay' ? { minutes } : {})
+    return this.call('POST', `/api/showings/${encodeURIComponent(showingId)}/${encodeURIComponent(control)}`, control === 'delay' ? { minutes } : {})
   }
 
   /** GET /api/scenes/:id/library */
@@ -253,6 +253,9 @@ export class VirviApi {
 
   /** One request; 'unauthorized' for a 401 or no pass, so call() can renew and retry. */
   private async send<T>(method: string, path: string, body?: object): Promise<ApiResult<T> | 'unauthorized'> {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\') || /[\x00-\x1f\x7f]/.test(path)) {
+      return { ok: false, reason: 'invalid' }
+    }
     const pass = this.opts.getPass()
     if (!pass) return 'unauthorized'
     const headers: Record<string, string> = { Authorization: `Bearer ${pass}` }

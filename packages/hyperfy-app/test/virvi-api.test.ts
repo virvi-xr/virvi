@@ -217,4 +217,10 @@ describe('VirviApi', () => {
     expect(t.calls[0].url).toBe('https://api.example/api/scenes/s1')
     expect(t.calls[0].init).toMatchObject({ method: 'GET', headers: { Authorization: 'Bearer P' } })
   })
+
+  it('encodes controlShowing control segment to prevent path traversal', async () => {
+    const t = make([res(200, { ok: true })])
+    await t.api.controlShowing('sh1', '../admin' as any)
+    expect(t.calls[0].url).toBe('https://api.example/api/showings/sh1/..%2Fadmin')
+  })
 })

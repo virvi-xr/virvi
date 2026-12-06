@@ -2,8 +2,14 @@
 
 /** The website origin for an API URL, or null when it can't be derived (userinfo, IPv6, garbage). */
 export function dashboardOriginFor(apiUrl: string): string | null {
-  const m = /^(https?:)\/\/([^/:?#@[\]]+)(?::(\d+))?(?:[/?#]|$)/i.exec(String(apiUrl).trim())
+  const trimmed = String(apiUrl).trim()
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return null
+  const m = /^(https?:)\/\/([^/:?#@[\]\\\s]+)(?::(\d{1,5}))?(?:[/?#]|$)/i.exec(trimmed)
   if (!m) return null
+  if (m[3] !== undefined) {
+    const portNum = Number(m[3])
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null
+  }
   const protocol = m[1].toLowerCase()
   const hostname = m[2].toLowerCase()
   const isDefaultPort = (protocol === 'https:' && m[3] === '443') || (protocol === 'http:' && m[3] === '80')

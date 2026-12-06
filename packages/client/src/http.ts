@@ -80,7 +80,7 @@ export class VirviHttpClient {
   private reauthInFlight: Promise<void> | null = null
 
   private async _fetch<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
-    if (!path.startsWith('/') || path.startsWith('//')) {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\') || /[\x00-\x1f\x7f]/.test(path)) {
       throw new Error(`Invalid API path: ${path}`)
     }
     const sentToken = this.auth.token
@@ -354,7 +354,7 @@ export class VirviHttpClient {
 
   /** Host actions: `open`, `snapshot`, `draw` and `close` each POST to /api/raffles/:id/<action>. */
   async raffleAction(raffleId: string, action: 'open' | 'snapshot' | 'draw' | 'close'): Promise<any> {
-    return this._fetch(`/api/raffles/${encodeURIComponent(raffleId)}/${action}`, { method: 'POST', body: '{}' })
+    return this._fetch(`/api/raffles/${encodeURIComponent(raffleId)}/${encodeURIComponent(action)}`, { method: 'POST', body: '{}' })
   }
 
   // BEATs (LIV-11). Errors carry the server's code in the message, like every other call.

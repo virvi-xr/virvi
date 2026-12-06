@@ -73,6 +73,8 @@ export type CaptionParse = { ok: true; cues: CaptionCue[] } | { ok: false; error
  * blocks, SRT's numbers) are skipped; cues come back sorted by start. A file with no cue at all is `not_captions`.
  */
 export function parseCaptions(text: string): CaptionParse {
+  if (typeof text !== 'string') return { ok: false, error: 'empty' }
+  if (text.length > CAPTION_MAX_BYTES) return { ok: false, error: 'too_many' }
   const src = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n')
   if (!src.trim()) return { ok: false, error: 'empty' }
   const cues: CaptionCue[] = []
@@ -104,7 +106,9 @@ function stamp(ms: number): string {
 
 /** Cues as a clean WebVTT file (what Virvi stores and serves). */
 export function toVtt(cues: CaptionCue[]): string {
-  return `WEBVTT\n\n${cues.map((c) => `${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}`).join('\n\n')}\n`
+  const safeCueText = (text: string) =>
+    text.replace(/\r\n?/g, '\n').replace(/-->/g, '—>').split('\n').map((l) => l.trim()).filter(Boolean).join('\n')
+  return `WEBVTT\n\n${cues.map((c) => `${stamp(c.start)} --> ${stamp(c.end)}\n${safeCueText(c.text)}`).join('\n\n')}\n`
 }
 
 /** The text showing at `ms` into the video (overlapping cues joined), or '' for none. */
@@ -125,11 +129,16 @@ export function captionAt(cues: CaptionCue[], ms: number): string {
   return on.join('\n')
 }
 
-/** The caption tracks a scene gave a video element, checked (anything malformed is left out). */
+const CAPTION_HTTP_SRC = /^https?:\/\/[^\s/?#:@\\\x00-\x1f\x7f]+(?::\d{1,5})?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i
+
+/** The caption tracks a scene gave a video element, checked (anything malformed or non-http(s) src is left out). */
 export function checkCaptionTracks(raw: unknown): CaptionTrack[] {
   if (!Array.isArray(raw)) return []
-  return raw.filter((t): t is CaptionTrack => !!t && typeof t === 'object' &&
-    ['video', 'lang', 'label', 'src'].every((k) => typeof (t as Record<string, unknown>)[k] === 'string'))
+  return raw.filter((t): t is CaptionTrack => {
+    if (!t || typeof t !== 'object') return false
+    const o = t as Record<string, unknown>
+    return ['video', 'lang', 'label', 'src'].every((k) => typeof o[k] === 'string') && CAPTION_HTTP_SRC.test(o.src as string)
+  })
 }
 
 /** The tracks for `video` among a screen's tracks, in the order they were listed. */

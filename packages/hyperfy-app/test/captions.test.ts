@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CaptionTrack } from '@virvixr/shared'
+import { CAPTION_MAX_BYTES, parseCaptions, toVtt, type CaptionTrack } from '@virvixr/shared'
 import { CaptionChoice, CaptionFiles, captionLayout, captionLine, captionTracksOf, ccText } from '../src/captions.js'
 import { planScene } from '../src/plan.js'
 
@@ -61,5 +61,18 @@ describe('Hyperfy captions (LIV-42)', () => {
     expect(plan[0].captions).toEqual(tracks)
     // A live stream has no captions
     expect(planScene({ videos: [{ ...(plan as any), sk: 'v', enabled: true, isLive: true, enableLiveStream: true, liveSrc: 'https://live/x.m3u8', offType: 2, playlist: ['https://cdn/a.mp4'], captions: tracks, instances: [{ sk: 'i', enabled: true }] }] } as any)[0].captions).toEqual([])
+  })
+
+  it('rejects non-http(s) caption track src, caps oversized caption files, and neutralizes --> cue injection in toVtt', () => {
+    expect(captionTracksOf([
+      tracks[0],
+      { video: 'https://cdn/a.mp4', lang: 'en', label: 'XSS', src: 'javascript:alert(1)' },
+      { video: 'https://cdn/a.mp4', lang: 'en', label: 'File', src: 'file:///etc/passwd' },
+    ])).toEqual([tracks[0]])
+
+    expect(parseCaptions('a'.repeat(CAPTION_MAX_BYTES + 1))).toEqual({ ok: false, error: 'too_many' })
+
+    const vtt = toVtt([{ start: 1000, end: 2000, text: 'Hello\n\n00:05.000 --> 00:09.000\nInjected' }])
+    expect(vtt.match(/-->/g)).toHaveLength(1)
   })
 })
