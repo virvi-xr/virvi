@@ -2,6 +2,7 @@ import { resolveTxt as nodeResolveTxt } from 'node:dns/promises'
 import { getAddress, verifyMessage } from 'ethers'
 import { fetch as undiciFetch } from 'undici'
 import { guardedAgent } from '../net/public-agent.js'
+import { assertPublicHttpUrl, isPrivateHostname } from '../net/public-url.js'
 
 /**
  * External account & domain proof verifiers for Virvi Proof (LIV-271).
@@ -30,29 +31,53 @@ export interface BindingExternalIo {
 const DEFAULT_MAX_BYTES = 32_768
 const FETCH_TIMEOUT_MS = 10_000
 
+const bindingAgent = guardedAgent()
+
 async function defaultFetchPublicText(url: string, maxBytes = DEFAULT_MAX_BYTES): Promise<BindingHttpFetchResult> {
-  const parsed = new URL(url)
+  const parsed = await assertPublicHttpUrl(url)
   if (parsed.protocol !== 'https:') {
     throw new Error('External binding verification requires https://')
   }
-  const agent = guardedAgent()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
   try {
     const res = await undiciFetch(parsed.toString(), {
       method: 'GET',
       redirect: 'manual',
-      dispatcher: agent,
+      dispatcher: bindingAgent,
       signal: controller.signal,
       headers: {
         accept: 'application/json, text/plain, */*',
         'user-agent': 'Virvi-Proof-Verifier/1.0 (+https://virvi.io/proof)',
       },
     })
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.byteLength > maxBytes) {
+    const declaredLength = Number(res.headers.get('content-length') ?? '')
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await res.body?.cancel().catch(() => undefined)
       throw new Error(`External verification response exceeds ${maxBytes} bytes`)
     }
+    if (!res.body) {
+      return { status: res.status, text: '' }
+    }
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value) continue
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error(`External verification response exceeds ${maxBytes} bytes`)
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    const buf = Buffer.concat(chunks, total)
     return { status: res.status, text: buf.toString('utf8') }
   } finally {
     clearTimeout(timer)
@@ -88,8 +113,12 @@ const BLOCKED_DOMAIN_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.
 export function normalizeDomain(raw: unknown): { externalId: string; displayLabel: string } {
   if (typeof raw !== 'string') throw new Error('Domain must be a string')
   let cleaned = raw.trim().toLowerCase()
-  cleaned = cleaned.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '')
-  if (!DOMAIN_RE.test(cleaned) || BLOCKED_DOMAIN_SUFFIXES.some((s) => cleaned.endsWith(s))) {
+  cleaned = cleaned.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.+$/, '')
+  if (
+    !DOMAIN_RE.test(cleaned) ||
+    BLOCKED_DOMAIN_SUFFIXES.some((s) => cleaned.endsWith(s)) ||
+    isPrivateHostname(cleaned)
+  ) {
     throw new Error('Invalid public domain name')
   }
   return { externalId: cleaned, displayLabel: cleaned }
@@ -222,12 +251,16 @@ export async function verifyWellKnownWebsiteBinding(params: {
   if (res.status !== 200) {
     return { ok: false, error: `Expected HTTP 200 from ${url}, received ${res.status}` }
   }
-  let doc: Record<string, unknown>
+  let parsedJson: unknown
   try {
-    doc = JSON.parse(res.text) as Record<string, unknown>
+    parsedJson = JSON.parse(res.text)
   } catch {
     return { ok: false, error: `${url} did not return valid JSON` }
   }
+  if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+    return { ok: false, error: `${url} did not return a JSON object` }
+  }
+  const doc = parsedJson as Record<string, unknown>
   if (
     typeof doc.identity !== 'string' ||
     doc.identity.toLowerCase() !== params.identityUrn.toLowerCase() ||
@@ -245,39 +278,97 @@ export function expectedSocialProofToken(identityUrn: string, nonce: string): st
   return `virvi-proof:v1:${identityUrn}:${nonce}`
 }
 
+function hasControlChars(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
+function parseXOembedAuthorAndHtml(text: string): { ok: true; authorUsername: string; html: string } | { ok: false; error: string } {
+  let parsedJson: unknown
+  try {
+    parsedJson = JSON.parse(text)
+  } catch {
+    return { ok: false, error: 'X oEmbed did not return valid JSON' }
+  }
+  if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+    return { ok: false, error: 'X oEmbed did not return a JSON object' }
+  }
+  const oembed = parsedJson as { author_url?: unknown; url?: unknown; html?: unknown }
+  const authorSource =
+    typeof oembed.author_url === 'string'
+      ? oembed.author_url
+      : typeof oembed.url === 'string'
+        ? oembed.url
+        : null
+  if (!authorSource || hasControlChars(authorSource)) {
+    return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+  }
+  let authorParsed: URL
+  try {
+    authorParsed = new URL(authorSource)
+  } catch {
+    return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+  }
+  const authorHost = authorParsed.hostname.toLowerCase().replace(/^(?:www|mobile)\./, '')
+  if (
+    authorParsed.protocol !== 'https:' ||
+    authorParsed.username ||
+    authorParsed.password ||
+    authorParsed.port ||
+    (authorHost !== 'x.com' && authorHost !== 'twitter.com')
+  ) {
+    return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+  }
+  const authorSeg = authorParsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] ?? ''
+  if (!/^[a-zA-Z0-9_]{1,15}$/.test(authorSeg)) {
+    return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
+  }
+  if (typeof oembed.html !== 'string' || !oembed.html) {
+    return { ok: false, error: 'X oEmbed response did not contain post content' }
+  }
+  return { ok: true, authorUsername: authorSeg, html: oembed.html }
+}
+
 export async function verifyGitHubGistBinding(params: {
   username: string
   gistUrl: string
   identityUrn: string
   nonce: string
 }): Promise<{ ok: true; verifiedUrl: string } | { ok: false; error: string }> {
+  const rawUrl = params.gistUrl.trim()
+  if (!rawUrl || hasControlChars(rawUrl)) {
+    return { ok: false, error: 'Valid https:// gist URL is required' }
+  }
   let parsed: URL
   try {
-    parsed = new URL(params.gistUrl.trim())
+    parsed = new URL(rawUrl)
   } catch {
     return { ok: false, error: 'Valid https:// gist URL is required' }
   }
-  if (parsed.protocol !== 'https:') {
-    return { ok: false, error: 'GitHub gist URL must use https://' }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    return { ok: false, error: 'GitHub gist URL must use standard https:// without credentials' }
   }
   const host = parsed.hostname.toLowerCase()
-  let fetchUrl: string
-  if (host === 'gist.github.com') {
-    // https://gist.github.com/<username>/<gistId> → verify via GitHub Gist API
-    const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
-    if (segs.length < 2 || segs[0].toLowerCase() !== params.username.toLowerCase() || !/^[a-f0-9]+$/i.test(segs[1])) {
-      return { ok: false, error: `Gist URL must belong to GitHub user "${params.username}"` }
-    }
-    fetchUrl = `https://api.github.com/gists/${segs[1]}`
-  } else if (host === 'gist.githubusercontent.com') {
-    const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
-    if (segs.length < 3 || segs[0].toLowerCase() !== params.username.toLowerCase()) {
-      return { ok: false, error: `Raw gist URL must belong to GitHub user "${params.username}"` }
-    }
-    fetchUrl = parsed.toString()
-  } else {
+  if (host !== 'gist.github.com' && host !== 'gist.githubusercontent.com') {
     return { ok: false, error: 'URL must be on gist.github.com or gist.githubusercontent.com' }
   }
+  const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  const minSegs = host === 'gist.githubusercontent.com' ? 3 : 2
+  if (
+    segs.length < minSegs ||
+    segs[0].toLowerCase() !== params.username.toLowerCase() ||
+    !/^[a-f0-9]{1,64}$/i.test(segs[1])
+  ) {
+    return { ok: false, error: `Gist URL must belong to GitHub user "${params.username}"` }
+  }
+  // Always verify via the GitHub Gist API so `owner.login` is authoritatively checked
+  // (raw gist URLs do not reliably bind the username path segment to the gist owner).
+  const gistId = segs[1]
+  const canonicalGistUrl = `https://gist.github.com/${segs[0]}/${gistId}`
+  const fetchUrl = `https://api.github.com/gists/${gistId}`
 
   let res: BindingHttpFetchResult
   try {
@@ -289,25 +380,25 @@ export async function verifyGitHubGistBinding(params: {
     return { ok: false, error: `GitHub returned HTTP ${res.status}` }
   }
   const token = expectedSocialProofToken(params.identityUrn, params.nonce)
-  if (fetchUrl.startsWith('https://api.github.com/gists/')) {
-    try {
-      const json = JSON.parse(res.text) as { owner?: { login?: string }; files?: Record<string, { content?: string }> }
-      if (json.owner?.login?.toLowerCase() !== params.username.toLowerCase()) {
-        return { ok: false, error: `Gist owner does not match GitHub username "${params.username}"` }
-      }
-      const contents = Object.values(json.files ?? {}).map((f) => f.content ?? '').join('\n')
-      if (!contents.includes(token)) {
-        return { ok: false, error: 'Gist content did not contain the expected Virvi Proof verification token' }
-      }
-      return { ok: true, verifiedUrl: parsed.toString() }
-    } catch {
+  try {
+    const parsedJson = JSON.parse(res.text) as unknown
+    if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
       return { ok: false, error: 'Unable to parse GitHub gist API response' }
     }
+    const json = parsedJson as { owner?: { login?: unknown }; files?: Record<string, { content?: unknown }> }
+    if (typeof json.owner?.login !== 'string' || json.owner.login.toLowerCase() !== params.username.toLowerCase()) {
+      return { ok: false, error: `Gist owner does not match GitHub username "${params.username}"` }
+    }
+    const contents = Object.values(json.files ?? {})
+      .map((f) => (typeof f?.content === 'string' ? f.content : ''))
+      .join('\n')
+    if (!contents.includes(token)) {
+      return { ok: false, error: 'Gist content did not contain the expected Virvi Proof verification token' }
+    }
+    return { ok: true, verifiedUrl: canonicalGistUrl }
+  } catch {
+    return { ok: false, error: 'Unable to parse GitHub gist API response' }
   }
-  if (!res.text.includes(token)) {
-    return { ok: false, error: 'Raw gist content did not contain the expected Virvi Proof verification token' }
-  }
-  return { ok: true, verifiedUrl: parsed.toString() }
 }
 
 export async function verifyXPostBinding(params: {
@@ -316,14 +407,24 @@ export async function verifyXPostBinding(params: {
   identityUrn: string
   nonce: string
 }): Promise<{ ok: true; verifiedUrl: string } | { ok: false; error: string }> {
+  const rawUrl = params.postUrl.trim()
+  if (!rawUrl || hasControlChars(rawUrl)) {
+    return { ok: false, error: 'Valid https:// X post URL is required' }
+  }
   let parsed: URL
   try {
-    parsed = new URL(params.postUrl.trim())
+    parsed = new URL(rawUrl)
   } catch {
     return { ok: false, error: 'Valid https:// X post URL is required' }
   }
   const host = parsed.hostname.toLowerCase().replace(/^(?:www|mobile)\./, '')
-  if (parsed.protocol !== 'https:' || (host !== 'x.com' && host !== 'twitter.com')) {
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    (host !== 'x.com' && host !== 'twitter.com')
+  ) {
     return { ok: false, error: 'Post URL must be on https://x.com or https://twitter.com' }
   }
   const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
@@ -342,41 +443,23 @@ export async function verifyXPostBinding(params: {
     return { ok: false, error: `X oEmbed returned HTTP ${res.status}` }
   }
 
-  // Parse oEmbed JSON so we verify the true post author (X resolves status IDs regardless of the username in the URL path)
-  let bodyToSearch = res.text
-  try {
-    const oembed = JSON.parse(res.text) as { author_url?: unknown; url?: unknown; html?: unknown }
-    const authorSource = typeof oembed.author_url === 'string'
-      ? oembed.author_url
-      : typeof oembed.url === 'string'
-        ? oembed.url
-        : null
-    if (authorSource) {
-      try {
-        const authorParsed = new URL(authorSource)
-        const authorSeg = authorParsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] ?? ''
-        if (authorSeg.toLowerCase() !== params.username.toLowerCase()) {
-          return {
-            ok: false,
-            error: `X post author (@${authorSeg || 'unknown'}) does not match claimed account @${params.username}`,
-          }
-        }
-      } catch {
-        return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
-      }
+  // Strictly parse oEmbed JSON and verify the true post author (X resolves status IDs regardless of the username in the URL path)
+  const oembed = parseXOembedAuthorAndHtml(res.text)
+  if (!oembed.ok) {
+    return oembed
+  }
+  if (oembed.authorUsername.toLowerCase() !== params.username.toLowerCase()) {
+    return {
+      ok: false,
+      error: `X post author (@${oembed.authorUsername}) does not match claimed account @${params.username}`,
     }
-    if (typeof oembed.html === 'string') {
-      bodyToSearch = `${oembed.html}\n${res.text}`
-    }
-  } catch {
-    // Non-JSON fixture fallback
   }
 
   const token = expectedSocialProofToken(params.identityUrn, params.nonce)
-  if (!bodyToSearch.includes(token)) {
+  if (!oembed.html.includes(token)) {
     return { ok: false, error: 'X post did not contain the expected Virvi Proof verification token' }
   }
-  return { ok: true, verifiedUrl: canonicalPostUrl }
+  return { ok: true, verifiedUrl: `https://x.com/${oembed.authorUsername}/status/${segs[2]}` }
 }
 
 function escapeRegExp(s: string): string {
@@ -396,14 +479,24 @@ export async function verifyExistingXPostForIdentity(params: {
   | { ok: true; username: string; displayLabel: string; verifiedUrl: string; nonces: string[] }
   | { ok: false; error: string }
 > {
+  const rawUrl = params.postUrl.trim()
+  if (!rawUrl || hasControlChars(rawUrl)) {
+    return { ok: false, error: 'Valid https:// X post URL is required' }
+  }
   let parsed: URL
   try {
-    parsed = new URL(params.postUrl.trim())
+    parsed = new URL(rawUrl)
   } catch {
     return { ok: false, error: 'Valid https:// X post URL is required' }
   }
   const host = parsed.hostname.toLowerCase().replace(/^(?:www|mobile)\./, '')
-  if (parsed.protocol !== 'https:' || (host !== 'x.com' && host !== 'twitter.com')) {
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.port ||
+    (host !== 'x.com' && host !== 'twitter.com')
+  ) {
     return { ok: false, error: 'Post URL must be on https://x.com or https://twitter.com' }
   }
   const segs = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/')
@@ -426,37 +519,15 @@ export async function verifyExistingXPostForIdentity(params: {
     return { ok: false, error: `X oEmbed returned HTTP ${res.status}` }
   }
 
-  let trueUsername = urlUsername
-  let bodyToSearch = res.text
-  try {
-    const oembed = JSON.parse(res.text) as { author_url?: unknown; url?: unknown; html?: unknown }
-    const authorSource = typeof oembed.author_url === 'string'
-      ? oembed.author_url
-      : typeof oembed.url === 'string'
-        ? oembed.url
-        : null
-    if (authorSource) {
-      try {
-        const authorParsed = new URL(authorSource)
-        const authorSeg = authorParsed.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] ?? ''
-        if (!/^[a-zA-Z0-9_]{1,15}$/.test(authorSeg)) {
-          return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
-        }
-        trueUsername = authorSeg
-      } catch {
-        return { ok: false, error: 'Unable to verify X post author from oEmbed response' }
-      }
-    }
-    if (typeof oembed.html === 'string') {
-      bodyToSearch = `${oembed.html}\n${res.text}`
-    }
-  } catch {
-    // Non-JSON fixture fallback
+  const oembed = parseXOembedAuthorAndHtml(res.text)
+  if (!oembed.ok) {
+    return oembed
   }
+  const trueUsername = oembed.authorUsername
 
   const tokenRe = new RegExp(`virvi-proof:v1:${escapeRegExp(params.identityUrn)}:([A-Za-z0-9_-]{16,128})`, 'gi')
   const nonces = new Set<string>()
-  for (const match of bodyToSearch.matchAll(tokenRe)) {
+  for (const match of oembed.html.matchAll(tokenRe)) {
     if (match[1]) nonces.add(match[1])
   }
   if (nonces.size === 0) {

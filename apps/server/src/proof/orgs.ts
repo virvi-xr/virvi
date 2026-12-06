@@ -142,10 +142,27 @@ export async function registerOrgMemberAuthorization(params: {
       throw new ProofError(400, 'ORG_SCOPE_EXCEEDS_ROLE', `Scope ${sc} is not permitted for role ${raw.role}`)
     }
   }
+  if (typeof raw.authorizationId !== 'string' || !raw.authorizationId.trim() || raw.authorizationId.length > 128) {
+    throw new ProofError(400, 'SCHEMA_INVALID', 'authorizationId must be a non-empty string up to 128 characters')
+  }
+  if (typeof raw.policyVersion !== 'number' || !Number.isInteger(raw.policyVersion) || raw.policyVersion < 1) {
+    throw new ProofError(400, 'SCHEMA_INVALID', 'policyVersion must be a positive integer')
+  }
+  if (typeof raw.audience !== 'string' || !raw.audience.trim() || raw.audience.length > 256) {
+    throw new ProofError(400, 'SCHEMA_INVALID', 'audience must be a non-empty string up to 256 characters')
+  }
+  const MAX_EPOCH_SECONDS = 253_402_300_799 // 9999-12-31T23:59:59Z
   if (
     typeof raw.issuedAt !== 'number' ||
     typeof raw.notBefore !== 'number' ||
     typeof raw.expiresAt !== 'number' ||
+    !Number.isFinite(raw.issuedAt) ||
+    !Number.isFinite(raw.notBefore) ||
+    !Number.isFinite(raw.expiresAt) ||
+    raw.issuedAt < 0 ||
+    raw.notBefore < 0 ||
+    raw.expiresAt > MAX_EPOCH_SECONDS ||
+    raw.issuedAt > MAX_EPOCH_SECONDS ||
     raw.expiresAt <= raw.notBefore ||
     raw.expiresAt - raw.notBefore > MAX_ORG_AUTH_TTL_SECONDS
   ) {
@@ -185,13 +202,18 @@ export async function registerOrgMemberAuthorization(params: {
   const canonicalBytes = buildOrgMemberAuthCanonicalBytes(auth)
   const authorizationHash = await sha384Hex(canonicalBytes)
 
-  const sigValid = await verifyPqBytes(
-    sig.algorithm,
-    base64UrlToBytes(sig.signature),
-    canonicalBytes,
-    base64UrlToBytes(orgCred.publicKeyRaw),
-    PROOF_ORG_MEMBER_AUTH_DOMAIN,
-  )
+  let sigValid = false
+  try {
+    sigValid = await verifyPqBytes(
+      sig.algorithm,
+      base64UrlToBytes(sig.signature),
+      canonicalBytes,
+      base64UrlToBytes(orgCred.publicKeyRaw),
+      PROOF_ORG_MEMBER_AUTH_DOMAIN,
+    )
+  } catch {
+    sigValid = false
+  }
   if (!sigValid) {
     throw new ProofError(400, 'ORG_SIGNATURE_INVALID', 'Org PQ signature verification failed')
   }

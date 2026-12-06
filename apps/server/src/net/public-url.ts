@@ -97,6 +97,8 @@ export function isPrivateHostname(hostname: string): boolean {
     host === 'ip6-localhost' ||
     host === 'ip6-loopback' ||
     host.endsWith('.localhost') ||
+    host === 'localdomain' ||
+    host.endsWith('.localdomain') ||
     host.endsWith('.internal') ||
     host.endsWith('.flycast') ||
     host.endsWith('.local') ||

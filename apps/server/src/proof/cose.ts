@@ -41,11 +41,15 @@ export function parseCosePublicKey(publicKeyBytes: Uint8Array): ParsedCosePublic
   const algorithm = COSE_ALG_NAMES[alg]
 
   if (cose.isCOSEPublicKeyEC2(decoded)) {
+    if (alg !== -7 && alg !== -35) {
+      throw new Error(`COSE algorithm ${algorithm} does not match EC2 key type`)
+    }
     const crvNum = decoded.get(cose.COSEKEYS.crv)
     const crv = typeof crvNum === 'number' ? EC_CURVE_NAMES[crvNum] : undefined
+    const expectedCrv = alg === -7 ? 'P-256' : 'P-384'
     const x = decoded.get(cose.COSEKEYS.x)
     const y = decoded.get(cose.COSEKEYS.y)
-    if (!crv || !x || !y) throw new Error('Malformed EC2 COSE public key')
+    if (!crv || crv !== expectedCrv || !x || !y) throw new Error('Malformed EC2 COSE public key')
     return {
       algorithm,
       coseAlgId: alg,
@@ -61,6 +65,9 @@ export function parseCosePublicKey(publicKeyBytes: Uint8Array): ParsedCosePublic
   }
 
   if (cose.isCOSEPublicKeyOKP(decoded)) {
+    if (alg !== -8) {
+      throw new Error(`COSE algorithm ${algorithm} does not match OKP key type`)
+    }
     const crvNum = decoded.get(cose.COSEKEYS.crv)
     const crv = typeof crvNum === 'number' ? OKP_CURVE_NAMES[crvNum] : undefined
     const x = decoded.get(cose.COSEKEYS.x)
@@ -79,6 +86,9 @@ export function parseCosePublicKey(publicKeyBytes: Uint8Array): ParsedCosePublic
   }
 
   if (cose.isCOSEPublicKeyRSA(decoded)) {
+    if (alg !== -257) {
+      throw new Error(`COSE algorithm ${algorithm} does not match RSA key type`)
+    }
     const n = decoded.get(cose.COSEKEYS.n)
     const e = decoded.get(cose.COSEKEYS.e)
     if (!n || !e) throw new Error('Malformed RSA COSE public key')
@@ -156,7 +166,7 @@ export function validateSignCount(params: {
   if (params.storageClass === 'synced') {
     return { ok: true, nextCount: Math.max(params.previousCount, params.newCount) }
   }
-  if (params.previousCount > 0 && params.newCount > 0 && params.newCount <= params.previousCount) {
+  if (params.previousCount > 0 && params.newCount <= params.previousCount) {
     return { ok: false, error: 'Authenticator signature counter did not advance (possible cloned credential)' }
   }
   return { ok: true, nextCount: Math.max(params.previousCount, params.newCount) }
