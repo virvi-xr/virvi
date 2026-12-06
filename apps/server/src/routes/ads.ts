@@ -32,11 +32,15 @@ async function boundSceneId(signed: { wallet: string; scene: SceneRequestContext
 
 /** Signed-fetch routes (no JWT): a scene asks which ads to show on its spaces, and reports what players saw. Registered with raw JSON bodies. */
 export default async function adRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
   app.post<{ Body: { elementIds?: unknown } }>('/api/ads/serve', async (request, reply) => {
     const signed = await signedScene(request)
     if (!signed) return reply.status(401).send({ error: 'signed_request_required' })
     const ids = request.body?.elementIds
-    if (!Array.isArray(ids) || ids.length > MAX_SERVE_IDS || !ids.every((id) => typeof id === 'string')) {
+    if (!Array.isArray(ids) || ids.length > MAX_SERVE_IDS || !ids.every((id) => typeof id === 'string' && id.length <= 64)) {
       return reply.status(400).send({ error: `elementIds must be an array of at most ${MAX_SERVE_IDS} ids` })
     }
     const sceneId = await boundSceneId(signed)

@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import type { SceneEventsResponse } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { events, eventSceneLinks } from '../db/schema.js'
+import { events, eventSceneLinks, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
@@ -10,12 +10,18 @@ import { fromParam } from '../auth/scene-from.js'
 
 /** The events linked to a scene, for the headset's Events tab (and anyone who can edit the scene). */
 export default async function sceneEventRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
   app.get<{ Params: { sceneId: string } }>(
     '/api/scenes/:sceneId/events',
     { preHandler: [authenticate], config: { scenePass: { sceneFrom: fromParam('sceneId'), ar: 'personal' as const } } },
     async (request, reply) => {
       const sceneId = await fromParam('sceneId')(request)
       if (!sceneId) return reply.status(404).send({ error: 'not_found' })
+      const live = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { id: true } })
+      if (!live) return reply.status(404).send({ error: 'not_found' })
       const access = await getSceneAccess(actorFromClaims(request.user), sceneId)
       if (!hasScope(access, 'scene.edit')) return reply.status(404).send({ error: 'not_found' })
 

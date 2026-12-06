@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash } from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { events, eventSceneLinks } from '../src/db/schema.js'
+import { events, eventSceneLinks, scenes } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, randomWallet, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -50,9 +51,15 @@ describe('GET /api/scenes/:sceneId/events', () => {
     expect(Object.keys(list[0]).sort()).toEqual(['endTime', 'id', 'live', 'name', 'startTime'])
   })
 
-  it('hides events from a caller who cannot edit the scene', async () => {
+  it('hides events from a caller who cannot edit the scene and from soft-deleted scenes, and sets private no-store', async () => {
+    const ok = await app.inject({ method: 'GET', url: `/api/scenes/${sceneId}/events`, headers: as(owner) })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('private, no-store')
     const res = await app.inject({ method: 'GET', url: `/api/scenes/${sceneId}/events`, headers: as(stranger) })
     expect([res.statusCode, res.json().error]).toEqual([404, 'not_found'])
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, sceneId))
+    const deleted = await app.inject({ method: 'GET', url: `/api/scenes/${sceneId}/events`, headers: as(owner) })
+    expect(deleted.statusCode).toBe(404)
   })
 
   it('takes a headset pass for its scene', async () => {

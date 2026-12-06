@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -14,12 +14,15 @@ const TITLE_MAX = 200
 /** A scene's recent errors for the people who can see the scene: signatures only, never who hit them, request ids or stacks. */
 export default async function sceneErrorRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/errors', async (request, reply) => {
     const { sceneId } = request.params
     if (!UUID.test(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
 
-    const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { id: true } })
+    const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { id: true } })
     if (!scene) return reply.status(404).send({ error: 'Scene not found' })
 
     // The scene route's own gate, minus venue crew: they see only their booking, not the owner's errors

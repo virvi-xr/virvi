@@ -26,7 +26,9 @@ async function buildAuth(request: FastifyRequest, reply: FastifyReply) {
   const { id } = request.params as { id?: string }
   const auth = request.headers.authorization
   const token = auth?.startsWith('Bearer ') ? auth.slice(7) : ''
-  const [row] = token && id && UUID.test(id) ? await db.select().from(sceneCodeVersions).where(eq(sceneCodeVersions.id, id)) : []
+  const [row] = token && token.length <= 512 && id && UUID.test(id)
+    ? await db.select().from(sceneCodeVersions).where(eq(sceneCodeVersions.id, id))
+    : []
   if (!row || !buildTokenMatches(token, row.buildTokenHash)) return reply.status(401).send({ error: 'invalid_build_token' })
   request.codeBuild = row
 }
@@ -36,6 +38,9 @@ export default async function sceneCodeBuildRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/scene-code/preview/:id/source', { config: { rateLimit: false }, schema: { hide: true } }, async (request, reply) => {
     const auth = request.headers.authorization
     const token = auth?.startsWith('Bearer ') ? auth.slice(7) : ''
+    if (!UUID.test(request.params.id) || !token || token.length > 512) {
+      return reply.status(401).send({ error: 'invalid_preview_token' })
+    }
     const src = await takePreviewSource(request.params.id, token)
     if (!src) return reply.status(401).send({ error: 'invalid_preview_token' })
     return reply.header('Cache-Control', 'no-store').send(src)
@@ -43,18 +48,22 @@ export default async function sceneCodeBuildRoutes(app: FastifyInstance) {
 
   await app.register(async (scope) => {
     scope.addHook('onRequest', buildAuth)
+    scope.addHook('onSend', async (_request, reply) => {
+      if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'no-store')
+    })
     scope.removeAllContentTypeParsers()
     scope.addContentTypeParser('application/zip', { parseAs: 'buffer', bodyLimit: RESULT_LIMIT }, (_req, body, done) => done(null, body))
     scope.addContentTypeParser('text/plain', { parseAs: 'string', bodyLimit: FAILED_LOG_LIMIT }, (_req, body, done) => done(null, body))
     const opts = { config: { rateLimit: false }, schema: { hide: true } } as const
 
     scope.get('/api/scene-code/build/:id/source', opts, async (request, reply) => {
-      return reply.type('application/zip').send(sourceZip(request.codeBuild!.files))
+      return reply.header('Cache-Control', 'no-store').type('application/zip').send(sourceZip(request.codeBuild!.files))
     })
 
     scope.post('/api/scene-code/build/:id/result', { ...opts, bodyLimit: RESULT_LIMIT }, async (request, reply) => {
+      if (!Buffer.isBuffer(request.body)) return reply.status(400).send({ error: 'invalid_body' })
       const row = request.codeBuild!
-      const r = await finishOk(row.id, row.buildTokenHash!, request.body as Buffer)
+      const r = await finishOk(row.id, row.buildTokenHash!, request.body)
       if (!r.ok) {
         await finishFailed(row.id, row.buildTokenHash!, [{ file: null, line: null, column: null, message: `The build's result was refused: ${r.reason}` }])
         return reply.status(422).send({ error: 'result_refused', reason: r.reason })

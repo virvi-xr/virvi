@@ -23,12 +23,13 @@ export async function analyticsClaimSignedRoutes(app: FastifyInstance) {
     sweepTimer.unref()
   }
   app.post<{ Body: { locationKey?: string } }>('/api/analytics/claims/check-signed', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const no = { eligible: false, known: false }
     const key = request.body?.locationKey
     const headers = request.headers as Record<string, string | string[] | undefined>
     const ipLimit = checkRequesterLimits(signedLimiter, { requesterKey: `ip:${request.ip}`, verified: false, eventCount: 1 })
     if (!ipLimit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(ipLimit.retryAfterMs / 1000) })
-    if (typeof key !== 'string' || !key || !hasDclAuthHeaders(headers)) return reply.send(no)
+    if (typeof key !== 'string' || !key || key.length > 256 || !hasDclAuthHeaders(headers)) return reply.send(no)
     let wallet: string
     try {
       wallet = (await verifyDclSignedFetch(request.method, request.url.split('?')[0], headers)).walletAddress.toLowerCase()

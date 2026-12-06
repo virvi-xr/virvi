@@ -48,6 +48,7 @@ describe('/api/ads/serve and /api/ads/events', () => {
     const house = await mkAd('house')
     const { res } = await signed('/api/ads/serve', { elementIds: [el.id] })
     expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('private, no-store')
     expect(res.json()).toEqual({
       spaces: {
         [el.id]: { paused: false, ads: [{ adId: house.ad.id, creativeId: house.c.id, kind: 'image', url: house.c.url, clickUrl: 'https://x.example', house: true }] },

@@ -33,7 +33,7 @@ export const ERROR_PROMPT_RATE_LIMIT = { max: 30, timeWindow: '1 minute', keyGen
  */
 export function reporterOf(request: FastifyRequest): { userId: string | null; orgId: string | null; trial?: boolean } {
   const header = request.headers.authorization
-  if (!header?.startsWith('Bearer ') || header.startsWith('Bearer virvi_')) return { userId: null, orgId: null }
+  if (!header?.startsWith('Bearer ') || header.length > 8192 || header.startsWith('Bearer virvi_')) return { userId: null, orgId: null }
   try {
     const decoded = request.server.jwt.verify<{ id?: string; kind?: string; refresh?: boolean; guest?: boolean; via?: string; orgId?: string | null }>(header.slice(7))
     if (decoded.refresh || decoded.guest || decoded.via || !decoded.id) return { userId: null, orgId: null }
@@ -88,12 +88,16 @@ export default async function errorRoutes(app: FastifyInstance) {
 
   // "Don't ask me about errors" for an account (guests and trials keep theirs in the browser)
   const accountOnly = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (request.user.guest || request.user.via || request.user.viaApiKey) return reply.status(403).send({ error: 'account_required' })
+    if (request.user.guest || request.user.via || request.user.viaApiKey || request.user.trial || request.user.kind !== 'account') {
+      return reply.status(403).send({ error: 'account_required' })
+    }
   }
-  app.get('/api/errors/prompt-settings', { preHandler: [authenticate, accountOnly] }, async (request) => {
+  app.get('/api/errors/prompt-settings', { preHandler: [authenticate, accountOnly] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     return { askAboutErrors: await getAskAboutErrors(request.user.id) }
   })
   app.put<{ Body: { askAboutErrors?: unknown } }>('/api/errors/prompt-settings', { preHandler: [authenticate, accountOnly] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const ask = request.body?.askAboutErrors
     if (typeof ask !== 'boolean') return reply.status(400).send({ error: 'askAboutErrors must be true or false' })
     await setAskAboutErrors(request.user.id, ask)

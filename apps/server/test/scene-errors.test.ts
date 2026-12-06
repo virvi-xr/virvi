@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { errorEvents, errorSignatures } from '../src/db/schema.js'
+import { errorEvents, errorSignatures, scenes } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
 
@@ -69,9 +70,14 @@ describe('GET /api/scenes/:sceneId/errors', () => {
     expect(res.statusCode).toBe(403)
   })
 
-  it('gives 404 for an unknown scene and for an id that is not a UUID', async () => {
-    const { app, owner } = await setup()
+  it('gives 404 for an unknown scene, soft-deleted scene, and non-UUID id, and sets private no-store', async () => {
+    const { app, owner, scene } = await setup()
+    const live = await get(app, scene.id, owner)
+    expect(live.statusCode).toBe(200)
+    expect(live.headers['cache-control']).toBe('private, no-store')
     expect((await get(app, '00000000-0000-4000-8000-000000000999', owner)).statusCode).toBe(404)
     expect((await get(app, 'not-a-uuid', owner)).statusCode).toBe(404)
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    expect((await get(app, scene.id, owner)).statusCode).toBe(404)
   })
 })
