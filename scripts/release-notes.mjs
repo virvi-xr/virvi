@@ -134,9 +134,36 @@ export function buildMessages({ commits, more = 0, after, at, result = 'success'
 }
 
 const ZERO = /^0+$/
+const SAFE_GIT_REF = /^[A-Za-z0-9._/^~@{}-]+$/
+
+export function assertSafeGitRef(ref, label = 'ref') {
+  if (typeof ref !== 'string' || !ref || ref.startsWith('-') || ref.includes('..') || !SAFE_GIT_REF.test(ref)) {
+    throw new Error(`Invalid git ${label}`)
+  }
+  return ref
+}
+
+export function validateWebhookUrl(raw) {
+  if (typeof raw !== 'string' || !raw || /[\x00-\x1f\x7f]/.test(raw)) {
+    throw new Error('Invalid DISCORD_RELEASE_WEBHOOK URL')
+  }
+  let u
+  try {
+    u = new URL(raw)
+  } catch {
+    throw new Error('Invalid DISCORD_RELEASE_WEBHOOK URL')
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) {
+    throw new Error('DISCORD_RELEASE_WEBHOOK must be an https:// URL without credentials')
+  }
+  u.searchParams.set('wait', 'true')
+  return u.toString()
+}
 
 /** The push's commits, newest first, without merge commits; the head commit alone when `before` is unknown. */
 export function pushCommits(before, after, cwd = process.cwd()) {
+  assertSafeGitRef(after, 'after')
+  if (before && !ZERO.test(before)) assertSafeGitRef(before, 'before')
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' })
   let range = [after, '-1']
   if (before && !ZERO.test(before)) {
@@ -145,7 +172,7 @@ export function pushCommits(before, after, cwd = process.cwd()) {
       range = [`${before}..${after}`]
     } catch { /* a force push or an unknown commit: just the head */ }
   }
-  const out = git('log', '--no-merges', '--format=%H%x1f%s%x1e', ...range)
+  const out = git('log', '--no-merges', '--format=%H%x1f%s%x1e', ...range, '--')
   const all = out.split('\x1e').map((r) => r.trim()).filter(Boolean).map((r) => {
     const [sha, subject] = r.split('\x1f')
     return { sha, subject }
@@ -161,7 +188,8 @@ function arg(name) {
 async function main() {
   const given = arg('after') ?? process.env.GITHUB_SHA
   if (!given) throw new Error('--after is required')
-  const after = execFileSync('git', ['rev-parse', `${given}^{commit}`], { encoding: 'utf8' }).trim()
+  assertSafeGitRef(given, 'after')
+  const after = execFileSync('git', ['rev-parse', '--verify', `${given}^{commit}`], { encoding: 'utf8' }).trim()
   const before = arg('before')
   const { commits, more, ranged } = pushCommits(before, after)
   const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null
@@ -179,8 +207,14 @@ async function main() {
     console.log('DISCORD_RELEASE_WEBHOOK is not set: no release notes posted.')
     return
   }
+  const hookUrl = validateWebhookUrl(hook)
   for (const body of messages) {
-    const res = await fetch(`${hook}?wait=true`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const res = await fetch(hookUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    })
     if (!res.ok) throw new Error(`Discord answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
   }
   console.log(`Posted ${messages.length} message(s) for release ${after.slice(0, 12)} (${commits.length + more} commits).`)
