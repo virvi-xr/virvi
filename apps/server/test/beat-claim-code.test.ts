@@ -5,6 +5,7 @@ import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { beatClaims, beats, beatScenes, mediaAssets, users } from '../src/db/schema.js'
 import { CODE_SLOT_MS, codeFor, readCode, readTicket, TICKET_MS, ticketFor } from '../src/beats/claim-code.js'
+import { passFor, readPass } from '../src/beats/pass.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, randomWallet, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -25,6 +26,26 @@ describe('door codes and tickets', () => {
     const ticket = ticketFor(ID, t)
     expect(readTicket(ticket, t + TICKET_MS - 1)).toBe(ID)
     expect(readTicket(ticket, t + TICKET_MS + 1)).toBeNull()
+
+    // Multibyte UTF-8 signature with identical UTF-16 length must return null (never throw RangeError in timingSafeEqual)
+    const [cid, slotStr] = code.split('.')
+    const utf8Sig = 'é'.repeat(22)
+    expect(readCode(`${cid}.${slotStr}.${utf8Sig}`, t)).toBeNull()
+    const [tid, untilStr] = ticket.split('.')
+    expect(readTicket(`${tid}.${untilStr}.${utf8Sig}`, t)).toBeNull()
+
+    // Non-canonical numeric slot / until (leading zeros or spaces) are rejected
+    expect(readCode(`${cid}.0${slotStr}.${code.split('.')[2]}`, t)).toBeNull()
+    expect(readCode(`${cid}. ${slotStr} .${code.split('.')[2]}`, t)).toBeNull()
+    expect(readTicket(`${tid}.0${untilStr}.${ticket.split('.')[2]}`, t)).toBeNull()
+
+    // Passes reject multibyte signatures, leading zeros, and trailing segments
+    const pass = passFor(ID, t)
+    expect(readPass(pass, t)).toBe(ID)
+    expect(readPass(`${pass}.extra`, t)).toBeNull()
+    const passParts = pass.split('.')
+    expect(readPass(`${passParts[0]}.${passParts[1]}.${utf8Sig}`, t)).toBeNull()
+    expect(readPass(`${passParts[0]}.0${passParts[1]}.${passParts[2]}`, t)).toBeNull()
   })
 })
 
@@ -143,5 +164,45 @@ describe('claiming with the door code', () => {
     expect(passRes.statusCode).toBe(200)
     expect(passRes.headers['cache-control']).toBe('private, no-store')
     expect(passRes.headers['pragma']).toBe('no-cache')
+  })
+
+  it('rejects multibyte UTF-8 door codes cleanly with 410, blocks API keys/trials on pass & claim, and refuses claiming over deleteRequested rows', async () => {
+    const b = await seed()
+    const slot = Math.floor(Date.now() / CODE_SLOT_MS)
+    const utf8Open = await open(`${b.id}.${slot}.${'é'.repeat(22)}`)
+    expect(utf8Open.statusCode).toBe(410)
+    expect(utf8Open.json().error).toBe('code_expired')
+
+    const { ticket } = (await open((await doorCode(b.id)).code)).json()
+
+    // API keys and trials cannot fetch a BEAT pass or claim via door ticket
+    const apiKeyHeaders = { authorization: `Bearer ${tokenFor(host, { viaApiKey: true })}` }
+    const roKeyHeaders = { authorization: `Bearer ${tokenFor(host, { readOnlyKey: true })}` }
+    const trialHeaders = { authorization: `Bearer ${tokenFor(host, { trial: true })}` }
+
+    expect((await app.inject({ method: 'GET', url: '/api/beats/pass', headers: apiKeyHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/beats/pass', headers: roKeyHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/beats/pass', headers: trialHeaders })).statusCode).toBe(403)
+    expect(
+      (await app.inject({ method: 'POST', url: '/api/beats/claim-code/claim', headers: apiKeyHeaders, payload: { ticket, consentVersion: BEAT_CODE_CONSENT_VERSION } })).statusCode,
+    ).toBe(403)
+    expect(
+      (await app.inject({ method: 'POST', url: '/api/beats/claim-code/claim', headers: trialHeaders, payload: { ticket, consentVersion: BEAT_CODE_CONSENT_VERSION } })).statusCode,
+    ).toBe(403)
+
+    // Cannot claim over a deleteRequested tracking row
+    const attendee = await createUser({ wallet: randomWallet() })
+    await db.insert(beatClaims).values({
+      beatId: b.id,
+      userId: attendee.id,
+      wallet: attendee.wallet,
+      status: 'present',
+      deleteRequested: true,
+      consentVersion: BEAT_CODE_CONSENT_VERSION,
+      secondsPresent: 0,
+    })
+    const res = await claim(attendee, ticket)
+    expect(res.statusCode).toBe(409)
+    expect(res.json().error).toBe('not_available')
   })
 })

@@ -23,8 +23,13 @@ export const TICKET_MS = 15 * 60_000
 
 const key = () => createHmac('sha256', config.jwtSecret).update('virvi-beat-claim-code').digest()
 export const sign = (msg: string) => createHmac('sha256', key()).update(msg).digest('base64url').slice(0, 22)
-export const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+export const same = (a: string, b: string) => {
+  const ba = Buffer.from(a, 'utf8')
+  const bb = Buffer.from(b, 'utf8')
+  return ba.length === bb.length && timingSafeEqual(ba, bb)
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CANONICAL_UINT = /^(0|[1-9]\d*)$/
 
 /**
  * Which claim way a code is for: 'code' (shown at the door) or 'hyperfy' (shown in a Hyperfy world running the Virvi
@@ -45,8 +50,9 @@ export function readCodeWay(code: unknown, now = Date.now()): { beatId: string; 
   if (typeof code !== 'string') return null
   const [beatId, slotText, sig, ...rest] = code.split('.')
   const way = wayOf(rest)
+  if (!way || !UUID.test(beatId ?? '') || !slotText || !CANONICAL_UINT.test(slotText) || !sig) return null
   const slot = Number(slotText)
-  if (!way || !UUID.test(beatId ?? '') || !Number.isInteger(slot) || !sig) return null
+  if (!Number.isSafeInteger(slot)) return null
   const current = Math.floor(now / CODE_SLOT_MS)
   if (slot > current || current - slot > CODE_GRACE_SLOTS) return null
   return same(sig, sign(`${label(way)}:${beatId}:${slot}`)) ? { beatId, way } : null
@@ -67,8 +73,9 @@ export function readTicketWay(ticket: unknown, now = Date.now()): { beatId: stri
   if (typeof ticket !== 'string') return null
   const [beatId, untilText, sig, ...rest] = ticket.split('.')
   const way = wayOf(rest)
+  if (!way || !UUID.test(beatId ?? '') || !untilText || !CANONICAL_UINT.test(untilText) || !sig) return null
   const until = Number(untilText)
-  if (!way || !UUID.test(beatId ?? '') || !Number.isFinite(until) || !sig || now > until) return null
+  if (!Number.isSafeInteger(until) || now > until) return null
   return same(sig, sign(`ticket:${way === 'hyperfy' ? 'hyperfy:' : ''}${beatId}:${until}`)) ? { beatId, way } : null
 }
 
@@ -154,7 +161,11 @@ export async function claimWithTicket(
       if (now.getTime() < b.startsAt.getTime()) throw new BeatError(409, 'not_started', "This event hasn't started yet.")
       if (now.getTime() > claimUntil(b).getTime()) throw new BeatError(409, 'too_late', 'The time to claim this BEAT is over.')
       if (!wallet && b.walletRequired) throw new BeatError(403, 'wallet_required', 'This BEAT needs a wallet: link one to your Virvi account, then claim.')
-      const [mine] = await tx.select({ id: beatClaims.id, status: beatClaims.status }).from(beatClaims).where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.userId, user.id)))
+      const [mine] = await tx
+        .select({ id: beatClaims.id, status: beatClaims.status, deleteRequested: beatClaims.deleteRequested })
+        .from(beatClaims)
+        .where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.userId, user.id)))
+      if (mine?.deleteRequested) throw new BeatError(409, 'not_available', "You stopped tracking this BEAT, so you can't claim it.")
       if (mine && mine.status !== 'present') throw new BeatError(409, 'already_claimed', "You've already claimed this BEAT.")
       if (wallet) {
         const [other] = await tx.select({ id: beatClaims.id }).from(beatClaims).where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.wallet, wallet)))

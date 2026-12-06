@@ -113,9 +113,26 @@ export async function scanClaim(c: BeatCaller, beatId: string, code: unknown, no
       if (now.getTime() > claimUntil(b).getTime()) throw new BeatError(409, 'too_late', 'The time to claim this BEAT is over.')
       if (!wallet && b.walletRequired) throw new BeatError(403, 'wallet_required', 'This BEAT needs a wallet: they can link one to their Virvi account, then show their pass again.')
       // Their claim already, by wallet or by account: a tracking one is claimed, anything else is already done
-      const byWallet = wallet ? (await tx.select({ id: beatClaims.id, status: beatClaims.status }).from(beatClaims).where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.wallet, wallet))))[0] : undefined
-      const byUser = owner ? (await tx.select({ id: beatClaims.id, status: beatClaims.status }).from(beatClaims).where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.userId, owner.userId))))[0] : undefined
+      const byWallet = wallet
+        ? (
+            await tx
+              .select({ id: beatClaims.id, status: beatClaims.status, deleteRequested: beatClaims.deleteRequested })
+              .from(beatClaims)
+              .where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.wallet, wallet)))
+          )[0]
+        : undefined
+      const byUser = owner
+        ? (
+            await tx
+              .select({ id: beatClaims.id, status: beatClaims.status, deleteRequested: beatClaims.deleteRequested })
+              .from(beatClaims)
+              .where(and(eq(beatClaims.beatId, b.id), eq(beatClaims.userId, owner.userId)))
+          )[0]
+        : undefined
       const has = byWallet ?? byUser
+      if (byWallet?.deleteRequested || byUser?.deleteRequested) {
+        throw new BeatError(409, 'not_available', "This person opted out of this BEAT, so it can't be claimed.")
+      }
       if ((byWallet && byWallet.status !== 'present') || (byUser && byUser.status !== 'present')) throw new BeatError(409, 'already_claimed', 'This person has already claimed this BEAT.')
       if ((await takenCount(tx, b.id)) >= b.supplyCap) throw new BeatError(409, 'all_claimed', 'All of these BEATs have been claimed.')
       const status = wallet ? ('claimed' as const) : ('waiting' as const)

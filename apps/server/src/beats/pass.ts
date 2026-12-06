@@ -9,6 +9,7 @@ import { same, sign } from './claim-code.js'
 export const PASS_SLOT_MS = 60_000
 export const PASS_GRACE_SLOTS = 1
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CANONICAL_UINT = /^(0|[1-9]\d*)$/
 
 export function passFor(userId: string, now = Date.now()): string {
   const slot = Math.floor(now / PASS_SLOT_MS)
@@ -18,9 +19,12 @@ export function passFor(userId: string, now = Date.now()): string {
 /** The account a fresh pass is for; null when it isn't a pass, is tampered with, or is too old. */
 export function readPass(code: unknown, now = Date.now()): string | null {
   if (typeof code !== 'string' || !code.trim().startsWith(BEAT_PASS_PREFIX)) return null
-  const [userId, slotText, sig] = code.trim().slice(BEAT_PASS_PREFIX.length).split('.')
+  const parts = code.trim().slice(BEAT_PASS_PREFIX.length).split('.')
+  if (parts.length !== 3) return null
+  const [userId, slotText, sig] = parts
+  if (!UUID.test(userId ?? '') || !slotText || !CANONICAL_UINT.test(slotText) || !sig) return null
   const slot = Number(slotText)
-  if (!UUID.test(userId ?? '') || !Number.isInteger(slot) || !sig) return null
+  if (!Number.isSafeInteger(slot)) return null
   const current = Math.floor(now / PASS_SLOT_MS)
   if (slot > current || current - slot > PASS_GRACE_SLOTS) return null
   return same(sig, sign(`pass:${userId}:${slot}`)) ? userId : null

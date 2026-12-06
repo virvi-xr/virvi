@@ -193,17 +193,32 @@ export default async function beatRoutes(app: FastifyInstance) {
     }
   })
 
-  // The attendee's claim, with the ticket the claim page got for a fresh door code
-  app.post<{ Body: { ticket?: unknown; wallet?: unknown; consentVersion?: unknown } }>('/api/beats/claim-code/claim', async (request, reply) => {
-    try {
-      return reply.send(await claimWithTicket({ id: request.user.id, verified: actorFromClaims(request.user).verified }, request.body ?? {}))
-    } catch (e) {
-      return fail(reply, e)
+  const requirePersonalAccount = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    const u = request.user
+    if (u.kind !== 'account' || u.trial || u.viaApiKey || u.readOnlyKey || u.guest) {
+      reply.status(403).send({ error: 'account_required', message: 'Sign in to your Virvi account to do this.' })
+      return false
     }
-  })
+    return true
+  }
+
+  // The attendee's claim, with the ticket the claim page got for a fresh door code
+  app.post<{ Body: { ticket?: unknown; wallet?: unknown; consentVersion?: unknown } }>(
+    '/api/beats/claim-code/claim',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      if (!requirePersonalAccount(request, reply)) return reply
+      try {
+        return reply.send(await claimWithTicket({ id: request.user.id, verified: actorFromClaims(request.user).verified }, request.body ?? {}))
+      } catch (e) {
+        return fail(reply, e)
+      }
+    },
+  )
 
   // Your BEAT pass (LIV-181): the signed-in person's QR code for the door, for when they have no wallet to show
   app.get('/api/beats/pass', async (request, reply) => {
+    if (!requirePersonalAccount(request, reply)) return reply
     try {
       return reply
         .header('Cache-Control', 'private, no-store')
@@ -292,7 +307,7 @@ export default async function beatRoutes(app: FastifyInstance) {
   // sign-in session (M6): never a scene, Studio, AR or Hyperfy pass, a trial or an API key, as for errors.ts reports
   const reissueCaller = (request: FastifyRequest, reply: FastifyReply): ReissueCaller | null => {
     const u = request.user
-    if (u.kind !== 'account' || u.via || u.trial || u.viaApiKey || u.guest) {
+    if (u.kind !== 'account' || u.via || u.trial || u.viaApiKey || u.readOnlyKey || u.guest) {
       reply.status(403).send({ error: 'account_required', message: 'Sign in to your Virvi account on the web to do this.' })
       return null
     }

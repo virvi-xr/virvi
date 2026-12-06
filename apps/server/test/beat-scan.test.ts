@@ -208,4 +208,22 @@ describe('POST /api/beats/:beatId/scan', () => {
     expect(claim.wallet).toBe(wallet.toLowerCase())
     expect(claim.userId).toBeNull()
   })
+
+  it('refuses scanning a wallet whose tracking row was opted out (deleteRequested)', async () => {
+    const b = await seed()
+    const wallet = randomWallet()
+    const attendee = await createUser({ wallet })
+    await db.insert(beatClaims).values({
+      beatId: b.id,
+      userId: attendee.id,
+      wallet: wallet.toLowerCase(),
+      status: 'present',
+      deleteRequested: true,
+      consentVersion: 0,
+      secondsPresent: 0,
+    })
+    const res = await scan(b.id, wallet)
+    expect(res.statusCode).toBe(409)
+    expect(res.json().error).toBe('not_available')
+  })
 })
