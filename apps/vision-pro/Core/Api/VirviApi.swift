@@ -79,7 +79,11 @@ final class VirviApi: Sendable {
     private static func isRevoked(_ code: String?) -> Bool { code == "device_revoked" || code == "bad_secret" }
 
     private func perform(_ method: String, _ path: String, body: [String: Any]?, pass: String?, timeout: TimeInterval?) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: baseUrl)?.absoluteURL else { throw ApiError.decode }
+        guard path.hasPrefix("/"), !path.hasPrefix("//"),
+              let url = URL(string: path, relativeTo: baseUrl)?.absoluteURL,
+              url.scheme?.lowercased() == baseUrl.scheme?.lowercased(),
+              url.host?.lowercased() == baseUrl.host?.lowercased(),
+              url.port == baseUrl.port else { throw ApiError.decode }
         var request = URLRequest(url: url)
         request.httpMethod = method
         if let timeout { request.timeoutInterval = timeout }

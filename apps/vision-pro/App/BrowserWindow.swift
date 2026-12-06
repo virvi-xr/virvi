@@ -19,18 +19,36 @@ struct BrowserWindow: View {
     }
 }
 
+private func isSafeWebUrl(_ url: URL?) -> Bool {
+    guard let scheme = url?.scheme?.lowercased() else { return false }
+    return scheme == "https" || scheme == "http"
+}
+
 private struct WebView: UIViewRepresentable {
     let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let view = WKWebView(frame: .zero, configuration: config)
-        view.load(URLRequest(url: url))
+        view.navigationDelegate = context.coordinator
+        if isSafeWebUrl(url) { view.load(URLRequest(url: url)) }
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        if view.url == nil { view.load(URLRequest(url: url)) }
+        if view.url == nil, isSafeWebUrl(url) { view.load(URLRequest(url: url)) }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            decisionHandler(isSafeWebUrl(navigationAction.request.url) ? .allow : .cancel)
+        }
     }
 }
