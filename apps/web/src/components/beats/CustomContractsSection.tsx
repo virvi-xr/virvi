@@ -426,7 +426,7 @@ export function CustomContractsSection() {
           <div className="max-w-2xl">
             <h2 className="text-base font-semibold text-white">Custom &amp; Imported Attendance Token Contracts</h2>
             <p className="mt-1 text-xs leading-relaxed text-gray-300">
-              Bring your own ERC-1155 or ERC-721 contract (like a custom Memento, Pit Pass, or branded collection) so
+              Bring your own ERC-1155 or ERC-721 contract (like an event pass, attendance badge, or branded collection) so
               visitors can collect it automatically in your scenes just like a Virvi BEAT. Virvi inspects your contract
               on-chain, automatically compensates for missing BEAT safety traits, and never holds owner keys.
             </p>
@@ -518,7 +518,7 @@ export function CustomContractsSection() {
                 maxLength={64}
                 value={deployName}
                 onChange={(e) => setDeployName(e.target.value)}
-                placeholder="e.g. Roustan Memento"
+                placeholder="e.g. Neon Festival Pass"
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
               />
             </div>
@@ -533,7 +533,7 @@ export function CustomContractsSection() {
                 maxLength={16}
                 value={deploySymbol}
                 onChange={(e) => setDeploySymbol(e.target.value.toUpperCase())}
-                placeholder="MEMENTO"
+                placeholder="PASS"
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono uppercase text-white placeholder-gray-500"
               />
             </div>

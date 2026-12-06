@@ -342,7 +342,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
             ))}
           </select>
           <p className={HINT}>
-            Use Virvi&apos;s shared BEAT contract, your own deployed branded contract, or an imported ERC-1155 / ERC-721 contract (e.g. Memento or Pit Pass).
+            Use Virvi&apos;s shared BEAT contract, your own deployed branded contract, or an imported ERC-1155 / ERC-721 contract (e.g. an event pass or branded collection).
           </p>
 
           {selectedContract && (
