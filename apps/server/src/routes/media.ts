@@ -3,19 +3,24 @@ import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { beats, mediaAssets } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
-import { isVirviAdmin } from '../auth/admin.js'
+import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { createStorage } from '../storage/index.js'
 import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.js'
-import { isModelFile } from '../storage/upload-policy.js'
+import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { addCaption, CaptionError, captionsOf, deleteCaption, deleteCaptionFiles } from '../media/captions.js'
 
 export { USE_ASSET_LIBRARY }
 
 const storage = createStorage()
+const MAX_UPLOAD_BASE64_LEN = Math.ceil((VIDEO_MAX_BYTES * 4) / 3) + 16
 
 export default async function mediaRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   // POST /api/media/upload — Upload a file
   // Accepts multipart/form-data with a 'file' field
@@ -31,6 +36,9 @@ export default async function mediaRoutes(app: FastifyInstance) {
 
       // Images & Video takes no models (storeMedia refuses them too; this answers before the bytes are decoded)
       if (isModelFile(filename, contentType)) return reply.status(415).send(USE_ASSET_LIBRARY)
+      if (data.length > MAX_UPLOAD_BASE64_LEN) {
+        return reply.status(413).send({ error: 'too_large', message: 'File exceeds the maximum upload size.' })
+      }
 
       try {
         const asset = await storeMedia(request.user.id, { filename, contentType, data: Buffer.from(data, 'base64') })
@@ -89,7 +97,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
       const asset = await db.query.mediaAssets.findFirst({
         where: eq(mediaAssets.id, assetId),
       })
-      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      const isAdmin = await isAdminRequest(request)
       if (!asset || (asset.ownerId !== request.user.id && !isAdmin)) {
         return reply.status(404).send({ error: 'Asset not found' })
       }

@@ -5,7 +5,7 @@ import { classifyUpload, extensionFor, IMAGE_MAX_BYTES, MODEL_MAX_BYTES, VIDEO_M
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { eq } from 'drizzle-orm'
-import { assetLibraryItems, mediaAssets, sceneLibrary, uploadTokens } from '../src/db/schema.js'
+import { assetLibraryItems, mediaAssets, sceneLibrary, uploadTokens, users } from '../src/db/schema.js'
 import { createScene } from './helpers/factories.js'
 
 describe('classifyUpload', () => {
@@ -117,6 +117,18 @@ describe('POST /api/media/upload', () => {
     expect((await app.inject({ method: 'DELETE', url: '/api/media/not-a-uuid', headers: { authorization: `Bearer ${tokenFor(owner)}` } })).statusCode).toBe(404)
     expect((await app.inject({ method: 'DELETE', url: `/api/media/${m.id}`, headers: { authorization: `Bearer ${tokenFor(stranger)}` } })).statusCode).toBe(404)
     expect(await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, m.id) })).toBeTruthy()
+
+    // GET /api/media returns Cache-Control: private, no-store
+    const list = await app.inject({ method: 'GET', url: '/api/media', headers: { authorization: `Bearer ${tokenFor(owner)}` } })
+    expect(list.statusCode).toBe(200)
+    expect(list.headers['cache-control']).toBe('private, no-store')
+
+    // Live DB-promoted admin (even with a pre-promotion JWT role) can delete via isAdminRequest
+    const promotedToken = tokenFor(stranger)
+    await db.update(users).set({ role: 'admin' }).where(eq(users.id, stranger.id))
+    const adminDel = await app.inject({ method: 'DELETE', url: `/api/media/${m.id}`, headers: { authorization: `Bearer ${promotedToken}` } })
+    expect(adminDel.statusCode).toBe(204)
+    expect(await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, m.id) })).toBeUndefined()
   })
 })
 

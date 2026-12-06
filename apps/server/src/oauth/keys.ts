@@ -11,11 +11,14 @@ export function keyScopes(access: 'read' | 'full', sceneIds: string[]): string[]
  * Mints an API key: `virvi_k1_` + 32 random hex characters, stored only as its SHA-256 hash. The prefix kept for
  * display is 12 characters, enough to tell keys apart (the first 8 are the same for every key).
  */
-export async function issueApiKey(o: {
-  userId: string; orgId: string | null; name: string; access: 'read' | 'full'; sceneIds: string[]; expiresAt: Date | null; oauthClientId?: string | null
-}) {
+export async function issueApiKey(
+  o: {
+    userId: string; orgId: string | null; name: string; access: 'read' | 'full'; sceneIds: string[]; expiresAt: Date | null; oauthClientId?: string | null
+  },
+  exec: Pick<typeof db, 'insert'> = db,
+) {
   const rawKey = `virvi_k1_${randomBytes(16).toString('hex')}`
-  const [apiKey] = await db.insert(apiKeys).values({
+  const [apiKey] = await exec.insert(apiKeys).values({
     userId: o.userId,
     orgId: o.orgId,
     name: o.name,

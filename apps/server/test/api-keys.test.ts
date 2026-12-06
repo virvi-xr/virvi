@@ -79,4 +79,40 @@ describe('api keys', () => {
     expect((await app.inject({ method: 'DELETE', url: '/api/keys/not-a-uuid', headers })).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: '/api/keys/not-a-uuid/calls', headers })).statusCode).toBe(404)
   })
+
+  it('rejects control chars in key names, blocks API-key self-deletion and non-account sessions, and sets private no-store on reads', async () => {
+    const u = await createUser()
+    const headers = { authorization: `Bearer ${tokenFor(u)}` }
+
+    // Control characters in key name rejected
+    expect((await create(headers, { name: 'deploy\nkey' })).statusCode).toBe(400)
+
+    // Non-account / pass / guest / trial sessions cannot mint keys
+    expect((await create({ authorization: `Bearer ${tokenFor(u, { via: 'pass' })}` }, { name: 'k' })).statusCode).toBe(403)
+    expect([401, 403]).toContain((await create({ authorization: `Bearer ${tokenFor(u, { guest: true })}` }, { name: 'k' })).statusCode)
+    expect((await create({ authorization: `Bearer ${tokenFor(u, { trial: true })}` }, { name: 'k' })).statusCode).toBe(403)
+
+    // Issue a real key, confirm GET /api/keys carries private, no-store
+    const issued = await create(headers, { name: 'owner-key' })
+    expect(issued.statusCode).toBe(201)
+    const { id: keyId, key: rawKey } = issued.json()
+
+    const list = await app.inject({ method: 'GET', url: '/api/keys', headers })
+    expect(list.statusCode).toBe(200)
+    expect(list.headers['cache-control']).toBe('private, no-store')
+
+    // API keys cannot delete API keys (even their own)
+    const delViaKey = await app.inject({
+      method: 'DELETE',
+      url: `/api/keys/${keyId}`,
+      headers: { authorization: `Bearer ${rawKey}` },
+    })
+    expect(delViaKey.statusCode).toBe(403)
+    expect(await db.select().from(apiKeys)).toHaveLength(1)
+
+    // Interactive account session can delete it
+    const delViaSession = await app.inject({ method: 'DELETE', url: `/api/keys/${keyId}`, headers })
+    expect(delViaSession.statusCode).toBe(200)
+    expect(await db.select().from(apiKeys)).toHaveLength(0)
+  })
 })

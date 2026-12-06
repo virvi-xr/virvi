@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { db } from '../src/db/connection.js'
-import { organizations, orgMembers, orgInvites } from '../src/db/schema.js'
+import { organizations, orgMembers, orgInvites, users } from '../src/db/schema.js'
 import { eq } from 'drizzle-orm'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor } from './helpers/factories.js'
@@ -124,5 +124,68 @@ describe('org roles', () => {
       headers: as(s.owner),
     })
     expect(badUser.statusCode).toBe(404)
+  })
+
+  it('requires verified email on invite acceptance, clears activeOrgId on removal, rejects credentialed logoUrl/control chars, and sets private no-store', async () => {
+    const s = await setup()
+
+    // Unverified account with the invited email cannot accept an invite
+    const sent = (await invite(app, s.org.id, s.owner, 'member')).json().invite
+    const unverified = await createUser({ email: 'new@x.io', emailVerified: false })
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/orgs/accept-invite',
+      headers: as(unverified),
+      payload: { token: sent.token },
+    })
+    expect(res.statusCode).toBe(403)
+    const [pendingRow] = await db.select().from(orgInvites).where(eq(orgInvites.id, sent.id))
+    expect(pendingRow.status).toBe('pending')
+
+    // Removing a member clears their stale users.activeOrgId
+    await db.update(users).set({ activeOrgId: s.org.id }).where(eq(users.id, s.member.id))
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/api/orgs/${s.org.id}/members/${s.member.id}`,
+      headers: as(s.owner),
+    })
+    expect(del.statusCode).toBe(204)
+    const [removedUser] = await db.select({ activeOrgId: users.activeOrgId }).from(users).where(eq(users.id, s.member.id))
+    expect(removedUser.activeOrgId).toBeNull()
+
+    // Reject credentialed logoUrl and control characters in org name / invite email
+    expect(
+      (await app.inject({
+        method: 'PUT',
+        url: `/api/orgs/${s.org.id}`,
+        headers: as(s.owner),
+        payload: { logoUrl: 'https://user:secret@cdn.virvi.io/logo.png' },
+      })).statusCode,
+    ).toBe(400)
+    expect(
+      (await app.inject({
+        method: 'POST',
+        url: '/api/orgs',
+        headers: as(s.owner),
+        payload: { name: 'Bad\nOrg' },
+      })).statusCode,
+    ).toBe(400)
+    expect(
+      (await app.inject({
+        method: 'POST',
+        url: `/api/orgs/${s.org.id}/invites`,
+        headers: as(s.owner),
+        payload: { email: 'user\r\n@x.io' },
+      })).statusCode,
+    ).toBe(400)
+
+    // Org list & members carry Cache-Control: private, no-store
+    const listRes = await app.inject({ method: 'GET', url: '/api/orgs', headers: as(s.owner) })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const membersRes = await app.inject({ method: 'GET', url: `/api/orgs/${s.org.id}/members`, headers: as(s.owner) })
+    expect(membersRes.statusCode).toBe(200)
+    expect(membersRes.headers['cache-control']).toBe('private, no-store')
   })
 })

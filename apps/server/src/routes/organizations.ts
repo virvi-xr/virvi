@@ -10,16 +10,20 @@ import { sendOrgInviteEmail } from '../services/email.js'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function isSafeLogoUrl(raw: string): boolean {
-  if (raw.length > 1000) return false
+  if (!raw || raw.length > 1000 || /[\x00-\x1f\x7f\s]/.test(raw)) return false
   try {
     const parsed = new URL(raw)
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password
   } catch {
     return false
   }
 }
 
 export default async function organizationRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   // ── GET /api/orgs — list user's organizations ───────────────────────────
 
   // Flat, as Settings → Your Organizations reads it (LIV-93): the org, your role in it, how many members it has, and
@@ -56,6 +60,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const body = (request.body ?? {}) as { name?: unknown; slug?: unknown }
       if (typeof body.name !== 'string') return reply.status(400).send({ error: 'name is required' })
+      if (/[\x00-\x1f\x7f]/.test(body.name)) return reply.status(400).send({ error: 'name cannot contain control characters' })
       const name = body.name.trim()
       if (!name || name.length > 120) {
         return reply.status(400).send({ error: 'name must be between 1 and 120 characters' })
@@ -70,31 +75,49 @@ export default async function organizationRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'Invalid organization slug' })
       }
 
-      const existing = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug))
-      if (existing.length > 0) return reply.status(409).send({ error: 'Organization slug already taken' })
+      let created: { org: typeof organizations.$inferSelect; becameActive: boolean }
+      try {
+        created = await db.transaction(async (tx) => {
+          const existing = await tx.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug))
+          if (existing.length > 0) throw Object.assign(new Error('slug_taken'), { code: '23505' })
 
-      const [org] = await db.insert(organizations).values({
-        name,
-        slug,
-        billingOwnerId: request.user.id,
-      }).returning()
+          const [org] = await tx.insert(organizations).values({
+            name,
+            slug,
+            billingOwnerId: request.user.id,
+          }).returning()
 
-      // Creator becomes owner
-      await db.insert(orgMembers).values({
-        orgId: org.id,
-        userId: request.user.id,
-        role: 'owner',
-      })
+          await tx.insert(orgMembers).values({
+            orgId: org.id,
+            userId: request.user.id,
+            role: 'owner',
+          })
 
-      // Set as active org if user has none
-      const [user] = await db.select({ activeOrgId: users.activeOrgId }).from(users).where(eq(users.id, request.user.id))
-      if (!user.activeOrgId) {
-        await db.update(users).set({ activeOrgId: org.id }).where(eq(users.id, request.user.id))
+          const [user] = await tx.select({ activeOrgId: users.activeOrgId }).from(users).where(eq(users.id, request.user.id))
+          const becameActive = !user?.activeOrgId
+          if (becameActive) {
+            await tx.update(users).set({ activeOrgId: org.id }).where(eq(users.id, request.user.id))
+          }
+          return { org, becameActive }
+        })
+      } catch (err: any) {
+        if (err?.code === '23505' || err?.cause?.code === '23505') {
+          return reply.status(409).send({ error: 'Organization slug already taken' })
+        }
+        throw err
       }
 
       // The org list's shape, so the page can show it at once with the owner's controls
       return reply.status(201).send({
-        organization: { id: org.id, name: org.name, slug: org.slug, logoUrl: org.logoUrl, role: 'owner', memberCount: 1, isActive: !user.activeOrgId },
+        organization: {
+          id: created.org.id,
+          name: created.org.name,
+          slug: created.org.slug,
+          logoUrl: created.org.logoUrl,
+          role: 'owner',
+          memberCount: 1,
+          isActive: created.becameActive,
+        },
       })
     },
   )
@@ -115,6 +138,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
       const patch: Record<string, unknown> = { updatedAt: new Date() }
       if (body.name !== undefined) {
         if (typeof body.name !== 'string') return reply.status(400).send({ error: 'name must be a string' })
+        if (/[\x00-\x1f\x7f]/.test(body.name)) return reply.status(400).send({ error: 'name cannot contain control characters' })
         const trimmed = body.name.trim()
         if (!trimmed || trimmed.length > 120) {
           return reply.status(400).send({ error: 'name must be between 1 and 120 characters' })
@@ -184,7 +208,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
       const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
 
       if (!rawEmail) return reply.status(400).send({ error: 'email is required' })
-      if (rawEmail.length > 254 || !EMAIL_RE.test(rawEmail)) {
+      if (rawEmail.length > 254 || /[\x00-\x1f\x7f]/.test(rawEmail) || !EMAIL_RE.test(rawEmail)) {
         return reply.status(400).send({ error: 'Invalid email address' })
       }
 
@@ -245,10 +269,13 @@ export default async function organizationRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'Invite has expired' })
       }
 
-      // Only the person it was sent to: the account's email must be the invite's (a forwarded or leaked link isn't enough)
-      const [me] = await db.select({ email: users.email }).from(users).where(eq(users.id, request.user.id))
+      // Only the person it was sent to, with a verified email: an unverified signup or forwarded link isn't enough
+      const [me] = await db.select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, request.user.id))
       if (!me?.email || me.email.toLowerCase() !== invite.email.toLowerCase()) {
         return reply.status(403).send({ error: 'This invite was sent to another email address. Sign in with that address to accept it.' })
+      }
+      if (!me.emailVerifiedAt) {
+        return reply.status(403).send({ error: 'Confirm your email address before accepting an organization invite.' })
       }
 
       // Accepted once, atomically: only one request can move it from pending, and the membership comes with it
@@ -308,9 +335,14 @@ export default async function organizationRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'Only the owner can remove an admin' })
       }
 
-      await db.delete(orgMembers).where(
-        and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId))
-      )
+      await db.transaction(async (tx) => {
+        await tx.delete(orgMembers).where(
+          and(eq(orgMembers.orgId, orgId), eq(orgMembers.userId, userId))
+        )
+        await tx.update(users)
+          .set({ activeOrgId: null })
+          .where(and(eq(users.id, userId), eq(users.activeOrgId, orgId)))
+      })
 
       return reply.status(204).send()
     },

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { eq, and, isNull } from 'drizzle-orm'
+import { eq, and, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { apiKeys, organizations, orgMembers } from '../db/schema.js'
 import { authenticate, isReadOnlyKey, keySceneIds } from '../middleware/auth.js'
@@ -9,6 +9,7 @@ import { issueApiKey } from '../oauth/keys.js'
 import { actorFromClaims } from '../auth/actor.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_API_KEYS_PER_USER = 50
 
 interface CreateKeyBody {
   name: string
@@ -32,6 +33,11 @@ async function liveOrg(orgId: string | null | undefined): Promise<string | null>
 }
 
 export default async function apiKeyRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   // ── POST /api/keys — Create a new API key ───────────────────────────────
   // A key acts as its account, no wider: full access, or read-only (LIV-170, refused every write). A key session can't mint more keys.
   // and a key session cannot mint more keys.
@@ -59,10 +65,13 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
         }
       }
 
-      if (request.user.viaApiKey) {
+      if (request.user.viaApiKey || request.user.via || request.user.guest || request.user.trial || request.user.kind !== 'account') {
         return reply.status(403).send({ error: 'API keys cannot create API keys' })
       }
 
+      if (typeof rawName === 'string' && /[\x00-\x1f\x7f]/.test(rawName)) {
+        return reply.status(400).send({ error: 'name cannot contain control characters' })
+      }
       const name = typeof rawName === 'string' ? rawName.trim() : ''
       if (!name || name.length > 120) {
         return reply.status(400).send({ error: 'name is required (1–120 characters)' })
@@ -92,12 +101,22 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
         if (!member) return reply.status(400).send({ error: 'Not a member of that organization' })
       }
 
-      const { apiKey, rawKey } = await issueApiKey({
-        userId: request.user.id,
-        orgId: (typeof orgId === 'string' && orgId) ? orgId : (await liveOrg(request.user.orgId)),
-        name, access, sceneIds,
-        expiresAt: parsedExpiresAt,
+      const resolvedOrgId = (typeof orgId === 'string' && orgId) ? orgId : (await liveOrg(request.user.orgId))
+      const issued = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`api_keys:${request.user.id}`}))`)
+        const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(apiKeys).where(eq(apiKeys.userId, request.user.id))
+        if (n >= MAX_API_KEYS_PER_USER) return null
+        return issueApiKey({
+          userId: request.user.id,
+          orgId: resolvedOrgId,
+          name, access, sceneIds,
+          expiresAt: parsedExpiresAt,
+        }, tx)
       })
+      if (!issued) {
+        return reply.status(409).send({ error: 'too_many_keys', message: `You can have at most ${MAX_API_KEYS_PER_USER} API keys.` })
+      }
+      const { apiKey, rawKey } = issued
 
       return reply
         .header('Cache-Control', 'no-store')
@@ -155,6 +174,9 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
     '/api/keys/:keyId',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      if (request.user.viaApiKey) {
+        return reply.status(403).send({ error: 'API keys cannot delete API keys' })
+      }
       const { keyId } = request.params
       if (!UUID.test(keyId)) return reply.status(404).send({ error: 'API key not found' })
 
