@@ -7,7 +7,7 @@ import { fakeBox, stopFakeBox } from './helpers/fake-box.js'
 import { db } from '../src/db/connection.js'
 import { sceneCodeVersions } from '../src/db/schema.js'
 import { strToU8, zipSync } from 'fflate'
-import { finishOk, MAX_BUNDLE_BYTES, sourceZip, sweepCodeBuilds } from '../src/scene-code/remote-build.js'
+import { finishFailed, finishOk, MAX_BUNDLE_BYTES, sourceZip, sweepCodeBuilds } from '../src/scene-code/remote-build.js'
 import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
 /** LIV-256: a scene's own code: checks, the build, versions. */
@@ -170,5 +170,29 @@ describe('scene code routes, built in the scene-builder box', () => {
     }
     const res = await finishOk('00000000-0000-0000-0000-000000000000', 'hash', Buffer.from(z))
     expect(res).toEqual({ ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' })
+
+    // Stored-entry zip bomb declaring originalSize = 0 with huge compressed size is refused before slicing
+    const stored = zipSync({ 'bin/index.js': [strToU8('console.log(1)'), { level: 0 }] })
+    const sdv = new DataView(stored.buffer, stored.byteOffset, stored.byteLength)
+    for (let o = 0; o + 46 <= stored.length; o++) {
+      if (sdv.getUint32(o, true) === 0x02014b50) {
+        sdv.setUint32(o + 20, MAX_BUNDLE_BYTES + 1, true)
+        sdv.setUint32(o + 24, 0, true)
+      }
+    }
+    expect(await finishOk('00000000-0000-0000-0000-000000000000', 'hash', Buffer.from(stored)))
+      .toEqual({ ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' })
+
+    // Non-UUID ids are cleanly rejected without hitting Postgres uuid cast errors
+    expect(await finishOk('not-a-uuid', 'hash', Buffer.from(zipSync({ 'bin/index.js': strToU8('ok') }))))
+      .toEqual({ ok: false, reason: 'this build was already answered.' })
+    expect(await finishFailed('not-a-uuid', 'hash', [])).toBe(false)
+
+    // Comment-obfuscated dynamic import() is rejected and repeated import tokens stay linear time
+    const obf = checkFiles({ 'scene.ts': `const x = import/*bypass*/('fs')` })
+    expect(obf.some((p) => /import\(\)/.test(p.message))).toBe(true)
+    const t0 = Date.now()
+    importsOf('import '.repeat(12_000) + 'from ')
+    expect(Date.now() - t0).toBeLessThan(200)
   })
 })

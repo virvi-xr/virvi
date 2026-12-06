@@ -5,6 +5,7 @@ import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { sceneCodeVersions } from '../db/schema.js'
 import { getImportStore } from '../storage/private-store.js'
+import { isUuid } from '../auth/scene-from.js'
 import { getBuildRunner, hashBuildToken } from '../services/import/build-runner.js'
 import { VIRVI_DCL_RANGE } from '../services/import/install-virvi.js'
 import { ENTRY, parseBuildOutput, type BuildProblem } from './build.js'
@@ -19,6 +20,7 @@ import type { SceneFiles } from './files.js'
 export const REMOTE_BUILD_TIMEOUT_MS = 15 * 60_000
 export const SDK_VERSION = '7.30.1'
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+const MAX_RESULT_ZIP_ENTRIES = 50_000
 const SAFE_SCENE_FILE_NAME = /^[a-z0-9][a-z0-9_-]{0,40}\.ts$/i
 
 const SCENE_JSON = { display: { title: 'Virvi scene', description: 'Built and deployed by Virvi' }, scene: { parcels: ['0,0'], base: '0,0' }, main: 'bin/index.js', ecs7: true, runtimeVersion: '7' }
@@ -77,13 +79,25 @@ export async function startRemoteBuild(row: Row): Promise<void> {
 
 /** The box's built files: bin/index.js is the version's bundle. False when the token no longer holds (answered once). */
 export async function finishOk(id: string, hash: string, zip: Buffer): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!isUuid(id)) return { ok: false, reason: 'this build was already answered.' }
   let bundle: Uint8Array | undefined
   let tooBig = false
+  let tooMany = false
+  let totalEntries = 0
   try {
     bundle = unzipSync(zip, {
       filter: (f) => {
+        totalEntries++
+        if (totalEntries > MAX_RESULT_ZIP_ENTRIES) {
+          tooMany = true
+          throw new Error('too many zip entries')
+        }
         if (f.name !== 'bin/index.js') return false
-        if (f.originalSize > MAX_BUNDLE_BYTES) {
+        if (!Number.isFinite(f.originalSize) || !Number.isFinite(f.size) || f.originalSize < 0 || f.size < 0) {
+          throw new Error('bad zip size')
+        }
+        const entryBytes = f.compression === 0 ? Math.max(f.originalSize, f.size) : f.originalSize
+        if (entryBytes > MAX_BUNDLE_BYTES) {
           tooBig = true
           throw new Error('bundle too big')
         }
@@ -91,22 +105,37 @@ export async function finishOk(id: string, hash: string, zip: Buffer): Promise<{
       },
     })['bin/index.js']
   } catch {
+    if (tooMany) return { ok: false, reason: 'the result zip has too many entries.' }
     if (tooBig) return { ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' }
     return { ok: false, reason: 'the result is not a readable zip.' }
   }
   if (!bundle?.length) return { ok: false, reason: 'the result has no bin/index.js.' }
   if (bundle.byteLength > MAX_BUNDLE_BYTES) return { ok: false, reason: 'bin/index.js exceeds the maximum bundle size.' }
-  const [row] = await db.select().from(sceneCodeVersions).where(and(eq(sceneCodeVersions.id, id), eq(sceneCodeVersions.buildTokenHash, hash)))
-  if (!row) return { ok: false, reason: 'this build was already answered.' }
-  const key = `scene-code/${row.sceneId}/${row.version}.js`
-  await getImportStore().put(key, Buffer.from(bundle), 'application/javascript')
-  await db.update(sceneCodeVersions).set({ buildStatus: 'ok', buildProblems: [], bundleKey: key, bundleBytes: bundle.length, builtAt: new Date(), buildTokenHash: null })
+  const [claimed] = await db
+    .update(sceneCodeVersions)
+    .set({ buildTokenHash: null })
     .where(and(eq(sceneCodeVersions.id, id), eq(sceneCodeVersions.buildTokenHash, hash)))
+    .returning()
+  if (!claimed) return { ok: false, reason: 'this build was already answered.' }
+  const key = `scene-code/${claimed.sceneId}/${claimed.version}.js`
+  try {
+    await getImportStore().put(key, Buffer.from(bundle), 'application/javascript')
+  } catch (err) {
+    await db.update(sceneCodeVersions).set({
+      buildStatus: 'failed',
+      buildProblems: [{ file: null, line: null, column: null, message: 'The built bundle could not be stored. Save again in a few minutes.' }],
+      builtAt: new Date(),
+    }).where(eq(sceneCodeVersions.id, id))
+    throw err
+  }
+  await db.update(sceneCodeVersions).set({ buildStatus: 'ok', buildProblems: [], bundleKey: key, bundleBytes: bundle.length, builtAt: new Date() })
+    .where(eq(sceneCodeVersions.id, id))
   return { ok: true }
 }
 
 /** The box's failure report: problems from its log. False when the token no longer holds. */
 export async function finishFailed(id: string, hash: string, problems: BuildProblem[]): Promise<boolean> {
+  if (!isUuid(id)) return false
   const done = await db.update(sceneCodeVersions).set({ buildStatus: 'failed', buildProblems: problems, builtAt: new Date(), buildTokenHash: null })
     .where(and(eq(sceneCodeVersions.id, id), eq(sceneCodeVersions.buildTokenHash, hash))).returning({ id: sceneCodeVersions.id })
   return done.length > 0

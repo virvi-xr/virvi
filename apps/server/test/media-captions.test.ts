@@ -5,6 +5,7 @@ import { db } from '../src/db/connection.js'
 import { mediaAssets, mediaCaptions, screenShowings } from '../src/db/schema.js'
 import { screenShowingsMessages } from '../src/scenes/showings.js'
 import { sceneSnapshot } from '../src/hyperfy/snapshot.js'
+import { captionsOf, deleteCaption, deleteCaptionFiles } from '../src/media/captions.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -139,5 +140,13 @@ describe('captions on media library videos', () => {
     const [msg] = await screenShowingsMessages([screen.id])
     expect(msg.showings.length).toBeGreaterThan(0)
     expect(msg.captions).toEqual([{ video: video.publicUrl, lang: 'en', label: 'English', src: en.url }])
+  })
+
+  it('rejects non-UUID media and caption ids with 404 instead of 500', async () => {
+    const { owner, video } = await setup()
+    expect(await captionsOf(['not-a-uuid'])).toEqual(new Map())
+    await deleteCaptionFiles('not-a-uuid')
+    await expect(deleteCaption(owner, 'not-a-uuid', 'not-a-uuid')).rejects.toMatchObject({ status: 404, code: 'not_found' })
+    await expect(deleteCaption(owner, video.id, 'not-a-uuid')).rejects.toMatchObject({ status: 404, code: 'not_found' })
   })
 })

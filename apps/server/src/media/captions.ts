@@ -4,6 +4,7 @@ import { CAPTION_LABEL_MAX, CAPTION_MAX_BYTES, captionLang, parseCaptions, toVtt
 import { db } from '../db/connection.js'
 import { mediaAssets, mediaCaptions, sceneElements, scenes, screenShowings } from '../db/schema.js'
 import { createStorage } from '../storage/index.js'
+import { isUuid } from '../auth/scene-from.js'
 import { publishSceneTouched } from '../realtime/bus.js'
 import { flatProperties } from '../services/scene-serializer.js'
 import { normalizeUrl } from '../streaming/live-status.js'
@@ -32,6 +33,7 @@ export interface CaptionRow {
 const view = (r: typeof mediaCaptions.$inferSelect): CaptionRow => ({ id: r.id, lang: r.lang, label: r.label, url: r.url, cueCount: r.cueCount, createdAt: r.createdAt })
 
 async function ownVideo(user: { id: string; role?: string }, mediaId: string) {
+  if (!isUuid(mediaId)) throw new CaptionError(404, 'not_found', 'Video not found.')
   const asset = await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, mediaId) })
   if (!asset) throw new CaptionError(404, 'not_found', 'Video not found.')
   if (asset.ownerId !== user.id && user.role !== 'admin') throw new CaptionError(403, 'forbidden', 'Forbidden')
@@ -42,8 +44,9 @@ async function ownVideo(user: { id: string; role?: string }, mediaId: string) {
 /** The videos' captions, by video id, in language order. */
 export async function captionsOf(mediaIds: string[]): Promise<Map<string, CaptionRow[]>> {
   const out = new Map<string, CaptionRow[]>()
-  if (!mediaIds.length) return out
-  const rows = await db.select().from(mediaCaptions).where(inArray(mediaCaptions.mediaId, mediaIds)).orderBy(asc(mediaCaptions.createdAt))
+  const valid = mediaIds.filter(isUuid)
+  if (!valid.length) return out
+  const rows = await db.select().from(mediaCaptions).where(inArray(mediaCaptions.mediaId, valid)).orderBy(asc(mediaCaptions.createdAt))
   for (const r of rows) out.set(r.mediaId, [...(out.get(r.mediaId) ?? []), view(r)])
   return out
 }
@@ -82,6 +85,7 @@ export async function addCaption(
 
 export async function deleteCaption(user: { id: string; role?: string }, mediaId: string, captionId: string): Promise<void> {
   const asset = await ownVideo(user, mediaId)
+  if (!isUuid(captionId)) throw new CaptionError(404, 'not_found', 'Captions not found.')
   const [row] = await db.delete(mediaCaptions).where(and(eq(mediaCaptions.id, captionId), eq(mediaCaptions.mediaId, mediaId))).returning()
   if (!row) throw new CaptionError(404, 'not_found', 'Captions not found.')
   await storage.delete(row.storageKey).catch(() => {})
@@ -90,6 +94,7 @@ export async function deleteCaption(user: { id: string; role?: string }, mediaId
 
 /** Before a video is deleted: its caption files go too (the rows go with the video). */
 export async function deleteCaptionFiles(mediaId: string): Promise<void> {
+  if (!isUuid(mediaId)) return
   const rows = await db.select({ key: mediaCaptions.storageKey }).from(mediaCaptions).where(eq(mediaCaptions.mediaId, mediaId))
   for (const r of rows) await storage.delete(r.key).catch(() => {})
 }

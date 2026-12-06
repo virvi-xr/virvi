@@ -110,9 +110,16 @@ export function buildScene(files: SceneFiles): Promise<BuildResult> {
   return next
 }
 
+const SAFE_SCENE_FILE_NAME = /^[a-z0-9][a-z0-9_-]{0,40}\.ts$/i
+
 async function buildNow(files: SceneFiles): Promise<BuildResult> {
   const dir = buildDir()
   if (!dir) return { ok: false, unavailable: true, problems: [{ file: null, line: null, column: null, message: "Scene builds aren't set up on this server yet." }] }
+  for (const name of Object.keys(files)) {
+    if (!SAFE_SCENE_FILE_NAME.test(name)) {
+      return { ok: false, problems: [{ file: name, line: null, column: null, message: 'File names are letters, numbers, - and _, ending in .ts, with no folders.' }] }
+    }
+  }
   const cwd = await mkdtemp(join(tmpdir(), 'virvi-scene-'))
   try {
     for (const f of ['package.json', 'scene.json', 'tsconfig.json']) await copyFile(join(dir, f), join(cwd, f))

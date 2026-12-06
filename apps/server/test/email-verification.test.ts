@@ -119,4 +119,13 @@ describe('email verification (LIV-161)', () => {
     const yes = await app.inject({ method: 'POST', url: `/api/scenes/${scene.id}/collaborators`, headers: h, payload: { email: 'real@test.dev', role: 'editor' } })
     expect(yes.statusCode).toBe(201)
   })
+
+  it('email service rejects CRLF recipient injection and unsafe non-http invite links', async () => {
+    const emailSvc = await import('../src/services/email.js')
+    await expect(emailSvc.sendEmail('victim@test.dev\r\nBcc: evil@test.dev', 'Hi', '<p>ok</p>')).rejects.toThrow(/Invalid recipient/)
+    await expect(emailSvc.sendDesignInviteEmail('a@test.dev', 'D', 'Inv', 'javascript:alert(1)')).rejects.toThrow(/http\(s\) URL/)
+    // Org invite with HTML characters & CRLF in subject succeeds cleanly (SMTP unconfigured returns false)
+    const ok = await emailSvc.sendOrgInviteEmail('a@test.dev', '<script>x</script>\r\nInject', '<b>Bob</b>', 'tok 123')
+    expect(ok).toBe(false)
+  })
 })

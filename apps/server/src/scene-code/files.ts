@@ -1,3 +1,5 @@
+import { maskSource } from '../services/import/install-virvi.js'
+
 /**
  * A scene's own code (LIV-256): the files a host (or the Assistant) writes, checked before anything is built. They sit
  * under `src/custom/` beside Virvi's runtime; `scene.ts` is the start and its default export runs once Virvi is up.
@@ -38,7 +40,7 @@ export default function scene({ virvi }: { virvi: Virvi | null }) {
 /** Every module a file imports or requires (static forms only: dynamic import isn't allowed in scenes). */
 export function importsOf(source: string): string[] {
   const out: string[] = []
-  const re = /(?:^|[^\w$.])(?:import\s+(?:type\s+)?(?:[^'"`;]*?\s+from\s+)?|export\s+(?:type\s+)?[^'"`;]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)(['"`])([^'"`\n]+)\1/g
+  const re = /(?:^|[^\w$.])(?:import\s+(?:type\s+)?(?:[^'"`;]{0,500}?\s+from\s+)?|export\s+(?:type\s+)?[^'"`;]{0,500}?\s+from\s+|require\s*\(\s*|import\s*\(\s*)(['"`])([^'"`\n]+)\1/g
   for (const m of source.matchAll(re)) out.push(m[2])
   return out
 }
@@ -64,7 +66,9 @@ export function checkFiles(files: unknown): FileProblem[] {
       if (!ALLOWED.some((r) => r.test(spec))) out.push({ file: name, message: `"${spec}" can't be used: a scene can import @dcl/sdk, @virvixr/dcl and its own files.` })
       else if (spec.startsWith('./') && !entries.some(([n]) => n === spec.slice(2) || n === `${spec.slice(2)}.ts`)) out.push({ file: name, message: `"${spec}" isn't one of the scene's files.` })
     }
-    if (/\bimport\s*\(/.test(body)) out.push({ file: name, message: "Loading code later (import()) isn't allowed in Decentraland scenes." })
+    if (/\bimport\s*\(/.test(body) || /\bimport\s*\(/.test(maskSource(body))) {
+      out.push({ file: name, message: "Loading code later (import()) isn't allowed in Decentraland scenes." })
+    }
   }
   if (total > MAX_TOTAL_BYTES) out.push({ file: null, message: `All the files together are over ${MAX_TOTAL_BYTES / 1000} KB.` })
   return out
