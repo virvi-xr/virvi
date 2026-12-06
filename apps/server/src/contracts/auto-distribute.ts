@@ -223,7 +223,20 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
     .where(and(eq(splitContracts.status, 'deployed'), isNotNull(splitContracts.contractAddress)))
     .orderBy(desc(splitContracts.autoDistribute), asc(splitContracts.updatedAt))
 
-  if (allDeployed.length === 0) return result
+  if (allDeployed.length === 0) {
+    lastCheckedMs.clear()
+    failureBackoff.clear()
+    return result
+  }
+
+  // Prune stale contract IDs so in-memory sweep maps stay bounded to live deployed contracts
+  const liveDeployedIds = new Set(allDeployed.map((c) => c.id))
+  for (const id of lastCheckedMs.keys()) {
+    if (!liveDeployedIds.has(id)) lastCheckedMs.delete(id)
+  }
+  for (const id of failureBackoff.keys()) {
+    if (!liveDeployedIds.has(id)) failureBackoff.delete(id)
+  }
 
   // Fair round-robin selection: prioritize contracts checked least recently so quiet contracts never starve #26+
   const deployed = [...allDeployed]

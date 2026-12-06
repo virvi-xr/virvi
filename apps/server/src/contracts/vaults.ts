@@ -632,7 +632,7 @@ export async function createCreatorVault(
     throw new ContractsError(400, 'invalid_kind', 'Vault kind must be vesting, auto_swap, prize_pool, or milestone_escrow.')
   }
   const name = typeof input.name === 'string' ? input.name.trim() : ''
-  if (name.length < 2 || name.length > 120) {
+  if (name.length < 2 || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) {
     throw new ContractsError(400, 'invalid_name', 'Give your contract a name (2 to 120 characters).')
   }
   const description = typeof input.description === 'string' ? input.description.trim().slice(0, 400) : ''
@@ -843,6 +843,9 @@ export async function confirmCreatorVaultDeploy(
   ownerId: string,
   input: { contractAddress?: unknown; txHash?: unknown },
 ): Promise<CreatorVaultView> {
+  if (!isUuid(vaultId) || !isUuid(ownerId)) {
+    throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
+  }
   const [row] = await db
     .select()
     .from(creatorVaults)
@@ -895,20 +898,39 @@ export async function confirmCreatorVaultDeploy(
   }
 
   const now = new Date()
-  const [updated] = await db
-    .update(creatorVaults)
-    .set({
-      status: 'deployed',
-      contractAddress,
-      deployTxHash: txHash,
-      deployedAt: now,
-      updatedAt: now,
-    })
-    .where(and(eq(creatorVaults.id, row.id), eq(creatorVaults.status, 'draft')))
-    .returning()
-  if (!updated) {
-    throw new ContractsError(409, 'already_deployed', 'This contract vault is already deployed.')
-  }
+  const updated = await db.transaction(async (tx) => {
+    // Serialize registrations of the same (chain, contractAddress) so two drafts cannot both claim one on-chain vault
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`vault-deploy:${row.chain}:${contractAddress.toLowerCase()}`}))`)
+    const [existingDeployed] = await tx
+      .select({ id: creatorVaults.id })
+      .from(creatorVaults)
+      .where(
+        and(
+          eq(creatorVaults.chain, row.chain),
+          eq(creatorVaults.status, 'deployed'),
+          sql`lower(${creatorVaults.contractAddress}) = ${contractAddress.toLowerCase()}`,
+        ),
+      )
+      .limit(1)
+    if (existingDeployed) {
+      throw new ContractsError(409, 'contract_already_registered', 'That contract address is already registered to another deployed vault.')
+    }
+    const [u] = await tx
+      .update(creatorVaults)
+      .set({
+        status: 'deployed',
+        contractAddress,
+        deployTxHash: txHash,
+        deployedAt: now,
+        updatedAt: now,
+      })
+      .where(and(eq(creatorVaults.id, row.id), eq(creatorVaults.ownerId, ownerId), eq(creatorVaults.status, 'draft')))
+      .returning()
+    if (!u) {
+      throw new ContractsError(409, 'already_deployed', 'This contract vault is already deployed.')
+    }
+    return u
+  })
 
   return formatVault(updated, ownerId, true)
 }
@@ -917,6 +939,7 @@ export async function listCreatorVaultsForUser(userId: string): Promise<{
   created: CreatorVaultView[]
   participating: CreatorVaultView[]
 }> {
+  if (!isUuid(userId)) return { created: [], participating: [] }
   const knownWallets = await getUserKnownWalletsLower(userId)
 
   const [createdRows, participatingRows] = await Promise.all([
@@ -947,6 +970,9 @@ export async function listCreatorVaultsForUser(userId: string): Promise<{
 }
 
 export async function getCreatorVaultForUser(vaultId: string, userId: string): Promise<CreatorVaultView> {
+  if (!isUuid(vaultId) || !isUuid(userId)) {
+    throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
+  }
   const [row] = await db.select().from(creatorVaults).where(eq(creatorVaults.id, vaultId)).limit(1)
   if (!row) throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
 
@@ -972,6 +998,9 @@ export async function getCreatorVaultChainStateForUser(vaultId: string, userId: 
 }
 
 export async function deleteDraftCreatorVault(vaultId: string, ownerId: string): Promise<void> {
+  if (!isUuid(vaultId) || !isUuid(ownerId)) {
+    throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
+  }
   const [row] = await db
     .select()
     .from(creatorVaults)
@@ -981,7 +1010,7 @@ export async function deleteDraftCreatorVault(vaultId: string, ownerId: string):
   if (row.status === 'deployed') {
     throw new ContractsError(409, 'cannot_delete_deployed', 'Deployed on-chain contracts cannot be deleted.')
   }
-  await db.delete(creatorVaults).where(eq(creatorVaults.id, row.id))
+  await db.delete(creatorVaults).where(and(eq(creatorVaults.id, row.id), eq(creatorVaults.ownerId, ownerId), eq(creatorVaults.status, 'draft')))
 }
 
 /** Encodes action calldata (fund, awardWinners, swapAndForward, resolveDispute) cleanly on the server. */

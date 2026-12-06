@@ -4,6 +4,13 @@ import { createWebhook, deleteWebhook, deliveriesOf, listWebhooks, SUBSCRIBABLE,
 
 /** An account's webhooks (LIV-39). Only the account's own: another's id answers 404. Not for trials or scene passes. */
 export default async function webhookRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('cache-control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+    return payload
+  })
+
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
     if (u.kind !== 'account' || u.trial || u.guest) return reply.status(403).send({ error: 'account_required' })

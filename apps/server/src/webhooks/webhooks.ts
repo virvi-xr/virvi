@@ -142,6 +142,13 @@ export async function deliver(deliveryId: string, now = new Date()): Promise<voi
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   try {
+    const parsedUrl = new URL(d.h.url)
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new Error('Webhook URL must not contain embedded credentials')
+    }
+    if (parsedUrl.protocol !== 'https:' && !config.allowPrivateCallbackUrls) {
+      throw new Error('Webhook URL must use https://')
+    }
     await assertPublicHttpUrl(d.h.url, { allowPrivate: config.allowPrivateCallbackUrls })
     const res = await undiciFetch(d.h.url, {
       method: 'POST', body, redirect: 'manual', signal: controller.signal,
@@ -230,6 +237,7 @@ export function startWebhookJobs(): () => void {
 const view = (h: typeof webhooks.$inferSelect) => ({ id: h.id, url: h.url, events: h.events, createdAt: h.createdAt })
 
 export async function listWebhooks(userId: string) {
+  if (!isUuid(userId)) return []
   return (await db.select().from(webhooks).where(eq(webhooks.userId, userId)).orderBy(desc(webhooks.createdAt))).map(view)
 }
 
@@ -239,22 +247,29 @@ export async function createWebhook(userId: string, body: { url?: unknown; event
   if (!Array.isArray(wanted) || !wanted.length || !wanted.every((e) => (SUBSCRIBABLE as string[]).includes(e as string))) {
     throw new WebhookError(400, 'bad_events', `Choose one or more of: ${SUBSCRIBABLE.join(', ')}.`)
   }
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(webhooks).where(eq(webhooks.userId, userId))
-  if (n >= MAX_WEBHOOKS) throw new WebhookError(409, 'too_many_webhooks', `An account can have up to ${MAX_WEBHOOKS} webhooks.`)
-  const [row] = await db.insert(webhooks).values({ userId, url, events: [...new Set(wanted as string[])], salt: randomBytes(16).toString('hex') }).returning()
+  const row = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${'webhooks:' + userId}))`)
+    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(webhooks).where(eq(webhooks.userId, userId))
+    if (n >= MAX_WEBHOOKS) throw new WebhookError(409, 'too_many_webhooks', `An account can have up to ${MAX_WEBHOOKS} webhooks.`)
+    const [inserted] = await tx
+      .insert(webhooks)
+      .values({ userId, url, events: [...new Set(wanted as string[])], salt: randomBytes(16).toString('hex') })
+      .returning()
+    return inserted
+  })
   return { webhook: view(row), secret: webhookSecret(row.id, row.salt) }
 }
 
 async function own(userId: string, id: string) {
-  if (!isUuid(id)) return null
+  if (!isUuid(userId) || !isUuid(id)) return null
   const [row] = await db.select().from(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)))
   return row ?? null
 }
 
 export async function deleteWebhook(userId: string, id: string): Promise<boolean> {
-  if (!(await own(userId, id))) return false
-  await db.delete(webhooks).where(eq(webhooks.id, id))
-  return true
+  if (!isUuid(userId) || !isUuid(id)) return false
+  const gone = await db.delete(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.userId, userId))).returning({ id: webhooks.id })
+  return gone.length > 0
 }
 
 /** Queues a webhook.test delivery to this one webhook and sends it now. */

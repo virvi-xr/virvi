@@ -10,7 +10,7 @@ import { events, webhookDeliveries } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { PROOF_V2_PQ_ENROLL_DOMAIN, buildPqEnrollmentSigningBytes } from '../src/proof/pq.js'
 import { buildRecoverySigningBytes, type RecoverySigningEnvelope } from '../src/proof/recovery.js'
-import { deliverDue, emitDeploymentFinished, PROOF_WEBHOOK_EVENTS, RETRY_MS, signature, sweepEventStarts, verifySignature } from '../src/webhooks/webhooks.js'
+import { createWebhook, deliver, deliverDue, emitDeploymentFinished, MAX_WEBHOOKS, PROOF_WEBHOOK_EVENTS, RETRY_MS, signature, sweepEventStarts, verifySignature } from '../src/webhooks/webhooks.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -365,5 +365,37 @@ describe('webhooks', () => {
     expect(byType.get('proof.credential_revoked')).toMatchObject({ kind: 'pq_mldsa', algorithm: 'ML-DSA-65', reason: 'Rotated PQ key' })
     expect(byType.get('proof.recovery_initiated')).toMatchObject({ recoveryRequestId: requestId, holdHours: 96, reason: 'Lost phone' })
     expect(byType.get('proof.recovery_objected')).toMatchObject({ recoveryRequestId: requestId, reason: 'False alarm' })
+  })
+
+  it('enforces MAX_WEBHOOKS atomically under concurrency, blocks plaintext HTTP at delivery time, and sets private no-store on GET', async () => {
+    const u = await createUser()
+    const listRes = await as(u, 'GET', '/api/webhooks')
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    // Concurrent webhook creations cannot bypass MAX_WEBHOOKS
+    const results = await Promise.allSettled(
+      Array.from({ length: MAX_WEBHOOKS + 4 }, (_, i) =>
+        createWebhook(u.id, { url: `${url}?i=${i}`, events: ['deployment.finished'] }),
+      ),
+    )
+    const ok = results.filter((r) => r.status === 'fulfilled')
+    const failed = results.filter((r) => r.status === 'rejected')
+    expect(ok).toHaveLength(MAX_WEBHOOKS)
+    expect(failed).toHaveLength(4)
+
+    // A stored http:// webhook is refused at delivery time when allowPrivateCallbackUrls is disabled
+    const firstHookId = (ok[0] as PromiseFulfilledResult<{ webhook: { id: string } }>).value.webhook.id
+    const [delRow] = await db.insert(webhookDeliveries).values({
+      webhookId: firstHookId,
+      event: 'webhook.test',
+      nextAttemptAt: new Date(),
+      payload: { type: 'webhook.test', createdAt: new Date().toISOString(), data: {} },
+    }).returning({ id: webhookDeliveries.id })
+    ;(config as { allowPrivateCallbackUrls: boolean }).allowPrivateCallbackUrls = false
+    await deliver(delRow.id)
+    const [after] = await db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, delRow.id))
+    expect(after.lastError).toMatch(/https:\/\//)
+    expect(got).toHaveLength(0)
   })
 })

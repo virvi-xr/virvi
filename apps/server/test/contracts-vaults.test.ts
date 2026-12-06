@@ -370,4 +370,51 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
     expect(dispAct.statusCode).toBe(200)
     expect(dispAct.json().data.startsWith('0x')).toBe(true)
   })
+
+  it('rejects control chars in vault names, serializes concurrent deploy confirmation on the same address, and guards non-UUIDs', async () => {
+    const { confirmCreatorVaultDeploy, deleteDraftCreatorVault, getCreatorVaultForUser } = await import('../src/contracts/vaults.js')
+    const owner = await createUser()
+    const headers = { authorization: `Bearer ${tokenFor(owner)}` }
+
+    // Control characters in name rejected
+    const badName = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'auto_swap',
+        name: 'Bad\r\nName',
+        chain: 'polygon',
+        token: 'USDC',
+        config: { recipient: W_BENEF },
+      },
+    })
+    expect(badName.statusCode).toBe(400)
+
+    // Two drafts racing to confirm the same on-chain address: exactly one wins
+    const d1 = (await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: { kind: 'auto_swap', name: 'Race A', chain: 'polygon', token: 'USDC', config: { recipient: W_BENEF } },
+    })).json().vault
+    const d2 = (await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: { kind: 'auto_swap', name: 'Race B', chain: 'polygon', token: 'USDC', config: { recipient: W_BENEF } },
+    })).json().vault
+
+    const raceAddr = '0x0000000000000000000000000000000000009999'
+    const [r1, r2] = await Promise.all([
+      app.inject({ method: 'POST', url: `/api/contracts/vaults/${d1.id}/confirm-deploy`, headers, payload: { contractAddress: raceAddr } }),
+      app.inject({ method: 'POST', url: `/api/contracts/vaults/${d2.id}/confirm-deploy`, headers, payload: { contractAddress: raceAddr } }),
+    ])
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([200, 409])
+
+    // Non-UUID service calls return clean 404 ContractsError
+    await expect(getCreatorVaultForUser('not-a-uuid', owner.id)).rejects.toMatchObject({ status: 404, code: 'vault_not_found' })
+    await expect(confirmCreatorVaultDeploy('not-a-uuid', owner.id, { contractAddress: raceAddr })).rejects.toMatchObject({ status: 404, code: 'vault_not_found' })
+    await expect(deleteDraftCreatorVault('not-a-uuid', owner.id)).rejects.toMatchObject({ status: 404, code: 'vault_not_found' })
+  })
 })
