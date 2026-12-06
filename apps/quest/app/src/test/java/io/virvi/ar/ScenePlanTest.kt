@@ -99,4 +99,13 @@ class ScenePlanTest {
             .single()
     assertEquals(VideoStereoMode.NONE, unknown.stereoMode)
   }
+
+  @Test
+  fun externalClickBlocksUnsafeSchemes() {
+    fun plan(json: String) = planScene(Json.parseToJsonElement(json).jsonObject)
+    val safe = plan("""{"images":[{"sk":"i1","textureSrc":"https://x/a.png","clickEvent":{"type":1,"externalLink":"https://virvi.io"},"instances":[{"sk":"1"}]}]}""").single()
+    assertEquals("https://virvi.io", safe.clickUrl)
+    val bad = plan("""{"images":[{"sk":"i2","textureSrc":"https://x/a.png","clickEvent":{"type":1,"externalLink":"javascript:alert(1)"},"instances":[{"sk":"1"}]}]}""").single()
+    assertEquals(null, bad.clickUrl)
+  }
 }

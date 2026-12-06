@@ -88,4 +88,15 @@ final class ScenePlanTests: XCTestCase {
                                              "stereoMode": "other", "instances": [["sk": "1"]]]]])
         XCTAssertEqual(unknown.first?.stereoMode, .none)
     }
+
+    func testExternalClickBlocksUnsafeSchemes() {
+        let safe = planScene(["images": [["sk": "i1", "textureSrc": "https://x/a.png",
+                                          "clickEvent": ["type": 1, "externalLink": "https://virvi.io"],
+                                          "instances": [["sk": "1"]]]]])
+        XCTAssertEqual(safe.first?.clickUrl, "https://virvi.io")
+        let bad = planScene(["images": [["sk": "i2", "textureSrc": "https://x/a.png",
+                                         "clickEvent": ["type": 1, "externalLink": "javascript:alert(1)"],
+                                         "instances": [["sk": "1"]]]]])
+        XCTAssertNil(bad.first?.clickUrl)
+    }
 }

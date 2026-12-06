@@ -142,7 +142,12 @@ private func vec(_ v: Any?, _ fallback: Double) -> Vec3 {
 private func externalUrl(_ click: Any?) -> String? {
     guard let c = click as? Props else { return nil }
     guard number(c["type"]) == CLICK_EXTERNAL else { return nil }
-    return nonEmptyString(c["externalLink"])
+    guard let raw = nonEmptyString(c["externalLink"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+          let url = URL(string: raw),
+          let scheme = url.scheme?.lowercased(),
+          (scheme == "https" || scheme == "http"),
+          url.host?.isEmpty == false else { return nil }
+    return raw
 }
 
 /// An instance's click applies only when it has a type other than NONE; otherwise the element's does.

@@ -226,3 +226,12 @@ test('virvi.proof Phase 2 organizational identity helpers call v1 routes', async
   assert.equal((await v.proof.verifyOrgStatement({ statement: { kind: 'org_signed_statement' } })).actorType, 'org_member')
   assert.equal(calls[2].url, 'https://api.example/api/v1/proof/org/verify')
 })
+
+test('VirviClient.request rejects relative and protocol-relative paths to protect the Bearer token', async () => {
+  const { f, calls } = fakeFetch([])
+  const v = new VirviClient({ apiKey: 'virvi_k1_secret', baseUrl: 'https://api.example', fetch: f })
+  await assert.rejects(() => v.request('GET', '@evil.example/steal'), /single '\/'/)
+  await assert.rejects(() => v.request('GET', '//evil.example/steal'), /single '\/'/)
+  await assert.rejects(() => v.request('GET', 'api/v1/scenes'), /single '\/'/)
+  assert.equal(calls.length, 0)
+})

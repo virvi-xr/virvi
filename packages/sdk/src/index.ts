@@ -221,6 +221,9 @@ export class VirviClient {
 
   /** Any route (such as '/api/v1/scenes'), for what the typed methods don't cover yet. Throws VirviApiError for a non-2xx answer. */
   async request<T = unknown>(method: Method, path: string, body?: unknown): Promise<T> {
+    if (!path.startsWith('/') || path.startsWith('//')) {
+      throw new Error(`VirviClient path must start with a single '/': ${path}`)
+    }
     const res = await this.f(`${this.base}${path}`, {
       method,
       headers: { authorization: `Bearer ${this.key}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
@@ -505,7 +508,7 @@ export async function verifyWebhook<T = Record<string, unknown>>(
   rawBody: string, signatureHeader: string | null | undefined, secret: string, opts: { toleranceSeconds?: number; now?: Date } = {},
 ): Promise<WebhookPayload<T> | null> {
   if (!signatureHeader || !secret) return null
-  const parts: Record<string, string> = {}
+  const parts: Record<string, string> = Object.create(null)
   for (const segment of signatureHeader.split(',')) {
     const i = segment.indexOf('=')
     if (i <= 0) continue

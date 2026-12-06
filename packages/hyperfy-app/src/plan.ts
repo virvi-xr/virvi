@@ -87,7 +87,9 @@ function vec(v: unknown, fallback: number): Vec3 {
 function externalUrl(click: unknown): string | null {
   if (!click || typeof click !== 'object') return null
   const c = click as Props
-  return c.type === CLICK_EXTERNAL && typeof c.externalLink === 'string' && c.externalLink ? c.externalLink : null
+  if (c.type !== CLICK_EXTERNAL || typeof c.externalLink !== 'string') return null
+  const u = c.externalLink.trim()
+  return /^https?:\/\/\S+$/i.test(u) && !/[\x00-\x1f\x7f]/.test(u) ? u : null
 }
 
 /** The element's click-rule mark (LIV-196), which Virvi puts on the element's clickEvent. */

@@ -155,12 +155,13 @@ describe('planScene', () => {
             inst('a'),
             inst('b', { clickEvent: { type: 1, externalLink: 'https://inst.example/' } }),
             inst('c', { clickEvent: { type: 4, moveTo: { position: v(0, 0, 0) } } }),
+            inst('bad', { clickEvent: { type: 1, externalLink: 'javascript:alert(1)' } }),
           ],
         },
       ],
     })
     const urls = Object.fromEntries(planScene(s).map((i) => [i.key, i.clickUrl]))
-    expect(urls).toEqual({ 'im:a': 'https://el.example/', 'im:b': 'https://inst.example/', 'im:c': null })
+    expect(urls).toEqual({ 'im:a': 'https://el.example/', 'im:b': 'https://inst.example/', 'im:c': null, 'im:bad': null })
   })
 
   it('maps the click actions Hyperfy can run: a link, a sound, a move to a spot (LIV-126)', () => {

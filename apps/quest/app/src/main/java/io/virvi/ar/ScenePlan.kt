@@ -116,10 +116,13 @@ private fun vec(v: JsonElement?, fallback: Double): Vec3 {
   return Vec3(number(o?.get("x")) ?: fallback, number(o?.get("y")) ?: fallback, number(o?.get("z")) ?: fallback)
 }
 
+private val SAFE_HTTP_URL = Regex("^https?://[^\\s\\x00-\\x1f\\x7f]+$", RegexOption.IGNORE_CASE)
+
 private fun externalUrl(click: JsonElement?): String? {
   val c = click.obj() ?: return null
   if (number(c["type"]) != CLICK_EXTERNAL) return null
-  return nonEmptyString(c["externalLink"])
+  val raw = nonEmptyString(c["externalLink"])?.trim() ?: return null
+  return if (SAFE_HTTP_URL.matches(raw)) raw else null
 }
 
 /** An instance's click applies only when it has a type other than NONE; otherwise the element's does. */
