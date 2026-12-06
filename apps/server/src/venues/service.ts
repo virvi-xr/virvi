@@ -22,6 +22,7 @@ import {
   venues,
 } from '../db/schema.js'
 import { liveWindowEnd } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
 import { publishVenueEvent } from '../realtime/bus.js'
 
 export class VenueError extends Error {
@@ -57,13 +58,18 @@ export function computeBlockedRange(startsAt: Date, endsAt: Date, rules: Pick<Ve
   return `[${new Date(from).toISOString()},${new Date(to).toISOString()})`
 }
 
+const MAX_RULE_HOURS = 24 * 365
+const MAX_RULE_MINUTES = 24 * 60 * 7
+
 function assertValidRules(r: VenueRules) {
   for (const k of ['minHours', 'maxHours', 'setupLeadMinutes', 'graceMinutes', 'bufferMinutes'] as const) {
     const v = (r as any)[k]
     if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new VenueError(400, `rules.${k} must be a number >= 0`)
   }
+  if (r.maxHours > MAX_RULE_HOURS) throw new VenueError(400, `rules.maxHours must not exceed ${MAX_RULE_HOURS}`)
   for (const k of ['setupLeadMinutes', 'graceMinutes', 'bufferMinutes'] as const) {
     if (!Number.isInteger(r[k])) throw new VenueError(400, `rules.${k} must be a whole number`)
+    if (r[k] > MAX_RULE_MINUTES) throw new VenueError(400, `rules.${k} must not exceed ${MAX_RULE_MINUTES}`)
   }
   if (r.minHours > r.maxHours) throw new VenueError(400, 'rules.minHours must not exceed rules.maxHours')
 }
@@ -84,6 +90,9 @@ export interface CreateVenueInput {
 
 async function assertRentableInPreset(presetId: string, ids: string[]) {
   if (!ids.length) return
+  if (!ids.every((id) => typeof id === 'string' && isUuid(id))) {
+    throw new VenueError(400, 'rentableElementIds must all belong to the venue default preset')
+  }
   const rows = await db
     .select({ id: sceneElements.id })
     .from(sceneElements)
@@ -93,6 +102,7 @@ async function assertRentableInPreset(presetId: string, ids: string[]) {
 
 export async function createVenue(input: CreateVenueInput) {
   if (!input.name || !input.slug) throw new VenueError(400, 'name and slug are required')
+  if (!isUuid(input.sceneId)) throw new VenueError(404, 'Scene not found')
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, input.sceneId) })
   if (!scene) throw new VenueError(404, 'Scene not found')
   if (!scene.activePresetId) throw new VenueError(400, 'Scene has no active preset to use as the venue default')
@@ -127,6 +137,7 @@ export async function updateVenue(
   id: string,
   patch: Partial<Pick<CreateVenueInput, 'name' | 'description' | 'timezone' | 'rules' | 'rentableElementIds' | 'isListed'>>,
 ) {
+  if (!isUuid(id)) throw new VenueError(404, 'Venue not found')
   const venue = await db.query.venues.findFirst({ where: eq(venues.id, id) })
   if (!venue) throw new VenueError(404, 'Venue not found')
   if (patch.rules !== undefined) assertValidRules({ ...venue.rules, ...patch.rules })
@@ -246,6 +257,7 @@ async function walletForUser(userId: string): Promise<string | null> {
 }
 
 export async function createBooking(input: CreateBookingInput, now = new Date()) {
+  if (!isUuid(input.venueId)) throw new VenueError(404, 'Venue not found')
   const venue = await db.query.venues.findFirst({ where: eq(venues.id, input.venueId) })
   if (!venue) throw new VenueError(404, 'Venue not found')
   if (!input.title) throw new VenueError(400, 'title is required')
@@ -258,6 +270,9 @@ export async function createBooking(input: CreateBookingInput, now = new Date())
     throw new VenueError(400, `Bookings at this venue must be ${venue.rules.minHours}–${venue.rules.maxHours} hours`)
   }
   if (!input.renterUserId && !input.renterWallet) throw new VenueError(400, 'renterUserId or renterWallet is required')
+  if (input.renterUserId !== undefined && !isUuid(input.renterUserId)) {
+    throw new VenueError(400, 'renterUserId must be a valid UUID')
+  }
   const renterWallet = input.renterWallet
     ? normalizeWallet(input.renterWallet)
     : await walletForUser(input.renterUserId!)
@@ -308,6 +323,7 @@ export async function createBooking(input: CreateBookingInput, now = new Date())
 }
 
 export async function getBookingWithVenue(bookingId: string) {
+  if (!isUuid(bookingId)) throw new VenueError(404, 'Booking not found')
   const booking = await db.query.bookings.findFirst({ where: eq(bookings.id, bookingId), with: { venue: true } })
   if (!booking) throw new VenueError(404, 'Booking not found')
   return booking
@@ -415,6 +431,7 @@ export async function addGrant(input: AddGrantInput) {
 }
 
 export async function getGrant(grantId: string) {
+  if (!isUuid(grantId)) throw new VenueError(404, 'Grant not found')
   const grant = await db.query.accessGrants.findFirst({ where: eq(accessGrants.id, grantId) })
   if (!grant) throw new VenueError(404, 'Grant not found')
   return grant
@@ -422,6 +439,7 @@ export async function getGrant(grantId: string) {
 
 export async function updateGrant(grantId: string, patch: { role?: unknown; scopes?: unknown }) {
   const grant = await getGrant(grantId)
+  if (grant.revokedAt) throw new VenueError(409, 'Grant has been revoked')
   let role = grant.role
   if (patch.role !== undefined) {
     if (!isVenueRole(patch.role) || patch.role === 'host') throw new VenueError(400, 'role must be a non-host venue role')
@@ -434,7 +452,8 @@ export async function updateGrant(grantId: string, patch: { role?: unknown; scop
       : patch.role !== undefined
         ? [...VENUE_ROLE_SCOPES[role]]
         : grant.scopes
-  const [updated] = await db.update(accessGrants).set({ role, scopes }).where(eq(accessGrants.id, grantId)).returning()
+  const [updated] = await db.update(accessGrants).set({ role, scopes }).where(and(eq(accessGrants.id, grantId), isNull(accessGrants.revokedAt))).returning()
+  if (!updated) throw new VenueError(409, 'Grant has been revoked')
   await publishVenueEvent({ type: 'grants_changed', sceneId: grant.sceneId })
   return updated
 }
@@ -447,13 +466,15 @@ export async function revokeGrant(grantId: string) {
 }
 
 export async function listGrants(bookingId: string) {
+  if (!isUuid(bookingId)) return []
   return db.select().from(accessGrants).where(and(eq(accessGrants.bookingId, bookingId), isNull(accessGrants.revokedAt)))
 }
 
 export async function bookingsForActor(userId: string, wallet: string | null, now = new Date()) {
+  const lowerWallet = wallet ? wallet.toLowerCase() : null
   const rows = await db.query.accessGrants.findMany({
     where: (g, { and, or, eq, isNull, gt }) =>
-      and(isNull(g.revokedAt), gt(g.validUntil, now), wallet ? or(eq(g.userId, userId), eq(g.walletAddress, wallet)) : eq(g.userId, userId)),
+      and(isNull(g.revokedAt), gt(g.validUntil, now), lowerWallet ? or(eq(g.userId, userId), eq(g.walletAddress, lowerWallet)) : eq(g.userId, userId)),
     with: { booking: { with: { venue: true } } },
   })
   return rows

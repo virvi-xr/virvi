@@ -403,7 +403,8 @@ export function buildMarkerMeshes(markerId: number, diameterMm: number, mounting
 /** Binary STL. */
 export function stl(mesh: Mesh, name = 'Virvi ARC'): Buffer {
   const buf = Buffer.alloc(84 + 50 * mesh.tris.length)
-  buf.write(name.slice(0, 80), 0, 'latin1')
+  const cleanName = name.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/^solid\s/i, 'Virvi ').slice(0, 80)
+  buf.write(cleanName, 0, 'latin1')
   buf.writeUInt32LE(mesh.tris.length, 80)
   mesh.tris.forEach(([a, b, c], i) => {
     const pa = mesh.verts[a]
@@ -470,14 +471,23 @@ const MAX_PLAQUE_ON_LETTER_MM = 196 // 10 mm margins each side; leaves room for 
 const num = (n: number) => String(Math.round(n * 1000) / 1000)
 const pdfText = (s: string) => s.replace(/[\\()]/g, (c) => `\\${c}`)
 
+const MAX_CAPTION_CHARS = 500
+const MAX_CAPTION_LINES = 8
+
 /** Words wrapped to lines of at most 80 characters; anything the page font can't show (outside Latin-1) prints as "?". */
 function wrapCaption(caption: string): string[] {
   const lines: string[] = []
   let line = ''
-  for (const word of caption.replace(/[^\x20-\xff]/g, '?').split(/\s+/).filter(Boolean)) {
-    if (line && line.length + 1 + word.length > 80) { lines.push(line); line = word } else line = line ? `${line} ${word}` : word
+  for (const word of caption.slice(0, MAX_CAPTION_CHARS).replace(/[^\x20-\xff]/g, '?').split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + word.length > 80) {
+      lines.push(line)
+      if (lines.length >= MAX_CAPTION_LINES) return lines
+      line = word
+    } else {
+      line = line ? `${line} ${word}` : word
+    }
   }
-  if (line) lines.push(line)
+  if (line && lines.length < MAX_CAPTION_LINES) lines.push(line)
   return lines
 }
 

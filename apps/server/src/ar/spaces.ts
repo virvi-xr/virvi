@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, sql } from 'drizzle-orm'
 import { RING_DEFAULT_DIAMETER_MM, ringCodeOf, type ArFloorView, type ArMarkerView, type ArSpaceView } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { arFloors, arMarkers, arSpaces } from '../db/schema.js'
@@ -115,15 +115,22 @@ export async function updateFloor(id: string, patch: { name?: string; heightM?: 
 
 /** 'last_floor' when it is the space's only floor; false when the floor does not exist. */
 export async function deleteFloor(id: string): Promise<boolean | 'last_floor'> {
-  const [floor] = await db.select().from(arFloors).where(eq(arFloors.id, id))
-  if (!floor) return false
-  const sceneId = await spaceScene(floor.spaceId)
+  if (!isUuid(id)) return false
+  const [initial] = await db.select({ spaceId: arFloors.spaceId }).from(arFloors).where(eq(arFloors.id, id))
+  if (!initial) return false
+  const sceneId = await spaceScene(initial.spaceId)
   if (!sceneId) return false
-  const [{ n }] = await db.select({ n: count() }).from(arFloors).where(eq(arFloors.spaceId, floor.spaceId))
-  if (n <= 1) return 'last_floor'
-  await db.delete(arFloors).where(eq(arFloors.id, id))
-  await publishSceneTouched(sceneId)
-  return true
+  const result = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`ar-floor:${initial.spaceId}`}))`)
+    const [floor] = await tx.select({ id: arFloors.id }).from(arFloors).where(eq(arFloors.id, id))
+    if (!floor) return false as const
+    const [{ n }] = await tx.select({ n: count() }).from(arFloors).where(eq(arFloors.spaceId, initial.spaceId))
+    if (n <= 1) return 'last_floor' as const
+    await tx.delete(arFloors).where(eq(arFloors.id, id))
+    return true as const
+  })
+  if (result === true) await publishSceneTouched(sceneId)
+  return result
 }
 
 const isUniqueClash = (err: unknown): boolean => {

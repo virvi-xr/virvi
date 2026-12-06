@@ -465,6 +465,7 @@ export async function myRaffleEntries(userId: string) {
 // ── raffle_changed, at most once every 2 s per scene ─────────────────────────
 
 export const RAFFLE_CHANGED_INTERVAL_MS = 2_000
+const MAX_LAST_CHANGED = 5_000
 const lastChanged = new Map<string, number>()
 const pendingChanged = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -478,7 +479,12 @@ export function emitRaffleChanged(sceneId: string): void {
   const wait = Math.max(0, (lastChanged.get(sceneId) ?? 0) + RAFFLE_CHANGED_INTERVAL_MS - Date.now())
   const timer = setTimeout(() => {
     pendingChanged.delete(sceneId)
+    lastChanged.delete(sceneId)
     lastChanged.set(sceneId, Date.now())
+    if (lastChanged.size > MAX_LAST_CHANGED) {
+      const oldest = lastChanged.keys().next().value
+      if (oldest !== undefined) lastChanged.delete(oldest)
+    }
     void publishRaffleChanged(sceneId)
   }, wait)
   timer.unref?.()

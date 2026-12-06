@@ -14,8 +14,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * original an element of that preset was cloned from (booking presets).
  */
 export async function elementsInScene(sceneId: string, ids: string[]): Promise<Set<string>> {
-  const wanted = [...new Set(ids)].filter((id) => UUID.test(id))
   const found = new Set<string>()
+  if (!UUID.test(sceneId)) return found
+  const wanted = [...new Set(ids)].filter((id) => UUID.test(id))
   if (!wanted.length) return found
   const [scene] = await db.select({ presetId: scenes.activePresetId }).from(scenes).where(eq(scenes.id, sceneId))
   if (!scene?.presetId) return found
@@ -64,7 +65,9 @@ export async function recordAdEvents(
       viewerKey,
       verified,
       house: item.house,
-      dwellMs: e.level === 'look' && e.dwellMs !== undefined ? Math.min(Math.round(e.dwellMs), MAX_DWELL_MS) : null,
+      dwellMs: e.level === 'look' && typeof e.dwellMs === 'number' && Number.isFinite(e.dwellMs)
+        ? Math.max(0, Math.min(Math.round(e.dwellMs), MAX_DWELL_MS))
+        : null,
       occurredAt: now,
     })
   }

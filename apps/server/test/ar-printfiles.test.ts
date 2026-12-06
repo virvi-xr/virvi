@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { inflateRawSync } from 'node:zlib'
 import { ringCodeOf, ringPlaqueSizeMm, ringShapes } from '@virvixr/shared'
 import { buildMarkerMeshes, distanceToShape, paperPdf, MARKER_STYLES, screwSpots, stl, threeMf, type Mesh, type Mounting } from '../src/ar/printfiles.js'
+import { deleteFloor } from '../src/ar/spaces.js'
 import { crc32 } from '../src/ar/zip.js'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
@@ -420,5 +421,21 @@ describe('print file download route', () => {
     expect((await app.inject({ method: 'GET', url, headers: as(stranger) })).statusCode).toBe(403)
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401)
     expect((await app.inject({ method: 'GET', url: `/api/ar/markers/00000000-0000-4000-8000-000000000000/files?format=svg`, headers: as(s.owner) })).statusCode).toBe(404)
+  })
+
+  it('bounds huge PDF captions, sanitizes STL headers, and rejects non-UUID floor deletes cleanly', async () => {
+    const hugeCaption = 'word '.repeat(500)
+    const pdf = paperPdf(ID, 120, 'normal', hugeCaption).toString('latin1')
+    const tjLines = pdf.split('\n').filter((l) => l.includes(') Tj ET'))
+    // Header + 4 instruction lines + 100mm + code + at most 8 caption lines
+    expect(tjLines.length).toBeLessThanOrEqual(15)
+
+    const { base } = buildMarkerMeshes(ID, 120)
+    const binaryStl = stl(base, 'solid fake\r\nheader')
+    const header = binaryStl.subarray(0, 80).toString('latin1')
+    expect(header.startsWith('solid ')).toBe(false)
+    expect(/[\r\n]/.test(header)).toBe(false)
+
+    expect(await deleteFloor('not-a-uuid')).toBe(false)
   })
 })

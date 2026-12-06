@@ -249,4 +249,18 @@ describe('/api/ads/serve and /api/ads/events', () => {
     expect(Object.fromEntries(rows.map((r) => [r.level, r.dwellMs]))).toEqual({ look: 1500, screen: null })
     expect(rows.every((r) => r.viewerKey === adViewerKey(scene.id, viewer.wallet) && r.verified)).toBe(true)
   })
+
+  it('clamps negative dwellMs to 0 and drops NaN dwellMs as null', async () => {
+    const { scene, preset } = await boundScene()
+    const el = await createElement(preset.id, { type: 'ad_space', properties: { shape: '1:1', formats: 'both' } })
+    const house = await mkAd('house')
+    await recordAdEvents(scene.id, { wallet: '0x00000000000000000000000000000000000000a2', isGuest: false, sessionId: 's1' }, [
+      { adId: house.ad.id, elementId: el.id, level: 'look', t: 1, dwellMs: -5000 },
+    ], NOW)
+    await recordAdEvents(scene.id, { wallet: '0x00000000000000000000000000000000000000a3', isGuest: false, sessionId: 's2' }, [
+      { adId: house.ad.id, elementId: el.id, level: 'look', t: 1, dwellMs: Number.NaN },
+    ], NOW)
+    const rows = await db.select().from(adEvents)
+    expect(rows.map((r) => r.dwellMs).sort((a, b) => (a ?? -1) - (b ?? -1))).toEqual([null, 0])
+  })
 })

@@ -4,6 +4,7 @@ import { db } from '../src/db/connection.js'
 import { eventSceneLinks, sceneDeployments } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
+import { addGrant, createBooking, createVenue, getBookingWithVenue, getGrant, listGrants, revokeGrant, updateGrant, updateVenue } from '../src/venues/service.js'
 
 const H = 3_600_000
 const as = (u: any) => ({ authorization: `Bearer ${tokenFor(u)}` })
@@ -131,5 +132,40 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
       },
     })
     expect(res.statusCode).toBe(404)
+  })
+
+  it('rejects non-UUID ids, extreme venue rules, and updates to revoked grants cleanly', async () => {
+    await expect(createVenue({ sceneId: 'not-a-uuid', name: 'X', slug: 'x' })).rejects.toMatchObject({ status: 404 })
+    await expect(updateVenue('not-a-uuid', { name: 'Y' })).rejects.toMatchObject({ status: 404 })
+    await expect(getBookingWithVenue('not-a-uuid')).rejects.toMatchObject({ status: 404 })
+    await expect(getGrant('not-a-uuid')).rejects.toMatchObject({ status: 404 })
+    expect(await listGrants('not-a-uuid')).toEqual([])
+
+    const admin = await createUser({ role: 'admin' })
+    const { scene } = await createScene(admin, 'Rules Check')
+    await expect(
+      createVenue({ sceneId: scene.id, name: 'Overflow', slug: 'overflow', rules: { setupLeadMinutes: 1_000_000 } }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      createVenue({ sceneId: scene.id, name: 'BadIds', slug: 'bad-ids', rentableElementIds: ['not-a-uuid'] }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    const { venue } = await createListedVenue(true)
+    const { booking } = await createBooking({
+      venueId: venue.id,
+      renterWallet: '0x00000000000000000000000000000000000000a1',
+      title: 'Test Booking',
+      startsAt: new Date(Date.now() + 24 * H),
+      endsAt: new Date(Date.now() + 26 * H),
+      createdByUserId: admin.id,
+    })
+    const crew = await addGrant({
+      bookingId: booking.id,
+      walletAddress: '0x00000000000000000000000000000000000000b2',
+      role: 'vj',
+      grantedByUserId: admin.id,
+    })
+    await revokeGrant(crew.id)
+    await expect(updateGrant(crew.id, { role: 'lighting' })).rejects.toMatchObject({ status: 409 })
   })
 })

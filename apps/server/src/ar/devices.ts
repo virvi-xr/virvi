@@ -376,16 +376,35 @@ export async function deviceActive(deviceId: string, now = new Date()): Promise<
 
 // Per-device answer for the auth middleware, kept for 10 s; revoking or ending on this process drops the entry.
 const LIVE_CACHE_MS = 10_000
+const LIVE_CACHE_MAX = 10_000
 const liveCache = new Map<string, { live: boolean; until: number }>()
 /** Bumped by every revoke or end: a read that started before one may have seen the row still live, so it isn't cached. */
 let revokeGeneration = 0
 
+function pruneLiveCache(nowMs: number): void {
+  if (liveCache.size < LIVE_CACHE_MAX) return
+  for (const [k, v] of liveCache) {
+    if (v.until <= nowMs) liveCache.delete(k)
+  }
+  while (liveCache.size >= LIVE_CACHE_MAX) {
+    const oldest = liveCache.keys().next().value
+    if (oldest === undefined) break
+    liveCache.delete(oldest)
+  }
+}
+
 /** `read` is the database check (a seam for tests). */
 export async function deviceLive(deviceId: string, read: (id: string) => Promise<boolean> = deviceActive): Promise<boolean> {
+  const nowMs = Date.now()
   const hit = liveCache.get(deviceId)
-  if (hit && hit.until > Date.now()) return hit.live
+  if (hit && hit.until > nowMs) return hit.live
+  if (hit) liveCache.delete(deviceId)
   const generation = revokeGeneration
   const live = await read(deviceId)
-  if (generation === revokeGeneration) liveCache.set(deviceId, { live, until: Date.now() + LIVE_CACHE_MS })
+  if (generation === revokeGeneration) {
+    const at = Date.now()
+    pruneLiveCache(at)
+    liveCache.set(deviceId, { live, until: at + LIVE_CACHE_MS })
+  }
   return live
 }
