@@ -51,13 +51,14 @@ describe('Welcome Back apology invites & 2-year Scale redemption', () => {
       url: `/api/welcome-back/${created.code.toLowerCase()}`,
     })
     expect(previewRes.statusCode).toBe(200)
+    expect(previewRes.headers['cache-control']).toBe('private, no-store')
     const preview = previewRes.json().invite
     expect(preview.recipientName).toBe('Alex Rivera')
     expect(preview.recipientOrg).toBe('Neon Studios')
     expect(preview.status).toBe('active')
     expect(preview.recipientEmail).toBeUndefined()
 
-    // QR SVG endpoint returns valid SVG for admin
+    // QR SVG endpoint returns valid SVG for admin with private no-store caching
     const qrRes = await app.inject({
       method: 'GET',
       url: `/api/admin/welcome-back/${created.id}/qr.svg`,
@@ -65,6 +66,7 @@ describe('Welcome Back apology invites & 2-year Scale redemption', () => {
     })
     expect(qrRes.statusCode).toBe(200)
     expect(qrRes.headers['content-type']).toContain('image/svg+xml')
+    expect(qrRes.headers['cache-control']).toBe('private, no-store')
     expect(qrRes.body).toContain('<svg')
 
     // Client creates account and redeems code
@@ -77,6 +79,7 @@ describe('Welcome Back apology invites & 2-year Scale redemption', () => {
       headers: { authorization: clientAuth },
     })
     expect(redeemRes.statusCode).toBe(200)
+    expect(redeemRes.headers['cache-control']).toBe('private, no-store')
     const redeemed = redeemRes.json()
     expect(redeemed.ok).toBe(true)
     expect(redeemed.alreadyRedeemedByMe).toBe(false)

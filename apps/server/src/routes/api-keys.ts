@@ -38,12 +38,15 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
 
   app.post<{ Body: CreateKeyBody }>(
     '/api/keys',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { name, orgId, expiresAt } = request.body
-      const access = request.body.access ?? 'full'
+      const body = (request.body ?? {}) as Partial<CreateKeyBody>
+      const rawName = body.name
+      const orgId = body.orgId
+      const expiresAt = body.expiresAt
+      const access = body.access ?? 'full'
       if (access !== 'read' && access !== 'full') return reply.status(400).send({ error: "access must be 'read' or 'full'" })
-      const rawScenes = request.body.sceneIds
+      const rawScenes = body.sceneIds
       let sceneIds: string[] = []
       if (rawScenes !== undefined) {
         if (!Array.isArray(rawScenes) || rawScenes.length > 50 || !rawScenes.every((x) => typeof x === 'string' && UUID.test(x))) {
@@ -60,11 +63,27 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'API keys cannot create API keys' })
       }
 
-      if (!name) {
-        return reply.status(400).send({ error: 'name is required' })
+      const name = typeof rawName === 'string' ? rawName.trim() : ''
+      if (!name || name.length > 120) {
+        return reply.status(400).send({ error: 'name is required (1–120 characters)' })
       }
 
-      if (orgId) {
+      let parsedExpiresAt: Date | null = null
+      if (expiresAt !== undefined && expiresAt !== null && expiresAt !== '') {
+        if (typeof expiresAt !== 'string') {
+          return reply.status(400).send({ error: 'expiresAt must be an ISO date string' })
+        }
+        const dt = new Date(expiresAt)
+        if (Number.isNaN(dt.getTime()) || dt.getTime() <= Date.now()) {
+          return reply.status(400).send({ error: 'expiresAt must be a valid future date' })
+        }
+        parsedExpiresAt = dt
+      }
+
+      if (orgId !== undefined && orgId !== null && orgId !== '') {
+        if (typeof orgId !== 'string' || !UUID.test(orgId)) {
+          return reply.status(400).send({ error: 'Not a member of that organization' })
+        }
         const [member] = await db
           .select({ id: orgMembers.userId })
           .from(orgMembers)
@@ -75,21 +94,25 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
 
       const { apiKey, rawKey } = await issueApiKey({
         userId: request.user.id,
-        orgId: orgId ?? (await liveOrg(request.user.orgId)),
+        orgId: (typeof orgId === 'string' && orgId) ? orgId : (await liveOrg(request.user.orgId)),
         name, access, sceneIds,
-        expiresAt: expiresAt ? new Date(expiresAt) : null,
+        expiresAt: parsedExpiresAt,
       })
 
-      return reply.status(201).send({
-        id: apiKey.id,
-        name: apiKey.name,
-        key: rawKey, // returned ONCE — not stored
-        keyPrefix: apiKey.keyPrefix,
-        expiresAt: apiKey.expiresAt,
-        createdAt: apiKey.createdAt,
-        access,
-        sceneIds,
-      })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send({
+          id: apiKey.id,
+          name: apiKey.name,
+          key: rawKey, // returned ONCE — not stored
+          keyPrefix: apiKey.keyPrefix,
+          expiresAt: apiKey.expiresAt,
+          createdAt: apiKey.createdAt,
+          access,
+          sceneIds,
+        })
     },
   )
 
@@ -120,6 +143,7 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
   // ── GET /api/keys/:keyId/calls — a key's recent MCP tool calls (LIV-170) ──
 
   app.get<{ Params: { keyId: string } }>('/api/keys/:keyId/calls', { preHandler: [authenticate] }, async (request, reply) => {
+    if (!UUID.test(request.params.keyId)) return reply.status(404).send({ error: 'API key not found' })
     const calls = await callsOfKey(request.user.id, request.params.keyId)
     if (!calls) return reply.status(404).send({ error: 'API key not found' })
     return reply.send({ calls })
@@ -132,6 +156,7 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { keyId } = request.params
+      if (!UUID.test(keyId)) return reply.status(404).send({ error: 'API key not found' })
 
       const [deleted] = await db
         .delete(apiKeys)

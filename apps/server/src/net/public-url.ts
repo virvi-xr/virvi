@@ -90,6 +90,18 @@ export function isPrivateAddress(ip: string): boolean {
   return true // not an address we can classify
 }
 
+export function isPrivateHostname(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local') ||
+    host.endsWith('.home.arpa') ||
+    host.endsWith('.lan')
+  )
+}
+
 export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = {}): Promise<URL> {
   let parsed: URL
   try {
@@ -103,14 +115,7 @@ export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = 
   if (opts.allowPrivate) return parsed
 
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.local') ||
-    host.endsWith('.home.arpa') ||
-    host.endsWith('.lan')
-  ) {
+  if (isPrivateHostname(host)) {
     throw new UnsafeUrlError('Host is not public')
   }
 

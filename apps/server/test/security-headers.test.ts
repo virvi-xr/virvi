@@ -58,6 +58,7 @@ describe('global HTTP security headers', () => {
       '/auth/callback?code=oauth&state=123',
       '/app-signed-in?code=one-time',
       '/welcome-back?code=VIP123',
+      '/vip?code=VIP-ALEX-1234',
       '/pair/ABCD1234',
       '/u/upload-code',
       '/studio/invite/secret-token',
@@ -122,6 +123,12 @@ describe('global HTTP security headers', () => {
     expect(redactPairingCode('/api/v1/contracts/vaults/public/secretVaultTok456')).toBe('/api/v1/contracts/vaults/public/:token')
     expect(redactPairingCode('/contracts/share?t=secretTok123&view=1')).toBe('/contracts/share?t=:token&view=1')
     expect(redactPairingCode('/contracts/vault/?x=1&t=secretVaultTok456')).toBe('/contracts/vault/?x=1&t=:token')
+
+    // Welcome-back & Summit VIP redemption codes are redacted from server access logs
+    expect(redactPairingCode('/api/welcome-back/WB-ALEX-1234')).toBe('/api/welcome-back/:code')
+    expect(redactPairingCode('/api/v1/welcome-back/VIP-ALEX-1234/redeem')).toBe('/api/v1/welcome-back/:code/redeem')
+    expect(redactPairingCode('/welcome-back?code=WB-ALEX-1234&utm=mail')).toBe('/welcome-back?code=:code&utm=mail')
+    expect(redactPairingCode('/vip/?ref=card&code=VIP-ALEX-1234')).toBe('/vip/?ref=card&code=:code')
   })
 
   it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {

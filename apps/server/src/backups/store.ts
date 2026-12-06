@@ -14,7 +14,7 @@ import https from 'node:https'
 import http from 'node:http'
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { config } from '../config.js'
-import { isPrivateAddress } from '../net/public-url.js'
+import { isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
 
 export class BackupError extends Error {
   constructor(public code: string, message: string) { super(message) }
@@ -66,9 +66,11 @@ export function checkTarget(t: Partial<Record<keyof BackupTarget, unknown>>): Om
   const plainHttp = endpoint.protocol === 'http:' && config.mode !== 'cloud'
   if (endpoint.protocol !== 'https:' && !plainHttp) throw new BackupError('bad_endpoint', 'The storage address must start with https://.')
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new BackupError('bad_endpoint', 'Enter only the storage address, with no name, password or query in it.')
-  // A typed-in address skips the connect-time lookup, so it's checked here
+  // A typed-in private IP or reserved local/internal hostname is refused up front before any connect attempt
   const host = endpoint.hostname.replace(/^\[|\]$/g, '')
-  if (config.mode === 'cloud' && isIP(host) && isPrivateAddress(host)) throw new BackupError('private_address', "That storage address isn't on the public internet.")
+  if (config.mode === 'cloud' && (isPrivateHostname(host) || (isIP(host) && isPrivateAddress(host)))) {
+    throw new BackupError('private_address', "That storage address isn't on the public internet.")
+  }
   const bucket = s(t.bucket).toLowerCase()
   if (!BUCKET.test(bucket)) throw new BackupError('bad_bucket', 'Enter the bucket name: 3 to 63 lowercase letters, numbers, dots and dashes.')
   const region = s(t.region).toLowerCase() || 'auto'

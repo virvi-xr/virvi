@@ -140,7 +140,7 @@ export default async function hookRoutes(app: FastifyInstance) {
   // ── POST /hook/register ─────────────────────────────────────────────────
   // Requires owner / full-access JWT or scene-scoped virvi_ API key (LIV-258),
   // preventing unauthenticated callers from filling a scene's 20 callback slots.
-  app.post('/hook/register', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post('/hook/register', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const body = request.body as {
       sceneId: string
       elementId?: string
@@ -240,7 +240,7 @@ export default async function hookRoutes(app: FastifyInstance) {
   })
 
   // ── GET /hook/config ────────────────────────────────────────────────────
-  app.get('/hook/config', async (request, reply) => {
+  app.get('/hook/config', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const query = request.query as {
       sceneId?: string
       elementId?: string
@@ -257,7 +257,7 @@ export default async function hookRoutes(app: FastifyInstance) {
   })
 
   // ── GET /hook/scene ─────────────────────────────────────────────────────
-  app.get('/hook/scene', async (request, reply) => {
+  app.get('/hook/scene', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const query = request.query as { sceneId?: string }
 
     if (!query.sceneId) {

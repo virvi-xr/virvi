@@ -149,6 +149,9 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/contracts\/(?:share|vault)\/?\?(?:[^#]*&)?t=)[^&#]*/, '$1:token')
     // Companion phone-to-world bearer upload codes (/u/<code> and /api/upload/<code>/...)
     .replace(/^(\/(?:api\/(?:v1\/)?upload|u)\/)[^/?#]+/, '$1:code')
+    // Welcome-back & Summit VIP redemption codes in API paths and web query strings
+    .replace(/^(\/api\/(?:v1\/)?welcome-back\/)[^/?#]+/, '$1:code')
+    .replace(/^(\/(?:welcome-back|vip)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

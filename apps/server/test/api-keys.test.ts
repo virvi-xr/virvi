@@ -60,4 +60,23 @@ describe('api keys', () => {
     const viaKey = await app.inject({ method: 'GET', url: '/api/scenes', headers: { authorization: `Bearer ${rawKey}` } })
     expect(viaKey.json().scenes.map((s: any) => s.id)).toContain(scene.id)
   })
+
+  it('sets no-store headers on raw key issuance, validates inputs, and returns 404 for malformed key IDs', async () => {
+    const u = await createUser()
+    const headers = { authorization: `Bearer ${tokenFor(u)}` }
+
+    const ok = await create(headers, { name: 'CI deploy key', expiresAt: new Date(Date.now() + 86_400_000).toISOString() })
+    expect(ok.statusCode).toBe(201)
+    expect(ok.headers['cache-control']).toBe('no-store')
+    expect(ok.headers['pragma']).toBe('no-cache')
+
+    expect((await create(headers, { name: '   ' })).statusCode).toBe(400)
+    expect((await create(headers, { name: 'x'.repeat(121) })).statusCode).toBe(400)
+    expect((await create(headers, { name: 'bad-date', expiresAt: 'not-a-date' })).statusCode).toBe(400)
+    expect((await create(headers, { name: 'past-date', expiresAt: new Date(Date.now() - 60_000).toISOString() })).statusCode).toBe(400)
+    expect((await create(headers, { name: 'bad-org', orgId: 'not-a-uuid' })).statusCode).toBe(400)
+
+    expect((await app.inject({ method: 'DELETE', url: '/api/keys/not-a-uuid', headers })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/api/keys/not-a-uuid/calls', headers })).statusCode).toBe(404)
+  })
 })

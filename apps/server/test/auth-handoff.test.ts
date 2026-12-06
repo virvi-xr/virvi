@@ -28,6 +28,8 @@ describe('in-world sign-in hand-off', () => {
     const before = Date.now()
     const res = await createCode(tokenFor(user))
     expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(res.headers['pragma']).toBe('no-cache')
     const { code, expiresAt } = res.json()
     expect(typeof code).toBe('string')
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -45,6 +47,8 @@ describe('in-world sign-in hand-off', () => {
 
     const ok = await exchange({ code })
     expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('no-store')
+    expect(ok.headers['pragma']).toBe('no-cache')
     const body = ok.json()
     expect(body.user).toMatchObject({ id: user.id, role: user.role })
     const claims = app.jwt.verify<Record<string, unknown>>(body.accessToken)

@@ -135,7 +135,10 @@ export default async function arSpaceRoutes(app: FastifyInstance) {
   })
 
   /** Print files for a marker: STL parts, the two-filament 3MF, the paper PDF or the SVG. Mounting shapes the base (STL base and 3MF). Style (normal or inverted) recolours the PDF and 3MF; the SVG and STLs are the same either way. */
-  app.get<{ Params: { id: string }; Querystring: { format?: unknown; mounting?: unknown; style?: unknown } }>('/api/ar/markers/:id/files', cfg(fromMarker), async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { format?: unknown; mounting?: unknown; style?: unknown } }>(
+    '/api/ar/markers/:id/files',
+    { preHandler: [authenticate], config: { scenePass: { sceneFrom: fromMarker }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     if (!(await guard(request, reply, fromMarker))) return
     const { format, mounting = 'none', style = 'normal' } = request.query
     if (!isFileFormat(format) || !MOUNTINGS.includes(mounting as Mounting) || !MARKER_STYLES.includes(style as MarkerStyle)) return bad(reply)
@@ -159,10 +162,11 @@ export default async function arSpaceRoutes(app: FastifyInstance) {
       body = format === '3mf' ? threeMf(base, raised, style as MarkerStyle) : stl(format === 'stl-base' ? base : raised, `Virvi ARC ${marker.code} ${format === 'stl-base' ? 'base' : 'raised'}`)
     }
     const { ext, type } = FILE_FORMATS[format]
+    const safeCode = marker.code.replace(/[^A-Za-z0-9_-]/g, '') || 'marker'
     const suffix = (format === 'stl-base' ? '-base' : format === 'stl-raised' ? '-raised' : '') + (style === 'inverted' && format !== 'svg' ? '-inverted' : '')
     return reply
       .header('content-type', type)
-      .header('content-disposition', `attachment; filename="virvi-arc-${marker.code}-${diameterMm}mm${suffix}.${ext}"`)
+      .header('content-disposition', `attachment; filename="virvi-arc-${safeCode}-${diameterMm}mm${suffix}.${ext}"`)
       .send(body)
   })
 }

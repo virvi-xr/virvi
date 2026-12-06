@@ -55,6 +55,7 @@ const SENSITIVE_REFERRER_PREFIXES = [
   '/auth/callback',
   '/app-signed-in',
   '/welcome-back',
+  '/vip',
   '/pair',
   '/u',
   '/studio/invite',

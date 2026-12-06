@@ -197,7 +197,9 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         hasStripeSubscription = Boolean(sub?.stripeSubscriptionId && sub.status !== 'canceled')
       }
 
-      return reply.send({ invite: toPublicInvite(row, viewerUserId, hasStripeSubscription) })
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .send({ invite: toPublicInvite(row, viewerUserId, hasStripeSubscription) })
     },
   )
 
@@ -306,7 +308,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
 
       if (result.kind === 'already_mine') {
         const hasStripe = Boolean(result.sub?.stripeSubscriptionId && result.sub.status !== 'canceled')
-        return reply.send({
+        return reply.header('Cache-Control', 'private, no-store').send({
           ok: true,
           alreadyRedeemedByMe: true,
           invite: toPublicInvite(result.invite, userId, hasStripe),
@@ -319,7 +321,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         })
       }
 
-      return reply.send({
+      return reply.header('Cache-Control', 'private, no-store').send({
         ok: true,
         alreadyRedeemedByMe: false,
         invite: toPublicInvite(result.invite, userId, result.hasStripeSubscription),
@@ -344,7 +346,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
     }
   }>(
     '/api/welcome-back/:code/rsvp',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const code = normalizeInviteCode(request.params.code)
       if (!code) return reply.status(404).send({ error: 'not_found' })
@@ -893,7 +895,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       })
       return reply
         .header('Content-Type', 'image/svg+xml; charset=utf-8')
-        .header('Cache-Control', 'private, max-age=3600')
+        .header('Cache-Control', 'private, no-store')
         .send(svg)
     },
   )

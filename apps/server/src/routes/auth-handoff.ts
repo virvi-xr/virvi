@@ -76,7 +76,10 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
         passExpiresAt: scene ? new Date(((request.user as { exp?: number }).exp ?? 0) * 1000) : null,
       })
     })
-    return reply.send({ code, expiresAt: expiresAt.toISOString() })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ code, expiresAt: expiresAt.toISOString() })
   })
 
   // The Virvi app's sign-in: the website (signed in with any method, wallet or not) makes a 60 s code the iPhone app
@@ -98,10 +101,14 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
       // The app's session signs in the way this one did, and carries no wallet claim: never more than this session had.
       await tx.insert(authHandoffCodes).values({ codeHash: hashCode(code), userId: actor.userId!, wallet: null, expiresAt, kind: 'app', signInMethod: request.user.am ?? 'unknown' })
     })
-    return reply.send({ code, expiresAt: expiresAt.toISOString() })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ code, expiresAt: expiresAt.toISOString() })
   })
 
   app.post<{ Body: { code?: unknown } }>('/api/auth/handoff/exchange', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
     const limit = limiter.take(`handoff-exchange:${request.ip}`, 1, EXCHANGE_LIMIT.capacity, EXCHANGE_LIMIT.refillPerSec)
     if (!limit.ok) return reply.status(429).send({ error: 'rate_limited', retryAfter: Math.ceil(limit.retryAfterMs / 1000) })
 
