@@ -87,6 +87,7 @@ export function HowBeatsWork() {
 
         <p className="mt-16 flex flex-wrap gap-x-6 gap-y-2 text-sm">
           <a href="/beat/" className={link}>Check a wallet’s BEATs</a>
+          <a href="/beat/custom/" className={link}>Custom BEATs (your own contract)</a>
           <a href="/about/" className={link}>About Virvi</a>
           <a href="mailto:support@virvi.io" className={link}>support@virvi.io</a>
         </p>

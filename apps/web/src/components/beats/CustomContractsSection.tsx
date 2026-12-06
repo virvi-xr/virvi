@@ -428,7 +428,10 @@ export function CustomContractsSection() {
             <p className="mt-1 text-xs leading-relaxed text-gray-300">
               Bring your own ERC-1155 or ERC-721 contract (like an event pass, attendance badge, or branded collection) so
               visitors can collect it automatically in your scenes just like a Virvi BEAT. Virvi inspects your contract
-              on-chain, automatically compensates for missing BEAT safety traits, and never holds owner keys.
+              on-chain, automatically compensates for missing BEAT safety traits, and never holds owner keys.{' '}
+              <a href="/beat/custom/" className="text-cyan-400 underline-offset-2 hover:underline">
+                Why use the BEAT template? Read the Custom BEATs guide →
+              </a>
             </p>
           </div>
           {data?.virviMinterAddress && (

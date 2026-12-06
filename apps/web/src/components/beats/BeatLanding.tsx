@@ -55,6 +55,11 @@ export function BeatLanding() {
               long after the lights go down: the night they met their people, the show they almost missed, the room
               they’ll still talk about years from now. It’s free for your guests, always.
             </p>
+            <p className="mt-4">
+              <a href="/beat/custom/" className="text-sm text-[var(--bw-cyan)] underline-offset-4 hover:underline">
+                Want your own brand name &amp; contract? See how Custom BEATs work →
+              </a>
+            </p>
           </div>
           <a href={signinPath('/beats/new')} className="shrink-0 rounded-full bg-[var(--bw-pink)] px-6 py-3 text-sm font-semibold text-[var(--bw-night)] hover:brightness-110">
             Create a BEAT
@@ -66,6 +71,7 @@ export function BeatLanding() {
       <footer className="mx-auto flex max-w-5xl flex-wrap gap-x-6 gap-y-2 px-4 pb-10 sm:px-6">
         <span className="mr-auto text-sm text-[var(--bw-dim)]">© {new Date().getFullYear()} Livication LLC</span>
         <a href="/beat/how-it-works/" className={quiet}>How BEATs work</a>
+        <a href="/beat/custom/" className={quiet}>Custom BEATs</a>
         <a href="/about/" className={quiet}>About Virvi</a>
         <a href="https://discord.gg/cMAK5YCtSk" className={quiet}>Discord</a>
         <a href="/transparency/" className={quiet}>Check the contract</a>
