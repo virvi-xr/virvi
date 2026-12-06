@@ -39,6 +39,10 @@ function transferKey(request: FastifyRequest): { txHash: string; logIndex: numbe
 
 
 export default async function adminStudioRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   // Admins only (the database's role: src/auth/admin.ts): the Studio admin page
   const admin = { preHandler: [authenticate, requireAdmin] }
 
@@ -324,7 +328,7 @@ export default async function adminStudioRoutes(app: FastifyInstance) {
     const b = (request.body ?? {}) as Record<string, unknown>
     const expiresAt = b.expiresAt === undefined || b.expiresAt === null ? null : typeof b.expiresAt === 'string' ? new Date(b.expiresAt) : undefined
     const note = b.note === undefined || b.note === null ? null : typeof b.note === 'string' ? b.note : undefined
-    if (typeof b.prompts !== 'number' || typeof b.finalizes !== 'number' || typeof b.maxUses !== 'number' || expiresAt === undefined || note === undefined || (expiresAt && isNaN(expiresAt.getTime()))) {
+    if (typeof b.prompts !== 'number' || typeof b.finalizes !== 'number' || typeof b.maxUses !== 'number' || expiresAt === undefined || note === undefined || (note && note.length > MAX_NOTE) || (expiresAt && isNaN(expiresAt.getTime()))) {
       return reply.status(400).send({ error: 'invalid' })
     }
     try {

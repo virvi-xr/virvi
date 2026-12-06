@@ -26,6 +26,10 @@ async function allowed(request: FastifyRequest, reply: FastifyReply, sceneId: st
 
 export default async function sceneCodeRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/code', async (request, reply) => {
     if (!(await allowed(request, reply, request.params.sceneId))) return

@@ -33,7 +33,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string }; Querystring: PreviewQuery }>(
     '/api/room-scans/:id/preview.glb',
     // A trial previews its own scans in the wizard (nothing is stored); making or placing a room set needs an account
-    { preHandler: [authenticate], config: { trial: true } },
+    { preHandler: [authenticate], config: { trial: true, rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const scan = isUuid(request.params.id) ? await loadOwnedScan(request.user.id, request.params.id) : null
       if (!scan) return reply.status(404).send({ error: 'not_found' })
@@ -43,6 +43,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
         const out = await generateRoomSet(scan.layout, options, [])
         return reply
           .header('content-type', 'model/gltf-binary')
+          .header('x-content-type-options', 'nosniff')
           .header('cache-control', 'private, no-store')
           .header('x-triangles', String(out.triangles))
           .header('access-control-expose-headers', 'X-Triangles')
@@ -55,7 +56,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { scanId?: unknown; name?: unknown; options?: unknown } }>(
     '/api/room-sets/asset',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { scanId, name, options } = request.body ?? {}
       if (typeof name !== 'string' || name.trim().length < 1 || name.length > 120) {
@@ -84,7 +85,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { id: string }; Body: { options?: unknown; nudges?: unknown; snap?: unknown } }>(
     '/api/room-sets/:id',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
       const { options, nudges, snap } = request.body ?? {}

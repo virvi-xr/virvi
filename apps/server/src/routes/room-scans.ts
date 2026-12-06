@@ -61,7 +61,7 @@ export default async function roomScanRoutes(app: FastifyInstance) {
   // The headset's pass is bound to its space's scene, so the resolver accepts the pass's own scene.
   app.post<{ Body: { name?: unknown; layout?: unknown } }>(
     '/api/ar/room-scans',
-    { bodyLimit: ROOM_SCAN_BODY_LIMIT, preHandler: [authenticate], config: { scenePass: { ar: true, sceneFrom: boundScene } } },
+    { bodyLimit: ROOM_SCAN_BODY_LIMIT, preHandler: [authenticate], config: { scenePass: { ar: true, sceneFrom: boundScene }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { name, layout } = request.body ?? {}
       if (typeof name !== 'string' || name.length < 1 || name.length > 120) {
@@ -93,9 +93,9 @@ export default async function roomScanRoutes(app: FastifyInstance) {
     },
   )
 
-  app.get('/api/room-scans', { preHandler: [authenticate], config: { trial: true } }, async (request) => {
+  app.get('/api/room-scans', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
     const rows = await db.select().from(roomScans).where(eq(roomScans.userId, request.user.id)).orderBy(desc(roomScans.createdAt), desc(roomScans.id))
-    return {
+    return reply.header('Cache-Control', 'private, no-store').send({
       scans: rows.map((s) => ({
         id: s.id,
         name: s.name,
@@ -105,14 +105,14 @@ export default async function roomScanRoutes(app: FastifyInstance) {
         plot: s.plot ?? plotForLayout(s.layout),
         createdAt: s.createdAt,
       })),
-    }
+    })
   })
 
   app.get<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
     if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     const [scan] = await db.select().from(roomScans).where(and(eq(roomScans.id, request.params.id), eq(roomScans.userId, request.user.id)))
     if (!scan) return reply.status(404).send({ error: 'not_found' })
-    return { scan }
+    return reply.header('Cache-Control', 'private, no-store').send({ scan })
   })
 
   app.delete<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {

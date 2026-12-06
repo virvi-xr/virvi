@@ -157,13 +157,15 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
     return reply.send({ item: await getSceneLibraryItem(sceneId, id) })
   })
 
-  app.post<{ Params: { sceneId: string }; Body: { filename?: string; contentType?: string; data?: string } }>(
+  app.post<{ Params: { sceneId: string }; Body: { filename?: unknown; contentType?: unknown; data?: unknown } }>(
     '/api/scenes/:sceneId/library/upload',
-    { config: { scenePass: { sceneFrom: fromParam('sceneId') } } },
+    { config: { scenePass: { sceneFrom: fromParam('sceneId') }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { sceneId } = request.params
       const { filename, contentType, data } = request.body ?? {}
-      if (!filename || !contentType || !data) return reply.status(400).send({ error: 'filename, contentType and data are required' })
+      if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {
+        return reply.status(400).send({ error: 'filename, contentType and data are required' })
+      }
       const dest = await uploadDestination(actorFromClaims(request.user), sceneId)
       if (!dest) return reply.status(403).send({ error: 'forbidden' })
       const file = { filename, contentType, data: Buffer.from(data, 'base64') }
