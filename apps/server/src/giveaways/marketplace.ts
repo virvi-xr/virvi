@@ -42,7 +42,18 @@ export function setCreatorItemsFetchForTests(f: typeof fetch | null): void {
 }
 
 const cleanName = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX)
-const httpsUrl = (v: unknown) => (typeof v === 'string' && /^https:\/\//.test(v) ? v : null)
+const httpsUrl = (v: unknown): string | null => {
+  if (typeof v !== 'string') return null
+  const t = v.trim()
+  if (!t || t.length > 2048 || /[\x00-\x1f\x7f\s]/.test(t) || !t.startsWith('https://')) return null
+  try {
+    const u = new URL(t)
+    if (u.protocol !== 'https:' || u.username || u.password) return null
+    return t
+  } catch {
+    return null
+  }
+}
 
 const down = () => new GiveawayError(502, 'marketplace_down', "The Decentraland Marketplace isn't answering. Try again in a minute.")
 
@@ -177,8 +188,15 @@ async function walletItems(chain: GiveawayChain, wallet: string, now: number): P
   const hit = cache.get(key)
   if (hit && now - hit.at < CACHE_MS) return hit.items
   const items = (await Promise.all([...CATEGORIES.map((c) => fetchAll(chain, { creator: wallet }, c)), minterItems(chain, wallet)])).flat()
-  // Old entries go once the cache grows, so it stays about as big as a minute of lookups
-  if (cache.size >= 1000) for (const [k, v] of cache) if (now - v.at >= CACHE_MS) cache.delete(k)
+  // Old entries go once the cache grows; enforce a hard ceiling via FIFO eviction under bursts
+  if (cache.size >= 1000) {
+    for (const [k, v] of cache) if (now - v.at >= CACHE_MS) cache.delete(k)
+    while (cache.size >= 1000) {
+      const oldest = cache.keys().next().value
+      if (!oldest) break
+      cache.delete(oldest)
+    }
+  }
   cache.set(key, { at: now, items })
   return items
 }

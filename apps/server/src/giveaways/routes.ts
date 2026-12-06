@@ -28,6 +28,10 @@ export default async function giveawayRoutes(app: FastifyInstance) {
     }
   })
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   const caller = async (request: FastifyRequest): Promise<GiveawayCaller> => ({
     userId: request.user.id, actor: actorFromClaims(request.user), admin: await isAdminRequest(request),
@@ -46,17 +50,21 @@ export default async function giveawayRoutes(app: FastifyInstance) {
   app.get(AVAILABILITY, async (request, reply) => reply.send(await giveawayAvailability(request.user.id)))
 
   app.get('/api/giveaways', async (request, reply) => run(reply, async () => ({ giveaways: await listGiveaways(await caller(request)) })))
-  app.post('/api/giveaways', async (request, reply) =>
+  app.post('/api/giveaways', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) =>
     run(reply, async () => ({ giveaway: await createGiveaway(await caller(request), body(request)) }), 201))
 
   // With ?giveawayId= the giveaway owner's items on its chain (an admin acting on someone else's giveaway)
-  app.get<{ Querystring: { chain?: string; giveawayId?: string } }>('/api/giveaways/creator-items', async (request, reply) =>
-    run(reply, async () => listCreatorItems(await caller(request), request.query.chain, request.query.giveawayId)))
+  app.get<{ Querystring: { chain?: string; giveawayId?: string } }>(
+    '/api/giveaways/creator-items',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) =>
+      run(reply, async () => listCreatorItems(await caller(request), request.query.chain, request.query.giveawayId)),
+  )
 
   app.get<Id>('/api/giveaways/:id', async (request, reply) => run(reply, async () => hostView(await caller(request), request.params.id)))
   app.patch<Id>('/api/giveaways/:id', async (request, reply) =>
     run(reply, async () => updateGiveaway(await caller(request), request.params.id, body(request))))
-  app.delete<Id>('/api/giveaways/:id', async (request, reply) =>
+  app.delete<Id>('/api/giveaways/:id', { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (request, reply) =>
     run(reply, async () => deleteGiveaway(await caller(request), request.params.id), 202))
 
   app.put<Id>('/api/giveaways/:id/items', async (request, reply) =>
@@ -69,7 +77,7 @@ export default async function giveawayRoutes(app: FastifyInstance) {
 
   app.get<Id>('/api/giveaways/:id/send-back-wallets', async (request, reply) =>
     run(reply, async () => sendBackWallets(await caller(request), request.params.id)))
-  app.post<Id>('/api/giveaways/:id/send-back', async (request, reply) =>
+  app.post<Id>('/api/giveaways/:id/send-back', { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }, async (request, reply) =>
     run(reply, async () => sendBack(await caller(request), request.params.id, body(request)), 202))
 
   // ── Visitors ───────────────────────────────────────────────────────────────

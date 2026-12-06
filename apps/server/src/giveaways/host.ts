@@ -62,7 +62,7 @@ function refuseWhileDeleting(g: GiveawayRow) {
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
 function parseName(v: unknown): string {
-  if (typeof v !== 'string' || !v.trim() || [...v.trim()].length > GIVEAWAY_NAME_MAX) {
+  if (typeof v !== 'string' || /[\x00-\x1f\x7f]/.test(v) || !v.trim() || [...v.trim()].length > GIVEAWAY_NAME_MAX) {
     throw new GiveawayError(400, 'bad_name', `Give the giveaway a name of 1 to ${GIVEAWAY_NAME_MAX} characters.`)
   }
   return v.trim()
@@ -163,6 +163,7 @@ export async function hostView(c: GiveawayCaller, id: string): Promise<HostGivea
 
 /** The caller's own giveaways (not deleted), newest first, each with its claim counts by status. */
 export async function listGiveaways(c: GiveawayCaller) {
+  if (!UUID.test(c.userId)) return []
   const rows = await db.select().from(giveaways)
     .where(and(eq(giveaways.ownerId, c.userId), isNull(giveaways.deletedAt))).orderBy(desc(giveaways.createdAt))
   const counted = rows.length
@@ -181,7 +182,7 @@ function claimCounts(rows: { status: GiveawayClaimStatus | null; n: number }[]):
 /** Is automatic giving on, and would this caller's gas be covered. */
 export async function giveawayAvailability(userId: string) {
   const enabled = config.giveaways.enabled
-  return { enabled, gasCovered: enabled && !!config.giveaways.gasKey && (await ownerIsPaid(userId)) }
+  return { enabled, gasCovered: enabled && !!config.giveaways.gasKey && UUID.test(userId) && (await ownerIsPaid(userId)) }
 }
 
 // ── Writes ───────────────────────────────────────────────────────────────────
@@ -236,7 +237,21 @@ export async function updateGiveaway(c: GiveawayCaller, id: string, patch: Recor
     if (patch.enabled !== g.enabled) set.disabledAt = patch.enabled ? null : new Date()
   }
   if (Object.keys(set).length) {
-    await db.update(giveaways).set({ ...set, updatedAt: new Date() }).where(eq(giveaways.id, g.id))
+    await db.transaction(async (tx) => {
+      const [locked] = await tx.select().from(giveaways).where(eq(giveaways.id, g.id)).for('update')
+      if (!locked || locked.deletedAt) throw notFound()
+      refuseWhileDeleting(locked)
+      const nextStart = set.startsAt !== undefined ? set.startsAt : locked.startsAt
+      const nextEnd = set.endsAt !== undefined ? set.endsAt : locked.endsAt
+      if ((patch.startsAt !== undefined || patch.endsAt !== undefined) && nextStart && nextEnd && nextEnd.getTime() <= nextStart.getTime()) {
+        throw new GiveawayError(400, 'bad_window', 'The giveaway must end after it starts.')
+      }
+      if (patch.enabled === true && !locked.enabled) {
+        const [sceneCount] = await tx.select({ n: sql<number>`count(*)::int` }).from(giveawayScenes).where(eq(giveawayScenes.giveawayId, g.id))
+        if (!sceneCount?.n) throw new GiveawayError(409, 'not_ready', 'Pick a scene for the giveaway first.', { items: [] })
+      }
+      await tx.update(giveaways).set({ ...set, updatedAt: new Date() }).where(eq(giveaways.id, g.id))
+    })
   }
   return view((await db.query.giveaways.findFirst({ where: eq(giveaways.id, g.id) }))!)
 }
@@ -337,6 +352,10 @@ export async function setScenes(c: GiveawayCaller, id: string, body: Record<stri
     }
   }
   await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(giveaways).where(eq(giveaways.id, g.id)).for('update')
+    if (!locked || locked.deletedAt) throw notFound()
+    refuseWhileDeleting(locked)
+    if (!sceneIds.length && locked.enabled) throw new GiveawayError(409, 'not_ready', 'A giveaway that is on needs a scene.', { items: [] })
     await tx.delete(giveawayScenes).where(eq(giveawayScenes.giveawayId, g.id))
     if (sceneIds.length) await tx.insert(giveawayScenes).values(sceneIds.map((sceneId) => ({ giveawayId: g.id, sceneId })))
   })
@@ -354,12 +373,17 @@ export async function linkGiveawayToScene(c: GiveawayCaller, id: string, sceneId
   if (!(await sceneExists(sceneId)) || !(await mayRunBeatsIn(c, sceneId))) {
     throw new GiveawayError(403, 'forbidden', "You can't run events in this scene.")
   }
-  const linked = await db.select({ sceneId: giveawayScenes.sceneId }).from(giveawayScenes).where(eq(giveawayScenes.giveawayId, g.id))
-  if (linked.some((r) => r.sceneId === sceneId)) return
-  if (linked.length >= GIVEAWAY_SCENES_MAX) {
-    throw new GiveawayError(409, 'too_many_scenes', `A giveaway can be in up to ${GIVEAWAY_SCENES_MAX} scenes.`)
-  }
-  await db.insert(giveawayScenes).values({ giveawayId: g.id, sceneId }).onConflictDoNothing()
+  await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(giveaways).where(eq(giveaways.id, g.id)).for('update')
+    if (!locked || locked.deletedAt) throw notFound()
+    refuseWhileDeleting(locked)
+    const linked = await tx.select({ sceneId: giveawayScenes.sceneId }).from(giveawayScenes).where(eq(giveawayScenes.giveawayId, g.id))
+    if (linked.some((r) => r.sceneId === sceneId)) return
+    if (linked.length >= GIVEAWAY_SCENES_MAX) {
+      throw new GiveawayError(409, 'too_many_scenes', `A giveaway can be in up to ${GIVEAWAY_SCENES_MAX} scenes.`)
+    }
+    await tx.insert(giveawayScenes).values({ giveawayId: g.id, sceneId }).onConflictDoNothing()
+  })
 }
 
 // ── Claims ───────────────────────────────────────────────────────────────────
@@ -372,9 +396,13 @@ const encodeCursor = (at: string, id: string) => Buffer.from(`${at}|${id}`).toSt
 function decodeCursor(v: unknown): { at: string; id: string } | null {
   if (v === undefined || v === null || v === '') return null
   const bad = () => new GiveawayError(400, 'bad_cursor', 'That page link is no longer valid.')
-  if (typeof v !== 'string') throw bad()
-  const [at, id] = Buffer.from(v, 'base64url').toString('utf8').split('|')
+  if (typeof v !== 'string' || v.length > 200) throw bad()
+  const parts = Buffer.from(v, 'base64url').toString('utf8').split('|')
+  if (parts.length !== 2) throw bad()
+  const [at, id] = parts
   if (!at || !CURSOR_AT.test(at) || !id || !UUID.test(id)) throw bad()
+  const parsedMs = Date.parse(at)
+  if (!Number.isFinite(parsedMs) || new Date(parsedMs).toISOString().slice(0, 19) !== at.slice(0, 19)) throw bad()
   return { at, id }
 }
 
@@ -429,9 +457,9 @@ async function refuseWhileUnsettled(exec: Pick<typeof db, 'select'>, g: Giveaway
 }
 
 /** The host's withdrawable POL (0 while a replaced transfer holds the wallet) and the gas of one plain transfer at today's fees. */
-async function withdrawable(g: GiveawayRow): Promise<{ withdrawable: bigint; transferGas: bigint }> {
+async function withdrawable(g: GiveawayRow, exec: Pick<typeof db, 'select'> = db): Promise<{ withdrawable: bigint; transferGas: bigint }> {
   try {
-    const [balance, fees, acc, hold] = await Promise.all([walletBalance(g), giveawayChainClient(g.chain).feeData(), accounting(g.id), replacedHold(g.id)])
+    const [balance, fees, acc, hold] = await Promise.all([walletBalance(g), giveawayChainClient(g.chain).feeData(), accounting(g.id, exec), replacedHold(g.id, exec)])
     return { withdrawable: hold ? 0n : withdrawableWei(balance, acc), transferGas: GIVEAWAY_TRANSFER_GAS * fees.maxFeePerGas }
   } catch (e) {
     if (e instanceof GiveawayRpcError) throw rpcDown()
@@ -453,16 +481,18 @@ export async function sendBack(c: GiveawayCaller, id: string, body: Record<strin
     throw new GiveawayError(400, 'not_your_wallet', 'Pick a wallet verified on your account.')
   }
   if (!g.walletAddress) throw new GiveawayError(409, 'nothing_to_send', 'There is no POL of yours to send back.')
-  const from = g.walletAddress
   return db.transaction(async (tx) => {
     // One request at a time per giveaway (the job's top-ups take this lock too): the checks and the insert go together
-    await tx.select({ id: giveaways.id }).from(giveaways).where(eq(giveaways.id, g.id)).for('update')
-    await refuseWhileUnsettled(tx, g, from)
-    const { withdrawable: w, transferGas } = await withdrawable(g)
+    const [locked] = await tx.select().from(giveaways).where(eq(giveaways.id, g.id)).for('update')
+    if (!locked || locked.deletedAt) throw notFound()
+    refuseWhileDeleting(locked)
+    if (!locked.walletAddress) throw new GiveawayError(409, 'nothing_to_send', 'There is no POL of yours to send back.')
+    await refuseWhileUnsettled(tx, locked, locked.walletAddress)
+    const { withdrawable: w, transferGas } = await withdrawable(locked, tx)
     const value = w - transferGas
     if (value <= 0n) throw new GiveawayError(409, 'nothing_to_send', 'There is no POL of yours to send back.')
     const [row] = await tx.insert(giveawayTxs).values({
-      giveawayId: g.id, chain: g.chain, kind: 'withdraw', fromAddress: from, toAddress: getAddress(to), status: 'sending', valueWei: value.toString(),
+      giveawayId: locked.id, chain: locked.chain, kind: 'withdraw', fromAddress: locked.walletAddress, toAddress: getAddress(to), status: 'sending', valueWei: value.toString(),
     }).returning({ id: giveawayTxs.id })
     return { txId: row.id, valueWei: value.toString(), toWallet: shortWallet(to) }
   })
@@ -478,16 +508,18 @@ export async function deleteGiveaway(c: GiveawayCaller, id: string) {
   const g = await load(c, id)
   if (g.deleteState === 'returning') return { id: g.id, deleteState: 'returning' as const }
   return db.transaction(async (tx) => {
-    await tx.select({ id: giveaways.id }).from(giveaways).where(eq(giveaways.id, g.id)).for('update')
-    if (g.walletAddress) {
-      await refuseWhileUnsettled(tx, g, g.walletAddress)
-      const { withdrawable: w, transferGas } = await withdrawable(g)
+    const [locked] = await tx.select().from(giveaways).where(eq(giveaways.id, g.id)).for('update')
+    if (!locked || locked.deletedAt) throw notFound()
+    if (locked.deleteState === 'returning') return { id: locked.id, deleteState: 'returning' as const }
+    if (locked.walletAddress) {
+      await refuseWhileUnsettled(tx, locked, locked.walletAddress)
+      const { withdrawable: w, transferGas } = await withdrawable(locked, tx)
       if (w > transferGas) throw new GiveawayError(409, 'send_back_first', 'Send your POL back before deleting this giveaway.')
     }
     const now = new Date()
-    await tx.update(giveaways).set({ enabled: false, disabledAt: g.enabled ? now : g.disabledAt, deleteState: 'returning', updatedAt: now })
-      .where(eq(giveaways.id, g.id))
-    return { id: g.id, deleteState: 'returning' as const }
+    await tx.update(giveaways).set({ enabled: false, disabledAt: locked.enabled ? now : locked.disabledAt, deleteState: 'returning', updatedAt: now })
+      .where(eq(giveaways.id, locked.id))
+    return { id: locked.id, deleteState: 'returning' as const }
   })
 }
 

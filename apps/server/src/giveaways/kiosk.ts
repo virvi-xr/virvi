@@ -11,13 +11,15 @@ import { giveawayItems, giveaways } from '../db/schema.js'
  */
 
 type Kiosk = Record<string, unknown>
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** The items of each of these giveaways that still exist, by giveaway id. */
 async function itemsByGiveaway(ids: string[]): Promise<Map<string, KioskItem[]>> {
   const out = new Map<string, KioskItem[]>()
-  if (!ids.length) return out
+  const validIds = ids.filter((id) => UUID.test(id))
+  if (!validIds.length) return out
   const live = await db.select({ id: giveaways.id, chain: giveaways.chain }).from(giveaways)
-    .where(and(inArray(giveaways.id, ids), isNull(giveaways.deletedAt)))
+    .where(and(inArray(giveaways.id, validIds), isNull(giveaways.deletedAt)))
   if (!live.length) return out
   const chainOf = new Map(live.map((g) => [g.id, g.chain]))
   const rows = await db.select().from(giveawayItems).where(inArray(giveawayItems.giveawayId, [...chainOf.keys()]))

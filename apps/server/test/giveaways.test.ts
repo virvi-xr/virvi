@@ -483,4 +483,33 @@ describe('giveaway host API (LIV-194)', () => {
     const view = (await call('GET', `/api/giveaways/${g.id}`)).json()
     expect(view.items[0]).toMatchObject({ name: 'Old', mintState: null })
   })
+
+  it('rejects control-char names and impossible-date cursors, sets private no-store, and strips credentialed marketplace thumbnails', async () => {
+    const badName = await call('POST', '/api/giveaways', host, { name: 'Bad\x07Name' })
+    expect(badName.statusCode).toBe(400)
+    expect(badName.json().error).toBe('bad_name')
+
+    const g = await create()
+    const listRes = await call('GET', '/api/giveaways')
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+    const walletsRes = await call('GET', `/api/giveaways/${g.id}/send-back-wallets`)
+    expect(walletsRes.headers['cache-control']).toBe('private, no-store')
+
+    // Impossible calendar date in cursor returns 400 bad_cursor instead of Postgres 22008 500
+    const badDateCursor = Buffer.from(`9999-99-99T99:99:99.000000Z|${g.id}`).toString('base64url')
+    const badCur = await call('GET', `/api/giveaways/${g.id}/claims?cursor=${badDateCursor}`)
+    expect(badCur.statusCode).toBe(400)
+    expect(badCur.json().error).toBe('bad_cursor')
+
+    const hugeCur = await call('GET', `/api/giveaways/${g.id}/claims?cursor=${'a'.repeat(250)}`)
+    expect(hugeCur.statusCode).toBe(400)
+    expect(hugeCur.json().error).toBe('bad_cursor')
+
+    // Marketplace thumbnail with embedded credentials is dropped to null
+    market.add(host.wallet!, { contractAddress: CONTRACT, itemId: '99', name: 'Cred Hat', thumbnail: 'https://user:pass@evil.example/a.png' })
+    const items = await creatorItems('polygon', [host.wallet!])
+    const credItem = items.find((i) => i.itemId === '99')
+    expect(credItem).toBeDefined()
+    expect(credItem?.thumbnail).toBeNull()
+  })
 })

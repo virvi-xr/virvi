@@ -48,13 +48,14 @@ describe('kiosk items', () => {
     const gone = await giveawayFor(host, { deletedAt: new Date() })
     const out = await withKioskItems([
       { sk: 'a', giveawayId: g.id }, { sk: 'b', giveawayId: gone.id }, { sk: 'c' }, { sk: 'd', giveawayId: crypto.randomUUID(), giveawayItems: [{ urn: 'forged' }] },
+      { sk: 'e', giveawayId: 'not-a-uuid' },
     ])
     expect(out[0].giveawayItems).toEqual([
       { name: 'Hat', thumbnail: 'https://peer.example/hat.png', urn: `urn:decentraland:matic:collections-v2:${C1}:2` },
       { name: 'Cape', thumbnail: 'https://peer.example/cape.png', urn: `urn:decentraland:matic:collections-v2:${C1}:10` },
       { name: 'Shoes', thumbnail: null, urn: `urn:decentraland:matic:collections-v2:${C2}:0` },
     ])
-    expect(out.slice(1).map((k) => k.giveawayItems)).toEqual([[], [], []])
+    expect(out.slice(1).map((k) => k.giveawayItems)).toEqual([[], [], [], []])
   })
 })
 

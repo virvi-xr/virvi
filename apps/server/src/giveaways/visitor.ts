@@ -189,7 +189,7 @@ async function openGiveaway(sceneId: string, now: Date): Promise<{ g: GiveawayRo
  * caller has claimed (past `present`), so "Sent ✓" stays visible until it ends. Null otherwise.
  */
 export async function currentGiveaway(sceneId: string, userId: string, now = new Date()): Promise<VisitorGiveaway | null> {
-  if (!UUID.test(sceneId)) return null
+  if (!UUID.test(sceneId) || !UUID.test(userId)) return null
   const open = await openGiveaway(sceneId, now)
   if (open) return toVisitor(open.g, open.items, await myClaim(db, open.g.id, userId))
   for (const g of await sceneGiveaways(sceneId, now)) {
@@ -305,7 +305,7 @@ export async function claimGiveaway(
 
 /** Stop: deletes the caller's `present` claim. Once claimed it stays (409 claimed). */
 export async function stopGiveaway(sceneId: string, id: string, userId: string): Promise<void> {
-  if (!UUID.test(sceneId) || !UUID.test(id)) throw notFound()
+  if (!UUID.test(sceneId) || !UUID.test(id) || !UUID.test(userId)) throw notFound()
   const [linked] = await db.select({ id: giveawayScenes.giveawayId }).from(giveawayScenes)
     .where(and(eq(giveawayScenes.giveawayId, id), eq(giveawayScenes.sceneId, sceneId)))
   if (!linked) throw notFound()
