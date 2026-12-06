@@ -1,6 +1,8 @@
 import { and, eq, gte, inArray, isNotNull, lte, sql, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, users } from '../db/schema.js'
+import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, scenes, users } from '../db/schema.js'
+import { isVirviAdmin } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { LinkError } from './links.js'
 import { locationOf } from './publish.js'
 
@@ -22,7 +24,11 @@ export async function placeOfEvent(ev: { id: string; goUrl: string | null }): Pr
     const jump = dcl.world ? `https://decentraland.org/jump/?realm=${encodeURIComponent(dcl.server!)}` : `https://decentraland.org/jump/?position=${encodeURIComponent(`${dcl.x},${dcl.y}`)}`
     return { platform: 'decentraland', location: dcl.label, url: ev.goUrl ?? jump }
   }
-  const links = await db.select({ sceneId: eventSceneLinks.sceneId }).from(eventSceneLinks).where(eq(eventSceneLinks.eventId, ev.id))
+  const links = await db
+    .select({ sceneId: eventSceneLinks.sceneId })
+    .from(eventSceneLinks)
+    .innerJoin(scenes, eq(scenes.id, eventSceneLinks.sceneId))
+    .where(and(eq(eventSceneLinks.eventId, ev.id), isNull(scenes.deletedAt)))
   if (links.length) {
     const worlds = await db.select({ name: hyperfyWorlds.name, kind: hyperfyWorlds.kind, address: hyperfyWorlds.address, status: hyperfyWorlds.status })
       .from(hyperfyWorlds).where(inArray(hyperfyWorlds.sceneId, links.map((l) => l.sceneId)))
@@ -43,9 +49,10 @@ export interface ListingState {
 }
 
 async function ownEvent(user: { id: string; role: string }, eventId: string) {
-  const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) }).catch(() => undefined)
+  if (!isUuid(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
+  const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) })
   if (!ev) throw new LinkError(404, 'not_found', 'Event not found')
-  if (ev.ownerId !== user.id && user.role !== 'admin') throw new LinkError(403, 'forbidden', 'Forbidden')
+  if (ev.ownerId !== user.id && !(await isVirviAdmin(user.id))) throw new LinkError(403, 'forbidden', 'Forbidden')
   return ev
 }
 
@@ -100,6 +107,7 @@ export interface VirviPublicRow {
 
 /** Listed Virvi events for What's on: ready (a start, somewhere to go), on now or in the next two weeks. */
 export async function publicVirviEvents(now = new Date(), onlyId?: string): Promise<VirviPublicRow[]> {
+  if (onlyId !== undefined && !isUuid(onlyId)) return []
   const rows = await db.select({ ev: events, host: users.displayName }).from(events).leftJoin(users, eq(users.id, events.ownerId))
     .where(and(
       eq(events.listedPublic, true), isNotNull(events.startTime),

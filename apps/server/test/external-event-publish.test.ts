@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { eventExternalLinks, eventSceneLinks, events, externalEvents, notifications, sceneDeployments } from '../src/db/schema.js'
+import { eventExternalLinks, eventSceneLinks, events, externalEvents, notifications, sceneDeployments, scenes, users } from '../src/db/schema.js'
 import { setDclPost, signedHeaders, type DclListing } from '../src/external-events/publish.js'
 import { notifyChangedListings } from '../src/external-events/links.js'
 import { DCL_EVENTS_URL, setEventFetch } from '../src/external-events/sources.js'
@@ -91,5 +91,46 @@ describe('publishing to Decentraland', () => {
     expect(() => signedHeaders({ ...SIGNED, 'x-identity-timestamp': '1\r\nX-Injected: 1' })).toThrow()
     void as
     void eq
+  })
+
+  it('excludes soft-deleted scenes, rejects demoted admins, blocks concurrent double-publish, and rejects control-char DCL ids', async () => {
+    // 1. Soft-deleted scene is ignored by locationOf / prepareDclPublish
+    const { scene: delScene } = await createScene(me)
+    const [delEv] = await db.insert(events).values({ ownerId: me.id, name: 'Deleted scene event', startTime: new Date(Date.now() + 2 * H), endTime: new Date(Date.now() + 4 * H) }).returning()
+    await db.insert(eventSceneLinks).values({ eventId: delEv.id, sceneId: delScene.id })
+    await db.insert(sceneDeployments).values({ sceneId: delScene.id, platform: 'decentraland', status: 'deployed', deploymentType: 'parcel', target: { parcels: ['10,10'] } })
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, delScene.id))
+    expect((await prep(delEv.id)).problems[0]).toMatch(/deployed to Decentraland/)
+
+    // 2. Demoted admin with stale admin JWT gets 403
+    const ev = await eventWithScene({ parcels: ['52,-20'] })
+    const exAdmin = await createUser({ role: 'admin' })
+    const staleJwt = tokenFor(exAdmin)
+    await db.update(users).set({ role: 'viewer' }).where(eq(users.id, exAdmin.id))
+    expect((await app.inject({ method: 'GET', url: `/api/events/${ev.id}/decentraland`, headers: { authorization: `Bearer ${staleJwt}` } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/decentraland`, headers: { authorization: `Bearer ${staleJwt}` }, payload: { headers: SIGNED } })).statusCode).toBe(403)
+
+    // 3. Control-char DCL id rejected with 502 dcl_unclear
+    answer = { status: 201, body: { ok: true, data: { id: 'bad\nid' } } }
+    const badId = await publish(ev.id)
+    expect(badId.statusCode).toBe(502)
+    expect(badId.json().error).toBe('dcl_unclear')
+
+    // 4. Concurrent publish requests for the same event only post once
+    let releasePost!: () => void
+    const gate = new Promise<void>((r) => { releasePost = r })
+    let postCalls = 0
+    setDclPost(async (body, headers) => {
+      postCalls++
+      posted.push({ body, headers })
+      await gate
+      return { status: 201, body: { ok: true, data: { id: '22222222-2222-3333-4444-555555555555' } } }
+    })
+    const first = publish(ev.id)
+    const second = publish(ev.id)
+    releasePost()
+    const [r1, r2] = await Promise.all([first, second])
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([201, 409])
+    expect(postCalls).toBe(1)
   })
 })

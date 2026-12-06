@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, sceneDeployments } from '../src/db/schema.js'
+import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, sceneDeployments, scenes, users } from '../src/db/schema.js'
 import { clearPublicEventsCache, withEventMeta } from '../src/routes/public-events.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
@@ -98,5 +99,21 @@ describe("Virvi events on What's on", () => {
     expect(out.match(/BODY_MARKER/g)).toHaveLength(1)
     expect(out).toContain("<title>Party $' $&amp; $` · What's on</title>")
     expect(out).toContain('<meta property="og:image" content="https://virvi.io/og.png"/>')
+  })
+
+  it('excludes soft-deleted Hyperfy scenes from placeOfEvent and blocks demoted admins from editing listings', async () => {
+    const { scene } = await createScene(me)
+    const [ev] = await db.insert(events).values({ ownerId: me.id, name: 'Deleted Hyperfy', startTime: new Date(Date.now() + 2 * H), endTime: new Date(Date.now() + 4 * H) }).returning()
+    await db.insert(eventSceneLinks).values({ eventId: ev.id, sceneId: scene.id })
+    await db.insert(hyperfyWorlds).values({ sceneId: scene.id, ownerId: me.id, name: 'Gone World', kind: 'hosted', keyHash: 'h-gone', keyPrefix: 'virviw_g', slug: 'gone', address: 'gone.virvi.world' })
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+
+    const res = await listing(ev.id)
+    expect(res.json().place).toEqual({ platform: 'other', location: null, url: null })
+
+    const exAdmin = await createUser({ role: 'admin' })
+    const staleJwt = tokenFor(exAdmin)
+    await db.update(users).set({ role: 'viewer' }).where(eq(users.id, exAdmin.id))
+    expect((await app.inject({ method: 'PUT', url: `/api/events/${ev.id}/listing`, headers: { authorization: `Bearer ${staleJwt}` }, payload: { listed: true } })).statusCode).toBe(403)
   })
 })

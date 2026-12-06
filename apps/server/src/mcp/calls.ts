@@ -24,7 +24,7 @@ export async function recordMcpCall(c: { apiKeyId: string; userId: string; tool:
 
 /** A key's last 100 calls, newest first, with each named scene's name; null when the key isn't the user's. */
 export async function callsOfKey(userId: string, keyId: string) {
-  if (!UUID.test(keyId)) return null
+  if (!UUID.test(userId) || !UUID.test(keyId)) return null
   const [key] = await db.select({ id: apiKeys.id }).from(apiKeys).where(and(eq(apiKeys.id, keyId), eq(apiKeys.userId, userId)))
   if (!key) return null
   const rows = await db.select({ tool: mcpCalls.tool, sceneId: mcpCalls.sceneId, sceneName: scenes.name, ok: mcpCalls.ok, error: mcpCalls.error, at: mcpCalls.at })

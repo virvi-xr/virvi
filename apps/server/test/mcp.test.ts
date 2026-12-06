@@ -162,6 +162,10 @@ describe('MCP call log (LIV-170)', () => {
     // Deleting the key deletes its log
     await app.inject({ method: 'DELETE', url: `/api/keys/${made.id}`, headers: { authorization: `Bearer ${tokenFor(owner)}` } })
     expect(await db.select().from(mcpCalls)).toHaveLength(0)
+
+    // Non-UUID userId returns null cleanly instead of throwing Postgres 22P02
+    const { callsOfKey } = await import('../src/mcp/calls.js')
+    expect(await callsOfKey('not-a-uuid', made.id)).toBeNull()
   })
 })
 

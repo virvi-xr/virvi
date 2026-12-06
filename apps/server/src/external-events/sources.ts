@@ -98,8 +98,9 @@ const entities = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&#0*39;|&apos
 
 /** A region link (secondlife:///app/region/Name/x/y/z) as the https SLurl that opens it in the viewer. */
 export function slurlOf(href: string): string | null {
-  const m = /^secondlife:\/\/\/app\/region\/([^/"]+)\/(\d+)\/(\d+)\/(\d+)/.exec(href)
-  return m ? `https://maps.secondlife.com/secondlife/${m[1]}/${m[2]}/${m[3]}/${m[4]}` : null
+  const m = /^secondlife:\/\/\/app\/region\/([^/"?#\\\s\x00-\x1f\x7f]+)\/(\d+)\/(\d+)\/(\d+)/.exec(href)
+  if (!m || m[1] === '.' || m[1] === '..' || m[1].includes('..')) return null
+  return `https://maps.secondlife.com/secondlife/${m[1]}/${m[2]}/${m[3]}/${m[4]}`
 }
 
 /** One day's list. `day` (YYYY-MM-DD, SL time) gives the year the rows leave out. */
@@ -184,15 +185,17 @@ export function icalTime(value: string, params: Record<string, string>): Date | 
   return new Date(`${date}T${time}:${s ?? '00'}Z`)
 }
 
+const MAX_ICAL_EVENTS = 10_000
+
 /** VEVENTs of an iCal feed. Cancelled ones are left out; a repeating event keeps its first occurrence (DTSTART). */
 export function parseIcal(text: string): NormalEvent[] {
   const lines = unfold(text)
   const out: NormalEvent[] = []
   let cur: Record<string, { value: string; params: Record<string, string> }> | null = null
   for (const line of lines) {
-    if (line === 'BEGIN:VEVENT') { cur = {}; continue }
+    if (line === 'BEGIN:VEVENT') { cur = Object.create(null); continue }
     if (line === 'END:VEVENT') {
-      if (cur) {
+      if (cur && out.length < MAX_ICAL_EVENTS) {
         const uid = cur.UID?.value
         const startsAt = cur.DTSTART ? icalTime(cur.DTSTART.value, cur.DTSTART.params) : null
         if (uid && startsAt && cur.STATUS?.value.toUpperCase() !== 'CANCELLED') {
@@ -218,7 +221,11 @@ export function parseIcal(text: string): NormalEvent[] {
     const colon = line.indexOf(':')
     if (colon < 0) continue
     const [name, ...rawParams] = line.slice(0, colon).split(';')
-    const params = Object.fromEntries(rawParams.map((p) => { const i = p.indexOf('='); return [p.slice(0, i).toUpperCase(), p.slice(i + 1)] }))
+    const params: Record<string, string> = Object.create(null)
+    for (const p of rawParams) {
+      const i = p.indexOf('=')
+      if (i > 0) params[p.slice(0, i).toUpperCase()] = p.slice(i + 1)
+    }
     cur[name.toUpperCase()] = { value: line.slice(colon + 1), params }
   }
   return out

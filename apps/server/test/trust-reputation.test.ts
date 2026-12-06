@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import crypto from 'node:crypto'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import {
   arSpaces,
@@ -482,6 +483,79 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
       } finally {
         setDclBadgeFetcherForTests(null)
       }
+    })
+
+    it('blocks inactive identities from profiles/gifting/syncing, rejects malformed identityId, and strips control chars in gift reason', async () => {
+      const alice = await createUser({ displayName: 'Alice Active' })
+      const bob = await createUser({ displayName: 'Bob Revoked' })
+      const carol = await createUser({ displayName: 'Carol Active' })
+      const aliceJwt = tokenFor(alice)
+      const bobJwt = tokenFor(bob)
+
+      const aliceId = await seedProofIdentity(alice.id, 'alice-active', 'Alice Active', true)
+      const bobId = await seedProofIdentity(bob.id, 'bob-revoked', 'Bob Revoked', true)
+      await seedProofIdentity(carol.id, 'carol-active', 'Carol Active', false)
+
+      // Seed Alice's Dharma via sync, then mark Bob's identity as revoked
+      await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${aliceJwt}` } })
+      await db.update(identities).set({ status: 'revoked' }).where(eq(identities.id, bobId.id))
+
+      // Revoked identity is hidden from public Trust profile
+      expect((await app.inject({ method: 'GET', url: '/api/trust/profiles/bob-revoked' })).statusCode).toBe(404)
+
+      // Active sender cannot gift to revoked recipient
+      const toRevoked = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { toIdentity: 'bob-revoked', amount: 1 },
+      })
+      expect(toRevoked.statusCode).toBe(404)
+      expect(toRevoked.json().error).toBe('recipient_not_found')
+
+      // Revoked sender cannot gift to active recipient
+      const fromRevoked = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${bobJwt}` },
+        payload: { fromIdentityId: bobId.id, toIdentity: 'carol-active', amount: 1 },
+      })
+      expect(fromRevoked.statusCode).toBe(403)
+      expect(fromRevoked.json().error).toBe('proof_identity_required')
+
+      // Malformed fromIdentityId / identityId rejected with 400 instead of silently falling back
+      const badFrom = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: 'not-a-uuid', toIdentity: 'carol-active', amount: 1 },
+      })
+      expect(badFrom.statusCode).toBe(400)
+      expect(badFrom.json().error).toBe('invalid_identity_id')
+
+      const badSync = await app.inject({
+        method: 'POST',
+        url: '/api/trust/sync-contributions',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { identityId: 'not-a-uuid' },
+      })
+      expect(badSync.statusCode).toBe(400)
+      expect(badSync.json().error).toBe('invalid_identity_id')
+
+      // Control characters stripped from gift reason
+      const cleanGift = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: {
+          fromIdentityId: aliceId.id,
+          toIdentity: 'carol-active',
+          amount: 1,
+          reason: 'Great\x00\x07 build!',
+        },
+      })
+      expect(cleanGift.statusCode).toBe(201)
+      expect(cleanGift.json().gift.reason).toBe('Great build!')
     })
   })
 })

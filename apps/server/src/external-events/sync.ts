@@ -1,6 +1,7 @@
 import { and, eq, gte, isNotNull, notInArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
+import { isUuid } from '../auth/scene-from.js'
 import { withLock } from '../errors/jobs.js'
 import { listDecentraland, listIcal, listSecondLife, type NormalEvent, type SlDetails } from './sources.js'
 import { notifyChangedListings } from './links.js'
@@ -69,8 +70,17 @@ export async function syncExternalEvents(now = new Date()): Promise<{ ok: string
   return { ok, failed }
 }
 
+/** Persists already-fetched events for a newly added feed and marks it synced. */
+export async function storeFeedEvents(feedId: string, platform: string, events: NormalEvent[], now = new Date()): Promise<number> {
+  if (!isUuid(feedId)) return 0
+  const n = await store(`feed:${feedId}`, platform, feedId, events, now)
+  await db.update(eventFeeds).set({ lastSyncedAt: now, lastError: null }).where(eq(eventFeeds.id, feedId))
+  return n
+}
+
 /** Syncs one feed now (just added), so it doesn't wait for the next pass. */
 export async function syncFeed(feedId: string, now = new Date()): Promise<{ ok: boolean; error: string | null; count: number }> {
+  if (!isUuid(feedId)) return { ok: false, error: 'not found', count: 0 }
   const [feed] = await db.select().from(eventFeeds).where(eq(eventFeeds.id, feedId))
   if (!feed) return { ok: false, error: 'not found', count: 0 }
   try {
@@ -99,6 +109,7 @@ export function startExternalEventSync(): () => void {
   }
   setTimeout(tick, 60_000).unref?.()
   const timer = setInterval(tick, EXTERNAL_SYNC_MS)
+  timer.unref?.()
   return () => clearInterval(timer)
 }
 

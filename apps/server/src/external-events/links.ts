@@ -2,6 +2,7 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import { BUILT_IN_SOURCES } from './sources.js'
 import { db } from '../db/connection.js'
 import { eventExternalLinks, eventFeeds, events, externalEvents } from '../db/schema.js'
+import { isVirviAdmin } from '../auth/admin.js'
 import { syncEventSchedules } from '../scenes/preset-schedules.js'
 import { syncEventShowings } from '../scenes/showings.js'
 import { notifyListingChanged } from '../notifications/notifications.js'
@@ -31,6 +32,18 @@ async function visibleListing(user: User, where: ReturnType<typeof eq>): Promise
   return row?.e ?? null
 }
 
+function extractDclEventId(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:') return undefined
+    const host = parsed.hostname.toLowerCase()
+    if (host !== 'decentraland.org' && !host.endsWith('.decentraland.org')) return undefined
+    return UUID_IN_TEXT.exec(`${parsed.pathname}${parsed.search}${parsed.hash}`)?.[0]
+  } catch {
+    return undefined
+  }
+}
+
 /** A listing by id, or by a pasted link: a Decentraland event page (its id) or the listing's own link. */
 export async function findListing(user: User, ref: { externalEventId?: unknown; url?: unknown }): Promise<Listing> {
   let found: Listing | null = null
@@ -38,7 +51,7 @@ export async function findListing(user: User, ref: { externalEventId?: unknown; 
     found = await visibleListing(user, eq(externalEvents.id, ref.externalEventId))
   } else if (typeof ref.url === 'string' && ref.url.trim() && ref.url.trim().length <= 2048) {
     const url = ref.url.trim()
-    const dclId = /decentraland\.org/i.test(url) ? UUID_IN_TEXT.exec(url)?.[0] : undefined
+    const dclId = extractDclEventId(url)
     found = dclId
       ? await visibleListing(user, and(eq(externalEvents.sourceKey, 'decentraland'), eq(externalEvents.externalId, dclId))!)
       : await visibleListing(user, eq(externalEvents.url, url))
@@ -51,7 +64,7 @@ async function ownEvent(user: User, eventId: string) {
   if (!UUID_EXACT.test(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
   const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) })
   if (!ev) throw new LinkError(404, 'not_found', 'Event not found')
-  if (ev.ownerId !== user.id && user.role !== 'admin') throw new LinkError(403, 'forbidden', 'Forbidden')
+  if (ev.ownerId !== user.id && !(await isVirviAdmin(user.id))) throw new LinkError(403, 'forbidden', 'Forbidden')
   return ev
 }
 
@@ -88,6 +101,7 @@ const same = (a: Date | null, b: Date | null) => (a?.getTime() ?? null) === (b?.
 
 /** The event's linked listings, each with what changed since the owner last saw it. */
 export async function linkedListings(eventId: string) {
+  if (!UUID_EXACT.test(eventId)) return []
   const rows = await db.select({ link: eventExternalLinks, l: externalEvents }).from(eventExternalLinks)
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(eq(eventExternalLinks.eventId, eventId))
@@ -112,8 +126,10 @@ export async function matchListing(user: User, eventId: string, linkId: string) 
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.id, linkId), eq(eventExternalLinks.eventId, eventId)))
   if (!row) throw new LinkError(404, 'not_found', 'Link not found')
-  await db.update(events).set({ startTime: row.l.startsAt, endTime: row.l.endsAt, updatedAt: new Date() }).where(eq(events.id, eventId))
-  await db.update(eventExternalLinks).set({ seenStartsAt: row.l.startsAt, seenEndsAt: row.l.endsAt, seenStatus: row.l.status, notifiedFor: null }).where(eq(eventExternalLinks.id, linkId))
+  await db.transaction(async (tx) => {
+    await tx.update(events).set({ startTime: row.l.startsAt, endTime: row.l.endsAt, updatedAt: new Date() }).where(eq(events.id, eventId))
+    await tx.update(eventExternalLinks).set({ seenStartsAt: row.l.startsAt, seenEndsAt: row.l.endsAt, seenStatus: row.l.status, notifiedFor: null }).where(eq(eventExternalLinks.id, linkId))
+  })
   await syncEventSchedules(eventId)
   await syncEventShowings(eventId)
 }

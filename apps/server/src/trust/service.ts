@@ -93,17 +93,29 @@ export interface FormattedLedgerEntry {
 
 async function resolveIdentity(handleOrUrnOrId: string) {
   const trimmed = handleOrUrnOrId.trim()
-  if (!trimmed) return null
+  if (!trimmed || trimmed.length > 200) return null
   if (UUID_RE.test(trimmed)) {
-    const [row] = await db.select().from(identities).where(eq(identities.id, trimmed)).limit(1)
+    const [row] = await db
+      .select()
+      .from(identities)
+      .where(and(eq(identities.id, trimmed), eq(identities.status, 'active')))
+      .limit(1)
     return row ?? null
   }
   if (isIdentityUrn(trimmed)) {
-    const [row] = await db.select().from(identities).where(eq(identities.urn, trimmed.toLowerCase())).limit(1)
+    const [row] = await db
+      .select()
+      .from(identities)
+      .where(and(eq(identities.urn, trimmed.toLowerCase()), eq(identities.status, 'active')))
+      .limit(1)
     return row ?? null
   }
   const cleanHandle = trimmed.replace(/^@/, '').toLowerCase()
-  const [row] = await db.select().from(identities).where(eq(identities.handle, cleanHandle)).limit(1)
+  const [row] = await db
+    .select()
+    .from(identities)
+    .where(and(eq(identities.handle, cleanHandle), eq(identities.status, 'active')))
+    .limit(1)
   return row ?? null
 }
 
@@ -729,7 +741,14 @@ export async function syncContributionsForIdentity(
   newlyAwardedDharma: number
   signals: VerifiedSignalSummary
 }> {
-  const [ident] = await db.select().from(identities).where(eq(identities.id, identityId)).limit(1)
+  if (!UUID_RE.test(identityId)) {
+    throw new TrustError(404, 'identity_not_found', 'Virvi Proof identity not found')
+  }
+  const [ident] = await db
+    .select()
+    .from(identities)
+    .where(and(eq(identities.id, identityId), eq(identities.status, 'active')))
+    .limit(1)
   if (!ident) throw new TrustError(404, 'identity_not_found', 'Virvi Proof identity not found')
 
   const { signals, awards } = await collectVerifiedSignalsAndAwards(ident.id, ident.ownerUserId, options)
@@ -756,39 +775,8 @@ export async function syncContributionsForIdentity(
     return { newlyAwardedCount: 0, newlyAwardedDharma: 0, signals }
   }
 
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000)
-  const recentContributionRows = await db
-    .select({ sourceKey: trustLedgerEvents.sourceKey })
-    .from(trustLedgerEvents)
-    .where(
-      and(
-        eq(trustLedgerEvents.toIdentityId, ident.id),
-        eq(trustLedgerEvents.kind, 'contribution_award'),
-        gte(trustLedgerEvents.createdAt, thirtyDaysAgo),
-      ),
-    )
-
-  let hostedInMonth = recentContributionRows.filter((r) => r.sourceKey?.startsWith('hosted_event:')).length
-  let beatsInMonth = recentContributionRows.filter((r) => r.sourceKey?.startsWith('beat_attendance:')).length
-
-  const toCredit: CandidateAward[] = []
-  for (const a of pending) {
-    if (a.monthlyBucket === 'hosted_event') {
-      if (hostedInMonth >= TRUST_RULES.awards.hostedEventMonthlyCap) continue
-      hostedInMonth++
-    } else if (a.monthlyBucket === 'beat_attendance') {
-      if (beatsInMonth >= TRUST_RULES.awards.beatAttendanceMonthlyCap) continue
-      beatsInMonth++
-    }
-    toCredit.push(a)
-  }
-
-  if (toCredit.length === 0) {
-    await loadProfileRow(ident.id)
-    return { newlyAwardedCount: 0, newlyAwardedDharma: 0, signals }
-  }
-
   const now = new Date()
+  const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000)
   let newlyAwardedCount = 0
   let newlyAwardedDharma = 0
 
@@ -799,6 +787,35 @@ export async function syncContributionsForIdentity(
       .from(trustProfiles)
       .where(eq(trustProfiles.identityId, ident.id))
       .for('update')
+
+    // Re-check monthly contribution caps inside the row lock so concurrent syncs cannot exceed caps
+    const recentContributionRows = await tx
+      .select({ sourceKey: trustLedgerEvents.sourceKey })
+      .from(trustLedgerEvents)
+      .where(
+        and(
+          eq(trustLedgerEvents.toIdentityId, ident.id),
+          eq(trustLedgerEvents.kind, 'contribution_award'),
+          gte(trustLedgerEvents.createdAt, thirtyDaysAgo),
+        ),
+      )
+
+    let hostedInMonth = recentContributionRows.filter((r) => r.sourceKey?.startsWith('hosted_event:')).length
+    let beatsInMonth = recentContributionRows.filter((r) => r.sourceKey?.startsWith('beat_attendance:')).length
+
+    const toCredit: CandidateAward[] = []
+    for (const a of pending) {
+      if (a.monthlyBucket === 'hosted_event') {
+        if (hostedInMonth >= TRUST_RULES.awards.hostedEventMonthlyCap) continue
+        hostedInMonth++
+      } else if (a.monthlyBucket === 'beat_attendance') {
+        if (beatsInMonth >= TRUST_RULES.awards.beatAttendanceMonthlyCap) continue
+        beatsInMonth++
+      }
+      toCredit.push(a)
+    }
+
+    if (toCredit.length === 0) return
 
     const tierInfo = computeTrustTier({
       karma: Number(row.karmaBalance),
@@ -941,11 +958,11 @@ export async function getTrustProfile(handleOrUrnOrId: string, viewerUserId?: st
   // Optional pairwise effectiveness preview for signed-in viewer
   let viewerPairEffectiveness: number | null = null
   let viewerPriorPairGifts30d: number | null = null
-  if (viewerUserId && viewerUserId !== ident.ownerUserId) {
+  if (viewerUserId && UUID_RE.test(viewerUserId) && viewerUserId !== ident.ownerUserId) {
     const [viewerIdent] = await db
       .select({ id: identities.id })
       .from(identities)
-      .where(eq(identities.ownerUserId, viewerUserId))
+      .where(and(eq(identities.ownerUserId, viewerUserId), eq(identities.status, 'active')))
       .orderBy(identities.createdAt)
       .limit(1)
     if (viewerIdent) {
@@ -1023,22 +1040,42 @@ export async function giftKarma(params: {
   }
 
   const category = normalizeTrustCategory(params.category)
-  const reason = typeof params.reason === 'string' ? params.reason.trim().slice(0, 500) : ''
+  const reason =
+    typeof params.reason === 'string'
+      ? params.reason.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, 500)
+      : ''
 
-  // Resolve sender identity owned by userId
+  if (!UUID_RE.test(params.userId)) {
+    throw new TrustError(
+      403,
+      'proof_identity_required',
+      'Create a free Virvi Proof identity first to earn Dharma and send Karma.',
+    )
+  }
+
+  // Resolve active sender identity owned by userId
   let senderIdent
-  if (params.fromIdentityId && UUID_RE.test(params.fromIdentityId)) {
+  if (params.fromIdentityId !== undefined && params.fromIdentityId !== '') {
+    if (!UUID_RE.test(params.fromIdentityId)) {
+      throw new TrustError(400, 'invalid_identity_id', 'fromIdentityId must be a valid UUID')
+    }
     const [row] = await db
       .select()
       .from(identities)
-      .where(and(eq(identities.id, params.fromIdentityId), eq(identities.ownerUserId, params.userId)))
+      .where(
+        and(
+          eq(identities.id, params.fromIdentityId),
+          eq(identities.ownerUserId, params.userId),
+          eq(identities.status, 'active'),
+        ),
+      )
       .limit(1)
     senderIdent = row
   } else {
     const [row] = await db
       .select()
       .from(identities)
-      .where(eq(identities.ownerUserId, params.userId))
+      .where(and(eq(identities.ownerUserId, params.userId), eq(identities.status, 'active')))
       .orderBy(identities.createdAt)
       .limit(1)
     senderIdent = row
@@ -1219,8 +1256,9 @@ export async function giftKarma(params: {
  * Public Trust Directory / Leaderboard ranked by live projected Karma.
  */
 export async function getTrustLeaderboard(params: { q?: string; limit?: number } = {}) {
-  const limit = Math.max(1, Math.min(100, Number(params.limit) || 50))
-  const search = (params.q ?? '').trim().toLowerCase()
+  const rawLimit = Number(params.limit)
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 50
+  const search = (params.q ?? '').trim().slice(0, 100).toLowerCase()
   const now = new Date()
 
   const rows = await db

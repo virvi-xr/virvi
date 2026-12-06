@@ -1,14 +1,13 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { and, asc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm'
-import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
+import { BUILT_IN_LABELS, BUILT_IN_SOURCES, listIcal } from '../external-events/sources.js'
 import { db } from '../db/connection.js'
 import { eventFeeds, externalEvents } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
-import { syncFeed } from '../external-events/sync.js'
+import { storeFeedEvents } from '../external-events/sync.js'
 import { acknowledgeListing, createEventFromListing, LinkError, linkedListings, linkListing, matchListing, unlinkListing } from '../external-events/links.js'
-import { mayUseEvent } from './events.js'
 import { prepareDclPublish, publishToDcl } from '../external-events/publish.js'
 import { getListing, setListing } from '../external-events/virvi-listings.js'
 import { events } from '../db/schema.js'
@@ -86,18 +85,29 @@ export default async function externalEventRoutes(app: FastifyInstance) {
       }
     }
     if (!validUrl) return reply.status(400).send({ error: 'bad_url', message: 'Paste the calendar\'s link: it starts with https:// or webcal://.' })
-    const name = typeof request.body?.name === 'string' ? request.body.name.trim().slice(0, FEED_NAME_MAX) : ''
+    const name = typeof request.body?.name === 'string'
+      ? request.body.name.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, FEED_NAME_MAX)
+      : ''
     if (!name) return reply.status(400).send({ error: 'bad_name', message: 'Give the calendar a name.' })
     const platform = (PLATFORMS as readonly string[]).includes(String(request.body?.platform)) ? String(request.body?.platform) : 'other'
-    const mineCount = await db.select({ n: sql<number>`count(*)::int` }).from(eventFeeds).where(eq(eventFeeds.addedBy, request.user.id))
-    if (Number(mineCount[0]?.n ?? 0) >= 20) return reply.status(409).send({ error: 'too_many', message: 'You can add up to 20 calendars.' })
-    const [feed] = await db.insert(eventFeeds).values({ url: raw, name, platform, addedBy: request.user.id }).returning()
-    const synced = await syncFeed(feed.id)
-    if (!synced.ok) {
-      await db.delete(eventFeeds).where(eq(eventFeeds.id, feed.id))
-      return reply.status(400).send({ error: 'unreadable', message: `Virvi couldn't read that calendar (${synced.error}). Check it's a public iCal (.ics) link.` })
+    // Validate & read the iCal feed before writing to the DB so unreadable/SSRF URLs are never stored even transiently
+    let parsedEvents
+    try {
+      parsedEvents = await listIcal(raw)
+    } catch (err) {
+      const reason = (err instanceof Error ? err.message : String(err)).slice(0, 200)
+      return reply.status(400).send({ error: 'unreadable', message: `Virvi couldn't read that calendar (${reason}). Check it's a public iCal (.ics) link.` })
     }
-    return reply.status(201).send({ feed: { id: feed.id, name: feed.name, platform: feed.platform, public: false, mine: true, url: feed.url }, events: synced.count })
+    const feed = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`event_feeds:${request.user.id}`}))`)
+      const mineCount = await tx.select({ n: sql<number>`count(*)::int` }).from(eventFeeds).where(eq(eventFeeds.addedBy, request.user.id))
+      if (Number(mineCount[0]?.n ?? 0) >= 20) return null
+      const [inserted] = await tx.insert(eventFeeds).values({ url: raw, name, platform, addedBy: request.user.id }).returning()
+      return inserted
+    })
+    if (!feed) return reply.status(409).send({ error: 'too_many', message: 'You can add up to 20 calendars.' })
+    const count = await storeFeedEvents(feed.id, feed.platform, parsedEvents)
+    return reply.status(201).send({ feed: { id: feed.id, name: feed.name, platform: feed.platform, public: false, mine: true, url: feed.url }, events: count })
   })
 
   app.patch<{ Params: { id: string }; Body: { public?: unknown } }>('/api/event-feeds/:id', async (request, reply) => {
@@ -128,7 +138,7 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
     const ev = await db.query.events.findFirst({ where: eq(events.id, request.params.eventId) })
     if (!ev) return reply.status(404).send({ error: 'Event not found' })
-    if (!mayUseEvent(ev, request.user)) return reply.status(403).send({ error: 'Forbidden' })
+    if (ev.ownerId !== request.user.id && !(await isAdminRequest(request))) return reply.status(403).send({ error: 'Forbidden' })
     return { links: await linkedListings(ev.id) }
   })
   app.post<{ Params: { eventId: string }; Body: { externalEventId?: unknown; url?: unknown; relation?: unknown } }>('/api/events/:eventId/external-links', async (request, reply) => {

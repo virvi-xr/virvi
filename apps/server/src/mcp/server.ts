@@ -182,7 +182,9 @@ export default async function mcpRoutes(app: FastifyInstance, opts: { version: s
   // A read-only key may post here: the protocol is POST, and this route offers such a key only the read tools
   app.post('/mcp', { preHandler: [authenticate], config: { readOnlyKeyOk: true, rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store').header('Pragma', 'no-cache')
-    if (request.user.kind && request.user.kind !== 'account') return reply.status(403).send(rpcError(null, -32001, 'Sign in with a Virvi API key'))
+    if (request.user.guest || (request.user.kind && request.user.kind !== 'account')) {
+      return reply.status(403).send(rpcError(null, -32001, 'Sign in with a Virvi API key'))
+    }
     const body = request.body as Rpc | Rpc[] | undefined
     if (!body || typeof body !== 'object') return reply.status(400).send(rpcError(null, -32700, 'Parse error'))
     if (Array.isArray(body)) {

@@ -93,9 +93,12 @@ export default async function trustRoutes(app: FastifyInstance) {
     { preHandler: [requireInteractiveAccount], config: { rateLimit: GIFT_RATE_LIMIT } },
     async (request, reply) => {
       try {
-        const requestedId = typeof request.body?.identityId === 'string' ? request.body.identityId : undefined
+        const requestedId = typeof request.body?.identityId === 'string' ? request.body.identityId.trim() : undefined
+        if (requestedId && !UUID_RE.test(requestedId)) {
+          return reply.status(400).send({ error: 'invalid_identity_id', message: 'identityId must be a valid UUID.' })
+        }
         let ident: { id: string } | undefined
-        if (requestedId && UUID_RE.test(requestedId)) {
+        if (requestedId) {
           const [matched] = await db
             .select({ id: identities.id })
             .from(identities)

@@ -1,7 +1,9 @@
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { fetch as undiciFetch } from 'undici'
 import { db } from '../db/connection.js'
-import { eventExternalLinks, eventSceneLinks, events, externalEvents, sceneDeployments } from '../db/schema.js'
+import { eventExternalLinks, eventSceneLinks, events, externalEvents, sceneDeployments, scenes } from '../db/schema.js'
+import { isVirviAdmin } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { LinkError } from './links.js'
 
 /**
@@ -29,7 +31,12 @@ export interface DclListing {
 
 /** Where the event is in Decentraland: its first linked scene's latest live deployment (a parcel, or a World). */
 export async function locationOf(eventId: string): Promise<{ x: number; y: number; world?: true; server?: string; label: string } | null> {
-  const links = await db.select({ sceneId: eventSceneLinks.sceneId }).from(eventSceneLinks).where(eq(eventSceneLinks.eventId, eventId))
+  if (!isUuid(eventId)) return null
+  const links = await db
+    .select({ sceneId: eventSceneLinks.sceneId })
+    .from(eventSceneLinks)
+    .innerJoin(scenes, eq(scenes.id, eventSceneLinks.sceneId))
+    .where(and(eq(eventSceneLinks.eventId, eventId), isNull(scenes.deletedAt)))
   if (!links.length) return null
   const [d] = await db.select({ type: sceneDeployments.deploymentType, target: sceneDeployments.target }).from(sceneDeployments)
     .where(and(inArray(sceneDeployments.sceneId, links.map((l) => l.sceneId)), eq(sceneDeployments.platform, 'decentraland'), eq(sceneDeployments.status, 'deployed')))
@@ -52,9 +59,10 @@ export interface PublishPrep {
 
 /** What would be published, why it can't be yet, or where it already is. */
 export async function prepareDclPublish(user: { id: string; role: string }, eventId: string, now = new Date()): Promise<PublishPrep> {
-  const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) }).catch(() => undefined)
+  if (!isUuid(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
+  const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) })
   if (!ev) throw new LinkError(404, 'not_found', 'Event not found')
-  if (ev.ownerId !== user.id && user.role !== 'admin') throw new LinkError(403, 'forbidden', 'Forbidden')
+  if (ev.ownerId !== user.id && !(await isVirviAdmin(user.id))) throw new LinkError(403, 'forbidden', 'Forbidden')
   const [pub] = await db.select({ l: externalEvents }).from(eventExternalLinks)
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.eventId, eventId), eq(eventExternalLinks.relation, 'published'), eq(externalEvents.platform, 'decentraland')))
@@ -139,22 +147,39 @@ function refusal(status: number, body: unknown): LinkError {
   return new LinkError(400, 'dcl_refused', `Decentraland refused the event${msg ? `: ${msg.slice(0, 200)}` : '.'}`)
 }
 
+const publishingEvents = new Set<string>()
+
 /** Forwards the signed request; on success the listing is stored as pending and linked as `published`. */
 export async function publishToDcl(user: { id: string; role: string }, eventId: string, rawHeaders: unknown, now = new Date()) {
-  const prep = await prepareDclPublish(user, eventId, now)
-  if (prep.problems.length || !prep.listing) throw new LinkError(409, 'not_ready', prep.problems[0] ?? 'This event is not ready to publish.')
-  const headers = signedHeaders(rawHeaders)
-  const res = await post(prep.listing, headers)
-  if (res.status < 200 || res.status >= 300) throw refusal(res.status, res.body)
-  const id = (res.body as { data?: { id?: unknown } })?.data?.id
-  if (typeof id !== 'string' || !id) throw new LinkError(502, 'dcl_unclear', 'Decentraland took the event but didn\'t say its id. Check your events on Decentraland.')
-  const l = prep.listing
-  const startsAt = new Date(l.start_at)
-  const endsAt = new Date(startsAt.getTime() + l.duration)
-  const [row] = await db.insert(externalEvents).values({
-    sourceKey: 'decentraland', platform: 'decentraland', externalId: id, title: l.name, description: l.description, startsAt, endsAt,
-    location: l.server ?? `${l.x},${l.y}`, url: `https://decentraland.org/events/event/?id=${encodeURIComponent(id)}`, status: 'pending', lastSeenAt: now,
-  }).onConflictDoUpdate({ target: [externalEvents.sourceKey, externalEvents.externalId], set: { status: 'pending' } }).returning()
-  await db.insert(eventExternalLinks).values({ eventId, externalEventId: row.id, relation: 'published', seenStartsAt: startsAt, seenEndsAt: endsAt, seenStatus: 'pending' }).onConflictDoNothing()
-  return { externalId: id, status: 'pending' as const, url: row.url }
+  if (!isUuid(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
+  if (publishingEvents.has(eventId)) {
+    throw new LinkError(409, 'already_publishing', 'This event is already being published to Decentraland.')
+  }
+  publishingEvents.add(eventId)
+  try {
+    const prep = await prepareDclPublish(user, eventId, now)
+    if (prep.problems.length || !prep.listing) throw new LinkError(409, 'not_ready', prep.problems[0] ?? 'This event is not ready to publish.')
+    const headers = signedHeaders(rawHeaders)
+    const res = await post(prep.listing, headers)
+    if (res.status < 200 || res.status >= 300) throw refusal(res.status, res.body)
+    const rawId = (res.body as { data?: { id?: unknown } })?.data?.id
+    const id = typeof rawId === 'string' ? rawId.trim() : ''
+    if (!id || id.length > 200 || /[\x00-\x1f\x7f]/.test(id)) {
+      throw new LinkError(502, 'dcl_unclear', 'Decentraland took the event but didn\'t say its id. Check your events on Decentraland.')
+    }
+    const l = prep.listing
+    const startsAt = new Date(l.start_at)
+    const endsAt = new Date(startsAt.getTime() + l.duration)
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx.insert(externalEvents).values({
+        sourceKey: 'decentraland', platform: 'decentraland', externalId: id, title: l.name, description: l.description, startsAt, endsAt,
+        location: l.server ?? `${l.x},${l.y}`, url: `https://decentraland.org/events/event/?id=${encodeURIComponent(id)}`, status: 'pending', lastSeenAt: now,
+      }).onConflictDoUpdate({ target: [externalEvents.sourceKey, externalEvents.externalId], set: { status: 'pending' } }).returning()
+      await tx.insert(eventExternalLinks).values({ eventId, externalEventId: inserted.id, relation: 'published', seenStartsAt: startsAt, seenEndsAt: endsAt, seenStatus: 'pending' }).onConflictDoNothing()
+      return inserted
+    })
+    return { externalId: id, status: 'pending' as const, url: row.url }
+  } finally {
+    publishingEvents.delete(eventId)
+  }
 }

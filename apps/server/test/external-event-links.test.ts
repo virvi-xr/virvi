@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { eventFeeds, events, externalEvents, notifications } from '../src/db/schema.js'
+import { eventFeeds, events, externalEvents, notifications, users } from '../src/db/schema.js'
 import { notifyChangedListings } from '../src/external-events/links.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
@@ -82,5 +82,31 @@ describe('linking events to listings', () => {
     expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/external-links/not-a-uuid/match`, headers: as(me) })).statusCode).toBe(404)
     expect((await app.inject({ method: 'POST', url: `/api/events/${ev.id}/external-links/not-a-uuid/keep`, headers: as(me) })).statusCode).toBe(404)
     expect((await app.inject({ method: 'DELETE', url: `/api/events/${ev.id}/external-links/${junkUuid}`, headers: as(me) })).statusCode).toBe(404)
+  })
+
+  it('requires real decentraland.org hostname when matching pasted links and enforces live DB admin role', async () => {
+    const l = await listing()
+    const [ev] = await db.insert(events).values({ ownerId: me.id, name: 'Mine' }).returning()
+    // Substring decentraland.org in attacker path must NOT match Decentraland listing
+    const spoofed = await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(me),
+      payload: { url: `https://evil.example/decentraland.org/events/${DCL_ID}` },
+    })
+    expect(spoofed.statusCode).toBe(404)
+    expect(spoofed.json().error).toBe('listing_not_found')
+
+    // Demoted admin with stale admin JWT cannot read or modify another user's event links
+    const exAdmin = await createUser({ role: 'admin' })
+    const staleAdminJwt = tokenFor(exAdmin)
+    await db.update(users).set({ role: 'viewer' }).where(eq(users.id, exAdmin.id))
+    expect((await app.inject({ method: 'GET', url: `/api/events/${ev.id}/external-links`, headers: { authorization: `Bearer ${staleAdminJwt}` } })).statusCode).toBe(403)
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: { authorization: `Bearer ${staleAdminJwt}` },
+      payload: { externalEventId: l.id },
+    })).statusCode).toBe(403)
   })
 })
