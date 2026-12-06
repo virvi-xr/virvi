@@ -111,7 +111,7 @@ export default async function studioWorkerRoutes(app: FastifyInstance) {
       const missing = () => reply.status(404).send({ error: 'input_not_found' })
       if (job.type === 'prompt') {
         const listed = ((job.payload as { uploads?: { path?: unknown }[] }).uploads ?? []).some((u) => u.path === path)
-        const m = /^uploads\/([0-9a-f-]{36})\/[^/]+$/.exec(path)
+        const m = /^uploads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/[^/]+$/i.exec(path)
         if (job.status !== 'taken' || !listed || !m) return missing()
         const obj = await getStudioStore().get(uploadKey(job.designId, m[1]))
         if (!obj) return missing()

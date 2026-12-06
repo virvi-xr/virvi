@@ -24,7 +24,7 @@ import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
-import { fromBody } from '../auth/scene-from.js'
+import { fromBody, isUuid } from '../auth/scene-from.js'
 import { linkToScene, uploadDestination } from '../library/scene-library.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
 import { reserveMedia, fillMedia, StoreMediaError } from '../media/store.js'
@@ -228,7 +228,7 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
     const { code, assetId } = request.params as { code: string; assetId: string }
     const token = await liveToken(code)
     if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
-    const isId = /^[0-9a-f-]{36}$/i.test(assetId)
+    const isId = isUuid(assetId)
     const media = isId ? await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, assetId) }) : undefined
     const model = isId && !media ? await db.query.assetLibraryItems.findFirst({ where: eq(assetLibraryItems.id, assetId) }) : undefined
     const codeOf = media ? (media.metadata as { uploadCode?: string } | null)?.uploadCode : model?.uploadCode

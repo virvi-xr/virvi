@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { fetch as undiciFetch, type Response as UndiciResponse } from 'undici'
 import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, getCreateAddress, id as keccakText, verifyMessage } from 'ethers'
 import { db } from '../db/connection.js'
 import {
@@ -11,6 +12,7 @@ import {
 } from '../db/schema.js'
 import { config } from '../config.js'
 import { assertPublicHttpUrl, isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
+import { guardedAgent } from '../net/public-agent.js'
 import { waitForTxReceipt, withRelayerNonceLock } from '../contracts/chain-client.js'
 import { getUserKnownWalletsLower } from '../contracts/service.js'
 import { matchesRuntimeBytecode } from '../contracts/vaults.js'
@@ -293,11 +295,16 @@ async function resolveAndVerifyPublicUrl(urlStr: string): Promise<boolean> {
   }
 }
 
-async function readTextBounded(res: Response, maxBytes: number): Promise<string | null> {
+const metadataAgent = guardedAgent()
+
+async function readTextBounded(res: UndiciResponse, maxBytes: number): Promise<string | null> {
   const lenHeader = res.headers.get('content-length')
   if (lenHeader !== null) {
     const declared = Number(lenHeader)
-    if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > maxBytes) return null
+    if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > maxBytes) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
   }
   if (!res.body) {
     const text = await res.text()
@@ -370,7 +377,8 @@ async function fetchExternalMetadataPreview(
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 4_000)
     try {
-      const res = await fetch(resolvedUrl, {
+      const res = await undiciFetch(resolvedUrl, {
+        dispatcher: metadataAgent,
         signal: controller.signal,
         redirect: 'manual',
         headers: { Accept: 'application/json' },
@@ -380,6 +388,8 @@ async function fetchExternalMetadataPreview(
         if (text !== null) {
           json = JSON.parse(text) as Record<string, unknown>
         }
+      } else {
+        await res.body?.cancel().catch(() => {})
       }
     } catch {
       return { ...empty, resolvedUrl }

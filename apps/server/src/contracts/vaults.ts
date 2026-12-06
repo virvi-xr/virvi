@@ -4,6 +4,7 @@ import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
 import { creatorVaults, events } from '../db/schema.js'
+import { isUuid } from '../auth/scene-from.js'
 import {
   ERC20_MIN_ABI,
   SPLIT_CHAIN_META,
@@ -734,7 +735,7 @@ export async function createCreatorVault(
         label: typeof t.label === 'string' && t.label.trim() ? t.label.trim().slice(0, 80) : `Place #${i + 1}`,
         amountDisplay: typeof t.amount === 'string' ? t.amount.trim().slice(0, 40) : '',
       }))
-    if (typeof input.linkedEventId === 'string' && /^[0-9a-f-]{36}$/i.test(input.linkedEventId.trim())) {
+    if (typeof input.linkedEventId === 'string' && isUuid(input.linkedEventId.trim())) {
       const candidateEventId = input.linkedEventId.trim()
       const [ev] = await db
         .select({ id: events.id, ownerId: events.ownerId })
@@ -1111,7 +1112,7 @@ export async function getPublicCreatorVault(token: string): Promise<{
 export async function listPublicPrizePoolsForEvent(eventId: string): Promise<
   Array<{ vault: CreatorVaultView; chainState: VaultOnChainState | null }>
 > {
-  if (!/^[0-9a-f-]{36}$/i.test(eventId.trim())) return []
+  if (!isUuid(eventId.trim())) return []
   const rows = await db
     .select()
     .from(creatorVaults)

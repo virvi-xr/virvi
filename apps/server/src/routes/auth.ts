@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
+import { isUuid } from '../auth/scene-from.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
@@ -517,7 +518,7 @@ export default async function authRoutes(app: FastifyInstance) {
 
       // Local-preview identity (self-declared by design): bind to an existing scene named in the body.
       let previewSceneId: string | null = null
-      if (typeof sceneId === 'string' && /^[0-9a-f-]{36}$/i.test(sceneId)) {
+      if (isUuid(sceneId)) {
         const row = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
         previewSceneId = row && !row.deletedAt ? row.id : null
       }

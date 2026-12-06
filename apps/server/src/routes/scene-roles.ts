@@ -126,7 +126,7 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
     if (request.query.before) {
       const [at, id] = request.query.before.split(',')
       const when = new Date(at ?? '')
-      if (Number.isNaN(when.getTime()) || !id || !/^[0-9a-f-]{36}$/i.test(id)) return reply.status(400).send({ error: 'bad_cursor' })
+      if (Number.isNaN(when.getTime()) || !isUuid(id)) return reply.status(400).send({ error: 'bad_cursor' })
       before = { at: when, id }
     }
     const limit = request.query.limit ? Number(request.query.limit) : undefined

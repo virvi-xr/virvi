@@ -1,6 +1,11 @@
 import sharp from 'sharp'
+import { fetch as undiciFetch } from 'undici'
 import { config } from '../config.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
+import { guardedAgent } from '../net/public-agent.js'
+
+const publicImageAgent = guardedAgent()
+const localUploadAgent = guardedAgent(undefined, { allowPrivate: () => true })
 
 /**
  * A BEAT's image size, read from the stored file itself: the media row's `metadata` is whatever the client declared
@@ -24,13 +29,24 @@ function isOwnLocalUploadUrl(url: string): boolean {
 /** The file at a URL, at most 10 MB; null when it can't be read or fails SSRF checks. */
 async function fetchBytes(url: string): Promise<Buffer | null> {
   try {
-    await assertPublicHttpUrl(url, { allowPrivate: isOwnLocalUploadUrl(url) })
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
-    if (!res.ok) return null
+    const ownLocal = isOwnLocalUploadUrl(url)
+    await assertPublicHttpUrl(url, { allowPrivate: ownLocal })
+    const res = await undiciFetch(url, {
+      dispatcher: ownLocal ? localUploadAgent : publicImageAgent,
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    })
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
     const lenHeader = res.headers.get('content-length')
     if (lenHeader !== null) {
       const declared = Number(lenHeader)
-      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > MAX_BYTES) return null
+      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > MAX_BYTES) {
+        await res.body?.cancel().catch(() => {})
+        return null
+      }
     }
     if (!res.body) {
       const buf = Buffer.from(await res.arrayBuffer())

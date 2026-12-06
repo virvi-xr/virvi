@@ -3,6 +3,7 @@ import { and, eq, inArray, lt, or } from 'drizzle-orm'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { sceneCodePreviews, sceneCodeVersions } from '../db/schema.js'
+import { isUuid } from '../auth/scene-from.js'
 import { FlyApi } from '../hyperfy/fly.js'
 import { getImportStore } from '../storage/private-store.js'
 import { hashBuildToken } from '../services/import/build-runner.js'
@@ -102,7 +103,7 @@ export async function startPreview(sceneId: string, versionNo: number, userId: s
 
 /** The machine's one fetch: the version's built files; the token is spent. Null when the token doesn't hold. */
 export async function takePreviewSource(id: string, token: string): Promise<{ files: Record<string, string> } | null> {
-  if (!/^[0-9a-f-]{36}$/i.test(id) || !token) return null
+  if (!isUuid(id) || !token) return null
   const [row] = await db.update(sceneCodePreviews).set({ tokenHash: null })
     .where(and(eq(sceneCodePreviews.id, id), eq(sceneCodePreviews.tokenHash, hashBuildToken(token)), eq(sceneCodePreviews.status, 'starting')))
     .returning()

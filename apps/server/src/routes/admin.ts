@@ -266,7 +266,7 @@ export default async function adminRoutes(app: FastifyInstance) {
     return typeof r === 'string' && r.trim() && r.trim().length <= 1000 ? r.trim() : null
   }
   const target = async (request: { params: { userId: string }; user: { id: string } }, reply: any) => {
-    if (!/^[0-9a-f-]{36}$/i.test(request.params.userId)) { reply.status(404).send({ error: 'User not found' }); return null }
+    if (!isUuid(request.params.userId)) { reply.status(404).send({ error: 'User not found' }); return null }
     if (request.params.userId === request.user.id) { reply.status(400).send({ error: 'not_yourself', message: "You can't do that to your own account." }); return null }
     const u = await db.query.users.findFirst({ where: eq(users.id, request.params.userId) })
     if (!u) { reply.status(404).send({ error: 'User not found' }); return null }
