@@ -16,6 +16,7 @@ describe('downloads', () => {
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toBe('application/zip')
     expect(res.headers['content-disposition']).toBe(`attachment; filename="virvi-manager-${PKG.version}.zip"`)
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
     const files = unzipSync(new Uint8Array(res.rawPayload))
     expect(Object.keys(files)).toEqual(expect.arrayContaining(['virvi_manager/data.json', 'virvi_manager/VirviManager.ts', 'virvi_manager/virvi.bundle.js', 'virvi_manager/thumbnail.png']))
     expect(JSON.parse(strFromU8(files['virvi_manager/data.json'])).name).toBe('Virvi Manager')

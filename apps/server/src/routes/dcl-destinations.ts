@@ -456,8 +456,12 @@ interface CreateBody {
 
 export default async function dclDestinationRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
-  app.get('/api/dcl/names', async (request, reply) => handle(reply, async () => {
+  app.get('/api/dcl/names', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const wallets = await verifiedWalletsOf(request.user.id)
     const out = await Promise.all(wallets.map(async (address) => {
       const [names, storage] = await Promise.all([
@@ -471,7 +475,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ wallets: out })
   }))
 
-  app.get<{ Params: { world: string } }>('/api/dcl/worlds/:world', async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { world: string } }>('/api/dcl/worlds/:world', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const world = worldParam(request.params.world)
     const [{ owner }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(request.user.id)])
     const storage = owner ? await read(() => getWorldsClient().getWalletStats(owner)) : null
@@ -716,7 +720,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ revoked: true, destination: await reload(dest.id) })
   }))
 
-  app.post<{ Params: { id: string }; Body: { replaceLive?: unknown } | null }>('/api/dcl/destinations/:id/deploy', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { replaceLive?: unknown } | null }>('/api/dcl/destinations/:id/deploy', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     await requireOwner(request.user.id, dest)
     // On Genesis City parcels a moved, added or removed model is worth a deploy by itself: it updates the map and the

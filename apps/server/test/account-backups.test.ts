@@ -108,6 +108,8 @@ describe('account backups', () => {
     expect(() => checkTarget({ ...SETTINGS, endpoint: 'https://metadata.google.internal' })).toThrow(/public internet/)
     expect(() => checkTarget({ ...SETTINGS, endpoint: 'https://nas.local' })).toThrow(/public internet/)
     expect(() => checkTarget({ ...SETTINGS, endpoint: 'https://user:pw@acct.example.com' })).toThrow(/no name, password/)
+    expect(() => checkTarget({ ...SETTINGS, endpoint: `https://acct.example.com/${'a'.repeat(500)}` })).toThrow(BackupError)
+    expect(() => checkTarget({ ...SETTINGS, endpoint: 'https://acct.example.com/\x07bad' })).toThrow(BackupError)
     expect(() => checkTarget({ ...SETTINGS, bucket: 'NO' })).toThrow(BackupError)
     expect(() => checkTarget({ ...SETTINGS, prefix: '../up' })).toThrow(/folder name/)
     // A name that resolves to this machine is refused when the real writer connects
@@ -124,7 +126,8 @@ describe('account backups', () => {
   it("is for a person's own session, and stopping forgets the key", async () => {
     expect((await app.inject({ method: 'GET', url: '/api/me/backup' })).statusCode).toBe(401)
     const u = await createUser()
-    await put(u, SETTINGS)
+    const putRes = await put(u, SETTINGS)
+    expect(putRes.headers['cache-control']).toBe('private, no-store')
     expect((await app.inject({ method: 'DELETE', url: '/api/me/backup', headers: as(u) })).json()).toEqual({ configured: false })
     expect(await db.select().from(accountBackups)).toHaveLength(0)
     expect((await app.inject({ method: 'POST', url: '/api/me/backup/run', headers: as(u) })).statusCode).toBe(404)

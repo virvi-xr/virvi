@@ -82,6 +82,7 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
     // Public availability exposes only the booked window (no renter title/wallet)
     const avail = await app.inject({ method: 'GET', url: `/api/public/venues/${venue.id}/availability` })
     expect(avail.statusCode).toBe(200)
+    expect(avail.headers['cache-control']).toBe('public, max-age=60')
     expect(avail.json().bookedSlots).toHaveLength(1)
     expect(avail.json().bookedSlots[0]).not.toHaveProperty('title')
     expect(avail.json().bookedSlots[0]).not.toHaveProperty('renterWallet')

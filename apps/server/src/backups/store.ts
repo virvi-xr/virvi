@@ -61,8 +61,12 @@ const REGION = /^[a-z0-9-]{1,40}$/
 /** The settings, tidied, or a BackupError saying what to fix. Never echoes the secret. */
 export function checkTarget(t: Partial<Record<keyof BackupTarget, unknown>>): Omit<BackupTarget, 'secretAccessKey'> {
   const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  const rawEndpoint = s(t.endpoint)
+  if (!rawEndpoint || rawEndpoint.length > 500 || /[\x00-\x1f\x7f]/.test(rawEndpoint)) {
+    throw new BackupError('bad_endpoint', 'Enter the storage address, such as https://<account>.r2.cloudflarestorage.com.')
+  }
   let endpoint: URL
-  try { endpoint = new URL(s(t.endpoint)) } catch { throw new BackupError('bad_endpoint', 'Enter the storage address, such as https://<account>.r2.cloudflarestorage.com.') }
+  try { endpoint = new URL(rawEndpoint) } catch { throw new BackupError('bad_endpoint', 'Enter the storage address, such as https://<account>.r2.cloudflarestorage.com.') }
   const plainHttp = endpoint.protocol === 'http:' && config.mode !== 'cloud'
   if (endpoint.protocol !== 'https:' && !plainHttp) throw new BackupError('bad_endpoint', 'The storage address must start with https://.')
   if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new BackupError('bad_endpoint', 'Enter only the storage address, with no name, password or query in it.')
@@ -87,6 +91,9 @@ export function checkTarget(t: Partial<Record<keyof BackupTarget, unknown>>): Om
 
 /** Refuses private addresses at connect time (virvi.io only). */
 function guardedLookup(hostname: string, options: any, cb: any) {
+  if (config.mode === 'cloud' && isPrivateHostname(hostname)) {
+    return cb(new BackupError('private_address', "That storage address isn't on the public internet."))
+  }
   dnsLookup(hostname, { all: true }, (err, addresses) => {
     if (err) return cb(err)
     const list = addresses.map((a) => a.address)
@@ -96,10 +103,17 @@ function guardedLookup(hostname: string, options: any, cb: any) {
   })
 }
 
+function blockHttpInCloudLookup(hostname: string, options: any, cb: any) {
+  if (config.mode === 'cloud') {
+    return cb(new BackupError('bad_endpoint', 'The storage address must start with https://.'))
+  }
+  return guardedLookup(hostname, options, cb)
+}
+
 export type BackupWriter = (t: BackupTarget, key: string, body: Uint8Array, contentType: string) => Promise<void>
 
 const s3Writer: BackupWriter = async (t, key, body, contentType) => {
-  const agent = { httpsAgent: new https.Agent({ lookup: guardedLookup as never }), httpAgent: new http.Agent({ lookup: guardedLookup as never }), requestTimeout: 120_000 }
+  const agent = { httpsAgent: new https.Agent({ lookup: guardedLookup as never }), httpAgent: new http.Agent({ lookup: blockHttpInCloudLookup as never }), requestTimeout: 120_000 }
   const client = new S3Client({
     endpoint: t.endpoint, region: t.region, forcePathStyle: true, maxAttempts: 2,
     credentials: { accessKeyId: t.accessKeyId, secretAccessKey: t.secretAccessKey },

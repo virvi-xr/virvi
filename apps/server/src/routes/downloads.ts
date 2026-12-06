@@ -48,6 +48,7 @@ export default async function downloadRoutes(app: FastifyInstance) {
     return reply
       .header('Content-Type', 'application/zip')
       .header('Content-Disposition', `attachment; filename="virvi-manager-${version}.zip"`)
+      .header('X-Content-Type-Options', 'nosniff')
       .header('Cache-Control', 'public, max-age=300')
       .send(zip)
   }

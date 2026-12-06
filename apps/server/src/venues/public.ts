@@ -42,6 +42,7 @@ export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]>
     .innerJoin(scenes, eq(venues.sceneId, scenes.id))
     .where(and(eq(venues.isListed, true), inArray(venues.sceneId, liveSceneIds())))
     .orderBy(asc(venues.name))
+    .limit(200)
 
   if (rows.length === 0) return []
 

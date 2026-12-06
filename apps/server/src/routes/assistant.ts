@@ -52,9 +52,12 @@ const CARD_APPROVE_ERRORS = {
   used: { status: 409, message: 'This was already sent.' },
 } as const
 
-/** Every route but /status, Undo and the activity list, and the show routes' changes (not their reads, routes/assistant-shows.ts): an API key is 403, hidden is 404, locked is 403. */
+export const isDashboardSession = (u: FastifyRequest['user']): boolean =>
+  !u.viaApiKey && !u.via && !u.guest && u.kind !== 'scene'
+
+/** Every route but /status, Undo and the activity list, and the show routes' changes (not their reads, routes/assistant-shows.ts): non-dashboard tokens are 403, hidden is 404, locked is 403. */
 export async function guard(request: FastifyRequest, reply: FastifyReply) {
-  if (request.user.viaApiKey) return reply.status(403).send(SESSION_ONLY)
+  if (!isDashboardSession(request.user)) return reply.status(403).send(SESSION_ONLY)
   const a = await assistantAccess(request.user)
   if (a.state === 'hidden') return reply.status(404).send({ error: 'assistant_unavailable' })
   if (a.state === 'locked') return reply.status(403).send({ error: 'assistant_locked', reason: a.reason })
@@ -62,10 +65,10 @@ export async function guard(request: FastifyRequest, reply: FastifyReply) {
 
 /**
  * Undo only: the caller's own changes can still be undone after a downgrade or with the audience narrowed. The kill
- * switch and API keys still refuse; undoAction and undoPlan only ever find the caller's own rows.
+ * switch and non-dashboard tokens still refuse; undoAction and undoPlan only ever find the caller's own rows.
  */
 async function undoGuard(request: FastifyRequest, reply: FastifyReply) {
-  if (request.user.viaApiKey) return reply.status(403).send(SESSION_ONLY)
+  if (!isDashboardSession(request.user)) return reply.status(403).send(SESSION_ONLY)
   if (!config.assistantEnabled) return reply.status(404).send({ error: 'assistant_unavailable' })
 }
 
@@ -100,6 +103,10 @@ async function planRows(userId: string, planId: string) {
 }
 
 export default async function assistantRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   const auth = { preHandler: [authenticate, guard] }
   const undoAuth = { preHandler: [authenticate, undoGuard] }
   // Per account, after sign-in; each route counts on its own. A route with a limit gets its own preHandler array: the
@@ -108,7 +115,7 @@ export default async function assistantRoutes(app: FastifyInstance) {
 
   // A trial gets 'hidden' (200), so the panel stays quiet instead of erroring
   app.get('/api/assistant/status', { preHandler: [authenticate], config: { trial: true } }, async (request) => {
-    if (request.user.kind === 'trial' || request.user.trial || request.user.viaApiKey) return { state: 'hidden' } satisfies AssistantAccess
+    if (request.user.kind === 'trial' || request.user.trial || !isDashboardSession(request.user)) return { state: 'hidden' } satisfies AssistantAccess
     return publicAccess(await assistantAccess(request.user))
   })
 
@@ -208,7 +215,10 @@ export default async function assistantRoutes(app: FastifyInstance) {
     return reply
   })
 
-  app.post<{ Params: { planId: string } }>('/api/assistant/plans/:planId/approve', auth, async (request, reply) => {
+  app.post<{ Params: { planId: string } }>('/api/assistant/plans/:planId/approve', {
+    preHandler: [authenticate, guard],
+    config: perUser('assistant-approve'),
+  }, async (request, reply) => {
     const { planId } = request.params
     const rows = isUuid(planId) ? await planRows(request.user.id, planId) : []
     if (!rows.length) return reply.status(404).send({ error: 'not_found' })

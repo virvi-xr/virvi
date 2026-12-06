@@ -9,7 +9,7 @@ import { SHOW_ITEM_KINDS, type ShowItem, type ShowItemRef, type ShowView } from 
 import { db } from '../db/connection.js'
 import { assistantShows } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
-import { guard, SESSION_ONLY } from './assistant.js'
+import { guard, isDashboardSession, SESSION_ONLY } from './assistant.js'
 import { assistantAccess } from '../assistant/access.js'
 import { isUuid, ownConversation } from '../assistant/conversations.js'
 import { NOT_YOURS, REF_KEYS, SHOW_ITEMS_MAX, WEARABLE_EXAMPLE, computeShow, mayAttach, ownShow, parseWearable, showOrgId } from '../assistant/shows.js'
@@ -33,11 +33,15 @@ const issues = (e: z.ZodError) => e.issues.map((i) => (i.path.length ? `${i.path
  * still be pending (as Undo and the activity list stay). An API key is still 403 and a hidden assistant 404.
  */
 async function readGuard(request: FastifyRequest, reply: FastifyReply) {
-  if (request.user.viaApiKey) return reply.status(403).send(SESSION_ONLY)
+  if (!isDashboardSession(request.user)) return reply.status(403).send(SESSION_ONLY)
   if ((await assistantAccess(request.user)).state === 'hidden') return reply.status(404).send({ error: 'assistant_unavailable' })
 }
 
 export default async function assistantShowRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   // Changes take the same access as the conversations: an account session with the assistant available to it
   const auth = { preHandler: [authenticate, guard] }
   const readAuth = { preHandler: [authenticate, readGuard] }

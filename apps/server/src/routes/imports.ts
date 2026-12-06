@@ -325,6 +325,10 @@ export default async function importRoutes(app: FastifyInstance) {
 
   await app.register(async (reads) => {
     reads.addHook('preHandler', authenticate)
+    reads.addHook('onSend', async (_request, reply, payload) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return payload
+    })
 
     // Ruling R1: the creator starts the deploy of a built import (or one whose signature window passed)
     reads.post<{ Params: { id: string } }>('/api/imports/:id/deploy', async (request, reply) => handle(reply, async () => {
@@ -377,6 +381,7 @@ export default async function importRoutes(app: FastifyInstance) {
       const obj = row.logKey ? await getImportStore().getStream(row.logKey) : null
       if (!obj) throw new RouteError(404, 'no_log')
       if (obj.length !== undefined) reply.header('Content-Length', obj.length)
+      reply.header('X-Content-Type-Options', 'nosniff')
       return reply.type('text/plain; charset=utf-8').send(obj.body)
     }))
   })

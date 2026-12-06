@@ -27,9 +27,14 @@ export function backupView(row: Row | undefined) {
 }
 
 export default async function accountBackupRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const me = (request: FastifyRequest, reply: FastifyReply): string | null => {
-    const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; trial?: boolean }
-    if (!u.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.trial) {
+    const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; trial?: boolean; via?: string }
+    if (!u.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.trial || u.via) {
       void reply.status(403).send({ error: 'account_required', message: 'Sign in to the dashboard to set up backups.' })
       return null
     }
