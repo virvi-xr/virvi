@@ -2,6 +2,7 @@
 // List on What's on (LIV-244): put a Virvi event on the public board, with where it is and a Go there link.
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { listingWhere, type EventListing } from '@/lib/whats-on'
 import { ArrowUpRightIcon } from '@/components/icons'
 
@@ -68,12 +69,15 @@ export function ListOnWhatsOn({ eventId }: { eventId: string }) {
           <ul className="list-disc space-y-1 pl-5">{state.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         </div>
       )}
-      {state.publicUrl && (
-        <p className="mt-3 text-green-300">
-          On What's on (it can take a minute to appear).{' '}
-          <a href={state.publicUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>
-        </p>
-      )}
+      {(() => {
+        const publicHref = safeHttpUrl(state.publicUrl)
+        return publicHref ? (
+          <p className="mt-3 text-green-300">
+            On What's on (it can take a minute to appear).{' '}
+            <a href={publicHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>
+          </p>
+        ) : null
+      })()}
       {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
     </section>
   )

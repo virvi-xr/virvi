@@ -472,16 +472,19 @@ export default function SponsorshipsWorkspace({
                   Open {sp.linkedContract.kind === 'waterfall' ? 'Pay-Back Waterfall' : 'Split'} Contract ({sp.linkedContract.name}) →
                 </Link>
               )}
-              {sp.publishedMarketplaceUrl && (
-                <a
-                  href={sp.publishedMarketplaceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium text-emerald-300 underline underline-offset-2 hover:text-white"
-                >
-                  View on Marketplace ↗
-                </a>
-              )}
+              {(() => {
+                const marketplaceHref = safeHttpUrl(sp.publishedMarketplaceUrl)
+                return marketplaceHref ? (
+                  <a
+                    href={marketplaceHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-emerald-300 underline underline-offset-2 hover:text-white"
+                  >
+                    View on Marketplace ↗
+                  </a>
+                ) : null
+              })()}
               {sp.publishedCollectionAddress && (
                 <a
                   href={`https://polygonscan.com/address/${sp.publishedCollectionAddress}`}

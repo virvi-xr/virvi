@@ -2,6 +2,7 @@
 // The BEAT review step (LIV-11): the quote's lines and total, the no-refund sentence, and the ways to pay.
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { PAY_BUSY, beatFieldError, payBody, reviewModel, topupKey, type BeatQuote, type ReviewMethod } from '@/lib/beats'
 
 /**
@@ -53,9 +54,10 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
       const body = payBody(method)
       const res = raiseTo === undefined ? await api.checkoutBeat(beatId, body) : await api.raiseBeatCap(beatId, raiseTo, body)
       if ('url' in res) {
+        const checkoutUrl = requireSafeHttpUrl(res.url, 'checkout URL')
         // The page Stripe returns to waits for this cap to show
         if (raiseTo !== undefined) try { sessionStorage.setItem(topupKey(beatId), String(raiseTo)) } catch {}
-        window.location.assign(res.url)
+        window.location.assign(checkoutUrl)
         return
       }
       onPaid()

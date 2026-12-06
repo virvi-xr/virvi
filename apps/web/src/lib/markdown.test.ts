@@ -124,11 +124,21 @@ describe('parseMarkdown', () => {
     ] }])
   })
 
-  it('never links javascript:, data: or protocol-relative addresses', () => {
-    for (const href of ['javascript:alert(1)', 'data:text/html,hi', '//evil.example/x', '/\\evil.example']) {
+  it('never links javascript:, data:, control-char, or protocol-relative addresses', () => {
+    for (const href of ['javascript:alert(1)', 'data:text/html,hi', '//evil.example/x', '/\\evil.example', 'https://virvi.io/a\u0000b', '/scenes/\u0007x']) {
       const [p] = parseMarkdown(`[x](${href})`)
       expect(JSON.stringify(p)).not.toContain('"link"')
     }
+  })
+
+  it('bounds recursion depth on deeply nested lists and inline markers without overflowing the stack', () => {
+    const deepList = Array.from({ length: 40 }, (_, i) => `${'  '.repeat(i)}- level ${i}`).join('\n')
+    const blocks = parseMarkdown(deepList)
+    expect(blocks.length).toBeGreaterThan(0)
+
+    const deepInline = `${'*'.repeat(60)}leaf${'*'.repeat(60)}`
+    const inlineBlocks = parseMarkdown(deepInline)
+    expect(JSON.stringify(inlineBlocks)).toContain('leaf')
   })
 
   it('keeps a script tag as text', () => {

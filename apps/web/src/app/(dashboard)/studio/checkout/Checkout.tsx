@@ -2,6 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
+import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { trialCtx } from '@/lib/studio'
 import type { BlockedCtx } from '@/lib/trial'
 import { getBrowserWallet, useAuth, type Eip1193Provider } from '@/lib/auth'
@@ -179,7 +180,7 @@ export default function Checkout() {
 
   /** Stripe's page or a grant leaves this page; a MANA quote comes back to pay. */
   const follow = (r: CheckoutResult): ManaQuote | null => {
-    if ('url' in r) window.location.assign(r.url)
+    if ('url' in r) window.location.assign(requireSafeHttpUrl(r.url, 'checkout URL'))
     else if ('granted' in r) finish(r.paymentId)
     else return r.mana
     return null

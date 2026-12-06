@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { CAPTION_LANGUAGES, captionLang } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { CAPTION_ACCEPT, OTHER_LANG, captionErrorMessage, captionFileProblem, captionSummary, defaultCaptionLabel, type CaptionTrackRow } from '@/lib/captions'
 
 export function CaptionsPanel({ assetId, filename, tracks, onChange }: {
@@ -61,14 +62,17 @@ export function CaptionsPanel({ assetId, filename, tracks, onChange }: {
       <p className="text-gray-400">Visitors can turn these on for this video on any screen that plays it.</p>
       {tracks.length > 0 && (
         <ul className="space-y-1">
-          {tracks.map((t) => (
-            <li key={t.id} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-gray-200">{captionSummary(t)}</span>
-              <a href={t.url} className="text-blue-300 underline underline-offset-2" target="_blank" rel="noreferrer">File</a>
-              <button type="button" onClick={() => remove(t)} className="rounded px-2 py-1 text-red-400 hover:bg-red-500/10"
-                aria-label={`Remove ${t.label} captions from ${filename}`}>Remove</button>
-            </li>
-          ))}
+          {tracks.map((t) => {
+            const trackHref = safeHttpUrl(t.url)
+            return (
+              <li key={t.id} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-gray-200">{captionSummary(t)}</span>
+                {trackHref && <a href={trackHref} className="text-blue-300 underline underline-offset-2" target="_blank" rel="noopener noreferrer">File</a>}
+                <button type="button" onClick={() => remove(t)} className="rounded px-2 py-1 text-red-400 hover:bg-red-500/10"
+                  aria-label={`Remove ${t.label} captions from ${filename}`}>Remove</button>
+              </li>
+            )
+          })}
         </ul>
       )}
       <div className="grid gap-2 sm:grid-cols-2">

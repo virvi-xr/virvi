@@ -2,6 +2,7 @@
 import { destinationHistory } from '@/lib/deploy'
 import { useApi, type DclDeployment, type DclDestination } from '@/lib/api'
 import { API_URL } from '@/lib/config'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { appVersionNote, destroyWorldPrompt, hyperfyErrorMessage, lastSeenLabel, noSlotsLine, removeWorldPrompt, setupSteps, shortDate, slotLine, worldStatusLabel } from '@/lib/hyperfy'
 import type { HyperfyWorldSummary } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
@@ -207,9 +208,12 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
   const now = new Date()
   const noSlotsLeft = slots !== null && slots.used >= slots.limit
-  const link = (address: string) => (
-    <a href={`https://${address}`} target="_blank" rel="noreferrer" className="text-blue-400 hover:text-blue-300">{address}</a>
-  )
+  const link = (address: string) => {
+    const href = safeHttpUrl(`https://${address}`)
+    return href
+      ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300">{address}</a>
+      : <span>{address}</span>
+  }
   const rotatePrompt = (w: HyperfyWorldSummary) => w.kind === 'hosted'
     ? `Make a new key for "${w.name}"? The world restarts to pick it up.`
     : `Make a new key for "${w.name}"? The old key stops working right away.`

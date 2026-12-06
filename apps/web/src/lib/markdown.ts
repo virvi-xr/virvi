@@ -66,12 +66,16 @@ function parseTable(lines: string[], i: number): [Block, number] | null {
   return [{ type: 'table', align, head: headCells.map(parseInline), rows }, j]
 }
 
+const MAX_LIST_DEPTH = 16
+const MAX_INLINE_DEPTH = 16
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
 /**
  * A list starting at lines[i]: items at its indent, each with its wrapped lines and anything indented under it (a
  * nested list). Blank lines between items keep the list going, so a loose list keeps its numbers. Returns the block
  * and the index after it.
  */
-function parseList(lines: string[], i: number): [Block, number] {
+function parseList(lines: string[], i: number, depth: number): [Block, number] {
   const kind = listKindOf(lines[i])!
   const indent = indentOf(lines[i])
   const items: ListItem[] = []
@@ -97,13 +101,18 @@ function parseList(lines: string[], i: number): [Block, number] {
       if (!under.length && !listKindOf(next) && !FENCE.test(next)) own.push(next.trim()) // a wrapped line
       else under.push(next.slice(Math.min(indentOf(next), indent + 2)))
     }
-    items.push({ inlines: inlinesOfLines(own), children: under.length ? parseMarkdown(under.join('\n')) : [] })
+    const children = under.length
+      ? depth >= MAX_LIST_DEPTH
+        ? [{ type: 'p' as const, inlines: [{ type: 'text' as const, text: under.join('\n').trim() }] }]
+        : parseMarkdown(under.join('\n'), depth + 1)
+      : []
+    items.push({ inlines: inlinesOfLines(own), children })
   }
   const block: Block = kind === 'ul' ? { type: 'ul', items } : { type: 'ol', start: Number(first![2]), items }
   return [block, i]
 }
 
-export function parseMarkdown(src: string): Block[] {
+export function parseMarkdown(src: string, depth = 0): Block[] {
   const lines = src.replace(/\r\n?/g, '\n').split('\n')
   const blocks: Block[] = []
   let para: string[] = []
@@ -136,7 +145,7 @@ export function parseMarkdown(src: string): Block[] {
     }
     if (listKindOf(line)) {
       flush()
-      const [list, next] = parseList(lines, i)
+      const [list, next] = parseList(lines, i, depth)
       blocks.push(list)
       i = next - 1
       continue
@@ -156,7 +165,8 @@ function inlinesOfLines(lines: string[]): Inline[] {
 const SAFE_HREF = /^(https?:\/\/\S+|\/(?![/\\])[^\s\\]*)$/i
 
 /** Inline spans. A marker only counts with a closing partner; anything unmatched stays as written. */
-export function parseInline(s: string): Inline[] {
+export function parseInline(s: string, depth = 0): Inline[] {
+  if (depth >= MAX_INLINE_DEPTH) return s ? [{ type: 'text', text: s }] : []
   const out: Inline[] = []
   let text = ''
   const pushText = (t: string) => { text += t }
@@ -181,7 +191,7 @@ export function parseInline(s: string): Inline[] {
       const end = s.indexOf('***', i + 3)
       if (end > i + 3) {
         flush()
-        out.push({ type: 'strong', children: [{ type: 'em', children: parseInline(s.slice(i + 3, end)) }] })
+        out.push({ type: 'strong', children: [{ type: 'em', children: parseInline(s.slice(i + 3, end), depth + 1) }] })
         i = end + 3
         continue
       }
@@ -190,7 +200,7 @@ export function parseInline(s: string): Inline[] {
       const end = s.indexOf('**', i + 2)
       if (end > i + 2) {
         flush()
-        out.push({ type: 'strong', children: parseInline(s.slice(i + 2, end)) })
+        out.push({ type: 'strong', children: parseInline(s.slice(i + 2, end), depth + 1) })
         i = end + 2
         continue
       }
@@ -201,16 +211,16 @@ export function parseInline(s: string): Inline[] {
       const end = findClose(s, c, i + 1)
       if (opensWord && end > i + 1) {
         flush()
-        out.push({ type: 'em', children: parseInline(s.slice(i + 1, end)) })
+        out.push({ type: 'em', children: parseInline(s.slice(i + 1, end), depth + 1) })
         i = end + 1
         continue
       }
     }
     if (c === '[') {
       const link = linkAt(s, i)
-      if (link && SAFE_HREF.test(link.href)) {
+      if (link && !CONTROL_CHAR_RE.test(link.href) && SAFE_HREF.test(link.href)) {
         flush()
-        out.push({ type: 'link', href: link.href, children: parseInline(link.label) })
+        out.push({ type: 'link', href: link.href, children: parseInline(link.label, depth + 1) })
         i = link.end
         continue
       }

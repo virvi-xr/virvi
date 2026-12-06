@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { Badge, PrimaryButton, Skeleton, type Tone } from '@/components/ui'
 import { instanceLabel, useInstance } from '@/lib/instance'
 import { formatBytes } from '@/lib/format'
@@ -58,7 +59,7 @@ export function BillingSection() {
   const run = async (key: string, fn: () => Promise<{ url: string }>) => {
     setBusy(key)
     setError(null)
-    try { window.location.href = (await fn()).url } catch (err) {
+    try { window.location.href = requireSafeHttpUrl((await fn()).url, 'billing URL') } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
       setBusy(null)
     }

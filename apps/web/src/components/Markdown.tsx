@@ -2,6 +2,7 @@
 import { Fragment, useMemo, type MouseEvent } from 'react'
 import { parseMarkdown, type Block, type Inline } from '@/lib/markdown'
 import { safeHref } from '@/lib/assistant/state'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 /**
  * Which links are clickable.
@@ -69,11 +70,11 @@ function Blocks({ blocks, ctx }: { blocks: Block[]; ctx: Ctx }) {
   )
 }
 
-/** https on virvi.io or one of its subdomains. */
+/** https on virvi.io or one of its subdomains (no embedded credentials). */
 function isVirviAddress(href: string): boolean {
   try {
     const u = new URL(href)
-    return u.protocol === 'https:' && (u.hostname === 'virvi.io' || u.hostname.endsWith('.virvi.io'))
+    return u.protocol === 'https:' && !u.username && !u.password && (u.hostname === 'virvi.io' || u.hostname.endsWith('.virvi.io'))
   } catch {
     return false
   }
@@ -84,8 +85,9 @@ const LINK = 'text-blue-300 underline'
 function Link({ href, children, ctx }: { href: string; children: Inline[]; ctx: Ctx }) {
   const label = <Inlines items={children} ctx={ctx} />
   const isPath = href.startsWith('/')
-  const newTab = <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{label}</a>
-  if (ctx.links === 'external') return isPath ? label : newTab
+  const safeExternal = !isPath && safeHttpUrl(href) !== null
+  const newTab = safeExternal ? <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{label}</a> : null
+  if (ctx.links === 'external') return isPath || !newTab ? label : newTab
   if (isPath && safeHref(href)) {
     const open = (e: MouseEvent<HTMLAnchorElement>) => {
       // A modified click (new tab, new window) is the browser's; a plain one stays in the app
@@ -95,7 +97,7 @@ function Link({ href, children, ctx }: { href: string; children: Inline[]; ctx: 
     }
     return <a href={href} onClick={open} className={LINK}>{label}</a>
   }
-  if (isVirviAddress(href)) return newTab
+  if (newTab && isVirviAddress(href)) return newTab
   return <>{label} ({href})</>
 }
 

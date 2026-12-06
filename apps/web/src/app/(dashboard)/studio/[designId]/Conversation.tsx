@@ -2,6 +2,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
+import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { useAuth } from '@/lib/auth'
 import { openSignUp } from '@/lib/trial'
 import { PrimaryButton } from '@/components/ui'
@@ -468,7 +469,7 @@ function TopupButton({ usage, onRefusal }: { usage: StudioUsage; onRefusal?: (r:
     try {
       const r = await api.buyStudioPrompts(1, 'card')
       // Credit that covers the pack in full is spent at once: there is no Stripe page to go to
-      if ('url' in r) window.location.assign(r.url)
+      if ('url' in r) window.location.assign(requireSafeHttpUrl(r.url, 'checkout URL'))
       else window.location.reload()
     } catch (err) {
       onRefusal?.(refusalMessage(err as never, new Date()))

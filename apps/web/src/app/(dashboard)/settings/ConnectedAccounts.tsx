@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
+import { safeApiPath } from '@/lib/safe-url'
 
 const DISCORD_ERROR_MESSAGES: Record<string, string> = {
   already_linked:
@@ -73,7 +74,7 @@ export function ConnectedAccounts() {
     setNotice(null)
     try {
       const { url } = await api.startDiscordLink('/settings')
-      window.location.href = `${API_URL}${url}`
+      window.location.href = `${API_URL}${safeApiPath(url)}`
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start Discord OAuth link')
       setLinking(false)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safeApiPath, safeHttpUrl, svgToDataUrl } from './safe-url'
+import { requireSafeHttpUrl, safeApiPath, safeHttpUrl, svgToDataUrl } from './safe-url'
 
 describe('safeHttpUrl', () => {
   it('accepts valid http and https URLs', () => {
@@ -7,13 +7,14 @@ describe('safeHttpUrl', () => {
     expect(safeHttpUrl('  http://example.com/a?b=1  ')).toBe('http://example.com/a?b=1')
   })
 
-  it('rejects javascript:, data:, vbscript:, control chars, and invalid values', () => {
+  it('rejects javascript:, data:, vbscript:, embedded credentials, control chars, and invalid values', () => {
     for (const bad of [
       'javascript:alert(1)',
       'JAVASCRIPT:alert(1)',
       'data:text/html,<script>alert(1)</script>',
       'vbscript:msgbox(1)',
       'file:///etc/passwd',
+      'https://user:pass@virvi.io/phish',
       'https://virvi.io/\nfoo',
       '',
       '   ',
@@ -22,6 +23,14 @@ describe('safeHttpUrl', () => {
     ]) {
       expect(safeHttpUrl(bad), String(bad)).toBeNull()
     }
+  })
+})
+
+describe('requireSafeHttpUrl', () => {
+  it('returns safe http(s) URLs and throws on unsafe redirect schemes', () => {
+    expect(requireSafeHttpUrl('https://checkout.stripe.com/c/pay/cs_test')).toBe('https://checkout.stripe.com/c/pay/cs_test')
+    expect(() => requireSafeHttpUrl('javascript:alert(1)', 'checkout URL')).toThrow('Refused unsafe checkout URL.')
+    expect(() => requireSafeHttpUrl('https://evil:pass@checkout.stripe.com/', 'billing URL')).toThrow('Refused unsafe billing URL.')
   })
 })
 

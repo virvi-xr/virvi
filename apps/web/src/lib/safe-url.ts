@@ -3,18 +3,25 @@
  * and script execution via dangerouslySetInnerHTML on SVG payloads).
  */
 
-/** Allows only http:// or https:// URLs without control characters; returns null for unsafe schemes. */
+/** Allows only http:// or https:// URLs without control characters or embedded credentials; returns null for unsafe schemes. */
 export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null
   try {
     const parsed = new URL(trimmed)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) return null
     return parsed.toString()
   } catch {
     return null
   }
+}
+
+/** Validates an external redirect URL (e.g. Stripe Checkout / Billing Portal) before assigning to window.location. */
+export function requireSafeHttpUrl(raw: string | null | undefined, label = 'redirect URL'): string {
+  const safe = safeHttpUrl(raw)
+  if (!safe) throw new Error(`Refused unsafe ${label}.`)
+  return safe
 }
 
 /**

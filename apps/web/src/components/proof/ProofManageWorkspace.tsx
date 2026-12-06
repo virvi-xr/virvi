@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
+import { safeHttpUrl } from '@/lib/safe-url'
 import {
   attestationLabel,
   bindingKindLabel,
@@ -2024,16 +2025,21 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     {pendingBind.instructions.postTemplate}
                                   </pre>
                                   <div className="flex flex-wrap gap-2">
-                                    {typeof pendingBind.instructions.intentUrl === 'string' && (
-                                      <a
-                                        href={pendingBind.instructions.intentUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-gray-200"
-                                      >
-                                        Open Pre-Filled Post on X →
-                                      </a>
-                                    )}
+                                    {(() => {
+                                      const intentHref = typeof pendingBind.instructions.intentUrl === 'string'
+                                        ? safeHttpUrl(pendingBind.instructions.intentUrl)
+                                        : null
+                                      return intentHref ? (
+                                        <a
+                                          href={intentHref}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-gray-200"
+                                        >
+                                          Open Pre-Filled Post on X →
+                                        </a>
+                                      ) : null
+                                    })()}
                                     <button
                                       type="button"
                                       onClick={() =>
