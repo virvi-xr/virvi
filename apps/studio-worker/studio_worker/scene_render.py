@@ -27,6 +27,8 @@ PAGE = Path(__file__).parent.parent / 'scene_page' / 'index.html'
 VENDOR = PAGE.parent / 'vendor'
 LOAD_SEC = 60
 TOUR_FPS, TOUR_SPEED, TOUR_MIN_SEC, TOUR_MAX_SEC = 24, 1.4, 4.0, 20.0
+MAX_TOUR_WAYPOINTS = 500
+MAX_TOUR_METERS = 1000.0
 EYE = 1.6
 SCALE_FRAMES = 36
 BACKGROUND = (0x5c, 0x63, 0x70)  # the page's clear colour (scene_page/index.html, scene_page.js)
@@ -58,12 +60,23 @@ def _walker():
 def tour_path(building_glb: Path, route: dict, place: list) -> list[list[float]]:
     """Eye-height points every 5 cm along the route, at the floor the skills' walker stands on (so the camera climbs
     the stairs it climbs). `place`: [(glb, x, z, yaw)] furniture whose colliders the walker steps round."""
+    if not isinstance(route, dict):
+        raise ValueError('route.json must be a JSON object')
+    wps = route.get('waypoints')
+    if not isinstance(wps, list) or len(wps) < 2 or len(wps) > MAX_TOUR_WAYPOINTS:
+        raise ValueError(f'route.json must list 2..{MAX_TOUR_WAYPOINTS} waypoints')
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    for wp in wps:
+        if not isinstance(wp, (list, tuple)) or len(wp) < 2 or len(wp) > 3 or not all(num(c) for c in wp):
+            raise ValueError('route.json contains a non-finite or malformed waypoint')
+    total_m = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(wps, wps[1:]))
+    if not math.isfinite(total_m) or total_m > MAX_TOUR_METERS:
+        raise ValueError(f'route.json is too long ({total_m:.1f} m; max {MAX_TOUR_METERS:g} m)')
     cw, gs = _walker()
     world = cw.World()
     world.add(gs.parts(str(building_glb))[0])
     for glb, x, z, yaw in place:
         world.add(gs.parts(str(glb))[0], yaw, (x, z))
-    wps = route['waypoints']
     _, stats = cw.walk(world, wps)
     xz = [(wps[0][0], wps[0][1])]
     for (ax, az, *_), (bx, bz, *_) in zip(wps, wps[1:]):
@@ -94,7 +107,11 @@ def render(pieces: list[dict], view: dict, out: Path, frames: int = 36, size: in
         if not result_path.exists():
             _clear(out)
             return {'ok': False, 'frames': [], 'error': (log or 'the renderer crashed')[-1000:], 'bootSec': None}
-        result = json.loads(result_path.read_text())
+        try:
+            result = json.loads(result_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            _clear(out)
+            return {'ok': False, 'frames': [], 'error': (log or 'the renderer wrote invalid output')[-1000:], 'bootSec': None}
     if not result['ok']:
         _clear(out)
     result['frames'] = [Path(f) for f in result['frames']] if result['ok'] else []

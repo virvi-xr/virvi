@@ -31,7 +31,7 @@ PROMO_FRAMES, PROMO_SIZE, PROMO_FPS = 72, 720, 24
 RENDER_SIZE = 1024
 REPORT_LINES = 200
 TOUR_WATCHDOG_SEC = 900  # a walk-through is up to 480 frames
-SAFE_NAME = re.compile(r'^[A-Za-z0-9._-]{1,120}$')
+SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$')
 # package_item.py's own limits (the Builder's)
 BUILDER_NAME_MAX, BUILDER_DESCRIPTION_MAX = 32, 64
 
@@ -71,7 +71,7 @@ def finalize_job(job: dict, client, render_fn, tools: Tools, result: dict, stage
     for piece in spec.get('pieces') or []:
         category = piece.get('category', '')
         try:
-            if not re.fullmatch(r'[a-z_]{1,32}', category):
+            if not isinstance(category, str) or not re.fullmatch(r'[a-z_]{1,32}', category):
                 raise PieceFailed('not a piece category')
             work = Path(stage) / category
             work.mkdir(parents=True, exist_ok=True)
@@ -104,14 +104,20 @@ def _inputs(job_id: str, piece: dict, client, into: Path) -> tuple[list[Path], d
     category = piece['category']
     glbs, meta, report, extras = [], None, '', []
     for f in piece.get('files') or []:
+        if not isinstance(f, str):
+            raise PieceFailed(f'odd input name {f!r}')
         name = f.rsplit('/', 1)[-1]
-        if not SAFE_NAME.match(name):
+        if not SAFE_NAME.fullmatch(name):
+            raise PieceFailed(f'odd input name {f!r}')
+        is_piece_file = f == f'pieces/{category}/{name}'
+        is_check_file = f == f'checks/{category}.txt'
+        if not (is_piece_file or is_check_file):
             raise PieceFailed(f'odd input name {f!r}')
         try:
             data = client.get_input(job_id, f)
         except ApiError as e:
             raise PieceFailed(f'input {name} could not be read ({e.status or e})') from None
-        if f.startswith(f'pieces/{category}/') and name.lower().endswith('.glb'):
+        if is_piece_file and name.lower().endswith('.glb'):
             (into / name).write_bytes(data)
             glbs.append(into / name)
         elif f == f'pieces/{category}/piece.json':
@@ -119,12 +125,12 @@ def _inputs(job_id: str, piece: dict, client, into: Path) -> tuple[list[Path], d
                 meta = json.loads(data)
             except json.JSONDecodeError:
                 raise PieceFailed('piece.json is not JSON') from None
-        elif f == f'checks/{category}.txt':
+        elif is_check_file:
             report = data.decode(errors='replace')
-        elif f.startswith(f'pieces/{category}/') and name.lower().endswith(('.mp3', '.ogg')):
+        elif is_piece_file and name.lower().endswith(('.mp3', '.ogg')):
             (into / name).write_bytes(data)
             extras.append(into / name)
-        elif f.startswith(f'pieces/{category}/') and name.endswith('.json'):
+        elif is_piece_file and name.endswith('.json'):
             (into / name).write_bytes(data)
             extras.append(into / name)
     if not glbs:
@@ -288,7 +294,7 @@ def _package(job, piece, kind, design_name, client, render_fn, tools: Tools, wor
     zipped = work / 'package.zip'
     with zipfile.ZipFile(zipped, 'w', zipfile.ZIP_DEFLATED) as z:
         for f in sorted(out.rglob('*')):
-            if f.is_file():
+            if f.is_file() and not f.is_symlink():
                 z.write(f, f.relative_to(out).as_posix())
     return summary, zipped
 
@@ -342,7 +348,7 @@ def _package_scene(piece, glb, meta, checker_report, extras, render_fn, tools: T
     zipped = work / 'package.zip'
     with zipfile.ZipFile(zipped, 'w', zipfile.ZIP_DEFLATED) as z:
         for f in sorted(out.rglob('*')):
-            if f.is_file():
+            if f.is_file() and not f.is_symlink():
                 z.write(f, f.relative_to(out).as_posix())
     return {'thumbnail': {'pass': True}, 'checks': {'pass': checks_ok}}, zipped
 

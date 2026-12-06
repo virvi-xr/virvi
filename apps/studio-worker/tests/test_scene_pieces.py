@@ -223,3 +223,42 @@ def test_a_route_that_starts_inside_the_building_fails(tmp_path, skills):
     pieces, _, _ = scene(tmp_path, 'building', files={'building/route.json': {'waypoints': [[0, 0], [0, 8]]}})
     assert pieces[0].checker['pass'] is False
     assert 'start outside' in pieces[0].checker['report']
+
+
+def test_scene_rejects_leading_dash_filename_and_non_finite_layout(tmp_path):
+    from studio_worker import scene as scene_mod
+    lay_out(tmp_path, 'furniture_chair')
+    (tmp_path / 'out/furniture_chair/chair.glb').rename(tmp_path / 'out/furniture_chair/-chair.glb')
+    pieces, _, error = collect(tmp_path, 'scene', {}, run_checker=False)
+    assert pieces == [] and '-chair.glb' in error
+
+    layout_path = tmp_path / 'layout.json'
+    layout_path.write_text('{"furniture": [{"category": "furniture_chair", "x": NaN, "z": 0, "yaw": 0}, '
+                           '{"category": "furniture_chair", "x": 1, "z": Infinity, "yaw": 0}]}')
+    placed, warnings = scene_mod.layout_items(layout_path, {'furniture_chair': object()})
+    assert placed == [] and len(warnings) == 2 and all('not a number' in w for w in warnings)
+
+
+def test_scene_check_drops_flag_type_and_handles_timeout(tmp_path, monkeypatch):
+    import subprocess
+    from studio_worker import scene as scene_mod
+    from studio_worker.pieces import Piece
+
+    seen_args = []
+    monkeypatch.setattr(scene_mod, '_run', lambda args: seen_args.append(args) or '  PASS  ok\n')
+    glb = tmp_path / 'chair.glb'
+    glb.write_bytes(b'glTF')
+    piece = Piece(category='furniture_chair', glbs=[glb], meta={'kind': 'furniture', 'type': '--evil'},
+                  changed=True, checker={})
+    scene_mod.check(piece, [])
+    assert seen_args and '--type' not in seen_args[0]
+
+    def timeout(*a, **kw):
+        raise subprocess.TimeoutExpired(cmd=a[0], timeout=1)
+
+    monkeypatch.setattr(scene_mod.subprocess, 'run', timeout)
+    monkeypatch.undo()
+    monkeypatch.setattr(scene_mod.subprocess, 'run', timeout)
+    out = scene_mod._run(['check.py'])
+    assert 'FAIL' in out and 'timed out' in out
+

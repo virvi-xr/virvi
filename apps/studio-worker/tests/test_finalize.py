@@ -348,3 +348,34 @@ def test_clipping_check_wears_each_glb_on_its_own_body(api, tmp_path):
     clipping = [a for k, a in tools.calls if k == 'blender' and any('check_clipping' in str(x) for x in a)]
     pairs = {Path(a[0]).name: Path(a[a.index('--glb') + 1]).stem.rsplit('_', 1)[-1] for a in clipping}
     assert pairs == {'AvatarShape_A.blend': 'female', 'AvatarShape_B.blend': 'male'}
+
+
+def test_finalize_rejects_traversal_and_flag_input_paths(api, tmp_path):
+    for bad in ('pieces/hat/../../other/secret.glb', 'pieces/hat/sub/hat.glb', 'pieces/hat/-evil.glb', 'checks/other.txt'):
+        piece = give_inputs(api, 'job-bad', 'hat', HAT_FILES, HAT_META)
+        piece['files'] = [*piece['files'], bad]
+        result = run(api, tmp_path / bad.replace('/', '_'), finalize_job([piece], job_id='job-bad'))
+        assert result['outcome'] == 'error' and 'odd input name' in result['error']
+        assert result['pieces'] == []
+
+
+def test_finalize_zip_skips_symlinks(api, tmp_path):
+    secret = tmp_path / 'secret.txt'
+    secret.write_text('do-not-leak')
+    piece = give_inputs(api, 'job-sym', 'hat', HAT_FILES, HAT_META)
+    calls = []
+    base_render = fake_render(calls)
+
+    def render_with_symlink(pieces, view, out, frames=36, size=512, watchdog_sec=300):
+        res = base_render(pieces, view, out, frames=frames, size=size, watchdog_sec=watchdog_sec)
+        pkg_dir = Path(out).parent.parent / 'package' if view['mode'] == 'look' else Path(out).parent / 'package'
+        if pkg_dir.is_dir() and not (pkg_dir / 'leak.txt').is_symlink():
+            (pkg_dir / 'leak.txt').symlink_to(secret)
+        return res
+
+    client = Api(api.url, TOKEN, 'design-1', backoff=0.01)
+    result = jobs.run_job(finalize_job([piece], job_id='job-sym'), client, tmp_path / 'design',
+                          render_fn=render_with_symlink, tools=FakeTools().tools())
+    assert result['outcome'] == 'ok', result
+    assert 'leak.txt' not in package(api, 'job-sym', 'hat').namelist()
+

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from pathlib import Path
 
 import numpy as np
@@ -117,7 +118,11 @@ def render(pieces: list[dict], view: dict, out: Path, frames: int = 36, size: in
         if not result_path.exists():
             _clear(out)
             return {'ok': False, 'frames': [], 'error': (log or 'the renderer crashed')[-1000:], 'bootSec': None}
-        result = json.loads(result_path.read_text())
+        try:
+            result = json.loads(result_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            _clear(out)
+            return {'ok': False, 'frames': [], 'error': (log or 'the renderer wrote invalid output')[-1000:], 'bootSec': None}
     if not result['ok']:
         _clear(out)
     result['frames'] = [Path(f) for f in result['frames']] if result['ok'] else []
@@ -159,7 +164,8 @@ def _kill(proc: subprocess.Popen) -> None:
 def _clear(out: Path) -> None:
     """No frames survive a failed render: a bare avatar must never be uploaded as the design."""
     for f in list(out.glob('*.webp')) + list(out.glob('*.png')):
-        f.unlink()
+        if f.is_symlink() or f.is_file():
+            f.unlink(missing_ok=True)
 
 
 def _query(view: dict) -> str:
@@ -167,10 +173,11 @@ def _query(view: dict) -> str:
     if view.get('mode') == 'orbit':  # the item alone: with an outfit the page shows the outfit's first wearable
         return f'bodyShape={shape}&disableAutoRotate=true&disableBackground=false&type=wearable'
     outfit = config.OUTFITS.get(view.get('outfit') or 'default', config.OUTFITS['default'])
+    emote = 'idle' if view.get('emote') in (None, 'own') else urllib.parse.quote(str(view['emote']), safe='')
     return '&'.join([f"profile={outfit['female' if shape == FEMALE else 'male']}",
                      f'bodyShape={shape}', 'disableAutoRotate=true',
                      f"disableBackground={'true' if view.get('mode') == 'thumbnail' else 'false'}",
-                     f"emote={'idle' if view.get('emote') in (None, 'own') else view['emote']}"])
+                     f'emote={emote}'])
 
 
 def _run(spec: dict) -> dict:
@@ -358,14 +365,27 @@ def look_scene(pieces: list[dict], out: Path, tour: bool = False) -> list[Path]:
         if not (folder / 'route.json').exists():
             raise SystemExit(f'{folder}/route.json is missing: write the walk-through route first')
         route = json.loads((folder / 'route.json').read_text())
+        from . import scene
         layout = json.loads((folder / 'layout.json').read_text()).get('furniture', []) if (folder / 'layout.json').exists() else []
+        if not isinstance(layout, list):
+            layout = []
         placed = [building]
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
         for item in layout:
-            d = folder.parent / item.get('category', '')
-            glbs = sorted(d.glob('*.glb')) if d.is_dir() else []
+            if not isinstance(item, dict):
+                continue
+            cat = item.get('category', '')
+            if not isinstance(cat, str) or cat == 'building' or not scene.CATEGORY.fullmatch(cat):
+                continue
+            where = {k: item.get(k, 0) for k in ('x', 'z', 'yaw')}
+            if not all(num(v) for v in where.values()):
+                continue
+            d = folder.parent / cat
+            if d.is_symlink() or not d.is_dir():
+                continue
+            glbs = sorted(g for g in d.glob('*.glb') if not g.is_symlink() and g.is_file())
             if glbs:
-                placed.append({'category': d.name, 'glbs': {'unisex': glbs[0]}, 'meta': {},
-                               'at': {'x': item.get('x', 0), 'z': item.get('z', 0), 'yaw': item.get('yaw', 0)}})
+                placed.append({'category': d.name, 'glbs': {'unisex': glbs[0]}, 'meta': {}, 'at': where})
         path = scene_render.tour_path(next(iter(building['glbs'].values())), route,
                                       [(next(iter(p['glbs'].values())), p['at']['x'], p['at']['z'], p['at']['yaw']) for p in placed[1:]])
         r = render(placed, {'mode': 'tour', 'path': path, 'sample': EMOTE_SAMPLE}, Path(out))

@@ -166,3 +166,37 @@ def test_a_glb_cannot_pull_local_files_into_its_frames(tmp_path):
     if r['ok']:
         a = np.asarray(Image.open(r['frames'][0]).convert('RGB'), int)
         assert int(((a[..., 0] > a[..., 1] + 60) & (a[..., 0] > a[..., 2] + 60)).sum()) == 0
+
+
+def test_tour_path_rejects_huge_and_non_finite_routes():
+    glb = SCENE / 'building/kiosk.glb'
+    with pytest.raises(ValueError, match='too long'):
+        scene_render.tour_path(glb, {'waypoints': [[0, 0], [1e6, 0]]}, [])
+    with pytest.raises(ValueError, match='non-finite'):
+        scene_render.tour_path(glb, {'waypoints': [[0, 0], [float('nan'), 1]]}, [])
+    with pytest.raises(ValueError, match='waypoints'):
+        scene_render.tour_path(glb, {'waypoints': [[0, 0]] * (scene_render.MAX_TOUR_WAYPOINTS + 1)}, [])
+
+
+def test_render_query_encodes_emote_and_look_scene_blocks_layout_traversal(tmp_path, monkeypatch):
+    q = render._query({'bodyShape': 'male', 'outfit': 'default', 'emote': 'wave&profile=evil'})
+    assert 'emote=wave%26profile%3Devil' in q and '&profile=evil' not in q
+
+    design = tmp_path / 'design'
+    shutil.copytree(SCENE / 'building', design / 'out/building')
+    escape = design / 'secret'
+    escape.mkdir()
+    shutil.copy(SCENE / 'furniture_chair/chair.glb', escape / 'secret.glb')
+    (design / 'out/building/layout.json').write_text(json.dumps({
+        'furniture': [
+            {'category': '../secret', 'x': 0, 'z': 0, 'yaw': 0},
+            {'category': 'furniture_chair', 'x': float('nan'), 'z': 0, 'yaw': 0},
+        ]
+    }))
+    seen = []
+    monkeypatch.setattr(scene_render, 'tour_path', lambda b, r, place: seen.append(place) or [[0, 1.6, 8], [0, 1.6, 0]])
+    monkeypatch.setattr(render, 'render', lambda placed, view, out: {'ok': True, 'frames': []})
+    pieces = render._load_pieces([design / 'out/building'])
+    render.look_scene(pieces, tmp_path / 'out', tour=True)
+    assert seen == [[]]
+

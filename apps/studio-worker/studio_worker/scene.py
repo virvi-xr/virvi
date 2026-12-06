@@ -1,6 +1,7 @@
 """Scene pieces (buildings, furniture, decor): where they live under out/, what goes with each, and the scene skills'
 checks (check_scene_model.py, and check_walk.py for a building) merged into one checker result."""
 import json
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -15,7 +16,8 @@ FOOTPRINTS = ('0.5x0.5', '1x1', '1x2', '2x2', '4x4')
 FURNITURE_KINDS = ('furniture', 'decor')
 CHECK_TIMEOUT_SEC = 300
 FURNITURE_MAX_M = 8.0  # half a parcel: anything wider or deeper is a building (and priced as one)
-SAFE_NAME = re.compile(r'^[A-Za-z0-9._-]{1,120}$')  # what Virvi stores as a file name
+SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$')  # what Virvi stores as a file name
+SAFE_TYPE = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,31}$')
 MISSING_ROUTE = ('  FAIL  route.json missing: write {"waypoints": [[x, z], [x, z, y], ...]} from outside, through the '
                  'doorway, round every room and floor')
 
@@ -71,7 +73,12 @@ def _rows(report: str) -> list[list[str]]:
 
 
 def _run(args: list) -> str:
-    p = subprocess.run(['python3', *map(str, args)], capture_output=True, text=True, timeout=CHECK_TIMEOUT_SEC)
+    try:
+        p = subprocess.run(['python3', *map(str, args)], capture_output=True, text=True, timeout=CHECK_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        return f'  FAIL  the check timed out after {CHECK_TIMEOUT_SEC}s'
+    except OSError as e:
+        return f'  FAIL  the check could not run ({e})'
     out = p.stdout + p.stderr
     if p.returncode not in (0, 1) or not _rows(out):  # it crashed: a FAIL, so nothing passes unchecked
         out += f'\n  FAIL  the check did not run (exit {p.returncode})'
@@ -88,7 +95,7 @@ def layout_items(path: Path, pieces: dict) -> tuple[list[dict], list[str]]:
     except (ValueError, AttributeError, OSError):
         return [], ['layout.json is not {"furniture": [{"category", "x", "z", "yaw"}, ...]}: no furniture placed']
     placed, warnings = [], []
-    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     for item in entries:
         name = item.get('category') if isinstance(item, dict) else item
         piece = pieces.get(name) if isinstance(name, str) and name != 'building' else None
@@ -115,6 +122,9 @@ def _start_problem(route: Path, bounds) -> str | None:
         x, z = json.loads(route.read_text())['waypoints'][0][:2]
     except (ValueError, KeyError, IndexError, TypeError, OSError):
         return None  # check_walk says what's wrong with the file
+    if not (isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+            and isinstance(z, (int, float)) and not isinstance(z, bool) and math.isfinite(z)):
+        return None
     if bounds and bounds[0] < x < bounds[1] and bounds[2] < z < bounds[3]:
         return (f'  FAIL  route.json starts inside the building, at ({x:g}, {z:g}): start outside, a few metres in front '
                 'of the doorway, so the walk-through shows a visitor arriving')
@@ -142,8 +152,9 @@ def check(piece, others: list) -> dict:
     args = [_scripts() / 'check_scene_model.py', glb, '--kind', meta.get('kind', 'furniture')]
     if meta.get('footprint'):
         args += ['--footprint', meta['footprint']]
-    if meta.get('type'):
-        args += ['--type', str(meta['type'])]
+    piece_type = meta.get('type')
+    if isinstance(piece_type, str) and SAFE_TYPE.fullmatch(piece_type):
+        args += ['--type', piece_type]
     seats = [e for e in piece.extras if e.name.endswith('.sittables.json')]
     if seats:
         args += ['--sittables', seats[0]]
