@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import sharp from 'sharp'
 import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createStorage } from '../storage/index.js'
+import { isUuid } from '../auth/scene-from.js'
 import { emitWebhook } from '../webhooks/webhooks.js'
 import {
   generateAuthenticationOptions,
@@ -168,6 +169,9 @@ function cleanImageUrl(raw: unknown, fieldName = 'avatarUrl'): string | null {
   const trimmed = raw.trim()
   if (!trimmed) return null
   if (trimmed.length > 1024) throw new ProofError(400, 'invalid_input', `${fieldName} is too long`)
+  if (/[\x00-\x1f\x7f\\]/.test(trimmed)) {
+    throw new ProofError(400, 'invalid_input', `${fieldName} contains invalid characters`)
+  }
   // Allow same-origin /uploads/ URLs produced by local storage mode (no traversal)
   const localUploadsPrefix = `${config.publicUrl.replace(/\/+$/, '')}/uploads/`
   if (
@@ -185,6 +189,9 @@ function cleanImageUrl(raw: unknown, fieldName = 'avatarUrl'): string | null {
   }
   if (parsed.protocol !== 'https:') {
     throw new ProofError(400, 'invalid_input', `${fieldName} must use https://`)
+  }
+  if (parsed.username || parsed.password) {
+    throw new ProofError(400, 'invalid_input', `${fieldName} must not include embedded credentials`)
   }
   return parsed.toString()
 }
@@ -504,6 +511,9 @@ export async function finishIdentityCreation(params: {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
   }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Registration ceremony expired or already used')
+  }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
     throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
   }
@@ -590,6 +600,20 @@ export async function finishIdentityCreation(params: {
 
   try {
     return await db.transaction(async (tx) => {
+      // Serialize identity creation per account so concurrent ceremonies cannot bypass maxIdentitiesPerUser
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-create:${params.userId}`}))`)
+      const existingOwned = await tx
+        .select({ id: identities.id })
+        .from(identities)
+        .where(eq(identities.ownerUserId, params.userId))
+      if (existingOwned.length >= config.proof.maxIdentitiesPerUser) {
+        throw new ProofError(
+          409,
+          'identity_limit_reached',
+          `You can manage up to ${config.proof.maxIdentitiesPerUser} Virvi Proof identities per account`,
+        )
+      }
+
       const [identity] = await tx
         .insert(identities)
         .values({
@@ -682,6 +706,9 @@ export async function finishIdentityCreation(params: {
 // ── 2. Fresh WebAuthn UV Step-Up Authorization ──────────────────────────────
 
 async function loadOwnedIdentity(userId: string, identityId: string) {
+  if (!isUuid(userId) || !isUuid(identityId)) {
+    throw new ProofError(404, 'identity_not_found', 'Identity not found')
+  }
   const [identity] = await db
     .select()
     .from(identities)
@@ -770,6 +797,9 @@ export async function startStepUp(params: {
     if (!params.targetBindingId) {
       throw new ProofError(400, 'invalid_input', `targetBindingId is required for ${params.action}`)
     }
+    if (!isUuid(params.targetBindingId)) {
+      throw new ProofError(404, 'binding_not_found', 'Target binding not found on this identity')
+    }
     const [b] = await db
       .select({ id: identityBindings.id })
       .from(identityBindings)
@@ -785,6 +815,9 @@ export async function startStepUp(params: {
   if (params.action === 'recovery_method_revoke') {
     if (!params.targetRecoveryMethodId) {
       throw new ProofError(400, 'invalid_input', 'targetRecoveryMethodId is required for recovery_method_revoke')
+    }
+    if (!isUuid(params.targetRecoveryMethodId)) {
+      throw new ProofError(404, 'recovery_method_not_found', 'Target recovery method not found on this identity')
     }
     const [m] = await db
       .select({ id: identityRecoveryMethods.id })
@@ -804,6 +837,9 @@ export async function startStepUp(params: {
   if (params.action === 'recovery_object') {
     if (!params.targetRecoveryRequestId) {
       throw new ProofError(400, 'invalid_input', 'targetRecoveryRequestId is required for recovery_object')
+    }
+    if (!isUuid(params.targetRecoveryRequestId)) {
+      throw new ProofError(404, 'recovery_request_not_found', 'Target recovery request not found on this identity')
     }
     const [r] = await db
       .select({ id: identityRecoveryRequests.id })
@@ -892,6 +928,9 @@ export async function finishStepUp(params: {
 }) {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Step-up ceremony expired or already used')
   }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
     throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn authentication response is required')
@@ -1084,6 +1123,25 @@ async function consumeStepUpToken(
       403,
       'step_up_target_mismatch',
       'Step-up authorization does not match the target recovery request',
+    )
+  }
+  // Ensure the credential that authorized this step-up has not been revoked since issuance
+  const [authorizingCred] = await tx
+    .select({ id: identityCredentials.id })
+    .from(identityCredentials)
+    .where(
+      and(
+        eq(identityCredentials.id, row.stepUpCredentialId),
+        eq(identityCredentials.identityId, params.identityId),
+        eq(identityCredentials.status, 'active'),
+      ),
+    )
+    .limit(1)
+  if (!authorizingCred) {
+    throw new ProofError(
+      403,
+      'credential_revoked',
+      'The credential that authorized this step-up is no longer active',
     )
   }
   return {
@@ -1321,6 +1379,9 @@ export async function finishCredentialEnrollment(params: {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
   }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Registration ceremony expired or already used')
+  }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
     throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
   }
@@ -1548,6 +1609,9 @@ export async function finishPqCredentialEnrollment(params: {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'PQ enrollment challenge expired or already used')
   }
 
   // Validate opaque encrypted seed vault BEFORE consuming ceremony so client typos fail fast
@@ -1894,6 +1958,9 @@ export async function setCredentialArchived(params: {
   if (typeof params.archived !== 'boolean') {
     throw new ProofError(400, 'invalid_input', 'archived must be a boolean')
   }
+  if (!isUuid(params.credentialId)) {
+    throw new ProofError(404, 'credential_not_found', 'Credential not found on this identity')
+  }
 
   const [target] = await db
     .select()
@@ -2020,6 +2087,10 @@ export async function uploadIdentityMedia(params: {
   }
   // Support either pure base64 or data:image/...;base64,... URLs
   const stripped = params.fileData.trim().replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
+  const maxBase64Len = Math.ceil((MAX_PROOF_MEDIA_BYTES * 4) / 3) + 16
+  if (stripped.length > maxBase64Len) {
+    throw new ProofError(413, 'image_too_large', 'Image must be a valid file under 5 MB')
+  }
   const raw = Buffer.from(stripped, 'base64')
   if (raw.length === 0 || raw.length > MAX_PROOF_MEDIA_BYTES) {
     throw new ProofError(413, 'image_too_large', 'Image must be a valid file under 5 MB')
@@ -2029,14 +2100,14 @@ export async function uploadIdentityMedia(params: {
   let width: number
   let height: number
   try {
-    const meta = await sharp(raw, { limitInputPixels: 40_000_000 }).metadata()
+    const meta = await sharp(raw, { failOn: 'error', limitInputPixels: 40_000_000 }).metadata()
     if (!meta.format || !['jpeg', 'png', 'webp', 'avif', 'gif'].includes(meta.format)) {
       throw new ProofError(415, 'unsupported_image_format', 'Only PNG, JPEG, WebP, GIF, or AVIF images are supported')
     }
     const targetW = params.kind === 'avatar' ? 400 : 1500
     const targetH = params.kind === 'avatar' ? 400 : 500
     // sharp strips EXIF/GPS/XMP by default when `.withMetadata()` is NOT called — privacy safe!
-    webpBuffer = await sharp(raw, { limitInputPixels: 40_000_000 })
+    webpBuffer = await sharp(raw, { failOn: 'error', limitInputPixels: 40_000_000 })
       .rotate()
       .resize(targetW, targetH, { fit: 'cover', position: 'centre' })
       .webp({ quality: params.kind === 'avatar' ? 85 : 84 })
@@ -4385,6 +4456,9 @@ export async function setBindingArchived(params: {
   if (typeof params.archived !== 'boolean') {
     throw new ProofError(400, 'invalid_input', 'archived must be a boolean')
   }
+  if (!isUuid(params.bindingId)) {
+    throw new ProofError(404, 'binding_not_found', 'Binding not found on this identity')
+  }
 
   const [target] = await db
     .select()
@@ -4937,6 +5011,9 @@ export async function completeRecoveryMethodEnrollment(params: {
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
   }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery enrollment ceremony expired or already used')
+  }
   const label = cleanText(params.label, 80, 'label', false) || 'Offline Recovery Kit'
   if (typeof params.signature !== 'string' || !params.signature.trim()) {
     throw new ProofError(400, 'invalid_signature', 'Proof-of-possession signature from the Offline Recovery Key is required')
@@ -5245,6 +5322,13 @@ export async function startRecoveryChallenge(params: {
   recoveryMethodId: string
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!isUuid(params.recoveryMethodId)) {
+    throw new ProofError(
+      404,
+      'recovery_method_not_found',
+      'Active registered Offline Recovery Kit not found on this identity',
+    )
+  }
   const [method] = await db
     .select()
     .from(identityRecoveryMethods)
@@ -5303,6 +5387,9 @@ export async function initiateTimeDelayedRecovery(params: {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery challenge expired or already used')
   }
   if (typeof params.signature !== 'string' || !params.signature.trim()) {
     throw new ProofError(
@@ -5518,6 +5605,9 @@ export async function objectToRecoveryRequest(params: {
   reason?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!isUuid(params.requestId)) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
+  }
   const reason =
     cleanText(params.reason, 400, 'reason', false) ||
     'Unauthorized recovery attempt frozen by existing authorized credential'
@@ -5639,6 +5729,9 @@ export async function startRecoveryCompletion(params: {
   label?: unknown
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!isUuid(params.requestId)) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
+  }
   if (typeof params.signature !== 'string' || !params.signature.trim()) {
     throw new ProofError(403, 'recovery_signature_required', 'Offline Recovery Root Key signature is required to complete recovery')
   }
@@ -5812,8 +5905,14 @@ export async function finishRecoveryCompletion(params: {
   response: RegistrationResponseJSON
 }) {
   const identity = await loadOwnedIdentity(params.userId, params.identityId)
+  if (!isUuid(params.requestId)) {
+    throw new ProofError(404, 'recovery_request_not_found', 'Recovery request not found on this identity')
+  }
   if (!params.ceremonyId || typeof params.ceremonyId !== 'string') {
     throw new ProofError(400, 'invalid_ceremony', 'ceremonyId is required')
+  }
+  if (!isUuid(params.ceremonyId)) {
+    throw new ProofError(410, 'ceremony_expired_or_used', 'Recovery completion ceremony expired or invalid')
   }
   if (!params.response || typeof params.response !== 'object' || typeof params.response.id !== 'string' || !params.response.response) {
     throw new ProofError(400, 'invalid_webauthn_response', 'Valid WebAuthn registration response is required')
@@ -5879,7 +5978,7 @@ export async function finishRecoveryCompletion(params: {
   const out = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT id FROM identities WHERE id = ${identity.id} FOR UPDATE`)
 
-    // Re-check request status inside the lock so a last-second objection freeze ALWAYS wins!
+    // Re-check request status, expiry, and recovery method active status inside the lock so a last-second objection or revocation ALWAYS wins!
     const [reqRow] = await tx
       .select()
       .from(identityRecoveryRequests)
@@ -5895,6 +5994,27 @@ export async function finishRecoveryCompletion(params: {
     }
     if (now < reqRow.executableAt) {
       throw new ProofError(425, 'recovery_hold_active', 'Recovery hold window has not elapsed yet')
+    }
+    if (now >= reqRow.expiresAt) {
+      await tx
+        .update(identityRecoveryRequests)
+        .set({ status: 'expired', updatedAt: now })
+        .where(eq(identityRecoveryRequests.id, reqRow.id))
+      throw new ProofError(410, 'recovery_expired', 'Recovery completion window expired; initiate a new recovery request')
+    }
+    const [activeMethod] = await tx
+      .select({ id: identityRecoveryMethods.id })
+      .from(identityRecoveryMethods)
+      .where(
+        and(
+          eq(identityRecoveryMethods.id, reqRow.recoveryMethodId),
+          eq(identityRecoveryMethods.identityId, identity.id),
+          eq(identityRecoveryMethods.status, 'active'),
+        ),
+      )
+      .limit(1)
+    if (!activeMethod) {
+      throw new ProofError(409, 'recovery_method_revoked', 'The recovery method for this request is no longer active')
     }
 
     const [credential] = await tx

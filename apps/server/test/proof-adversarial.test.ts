@@ -667,4 +667,203 @@ describe('Virvi Proof PR-5: Security Policies, Factor Independence, Offline Reco
     expect(offlineCheck.details?.manifestChainValid).toBe(true)
     expect(canonicalJson({ b: 1, a: 2 })).toBe('{"a":2,"b":1}')
   })
+
+  it('invalidates pre-issued step-up tokens after credential revocation, enforces maxIdentitiesPerUser atomically, guards recovery completion TOCTOU, and rejects unsafe image URLs / non-UUIDs', async () => {
+    const user = await createUser({ email: 'hardened@test.dev' })
+    const jwt = tokenFor(user)
+    const key1 = new AdversarialAuthenticator({ backupEligible: false, backupState: false, aaguid: randomBytes(16) })
+    const key2 = new AdversarialAuthenticator({ backupEligible: false, backupState: false, aaguid: randomBytes(16) })
+
+    // 1. Unsafe avatarUrl rejected
+    const badAvatar = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { handle: 'bad-avatar', displayName: 'Bad', avatarUrl: 'https://user:pass@evil.example/a.png' },
+    })
+    expect(badAvatar.statusCode).toBe(400)
+
+    const badSlash = await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/create/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { handle: 'bad-slash', displayName: 'Bad', avatarUrl: '/uploads/\\evil.png' },
+    })
+    expect(badSlash.statusCode).toBe(400)
+
+    // 2. Concurrent identity creations cannot exceed maxIdentitiesPerUser
+    const maxIds = config.proof.maxIdentitiesPerUser
+    const ceremonies = []
+    for (let i = 0; i < maxIds + 1; i++) {
+      const optRes = await app.inject({
+        method: 'POST',
+        url: '/api/proof/identities/create/options',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { handle: `cap-user-${i}`, displayName: `Cap User ${i}` },
+      })
+      expect(optRes.statusCode).toBe(200)
+      ceremonies.push(optRes.json())
+    }
+    const createdIds: string[] = []
+    let key1CredId = ''
+    let limitReached = 0
+    for (let i = 0; i < ceremonies.length; i++) {
+      const auth = i === 0 ? key1 : new AdversarialAuthenticator({ backupEligible: false, backupState: false, aaguid: randomBytes(16) })
+      const verRes = await app.inject({
+        method: 'POST',
+        url: '/api/proof/identities/create/verify',
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          ceremonyId: ceremonies[i].ceremonyId,
+          response: auth.register({ challenge: ceremonies[i].options.challenge, origin, rpId, uv: true }),
+        },
+      })
+      if (verRes.statusCode === 201) {
+        const body = verRes.json()
+        createdIds.push(body.identity.id)
+        if (i === 0) key1CredId = body.credential.id
+      }
+      else if (verRes.statusCode === 409 && verRes.json().error === 'identity_limit_reached') limitReached++
+    }
+    expect(createdIds).toHaveLength(maxIds)
+    expect(limitReached).toBe(1)
+
+    const identityId = createdIds[0]
+    expect(key1CredId).toBeTruthy()
+
+    // Enroll key2 so key1 can be revoked
+    await enrollSecondKey(jwt, identityId, key1, key2, 'Backup Hardware Key')
+
+    // 3. Key1 gets a profile_update stepUpToken, then Key2 revokes Key1 -> Key1's token must be rejected!
+    const key1StepUp = await stepUp(jwt, identityId, key1, 'profile_update')
+    const revokeTok = await stepUp(jwt, identityId, key2, 'credential_revoke', { targetCredentialId: key1CredId })
+    const revRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/credentials/${key1CredId}/revoke`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: revokeTok, reason: 'compromised' },
+    })
+    expect(revRes.statusCode).toBe(200)
+
+    const staleProfileUpdate = await app.inject({
+      method: 'PATCH',
+      url: `/api/proof/identities/${identityId}`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { stepUpToken: key1StepUp, displayName: 'Hijacked' },
+    })
+    expect(staleProfileUpdate.statusCode).toBe(403)
+    expect(staleProfileUpdate.json().error).toBe('credential_revoked')
+
+    // 4. Recovery completion TOCTOU: revoking recovery kit after startRecoveryCompletion blocks finishRecoveryCompletion
+    const t0 = new Date('2026-12-06T00:00:00Z')
+    setProofRecoveryClock(() => t0)
+    const { privateKey: recPriv, publicKey: recPub } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+    const recJwk = recPub.export({ format: 'jwk' }) as Record<string, unknown>
+    const addRecTok = await stepUp(jwt, identityId, key2, 'recovery_method_add')
+    const recOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/recovery-methods/start`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { stepUpToken: addRecTok },
+      })
+    ).json()
+    const regSig = cryptoSign('sha256', buildRecoverySigningBytes(recOpt.envelope as RecoverySigningEnvelope), {
+      key: recPriv,
+      dsaEncoding: 'ieee-p1363',
+    }).toString('base64url')
+    const recMethod = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/recovery-methods/complete`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: {
+          ceremonyId: recOpt.ceremonyId,
+          stepUpToken: addRecTok,
+          label: 'Paper Kit',
+          algorithm: 'ES256',
+          publicKeyJwk: recJwk,
+          signature: regSig,
+        },
+      })
+    ).json().recoveryMethod
+
+    const chal = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/recovery/challenge`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { recoveryMethodId: recMethod.id },
+      })
+    ).json()
+    const initEnv: RecoverySigningEnvelope = {
+      domain: 'virvi-proof:recovery:v1',
+      action: 'initiate_recovery',
+      identityUrn: chal.identityUrn,
+      genesisFingerprint: chal.genesisFingerprint,
+      challenge: chal.challenge,
+      recoveryMethodId: recMethod.id,
+      reason: 'Lost key',
+    }
+    const initSig = cryptoSign('sha256', buildRecoverySigningBytes(initEnv), { key: recPriv, dsaEncoding: 'ieee-p1363' }).toString('base64url')
+    const recReq = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/recovery/initiate`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { ceremonyId: chal.ceremonyId, signature: initSig, reason: 'Lost key' },
+      })
+    ).json().recoveryRequest
+
+    // Advance to 2 minutes before recovery request expiry and start completion ceremony (5m ceremony TTL)
+    const expMs = new Date(recReq.expiresAt as string).getTime()
+    setProofRecoveryClock(() => new Date(expMs - 2 * 60_000))
+    const compEnv: RecoverySigningEnvelope = {
+      domain: 'virvi-proof:recovery:v1',
+      action: 'complete_recovery',
+      identityUrn: chal.identityUrn,
+      genesisFingerprint: chal.genesisFingerprint,
+      challenge: chal.challenge,
+      recoveryMethodId: recMethod.id,
+      recoveryRequestId: recReq.id,
+    }
+    const compSig = cryptoSign('sha256', buildRecoverySigningBytes(compEnv), { key: recPriv, dsaEncoding: 'ieee-p1363' }).toString('base64url')
+    const compOpt = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/proof/identities/${identityId}/recovery/${recReq.id}/complete/options`,
+        headers: { authorization: `Bearer ${jwt}` },
+        payload: { signature: compSig, label: 'Recovered Key' },
+      })
+    ).json()
+
+    // Advance 1 minute past recovery request expiry (ceremony is still within its 5m TTL): finishRecoveryCompletion MUST reject 410 recovery_expired!
+    setProofRecoveryClock(() => new Date(expMs + 60_000))
+    const attackerKey = new AdversarialAuthenticator({ backupEligible: false, backupState: false, aaguid: randomBytes(16) })
+    const compFinRes = await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/recovery/${recReq.id}/complete/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        ceremonyId: compOpt.ceremonyId,
+        response: attackerKey.register({ challenge: compOpt.options.challenge, origin, rpId, uv: true }),
+      },
+    })
+    expect(compFinRes.statusCode).toBe(410)
+    expect(compFinRes.json().error).toBe('recovery_expired')
+
+    // 5. Non-UUID guards return clean 404/410 instead of Postgres 500
+    expect((await app.inject({
+      method: 'POST',
+      url: '/api/proof/identities/not-a-uuid/step-up/options',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { action: 'profile_update' },
+    })).statusCode).toBe(404)
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/proof/identities/${identityId}/step-up/verify`,
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: { ceremonyId: 'not-a-uuid', response: { id: 'x', response: {} } },
+    })).statusCode).toBe(410)
+  })
 })
