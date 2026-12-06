@@ -12,10 +12,15 @@ import { checkThresholds, getThresholds, saveThresholds } from '../errors/settin
 import { linearConfigured } from '../errors/linear.js'
 import { reopenForFiling } from '../errors/linear-sync.js'
 
+const SAFE_SCREENSHOT_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+
 /** The admin Errors page (LIV-66 §2): site admins only, by the database-checked guard. */
 export default async function adminErrorRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', requireAdmin)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   app.get('/api/admin/errors', async (_request, reply) => {
     return reply.send(await errorsOverview(new Date(), await getThresholds()))
@@ -54,7 +59,13 @@ export default async function adminErrorRoutes(app: FastifyInstance) {
     const [r] = await db.select({ key: errorReports.screenshotKey }).from(errorReports).where(eq(errorReports.id, request.params.reportId))
     const obj = r?.key ? await getImportStore().get(r.key) : null
     if (!obj) return reply.status(404).send({ error: 'not_found' })
-    return reply.type(obj.contentType).header('Cache-Control', 'private, max-age=3600').header('X-Content-Type-Options', 'nosniff').send(obj.body)
+    const contentType = SAFE_SCREENSHOT_TYPES.has(obj.contentType) ? obj.contentType : 'application/octet-stream'
+    return reply
+      .type(contentType)
+      .header('Cache-Control', 'private, max-age=3600')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .send(obj.body)
   })
 
   app.get('/api/admin/error-settings', async (_request, reply) => {

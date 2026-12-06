@@ -32,10 +32,16 @@ import { privacyStatusesFor } from '../auth/privacy.js'
 import { termsStatusesFor } from '../auth/terms.js'
 
 
+const DISALLOWED_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
+
 export default async function adminRoutes(app: FastifyInstance) {
   // All admin routes require authentication + admin role
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', requireAdmin)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   // ── Catalog packs: switch a pack's models off (hidden from browsing and new links) or on ──
 
@@ -46,6 +52,7 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.patch<{ Params: { id: string }; Body: { enabled?: unknown } }>('/api/admin/catalog/packs/:id', async (request, reply) => {
     const enabled = request.body?.enabled
     if (typeof enabled !== 'boolean') return reply.status(400).send({ error: 'enabled must be true or false' })
+    if (!request.params.id || request.params.id.length > 128) return reply.status(404).send({ error: 'Pack not found' })
     const [row] = await db.update(catalogPacks).set({ enabled }).where(eq(catalogPacks.id, request.params.id)).returning({ id: catalogPacks.id })
     if (!row) return reply.status(404).send({ error: 'Pack not found' })
     const [pack] = await listPacks(row.id)
@@ -145,7 +152,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 200) : 50
     const rawOffset = Number(request.query.offset)
     const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
-    const search = request.query.search?.trim()
+    const rawSearch = request.query.search?.trim().slice(0, 200)
+    const search = rawSearch ? escapeLike(rawSearch) : ''
 
     // Trial guests are not listed
     const conditions = and(
@@ -234,6 +242,9 @@ export default async function adminRoutes(app: FastifyInstance) {
       if (!isUuid(userId)) {
         return reply.status(404).send({ error: 'User not found' })
       }
+      if (userId === request.user.id && role !== 'admin') {
+        return reply.status(400).send({ error: 'not_yourself', message: "You can't demote your own admin account." })
+      }
 
       const existing = await db.query.users.findFirst({ where: eq(users.id, userId) })
       if (!existing) {
@@ -254,6 +265,16 @@ export default async function adminRoutes(app: FastifyInstance) {
           updatedAt: users.updatedAt,
         })
 
+      if (existing.role !== updated.role) {
+        await logModeration({
+          targetType: 'user',
+          targetId: userId,
+          action: `role:${existing.role}->${updated.role}`,
+          actorId: request.user.id,
+          ownerId: userId,
+        })
+      }
+
       return reply.send({ user: updated })
     },
   )
@@ -263,7 +284,9 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   const reasonOf = (body: unknown) => {
     const r = (body as { reason?: unknown } | null)?.reason
-    return typeof r === 'string' && r.trim() && r.trim().length <= 1000 ? r.trim() : null
+    if (typeof r !== 'string' || DISALLOWED_CONTROL_RE.test(r)) return null
+    const trimmed = r.trim()
+    return trimmed && trimmed.length <= 1000 ? trimmed : null
   }
   const target = async (request: { params: { userId: string }; user: { id: string } }, reply: any) => {
     if (!isUuid(request.params.userId)) { reply.status(404).send({ error: 'User not found' }); return null }
@@ -359,7 +382,8 @@ export default async function adminRoutes(app: FastifyInstance) {
     const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 200) : 50
     const rawOffset = Number(request.query.offset)
     const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
-    const search = request.query.search?.trim()
+    const rawSearch = request.query.search?.trim().slice(0, 200)
+    const search = rawSearch ? escapeLike(rawSearch) : ''
 
     // A deleted organization (LIV-83) is hidden until it's purged
     const conditions = and(isNull(organizations.deletedAt), search

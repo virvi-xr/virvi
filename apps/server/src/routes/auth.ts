@@ -40,6 +40,20 @@ import { TERMS_VERSION } from '@virvixr/shared'
 
 /** Precomputed cost-12 bcrypt hash for constant-time unknown-email login rejection. */
 const DUMMY_BCRYPT_HASH = '$2a$12$.ra2KV5b8bbrLnFzOeLvoOdxuR1xKEVtd0qUvu9dwe2BMXt/FZobS'
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+const MAX_PASSWORD_LEN = 256
+const MAX_DISPLAY_NAME_LEN = 120
+const MAX_EMAIL_LEN = 254
+
+function safeOAuthError(raw: string | undefined): string {
+  const cleaned = typeof raw === 'string' ? raw.replace(CONTROL_CHAR_RE, '').trim().slice(0, 80) : ''
+  return encodeURIComponent(cleaned || 'missing_code')
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  const e = err as { code?: unknown; cause?: { code?: unknown } } | null
+  return e?.code === '23505' || e?.cause?.code === '23505'
+}
 
 interface RegisterBody {
   email: string
@@ -188,17 +202,28 @@ export default async function authRoutes(app: FastifyInstance) {
   // ── POST /api/auth/register ──────────────────────────────────────────────
 
   app.post<{ Body: RegisterBody }>('/api/auth/register', { preHandler: refuseExpiredTrial(app), config: { rateLimit: CREDENTIAL_RATE_LIMIT } }, async (request, reply) => {
-    const { email, password, displayName } = request.body
+    const { email, password, displayName } = request.body ?? ({} as RegisterBody)
 
-    if (!email || !password || !displayName) {
+    if (typeof email !== 'string' || typeof password !== 'string' || typeof displayName !== 'string' || !email.trim() || !password || !displayName.trim()) {
       return reply.status(400).send({ error: 'email, password, and displayName are required' })
+    }
+    const cleanEmail = email.trim().toLowerCase()
+    const cleanName = displayName.trim()
+    if (
+      cleanEmail.length > MAX_EMAIL_LEN ||
+      CONTROL_CHAR_RE.test(cleanEmail) ||
+      cleanName.length > MAX_DISPLAY_NAME_LEN ||
+      CONTROL_CHAR_RE.test(cleanName) ||
+      password.length > MAX_PASSWORD_LEN
+    ) {
+      return reply.status(400).send({ error: 'Invalid registration input' })
     }
 
     // Check if email is already registered
     const existing = await db.query.userAuthMethods.findFirst({
       where: and(
         eq(userAuthMethods.type, 'email'),
-        eq(userAuthMethods.identifier, email.toLowerCase()),
+        eq(userAuthMethods.identifier, cleanEmail),
       ),
     })
 
@@ -214,27 +239,38 @@ export default async function authRoutes(app: FastifyInstance) {
     if (trialId) {
       // A concurrent sign-up may have converted the trial first: then this one is a sign-up without a trial
       user = await db.transaction(async (tx) => {
-        const converted = await convertTrial(trialId, { email: email.toLowerCase(), displayName }, tx)
-        await tx.insert(userAuthMethods).values({ userId: trialId, type: 'email', identifier: email.toLowerCase(), credentialHash: passwordHash })
+        const converted = await convertTrial(trialId, { email: cleanEmail, displayName: cleanName }, tx)
+        await tx.insert(userAuthMethods).values({ userId: trialId, type: 'email', identifier: cleanEmail, credentialHash: passwordHash })
         return converted
-      }).catch((e) => { if (isTrialGone(e)) return undefined; throw e })
+      }).catch((e) => {
+        if (isTrialGone(e)) return undefined
+        throw e
+      })
       if (user) recordTrialEvent('signed_up', trialId, cleanAction(request.body.fromAction))
     }
     if (!user) {
       if (trialId) {
         const taken = await db.query.userAuthMethods.findFirst({
-          where: and(eq(userAuthMethods.type, 'email'), eq(userAuthMethods.identifier, email.toLowerCase())),
+          where: and(eq(userAuthMethods.type, 'email'), eq(userAuthMethods.identifier, cleanEmail)),
         })
         if (taken) return reply.status(409).send({ error: 'Email already registered' })
       }
       const role = await initialRoleForNewUser()
-      ;[user] = await db.insert(users).values({ displayName, email: email.toLowerCase(), role }).returning()
-      await db.insert(userAuthMethods).values({
-        userId: user.id,
-        type: 'email',
-        identifier: email.toLowerCase(),
-        credentialHash: passwordHash,
-      })
+      try {
+        user = await db.transaction(async (tx) => {
+          const [created] = await tx.insert(users).values({ displayName: cleanName, email: cleanEmail, role }).returning()
+          await tx.insert(userAuthMethods).values({
+            userId: created.id,
+            type: 'email',
+            identifier: cleanEmail,
+            credentialHash: passwordHash,
+          })
+          return created
+        })
+      } catch (err) {
+        if (isPgUniqueViolation(err)) return reply.status(409).send({ error: 'Email already registered' })
+        throw err
+      }
     }
 
     // The sign-up form's Terms box sends the version it showed; anything else leaves the account to be asked on first visit
@@ -244,7 +280,7 @@ export default async function authRoutes(app: FastifyInstance) {
     }
 
     // LIV-161: the account works now; a link confirms the address. Not waited for: a slow mail server never holds sign-up
-    void sendVerification(user.id, email.toLowerCase()).catch((err) => request.log.error(err, 'verification link failed'))
+    void sendVerification(user.id, cleanEmail).catch((err) => request.log.error(err, 'verification link failed'))
     return reply
       .header('Cache-Control', 'no-store')
       .header('Pragma', 'no-cache')
@@ -255,16 +291,20 @@ export default async function authRoutes(app: FastifyInstance) {
   // ── POST /api/auth/login ─────────────────────────────────────────────────
 
   app.post<{ Body: LoginBody }>('/api/auth/login', { preHandler: refuseExpiredTrial(app), config: { rateLimit: CREDENTIAL_RATE_LIMIT } }, async (request, reply) => {
-    const { email, password } = request.body
+    const { email, password } = request.body ?? ({} as LoginBody)
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return reply.status(400).send({ error: 'email and password are required' })
+    }
+    const cleanEmail = email.trim().toLowerCase()
+    if (cleanEmail.length > MAX_EMAIL_LEN || CONTROL_CHAR_RE.test(cleanEmail) || password.length > MAX_PASSWORD_LEN) {
+      return reply.status(401).send({ error: 'Invalid email or password' })
     }
 
     const authMethod = await db.query.userAuthMethods.findFirst({
       where: and(
         eq(userAuthMethods.type, 'email'),
-        eq(userAuthMethods.identifier, email.toLowerCase()),
+        eq(userAuthMethods.identifier, cleanEmail),
       ),
     })
 
@@ -290,8 +330,16 @@ export default async function authRoutes(app: FastifyInstance) {
         displayName: users.displayName,
         email: users.email,
         role: users.role,
+        suspendedAt: users.suspendedAt,
       }).from(users).where(eq(users.id, authMethod.userId))
-      user = { ...row, activeOrgId: null }
+      user = row ? { ...row, activeOrgId: null } : null
+    }
+    if (!user) {
+      return reply.status(401).send({ error: 'Invalid email or password' })
+    }
+    // LIV-34: a suspended account cannot sign in or absorb a trial
+    if (user.suspendedAt) {
+      return reply.status(403).send(ACCOUNT_SUSPENDED)
     }
 
     // Signing in from a trial moves the trial's work into this account
@@ -399,6 +447,7 @@ export default async function authRoutes(app: FastifyInstance) {
   app.post<{ Body: { sceneId?: string; user?: any; world?: string; [key: string]: any } }>(
     '/api/auth/platform',
     async (request, reply) => {
+      reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
       const { sceneId, user: platformUser, world } = request.body ?? {}
 
       let verifiedWallet: string | null = null
@@ -503,6 +552,10 @@ export default async function authRoutes(app: FastifyInstance) {
         }
       }
 
+      if (dbUser.suspendedAt) {
+        return reply.status(403).send(ACCOUNT_SUSPENDED)
+      }
+
       if (verifiedWallet) await linkWalletGrants(dbUser.id, verifiedWallet)
 
       if (verifiedWallet && studio) {
@@ -575,7 +628,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const { code, error: oauthError, state } = request.query
 
       if (oauthError || !code) {
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
+        return reply.redirect(`${config.publicUrl}/auth/callback?error=${safeOAuthError(oauthError)}`)
       }
       if (!oauthStateMatches(request, reply, state)) return reply.redirect(STATE_MISMATCH())
 
@@ -686,7 +739,8 @@ export default async function authRoutes(app: FastifyInstance) {
 
   // ── GET /api/auth/linked-accounts — OAuth accounts linked to this user ───
 
-  app.get('/api/auth/linked-accounts', { preHandler: [authenticate] }, async (request) => {
+  app.get('/api/auth/linked-accounts', { preHandler: [authenticate] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const methods = await db
       .select({ identifier: userAuthMethods.identifier, metadata: userAuthMethods.metadata })
       .from(userAuthMethods)
@@ -730,6 +784,9 @@ export default async function authRoutes(app: FastifyInstance) {
     '/api/auth/discord/link/start',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      if (request.user.viaApiKey || request.user.via || request.user.guest || request.user.trial) {
+        return reply.status(403).send({ error: 'Only an interactive account session can link Discord' })
+      }
       if (!config.discordClientId || !config.discordClientSecret) {
         return reply.status(501).send({ error: 'Discord OAuth is not configured' })
       }
@@ -751,24 +808,34 @@ export default async function authRoutes(app: FastifyInstance) {
   // ── DELETE /api/auth/discord/link — Disconnect Discord from this account ─
 
   app.delete('/api/auth/discord/link', { preHandler: [authenticate] }, async (request, reply) => {
-    const methods = await db
-      .select({ id: userAuthMethods.id, type: userAuthMethods.type, identifier: userAuthMethods.identifier })
-      .from(userAuthMethods)
-      .where(eq(userAuthMethods.userId, request.user.id))
+    if (request.user.viaApiKey || request.user.via || request.user.guest || request.user.trial) {
+      return reply.status(403).send({ error: 'Only an interactive account session can disconnect Discord' })
+    }
+    const outcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`auth_methods:${request.user.id}`}))`)
+      const methods = await tx
+        .select({ id: userAuthMethods.id, type: userAuthMethods.type, identifier: userAuthMethods.identifier })
+        .from(userAuthMethods)
+        .where(eq(userAuthMethods.userId, request.user.id))
 
-    const discordMethod = methods.find((m) => m.type === 'oauth' && m.identifier.startsWith('discord:'))
-    if (!discordMethod) {
+      const discordMethod = methods.find((m) => m.type === 'oauth' && m.identifier.startsWith('discord:'))
+      if (!discordMethod) return { status: 404 as const }
+      if (methods.length <= 1) return { status: 409 as const }
+      await tx.delete(userAuthMethods).where(eq(userAuthMethods.id, discordMethod.id))
+      return { status: 200 as const }
+    })
+
+    if (outcome.status === 404) {
       return reply.status(404).send({ error: 'discord_not_linked', message: 'No Discord account is linked.' })
     }
-    if (methods.length <= 1) {
+    if (outcome.status === 409) {
       return reply.status(409).send({
         error: 'last_auth_method',
         message: 'Discord is the only sign-in method on this account. Add another sign-in method or delete this account in Settings to free up this Discord.',
       })
     }
 
-    await db.delete(userAuthMethods).where(eq(userAuthMethods.id, discordMethod.id))
-    return reply.send({ disconnected: true })
+    return reply.header('Cache-Control', 'private, no-store').send({ disconnected: true })
   })
 
   // ── GET /api/auth/discord — Redirect to Discord OAuth consent screen ──────
@@ -866,10 +933,10 @@ export default async function authRoutes(app: FastifyInstance) {
         clearCookies()
         if (linkCtx) {
           return reply.redirect(
-            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: oauthError || 'missing_code' }),
+            appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: (oauthError || 'missing_code').replace(CONTROL_CHAR_RE, '').slice(0, 80) }),
           )
         }
-        return reply.redirect(`${config.publicUrl}/auth/callback?error=${oauthError || 'missing_code'}`)
+        return reply.redirect(`${config.publicUrl}/auth/callback?error=${safeOAuthError(oauthError)}`)
       }
       const stateOk = Boolean(
         state &&
@@ -949,6 +1016,16 @@ export default async function authRoutes(app: FastifyInstance) {
 
         // Account-linking mode: attach Discord OAuth to the currently authenticated Virvi user
         if (linkCtx) {
+          const [targetUser] = await db
+            .select({ id: users.id, suspendedAt: users.suspendedAt })
+            .from(users)
+            .where(eq(users.id, linkCtx.userId))
+            .limit(1)
+          if (!targetUser || targetUser.suspendedAt) {
+            return reply.redirect(
+              appendQuery(linkCtx.returnOrigin, linkCtx.returnTo, { discord_error: 'account_unavailable' }),
+            )
+          }
           const existing = await db.query.userAuthMethods.findFirst({
             where: and(eq(userAuthMethods.type, 'oauth'), eq(userAuthMethods.identifier, identifier)),
           })
@@ -1008,9 +1085,10 @@ export default async function authRoutes(app: FastifyInstance) {
     '/api/auth/profile',
     { preHandler: [authenticate] },
     async (request, reply) => {
-      const { displayName } = request.body
+      reply.header('Cache-Control', 'private, no-store')
+      const { displayName } = request.body ?? ({} as { displayName?: unknown })
 
-      if (!displayName || !displayName.trim()) {
+      if (typeof displayName !== 'string' || !displayName.trim() || displayName.trim().length > MAX_DISPLAY_NAME_LEN || CONTROL_CHAR_RE.test(displayName)) {
         return reply.status(400).send({ error: 'displayName is required' })
       }
 
@@ -1019,6 +1097,10 @@ export default async function authRoutes(app: FastifyInstance) {
         .set({ displayName: displayName.trim(), updatedAt: new Date() })
         .where(eq(users.id, request.user.id))
         .returning()
+
+      if (!updated) {
+        return reply.status(404).send({ error: 'User not found' })
+      }
 
       return reply.send({
         user: { id: updated.id, displayName: updated.displayName, email: updated.email, role: updated.role },
@@ -1032,14 +1114,18 @@ export default async function authRoutes(app: FastifyInstance) {
     '/api/auth/password',
     { preHandler: [authenticate], config: { rateLimit: CREDENTIAL_RATE_LIMIT } },
     async (request, reply) => {
-      const { currentPassword, newPassword } = request.body
+      reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
+      if (request.user.viaApiKey || request.user.via || request.user.guest || request.user.trial) {
+        return reply.status(403).send({ error: 'Only an interactive account session can change password' })
+      }
+      const { currentPassword, newPassword } = request.body ?? ({} as { currentPassword?: unknown; newPassword?: unknown })
 
-      if (!currentPassword || !newPassword) {
+      if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
         return reply.status(400).send({ error: 'currentPassword and newPassword are required' })
       }
 
-      if (newPassword.length < 8) {
-        return reply.status(400).send({ error: 'New password must be at least 8 characters' })
+      if (newPassword.length < 8 || newPassword.length > MAX_PASSWORD_LEN || currentPassword.length > MAX_PASSWORD_LEN) {
+        return reply.status(400).send({ error: 'New password must be between 8 and 256 characters' })
       }
 
       // Find email auth method for this user
@@ -1076,21 +1162,28 @@ export default async function authRoutes(app: FastifyInstance) {
     '/api/auth/forgot-password',
     { config: { rateLimit: CREDENTIAL_RATE_LIMIT } },
     async (request, reply) => {
-      const { email } = request.body
+      reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
+      const { email } = request.body ?? ({} as { email?: unknown })
 
       // Always return 200 to prevent email enumeration
-      if (!email) {
+      if (typeof email !== 'string' || !email.trim() || email.length > MAX_EMAIL_LEN || CONTROL_CHAR_RE.test(email)) {
         return reply.send({ message: 'If an account with that email exists, a reset link has been sent.' })
       }
+      const cleanEmail = email.trim().toLowerCase()
 
       const authMethod = await db.query.userAuthMethods.findFirst({
         where: and(
           eq(userAuthMethods.type, 'email'),
-          eq(userAuthMethods.identifier, email.toLowerCase()),
+          eq(userAuthMethods.identifier, cleanEmail),
         ),
       })
 
       if (!authMethod) {
+        return reply.send({ message: 'If an account with that email exists, a reset link has been sent.' })
+      }
+
+      const [owner] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, authMethod.userId)).limit(1)
+      if (!owner || owner.suspendedAt) {
         return reply.send({ message: 'If an account with that email exists, a reset link has been sent.' })
       }
 
@@ -1104,7 +1197,7 @@ export default async function authRoutes(app: FastifyInstance) {
         expiresAt,
       })
 
-      await sendPasswordResetEmail(email.toLowerCase(), token)
+      await sendPasswordResetEmail(cleanEmail, token)
 
       return reply.send({
         message: 'If an account with that email exists, a reset link has been sent.',
@@ -1118,14 +1211,15 @@ export default async function authRoutes(app: FastifyInstance) {
     '/api/auth/reset-password',
     { config: { rateLimit: CREDENTIAL_RATE_LIMIT } },
     async (request, reply) => {
-      const { token, newPassword } = request.body
+      reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
+      const { token, newPassword } = request.body ?? ({} as { token?: unknown; newPassword?: unknown })
 
-      if (!token || !newPassword) {
+      if (typeof token !== 'string' || typeof newPassword !== 'string' || !token || token.length > 256 || !newPassword) {
         return reply.status(400).send({ error: 'token and newPassword are required' })
       }
 
-      if (newPassword.length < 8) {
-        return reply.status(400).send({ error: 'New password must be at least 8 characters' })
+      if (newPassword.length < 8 || newPassword.length > MAX_PASSWORD_LEN) {
+        return reply.status(400).send({ error: 'New password must be between 8 and 256 characters' })
       }
 
       const resetToken = await db.query.passwordResetTokens.findFirst({
@@ -1142,6 +1236,14 @@ export default async function authRoutes(app: FastifyInstance) {
 
       if (new Date(resetToken.expiresAt) < new Date()) {
         return reply.status(400).send({ error: 'Invalid or expired reset token' })
+      }
+
+      const [targetUser] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, resetToken.userId)).limit(1)
+      if (!targetUser) {
+        return reply.status(400).send({ error: 'Invalid or expired reset token' })
+      }
+      if (targetUser.suspendedAt) {
+        return reply.status(403).send(ACCOUNT_SUSPENDED)
       }
 
       const newHash = await bcrypt.hash(newPassword, 12)
@@ -1194,7 +1296,8 @@ export default async function authRoutes(app: FastifyInstance) {
 
   // ── GET /api/auth/account — whether deleting asks for a password or for DELETE ──
 
-  app.get('/api/auth/account', { preHandler: [authenticate] }, async (request) => {
+  app.get('/api/auth/account', { preHandler: [authenticate] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const method = await db.query.userAuthMethods.findFirst({
       where: and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'email')),
     })
@@ -1220,8 +1323,11 @@ export default async function authRoutes(app: FastifyInstance) {
       })
 
       if (authMethod?.credentialHash) {
-        if (!password) {
+        if (typeof password !== 'string' || !password) {
           return reply.status(400).send({ error: 'Password is required to delete account' })
+        }
+        if (password.length > MAX_PASSWORD_LEN) {
+          return reply.status(401).send({ error: 'Incorrect password' })
         }
         const valid = await bcrypt.compare(password, authMethod.credentialHash)
         if (!valid) {

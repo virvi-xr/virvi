@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { events, users } from '../src/db/schema.js'
+import { events, moderationActions, users } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor, type TestUser } from './helpers/factories.js'
@@ -114,6 +114,29 @@ describe('the admin role comes from the database', () => {
     expect(detail.headers['cache-control']).toBe('private, no-store')
     expect(detail.json().user).not.toHaveProperty('trialIpHash')
     expect(detail.json().user).not.toHaveProperty('trialDeviceHash')
+
+    // All admin list/stats endpoints set private, no-store; search escapes LIKE wildcards
+    const stats = await call('GET', '/api/admin/stats', token)
+    expect(stats.statusCode).toBe(200)
+    expect(stats.headers['cache-control']).toBe('private, no-store')
+
+    const wildcardSearch = await call('GET', '/api/admin/users?search=%25', token)
+    expect(wildcardSearch.statusCode).toBe(200)
+    expect(wildcardSearch.headers['cache-control']).toBe('private, no-store')
+    expect(wildcardSearch.json().users).toEqual([])
+
+    // Admin cannot demote themselves; role changes on others are recorded in moderation log
+    const selfDemote = await call('PUT', `/api/admin/users/${admin.id}/role`, token, { role: 'creator' })
+    expect(selfDemote.statusCode).toBe(400)
+    expect(selfDemote.json().error).toBe('not_yourself')
+
+    const roleChange = await call('PUT', `/api/admin/users/${other.id}/role`, token, { role: 'viewer' })
+    expect(roleChange.statusCode).toBe(200)
+    const modRows = await db.select().from(moderationActions).where(eq(moderationActions.targetId, other.id))
+    expect(modRows.some((r) => r.action === 'role:creator->viewer')).toBe(true)
+
+    // Control characters in moderation reasons are rejected
+    expect((await call('POST', `/api/admin/users/${other.id}/warn`, token, { reason: 'bad\u0000reason' })).statusCode).toBe(400)
   })
 })
 

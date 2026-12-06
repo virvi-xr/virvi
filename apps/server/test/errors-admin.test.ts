@@ -68,6 +68,7 @@ describe('admin Errors page routes', () => {
 
     const res = await get('/api/admin/errors')
     expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('private, no-store')
     const body = res.json()
     expect(body.release).toBe(config.release)
     expect(body.top.day.byUsers[0]).toMatchObject({ users: 3, count: 3 })
