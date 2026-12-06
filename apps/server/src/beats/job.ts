@@ -344,6 +344,18 @@ async function tick(now: Date): Promise<BeatTickResult> {
 }
 
 const CUSTOM_DISPENSE_PER_TICK = 10
+/** Postgres `bigint` (int8) upper bound: skip beatHoldings upsert for 256-bit external token IDs instead of rolling back minted claims. */
+const MAX_PG_BIGINT = (1n << 63n) - 1n
+
+function parsePgBigIntTokenId(raw: string | null | undefined): bigint | null {
+  if (!raw || !/^\d+$/.test(raw) || raw.length > 19) return null
+  try {
+    const id = BigInt(raw)
+    return id <= MAX_PG_BIGINT ? id : null
+  } catch {
+    return null
+  }
+}
 
 /**
  * LIV-247 Phase 2: Creates BEAT ids on customer-owned `VirviBrandedBeat` contracts and dispenses claimed
@@ -468,7 +480,7 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
 
       await db.transaction(async (tx) => {
         const contractLower = lc(contract.address)
-        const holdingTokenId = /^\d+$/.test(targetTokenId) ? BigInt(targetTokenId) : null
+        const holdingTokenId = parsePgBigIntTokenId(targetTokenId)
 
         for (const claim of lockedClaims) {
           const wLower = lc(claim.wallet!)
@@ -601,9 +613,8 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
           .where(eq(beatClaims.id, claim.id))
         await freeze(tx, beat.id, now)
 
-        const holdingTokenStr = res.mintedTokenId ?? targetTokenId
-        if (holdingTokenStr && /^\d+$/.test(holdingTokenStr)) {
-          const holdingTokenId = BigInt(holdingTokenStr)
+        const holdingTokenId = parsePgBigIntTokenId(res.mintedTokenId ?? targetTokenId)
+        if (holdingTokenId !== null) {
           const walletLower = lc(claim.wallet!)
           const contractLower = lc(contract.address)
           await tx
@@ -638,7 +649,13 @@ export async function runCustomBeatDispense(now: Date, r: BeatTickResult): Promi
       }
     } catch (err) {
       const code = (err as { code?: string })?.code
-      const isRevert = code === 'dispense_reverted' || code === 'unsupported_mint_signature' || code === 'vault_wallet_required'
+      const isRevert =
+        code === 'dispense_reverted' ||
+        code === 'unsupported_mint_signature' ||
+        code === 'vault_wallet_required' ||
+        code === 'gas_limit_exceeded' ||
+        code === 'invalid_recipient' ||
+        code === 'invalid_token_id'
       await db
         .update(beatClaims)
         .set(isRevert ? { status: 'failed', failReason: code ?? 'reverted' } : { status: 'claimed', failReason: null })

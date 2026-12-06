@@ -26,7 +26,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
 
   const requireFullAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest || u.via) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey) {
       return reply.status(403).send({
         error: 'account_required',
         message: 'Sign in with a full Virvi account to connect custom attendance token contracts.',
@@ -160,7 +160,8 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
   })
 
   // Update fallback metadata overrides, default token ID, vault wallet, or distribution mode
-  app.patch<{ Params: { id: string } }>('/api/beats/contracts/:id', pre, async (request, reply) => {
+  // Uses preRpc because switching to delegated_mint inspects the contract via external RPC + metadata fetch.
+  app.patch<{ Params: { id: string } }>('/api/beats/contracts/:id', preRpc, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const contract = await updateCustomBeatContract(request.user.id, request.params.id, body)

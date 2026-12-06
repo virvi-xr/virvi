@@ -1,7 +1,7 @@
 import { isIP } from 'node:net'
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
 import { fetch as undiciFetch, type Response as UndiciResponse } from 'undici'
-import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, getAddress, getCreateAddress, id as keccakText, verifyMessage } from 'ethers'
+import { AbiCoder, Contract, Interface, JsonRpcProvider, Wallet, ZeroAddress, getAddress, getCreateAddress, id as keccakText, verifyMessage } from 'ethers'
 import { db } from '../db/connection.js'
 import {
   beatContracts,
@@ -203,7 +203,14 @@ function rpcUrlForCustomChain(chain: CustomBeatChain): string {
 }
 
 const rpcProviders = new Map<string, JsonRpcProvider>()
+let customProviderForTests: ((chain: CustomBeatChain) => JsonRpcProvider) | null = null
+
+export function setBeatCustomProviderForTest(fn: ((chain: CustomBeatChain) => JsonRpcProvider) | null): void {
+  customProviderForTests = fn
+}
+
 function getCustomProvider(chain: CustomBeatChain): JsonRpcProvider {
+  if (customProviderForTests) return customProviderForTests(chain)
   const url = rpcUrlForCustomChain(chain)
   const key = `${chain}:${url}`
   let p = rpcProviders.get(key)
@@ -258,6 +265,9 @@ const MAX_FEE_GWEI_BY_CHAIN: Record<CustomBeatChain, bigint> = {
   'polygon-amoy': 1000n,
   base: 100n,
 }
+/** Safety ceilings preventing malicious external contracts or gas-burning receivers from draining Virvi's hot minter wallet. */
+export const MAX_CUSTOM_DISPENSE_GAS_LIMIT = 600_000n
+export const MAX_CUSTOM_ADMIN_GAS_LIMIT = 500_000n
 
 /** Deterministic EIP-191 ownership message proving a user controls a contract's admin/owner or vault wallet. */
 export function buildContractOwnershipMessage(params: {
@@ -476,7 +486,11 @@ export async function inspectExternalBeatContract(
     if (!ETH_ADDR_RE.test(opts.vaultWallet.trim())) {
       throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet must be a valid 0x address.')
     }
-    vaultWallet = getAddress(opts.vaultWallet.trim())
+    const normalizedVault = getAddress(opts.vaultWallet.trim())
+    if (normalizedVault === ZeroAddress) {
+      throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet cannot be the zero address.')
+    }
+    vaultWallet = normalizedVault
   }
 
   if (customInspectorForTests) {
@@ -611,6 +625,11 @@ export async function inspectExternalBeatContract(
     tokenPreview = await fetchExternalMetadataPreview(rawUri, cleanTokenId)
   }
 
+  const cleanName = typeof nameRes === 'string' ? stripCtrl(nameRes).slice(0, 120) : ''
+  const cleanSymbol = typeof symbolRes === 'string' ? stripCtrl(symbolRes).slice(0, 32) : ''
+  const parsedOwner = typeof ownerRes === 'string' && ETH_ADDR_RE.test(ownerRes) ? getAddress(ownerRes) : null
+  const ownerAddress = parsedOwner && parsedOwner !== ZeroAddress ? parsedOwner : null
+
   return {
     chain,
     chainId: CHAIN_IDS[chain],
@@ -620,9 +639,9 @@ export async function inspectExternalBeatContract(
     hasCode: true,
     origin: isVirviBranded ? 'virvi_branded' : 'external_imported',
     standard,
-    name: typeof nameRes === 'string' && nameRes.trim() ? nameRes.trim() : `Imported ${standard.toUpperCase()}`,
-    symbol: typeof symbolRes === 'string' ? symbolRes.trim() : '',
-    ownerAddress: typeof ownerRes === 'string' && ETH_ADDR_RE.test(ownerRes) ? getAddress(ownerRes) : null,
+    name: cleanName || `Imported ${standard.toUpperCase()}`,
+    symbol: cleanSymbol,
+    ownerAddress,
     recommendedDistributionMode,
     recommendedMintSignature,
     capabilities,
@@ -834,16 +853,32 @@ export async function importCustomBeatContract(
     )
   }
 
-  const distributionMode: CustomBeatDistributionMode =
-    input.distributionMode === 'vault_transfer' ? 'vault_transfer' : 'delegated_mint'
+  let distributionMode: CustomBeatDistributionMode
+  if (input.distributionMode === undefined) {
+    distributionMode = 'delegated_mint'
+  } else if (input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer') {
+    distributionMode = input.distributionMode
+  } else {
+    throw new CustomBeatContractError(400, 'invalid_distribution_mode', 'Distribution mode must be delegated_mint or vault_transfer.')
+  }
 
-  const vaultWalletRaw = typeof input.vaultWallet === 'string' && input.vaultWallet.trim() ? input.vaultWallet.trim() : null
-  if (distributionMode === 'vault_transfer' && !vaultWalletRaw) {
-    throw new CustomBeatContractError(
-      400,
-      'vault_wallet_required',
-      'Provide the holder wallet address that owns the pre-minted tokens for vault transfer mode.',
-    )
+  let normalizedVault: string | null = null
+  if (distributionMode === 'vault_transfer') {
+    const vaultWalletRaw = typeof input.vaultWallet === 'string' && input.vaultWallet.trim() ? input.vaultWallet.trim() : null
+    if (!vaultWalletRaw) {
+      throw new CustomBeatContractError(
+        400,
+        'vault_wallet_required',
+        'Provide the holder wallet address that owns the pre-minted tokens for vault transfer mode.',
+      )
+    }
+    if (!ETH_ADDR_RE.test(vaultWalletRaw)) {
+      throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet must be a valid 0x address.')
+    }
+    normalizedVault = getAddress(vaultWalletRaw)
+    if (normalizedVault === ZeroAddress) {
+      throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet cannot be the zero address.')
+    }
   }
 
   const defaultTokenId =
@@ -856,7 +891,7 @@ export async function importCustomBeatContract(
 
   const inspected = await inspectExternalBeatContract(chain, input.address, {
     tokenId: defaultTokenId,
-    vaultWallet: vaultWalletRaw,
+    vaultWallet: normalizedVault,
   })
 
   // Prevent cross-tenant takeover: verify the caller controls the owner/admin or vault wallet
@@ -866,7 +901,7 @@ export async function importCustomBeatContract(
     contractAddress: inspected.address,
     distributionMode,
     expectedOwnerAddress: inspected.ownerAddress,
-    vaultWallet: vaultWalletRaw ? getAddress(vaultWalletRaw) : null,
+    vaultWallet: normalizedVault,
     ownershipSignature: input.ownershipSignature,
   })
 
@@ -887,7 +922,11 @@ export async function importCustomBeatContract(
   }
 
   const cleanedInputName = typeof input.name === 'string' ? stripCtrl(input.name) : ''
-  const displayName = cleanedInputName.length >= 2 ? cleanedInputName.slice(0, 120) : stripCtrl(inspected.name) || 'Imported Contract'
+  const displayName =
+    cleanedInputName.length >= 2
+      ? cleanedInputName.slice(0, 120)
+      : stripCtrl(inspected.name).slice(0, 120) || 'Imported Contract'
+  const cleanSymbol = stripCtrl(inspected.symbol).slice(0, 32)
 
   const overrides = sanitizeOverrides(input.metadataOverrides)
   const delegationVerified =
@@ -896,7 +935,6 @@ export async function importCustomBeatContract(
       : inspected.delegation.vaultApproved === true
 
   const addressLower = inspected.address.toLowerCase()
-  const normalizedVault = vaultWalletRaw ? getAddress(vaultWalletRaw) : null
   const now = new Date()
   const created = await db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`beat_contract:${chain}:${addressLower}`}))`)
@@ -927,7 +965,7 @@ export async function importCustomBeatContract(
         address: inspected.address,
         addressLower,
         name: displayName,
-        symbol: inspected.symbol,
+        symbol: cleanSymbol,
         origin: inspected.origin,
         standard: inspected.standard,
         distributionMode,
@@ -946,7 +984,7 @@ export async function importCustomBeatContract(
         target: [beatContracts.ownerUserId, beatContracts.chain, beatContracts.addressLower],
         set: {
           name: displayName,
-          symbol: inspected.symbol,
+          symbol: cleanSymbol,
           origin: inspected.origin,
           standard: inspected.standard,
           distributionMode,
@@ -1058,10 +1096,14 @@ export async function updateCustomBeatContract(
     }
   }
 
-  const nextMode: CustomBeatDistributionMode =
-    input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer'
-      ? input.distributionMode
-      : row.distributionMode
+  let nextMode: CustomBeatDistributionMode = row.distributionMode
+  if (input.distributionMode !== undefined) {
+    if (input.distributionMode === 'delegated_mint' || input.distributionMode === 'vault_transfer') {
+      nextMode = input.distributionMode
+    } else {
+      throw new CustomBeatContractError(400, 'invalid_distribution_mode', 'Distribution mode must be delegated_mint or vault_transfer.')
+    }
+  }
   if (nextMode !== row.distributionMode) {
     delegationChanged = true
     patch.distributionMode = nextMode
@@ -1076,6 +1118,9 @@ export async function updateCustomBeatContract(
       patch.vaultWallet = null
     } else if (typeof input.vaultWallet === 'string' && ETH_ADDR_RE.test(input.vaultWallet.trim())) {
       const normalized = getAddress(input.vaultWallet.trim())
+      if (normalized === ZeroAddress) {
+        throw new CustomBeatContractError(400, 'invalid_vault_wallet', 'Vault wallet cannot be the zero address.')
+      }
       if (normalized.toLowerCase() !== row.vaultWallet?.toLowerCase()) {
         vaultChanged = true
         delegationChanged = true
@@ -1244,8 +1289,17 @@ export async function dispenseFromCustomBeatContract(
     throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
   }
 
-  const to = getAddress(params.toWallet)
+  if (typeof params.toWallet !== 'string' || !ETH_ADDR_RE.test(params.toWallet.trim())) {
+    throw new CustomBeatContractError(400, 'invalid_recipient', 'Recipient wallet must be a valid 0x address.')
+  }
+  const to = getAddress(params.toWallet.trim())
+  if (to === ZeroAddress) {
+    throw new CustomBeatContractError(400, 'invalid_recipient', 'Recipient wallet cannot be the zero address.')
+  }
   const tokenIdStr = params.tokenId ?? contractRow.defaultTokenId
+  if (tokenIdStr !== null && !isValidUint256String(tokenIdStr)) {
+    throw new CustomBeatContractError(400, 'invalid_token_id', 'Token ID must be a valid uint256 integer.')
+  }
   const provider = getCustomProvider(contractRow.chain)
   const signer = new Wallet(key, provider)
   const contract = new Contract(contractRow.address, DISPENSE_ABI, signer)
@@ -1313,13 +1367,22 @@ export async function dispenseFromCustomBeatContract(
     throw new CustomBeatContractError(503, 'gas_too_high', `${contractRow.chain} gas fees are temporarily above the safety cap.`)
   }
 
-  // 4. Compensate for missing MintSkipped receiver isolation via pre-flight estimateGas
+  // 4. Compensate for missing MintSkipped receiver isolation via pre-flight estimateGas,
+  //    and enforce a strict gas-limit cap so malicious external contracts or gas-burning receivers
+  //    cannot drain Virvi's hot minter wallet.
   let gasLimit: bigint
   try {
     const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
     gasLimit = (est * 120n) / 100n
   } catch {
     return { status: 'skipped_receiver' }
+  }
+  if (gasLimit > MAX_CUSTOM_DISPENSE_GAS_LIMIT) {
+    throw new CustomBeatContractError(
+      502,
+      'gas_limit_exceeded',
+      `Estimated gas (${gasLimit.toString()}) exceeds Virvi's safety ceiling (${MAX_CUSTOM_DISPENSE_GAS_LIMIT.toString()}) for single-recipient custom delivery.`,
+    )
   }
 
   const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
@@ -1372,6 +1435,9 @@ export async function createEventOnCustomBeatContract(
   if (!key) {
     throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
   }
+  if (contractRow.origin !== 'virvi_branded') {
+    throw new CustomBeatContractError(400, 'not_virvi_branded_contract', 'Only VirviBrandedBeat contracts support on-chain createBeat.')
+  }
   const id = BigInt(tokenId)
   const provider = getCustomProvider(contractRow.chain)
   const signer = new Wallet(key, provider)
@@ -1394,6 +1460,13 @@ export async function createEventOnCustomBeatContract(
   const calldata = iface.encodeFunctionData('createBeat', [id, tradeable])
   const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
   const gasLimit = (est * 120n) / 100n
+  if (gasLimit > MAX_CUSTOM_ADMIN_GAS_LIMIT) {
+    throw new CustomBeatContractError(
+      502,
+      'gas_limit_exceeded',
+      `Estimated createBeat gas (${gasLimit.toString()}) exceeds Virvi's safety ceiling (${MAX_CUSTOM_ADMIN_GAS_LIMIT.toString()}).`,
+    )
+  }
   const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
     signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
   )
@@ -1534,6 +1607,9 @@ export async function closeEventOnCustomBeatContract(
   if (!key) {
     throw new CustomBeatContractError(503, 'minter_not_configured', 'Virvi minter key is not configured.')
   }
+  if (contractRow.origin !== 'virvi_branded') {
+    throw new CustomBeatContractError(400, 'not_virvi_branded_contract', 'Only VirviBrandedBeat contracts support on-chain closeBeat.')
+  }
   const id = BigInt(tokenId)
   const provider = getCustomProvider(contractRow.chain)
   const signer = new Wallet(key, provider)
@@ -1556,6 +1632,13 @@ export async function closeEventOnCustomBeatContract(
   const calldata = iface.encodeFunctionData('closeBeat', [id])
   const est = await provider.estimateGas({ from: signer.address, to: contractRow.address, data: calldata })
   const gasLimit = (est * 120n) / 100n
+  if (gasLimit > MAX_CUSTOM_ADMIN_GAS_LIMIT) {
+    throw new CustomBeatContractError(
+      502,
+      'gas_limit_exceeded',
+      `Estimated closeBeat gas (${gasLimit.toString()}) exceeds Virvi's safety ceiling (${MAX_CUSTOM_ADMIN_GAS_LIMIT.toString()}).`,
+    )
+  }
   const tx = await withRelayerNonceLock(`beats-minter:${contractRow.chain}`, () =>
     signer.sendTransaction({ to: contractRow.address, data: calldata, gasLimit, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }),
   )
@@ -1619,6 +1702,9 @@ export function prepareBrandedBeatDeploy(input: {
     throw new CustomBeatContractError(400, 'invalid_admin', 'Provide a valid 0x owner/admin wallet address.')
   }
   const adminAddress = getAddress(input.adminAddress.trim())
+  if (adminAddress === ZeroAddress) {
+    throw new CustomBeatContractError(400, 'invalid_admin', 'Owner/admin wallet cannot be the zero address.')
+  }
   const deployerAddress =
     typeof input.deployerAddress === 'string' && input.deployerAddress.trim()
       ? ETH_ADDR_RE.test(input.deployerAddress.trim())
@@ -1627,10 +1713,20 @@ export function prepareBrandedBeatDeploy(input: {
             throw new CustomBeatContractError(400, 'invalid_deployer', 'Provide a valid 0x deployer wallet address.')
           })()
       : adminAddress
+  if (deployerAddress === ZeroAddress) {
+    throw new CustomBeatContractError(400, 'invalid_deployer', 'Deployer wallet cannot be the zero address.')
+  }
 
   let deployerNonce: number | null = null
   if (input.deployerNonce !== undefined && input.deployerNonce !== null && input.deployerNonce !== '') {
-    const parsed = typeof input.deployerNonce === 'number' ? input.deployerNonce : Number(input.deployerNonce)
+    let parsed: number
+    if (typeof input.deployerNonce === 'number') {
+      parsed = input.deployerNonce
+    } else if (typeof input.deployerNonce === 'string' && UINT_RE.test(input.deployerNonce.trim())) {
+      parsed = Number(input.deployerNonce.trim())
+    } else {
+      throw new CustomBeatContractError(400, 'invalid_nonce', 'Deployer nonce must be a non-negative integer.')
+    }
     if (!Number.isSafeInteger(parsed) || parsed < 0) {
       throw new CustomBeatContractError(400, 'invalid_nonce', 'Deployer nonce must be a non-negative integer.')
     }
@@ -1749,7 +1845,8 @@ export async function registerDeployedBrandedBeat(
 
   const now = new Date()
   const cleanedLabel = typeof input.name === 'string' ? stripCtrl(input.name) : ''
-  const label = cleanedLabel ? cleanedLabel.slice(0, 80) : stripCtrl(inspected.name) || 'Branded BEAT'
+  const label = cleanedLabel ? cleanedLabel.slice(0, 80) : stripCtrl(inspected.name).slice(0, 80) || 'Branded BEAT'
+  const cleanSymbol = stripCtrl(inspected.symbol).slice(0, 32)
 
   const delegationVerified = inspected.delegation.minterRoleGranted === true
   const addressLower = inspected.address.toLowerCase()
@@ -1782,7 +1879,7 @@ export async function registerDeployedBrandedBeat(
           address: inspected.address,
           addressLower,
           name: label,
-          symbol: inspected.symbol,
+          symbol: cleanSymbol,
           origin: 'virvi_branded',
           standard: 'erc1155',
           distributionMode: 'delegated_mint',
@@ -1807,7 +1904,7 @@ export async function registerDeployedBrandedBeat(
         address: inspected.address,
         addressLower,
         name: label,
-        symbol: inspected.symbol,
+        symbol: cleanSymbol,
         origin: 'virvi_branded',
         standard: 'erc1155',
         distributionMode: 'delegated_mint',

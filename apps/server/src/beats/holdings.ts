@@ -28,6 +28,8 @@ export interface BeatLogReader {
 
 export const INDEX_CHUNK_BLOCKS = 2000
 export const MAX_CHUNKS_PER_RUN = 20
+/** Postgres `bigint` (int8) upper bound; external ERC-721/1155 contracts can use 256-bit token IDs. */
+const MAX_PG_BIGINT = (1n << 63n) - 1n
 
 const SINGLE_TOPIC = beatInterface.getEvent('TransferSingle')!.topicHash
 const BATCH_TOPIC = beatInterface.getEvent('TransferBatch')!.topicHash
@@ -51,7 +53,12 @@ export function rpcLogReader(provider: JsonRpcProvider): BeatLogReader {
       for (const log of logs) {
         // ERC-721 Transfer has 4 indexed topics (sig + from + to + tokenId), distinguishing it from ERC-20 Transfer (3 topics)
         if (log.topics[0] === ERC721_TRANSFER_TOPIC && log.topics.length === 4) {
-          const parsed721 = ERC721_TRANSFER_IFACE.parseLog({ topics: [...log.topics], data: log.data })
+          let parsed721: ReturnType<Interface['parseLog']> = null
+          try {
+            parsed721 = ERC721_TRANSFER_IFACE.parseLog({ topics: [...log.topics], data: log.data })
+          } catch {
+            continue
+          }
           if (parsed721) {
             out.push({
               contract: log.address.toLowerCase(),
@@ -64,7 +71,12 @@ export function rpcLogReader(provider: JsonRpcProvider): BeatLogReader {
           }
           continue
         }
-        const parsed = beatInterface.parseLog({ topics: [...log.topics], data: log.data })
+        let parsed: ReturnType<Interface['parseLog']> = null
+        try {
+          parsed = beatInterface.parseLog({ topics: [...log.topics], data: log.data })
+        } catch {
+          continue
+        }
         if (!parsed) continue
         const base = { contract: log.address.toLowerCase(), from: String(parsed.args.from), to: String(parsed.args.to), blockNumber: log.blockNumber }
         if (parsed.name === 'Reissued') {
@@ -74,7 +86,10 @@ export function rpcLogReader(provider: JsonRpcProvider): BeatLogReader {
         } else if (parsed.name === 'TransferBatch') {
           const ids = parsed.args.ids as bigint[]
           const values = parsed.args[4] as bigint[]
-          ids.forEach((id, i) => out.push({ ...base, tokenId: BigInt(id), value: BigInt(values[i]) }))
+          const count = Math.min(ids.length, values.length)
+          for (let i = 0; i < count; i++) {
+            out.push({ ...base, tokenId: BigInt(ids[i]), value: BigInt(values[i]) })
+          }
         }
       }
       return out
@@ -86,6 +101,9 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 async function applyIn(tx: Tx, chain: BeatChain, transfers: BeatEvent[]): Promise<void> {
   for (const t of transfers) {
+    // External ERC-721/1155 contracts may use 256-bit token IDs that exceed Postgres signed int8; skip cleanly
+    // instead of rolling back the whole block chunk and wedging the indexer cursor.
+    if (t.tokenId < 0n || t.tokenId > MAX_PG_BIGINT) continue
     if ('kind' in t) {
       await tx.update(beatHoldings).set({ replacedBy: t.to.toLowerCase() })
         .where(and(eq(beatHoldings.chain, chain), eq(beatHoldings.contract, t.contract.toLowerCase()), eq(beatHoldings.tokenId, t.tokenId), eq(beatHoldings.wallet, t.from.toLowerCase())))

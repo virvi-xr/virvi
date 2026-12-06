@@ -1,15 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Interface, Wallet, zeroPadValue } from 'ethers'
+import { Interface, Wallet, ZeroAddress, zeroPadValue } from 'ethers'
 import { db } from '../src/db/connection.js'
-import { userAuthMethods } from '../src/db/schema.js'
+import { beatContracts, beatHoldings, userAuthMethods } from '../src/db/schema.js'
 import {
+  CustomBeatContractError,
+  MAX_CUSTOM_ADMIN_GAS_LIMIT,
+  MAX_CUSTOM_DISPENSE_GAS_LIMIT,
   buildCompensations,
   buildContractOwnershipMessage,
+  closeEventOnCustomBeatContract,
+  createEventOnCustomBeatContract,
+  dispenseFromCustomBeatContract,
   setBeatContractInspectorForTest,
+  setBeatCustomProviderForTest,
   type ContractInspectionResult,
 } from '../src/beats/custom-contracts.js'
 import { beatRetired } from '../src/beats/contract.js'
-import { rpcLogReader } from '../src/beats/holdings.js'
+import { applyTransfers, rpcLogReader } from '../src/beats/holdings.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -76,6 +83,7 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
 
   afterEach(async () => {
     setBeatContractInspectorForTest(null)
+    setBeatCustomProviderForTest(null)
     await app.close()
   })
 
@@ -579,8 +587,206 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       })
       expect(badBase.statusCode).toBe(400)
       expect(badBase.json().error).toBe('invalid_base_uri')
+
+      // Rejects boolean deployerNonce & ZeroAddress adminAddress
+      const boolNonce = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/deploy-prepare',
+        headers: { authorization: `Bearer ${holderJwt}` },
+        payload: {
+          chain: 'polygon',
+          collectionName: 'Test Event',
+          collectionSymbol: 'TEST',
+          adminAddress: holderWallet,
+          deployerNonce: true,
+        },
+      })
+      expect(boolNonce.statusCode).toBe(400)
+      expect(boolNonce.json().error).toBe('invalid_nonce')
+
+      const zeroAdmin = await app.inject({
+        method: 'POST',
+        url: '/api/beats/contracts/deploy-prepare',
+        headers: { authorization: `Bearer ${holderJwt}` },
+        payload: {
+          chain: 'polygon',
+          collectionName: 'Test Event',
+          collectionSymbol: 'TEST',
+          adminAddress: ZeroAddress,
+        },
+      })
+      expect(zeroAdmin.statusCode).toBe(400)
+      expect(zeroAdmin.json().error).toBe('invalid_admin')
     } finally {
       config.beats.minterKey = prevCfgKey
     }
+  })
+
+  it('enforces relayer gas-limit ceilings, rejects API keys/ZeroAddress/invalid modes, and tolerates 256-bit tokenIds in holdings', async () => {
+    const user = await createUser({ displayName: 'Security Host' })
+    const jwt = tokenFor(user)
+    const apiKeyJwt = tokenFor(user, { viaApiKey: true })
+
+    // 1. API keys are rejected from managing custom BEAT contracts
+    const apiKeyList = await app.inject({
+      method: 'GET',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${apiKeyJwt}` },
+    })
+    expect(apiKeyList.statusCode).toBe(403)
+    expect(apiKeyList.json().error).toBe('account_required')
+
+    // 2. Rejects invalid distributionMode and ZeroAddress vaultWallet
+    const badMode = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        chain: 'polygon',
+        address: MEMENTO_ADDR,
+        distributionMode: 'bogus_mode',
+      },
+    })
+    expect(badMode.statusCode).toBe(400)
+    expect(badMode.json().error).toBe('invalid_distribution_mode')
+
+    const zeroVault = await app.inject({
+      method: 'POST',
+      url: '/api/beats/contracts',
+      headers: { authorization: `Bearer ${jwt}` },
+      payload: {
+        chain: 'polygon',
+        address: MEMENTO_ADDR,
+        distributionMode: 'vault_transfer',
+        vaultWallet: ZeroAddress,
+      },
+    })
+    expect(zeroVault.statusCode).toBe(400)
+    expect(zeroVault.json().error).toBe('invalid_vault_wallet')
+
+    // 3. Relayer gas-limit ceiling blocks gas-burning external contracts/receivers before broadcast
+    const { config } = await import('../src/config.js')
+    const prevCfgKey = config.beats.minterKey
+    if (!config.beats.minterKey) {
+      config.beats.minterKey = '0x0000000000000000000000000000000000000000000000000000000000000001'
+    }
+
+    let broadcastCalled = false
+    const makeMockProvider = (estimatedGas: bigint) =>
+      ({
+        call: async () => zeroPadValue('0x00', 32), // balanceOf = 0, exists = false, closed = false
+        getFeeData: async () => ({
+          gasPrice: 30_000_000_000n,
+          maxFeePerGas: 60_000_000_000n,
+          maxPriorityFeePerGas: 30_000_000_000n,
+        }),
+        estimateGas: async () => estimatedGas,
+        broadcastTransaction: async () => {
+          broadcastCalled = true
+          throw new Error('should not broadcast when gas exceeds ceiling')
+        },
+        getTransactionCount: async () => 1,
+        getNetwork: async () => ({ chainId: 137n, name: 'polygon' }),
+      }) as any
+
+    const externalRow = {
+      id: '00000000-0000-4000-8000-000000000001',
+      ownerUserId: user.id,
+      chain: 'polygon',
+      address: MEMENTO_ADDR,
+      addressLower: MEMENTO_ADDR.toLowerCase(),
+      name: 'Gas Burner',
+      symbol: 'BURN',
+      origin: 'external_imported',
+      standard: 'erc1155',
+      distributionMode: 'delegated_mint',
+      mintFunctionSignature: 'mint(address,uint256,uint256,bytes)',
+      vaultWallet: null,
+      defaultTokenId: '1',
+      capabilities: {
+        canCreateTokenOnChain: false,
+        canBatchMint: false,
+        hasOnChainMintedGuard: false,
+        hasReceiverGasGuard: false,
+        supportsSoulbound: false,
+        canCloseOnChain: false,
+        supportsReissue: false,
+        supportsAccessControl: true,
+        metadataHostedBy: 'external',
+      },
+      metadataOverrides: {},
+      delegationVerified: true,
+      delegationCheckedAt: new Date(),
+      lastError: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as typeof beatContracts.$inferSelect
+
+    try {
+      // ZeroAddress recipient & invalid tokenId rejected before touching RPC
+      await expect(
+        dispenseFromCustomBeatContract(externalRow, { toWallet: ZeroAddress, tokenId: '1' }),
+      ).rejects.toMatchObject({ code: 'invalid_recipient', status: 400 })
+      await expect(
+        dispenseFromCustomBeatContract(externalRow, { toWallet: VAULT_WALLET, tokenId: 'not-a-number' }),
+      ).rejects.toMatchObject({ code: 'invalid_token_id', status: 400 })
+
+      // Excessive estimateGas exceeds MAX_CUSTOM_DISPENSE_GAS_LIMIT -> aborts before broadcast
+      setBeatCustomProviderForTest(() => makeMockProvider(MAX_CUSTOM_DISPENSE_GAS_LIMIT))
+      await expect(
+        dispenseFromCustomBeatContract(externalRow, { toWallet: VAULT_WALLET, tokenId: '1' }),
+      ).rejects.toSatisfy((err: unknown) => err instanceof CustomBeatContractError && err.code === 'gas_limit_exceeded')
+      expect(broadcastCalled).toBe(false)
+
+      // createEventOnCustomBeatContract & closeEventOnCustomBeatContract reject non-branded origin
+      await expect(createEventOnCustomBeatContract(externalRow, '1', false)).rejects.toMatchObject({
+        code: 'not_virvi_branded_contract',
+        status: 400,
+      })
+      await expect(closeEventOnCustomBeatContract(externalRow, '1')).rejects.toMatchObject({
+        code: 'not_virvi_branded_contract',
+        status: 400,
+      })
+
+      // Branded contract with excessive admin gas is also blocked before broadcast
+      const brandedRow = { ...externalRow, origin: 'virvi_branded' as const }
+      setBeatCustomProviderForTest(() => makeMockProvider(MAX_CUSTOM_ADMIN_GAS_LIMIT))
+      await expect(createEventOnCustomBeatContract(brandedRow, '1', false)).rejects.toMatchObject({
+        code: 'gas_limit_exceeded',
+        status: 502,
+      })
+      await expect(closeEventOnCustomBeatContract(brandedRow, '1')).rejects.toMatchObject({
+        code: 'gas_limit_exceeded',
+        status: 502,
+      })
+      expect(broadcastCalled).toBe(false)
+    } finally {
+      config.beats.minterKey = prevCfgKey
+    }
+
+    // 4. Holdings indexer tolerates malformed logs and >64-bit external ERC-721/1155 tokenIds without rolling back valid transfers
+    const badProvider = {
+      getBlockNumber: async () => 100,
+      getTransactionReceipt: async () => null,
+      getLogs: async () => [
+        // Malformed TransferSingle log with truncated data (must not throw)
+        {
+          address: MEMENTO_ADDR,
+          blockNumber: 50,
+          topics: ['0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', zeroPadValue(VIRVI_MINTER, 32), zeroPadValue(ZeroAddress, 32), zeroPadValue(VAULT_WALLET, 32)],
+          data: '0x1234',
+        },
+      ],
+    } as any
+    expect(await rpcLogReader(badProvider).transfers(MEMENTO_ADDR, 1, 100)).toEqual([])
+
+    const huge256BitTokenId = 1n << 128n
+    await applyTransfers('polygon', [
+      { contract: MEMENTO_ADDR, tokenId: huge256BitTokenId, from: ZeroAddress, to: VAULT_WALLET, value: 1n, blockNumber: 50 },
+      { contract: MEMENTO_ADDR, tokenId: 7n, from: ZeroAddress, to: VAULT_WALLET, value: 1n, blockNumber: 51 },
+    ])
+    const rows = await db.select().from(beatHoldings)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].tokenId).toBe(7n)
   })
 })
