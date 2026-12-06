@@ -1,5 +1,17 @@
-import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync, unlinkSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+
+/** Rejects empty, absolute, traversal, backslash, or control-char storage keys across local & S3/R2 providers. */
+export function assertSafeStorageKey(key: string): string {
+  if (typeof key !== 'string' || !key || key.startsWith('/') || key.includes('\\') || /[\x00-\x1f\x7f]/.test(key)) {
+    throw new Error('Invalid storage key')
+  }
+  const segs = key.split('/')
+  if (segs.some((s) => !s || s === '.' || s === '..')) {
+    throw new Error('Invalid storage key')
+  }
+  return key
+}
 
 export interface UploadOptions {
   /** The object's Cache-Control (S3/R2 store it and serve it, so the CDN caches by it). Local disk ignores it. */
@@ -43,11 +55,9 @@ export class LocalStorage implements StorageProvider {
     }
   }
 
-  /** Resolve a storage key strictly inside basePath; throws on traversal or null bytes (LIV-258). */
+  /** Resolve a storage key strictly inside basePath; throws on traversal, control chars, or symlinks (LIV-258). */
   resolveKeyPath(key: string): string {
-    if (!key || key.includes('\0')) {
-      throw new Error('Invalid storage key')
-    }
+    assertSafeStorageKey(key)
     const target = resolve(this.basePath, key)
     if (target === this.basePath || !target.startsWith(this.basePath + sep)) {
       throw new Error('Storage key escapes base directory')
@@ -55,18 +65,41 @@ export class LocalStorage implements StorageProvider {
     return target
   }
 
+  private assertNoSymlinks(key: string): void {
+    let cur = this.basePath
+    for (const seg of key.split('/')) {
+      cur = join(cur, seg)
+      try {
+        if (lstatSync(cur).isSymbolicLink()) {
+          throw new Error('Refusing symlink in storage path')
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') break
+        throw err
+      }
+    }
+  }
+
   async upload(key: string, data: Buffer, contentType: string): Promise<string> {
     const filePath = this.resolveKeyPath(key)
+    this.assertNoSymlinks(key)
     const dir = dirname(filePath)
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true })
     }
+    const realBase = realpathSync(this.basePath)
+    const realDir = realpathSync(dir)
+    if (realDir !== realBase && !realDir.startsWith(realBase + sep)) {
+      throw new Error('Storage directory resolves outside base directory')
+    }
+    this.assertNoSymlinks(key)
     writeFileSync(filePath, data)
     return this.getPublicUrl(key)
   }
 
   async delete(key: string): Promise<void> {
     const filePath = this.resolveKeyPath(key)
+    this.assertNoSymlinks(key)
     if (existsSync(filePath)) {
       unlinkSync(filePath)
     }
@@ -104,6 +137,7 @@ class S3Storage implements StorageProvider {
   }
 
   async upload(key: string, data: Buffer, contentType: string, opts: UploadOptions = {}): Promise<string> {
+    assertSafeStorageKey(key)
     const client = await this.getClient()
     const { PutObjectCommand } = await import('@aws-sdk/client-s3')
     await client.send(new PutObjectCommand({
@@ -117,6 +151,7 @@ class S3Storage implements StorageProvider {
   }
 
   async delete(key: string): Promise<void> {
+    assertSafeStorageKey(key)
     const client = await this.getClient()
     const { DeleteObjectCommand } = await import('@aws-sdk/client-s3')
     await client.send(new DeleteObjectCommand({
@@ -126,6 +161,7 @@ class S3Storage implements StorageProvider {
   }
 
   getPublicUrl(key: string): string {
+    assertSafeStorageKey(key)
     return `${this.publicBase}/${key}`
   }
 }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import { db } from '../src/db/connection.js'
 import { beatClaims, beats, events, giveaways, mediaAssets, sceneCodeVersions, sceneRules, userAuthMethods } from '../src/db/schema.js'
-import { toCsv, EXPORT_FORMAT } from '../src/services/export/account.js'
+import { clean, toCsv, EXPORT_FORMAT } from '../src/services/export/account.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createInstance, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -86,5 +86,21 @@ describe('account export', () => {
   it('writes CSV a spreadsheet reads safely', () => {
     expect(toCsv(['a', 'b'], [{ a: 'x,y', b: 'say "hi"' }, { a: '+1', b: null }, { a: new Date('2026-01-02T03:04:05Z'), b: { k: 1 } }]))
       .toBe('a,b\r\n"x,y","say ""hi"""\r\n\'+1,\r\n2026-01-02T03:04:05.000Z,"{""k"":1}"\r\n')
+    expect(toCsv(['v'], [{ v: ' =HYPERLINK("x")' }, { v: '\n+2+2' }, { v: '\t-3' }, { v: '  @SUM(A1)' }]))
+      .toBe('v\r\n"\' =HYPERLINK(""x"")"\r\n"\'\n+2+2"\r\n\'\t-3\r\n\'  @SUM(A1)\r\n')
+  })
+
+  it('scrubs defensive secret column names in clean()', () => {
+    const row = clean({
+      id: 'u1',
+      name: 'Ada',
+      credentialHash: 's1',
+      secretEnc: 's2',
+      secretHash: 's3',
+      passwordHash: 's4',
+      signingSecret: 's5',
+      webhookSecret: 's6',
+    })
+    expect(row).toEqual({ id: 'u1', name: 'Ada' })
   })
 })

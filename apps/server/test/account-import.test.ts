@@ -6,7 +6,7 @@ import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { eventSceneLinks, events, sceneCodeVersions, sceneElementInstances, sceneElements, scenePresetSchedules, scenePresets, sceneRules, scenes } from '../src/db/schema.js'
 import { EXPORT_FORMAT, EXPORT_VERSION } from '../src/services/export/account.js'
-import { remapIds } from '../src/services/export/import.js'
+import { IMPORT_LIMITS, ImportError, readExport, remapIds } from '../src/services/export/import.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createInstance, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -177,5 +177,93 @@ describe('account import', () => {
     expect(okRes.statusCode).toBe(200)
     const [imported] = await db.select().from(scenes).where(eq(scenes.ownerId, to.id))
     expect(imported.thumbnailUrl).toBeNull()
+  })
+
+  it('rejects stored-entry zip bombs, invalid manifest versions, deep/prototype remapIds, and unsafe thumbnailUrl/clickEvent', async () => {
+    // Stored-entry zip bomb: compression=0 with originalSize=0 and compressed size > IMPORT_LIMITS.unzippedBytes
+    const storedZip = new Uint8Array(zipSync({ 'manifest.json': new TextEncoder().encode('{}') }, { level: 0 }))
+    let cdOffset = -1
+    for (let i = 0; i <= storedZip.length - 4; i++) {
+      if (storedZip[i] === 0x50 && storedZip[i + 1] === 0x4b && storedZip[i + 2] === 0x01 && storedZip[i + 3] === 0x02) {
+        cdOffset = i
+        break
+      }
+    }
+    expect(cdOffset).toBeGreaterThan(-1)
+    const dv = new DataView(storedZip.buffer, storedZip.byteOffset, storedZip.byteLength)
+    dv.setUint32(cdOffset + 20, IMPORT_LIMITS.unzippedBytes + 1024, true) // compressed size
+    dv.setUint32(cdOffset + 24, 0, true) // declared uncompressed size = 0
+    expect(() => readExport(storedZip)).toThrow(ImportError)
+    try {
+      readExport(storedZip)
+    } catch (err) {
+      expect((err as ImportError).code).toBe('too_big')
+    }
+
+    // Invalid manifest versions are rejected
+    for (const badVersion of [0, -1, 1.5, null, '1']) {
+      const badVerZip = zipSync({
+        'manifest.json': new TextEncoder().encode(JSON.stringify({ format: EXPORT_FORMAT, version: badVersion, files: [] })),
+      })
+      expect(() => readExport(badVerZip)).toThrow(ImportError)
+      try {
+        readExport(badVerZip)
+      } catch (err) {
+        expect((err as ImportError).code).toBe('not_export')
+      }
+    }
+
+    // Deeply nested object in remapIds throws damaged instead of RangeError
+    let deep: Record<string, unknown> = { leaf: 'a' }
+    for (let i = 0; i < 40; i++) deep = { next: deep }
+    expect(() => remapIds(deep, new Map([['a', 'A']]))).toThrow(ImportError)
+
+    // Prototype pollution keys are stripped by remapIds
+    const polluted = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":2},"ok":"a"}')
+    const remapped = remapIds(polluted, new Map([['a', 'A']])) as Record<string, unknown>
+    expect(remapped).toEqual({ ok: 'A' })
+    expect(Object.prototype.hasOwnProperty.call(remapped, '__proto__')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(remapped, 'constructor')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(remapped, 'prototype')).toBe(false)
+
+    // Credentialed/backslash thumbnailUrl and unsafe element/instance clickEvent are dropped on import
+    const s = await source()
+    const to = await createUser()
+    const files = unzipSync(await exportOf(s.from))
+    const path = `scenes/${s.scene.id}/scene.json`
+    const doc = JSON.parse(new TextDecoder().decode(files[path]))
+    const rewrite = (d: unknown) => {
+      files[path] = new TextEncoder().encode(JSON.stringify(d))
+      const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+      for (const f of manifest.files) if (f.path === path) { f.bytes = files[path].byteLength; f.sha256 = createHash('sha256').update(files[path]).digest('hex') }
+      files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    }
+
+    doc.scene.thumbnailUrl = 'https://user:pass@cdn.virvi.io/thumb.png'
+    doc.presets[0].elements[0].clickEvent = { type: 1, externalLink: 'javascript:alert(1)' }
+    doc.presets[0].elements[0].instances[0].clickEvent = { type: 1, externalLink: 'https://virvi.io:443@evil.example' }
+    doc.presets[0].elements[1].clickEvent = { type: 1, externalLink: 'https://virvi.io/docs' }
+    rewrite(doc)
+
+    const res = await importAs(to, zipSync(files))
+    expect(res.statusCode).toBe(200)
+    const [imported] = await db.select().from(scenes).where(eq(scenes.ownerId, to.id))
+    expect(imported.thumbnailUrl).toBeNull()
+    const presets = await db.select().from(scenePresets).where(eq(scenePresets.sceneId, imported.id))
+    const els = await db.select().from(sceneElements).where(inArray(sceneElements.presetId, presets.map((p) => p.id)))
+    const lamp = els.find((e) => e.name === 'Lamp')!
+    const sw = els.find((e) => e.name === 'Switch')!
+    expect(lamp.clickEvent).toBeNull()
+    expect(sw.clickEvent).toEqual({ type: 1, externalLink: 'https://virvi.io/docs', showFeedback: false })
+    const lampCopies = await db.select().from(sceneElementInstances).where(eq(sceneElementInstances.elementId, lamp.id))
+    expect(lampCopies.every((c) => c.clickEvent === null)).toBe(true)
+
+    // Backslash thumbnailUrl is also dropped
+    doc.scene.thumbnailUrl = '/\\evil.example/a.png'
+    rewrite(doc)
+    const res2 = await importAs(to, zipSync(files))
+    expect(res2.statusCode).toBe(200)
+    const importedScenes = await db.select().from(scenes).where(eq(scenes.ownerId, to.id))
+    expect(importedScenes.every((sc) => sc.thumbnailUrl === null)).toBe(true)
   })
 })

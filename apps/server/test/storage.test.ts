@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LocalStorage } from '../src/storage/index.js'
+import { assertSafeStorageKey, LocalStorage } from '../src/storage/index.js'
 import { assertProductionSecrets } from '../src/config.js'
 
 describe('LocalStorage path containment (LIV-258)', () => {
@@ -27,14 +27,50 @@ describe('LocalStorage path containment (LIV-258)', () => {
     expect(existsSync(join(base, 'u1/images/poster.png'))).toBe(false)
   })
 
-  it('rejects directory traversal, absolute paths, and null bytes', async () => {
+  it('rejects directory traversal, absolute paths, backslashes, empty segments, and control chars', async () => {
     const base = makeDir()
     const storage = new LocalStorage(base, 'https://example.com')
-    for (const bad of ['../escape.txt', 'a/../../escape.txt', '/etc/passwd', '', '.', 'a\0b.png']) {
+    for (const bad of [
+      '../escape.txt',
+      'a/../../escape.txt',
+      '/etc/passwd',
+      '',
+      '.',
+      'a/./b.png',
+      'a//b.png',
+      'a/',
+      'a\\b.png',
+      'a\0b.png',
+      'a\nb.png',
+      'a\rb.png',
+    ]) {
+      expect(() => assertSafeStorageKey(bad)).toThrow()
       await expect(storage.upload(bad, Buffer.from('x'), 'text/plain')).rejects.toThrow()
       await expect(storage.delete(bad)).rejects.toThrow()
       expect(() => storage.getPublicUrl(bad)).toThrow()
     }
+  })
+
+  it('refuses symlinked parent directories and symlinked target files inside basePath', async () => {
+    const base = makeDir()
+    const outside = makeDir()
+    const outsideFile = join(outside, 'secret.txt')
+    writeFileSync(outsideFile, 'do-not-overwrite')
+
+    const storage = new LocalStorage(base, 'https://example.com')
+
+    // Symlinked directory pointing outside basePath
+    symlinkSync(outside, join(base, 'linked-dir'))
+    await expect(storage.upload('linked-dir/secret.txt', Buffer.from('pwned'), 'text/plain')).rejects.toThrow(/symlink/i)
+    await expect(storage.delete('linked-dir/secret.txt')).rejects.toThrow(/symlink/i)
+    expect(readFileSync(outsideFile, 'utf8')).toBe('do-not-overwrite')
+
+    // Symlinked target file pointing outside basePath
+    mkdirSync(join(base, 'u1'), { recursive: true })
+    symlinkSync(outsideFile, join(base, 'u1', 'link.txt'))
+    await expect(storage.upload('u1/link.txt', Buffer.from('pwned'), 'text/plain')).rejects.toThrow(/symlink/i)
+    await expect(storage.delete('u1/link.txt')).rejects.toThrow(/symlink/i)
+    expect(readFileSync(outsideFile, 'utf8')).toBe('do-not-overwrite')
   })
 })
 

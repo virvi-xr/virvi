@@ -30,6 +30,7 @@ export const EXPORT_VERSION = 1
 const SECRET = new Set([
   'credentialHash', 'keyHash', 'worldSecretHash', 'adminCodeEnc', 'walletKeyEnc', 'buildTokenHash', 'buildMachineId',
   'storageKey', 'thumbnailKey', 'bundleKey', 'networkSalt', 'installKeyId',
+  'secretEnc', 'secretHash', 'passwordHash', 'signingSecret', 'webhookSecret',
 ])
 
 /** A row without its secret columns. */
@@ -42,8 +43,8 @@ export function toCsv(columns: string[], rows: Array<Record<string, unknown>>): 
   const cell = (v: unknown): string => {
     if (v === null || v === undefined) return ''
     const s = v instanceof Date ? v.toISOString() : typeof v === 'object' ? JSON.stringify(v) : String(v)
-    // A leading =, +, - or @ would run as a formula in a spreadsheet: a quote mark keeps it text
-    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s
+    // A leading =, +, - or @ (even after spaces/newlines) would run as a formula in a spreadsheet: a quote mark keeps it text
+    const safe = /^[ \t\r\n]*[=+\-@]|^[\t\r\n]/.test(s) ? `'${s}` : s
     return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
   }
   return [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c])).join(','))].join('\r\n') + '\r\n'

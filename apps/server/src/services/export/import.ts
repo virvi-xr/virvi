@@ -13,6 +13,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import { eq } from 'drizzle-orm'
+import { checkClickEvent } from '@virvixr/shared'
 import { db } from '../../db/connection.js'
 import {
   eventSceneLinks, events, sceneCodeVersions, sceneElementInstances, sceneElements, scenePresetSchedules, scenePresets,
@@ -42,7 +43,10 @@ export function readExport(zip: Uint8Array): Map<string, string> {
       // Sizes are checked before anything is unpacked: a small zip can't unpack into gigabytes
       filter: (f) => {
         count++
-        total += f.originalSize
+        if (!Number.isFinite(f.originalSize) || !Number.isFinite(f.size) || f.originalSize < 0 || f.size < 0) {
+          throw new ImportError('not_zip', "That isn't a zip file.")
+        }
+        total += f.compression === 0 ? Math.max(f.originalSize, f.size) : f.originalSize
         if (count > IMPORT_LIMITS.files || total > IMPORT_LIMITS.unzippedBytes) throw new ImportError('too_big', 'That export unpacks to more than Virvi can import at once.')
         return true
       },
@@ -61,37 +65,61 @@ export function readExport(zip: Uint8Array): Map<string, string> {
   let manifest: ExportManifest
   try { manifest = JSON.parse(text(raw['manifest.json'])) } catch { throw new ImportError('not_export', "manifest.json isn't readable.") }
   if (manifest?.format !== EXPORT_FORMAT) throw new ImportError('not_export', "That zip isn't a Virvi export.")
-  if (typeof manifest.version !== 'number' || manifest.version > EXPORT_VERSION) throw new ImportError('newer_export', 'That export is from a newer Virvi. Update this server, then try again.')
+  if (typeof manifest.version !== 'number' || !Number.isInteger(manifest.version) || manifest.version < 1) {
+    throw new ImportError('not_export', "That zip isn't a Virvi export.")
+  }
+  if (manifest.version > EXPORT_VERSION) throw new ImportError('newer_export', 'That export is from a newer Virvi. Update this server, then try again.')
   if (!Array.isArray(manifest.files)) throw new ImportError('not_export', 'manifest.json lists no files.')
+  if (manifest.files.length > IMPORT_LIMITS.files) throw new ImportError('too_big', 'That export lists more files than Virvi can import at once.')
   const out = new Map<string, string>()
   for (const f of manifest.files) {
     const bytes = typeof f?.path === 'string' && Object.prototype.hasOwnProperty.call(raw, f.path) ? raw[f.path] : undefined
     if (!bytes) throw new ImportError('damaged', `The export is missing ${String(f?.path)}.`)
-    if (createHash('sha256').update(bytes).digest('hex') !== f.sha256) throw new ImportError('damaged', `${f.path} doesn't match its checksum: the export was changed or damaged.`)
+    if (typeof f.sha256 !== 'string' || createHash('sha256').update(bytes).digest('hex') !== f.sha256) {
+      throw new ImportError('damaged', `${f.path} doesn't match its checksum: the export was changed or damaged.`)
+    }
     out.set(f.path, text(bytes))
   }
   return out
 }
 
+const MAX_REMAP_DEPTH = 32
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /** Every string anywhere in `v` that's one of the export's ids, swapped for the new id. */
-export function remapIds<T>(v: T, ids: Map<string, string>): T {
+export function remapIds<T>(v: T, ids: Map<string, string>, depth = 0): T {
+  if (depth > MAX_REMAP_DEPTH) throw new ImportError('damaged', 'Export data is nested too deeply.')
   if (typeof v === 'string') return (ids.get(v) ?? v) as T
-  if (Array.isArray(v)) return v.map((x) => remapIds(x, ids)) as T
-  if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [ids.get(k) ?? k, remapIds(x, ids)])) as T
+  if (Array.isArray(v)) return v.map((x) => remapIds(x, ids, depth + 1)) as T
+  if (isObj(v)) {
+    const out: Record<string, unknown> = {}
+    for (const [k, x] of Object.entries(v)) {
+      const nextKey = ids.get(k) ?? k
+      if (FORBIDDEN_KEYS.has(nextKey)) continue
+      out[nextKey] = remapIds(x, ids, depth + 1)
+    }
+    return out as T
+  }
   return v
 }
 
 const str = (v: unknown, max = 10_000): string | null => (typeof v === 'string' ? v.slice(0, max) : null)
 const safeThumbnailUrl = (v: unknown): string | null => {
   const s = str(v, 2000)?.trim()
-  if (!s) return null
+  if (!s || /[\x00-\x1f\x7f\\]/.test(s)) return null
   if (s.startsWith('/') && !s.startsWith('//')) return s
   try {
     const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? s : null
+    return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password ? s : null
   } catch {
     return null
   }
+}
+const safeClickEvent = (v: unknown, ids: Map<string, string>) => {
+  if (v === undefined || v === null) return null
+  const remapped = remapIds(v, ids)
+  const checked = checkClickEvent(remapped)
+  return checked.ok ? checked.value : null
 }
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d)
 const json = (v: unknown) => (v === undefined ? null : v)
@@ -161,7 +189,7 @@ export async function importExport(files: Map<string, string>, userId: string): 
           for (const e of list(p.elements)) {
             await tx.insert(sceneElements).values({
               id: id(e.id)!, presetId: id(p.id)!, type: str(e.type, 40) as never, name: str(e.name, 500) ?? '', enabled: bool(e.enabled, true),
-              customId: str(e.customId, 200), customRendering: bool(e.customRendering, false), clickEvent: remapIds(json(e.clickEvent), ids) as never,
+              customId: str(e.customId, 200), customRendering: bool(e.customRendering, false), clickEvent: safeClickEvent(json(e.clickEvent), ids) as never,
               properties: remapIds(json(e.properties) ?? {}, ids) as never,
             })
           }
@@ -174,7 +202,7 @@ export async function importExport(files: Map<string, string>, userId: string): 
             const [x] = pending.splice(i < 0 ? 0 : i, 1)
             await tx.insert(sceneElementInstances).values({
               id: id(x.id)!, elementId: id(x.elementId)!, enabled: bool(x.enabled, true), customId: str(x.customId, 200), customRendering: bool(x.customRendering, false),
-              position: json(x.position) as never, rotation: json(x.rotation) as never, scale: json(x.scale) as never, clickEvent: remapIds(json(x.clickEvent), ids) as never,
+              position: json(x.position) as never, rotation: json(x.rotation) as never, scale: json(x.scale) as never, clickEvent: safeClickEvent(json(x.clickEvent), ids) as never,
               parentInstanceId: id(x.parentInstanceId), withCollisions: bool(x.withCollisions, true), properties: remapIds(json(x.properties) ?? {}, ids) as never,
             })
             done.add(x.id)
