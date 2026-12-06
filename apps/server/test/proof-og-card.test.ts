@@ -54,6 +54,17 @@ describe('Virvi Proof social embed cards (Open Graph / Twitter / Discord / iMess
     expect(out).toContain('<meta name="twitter:card" content="summary_large_image"/>')
     expect(out).toContain('14.5 Karma')
     expect(out).not.toContain('content="old"')
+
+    // $' / $& / $` sequences in displayName or bio must never trigger String.prototype.replace backreference expansion
+    const dollarHtml = '<!doctype html><html><head><title>old</title></head><body>SENTINEL_BODY</body></html>'
+    const dollarOut = withProofProfileMeta(
+      dollarHtml,
+      { ...card, displayName: "Alice $' $& $`", bio: "Bio $' end" },
+      'https://virvi.io/proof/alice-xr/',
+      'https://virvi.io/api/proof/profiles/alice-xr/og.png',
+    )
+    expect(dollarOut.match(/SENTINEL_BODY/g)).toHaveLength(1)
+    expect(dollarOut).toContain("<title>Alice $' $&amp; $` (@alice-xr) · Virvi Proof</title>")
   })
 
   it('serves a 1200x630 PNG social card at /api/proof/profiles/:handle/og.png and 404 for unknown handles', async () => {

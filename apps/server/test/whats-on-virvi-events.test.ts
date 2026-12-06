@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { db } from '../src/db/connection.js'
 import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, sceneDeployments } from '../src/db/schema.js'
-import { clearPublicEventsCache } from '../src/routes/public-events.js'
+import { clearPublicEventsCache, withEventMeta } from '../src/routes/public-events.js'
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -72,5 +72,31 @@ describe("Virvi events on What's on", () => {
     await db.insert(eventExternalLinks).values({ eventId: pub.id, externalEventId: l.id, relation: 'published', seenStartsAt: pub.startTime! })
     const got = (await board()).events
     expect(got.map((e: any) => [e.title, e.source])).toEqual([['Published', 'Decentraland events']])
+  })
+
+  it('withEventMeta preserves literal $ sequences and rejects credentialed og:image URLs', () => {
+    const html = '<!doctype html><html><head><title>old</title></head><body>BODY_MARKER</body></html>'
+    const out = withEventMeta(
+      html,
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        platform: 'decentraland',
+        title: "Party $' $& $`",
+        description: "Desc $' here",
+        startsAt: '2026-12-06T20:00:00.000Z',
+        endsAt: null,
+        imageUrl: 'https://user:pass@evil.example/a.png',
+        location: null,
+        url: null,
+        organiser: null,
+        categories: [],
+        attendees: null,
+        source: 'Virvi',
+      },
+      'https://virvi.io/whats-on/00000000-0000-4000-8000-000000000001/',
+    )
+    expect(out.match(/BODY_MARKER/g)).toHaveLength(1)
+    expect(out).toContain("<title>Party $' $&amp; $` · What's on</title>")
+    expect(out).toContain('<meta property="og:image" content="https://virvi.io/og.png"/>')
   })
 })

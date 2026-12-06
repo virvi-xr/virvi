@@ -1,5 +1,5 @@
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3'
-import { mkdir, readFile, writeFile, rm, readdir, stat } from 'node:fs/promises'
+import { lstat, mkdir, readFile, writeFile, rm, readdir } from 'node:fs/promises'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -152,14 +152,16 @@ export function localPrivateStore(dir: string): PrivateStore {
     },
     async getStream(key) {
       const o = path('objects', key)
-      const st = await stat(o).catch(() => null)
-      if (!st?.isFile()) return null
+      const st = await lstat(o).catch(() => null)
+      if (!st || st.isSymbolicLink() || !st.isFile()) return null
       const contentType = await readFile(path('types', key), 'utf8').catch(() => 'application/octet-stream')
       return { body: createReadStream(o), contentType, length: st.size }
     },
     async get(key) {
       const o = path('objects', key)
       try {
+        const st = await lstat(o)
+        if (st.isSymbolicLink() || !st.isFile()) return null
         const body = await readFile(o)
         const contentType = await readFile(path('types', key), 'utf8').catch(() => 'application/octet-stream')
         return { body, contentType }
@@ -174,7 +176,8 @@ export function localPrivateStore(dir: string): PrivateStore {
       for (const p of await walk(join(root, 'objects'))) {
         const key = p.slice(base.length).split(sep).join('/')
         if (!key.startsWith(prefix)) continue
-        const st = await stat(p)
+        const st = await lstat(p)
+        if (st.isSymbolicLink() || !st.isFile()) continue
         out.push({ key, size: st.size, modifiedAt: st.mtime })
       }
       return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
@@ -187,7 +190,7 @@ export function localPrivateStore(dir: string): PrivateStore {
       return deleteKeys(keys)
     },
     async delete(key) {
-      const there = await stat(path('objects', key)).then((st) => st.isFile(), () => false)
+      const there = await lstat(path('objects', key)).then((st) => !st.isSymbolicLink() && st.isFile(), () => false)
       await deleteKeys([key])
       return there ? 1 : 0
     },

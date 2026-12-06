@@ -1,9 +1,10 @@
 import sharp from 'sharp'
-import { existsSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { fetch as undiciFetch } from 'undici'
 import { config } from '../config.js'
+import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent } from '../net/public-agent.js'
 import { getPublicProfile } from './service.js'
 import { getTrustProfile } from '../trust/service.js'
@@ -99,25 +100,28 @@ function initialsOf(name: string, handle: string): string {
   return (handle.slice(0, 2) || 'VP').toUpperCase()
 }
 
+const ogMediaAgent = guardedAgent()
+
 async function loadProfileMediaBuffer(url: string | null): Promise<Buffer | null> {
   if (!url) return null
   const trimmed = url.trim()
-  if (!trimmed) return null
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null
 
   // Local /uploads/... file (single-instance or dev storage)
   if (trimmed.startsWith('/uploads/')) {
     const rel = trimmed.slice('/uploads/'.length)
+    if (!rel || rel.includes('\\') || rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null
     const uploadsRoot = resolve(config.localStoragePath)
     const target = resolve(uploadsRoot, rel)
-    if (target.startsWith(`${uploadsRoot}${sep}`) && existsSync(target)) {
-      try {
-        const buf = readFileSync(target)
-        return buf.byteLength > 0 && buf.byteLength <= MAX_MEDIA_BYTES ? buf : null
-      } catch {
-        return null
-      }
+    if (!target.startsWith(`${uploadsRoot}${sep}`)) return null
+    try {
+      const st = lstatSync(target)
+      if (st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_MEDIA_BYTES) return null
+      const buf = readFileSync(target)
+      return buf.byteLength > 0 && buf.byteLength <= MAX_MEDIA_BYTES ? buf : null
+    } catch {
+      return null
     }
-    return null
   }
 
   // Public HTTPS image (e.g. Cloudflare R2 / CDN) fetched safely through SSRF-guarded agent
@@ -125,20 +129,49 @@ async function loadProfileMediaBuffer(url: string | null): Promise<Buffer | null
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3500)
   try {
+    const parsed = await assertPublicHttpUrl(trimmed)
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null
     const res = await undiciFetch(trimmed, {
       method: 'GET',
       redirect: 'manual',
-      dispatcher: guardedAgent(),
+      dispatcher: ogMediaAgent,
       signal: controller.signal,
       headers: {
         accept: 'image/webp,image/png,image/jpeg,image/*;q=0.8',
         'user-agent': 'Virvi-Proof-OG/1.0 (+https://virvi.io/proof)',
       },
     })
-    if (res.status !== 200) return null
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.byteLength === 0 || buf.byteLength > MAX_MEDIA_BYTES) return null
-    return buf
+    if (res.status !== 200 || !res.body) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
+    const lenHeader = res.headers.get('content-length')
+    if (lenHeader !== null) {
+      const declared = Number(lenHeader.trim())
+      if (!/^\d+$/.test(lenHeader.trim()) || !Number.isFinite(declared) || declared > MAX_MEDIA_BYTES) {
+        await res.body.cancel().catch(() => {})
+        return null
+      }
+    }
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > MAX_MEDIA_BYTES) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    if (total === 0) return null
+    return Buffer.concat(chunks, total)
   } catch {
     return null
   } finally {
@@ -247,7 +280,7 @@ export function withProofProfileMeta(
     `<meta name="twitter:image:alt" content="${escHtmlAttr(imageAlt)}"/>`,
   ].join('')
 
-  return stripped.replace(/<head([^>]*)>/, `<head$1>${tags}`)
+  return stripped.replace(/<head([^>]*)>/, (_match, attrs: string) => `<head${attrs}>${tags}`)
 }
 
 /**

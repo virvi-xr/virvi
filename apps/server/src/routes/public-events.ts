@@ -119,10 +119,21 @@ export function eventPreviewLine(e: Pick<PublicEvent, 'platform' | 'startsAt' | 
  * The exported event page with the event's own title, description and image for link previews: the generic ones the
  * static export carries are taken out and the event's put in their place.
  */
+function safeOgImage(raw: string | null): string {
+  if (!raw || /[\x00-\x1f\x7f\s]/.test(raw) || !raw.startsWith('https://')) return 'https://virvi.io/og.png'
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'https:' || u.username || u.password) return 'https://virvi.io/og.png'
+    return raw
+  } catch {
+    return 'https://virvi.io/og.png'
+  }
+}
+
 export function withEventMeta(html: string, e: PublicEvent, pageUrl: string): string {
   const title = `${e.title} · What's on`
   const desc = eventPreviewLine(e)
-  const image = e.imageUrl && /^https:\/\//.test(e.imageUrl) ? e.imageUrl : 'https://virvi.io/og.png'
+  const image = safeOgImage(e.imageUrl)
   const stripped = html
     .replace(/<title>[\s\S]*?<\/title>/, '')
     .replace(/<meta (?:name|property)="(?:description|og:title|og:description|og:url|og:image[^"]*|og:type|twitter:title|twitter:description|twitter:image[^"]*)"[^>]*>/g, '')
@@ -138,5 +149,5 @@ export function withEventMeta(html: string, e: PublicEvent, pageUrl: string): st
     `<meta name="twitter:description" content="${attr(desc)}"/>`,
     `<meta name="twitter:image" content="${attr(image)}"/>`,
   ].join('')
-  return stripped.replace(/<head([^>]*)>/, `<head$1>${tags}`)
+  return stripped.replace(/<head([^>]*)>/, (_match, attrs: string) => `<head${attrs}>${tags}`)
 }
