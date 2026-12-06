@@ -11,6 +11,9 @@ export const HEADER_LOG_LIMIT = 8 * 1024
 // Upper bounds on extracted source / packaged deployable trees (matches Virvi's import-build limits)
 export const MAX_EXTRACT_FILES = 5000
 export const MAX_EXTRACT_BYTES = 500 * 1024 * 1024
+export const MAX_WALK_DEPTH = 32
+export const MAX_WALK_FILES = 50_000
+export const MAX_DCLIGNORE_BYTES = 64 * 1024
 
 // The SDK's own deploy ignores: `defaultDclIgnore` plus the extras `getDCLIgnorePatterns` always adds, in
 // @dcl/sdk-commands 7.31.0 dist/logic/dcl-ignore.js. Then the brief's: `src` (bundled into the main file, never loaded
@@ -27,7 +30,7 @@ export function safeEntryPath(name) {
   if (typeof name !== 'string' || name === '' || /[\x00-\x1f\x7f\\]/.test(name)) return null
   if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) return null
   const parts = name.split('/')
-  if (parts.some((p) => p === '' || p === '.' || p === '..')) return null
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || p === '__proto__')) return null
   return parts.join('/')
 }
 
@@ -52,7 +55,7 @@ function isRegularFile(root, rel) {
  * `.dclignore` (gitignore syntax) applied, symlinks and other non-regular files skipped and never followed, dot
  * entries and `node_modules` not walked. `scene.json` and its `main` file always stay; either missing throws.
  */
-export function deployableFiles(root, dclignore) {
+export function deployableFiles(root, dclignore, { maxWalkDepth = MAX_WALK_DEPTH, maxWalkFiles = MAX_WALK_FILES } = {}) {
   if (!isRegularFile(root, 'scene.json')) throw new Error('scene.json is missing (or not a regular file) after the build')
   let main
   try {
@@ -67,17 +70,21 @@ export function deployableFiles(root, dclignore) {
   // The user's patterns first, the defaults after: a `!pattern` can't bring back what the SDK always drops
   const ig = ignore().add(dclignore ? dclignore.split('\n') : []).add(DEFAULT_IGNORES)
   const found = []
-  const walk = (rel) => {
+  const walk = (rel, depth) => {
+    if (depth > maxWalkDepth) throw new Error(`Build output exceeds maximum directory depth (${maxWalkDepth})`)
     for (const entry of readdirSync(rel ? join(root, rel) : root, { withFileTypes: true })) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
       const path = rel ? `${rel}/${entry.name}` : entry.name
       // A name no zip entry should carry (a backslash, a newline...) is left out, directory and all
       if (!safeEntryPath(path)) continue
-      if (entry.isDirectory()) walk(path)
-      else if (entry.isFile()) found.push(path)
+      if (entry.isDirectory()) walk(path, depth + 1)
+      else if (entry.isFile()) {
+        if (found.length >= maxWalkFiles) throw new Error(`Build output exceeds maximum walked files (${maxWalkFiles})`)
+        found.push(path)
+      }
     }
   }
-  walk('')
+  walk('', 0)
 
   const files = new Set(ig.filter(found))
   files.add('scene.json')

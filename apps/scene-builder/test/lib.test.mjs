@@ -159,8 +159,8 @@ test('safeEntryPath accepts ordinary relative paths', () => {
   assert.equal(safeEntryPath('models/a b/tree.glb'), 'models/a b/tree.glb')
 })
 
-test('safeEntryPath refuses traversal, absolute and odd paths', () => {
-  for (const bad of ['../x', 'a/../../x', 'a/..', '/etc/passwd', '\\\\server\\share', 'C:/x', 'c:x', 'a\\..\\x', 'a/./b', 'a//b', '', 'a\0b', './a']) {
+test('safeEntryPath refuses traversal, absolute, __proto__ and odd paths', () => {
+  for (const bad of ['../x', 'a/../../x', 'a/..', '/etc/passwd', '\\\\server\\share', 'C:/x', 'c:x', 'a\\..\\x', 'a/./b', 'a//b', '', 'a\0b', './a', '__proto__', 'a/__proto__/b']) {
     assert.equal(safeEntryPath(bad), null, JSON.stringify(bad))
   }
 })
@@ -298,4 +298,19 @@ test('readBoundedResponse reads payloads within limit and rejects oversized Cont
   await assert.rejects(() => readBoundedResponse(new Response(stream), 15), /exceeds 15 bytes/)
   assert.equal(cancelled, true)
   assert.ok(pulled <= 3)
+})
+
+test('deployableFiles enforces directory depth and walked-file limits against build-output DoS', () => {
+  const deepPath = `${Array.from({ length: 10 }, (_, i) => `d${i}`).join('/')}/leaf.txt`
+  const deepRoot = scene({
+    'scene.json': JSON.stringify({ main: 'bin/index.js' }),
+    'bin/index.js': 'built',
+    [deepPath]: 'x',
+  })
+  assert.throws(() => deployableFiles(deepRoot, null, { maxWalkDepth: 5 }), /maximum directory depth/)
+
+  const manyFiles = { 'scene.json': JSON.stringify({ main: 'bin/index.js' }), 'bin/index.js': 'built' }
+  for (let i = 0; i < 10; i++) manyFiles[`f${i}.txt`] = 'x'
+  const manyRoot = scene(manyFiles)
+  assert.throws(() => deployableFiles(manyRoot, null, { maxWalkFiles: 5 }), /maximum walked files/)
 })

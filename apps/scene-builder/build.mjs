@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
-import { deployableFiles, extractZip, logTail, MAX_EXTRACT_BYTES, MAX_EXTRACT_FILES, readBoundedResponse, resultLogHeader, whileBusy } from './lib.mjs'
+import { deployableFiles, extractZip, logTail, MAX_DCLIGNORE_BYTES, MAX_EXTRACT_BYTES, MAX_EXTRACT_FILES, readBoundedResponse, resultLogHeader, whileBusy } from './lib.mjs'
 
 const [step, arg] = process.argv.slice(2)
 const LOCAL = step === undefined
@@ -33,10 +33,25 @@ function env(name) {
   return value
 }
 
+function envHttpUrl(name) {
+  const raw = env(name)
+  if (/[\x00-\x1f\x7f]/.test(raw)) throw new Error(`${name} contains invalid control characters`)
+  let u
+  try {
+    u = new URL(raw)
+  } catch {
+    throw new Error(`${name} is not a valid URL`)
+  }
+  if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password) {
+    throw new Error(`${name} must be an http(s) URL without embedded credentials`)
+  }
+  return raw
+}
+
 // ── fetch ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 async function fetchSource() {
-  const res = await fetch(env('BUILD_SOURCE_URL'), {
+  const res = await fetch(envHttpUrl('BUILD_SOURCE_URL'), {
     headers: { Authorization: `Bearer ${env('BUILD_TOKEN')}` },
     redirect: 'manual',
     signal: AbortSignal.timeout(HTTP_LIMIT_MS),
@@ -86,10 +101,19 @@ function run(command, args, limitMs, label) {
 }
 
 async function buildScene() {
-  if (!existsSync(join(SCENE, 'package.json'))) throw new Error('The scene has no package.json')
+  const pkgPath = join(SCENE, 'package.json')
+  let pkgStat
+  try {
+    pkgStat = lstatSync(pkgPath)
+  } catch {
+    throw new Error('The scene has no package.json')
+  }
+  if (!pkgStat.isFile() || pkgStat.size > 1024 * 1024) {
+    throw new Error('The scene\'s package.json must be a regular file under 1 MB')
+  }
   let pkg
   try {
-    pkg = JSON.parse(readFileSync(join(SCENE, 'package.json'), 'utf8'))
+    pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
   } catch {
     throw new Error('The scene\'s package.json is not valid JSON')
   }
@@ -114,7 +138,8 @@ function readLog() {
 function readDclignore() {
   const path = join(SCENE, '.dclignore')
   try {
-    if (!lstatSync(path).isFile()) return null
+    const st = lstatSync(path)
+    if (!st.isFile() || st.size > MAX_DCLIGNORE_BYTES) return null
     return readFileSync(path, 'utf8')
   } catch {
     return null
@@ -151,7 +176,11 @@ async function upload(outcome) {
       const entries = {}
       let totalBytes = 0
       for (const f of files) {
-        const buf = new Uint8Array(readFileSync(join(SCENE, f)))
+        const fullPath = join(SCENE, f)
+        const st = lstatSync(fullPath)
+        if (!st.isFile()) throw new Error(`Refusing non-regular file in build output: ${f}`)
+        if (totalBytes + st.size > MAX_EXTRACT_BYTES) throw new Error(`Build output exceeds ${MAX_EXTRACT_BYTES} bytes`)
+        const buf = new Uint8Array(readFileSync(fullPath))
         totalBytes += buf.byteLength
         if (totalBytes > MAX_EXTRACT_BYTES) throw new Error(`Build output exceeds ${MAX_EXTRACT_BYTES} bytes`)
         entries[f] = buf
@@ -165,7 +194,7 @@ async function upload(outcome) {
       try {
         // Ruling R9: the header carries only the last 8 KB; the failed body below keeps 64 KB
         // A busy Virvi answers 503 before reading the body: wait and send it again
-        const res = await whileBusy(() => post(env('BUILD_RESULT_URL'), 'application/zip', zip, {
+        const res = await whileBusy(() => post(envHttpUrl('BUILD_RESULT_URL'), 'application/zip', zip, {
           'X-Build-Log': resultLogHeader(fullLog(), token),
         }))
         if (res.ok) {
@@ -183,7 +212,7 @@ async function upload(outcome) {
   const log = logTail(fullLog(), token)
   process.stdout.write(log)
   try {
-    const res = await post(env('BUILD_FAILED_URL'), 'text/plain', log)
+    const res = await post(envHttpUrl('BUILD_FAILED_URL'), 'text/plain', log)
     say(res.ok ? 'Failure reported' : `Reporting the failure failed: HTTP ${res.status}`)
   } catch (err) {
     say(`Reporting the failure failed: ${err.message}`)
