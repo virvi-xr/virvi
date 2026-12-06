@@ -864,7 +864,7 @@ export function CustomContractsSection() {
                   type="text"
                   value={fallbackName}
                   onChange={(e) => setFallbackName(e.target.value)}
-                  placeholder="e.g. Live Pit Pass"
+                  placeholder="e.g. Opening Night Badge"
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
                 />
               </div>

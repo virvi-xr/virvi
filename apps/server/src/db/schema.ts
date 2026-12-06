@@ -4648,7 +4648,7 @@ export interface BeatContractMetadataOverrides {
 
 /**
  * Customer-owned branded BEAT contracts or imported third-party ERC-1155 / ERC-721 attendance contracts
- * (e.g. Roustan's Memento, Old Guy's Pit Pass) with auto-probed capability profiles so Virvi compensates
+ * (e.g. festival badges, event passes) with auto-probed capability profiles so Virvi compensates
  * automatically for missing BEAT traits.
  */
 export const beatContracts = pgTable('beat_contracts', {

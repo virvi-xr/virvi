@@ -5,7 +5,7 @@
 Virvi supports two customer-controlled attendance token modes alongside Virvi's shared `VirviBeat` contract:
 
 1. **Customer-Owned Branded Contracts (`VirviBrandedBeat.sol`)** — deployed directly from the organizer's own browser wallet (EOA or Safe) with custom collection `name`, `symbol`, `admin`, `minter`, and `baseURI`.
-2. **Imported External Contracts (ERC-1155 / ERC-721)** — pre-existing third-party collections (e.g. Mementos, Pit Passes) connected via revocable **Delegated Minting (`MINTER_ROLE`)** or **Pre-Minted Vault Inventory (`setApprovalForAll` + `safeTransferFrom`)**.
+2. **Imported External Contracts (ERC-1155 / ERC-721)** — pre-existing third-party collections (e.g. festival badges, event passes) connected via revocable **Delegated Minting (`MINTER_ROLE`)** or **Pre-Minted Vault Inventory (`setApprovalForAll` + `safeTransferFrom`)**.
 
 ### Core Invariants
 - **Virvi never holds owner/admin keys:** `VirviBrandedBeat` grants `DEFAULT_ADMIN_ROLE` and `REISSUER_ROLE` exclusively to the organizer-supplied `admin` address (enforcing `admin != minter` and `admin != address(0)`). The deployer transaction sender receives **zero** roles. Admin transfer is protected by OpenZeppelin `AccessControlDefaultAdminRules` with a mandatory `ADMIN_DELAY = 1 day` two-step handover.
