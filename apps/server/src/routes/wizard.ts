@@ -60,6 +60,7 @@ function toWizardAsset(a: AssetRow): WizardAsset {
 const refKey = (r: { pack: string; sourceRef: string }) => `${r.pack}\n${r.sourceRef}`
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+const MAX_WIZARD_ITEMS = 500
 
 interface BootstrapBody {
   name?: unknown
@@ -111,6 +112,7 @@ export default async function wizardRoutes(app: FastifyInstance) {
   })
 
   app.get('/api/wizard/options', { config: { trial: true } }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const signer = virviSigner()
     const [{ count }] = await db
       .select({ count: sql<number>`count(*)::int` })
@@ -130,7 +132,8 @@ export default async function wizardRoutes(app: FastifyInstance) {
     })
   })
 
-  app.post<{ Body: BootstrapBody }>('/api/wizard/scenes', async (request, reply) => {
+  app.post<{ Body: BootstrapBody }>('/api/wizard/scenes', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const body = request.body ?? {}
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     if (!name || name.length > 120) return reply.status(400).send({ error: 'name is required (up to 120 characters)' })
@@ -146,8 +149,9 @@ export default async function wizardRoutes(app: FastifyInstance) {
     const spawn = body.spawn as { x?: unknown; z?: unknown } | undefined
     if (!spawn || !inPlot(spawn.x, spawn.z)) return reply.status(400).send({ error: 'spawn must be inside the plot' })
     if (!Array.isArray(body.items)) return reply.status(400).send({ error: 'items must be a list' })
-    if (dclLimits && body.items.length > budget.entities) {
-      return reply.status(400).send({ error: 'too_many_items', message: `This plot fits at most ${budget.entities} items`, limit: budget.entities })
+    const itemCap = dclLimits ? Math.min(budget.entities, MAX_WIZARD_ITEMS) : MAX_WIZARD_ITEMS
+    if (body.items.length > itemCap) {
+      return reply.status(400).send({ error: 'too_many_items', message: `This plot fits at most ${itemCap} items`, limit: itemCap })
     }
     const items = body.items as Array<{ assetId?: unknown; x?: unknown; z?: unknown; rotationY?: unknown }>
     for (const i of items) {

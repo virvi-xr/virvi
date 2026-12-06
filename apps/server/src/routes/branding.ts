@@ -2,8 +2,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
-import { BrandingError } from '../branding/images.js'
+import { BrandingError, LOGO_MAX_BYTES } from '../branding/images.js'
 import { getBranding, NO_BRANDING, resetBranding, updateBranding } from '../branding/store.js'
+
+const MAX_BASE64_LEN = Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 128
 
 /** Branding is a self-hosted feature: cloud (virvi.io) answers as if the routes don't exist. */
 async function selfHostedOnly(_request: FastifyRequest, reply: FastifyReply) {
@@ -18,7 +20,9 @@ async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
 function fileField(v: unknown): Buffer | null | undefined {
   if (v === null) return null
   if (typeof v !== 'string') return undefined
-  return Buffer.from(v.replace(/^data:[^,]*,/, ''), 'base64')
+  const stripped = v.replace(/^data:[^,]*,/, '')
+  if (stripped.length > MAX_BASE64_LEN) throw new BrandingError('too_large')
+  return Buffer.from(stripped, 'base64')
 }
 
 export default async function brandingRoutes(app: FastifyInstance, opts: { version: string }) {
@@ -32,6 +36,7 @@ export default async function brandingRoutes(app: FastifyInstance, opts: { versi
   const guard = { preHandler: [selfHostedOnly, authenticate, requireAdmin] }
 
   app.put('/api/instance/branding', guard, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const body = (request.body ?? {}) as Record<string, unknown>
     try {
       const branding = await updateBranding({ name: body.name, logo: fileField(body.logo), favicon: fileField(body.favicon) }, request.user.id)
@@ -43,6 +48,7 @@ export default async function brandingRoutes(app: FastifyInstance, opts: { versi
   })
 
   app.delete('/api/instance/branding', guard, async (_request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     await resetBranding()
     return reply.status(204).send()
   })

@@ -69,6 +69,7 @@ async function hostShort(sceneId: string): Promise<string> {
 /** Signed-fetch routes (no JWT): the in-world HUD asks what to show, and sets the location up. */
 export default async function setupRoutes(app: FastifyInstance) {
   app.post<{ Body: { scene?: unknown } }>('/api/setup/status', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const ref = validateSceneRef(request.body?.scene)
     const wallet = await signer(request)
     if (wallet && (await walletSignInBlocked(wallet))) return reply.status(403).send({ error: 'wallet_blocked' })
@@ -106,6 +107,7 @@ export default async function setupRoutes(app: FastifyInstance) {
   })
 
   app.post<{ Body: { scene?: unknown } }>('/api/setup', async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const wallet = await signer(request)
     if (!wallet) return reply.status(401).send({ error: 'signed_request_required' })
     if (await walletSignInBlocked(wallet)) return reply.status(403).send({ error: 'wallet_blocked' })

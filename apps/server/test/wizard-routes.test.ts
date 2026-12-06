@@ -300,5 +300,15 @@ describe('wizard routes', () => {
       expect(res.statusCode).toBe(201)
       expect(await db.select().from(roomSets)).toHaveLength(1)
     })
+
+    it('caps items at 500 even when dcl is false', async () => {
+      const u = await createUser()
+      const a = await seedAsset('Pebble', { triangleCount: 1 })
+      const items = Array.from({ length: 501 }, () => ({ assetId: a.id, x: 1, z: 1, rotationY: 0 }))
+      const res = await book(u, { name: 'Too Many', plot: plot1, spawn: { x: 8, z: 8 }, dcl: false, items })
+      expect(res.statusCode).toBe(400)
+      expect(res.headers['cache-control']).toBe('private, no-store')
+      expect(res.json()).toMatchObject({ error: 'too_many_items', limit: 500 })
+    })
   })
 })

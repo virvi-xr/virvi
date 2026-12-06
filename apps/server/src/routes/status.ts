@@ -15,7 +15,7 @@ export default async function statusRoutes(app: FastifyInstance) {
   }
 
   // Public: no sign-in, no personal data. Cached for 30 s, so a busy outage page doesn't add load.
-  app.get('/api/status', async (_request, reply) => {
+  app.get('/api/status', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (_request, reply) => {
     reply.header('cache-control', 'public, max-age=30')
     return reply.send(await fresh())
   })
@@ -23,6 +23,10 @@ export default async function statusRoutes(app: FastifyInstance) {
   await app.register(async (admin) => {
     admin.addHook('preHandler', authenticate)
     admin.addHook('preHandler', requireAdmin)
+    admin.addHook('onSend', async (_request, reply, payload) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return payload
+    })
     const fail = (err: unknown) => {
       if (err instanceof StatusInputError) return { code: 400, body: { error: 'bad_input', message: err.message } }
       throw err

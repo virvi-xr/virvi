@@ -8,9 +8,14 @@ import { BadPrivacyDecisionError, StalePrivacyError, privacyStatus, recordPrivac
 
 /** The dashboard privacy notice (GDPR notice): the account's decision on the notice in force, and making one. */
 export default async function privacyRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   app.get('/api/auth/privacy', { preHandler: [authenticate] }, async (request) => privacyStatus(request.user.id))
 
-  app.post<{ Body: { decision?: unknown; version?: unknown; via?: unknown } }>('/api/auth/privacy', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post<{ Body: { decision?: unknown; version?: unknown; via?: unknown } }>('/api/auth/privacy', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const via = request.body?.via === 'settings' ? 'settings' : 'prompt'
     try {
       await recordPrivacyDecision(request.user.id, request.body?.decision, request.body?.version, via)
@@ -36,7 +41,7 @@ export default async function privacyRoutes(app: FastifyInstance) {
   })
 
   app.put<{ Body: { privacyButton?: unknown } }>('/api/auth/privacy-button', { preHandler: [authenticate] }, async (request, reply) => {
-    if (request.user.kind !== 'account' || request.user.guest || request.user.readOnlyKey) {
+    if (request.user.kind !== 'account' || request.user.guest || request.user.readOnlyKey || request.user.via) {
       return reply.status(403).send({ error: 'forbidden', message: 'Account session required to update Privacy button default.' })
     }
     const raw = request.body?.privacyButton

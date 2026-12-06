@@ -16,5 +16,7 @@ export default async function transparencyRoutes(app: FastifyInstance) {
   let securityTxt: Buffer | null = null
   try { securityTxt = readFileSync(join(resolve(config.dashboardDir), '.well-known', 'security.txt')) } catch { /* no website build */ }
   app.get('/.well-known/security.txt', async (_request, reply) =>
-    securityTxt ? reply.type('text/plain; charset=utf-8').send(securityTxt) : reply.status(404).send({ error: 'Not found' }))
+    securityTxt
+      ? reply.header('Cache-Control', 'public, max-age=3600').header('X-Content-Type-Options', 'nosniff').type('text/plain; charset=utf-8').send(securityTxt)
+      : reply.status(404).send({ error: 'Not found' }))
 }

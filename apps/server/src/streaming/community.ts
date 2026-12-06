@@ -50,14 +50,17 @@ export async function fetchPlaylist(url: string, max = 64_000): Promise<string |
       return null
     }
     const reader = res.body.getReader()
-    let text = ''
-    while (text.length < max) {
+    const chunks: Buffer[] = []
+    let total = 0
+    while (total < max) {
       const { value, done } = await reader.read()
       if (done) break
-      text += Buffer.from(value).toString('utf8')
+      const slice = value.byteLength > max - total ? value.subarray(0, max - total) : value
+      chunks.push(Buffer.from(slice))
+      total += slice.byteLength
     }
     await reader.cancel().catch(() => {})
-    text = text.replace(/^\uFEFF/, '')
+    const text = Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '')
     return text.trimStart().startsWith('#EXTM3U') ? text : null
   } catch {
     return null
@@ -87,8 +90,18 @@ const text = (v: unknown, max: number, field: string, required = false): string 
 }
 const thumbnail = (v: unknown): string | null => {
   if (v === undefined || v === null || v === '') return null
-  if (typeof v !== 'string' || !/^https:\/\/\S+$/.test(v.trim())) throw new CommunityError(400, 'bad_thumbnail', 'The thumbnail must be an https:// image link.')
-  return v.trim()
+  if (typeof v !== 'string') throw new CommunityError(400, 'bad_thumbnail', 'The thumbnail must be an https:// image link.')
+  const raw = v.trim()
+  if (raw.length > 1000 || /[\x00-\x1f\x7f]/.test(raw) || !/^https:\/\/\S+$/.test(raw)) {
+    throw new CommunityError(400, 'bad_thumbnail', 'The thumbnail must be an https:// image link.')
+  }
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'https:' || u.username || u.password) throw new Error('bad')
+  } catch {
+    throw new CommunityError(400, 'bad_thumbnail', 'The thumbnail must be an https:// image link.')
+  }
+  return raw
 }
 const rating = (v: unknown): CommunityRating => {
   if (!isCommunityRating(v)) throw new CommunityError(400, 'bad_rating', 'Choose a content rating.')

@@ -25,7 +25,10 @@ export default async function communityStreamRoutes(app: FastifyInstance) {
       const max = request.query.maxRating
       return { streams: await listCommunityStreams(isCommunityRating(max) ? max : undefined) }
     })
-    r.get('/api/community-streams/mine', async (request) => ({ streams: await myCommunityStreams(request.user) }))
+    r.get('/api/community-streams/mine', async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return { streams: await myCommunityStreams(request.user) }
+    })
     r.post<{ Body: Record<string, unknown> }>('/api/community-streams', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
       try {
         return reply.status(201).send({ stream: await submitCommunityStream(request.user, request.body ?? {}) })
@@ -52,6 +55,10 @@ export default async function communityStreamRoutes(app: FastifyInstance) {
   app.register(async (r) => {
     r.addHook('preHandler', authenticate)
     r.addHook('preHandler', requireAdmin)
+    r.addHook('onSend', async (_request, reply, payload) => {
+      reply.header('Cache-Control', 'private, no-store')
+      return payload
+    })
     r.get('/api/admin/community-streams', async () => ({ queue: await reviewQueue() }))
     r.post<{ Params: { id: string }; Body: { action?: unknown; note?: unknown } }>('/api/admin/community-streams/:id/review', async (request, reply) => {
       try {

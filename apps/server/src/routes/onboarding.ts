@@ -5,6 +5,10 @@ import { onboardingFunnel, onboardingOf, setOnboardingDismissed } from '../onboa
 
 /** The getting-started checklist (LIV-37): your own progress, hiding it, and for admins where new accounts stop. */
 export default async function onboardingRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   const accountOnly = (request: any) => request.user.guest || request.user.kind === 'scene' || request.user.kind === 'trial' || request.user.trial
 
   app.get('/api/me/onboarding', { preHandler: [authenticate] }, async (request, reply) => {
