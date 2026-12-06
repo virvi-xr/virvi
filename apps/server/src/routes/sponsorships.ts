@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { isAdminRequest } from '../auth/admin.js'
 import { authenticate } from '../middleware/auth.js'
 import {
   SponsorshipError,
@@ -27,7 +28,7 @@ export default async function sponsorshipsRoutes(app: FastifyInstance) {
   }
 
   const requireAdmin = async (request: FastifyRequest, reply: FastifyReply) => {
-    if (request.user.role !== 'admin') {
+    if (!(await isAdminRequest(request))) {
       return reply.status(403).send({
         error: 'admin_only',
         message: 'Sponsor review actions are currently restricted to Virvi admins.',
@@ -50,7 +51,7 @@ export default async function sponsorshipsRoutes(app: FastifyInstance) {
   // Authenticated overview: my applications, public pitches, my Studio designs, and (for admins) review queue
   app.get('/api/sponsorships', { preHandler: [authenticate, requireFullAccount] }, async (request, reply) => {
     try {
-      return reply.send(await listSponsorshipsForUser(request.user.id, request.user.role === 'admin'))
+      return reply.send(await listSponsorshipsForUser(request.user.id, await isAdminRequest(request)))
     } catch (err) {
       return fail(reply, err)
     }

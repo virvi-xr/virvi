@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { isAdminRequest } from '../auth/admin.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { creditBalance } from '../studio/credit.js'
@@ -54,7 +55,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
 
   // Config, supported chains, pricing & user credit balance
   app.get('/api/contracts/config', pre, async (request) => {
-    const isAdmin = request.user.role === 'admin'
+    const isAdmin = await isAdminRequest(request)
     const creditCents = await creditBalance(request.user.id)
     const deployerReady = contractsChainClient().isDeployerConfigured()
     const chains = SPLIT_CHAINS.filter((c) => !SPLIT_CHAIN_META[c].testnet || isAdmin).map((c) => {
@@ -125,7 +126,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
           isMutable: body.isMutable,
           controller: body.controller,
         },
-        request.user.role === 'admin',
+        await isAdminRequest(request),
       )
       return reply.status(201).send({ contract: created })
     } catch (err) {
@@ -191,7 +192,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
         {
           id: request.user.id,
           email: request.user.email ?? null,
-          admin: request.user.role === 'admin',
+          admin: await isAdminRequest(request),
         },
         method,
       )

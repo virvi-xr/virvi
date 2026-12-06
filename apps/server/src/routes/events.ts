@@ -23,6 +23,7 @@ import { eventAttendance, type AttendanceSession } from '../analytics/event-atte
 import { dropEventSchedules, eventPresetSchedules, syncEventSchedules } from '../scenes/preset-schedules.js'
 import { eventShowings, releaseEventShowings, syncEventShowings } from '../scenes/showings.js'
 import { authenticate } from '../middleware/auth.js'
+import { isAdminRequest } from '../auth/admin.js'
 import { getSceneAccess, hasScope, isFullAccess } from '../auth/permissions.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -144,6 +145,7 @@ export default async function eventRoutes(app: FastifyInstance) {
     '/api/events/:eventId',
     async (request, reply) => {
       const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({
         where: eq(events.id, eventId),
@@ -374,7 +376,8 @@ export default async function eventRoutes(app: FastifyInstance) {
     '/api/events/:eventId',
     async (request, reply) => {
       const { eventId } = request.params
-      const { name, description, startTime, endTime, timezone } = request.body
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+      const { name, description, startTime, endTime, timezone } = (request.body ?? {}) as UpdateEventBody
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -404,6 +407,7 @@ export default async function eventRoutes(app: FastifyInstance) {
     '/api/events/:eventId',
     async (request, reply) => {
       const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -419,15 +423,16 @@ export default async function eventRoutes(app: FastifyInstance) {
 
   // ── POST /api/events/:eventId/link-scene ──────────────────────────────────
 
-  app.post<{ Params: { eventId: string }; Body: { sceneId: string } }>(
+  app.post<{ Params: { eventId: string }; Body: { sceneId?: string } }>(
     '/api/events/:eventId/link-scene',
     async (request, reply) => {
       const { eventId } = request.params
-      const { sceneId } = request.body
+      const { sceneId } = (request.body ?? {}) as { sceneId?: string }
 
-      if (!sceneId) {
+      if (!sceneId || typeof sceneId !== 'string') {
         return reply.status(400).send({ error: 'sceneId is required' })
       }
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -453,15 +458,16 @@ export default async function eventRoutes(app: FastifyInstance) {
 
   // ── POST /api/events/:eventId/link-giveaway ──────────────────────────────
 
-  app.post<{ Params: { eventId: string }; Body: { giveawayId: string } }>(
+  app.post<{ Params: { eventId: string }; Body: { giveawayId?: string } }>(
     '/api/events/:eventId/link-giveaway',
     async (request, reply) => {
       const { eventId } = request.params
-      const { giveawayId } = request.body
+      const { giveawayId } = (request.body ?? {}) as { giveawayId?: string }
 
-      if (!giveawayId) {
+      if (!giveawayId || typeof giveawayId !== 'string') {
         return reply.status(400).send({ error: 'giveawayId is required' })
       }
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -471,7 +477,7 @@ export default async function eventRoutes(app: FastifyInstance) {
 
       if (!isUuid(giveawayId)) return reply.status(400).send({ error: 'giveawayId must be a UUID' })
       const giveaway = await db.query.giveaways.findFirst({ where: eq(giveaways.id, giveawayId), columns: { ownerId: true } })
-      if (!giveaway || (giveaway.ownerId !== request.user.id && request.user.role !== 'admin')) {
+      if (!giveaway || (giveaway.ownerId !== request.user.id && !(await isAdminRequest(request)))) {
         return reply.status(404).send({ error: 'Giveaway not found' })
       }
 
@@ -491,6 +497,7 @@ export default async function eventRoutes(app: FastifyInstance) {
     '/api/events/:eventId/unlink-scene/:sceneId',
     async (request, reply) => {
       const { eventId, sceneId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -498,15 +505,15 @@ export default async function eventRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'Forbidden' })
       }
 
-      await db
-        .delete(eventSceneLinks)
-        .where(
-          and(
-            eq(eventSceneLinks.eventId, eventId),
-            eq(eventSceneLinks.sceneId, sceneId),
-          ),
-        )
       if (isUuid(sceneId)) {
+        await db
+          .delete(eventSceneLinks)
+          .where(
+            and(
+              eq(eventSceneLinks.eventId, eventId),
+              eq(eventSceneLinks.sceneId, sceneId),
+            ),
+          )
         await dropEventSchedules(eventId, sceneId)
         await releaseEventShowings(eventId, sceneId)
       }
@@ -521,6 +528,7 @@ export default async function eventRoutes(app: FastifyInstance) {
     '/api/events/:eventId/unlink-giveaway/:giveawayId',
     async (request, reply) => {
       const { eventId, giveawayId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -528,14 +536,16 @@ export default async function eventRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'Forbidden' })
       }
 
-      await db
-        .delete(eventGiveawayLinks)
-        .where(
-          and(
-            eq(eventGiveawayLinks.eventId, eventId),
-            eq(eventGiveawayLinks.giveawayId, giveawayId),
-          ),
-        )
+      if (isUuid(giveawayId)) {
+        await db
+          .delete(eventGiveawayLinks)
+          .where(
+            and(
+              eq(eventGiveawayLinks.eventId, eventId),
+              eq(eventGiveawayLinks.giveawayId, giveawayId),
+            ),
+          )
+      }
 
       return reply.status(204).send()
     },

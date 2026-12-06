@@ -18,6 +18,7 @@ import {
   streamingSessions,
 } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { isAdminRequest } from '../auth/admin.js'
 import { requireFeature } from '../middleware/feature-gate.js'
 import { config } from '../config.js'
 import { publishStreamStatus } from '../realtime/bus.js'
@@ -141,7 +142,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         where: eq(streamingServers.id, id),
       })
 
-      if (!server || (server.ownerId !== request.user.id && request.user.role !== 'admin')) {
+      if (!server || (server.ownerId !== request.user.id && !(await isAdminRequest(request)))) {
         return reply.status(404).send({ error: 'Streaming server not found' })
       }
 
@@ -163,7 +164,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         where: eq(streamingServers.id, id),
       })
 
-      if (!server || (server.ownerId !== request.user.id && request.user.role !== 'admin')) {
+      if (!server || (server.ownerId !== request.user.id && !(await isAdminRequest(request)))) {
         return reply.status(404).send({ error: 'Streaming server not found' })
       }
 
@@ -201,7 +202,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
       }
 
       const server = await db.query.streamingServers.findFirst({ where: eq(streamingServers.id, id) })
-      if (!server || (server.ownerId !== request.user.id && request.user.role !== 'admin')) {
+      if (!server || (server.ownerId !== request.user.id && !(await isAdminRequest(request)))) {
         return reply.status(404).send({ error: 'Streaming server not found' })
       }
 

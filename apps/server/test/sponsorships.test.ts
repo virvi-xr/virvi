@@ -211,4 +211,47 @@ describe('Creator Project Sponsorships (LIV-168)', () => {
     expect(published.publishedCollectionAddress).toBe('0x2222222222222222222222222222222222222222')
     expect(published.publishTxHash).toBe('0x' + 'aa'.repeat(32))
   })
+
+  it('enforces live DB admin role on review and admin queue (demotion revoked, promotion active immediately)', async () => {
+    const creator = await createUser({ name: 'Maker' })
+    const reviewer = await createUser({ role: 'admin', name: 'Lead' })
+    const reviewerJwt = tokenFor(reviewer)
+    const promoted = await createUser({ role: 'creator', name: 'NewAdmin' })
+    const promotedJwt = tokenFor(promoted)
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/sponsorships',
+      headers: { authorization: `Bearer ${tokenFor(creator)}` },
+      payload: {
+        projectType: 'wearable',
+        platform: 'decentraland',
+        title: 'Holo Visor',
+        concept: 'A transparent neon visor built for live music venues in Decentraland.',
+        payoutWallet: CREATOR_WALLET,
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const spId = createRes.json().sponsorship.id
+
+    // Demote reviewer: unexpired JWT immediately loses review rights
+    await db.update(users).set({ role: 'creator' }).where(eq(users.id, reviewer.id))
+    const demotedReview = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${reviewerJwt}` },
+      payload: { decision: 'in_review' },
+    })
+    expect(demotedReview.statusCode).toBe(403)
+
+    // Promote user: existing JWT gains admin queue + review rights immediately
+    await db.update(users).set({ role: 'admin' }).where(eq(users.id, promoted.id))
+    const promotedReview = await app.inject({
+      method: 'POST',
+      url: `/api/sponsorships/${spId}/review`,
+      headers: { authorization: `Bearer ${promotedJwt}` },
+      payload: { decision: 'in_review' },
+    })
+    expect(promotedReview.statusCode).toBe(200)
+  })
 })

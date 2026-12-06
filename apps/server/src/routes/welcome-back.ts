@@ -22,7 +22,7 @@ import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
 import { subscriptions, summitSignups, users, welcomeBackInvites } from '../db/schema.js'
 import { authenticate, type AuthUser } from '../middleware/auth.js'
-import { requireAdmin } from '../auth/admin.js'
+import { isAdminRequest, requireAdmin } from '../auth/admin.js'
 import { config } from '../config.js'
 import type { SubscriptionTier } from '../integrations/stripe.js'
 
@@ -357,7 +357,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         .where(eq(welcomeBackInvites.code, code))
         .limit(1)
       if (!row) return reply.status(404).send({ error: 'not_found' })
-      if (row.redeemedByUserId !== request.user.id && request.user.role !== 'admin') {
+      if (row.redeemedByUserId !== request.user.id && !(await isAdminRequest(request))) {
         return reply.status(403).send({ error: 'redeem_first' })
       }
 

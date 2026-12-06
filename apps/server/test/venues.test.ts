@@ -466,4 +466,14 @@ describe('/api/venues', () => {
     expect(withParent[0].parentInstanceId).toBe(cloneParent.id)
     expect(insts.some((i) => i.id === parent.id || i.id === child.id)).toBe(false)
   })
+
+  it('returns 404 instead of 500 for malformed venue, booking, and grant UUID params', async () => {
+    const s = await venueSetup()
+    expect((await app.inject({ method: 'GET', url: '/api/venues/not-a-uuid', headers: as(s.admin) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PATCH', url: '/api/venues/not-a-uuid', headers: as(s.admin), payload: { name: 'X' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/venues/not-a-uuid/bookings', headers: as(s.admin), payload: {} })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/venues/bookings/not-a-uuid/cancel', headers: as(s.admin) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/not-a-uuid/grants', headers: as(s.admin) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: '/api/venues/grants/not-a-uuid', headers: as(s.admin) })).statusCode).toBe(404)
+  })
 })

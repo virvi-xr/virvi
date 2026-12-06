@@ -4,7 +4,20 @@ import crypto from 'node:crypto'
 import { db } from '../db/connection.js'
 import { organizations, orgMembers, orgInvites, userAuthMethods, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { isUuid } from '../auth/scene-from.js'
 import { sendOrgInviteEmail } from '../services/email.js'
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function isSafeLogoUrl(raw: string): boolean {
+  if (raw.length > 1000) return false
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
 
 export default async function organizationRoutes(app: FastifyInstance) {
   // ── GET /api/orgs — list user's organizations ───────────────────────────
@@ -37,14 +50,25 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   // ── POST /api/orgs — create organization ────────────────────────────────
 
-  app.post<{ Body: { name: string; slug?: string } }>(
+  app.post<{ Body: { name?: unknown; slug?: unknown } }>(
     '/api/orgs',
     { preHandler: [authenticate] },
     async (request, reply) => {
-      const { name, slug: rawSlug } = request.body
-      if (!name) return reply.status(400).send({ error: 'name is required' })
+      const body = (request.body ?? {}) as { name?: unknown; slug?: unknown }
+      if (typeof body.name !== 'string') return reply.status(400).send({ error: 'name is required' })
+      const name = body.name.trim()
+      if (!name || name.length > 120) {
+        return reply.status(400).send({ error: 'name must be between 1 and 120 characters' })
+      }
+      if (body.slug !== undefined && typeof body.slug !== 'string') {
+        return reply.status(400).send({ error: 'slug must be a string' })
+      }
 
-      const slug = (rawSlug || name).toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+      const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug : name
+      const slug = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+      if (!slug || slug.length > 80) {
+        return reply.status(400).send({ error: 'Invalid organization slug' })
+      }
 
       const existing = await db.select({ id: organizations.id }).from(organizations).where(eq(organizations.slug, slug))
       if (existing.length > 0) return reply.status(409).send({ error: 'Organization slug already taken' })
@@ -77,7 +101,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   // ── PUT /api/orgs/:orgId — update organization ─────────────────────────
 
-  app.put<{ Params: { orgId: string }; Body: { name?: string; logoUrl?: string } }>(
+  app.put<{ Params: { orgId: string }; Body: { name?: unknown; logoUrl?: unknown } }>(
     '/api/orgs/:orgId',
     { preHandler: [authenticate] },
     async (request, reply) => {
@@ -87,9 +111,28 @@ export default async function organizationRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'Must be org owner or admin' })
       }
 
-      const { name, logoUrl } = request.body
+      const body = (request.body ?? {}) as { name?: unknown; logoUrl?: unknown }
+      const patch: Record<string, unknown> = { updatedAt: new Date() }
+      if (body.name !== undefined) {
+        if (typeof body.name !== 'string') return reply.status(400).send({ error: 'name must be a string' })
+        const trimmed = body.name.trim()
+        if (!trimmed || trimmed.length > 120) {
+          return reply.status(400).send({ error: 'name must be between 1 and 120 characters' })
+        }
+        patch.name = trimmed
+      }
+      if (body.logoUrl !== undefined) {
+        if (body.logoUrl === null || body.logoUrl === '') {
+          patch.logoUrl = null
+        } else if (typeof body.logoUrl === 'string' && isSafeLogoUrl(body.logoUrl.trim())) {
+          patch.logoUrl = body.logoUrl.trim()
+        } else {
+          return reply.status(400).send({ error: 'logoUrl must be an http:// or https:// URL' })
+        }
+      }
+
       const [updated] = await db.update(organizations)
-        .set({ ...(name ? { name } : {}), ...(logoUrl !== undefined ? { logoUrl } : {}), updatedAt: new Date() })
+        .set(patch)
         .where(eq(organizations.id, orgId))
         .returning()
 
@@ -132,14 +175,18 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   // ── POST /api/orgs/:orgId/invites — invite member ─────────────────────
 
-  app.post<{ Params: { orgId: string }; Body: { email: string; role?: string } }>(
+  app.post<{ Params: { orgId: string }; Body: { email?: unknown; role?: unknown } }>(
     '/api/orgs/:orgId/invites',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
     async (request, reply) => {
       const { orgId } = request.params
-      const { email, role } = request.body
+      const body = (request.body ?? {}) as { email?: unknown; role?: unknown }
+      const rawEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
 
-      if (!email) return reply.status(400).send({ error: 'email is required' })
+      if (!rawEmail) return reply.status(400).send({ error: 'email is required' })
+      if (rawEmail.length > 254 || !EMAIL_RE.test(rawEmail)) {
+        return reply.status(400).send({ error: 'Invalid email address' })
+      }
 
       const membership = await getOrgMembership(request.user.id, orgId)
       if (!membership || (membership.role !== 'owner' && membership.role !== 'admin')) {
@@ -147,7 +194,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
       }
 
       // Only member/admin can be invited, and only the owner can mint admins.
-      const inviteRole = role ?? 'member'
+      const inviteRole = body.role ?? 'member'
       if (inviteRole !== 'member' && inviteRole !== 'admin') return reply.status(400).send({ error: 'invalid_role' })
       if (inviteRole === 'admin' && membership.role !== 'owner') {
         return reply.status(403).send({ error: 'Only the owner can invite admins' })
@@ -158,7 +205,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
       const [invite] = await db.insert(orgInvites).values({
         orgId,
-        email: email.toLowerCase(),
+        email: rawEmail,
         role: inviteRole,
         invitedBy: request.user.id,
         token,
@@ -168,19 +215,24 @@ export default async function organizationRoutes(app: FastifyInstance) {
       // Send invite email
       const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId))
       const [inviter] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, request.user.id))
-      await sendOrgInviteEmail(email.toLowerCase(), org?.name || 'an organization', inviter?.displayName || 'Someone', token)
+      await sendOrgInviteEmail(rawEmail, org?.name || 'an organization', inviter?.displayName || 'Someone', token)
 
-      return reply.status(201).send({ invite })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send({ invite })
     },
   )
 
   // ── POST /api/orgs/accept-invite — accept invite by token ─────────────
 
-  app.post<{ Body: { token: string } }>(
+  app.post<{ Body: { token?: unknown } }>(
     '/api/orgs/accept-invite',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
-      const { token } = request.body
+      const body = (request.body ?? {}) as { token?: unknown }
+      const token = typeof body.token === 'string' ? body.token.trim() : ''
       if (!token) return reply.status(400).send({ error: 'token is required' })
 
       const [invite] = await db.select().from(orgInvites).where(eq(orgInvites.token, token))
@@ -246,6 +298,9 @@ export default async function organizationRoutes(app: FastifyInstance) {
       if (!membership || (membership.role !== 'owner' && membership.role !== 'admin' && request.user.id !== userId)) {
         return reply.status(403).send({ error: 'Insufficient permissions' })
       }
+      if (!isUuid(userId)) {
+        return reply.status(404).send({ error: 'Member not found' })
+      }
 
       const target = await getOrgMembership(userId, orgId)
       if (target?.role === 'owner') return reply.status(400).send({ error: 'Transfer ownership first' })
@@ -263,6 +318,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 }
 
 async function getOrgMembership(userId: string, orgId: string) {
+  if (!isUuid(userId) || !isUuid(orgId)) return null
   const [membership] = await db
     .select({ role: orgMembers.role })
     .from(orgMembers)

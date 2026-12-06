@@ -10,6 +10,8 @@ import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { events, eventSceneLinks } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { isAdminRequest } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { dispatchCrossWorldAction, eventWorldsStatus } from '../realtime/cross-world.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
@@ -27,6 +29,9 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { eventId } = request.params as { eventId: string }
+      if (!isUuid(eventId)) {
+        return reply.status(404).send({ error: 'Event not found' })
+      }
 
       const event = await db.query.events.findFirst({
         where: eq(events.id, eventId),
@@ -35,7 +40,7 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       if (!event) {
         return reply.status(404).send({ error: 'Event not found' })
       }
-      if (event.ownerId !== request.user.id && request.user.role !== 'admin') {
+      if (event.ownerId !== request.user.id && !(await isAdminRequest(request))) {
         return reply.status(404).send({ error: 'Event not found' })
       }
 
@@ -57,16 +62,26 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
   // ── Cross-World Broadcast ─────────────────────────────────────────────
   app.post(
     '/api/command-center/:eventId/broadcast',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { eventId } = request.params as { eventId: string }
-      const body = request.body as {
-        action: Record<string, unknown>
-        targetScenes?: string[] | 'all'
+      if (!isUuid(eventId)) {
+        return reply.status(404).send({ error: 'Event not found' })
+      }
+      const body = (request.body ?? {}) as {
+        action?: unknown
+        targetScenes?: unknown
       }
 
-      if (!body.action) {
+      if (!body.action || typeof body.action !== 'object' || Array.isArray(body.action)) {
         return reply.status(400).send({ error: 'Missing required field: action' })
+      }
+      if (
+        body.targetScenes !== undefined &&
+        body.targetScenes !== 'all' &&
+        (!Array.isArray(body.targetScenes) || !body.targetScenes.every((s) => typeof s === 'string'))
+      ) {
+        return reply.status(400).send({ error: 'targetScenes must be "all" or an array of scene IDs' })
       }
 
       const event = await db.query.events.findFirst({
@@ -78,7 +93,7 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       }
 
       // Verify user owns the event
-      if (event.ownerId !== request.user.id && request.user.role !== 'admin') {
+      if (event.ownerId !== request.user.id && !(await isAdminRequest(request))) {
         return reply.status(403).send({ error: 'Forbidden' })
       }
 
@@ -91,12 +106,12 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       let sceneIds = await accessibleSceneIds(actorFromClaims(request.user), links.map((l) => l.sceneId))
 
       // Filter to specific scenes if requested
-      if (body.targetScenes && body.targetScenes !== 'all') {
+      if (Array.isArray(body.targetScenes)) {
         sceneIds = sceneIds.filter((id) => (body.targetScenes as string[]).includes(id))
       }
 
       // Fan out to live Colyseus scene rooms (DCL/Hyperfy/AR) AND HTTP callbacks (Second Life)
-      const { appliedScenes } = await dispatchCrossWorldAction(eventId, sceneIds, body.action)
+      const { appliedScenes } = await dispatchCrossWorldAction(eventId, sceneIds, body.action as Record<string, unknown>)
 
       return reply.send({
         dispatched: sceneIds.length,

@@ -4,6 +4,7 @@ import { VENUE_ROLE_SCOPES, isVenueRole } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { events, eventSceneLinks, scenes, venues } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { isAdminRequest } from '../auth/admin.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getBookingGrant, getSceneAccess, isFullAccess } from '../auth/permissions.js'
@@ -86,6 +87,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.get<{ Params: { venueId: string } }>('/api/venues/:venueId', async (request, reply) => {
+    if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
     const venue = await db.query.venues.findFirst({ where: eq(venues.id, request.params.venueId) })
     // Unlisted venues are visible only to people with some access to the venue's scene.
     if (!venue || (await isSceneDeleted(venue.sceneId)) || (!venue.isListed && (await getSceneAccess(actorOf(request), venue.sceneId)).level === 'none')) {
@@ -95,6 +97,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.patch<{ Params: { venueId: string }; Body: Record<string, any> }>('/api/venues/:venueId', async (request, reply) => {
+    if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
     try {
       const venue = await db.query.venues.findFirst({ where: eq(venues.id, request.params.venueId) })
       if (!venue) return reply.status(404).send({ error: 'Venue not found' })
@@ -108,7 +111,8 @@ export default async function venueRoutes(app: FastifyInstance) {
   app.post<{ Params: { venueId: string }; Body: Record<string, any> }>('/api/venues/:venueId/bookings', async (request, reply) => {
     // Admin-only until self-serve booking + payments (sub-project 5).
     const actor = actorOf(request)
-    if (!(actor.role === 'admin' && actor.verified)) return reply.status(403).send({ error: 'Only admins can create bookings right now' })
+    if (!(actor.verified && (await isAdminRequest(request)))) return reply.status(403).send({ error: 'Only admins can create bookings right now' })
+    if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
     try {
       const result = await createBooking({ ...(request.body as any), venueId: request.params.venueId, createdByUserId: request.user.id })
       return reply.status(201).send(result)
@@ -171,10 +175,11 @@ export default async function venueRoutes(app: FastifyInstance) {
   app.post<{ Params: { bookingId: string } }>('/api/venues/bookings/:bookingId/cancel', async (request, reply) => {
     const actor = actorOf(request)
     if (!actor.userId || !actor.verified) return reply.status(403).send({ error: 'Forbidden' })
+    if (!isUuid(request.params.bookingId)) return reply.status(404).send({ error: 'Booking not found' })
     try {
       const existing = await getBookingWithVenue(request.params.bookingId)
       const isRenter = existing.renterUserId === actor.userId
-      if (actor.role !== 'admin' && !isRenter) return reply.status(403).send({ error: 'Forbidden' })
+      if (!(await isAdminRequest(request)) && !isRenter) return reply.status(403).send({ error: 'Forbidden' })
       return reply.send({ booking: await cancelBooking(request.params.bookingId) })
     } catch (err) {
       return fail(reply, err)
@@ -182,6 +187,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.get<{ Params: { bookingId: string } }>('/api/venues/bookings/:bookingId/grants', async (request, reply) => {
+    if (!isUuid(request.params.bookingId)) return reply.status(404).send({ error: 'Booking not found' })
     try {
       await crewAccess(request, request.params.bookingId)
       return reply.send({ grants: await listGrants(request.params.bookingId) })
@@ -191,6 +197,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.post<{ Params: { bookingId: string }; Body: Record<string, any> }>('/api/venues/bookings/:bookingId/grants', async (request, reply) => {
+    if (!isUuid(request.params.bookingId)) return reply.status(404).send({ error: 'Booking not found' })
     try {
       const { grant: caller } = await crewAccess(request, request.params.bookingId)
       assertGrantable(caller, requestedScopes(request.body?.role, request.body?.scopes))
@@ -202,6 +209,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.patch<{ Params: { grantId: string }; Body: Record<string, any> }>('/api/venues/grants/:grantId', async (request, reply) => {
+    if (!isUuid(request.params.grantId)) return reply.status(404).send({ error: 'Grant not found' })
     try {
       const grant = await getGrant(request.params.grantId)
       const { grant: caller } = await crewAccess(request, grant.bookingId, grant.role)
@@ -214,6 +222,7 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.delete<{ Params: { grantId: string } }>('/api/venues/grants/:grantId', async (request, reply) => {
+    if (!isUuid(request.params.grantId)) return reply.status(404).send({ error: 'Grant not found' })
     try {
       const grant = await getGrant(request.params.grantId)
       await crewAccess(request, grant.bookingId, grant.role)

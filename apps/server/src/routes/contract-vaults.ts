@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { isAdminRequest } from '../auth/admin.js'
 import { authenticate } from '../middleware/auth.js'
 import { ContractsError } from '../contracts/validation.js'
 import {
@@ -49,7 +50,7 @@ export default async function contractVaultRoutes(app: FastifyInstance) {
   app.post('/api/contracts/vaults', pre, async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
-      const vault = await createCreatorVault(request.user.id, body, request.user.role === 'admin')
+      const vault = await createCreatorVault(request.user.id, body, await isAdminRequest(request))
       return reply.status(201).send({ vault })
     } catch (err) {
       return fail(reply, err)

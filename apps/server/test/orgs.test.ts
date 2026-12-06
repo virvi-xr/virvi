@@ -75,4 +75,54 @@ describe('org roles', () => {
     expect((await del(s.admin, s.admin)).statusCode).toBe(204)
     expect((await del(s.owner, s.admin2)).statusCode).toBe(204)
   })
+
+  it('validates org creation, logoUrl scheme, invite email/no-store headers, and malformed UUID params', async () => {
+    const s = await setup()
+
+    // Empty / punctuation-only slug rejected with 400
+    const badSlug = await app.inject({ method: 'POST', url: '/api/orgs', headers: as(s.owner), payload: { name: '!!!' } })
+    expect(badSlug.statusCode).toBe(400)
+
+    // Unsafe logoUrl scheme rejected with 400; https and null allowed
+    const xssLogo = await app.inject({
+      method: 'PUT',
+      url: `/api/orgs/${s.org.id}`,
+      headers: as(s.owner),
+      payload: { logoUrl: 'javascript:alert(1)' },
+    })
+    expect(xssLogo.statusCode).toBe(400)
+
+    const okLogo = await app.inject({
+      method: 'PUT',
+      url: `/api/orgs/${s.org.id}`,
+      headers: as(s.owner),
+      payload: { logoUrl: 'https://cdn.virvi.io/logo.png' },
+    })
+    expect(okLogo.statusCode).toBe(200)
+    expect(okLogo.json().organization.logoUrl).toBe('https://cdn.virvi.io/logo.png')
+
+    // Invalid invite email rejected with 400; valid invite carries no-store/no-cache
+    const badEmail = await app.inject({
+      method: 'POST',
+      url: `/api/orgs/${s.org.id}/invites`,
+      headers: as(s.owner),
+      payload: { email: 'not-an-email' },
+    })
+    expect(badEmail.statusCode).toBe(400)
+
+    const goodInvite = await invite(app, s.org.id, s.owner, 'member')
+    expect(goodInvite.statusCode).toBe(201)
+    expect(goodInvite.headers['cache-control']).toBe('no-store')
+    expect(goodInvite.headers['pragma']).toBe('no-cache')
+
+    // Malformed UUIDs return 403/404 cleanly instead of Postgres 500
+    const badOrg = await app.inject({ method: 'GET', url: '/api/orgs/not-a-uuid/members', headers: as(s.owner) })
+    expect(badOrg.statusCode).toBe(403)
+    const badUser = await app.inject({
+      method: 'DELETE',
+      url: `/api/orgs/${s.org.id}/members/not-a-uuid`,
+      headers: as(s.owner),
+    })
+    expect(badUser.statusCode).toBe(404)
+  })
 })
