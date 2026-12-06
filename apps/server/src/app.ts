@@ -152,6 +152,9 @@ export const redactPairingCode = (url: string) =>
     // Welcome-back & Summit VIP redemption codes in API paths and web query strings
     .replace(/^(\/api\/(?:v1\/)?welcome-back\/)[^/?#]+/, '$1:code')
     .replace(/^(\/(?:welcome-back|vip)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
+    // Studio bearer invite-link tokens and signed Discord OAuth link tokens
+    .replace(/^(\/(?:api\/(?:v1\/)?studio\/invite-links|studio\/invite)\/)[^/?#]+/, '$1:token')
+    .replace(/^(\/api\/(?:v1\/)?auth\/discord\/?\?(?:[^#]*&)?linkToken=)[^&#]*/, '$1:token')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

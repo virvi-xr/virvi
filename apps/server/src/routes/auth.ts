@@ -3,7 +3,7 @@ import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import bcrypt from 'bcryptjs'
 import crypto from 'node:crypto'
 import { OAuth2Client } from 'google-auth-library'
-import { eq, and, sql } from 'drizzle-orm'
+import { eq, and, gt, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { users, userAuthMethods, passwordResetTokens, scenes } from '../db/schema.js'
 import { deleteUserWithModels, releaseModelFiles } from '../library/user-models.js'
@@ -36,6 +36,9 @@ import { acceptTerms } from '../auth/terms.js'
 import { appleClient, appleConfigured, appleNameFromUserField, verifyAppleIdTokenFresh } from '../auth/apple.js'
 import { parse as parseForm } from 'node:querystring'
 import { TERMS_VERSION } from '@virvixr/shared'
+
+/** Precomputed cost-12 bcrypt hash for constant-time unknown-email login rejection. */
+const DUMMY_BCRYPT_HASH = '$2a$12$.ra2KV5b8bbrLnFzOeLvoOdxuR1xKEVtd0qUvu9dwe2BMXt/FZobS'
 
 interface RegisterBody {
   email: string
@@ -241,7 +244,11 @@ export default async function authRoutes(app: FastifyInstance) {
 
     // LIV-161: the account works now; a link confirms the address. Not waited for: a slow mail server never holds sign-up
     void sendVerification(user.id, email.toLowerCase()).catch((err) => request.log.error(err, 'verification link failed'))
-    return reply.status(201).send(issueAccountSession(app, user))
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .status(201)
+      .send(issueAccountSession(app, user))
   })
 
   // ── POST /api/auth/login ─────────────────────────────────────────────────
@@ -261,6 +268,8 @@ export default async function authRoutes(app: FastifyInstance) {
     })
 
     if (!authMethod || !authMethod.credentialHash) {
+      // Equalize response timing against known-email bcrypt checks to prevent email enumeration
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH)
       return reply.status(401).send({ error: 'Invalid email or password' })
     }
 
@@ -288,12 +297,16 @@ export default async function authRoutes(app: FastifyInstance) {
     const trialId = await trialFromBearer(app, request)
     const merged = trialId && trialId !== user.id ? await mergeTrial(trialId, user.id, request.body.fromAction) : false
 
-    return reply.send({ ...issueAccountSession(app, user), ...movedHeadsetsField(merged) })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ ...issueAccountSession(app, user), ...movedHeadsetsField(merged) })
   })
 
   // ── POST /api/auth/refresh ───────────────────────────────────────────────
 
   app.post('/api/auth/refresh', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
     const authHeader = request.headers.authorization
     if (!authHeader?.startsWith('Bearer ')) {
       return reply.status(401).send({ error: 'Refresh token required' })
@@ -725,9 +738,12 @@ export default async function authRoutes(app: FastifyInstance) {
         { purpose: 'discord_link_start', userId: request.user.id, returnTo, returnOrigin },
         5 * 60_000,
       )
-      return reply.send({
-        url: `/api/auth/discord?linkToken=${encodeURIComponent(linkToken)}`,
-      })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .send({
+          url: `/api/auth/discord?linkToken=${encodeURIComponent(linkToken)}`,
+        })
     },
   )
 
@@ -1128,23 +1144,40 @@ export default async function authRoutes(app: FastifyInstance) {
       }
 
       const newHash = await bcrypt.hash(newPassword, 12)
+      const now = new Date()
 
-      // Update credential hash on the user's email auth method
-      await db
-        .update(userAuthMethods)
-        .set({ credentialHash: newHash, updatedAt: new Date() })
-        .where(
-          and(
-            eq(userAuthMethods.userId, resetToken.userId),
-            eq(userAuthMethods.type, 'email'),
-          ),
-        )
+      // Atomically claim the single-use reset token and update the password in one transaction
+      // so concurrent requests racing across the bcrypt window cannot reuse the same token.
+      const claimed = await db.transaction(async (tx) => {
+        const [consumed] = await tx
+          .update(passwordResetTokens)
+          .set({ usedAt: now })
+          .where(
+            and(
+              eq(passwordResetTokens.id, resetToken.id),
+              isNull(passwordResetTokens.usedAt),
+              gt(passwordResetTokens.expiresAt, now),
+            ),
+          )
+          .returning({ id: passwordResetTokens.id })
 
-      // Invalidate the token
-      await db
-        .update(passwordResetTokens)
-        .set({ usedAt: new Date() })
-        .where(eq(passwordResetTokens.id, resetToken.id))
+        if (!consumed) return false
+
+        await tx
+          .update(userAuthMethods)
+          .set({ credentialHash: newHash, updatedAt: now })
+          .where(
+            and(
+              eq(userAuthMethods.userId, resetToken.userId),
+              eq(userAuthMethods.type, 'email'),
+            ),
+          )
+        return true
+      })
+
+      if (!claimed) {
+        return reply.status(400).send({ error: 'This reset token has already been used' })
+      }
 
       // The link was mailed to the sign-in email, so opening it proves that address (LIV-161)
       const method = await db.query.userAuthMethods.findFirst({

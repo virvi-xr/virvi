@@ -129,6 +129,13 @@ describe('global HTTP security headers', () => {
     expect(redactPairingCode('/api/v1/welcome-back/VIP-ALEX-1234/redeem')).toBe('/api/v1/welcome-back/:code/redeem')
     expect(redactPairingCode('/welcome-back?code=WB-ALEX-1234&utm=mail')).toBe('/welcome-back?code=:code&utm=mail')
     expect(redactPairingCode('/vip/?ref=card&code=VIP-ALEX-1234')).toBe('/vip/?ref=card&code=:code')
+
+    // Studio bearer invite-link tokens and Discord OAuth linkTokens are redacted from server access logs
+    expect(redactPairingCode('/api/studio/invite-links/secretInviteToken12345')).toBe('/api/studio/invite-links/:token')
+    expect(redactPairingCode('/api/v1/studio/invite-links/secretInviteToken12345/accept')).toBe('/api/v1/studio/invite-links/:token/accept')
+    expect(redactPairingCode('/studio/invite/secretInviteToken12345')).toBe('/studio/invite/:token')
+    expect(redactPairingCode('/api/auth/discord?linkToken=signedJwt123')).toBe('/api/auth/discord?linkToken=:token')
+    expect(redactPairingCode('/api/v1/auth/discord?state=abc&linkToken=signedJwt123&x=1')).toBe('/api/v1/auth/discord?state=abc&linkToken=:token&x=1')
   })
 
   it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {

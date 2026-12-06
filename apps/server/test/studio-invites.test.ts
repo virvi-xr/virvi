@@ -198,9 +198,11 @@ describe('design invites and people', () => {
     expect(await myInvites(newbie)).toEqual([])
     const token = await tokenOf(inv.id)
     const look = await app.inject({ method: 'GET', url: `${S}/invite-links/${token}`, headers: as(newbie) })
+    expect(look.headers['cache-control']).toBe('private, no-store')
     expect(look.json()).toEqual({ designId: d.id, designName: 'Neon cap', inviterName: 'Olive Owner', role: 'viewer', status: 'open' })
     const ok = await act(newbie, `/invite-links/${token}/accept`)
     expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('private, no-store')
     expect(ok.json()).toMatchObject({ designId: d.id, role: 'viewer' })
     expect((await app.inject({ method: 'GET', url: `${S}/designs/${d.id}`, headers: as(newbie) })).json().role).toBe('viewer')
     // A used link shows used, and can't be accepted again by someone else

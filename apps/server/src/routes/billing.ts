@@ -41,7 +41,7 @@ export default async function billingRoutes(app: FastifyInstance) {
   // Settings, the page they started from.
   app.post(
     '/api/billing/checkout',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.billingEnabled) {
         return reply.status(403).send({ error: 'Billing is not enabled on this instance' })
@@ -67,20 +67,20 @@ export default async function billingRoutes(app: FastifyInstance) {
         successUrl: `${settingsUrl()}?billing=success`,
         cancelUrl: `${settingsUrl()}?billing=canceled`,
       })
-      return reply.send(result)
+      return reply.header('Cache-Control', 'private, no-store').send(result)
     },
   )
 
   // ── Create Portal Session ─────────────────────────────────────────────
   app.post(
     '/api/billing/portal',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.billingEnabled) {
         return reply.status(403).send({ error: 'Billing is not enabled on this instance' })
       }
       const result = await createPortalSession({ userId: request.user.id, returnUrl: settingsUrl() })
-      return reply.send(result)
+      return reply.header('Cache-Control', 'private, no-store').send(result)
     },
   )
 
@@ -193,9 +193,8 @@ export default async function billingRoutes(app: FastifyInstance) {
       try {
         await handleWebhookEvent(event)
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err)
         recordJobFailure(`payment_webhook ${String(event?.type ?? 'unknown').slice(0, 60)}`, err)
-        return reply.status(500).send({ error: `Webhook processing failed: ${message}` })
+        return reply.status(500).send({ error: 'Webhook processing failed' })
       }
 
       return reply.send({ received: true })

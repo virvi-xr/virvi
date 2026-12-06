@@ -61,7 +61,7 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
     return { ...issueWalletSession(app, user, recovered), ...movedHeadsetsField(merged) }
   }
 
-  app.post<{ Body: { address?: string } }>('/api/auth/wallet/challenge', async (request, reply) => {
+  app.post<{ Body: { address?: string } }>('/api/auth/wallet/challenge', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const address = request.body?.address
     if (!address || !ADDRESS_RE.test(address)) return reply.status(400).send({ error: 'address must be a 0x wallet address' })
     const nonce = randomBytes(16).toString('hex')
@@ -82,10 +82,14 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
       `Expiration Time: ${expiresAt.toISOString()}`,
     ].join('\n')
     await db.insert(walletChallenges).values({ nonce, address: address.toLowerCase(), message, expiresAt })
-    return reply.send({ nonce, message })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ nonce, message })
   })
 
   app.post<{ Body: { address?: string; nonce?: string; signature?: string; fromAction?: string } }>('/api/auth/wallet/verify', { preHandler: refuseExpiredTrial(app), config: { rateLimit: CREDENTIAL_RATE_LIMIT } }, async (request, reply) => {
+    reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
     const { address, nonce, signature } = request.body ?? {}
     if (!address || !ADDRESS_RE.test(address) || !nonce || !signature) return reply.status(400).send({ error: 'address, nonce and signature are required' })
     // Single use: delete first so a failed attempt also burns the nonce.

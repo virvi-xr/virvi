@@ -402,17 +402,19 @@ export default async function studioRoutes(app: FastifyInstance) {
     return INVITE_TOKEN.test(token) ? findInviteByToken(token) : null
   }
 
-  app.get('/api/studio/invite-links/:token', auth, async (request, reply) => {
+  const inviteLinkAuth = { ...auth, config: { ...auth.config, rateLimit: { max: 30, timeWindow: '1 minute' } } }
+
+  app.get('/api/studio/invite-links/:token', inviteLinkAuth, async (request, reply) => {
     const i = await linkInvite(request)
     if (!i) return reply.status(404).send({ error: 'invite_not_found' })
-    return linkView(i, new Date())
+    return reply.header('Cache-Control', 'private, no-store').send(await linkView(i, new Date()))
   })
 
-  app.post('/api/studio/invite-links/:token/accept', auth, async (request, reply) => {
+  app.post('/api/studio/invite-links/:token/accept', inviteLinkAuth, async (request, reply) => {
     const i = await linkInvite(request)
     if (!i) return reply.status(404).send({ error: 'invite_not_found' })
     try {
-      return await acceptInvite(i, request.user.id, new Date())
+      return reply.header('Cache-Control', 'private, no-store').send(await acceptInvite(i, request.user.id, new Date()))
     } catch (err) {
       return inviteRefusal(reply, err)
     }
