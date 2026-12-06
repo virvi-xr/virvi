@@ -25,7 +25,9 @@ const ok: Auth = async (k) => `pb-${k}`
 
 test('keyFromPath', () => {
   assert.equal(keyFromPath('/live/abc_123-x'), 'abc_123-x')
-  assert.equal(keyFromPath('/live/../etc'), 'etc')
+  assert.equal(keyFromPath('/live/../etc'), '')
+  assert.equal(keyFromPath('@169.254.169.254:80/live/abc_123'), '')
+  assert.equal(keyFromPath('/live/sub/abc_123'), '')
   assert.equal(keyFromPath('/live/bad key'), '')
   assert.equal(keyFromPath('/live/'), '')
 })

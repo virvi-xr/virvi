@@ -13,6 +13,7 @@ export function resolveHlsPath(outputDir: string, urlPath: string): string | nul
   } catch {
     return null
   }
+  if (!rel || rel.includes('\0') || rel.includes('\\')) return null
   const root = path.resolve(outputDir)
   const abs = path.resolve(root, rel)
   if (!abs.startsWith(root + path.sep)) return null

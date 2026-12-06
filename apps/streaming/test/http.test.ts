@@ -17,10 +17,14 @@ async function serve(outputDir: string) {
 test('health reports a count, never stream keys; /status is gone', async () => {
   const { base, close } = await serve(fs.mkdtempSync(path.join(os.tmpdir(), 'hls-')))
   try {
-    const health = await (await fetch(`${base}/health`)).json()
+    const healthRes = await fetch(`${base}/health`)
+    assert.equal(healthRes.headers.get('cache-control'), 'no-store')
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff')
+    const health = await healthRes.json()
     assert.equal(health.status, 'ok')
     assert.equal(health.activeStreams, 2)
     assert.equal((await fetch(`${base}/status`)).status, 404)
+    assert.equal((await fetch(`${base}/health`, { method: 'POST' })).status, 405)
   } finally {
     await close()
   }
@@ -38,9 +42,13 @@ test('serves a playlist with CORS and no-cache; traversal and unknown files 404'
     assert.equal(res.headers.get('content-type'), 'application/vnd.apple.mpegurl')
     assert.equal(res.headers.get('access-control-allow-origin'), '*')
     assert.equal(res.headers.get('cache-control'), 'no-cache')
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
     assert.equal(await res.text(), '#EXTM3U\n')
     assert.equal((await fetch(`${base}/streams/pb1/missing.ts`)).status, 404)
     assert.equal((await fetch(`${base}/streams/%2e%2e/secret.m3u8`)).status, 404)
+    // Symlinks inside output dir are rejected
+    fs.symlinkSync(path.join(dir, 'secret.m3u8'), path.join(dir, 'pb1', 'link.m3u8'))
+    assert.equal((await fetch(`${base}/streams/pb1/link.m3u8`)).status, 404)
   } finally {
     await close()
   }

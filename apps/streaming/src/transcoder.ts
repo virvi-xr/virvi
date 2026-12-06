@@ -35,6 +35,12 @@ interface ActiveTranscode {
   startedAt: Date
 }
 
+/** Redacts a secret stream key before logging (anyone holding a stream key can publish). */
+function maskKey(streamKey: string): string {
+  if (streamKey.length <= 6) return '***'
+  return `${streamKey.slice(0, 3)}…${streamKey.slice(-3)}`
+}
+
 export class Transcoder {
   private active: Map<string, ActiveTranscode> = new Map()
   private ffmpegPath: string
@@ -50,8 +56,9 @@ export class Transcoder {
    * Start transcoding an RTMP stream to HLS.
    */
   start(options: TranscodeOptions): void {
+    const label = maskKey(options.streamKey)
     if (this.active.has(options.streamKey)) {
-      console.log(`[transcoder] Already transcoding ${options.streamKey}`)
+      console.log(`[transcoder] Already transcoding ${label}`)
       return
     }
 
@@ -61,7 +68,7 @@ export class Transcoder {
     }
 
     const args = this.buildFFmpegArgs(options)
-    console.log(`[transcoder] Starting FFmpeg for ${options.streamKey}`)
+    console.log(`[transcoder] Starting FFmpeg for ${label}`)
 
     const proc = this.spawn(this.ffmpegPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -70,12 +77,12 @@ export class Transcoder {
     proc.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line.includes('error') || line.includes('Error')) {
-        console.error(`[transcoder:${options.streamKey}] ${line}`)
+        console.error(`[transcoder:${label}] ${line.split(options.streamKey).join(label)}`)
       }
     })
 
     proc.on('exit', (code) => {
-      console.log(`[transcoder] FFmpeg exited for ${options.streamKey} (code: ${code})`)
+      console.log(`[transcoder] FFmpeg exited for ${label} (code: ${code})`)
       // A stopped process can exit after a re-publish started a new one for the same key
       if (this.active.get(options.streamKey)?.process === proc) this.active.delete(options.streamKey)
     })
@@ -93,7 +100,7 @@ export class Transcoder {
   stop(streamKey: string): void {
     const t = this.active.get(streamKey)
     if (t) {
-      console.log(`[transcoder] Stopping ${streamKey}`)
+      console.log(`[transcoder] Stopping ${maskKey(streamKey)}`)
       t.process.kill('SIGTERM')
       this.active.delete(streamKey)
     }
@@ -136,6 +143,7 @@ export class Transcoder {
     if (!options.abr || options.abr === undefined) {
       // Single-quality output (simpler, lower CPU)
       return [
+        '-protocol_whitelist', 'rtmp,tcp',
         '-i', options.rtmpUrl,
         '-c:v', 'libx264',
         '-preset', 'veryfast',
@@ -160,6 +168,7 @@ export class Transcoder {
 
     // ABR: use filter_complex for multi-quality
     return [
+      '-protocol_whitelist', 'rtmp,tcp',
       '-i', options.rtmpUrl,
       '-filter_complex',
       '[0:v]split=3[v360][v720][v1080];' +

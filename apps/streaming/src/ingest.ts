@@ -22,9 +22,10 @@ export interface IngestDeps {
   maxStreams?: number
 }
 
+/** Validates the full `/<app>/<streamKey>` RTMP path so untrusted prefixes (e.g. `@host` or `..`) never reach FFmpeg. */
 export function keyFromPath(streamPath: string): string {
-  const k = streamPath.split('/').pop() ?? ''
-  return /^[A-Za-z0-9_-]{1,128}$/.test(k) ? k : ''
+  const m = /^\/[A-Za-z0-9_-]{1,32}\/([A-Za-z0-9_-]{1,128})$/.exec(streamPath)
+  return m ? m[1] : ''
 }
 
 interface Session {

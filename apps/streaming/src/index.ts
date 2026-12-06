@@ -51,10 +51,6 @@ const nmsConfig = {
     ping: 60,
     ping_timeout: 30,
   },
-  http: {
-    port: HTTP_PORT + 1, // NMS has its own HTTP — we use a separate one
-    allow_origin: '*',
-  },
 }
 
 const nms = new NodeMediaServer(nmsConfig)
@@ -94,21 +90,21 @@ const httpServer = createServer(createHttpHandler({ outputDir: OUTPUT_DIR, activ
 
 nms.run()
 httpServer.listen(HTTP_PORT, () => {
-  console.log(`[vlm-streaming] RTMP ingest on port ${RTMP_PORT}`)
-  console.log(`[vlm-streaming] HLS HTTP on port ${HTTP_PORT}`)
-  console.log(`[vlm-streaming] Output dir: ${OUTPUT_DIR}`)
-  console.log(`[vlm-streaming] ABR: ${ENABLE_ABR ? 'enabled' : 'disabled'}`)
-  console.log(`[vlm-streaming] Virvi API webhook: ${VIRVI_API_URL}`)
-  console.log(`[vlm-streaming] Max concurrent streams: ${MAX_STREAMS}`)
+  console.log(`[virvi-streaming] RTMP ingest on port ${RTMP_PORT}`)
+  console.log(`[virvi-streaming] HLS HTTP on port ${HTTP_PORT}`)
+  console.log(`[virvi-streaming] Output dir: ${OUTPUT_DIR}`)
+  console.log(`[virvi-streaming] ABR: ${ENABLE_ABR ? 'enabled' : 'disabled'}`)
+  console.log(`[virvi-streaming] Virvi API webhook: ${VIRVI_API_URL}`)
+  console.log(`[virvi-streaming] Max concurrent streams: ${MAX_STREAMS}`)
 })
 
 // Streams the API still thinks are live (e.g. after a crash) are marked offline
 void sweepStaleLive({ liveKeys: () => api.liveKeys(), notify: (k, s) => api.notify(k, s), isLive: (k) => ingest.isLive(k) })
-  .then((n) => console.log(`[vlm-streaming] startup sweep: ${n} stale live stream(s) marked offline`))
+  .then((n) => console.log(`[virvi-streaming] startup sweep: ${n} stale live stream(s) marked offline`))
 
 // Graceful shutdown
 process.on('SIGTERM', () => {
-  console.log('[vlm-streaming] Shutting down...')
+  console.log('[virvi-streaming] Shutting down...')
   transcoder.stopAll()
   httpServer.close()
   process.exit(0)

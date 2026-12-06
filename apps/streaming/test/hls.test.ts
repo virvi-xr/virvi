@@ -12,7 +12,7 @@ test('resolves playlist and segments inside the output dir', () => {
 })
 
 test('rejects traversal, encoded traversal, other prefixes and other extensions', () => {
-  for (const u of ['/streams/../secret.m3u8', '/streams/%2e%2e/secret.m3u8', '/streams/k1/../../etc/x.ts', '/other/k1/playlist.m3u8', '/streams/k1/notes.txt', '/streams/%E0%A4%A']) {
+  for (const u of ['/streams/../secret.m3u8', '/streams/%2e%2e/secret.m3u8', '/streams/k1/../../etc/x.ts', '/streams/k1/a%00.m3u8', '/streams/k1%5cplaylist.m3u8', '/other/k1/playlist.m3u8', '/streams/k1/notes.txt', '/streams/%E0%A4%A']) {
     assert.equal(resolveHlsPath(OUT, u), null, u)
   }
 })
