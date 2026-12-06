@@ -99,6 +99,25 @@ describe('POST /api/media/upload', () => {
     expect(res.statusCode).toBe(415)
     expect(res.json().error).toBe('use_asset_library')
   })
+  it('rejects non-string upload fields with 400 and closes DELETE cross-account oracle & malformed UUID 500s', async () => {
+    const owner = await createUser()
+    const stranger = await createUser()
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/media/upload',
+      headers: { authorization: `Bearer ${tokenFor(owner)}` },
+      payload: { filename: 123, contentType: 'image/png', data: 'AAAA' },
+    })
+    expect(bad.statusCode).toBe(400)
+
+    const [m] = await db.insert(mediaAssets).values({
+      ownerId: owner.id, filename: 'priv.png', contentType: 'image/png', sizeBytes: 10, storageKey: 'priv-k', publicUrl: 'https://cdn/priv.png',
+    }).returning()
+
+    expect((await app.inject({ method: 'DELETE', url: '/api/media/not-a-uuid', headers: { authorization: `Bearer ${tokenFor(owner)}` } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/api/media/${m.id}`, headers: { authorization: `Bearer ${tokenFor(stranger)}` } })).statusCode).toBe(404)
+    expect(await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, m.id) })).toBeTruthy()
+  })
 })
 
 // LIV-132: scene-level uploads (the SDK's scene library upload, phone uploads) store models in 3D Models instead

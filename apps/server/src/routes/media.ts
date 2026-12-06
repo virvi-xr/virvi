@@ -3,6 +3,8 @@ import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { beats, mediaAssets } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { isVirviAdmin } from '../auth/admin.js'
+import { isUuid } from '../auth/scene-from.js'
 import { createStorage } from '../storage/index.js'
 import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.js'
 import { isModelFile } from '../storage/upload-policy.js'
@@ -18,11 +20,12 @@ export default async function mediaRoutes(app: FastifyInstance) {
   // POST /api/media/upload — Upload a file
   // Accepts multipart/form-data with a 'file' field
   // For simplicity in MVP, accept base64-encoded file in JSON body
-  app.post<{ Body: { filename: string; contentType: string; data: string } }>(
+  app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown } }>(
     '/api/media/upload',
+    { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { filename, contentType, data } = request.body
-      if (!filename || !contentType || !data) {
+      const { filename, contentType, data } = request.body ?? {}
+      if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {
         return reply.status(400).send({ error: 'filename, contentType, and data (base64) are required' })
       }
 
@@ -82,12 +85,13 @@ export default async function mediaRoutes(app: FastifyInstance) {
     '/api/media/:assetId',
     async (request, reply) => {
       const { assetId } = request.params
+      if (!isUuid(assetId)) return reply.status(404).send({ error: 'Asset not found' })
       const asset = await db.query.mediaAssets.findFirst({
         where: eq(mediaAssets.id, assetId),
       })
-      if (!asset) return reply.status(404).send({ error: 'Asset not found' })
-      if (asset.ownerId !== request.user.id && request.user.role !== 'admin') {
-        return reply.status(403).send({ error: 'Forbidden' })
+      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      if (!asset || (asset.ownerId !== request.user.id && !isAdmin)) {
+        return reply.status(404).send({ error: 'Asset not found' })
       }
       // A paid or live BEAT's art (standards I1), or an ended one's not yet frozen: deleting it would orphan the token art
       const [usedBy] = await db.select({ id: beats.id }).from(beats).where(and(

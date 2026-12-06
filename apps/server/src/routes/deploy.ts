@@ -64,7 +64,7 @@ export default async function deployRoutes(app: FastifyInstance) {
   // ── Download What Went Live ───────────────────────────────────────────
   app.get(
     '/api/deploy/:id/files.zip',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '5 minutes' } } },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       const deployment = await deploymentForCaller(request, id, 'read')

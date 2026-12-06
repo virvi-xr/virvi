@@ -127,20 +127,22 @@ export default async function assetRoutes(app: FastifyInstance) {
     if (query.venue) conditions.push(arrayContains(assetLibraryItems.venueTags, [query.venue]))
     if (query.pack) conditions.push(eq(assetLibraryItems.packId, query.pack))
 
-    if (query.maxTriangles) {
-      conditions.push(
-        sql`${assetLibraryItems.triangleCount} <= ${parseInt(query.maxTriangles)}`,
-      )
+    if (query.maxTriangles !== undefined && query.maxTriangles !== '') {
+      const n = Number(query.maxTriangles)
+      if (!Number.isInteger(n) || n < 0) return reply.status(400).send({ error: 'maxTriangles must be a non-negative integer' })
+      conditions.push(sql`${assetLibraryItems.triangleCount} <= ${n}`)
     }
 
-    if (query.maxFileSize) {
-      conditions.push(
-        sql`${assetLibraryItems.fileSizeBytes} <= ${parseInt(query.maxFileSize)}`,
-      )
+    if (query.maxFileSize !== undefined && query.maxFileSize !== '') {
+      const n = Number(query.maxFileSize)
+      if (!Number.isInteger(n) || n < 0) return reply.status(400).send({ error: 'maxFileSize must be a non-negative integer' })
+      conditions.push(sql`${assetLibraryItems.fileSizeBytes} <= ${n}`)
     }
 
-    const limit = Math.min(parseInt(query.limit || '50'), 100)
-    const offset = parseInt(query.offset || '0')
+    const rawLimit = query.limit === undefined || query.limit === '' ? 50 : Number(query.limit)
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 100) : 50
+    const rawOffset = query.offset === undefined || query.offset === '' ? 0 : Number(query.offset)
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
 
     const rows = await db
       .select({
@@ -172,6 +174,9 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Get Single Asset ──────────────────────────────────────────────────
   app.get('/api/assets/:id', { config: { trial: true } }, async (request, reply) => {
     const { id } = request.params as { id: string }
+    if (!isUuid(id)) {
+      return reply.status(404).send({ error: 'Asset not found' })
+    }
 
     const asset = await db.query.assetLibraryItems.findFirst({
       where: eq(assetLibraryItems.id, id),
@@ -199,16 +204,16 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Upload New Asset ──────────────────────────────────────────────────
   app.post(
     '/api/assets',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const body = request.body as {
-        name: string
+      const body = (request.body ?? {}) as {
+        name?: unknown
         description?: string
         category?: string
         tags?: string[]
-        fileData: string // base64 encoded
-        contentType: string
-        filename: string
+        fileData?: unknown // base64 encoded
+        contentType?: unknown
+        filename?: unknown
         triangleCount?: number
         textureCount?: number
         materialCount?: number
@@ -217,14 +222,14 @@ export default async function assetRoutes(app: FastifyInstance) {
         author?: string
       }
 
-      if (!body.name || !body.fileData || !body.contentType) {
+      if (typeof body.name !== 'string' || !body.name.trim() || typeof body.fileData !== 'string' || !body.fileData || typeof body.contentType !== 'string' || !body.contentType) {
         return reply.status(400).send({
           error: 'Missing required fields: name, fileData, contentType',
         })
       }
 
       const buffer = Buffer.from(body.fileData, 'base64')
-      const verdict = classifyUpload(body.filename || 'asset.glb', body.contentType, buffer.length)
+      const verdict = classifyUpload(typeof body.filename === 'string' && body.filename ? body.filename : 'asset.glb', body.contentType, buffer.length)
       if (!verdict.ok) return reply.status(verdict.status).send({ error: verdict.error })
       // The asset library holds 3D models only
       if (verdict.contentType !== 'model/gltf-binary') return reply.status(415).send({ error: 'unsupported_type' })
@@ -287,7 +292,10 @@ export default async function assetRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      const body = request.body as Record<string, unknown>
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
+      const body = (request.body ?? {}) as Record<string, unknown>
 
       const existing = await db.query.assetLibraryItems.findFirst({
         where: eq(assetLibraryItems.id, id),
@@ -297,9 +305,10 @@ export default async function assetRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: 'Asset not found' })
       }
 
-      // Only owner or admin can update
-      if (existing.uploadedBy !== request.user.id && request.user.role !== 'admin') {
-        return reply.status(403).send({ error: 'Forbidden' })
+      // Only owner or active DB-verified admin can update; hide existence of other users' private assets
+      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      if (existing.uploadedBy !== request.user.id && !isAdmin) {
+        return reply.status(existing.isPublic ? 403 : 404).send({ error: existing.isPublic ? 'Forbidden' : 'Asset not found' })
       }
       // Catalog models are shared by every scene that uses them: they change only through the importer
       if (existing.packId) return reply.status(409).send(CATALOG_MODEL)
@@ -311,6 +320,9 @@ export default async function assetRoutes(app: FastifyInstance) {
       if (body.category !== undefined) updates.category = body.category
       if (body.tags !== undefined) updates.tags = body.tags
       if (body.author !== undefined) updates.author = body.author
+      if (Object.keys(updates).length === 0) {
+        return reply.send({ asset: forViewer(existing, request.user.id) })
+      }
 
       const [updated] = await db
         .update(assetLibraryItems)
@@ -328,6 +340,9 @@ export default async function assetRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Asset not found' })
+      }
 
       const existing = await db.query.assetLibraryItems.findFirst({
         where: eq(assetLibraryItems.id, id),
@@ -337,8 +352,9 @@ export default async function assetRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: 'Asset not found' })
       }
 
-      if (existing.uploadedBy !== request.user.id && request.user.role !== 'admin') {
-        return reply.status(403).send({ error: 'Forbidden' })
+      const isAdmin = request.user.role === 'admin' && await isVirviAdmin(request.user.id)
+      if (existing.uploadedBy !== request.user.id && !isAdmin) {
+        return reply.status(existing.isPublic ? 403 : 404).send({ error: existing.isPublic ? 'Forbidden' : 'Asset not found' })
       }
       // Deleting would break every scene that placed it; switch its pack off instead
       if (existing.packId) return reply.status(409).send(CATALOG_MODEL)
@@ -398,7 +414,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.post('/api/assets/:id/report', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post('/api/assets/:id/report', { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     const body = (request.body ?? {}) as { reason?: unknown; details?: unknown }

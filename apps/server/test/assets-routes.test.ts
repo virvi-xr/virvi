@@ -144,4 +144,33 @@ describe('asset library routes', () => {
     expect(res.statusCode).toBe(403)
     expect(res.json().error).toBe('storage_limit_reached')
   })
+
+  it('validates numeric filters/UUIDs, closes private-asset PUT/DELETE oracles, and handles empty PUT safely', async () => {
+    const owner = await createUser()
+    const stranger = await createUser()
+    const demoted = await createUser({ role: 'admin' })
+    const demotedToken = tokenFor(demoted)
+    await db.update(users).set({ role: 'creator' }).where(eq(users.id, demoted.id))
+
+    const [priv] = await db.insert(assetLibraryItems).values({ name: 'Secret', storageKey: 'sec', uploadedBy: owner.id, isPublic: false }).returning()
+
+    expect((await app.inject({ method: 'GET', url: '/api/assets?maxTriangles=abc' })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'GET', url: '/api/assets?maxFileSize=-1' })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'GET', url: '/api/assets?limit=abc&offset=-5' })).statusCode).toBe(200)
+
+    for (const method of ['GET', 'PUT', 'DELETE'] as const) {
+      expect((await app.inject({ method, url: '/api/assets/not-a-uuid', headers: { authorization: `Bearer ${tokenFor(owner)}` }, payload: {} })).statusCode).toBe(404)
+    }
+
+    // Stranger and demoted admin cannot probe or mutate private assets (404, not 403)
+    expect((await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: { authorization: `Bearer ${tokenFor(stranger)}` }, payload: { name: 'Hacked' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/api/assets/${priv.id}`, headers: { authorization: `Bearer ${stranger ? tokenFor(stranger) : ''}` } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: { authorization: `Bearer ${demotedToken}` }, payload: { name: 'Hacked' } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'DELETE', url: `/api/assets/${priv.id}`, headers: { authorization: `Bearer ${demotedToken}` } })).statusCode).toBe(404)
+
+    // Empty PUT body on own asset succeeds cleanly instead of crashing Drizzle
+    const emptyPut = await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: { authorization: `Bearer ${tokenFor(owner)}` }, payload: {} })
+    expect(emptyPut.statusCode).toBe(200)
+    expect(emptyPut.json().asset.name).toBe('Secret')
+  })
 })

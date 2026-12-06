@@ -21,7 +21,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export default async function backupRoutes(app: FastifyInstance) {
   app.get<{ Params: { sceneId: string }; Querystring: { destination?: string } }>(
     '/api/scenes/:sceneId/backup.zip',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '5 minutes' } } },
     async (request, reply) => {
       const { sceneId } = request.params
       const scene = UUID.test(sceneId) ? await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) }) : null
