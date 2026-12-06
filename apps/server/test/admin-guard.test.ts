@@ -100,5 +100,20 @@ describe('the admin role comes from the database', () => {
     await db.delete(users).where(eq(users.id, admin.id))
     expect((await call('GET', `/api/events/${(await db.insert(events).values({ ownerId: other.id, name: 'x' }).returning())[0].id}`, token)).statusCode).toBe(403)
   })
+
+  it('admin user/org endpoints reject malformed UUIDs, clamp negative pagination, and strip trial hashes', async () => {
+    const token = tokenFor(admin)
+    expect((await call('GET', '/api/admin/users/not-a-uuid', token)).statusCode).toBe(404)
+    expect((await call('PUT', '/api/admin/users/not-a-uuid/role', token, { role: 'viewer' })).statusCode).toBe(404)
+    expect((await call('DELETE', '/api/admin/users/not-a-uuid', token)).statusCode).toBe(404)
+    expect((await call('GET', '/api/admin/users?limit=-5&offset=-1', token)).statusCode).toBe(200)
+    expect((await call('GET', '/api/admin/orgs?limit=-5&offset=-1', token)).statusCode).toBe(200)
+
+    const detail = await call('GET', `/api/admin/users/${other.id}`, token)
+    expect(detail.statusCode).toBe(200)
+    expect(detail.headers['cache-control']).toBe('private, no-store')
+    expect(detail.json().user).not.toHaveProperty('trialIpHash')
+    expect(detail.json().user).not.toHaveProperty('trialDeviceHash')
+  })
 })
 

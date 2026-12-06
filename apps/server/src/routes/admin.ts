@@ -141,8 +141,10 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.get<{
     Querystring: { limit?: string; offset?: string; search?: string }
   }>('/api/admin/users', async (request, reply) => {
-    const limit = Math.min(Number(request.query.limit) || 50, 200)
-    const offset = Number(request.query.offset) || 0
+    const rawLimit = Number(request.query.limit)
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 200) : 50
+    const rawOffset = Number(request.query.offset)
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
     const search = request.query.search?.trim()
 
     // Trial guests are not listed
@@ -185,9 +187,13 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { userId: string } }>('/api/admin/users/:userId', async (request, reply) => {
     const { userId } = request.params
+    if (!isUuid(userId)) {
+      return reply.status(404).send({ error: 'User not found' })
+    }
 
     const user = await db.query.users.findFirst({
       where: eq(users.id, userId),
+      columns: { trialIpHash: false, trialDeviceHash: false },
       with: {
         orgMemberships: {
           with: {
@@ -209,19 +215,24 @@ export default async function adminRoutes(app: FastifyInstance) {
       .limit(1)
 
     const [terms, privacy] = await Promise.all([termsStatusesFor([userId]), privacyStatusesFor([userId])])
-    return reply.send({ user, subscription: subscription || null, terms: terms.get(userId), privacy: privacy.get(userId) })
+    return reply
+      .header('Cache-Control', 'private, no-store')
+      .send({ user, subscription: subscription || null, terms: terms.get(userId), privacy: privacy.get(userId) })
   })
 
   // ── PUT /api/admin/users/:userId/role — update user role ──────────────────
 
-  app.put<{ Params: { userId: string }; Body: { role: string } }>(
+  app.put<{ Params: { userId: string }; Body: { role?: unknown } }>(
     '/api/admin/users/:userId/role',
     async (request, reply) => {
       const { userId } = request.params
-      const { role } = request.body
+      const role = (request.body as { role?: unknown } | null)?.role
 
-      if (!role || !['admin', 'creator', 'viewer'].includes(role)) {
+      if (typeof role !== 'string' || !['admin', 'creator', 'viewer'].includes(role)) {
         return reply.status(400).send({ error: 'Invalid role. Must be admin, creator, or viewer.' })
+      }
+      if (!isUuid(userId)) {
+        return reply.status(404).send({ error: 'User not found' })
       }
 
       const existing = await db.query.users.findFirst({ where: eq(users.id, userId) })
@@ -233,7 +244,15 @@ export default async function adminRoutes(app: FastifyInstance) {
         .update(users)
         .set({ role: role as 'admin' | 'creator' | 'viewer', updatedAt: new Date() })
         .where(eq(users.id, userId))
-        .returning()
+        .returning({
+          id: users.id,
+          displayName: users.displayName,
+          email: users.email,
+          role: users.role,
+          activeOrgId: users.activeOrgId,
+          createdAt: users.createdAt,
+          updatedAt: users.updatedAt,
+        })
 
       return reply.send({ user: updated })
     },
@@ -296,6 +315,9 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.delete<{ Params: { userId: string } }>('/api/admin/users/:userId', async (request, reply) => {
     const { userId } = request.params
+    if (!isUuid(userId)) {
+      return reply.status(404).send({ error: 'User not found' })
+    }
 
     // Prevent self-deletion
     if (userId === request.user.id) {
@@ -333,8 +355,10 @@ export default async function adminRoutes(app: FastifyInstance) {
   app.get<{
     Querystring: { limit?: string; offset?: string; search?: string }
   }>('/api/admin/orgs', async (request, reply) => {
-    const limit = Math.min(Number(request.query.limit) || 50, 200)
-    const offset = Number(request.query.offset) || 0
+    const rawLimit = Number(request.query.limit)
+    const limit = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 200) : 50
+    const rawOffset = Number(request.query.offset)
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0
     const search = request.query.search?.trim()
 
     // A deleted organization (LIV-83) is hidden until it's purged

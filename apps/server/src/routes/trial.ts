@@ -49,7 +49,11 @@ export default async function trialRoutes(app: FastifyInstance) {
         .values({ displayName: 'Guest', email: null, role: 'creator', isTrial: true, trialLastActiveAt: now, trialIpHash: ipHash, trialDeviceHash: deviceHash })
         .returning()
       recordTrialEvent('started', user.id, typeof entry === 'string' && ENTRIES.has(entry) ? entry : null)
-      return reply.status(201).send(issueTrialSession(app, user))
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send(issueTrialSession(app, user))
     },
   )
 
