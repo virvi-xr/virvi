@@ -372,6 +372,9 @@ export async function verifyAgentDelegationGrant(
   // Check temporal window
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
   const skew = options.clockSkewSeconds ?? 30
+  if (!Number.isFinite(now) || !Number.isFinite(skew) || skew < 0) {
+    return failGrant('SCHEMA_INVALID', 'nowSeconds must be finite and clockSkewSeconds must be a non-negative finite number')
+  }
   if (now + skew < grant.notBefore) {
     return failGrant('DELEGATION_NOT_YET_VALID', 'Agent delegation grant is not yet valid')
   }
@@ -381,7 +384,18 @@ export async function verifyAgentDelegationGrant(
 
   // Validate issuer signature & enforce key separation
   const sig = grant.issuerSignature
-  if (!sig || !isAllowedPqAlgorithm(sig.algorithm) || !SHA384_HEX_RE.test(sig.keyFingerprint)) {
+  if (
+    !sig ||
+    typeof sig.credentialId !== 'string' ||
+    sig.credentialId.trim().length === 0 ||
+    sig.credentialId.length > 256 ||
+    !isAllowedPqAlgorithm(sig.algorithm) ||
+    typeof sig.keyFingerprint !== 'string' ||
+    !SHA384_HEX_RE.test(sig.keyFingerprint) ||
+    typeof sig.signature !== 'string' ||
+    sig.signature.length === 0 ||
+    sig.signature.length > 16_384
+  ) {
     return failGrant('ISSUER_SIGNATURE_INVALID', 'Grant issuerSignature must use FIPS 204 ML-DSA')
   }
   if (sig.keyFingerprint.toLowerCase() === grant.delegateKeyFingerprint.toLowerCase()) {
@@ -428,13 +442,16 @@ export async function verifyAgentDelegationGrant(
   const grantBytes = buildDelegationGrantCanonicalBytes(grant)
   let issuerSigValid = false
   try {
-    issuerSigValid = verifyPqBytes(
-      sig.algorithm,
-      base64UrlToBytes(sig.signature),
-      grantBytes,
-      base64UrlToBytes(trustedPubRaw),
-      PROOF_DELEGATION_GRANT_DOMAIN,
-    )
+    const derivedIssuerFp = await computePqKeyFingerprint(sig.algorithm, trustedPubRaw)
+    if (constantTimeEqual(utf8Encode(derivedIssuerFp), utf8Encode(sig.keyFingerprint.toLowerCase()))) {
+      issuerSigValid = verifyPqBytes(
+        sig.algorithm,
+        base64UrlToBytes(sig.signature),
+        grantBytes,
+        base64UrlToBytes(trustedPubRaw),
+        PROOF_DELEGATION_GRANT_DOMAIN,
+      )
+    }
   } catch {
     issuerSigValid = false
   }
@@ -535,6 +552,9 @@ export async function verifyAgentDelegatedStatement(
   }
 
   // 4. Verify delegate agent's signature over canonical statement + grantHash
+  if (typeof stmt.delegateSignature !== 'string' || stmt.delegateSignature.length === 0 || stmt.delegateSignature.length > 16_384) {
+    return failStatement('DELEGATE_SIGNATURE_INVALID', 'Delegated AI agent signature is missing or oversized', stmt)
+  }
   const stmtBytes = await buildDelegatedStatementCanonicalBytes(stmt, grantCheck.grantHash)
   let delegateSigValid = false
   try {

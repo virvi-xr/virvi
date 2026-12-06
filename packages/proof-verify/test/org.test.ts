@@ -309,7 +309,7 @@ describe('Virvi Proof Phase 2 — Organizational Identities (LIV-274)', () => {
     })
     expect(resBob.valid).toBe(true)
 
-    // Stale policyVersion rejected
+    // Stale policyVersion rejected (including non-integer / NaN minPolicyVersion)
     const staleRes = await verifyOrgStatement(stmtBob, {
       orgManifest: org.manifest,
       memberManifest: bob.manifest,
@@ -318,6 +318,37 @@ describe('Virvi Proof Phase 2 — Organizational Identities (LIV-274)', () => {
     })
     expect(staleRes.valid).toBe(false)
     expect(staleRes.errorCode).toBe('ORG_POLICY_VERSION_STALE')
+
+    const nanPolicyRes = await verifyOrgStatement(stmtBob, {
+      orgManifest: org.manifest,
+      memberManifest: bob.manifest,
+      minPolicyVersion: Number.NaN,
+      nowSeconds: NOW + 10,
+    })
+    expect(nanPolicyRes.valid).toBe(false)
+    expect(nanPolicyRes.errorCode).toBe('ORG_POLICY_VERSION_STALE')
+
+    // Non-finite clock options fail closed instead of bypassing expiration
+    const nanClockRes = await verifyOrgStatement(stmtBob, {
+      orgManifest: org.manifest,
+      memberManifest: bob.manifest,
+      nowSeconds: Number.NaN,
+    })
+    expect(nanClockRes.valid).toBe(false)
+    expect(nanClockRes.errorCode).toBe('SCHEMA_INVALID')
+
+    // Malformed org manifest publicKeyRaw fails closed instead of throwing
+    const badOrgManifest: PublicKeyManifestV1 = {
+      ...org.manifest,
+      credentials: [{ ...org.manifest.credentials[0]!, publicKeyRaw: 'AAAA' }],
+    }
+    const badKeyRes = await verifyOrgStatement(stmtBob, {
+      orgManifest: badOrgManifest,
+      memberManifest: bob.manifest,
+      nowSeconds: NOW + 10,
+    })
+    expect(badKeyRes.valid).toBe(false)
+    expect(badKeyRes.errorCode).toBe('ORG_SIGNATURE_INVALID')
   })
 
   it('verifies hash-chained PQ org audit trails and detects payload tampering or event deletion', async () => {
@@ -398,5 +429,20 @@ describe('Virvi Proof Phase 2 — Organizational Identities (LIV-274)', () => {
     expect(deletedRes.valid).toBe(false)
     expect(deletedRes.failedAtSeq).toBe(2)
     expect(deletedRes.errorCode).toBe('AUDIT_CHAIN_BROKEN')
+
+    // Non-array or null/malformed audit event entries fail closed instead of throwing TypeError
+    const nonArrayRes = await verifyOrgAuditTrail(null as any, {
+      orgIdentity: org.urn,
+      actorManifests: { [org.urn]: org.manifest },
+    })
+    expect(nonArrayRes.valid).toBe(false)
+    expect(nonArrayRes.errorCode).toBe('SCHEMA_INVALID')
+
+    const nullEntryRes = await verifyOrgAuditTrail([null as any], {
+      orgIdentity: org.urn,
+      actorManifests: { [org.urn]: org.manifest },
+    })
+    expect(nullEntryRes.valid).toBe(false)
+    expect(nullEntryRes.errorCode).toBe('AUDIT_CHAIN_BROKEN')
   })
 })

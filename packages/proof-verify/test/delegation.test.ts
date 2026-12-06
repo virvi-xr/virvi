@@ -233,5 +233,22 @@ describe('Virvi Proof AI Agent Scoped Delegation (LIV-274)', () => {
     expect((await verifyAgentDelegatedStatement(tamperedStmt, { manifest, nowSeconds: now + 120 })).errorCode).toBe(
       'DELEGATE_SIGNATURE_INVALID',
     )
+
+    // 11. Non-finite/negative clock options fail closed instead of bypassing expiration
+    expect(
+      (await verifyAgentDelegatedStatement(statement, { manifest, nowSeconds: Number.NaN })).errorCode,
+    ).toBe('SCHEMA_INVALID')
+    expect(
+      (await verifyAgentDelegatedStatement(statement, { manifest, nowSeconds: grant.expiresAt + 120, clockSkewSeconds: Number.POSITIVE_INFINITY })).errorCode,
+    ).toBe('SCHEMA_INVALID')
+    expect(
+      (await verifyAgentDelegatedStatement(statement, { manifest, nowSeconds: now + 120, clockSkewSeconds: -1 })).errorCode,
+    ).toBe('SCHEMA_INVALID')
+
+    // 12. Oversized signature fails closed without decoding megabytes
+    const oversizedSigStmt: AgentDelegatedStatement = { ...statement, delegateSignature: 'A'.repeat(20_000) }
+    expect((await verifyAgentDelegatedStatement(oversizedSigStmt, { manifest, nowSeconds: now + 120 })).errorCode).toBe(
+      'DELEGATE_SIGNATURE_INVALID',
+    )
   })
 })

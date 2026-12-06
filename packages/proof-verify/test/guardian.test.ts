@@ -471,5 +471,44 @@ describe('Virvi Proof Phase 2 — M-of-N Guardian Recovery (LIV-274)', () => {
     expect(conflictRes.executable).toBe(false)
     expect(conflictRes.status).toBe('conflicting_requests')
     expect(conflictRes.errorCode).toBe('CONFLICTING_RECOVERY_REQUESTS')
+
+    // NaN/Infinity clock options MUST NOT bypass the mandatory 48h hold window
+    for (const clockOpts of [
+      { nowSeconds: Number.NaN },
+      { nowSeconds: NOW + 60, clockSkewSeconds: Number.POSITIVE_INFINITY },
+      { nowSeconds: NOW + 60, clockSkewSeconds: -1 },
+    ]) {
+      const badClock = await verifyGuardianRecoveryQuorum(guardianSet, [valid1, valid2, valid3], {
+        subjectManifest: subject.manifest,
+        guardianManifests,
+        recoveryRequestId: RECOVERY_REQ_ID,
+        proposedCredential: PROPOSED_CRED,
+        challengeNonce: CHALLENGE_NONCE,
+        ...clockOpts,
+      })
+      expect(badClock.valid).toBe(false)
+      expect(badClock.executable).toBe(false)
+      expect(badClock.errorCode).toBe('SCHEMA_INVALID')
+    }
+
+    // One corrupted guardian manifest publicKeyRaw must be rejected into rejectedApprovals without crashing an honest quorum
+    const brokenG4Manifest: PublicKeyManifestV1 = {
+      ...guardians[3]!.manifest,
+      credentials: [{ ...guardians[3]!.manifest.credentials[0]!, publicKeyRaw: 'AAAA' }],
+    }
+    const g4Approval = await approveBy(guardians[3]!, { approvalId: 'broken-key-g4' })
+    const resilientRes = await verifyGuardianRecoveryQuorum(guardianSet, [g4Approval, valid1, valid2, valid3], {
+      subjectManifest: subject.manifest,
+      guardianManifests: { ...guardianManifests, [guardians[3]!.urn]: brokenG4Manifest },
+      recoveryRequestId: RECOVERY_REQ_ID,
+      proposedCredential: PROPOSED_CRED,
+      challengeNonce: CHALLENGE_NONCE,
+      nowSeconds: NOW + 49 * 3_600,
+    })
+    expect(resilientRes.valid).toBe(true)
+    expect(resilientRes.executable).toBe(true)
+    expect(resilientRes.acceptedApprovals).toHaveLength(3)
+    expect(resilientRes.rejectedApprovals).toHaveLength(1)
+    expect(resilientRes.rejectedApprovals[0]!.errorCode).toBe('GUARDIAN_SIGNATURE_INVALID')
   })
 })

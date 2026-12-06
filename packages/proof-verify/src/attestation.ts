@@ -415,6 +415,18 @@ function resolveAttesterPqKey(
   }
 
   if (attesterManifest) {
+    if (
+      !attesterManifest.identity ||
+      typeof attesterManifest.identity.urn !== 'string' ||
+      typeof attesterManifest.identity.genesisFingerprint !== 'string' ||
+      !Array.isArray(attesterManifest.credentials)
+    ) {
+      return {
+        ok: false,
+        code: 'ATTESTER_MANIFEST_MISMATCH',
+        message: 'Attester manifest is malformed',
+      }
+    }
     if (attesterManifest.identity.urn.toLowerCase() !== attesterIdentity.toLowerCase()) {
       return {
         ok: false,
@@ -506,14 +518,24 @@ export async function verifyPeerAttestation(
   if (
     !sig ||
     typeof sig !== 'object' ||
+    Array.isArray(sig) ||
     typeof sig.credentialId !== 'string' ||
+    sig.credentialId.trim().length === 0 ||
+    sig.credentialId.length > 256 ||
     !isAllowedPqAlgorithm(sig.algorithm) ||
     typeof sig.keyFingerprint !== 'string' ||
     !SHA384_HEX_RE.test(sig.keyFingerprint) ||
     typeof sig.signature !== 'string' ||
-    sig.signature.length === 0
+    sig.signature.length === 0 ||
+    sig.signature.length > 16_384
   ) {
     return makeFailResult('SCHEMA_INVALID', 'Invalid or missing attesterSignature metadata')
+  }
+
+  const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
+  const skew = options.clockSkewSeconds ?? 60
+  if (!Number.isFinite(now) || !Number.isFinite(skew) || skew < 0) {
+    return makeFailResult('SCHEMA_INVALID', 'nowSeconds must be finite and clockSkewSeconds must be a non-negative finite number')
   }
 
   const canonicalBytes = buildPeerAttestationCanonicalBytes(claims)
@@ -574,6 +596,9 @@ export async function verifyPeerAttestation(
   // Optional subject manifest binding check
   if (options.subjectManifest) {
     if (
+      !options.subjectManifest.identity ||
+      typeof options.subjectManifest.identity.urn !== 'string' ||
+      typeof options.subjectManifest.identity.genesisFingerprint !== 'string' ||
       options.subjectManifest.identity.urn.toLowerCase() !== claims.subjectIdentity.toLowerCase() ||
       options.subjectManifest.identity.genesisFingerprint.toLowerCase() !== claims.subjectGenesisFingerprint
     ) {
@@ -615,7 +640,15 @@ export async function verifyPeerAttestation(
   }
 
   // Verify pinned/manifest key fingerprint matches raw public key bytes
-  const derivedFp = await computePqKeyFingerprint(sig.algorithm, keyResolution.publicKeyBase64Url)
+  let derivedFp: string
+  try {
+    derivedFp = await computePqKeyFingerprint(sig.algorithm, keyResolution.publicKeyBase64Url)
+  } catch {
+    return makeFailResult('ATTESTER_SIGNATURE_INVALID', 'Malformed or wrong-length attester PQ public key', {
+      ...baseMeta,
+      attesterCredentialStatus: keyResolution.credentialStatus,
+    })
+  }
   if (!constantTimeEqual(utf8Encode(derivedFp), utf8Encode(sig.keyFingerprint.toLowerCase()))) {
     return makeFailResult('ATTESTER_SIGNATURE_INVALID', 'Derived attester key fingerprint does not match signature', {
       ...baseMeta,
@@ -675,8 +708,6 @@ export async function verifyPeerAttestation(
     )
   }
 
-  const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
-  const skew = options.clockSkewSeconds ?? 60
   if (now + skew < claims.issuedAt) {
     return makeFailResult('ATTESTATION_NOT_YET_VALID', 'Peer attestation issuedAt is in the future', {
       ...baseMeta,

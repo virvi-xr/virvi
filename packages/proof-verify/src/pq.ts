@@ -41,6 +41,9 @@ export async function computePqKeyFingerprint(
   algorithm: AllowedPqAlgorithm,
   publicKeyRaw: string,
 ): Promise<string> {
+  if (!isAllowedPqAlgorithm(algorithm)) {
+    throw new Error(`Unsupported PQ algorithm: ${String(algorithm)}`)
+  }
   const bytes = base64UrlToBytes(publicKeyRaw)
   const expected = PQ_ALGORITHM_LENGTHS[algorithm].publicKey
   if (bytes.byteLength !== expected) {
@@ -76,6 +79,9 @@ export async function generatePqKeyPair(
   algorithm: AllowedPqAlgorithm = 'ML-DSA-65',
   seed?: Uint8Array,
 ): Promise<GeneratedPqKeyPair> {
+  if (!isAllowedPqAlgorithm(algorithm)) {
+    throw new Error(`Unsupported PQ algorithm: ${String(algorithm)}`)
+  }
   const spec = PQ_ALGORITHM_LENGTHS[algorithm]
   let effectiveSeed: Uint8Array
   if (seed !== undefined) {
@@ -107,6 +113,9 @@ export function signPqBytes(
   secretKey: Uint8Array,
   contextDomain: string = PROOF_V2_CHALLENGE_DOMAIN,
 ): Uint8Array {
+  if (!isAllowedPqAlgorithm(algorithm)) {
+    throw new Error(`Unsupported PQ algorithm: ${String(algorithm)}`)
+  }
   const spec = PQ_ALGORITHM_LENGTHS[algorithm]
   if (secretKey.byteLength !== spec.secretKey) {
     throw new Error(`${algorithm} secret key must be exactly ${spec.secretKey} bytes`)
@@ -122,6 +131,14 @@ export function verifyPqBytes(
   publicKeyBytes: Uint8Array,
   contextDomain: string = PROOF_V2_CHALLENGE_DOMAIN,
 ): boolean {
+  if (
+    !isAllowedPqAlgorithm(algorithm) ||
+    !(signatureBytes instanceof Uint8Array) ||
+    !(message instanceof Uint8Array) ||
+    !(publicKeyBytes instanceof Uint8Array)
+  ) {
+    return false
+  }
   const spec = PQ_ALGORITHM_LENGTHS[algorithm]
   if (publicKeyBytes.byteLength !== spec.publicKey || signatureBytes.byteLength !== spec.signature) {
     return false

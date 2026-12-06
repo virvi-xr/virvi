@@ -1304,6 +1304,7 @@ function evaluateTemporalStatus(
 ): TemporalStatus {
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
   const skew = options.clockSkewSeconds ?? 30
+  if (!Number.isFinite(now) || !Number.isFinite(skew) || skew < 0) return 'expired'
   if (now + skew < proof.notBefore) return 'not_yet_valid'
   if (now - skew > proof.expiresAt) return 'expired'
   return 'valid'
@@ -1371,6 +1372,13 @@ export async function verifyProof(
 
   if (options.expectedRpId && proof.rpId.toLowerCase() !== options.expectedRpId.toLowerCase()) {
     return fail('RP_ID_HASH_MISMATCH', `Proof rpId "${proof.rpId}" does not match expected "${options.expectedRpId}"`, proof)
+  }
+
+  if (
+    (options.nowSeconds !== undefined && !Number.isFinite(options.nowSeconds)) ||
+    (options.clockSkewSeconds !== undefined && (!Number.isFinite(options.clockSkewSeconds) || options.clockSkewSeconds < 0))
+  ) {
+    return fail('SCHEMA_INVALID', 'nowSeconds must be finite and clockSkewSeconds must be a non-negative finite number', proof)
   }
 
   if (

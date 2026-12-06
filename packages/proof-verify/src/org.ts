@@ -300,12 +300,14 @@ function isValidPqSig(sig: unknown): sig is OrgPqSignature {
   const s = sig as Record<string, unknown>
   return (
     typeof s.credentialId === 'string' &&
-    s.credentialId.length > 0 &&
+    s.credentialId.trim().length > 0 &&
+    s.credentialId.length <= 256 &&
     isAllowedPqAlgorithm(s.algorithm) &&
     typeof s.keyFingerprint === 'string' &&
     SHA384_HEX_RE.test(s.keyFingerprint) &&
     typeof s.signature === 'string' &&
-    s.signature.length > 0
+    s.signature.length > 0 &&
+    s.signature.length <= 16_384
   )
 }
 
@@ -438,6 +440,18 @@ async function verifyEntityPqSig(params: {
   let pubKeyBase64Url: string | null = null
 
   if (manifest) {
+    if (
+      !manifest.identity ||
+      typeof manifest.identity.urn !== 'string' ||
+      typeof manifest.identity.genesisFingerprint !== 'string' ||
+      !Array.isArray(manifest.credentials)
+    ) {
+      return {
+        ok: false,
+        code: role === 'org' ? 'ORG_MANIFEST_MISMATCH' : 'MEMBER_MANIFEST_MISMATCH',
+        message: `${role} manifest is malformed`,
+      }
+    }
     if (manifest.identity.urn.toLowerCase() !== expectedUrn.toLowerCase()) {
       return {
         ok: false,
@@ -508,7 +522,16 @@ async function verifyEntityPqSig(params: {
     }
   }
 
-  const derivedFp = await computePqKeyFingerprint(sig.algorithm, pubKeyBase64Url)
+  let derivedFp: string
+  try {
+    derivedFp = await computePqKeyFingerprint(sig.algorithm, pubKeyBase64Url)
+  } catch {
+    return {
+      ok: false,
+      code: role === 'org' ? 'ORG_SIGNATURE_INVALID' : 'MEMBER_SIGNATURE_INVALID',
+      message: `Malformed or wrong-length ${role} PQ public key`,
+    }
+  }
   if (!constantTimeEqual(utf8Encode(derivedFp), utf8Encode(sig.keyFingerprint.toLowerCase()))) {
     return {
       ok: false,
@@ -740,7 +763,10 @@ export async function verifyOrgStatement(
     return makeFail('AUDIENCE_MISMATCH', 'Statement audience does not match authorization audience', baseMeta)
   }
 
-  if (options.minPolicyVersion !== undefined && authClaims.policyVersion < options.minPolicyVersion) {
+  if (
+    options.minPolicyVersion !== undefined &&
+    (!Number.isInteger(options.minPolicyVersion) || authClaims.policyVersion < options.minPolicyVersion)
+  ) {
     return makeFail('ORG_POLICY_VERSION_STALE', 'Org authorization policyVersion is stale', baseMeta)
   }
   if (options.expectedOrgIdentity && authClaims.orgIdentity.toLowerCase() !== options.expectedOrgIdentity.toLowerCase()) {
@@ -771,6 +797,13 @@ export async function verifyOrgStatement(
 
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
   const skew = options.clockSkewSeconds ?? 60
+  if (!Number.isFinite(now) || !Number.isFinite(skew) || skew < 0) {
+    return makeFail(
+      'SCHEMA_INVALID',
+      'nowSeconds must be finite and clockSkewSeconds must be a non-negative finite number',
+      baseMeta,
+    )
+  }
   if (now + skew < authClaims.notBefore) {
     return makeFail('ORG_AUTH_NOT_YET_VALID', 'Org member authorization is not yet valid', baseMeta)
   }
@@ -849,7 +882,17 @@ export async function verifyOrgAuditTrail(
     actorManifests: Record<string, PublicKeyManifestV1> | Map<string, PublicKeyManifestV1>
   },
 ): Promise<OrgAuditTrailVerificationResult> {
-  if (!Array.isArray(events) || events.length === 0) {
+  if (!Array.isArray(events)) {
+    return {
+      valid: false,
+      eventCount: 0,
+      headHash: null,
+      failedAtSeq: 1,
+      errorCode: 'SCHEMA_INVALID',
+      errorMessage: 'Audit events must be an array',
+    }
+  }
+  if (events.length === 0) {
     return {
       valid: true,
       eventCount: 0,
@@ -862,14 +905,30 @@ export async function verifyOrgAuditTrail(
 
   let expectedPrevHash: string | null = null
   for (let i = 0; i < events.length; i++) {
-    const ev = events[i]!
+    const ev = events[i] as unknown as Record<string, unknown> | null | undefined
     const expectedSeq = i + 1
     if (
+      !ev ||
+      typeof ev !== 'object' ||
+      Array.isArray(ev) ||
       ev.version !== 1 ||
       ev.kind !== 'org_audit_event' ||
       ev.seq !== expectedSeq ||
+      typeof ev.orgIdentity !== 'string' ||
       ev.orgIdentity.toLowerCase() !== options.orgIdentity.toLowerCase() ||
-      !ALLOWED_AUDIT_TYPE_SET.has(ev.eventType)
+      typeof ev.eventType !== 'string' ||
+      !ALLOWED_AUDIT_TYPE_SET.has(ev.eventType) ||
+      typeof ev.actorIdentity !== 'string' ||
+      !IDENTITY_URN_RE.test(ev.actorIdentity) ||
+      typeof ev.occurredAt !== 'number' ||
+      !Number.isInteger(ev.occurredAt) ||
+      ev.occurredAt <= 0 ||
+      !ev.payload ||
+      typeof ev.payload !== 'object' ||
+      Array.isArray(ev.payload) ||
+      typeof ev.eventHash !== 'string' ||
+      !SHA384_HEX_RE.test(ev.eventHash) ||
+      !isValidPqSig(ev.actorSignature)
     ) {
       return {
         valid: false,
@@ -877,7 +936,7 @@ export async function verifyOrgAuditTrail(
         headHash: expectedPrevHash,
         failedAtSeq: expectedSeq,
         errorCode: 'AUDIT_CHAIN_BROKEN',
-        errorMessage: `Audit event at index ${i} failed sequence, orgIdentity, or eventType check`,
+        errorMessage: `Audit event at index ${i} failed schema, sequence, orgIdentity, or eventType check`,
       }
     }
     if (ev.prevEventHash !== expectedPrevHash) {
@@ -896,10 +955,10 @@ export async function verifyOrgAuditTrail(
       kind: 'org_audit_event',
       orgIdentity: ev.orgIdentity,
       seq: ev.seq,
-      eventType: ev.eventType,
+      eventType: ev.eventType as OrgAuditEventType,
       actorIdentity: ev.actorIdentity,
-      payload: ev.payload,
-      prevEventHash: ev.prevEventHash,
+      payload: ev.payload as Record<string, unknown>,
+      prevEventHash: ev.prevEventHash as string | null,
       occurredAt: ev.occurredAt,
     }
     const canonicalBytes = buildOrgAuditEventCanonicalBytes(claims)
@@ -916,12 +975,19 @@ export async function verifyOrgAuditTrail(
     }
 
     const actorLower = ev.actorIdentity.toLowerCase()
-    const actorManifest =
-      options.actorManifests instanceof Map
-        ? (options.actorManifests.get(ev.actorIdentity) ?? options.actorManifests.get(actorLower))
-        : (options.actorManifests[ev.actorIdentity] ??
-          options.actorManifests[actorLower] ??
-          Object.entries(options.actorManifests).find(([k]) => k.toLowerCase() === actorLower)?.[1])
+    const manifests = options.actorManifests
+    let actorManifest: PublicKeyManifestV1 | undefined
+    if (manifests instanceof Map) {
+      actorManifest = manifests.get(ev.actorIdentity) ?? manifests.get(actorLower)
+    } else if (manifests && typeof manifests === 'object') {
+      if (Object.prototype.hasOwnProperty.call(manifests, ev.actorIdentity)) {
+        actorManifest = manifests[ev.actorIdentity]
+      } else if (Object.prototype.hasOwnProperty.call(manifests, actorLower)) {
+        actorManifest = manifests[actorLower]
+      } else {
+        actorManifest = Object.entries(manifests).find(([k]) => k.toLowerCase() === actorLower)?.[1]
+      }
+    }
 
     const sigCheck = await verifyEntityPqSig({
       sig: ev.actorSignature,

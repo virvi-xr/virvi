@@ -5,12 +5,14 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   canonicalJson,
+  computePqKeyFingerprint,
   computeProofChallengeV1,
   decodeProofFragment,
   derToRawEcdsa,
   encodeProofFragment,
   rawEcdsaToDer,
   sha384Hex,
+  verifyPqBytes,
   verifyProof,
   type PublicKeyManifestV1,
   type VirviProofV1,
@@ -345,5 +347,25 @@ describe('@virvixr/proof-verify offline verifier (LIV-269)', () => {
     expect(() => base64UrlToBytes('AAAAA')).toThrow(/Invalid base64url/)
     expect(Array.from(base64UrlToBytes(''))).toEqual([])
     expect(Array.from(base64UrlToBytes('AQ'))).toEqual([1])
+  })
+
+  it('fails closed on non-finite nowSeconds/clockSkewSeconds and unknown PQ algorithms', async () => {
+    const { proof, manifest, now } = await makeSignedVector()
+    for (const opts of [
+      { manifest, nowSeconds: Number.NaN },
+      { manifest, nowSeconds: Number.POSITIVE_INFINITY },
+      { manifest, nowSeconds: now + 5, clockSkewSeconds: Number.NaN },
+      { manifest, nowSeconds: now + 5, clockSkewSeconds: Number.POSITIVE_INFINITY },
+      { manifest, nowSeconds: now + 5, clockSkewSeconds: -1 },
+    ]) {
+      const res = await verifyProof(proof, opts)
+      expect(res.overallStatus).toBe('invalid')
+      expect(res.errorCode).toBe('SCHEMA_INVALID')
+    }
+
+    // Runtime PQ primitive guards
+    expect(verifyPqBytes('UNKNOWN-ALG' as any, new Uint8Array(1), new Uint8Array(1), new Uint8Array(1))).toBe(false)
+    expect(verifyPqBytes('ML-DSA-65', 'not-bytes' as any, new Uint8Array(1), new Uint8Array(1))).toBe(false)
+    await expect(computePqKeyFingerprint('UNKNOWN-ALG' as any, 'AAAA')).rejects.toThrow(/Unsupported PQ algorithm/)
   })
 })

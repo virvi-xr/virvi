@@ -570,12 +570,14 @@ function isValidPqSignatureShape(sig: unknown): sig is GuardianPqSignature {
   const s = sig as Record<string, unknown>
   return (
     typeof s.credentialId === 'string' &&
-    s.credentialId.length > 0 &&
+    s.credentialId.trim().length > 0 &&
+    s.credentialId.length <= 256 &&
     isAllowedPqAlgorithm(s.algorithm) &&
     typeof s.keyFingerprint === 'string' &&
     SHA384_HEX_RE.test(s.keyFingerprint) &&
     typeof s.signature === 'string' &&
-    s.signature.length > 0
+    s.signature.length > 0 &&
+    s.signature.length <= 16_384
   )
 }
 
@@ -601,6 +603,18 @@ async function verifyPqSignatureAgainstManifestOrPinned(params: {
   let pubKeyBase64Url: string | null = null
 
   if (manifest) {
+    if (
+      !manifest.identity ||
+      typeof manifest.identity.urn !== 'string' ||
+      typeof manifest.identity.genesisFingerprint !== 'string' ||
+      !Array.isArray(manifest.credentials)
+    ) {
+      return {
+        ok: false,
+        code: kind === 'subject' ? 'SUBJECT_MANIFEST_MISMATCH' : 'GUARDIAN_MANIFEST_MISMATCH',
+        message: `${kind} manifest is malformed`,
+      }
+    }
     if (manifest.identity.urn.toLowerCase() !== expectedIdentityUrn.toLowerCase()) {
       return {
         ok: false,
@@ -676,7 +690,16 @@ async function verifyPqSignatureAgainstManifestOrPinned(params: {
     }
   }
 
-  const derivedFp = await computePqKeyFingerprint(sig.algorithm, pubKeyBase64Url)
+  let derivedFp: string
+  try {
+    derivedFp = await computePqKeyFingerprint(sig.algorithm, pubKeyBase64Url)
+  } catch {
+    return {
+      ok: false,
+      code: kind === 'subject' ? 'SUBJECT_SIGNATURE_INVALID' : 'GUARDIAN_SIGNATURE_INVALID',
+      message: `Malformed or wrong-length ${kind} PQ public key`,
+    }
+  }
   if (!constantTimeEqual(utf8Encode(derivedFp), utf8Encode(sig.keyFingerprint.toLowerCase()))) {
     return {
       ok: false,
@@ -797,12 +820,13 @@ function getGuardianManifest(
   manifests: VerifyGuardianRecoveryOptions['guardianManifests'],
   urn: string,
 ): PublicKeyManifestV1 | undefined {
+  if (!manifests || typeof manifests !== 'object') return undefined
   const lower = urn.toLowerCase()
   if (manifests instanceof Map) {
     return manifests.get(urn) ?? manifests.get(lower)
   }
-  if (manifests[urn]) return manifests[urn]
-  if (manifests[lower]) return manifests[lower]
+  if (Object.prototype.hasOwnProperty.call(manifests, urn)) return manifests[urn]
+  if (Object.prototype.hasOwnProperty.call(manifests, lower)) return manifests[lower]
   for (const [k, v] of Object.entries(manifests)) {
     if (k.toLowerCase() === lower) return v
   }
@@ -840,6 +864,28 @@ export async function verifyGuardianRecoveryQuorum(
   approvals: unknown[],
   options: VerifyGuardianRecoveryOptions,
 ): Promise<GuardianRecoveryQuorumResult> {
+  if (!Array.isArray(approvals)) {
+    return makeQuorumResult({
+      status: 'invalid',
+      errorCode: 'SCHEMA_INVALID',
+      errorMessage: 'Guardian approvals must be an array',
+      headline: 'Invalid guardian recovery inputs (SCHEMA_INVALID)',
+    })
+  }
+  if (
+    !options ||
+    !options.proposedCredential ||
+    typeof options.proposedCredential.keyFingerprint !== 'string' ||
+    typeof options.proposedCredential.credentialId !== 'string' ||
+    typeof options.proposedCredential.algorithm !== 'string'
+  ) {
+    return makeQuorumResult({
+      status: 'invalid',
+      errorCode: 'SCHEMA_INVALID',
+      errorMessage: 'proposedCredential must be provided with credentialId, algorithm, and keyFingerprint',
+      headline: 'Invalid guardian recovery inputs (SCHEMA_INVALID)',
+    })
+  }
   const setValidated = validateGuardianSetClaims(guardianSet)
   if (!setValidated.ok) {
     return makeQuorumResult({
@@ -859,7 +905,10 @@ export async function verifyGuardianRecoveryQuorum(
       headline: 'Invalid guardian set (SCHEMA_INVALID)',
     })
   }
-  if (options.minPolicyVersion !== undefined && setClaims.policyVersion < options.minPolicyVersion) {
+  if (
+    options.minPolicyVersion !== undefined &&
+    (!Number.isInteger(options.minPolicyVersion) || setClaims.policyVersion < options.minPolicyVersion)
+  ) {
     return makeQuorumResult({
       status: 'invalid',
       errorCode: 'POLICY_VERSION_STALE',
@@ -896,6 +945,17 @@ export async function verifyGuardianRecoveryQuorum(
 
   const now = options.nowSeconds ?? Math.floor(Date.now() / 1000)
   const skew = options.clockSkewSeconds ?? 60
+  if (!Number.isFinite(now) || !Number.isFinite(skew) || skew < 0) {
+    return makeQuorumResult({
+      status: 'invalid',
+      errorCode: 'SCHEMA_INVALID',
+      errorMessage: 'nowSeconds must be finite and clockSkewSeconds must be a non-negative finite number',
+      headline: 'Invalid verification clock options (SCHEMA_INVALID)',
+      guardianSetHash,
+      threshold: setClaims.threshold,
+      totalGuardians: setClaims.guardians.length,
+    })
+  }
 
   // 1. Check owner objections FIRST — a single valid active-credential objection vetoes recovery unconditionally
   if (options.objections && options.objections.length > 0) {

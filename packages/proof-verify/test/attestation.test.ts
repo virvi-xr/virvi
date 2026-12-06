@@ -341,5 +341,25 @@ describe('Virvi Proof Phase 2 — Community Peer Attestations (LIV-274)', () => 
     })
     expect(strictReject.valid).toBe(false)
     expect(strictReject.errorCode).toBe('ATTESTER_CREDENTIAL_REVOKED_AFTER_ISSUE')
+
+    // Non-finite/negative clock options fail closed instead of bypassing expiration
+    expect(
+      (await verifyPeerAttestation(attestation, { attesterManifest: attester.manifest, nowSeconds: Number.NaN })).errorCode,
+    ).toBe('SCHEMA_INVALID')
+    expect(
+      (await verifyPeerAttestation(attestation, { attesterManifest: attester.manifest, nowSeconds: NOW + 5000, clockSkewSeconds: Number.POSITIVE_INFINITY })).errorCode,
+    ).toBe('SCHEMA_INVALID')
+
+    // Malformed publicKeyRaw in manifest returns fail-closed result instead of throwing uncaught Error
+    const brokenKeyManifest: PublicKeyManifestV1 = {
+      ...attester.manifest,
+      credentials: [{ ...attester.manifest.credentials[0]!, publicKeyRaw: 'AAAA' }],
+    }
+    const brokenKeyRes = await verifyPeerAttestation(attestation, {
+      attesterManifest: brokenKeyManifest,
+      nowSeconds: NOW + 10,
+    })
+    expect(brokenKeyRes.valid).toBe(false)
+    expect(brokenKeyRes.errorCode).toBe('ATTESTER_SIGNATURE_INVALID')
   })
 })

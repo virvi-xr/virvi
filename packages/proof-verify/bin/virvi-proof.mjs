@@ -40,7 +40,7 @@ Usage:
 }
 
 function parseArgs(argv) {
-  const flags = {}
+  const flags = Object.create(null)
   const positionals = []
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
@@ -116,6 +116,7 @@ async function cmdKeygen(flags) {
     }
   } finally {
     zeroizeBytes(kp.secretKey)
+    zeroizeBytes(kp.seed)
   }
 }
 
