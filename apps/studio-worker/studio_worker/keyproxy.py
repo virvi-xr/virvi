@@ -13,14 +13,13 @@ $KEYPROXY_STATE_DIR/limit and stops the run past its ceiling; once the total rea
 So an agent that calls the proxy directly, outside its CLI's own reporting, still spends against its job's ceiling.
 The directory belongs to the keyproxy user (the agent can't read or write it); root writes the limit.
 """
-import gzip
-import math
 import http.client
 import json
+import math
 import os
-import zlib
 import sys
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -43,7 +42,19 @@ PRICES = Path(__file__).parent / 'prices.json'
 FALLBACK_ROW = {'anthropic': 'claude-opus-5-5', 'openai': 'gpt-6.1-sol', 'xai': 'grok-4.7'}
 # A response's text kept to look for usage in (a non-streamed one); past this it is estimated
 BODY_KEEP = 4 * 1024 * 1024
+# Hard cap on any request body (raw or decompressed) so an agent cannot OOM the proxy with a huge body or zip bomb
+MAX_REQUEST_BODY = 64 * 1024 * 1024
+# Hard cap on concurrent metered upstream requests so a parallel burst cannot multiply a run's cost ceiling
+MAX_INFLIGHT_POSTS = 8
 BYTES_PER_TOKEN = 4
+
+
+class BodyTooLarge(Exception):
+    """Raised when an incoming request body exceeds MAX_REQUEST_BODY."""
+
+
+class BadRequest(Exception):
+    """Raised when an incoming request has malformed Content-Length or chunked framing."""
 
 
 def normal_usage(u: dict) -> dict[str, int]:
@@ -90,10 +101,12 @@ def usd(row: dict, usage: dict) -> float:
 class Meter:
     """The running total of what the proxy has passed, in dollars, and the limit the worker set for this run."""
 
-    def __init__(self, state_dir: str | None, table: dict | None = None):
+    def __init__(self, state_dir: str | None, table: dict | None = None, max_inflight: int = MAX_INFLIGHT_POSTS):
         self.dir = Path(state_dir) if state_dir else None
         self.table = table if table is not None else json.loads(PRICES.read_text())['models']
         self.total = 0.0
+        self.inflight = 0
+        self.max_inflight = max(1, int(max_inflight))
         self.lock = threading.Lock()
         self._write()
 
@@ -108,7 +121,27 @@ class Meter:
 
     def over(self) -> bool:
         lim = self.limit()
-        return lim is not None and self.total >= lim
+        with self.lock:
+            return lim is not None and self.total >= lim
+
+    def begin(self, initial_charge: float) -> str | None:
+        """Atomically check the run's cost ceiling and concurrency cap, then reserve an in-flight slot and initial
+        estimate before the upstream request is sent. Returns None on success, or 'limit' / 'concurrency' if refused."""
+        lim = self.limit()
+        with self.lock:
+            if lim is not None and self.total >= lim:
+                return 'limit'
+            if self.inflight >= self.max_inflight:
+                return 'concurrency'
+            self.inflight += 1
+            if initial_charge > 0:
+                self.total = max(0.0, self.total + initial_charge)
+                self._write()
+            return None
+
+    def end(self) -> None:
+        with self.lock:
+            self.inflight = max(0, self.inflight - 1)
 
     def add(self, amount: float) -> None:
         if not amount:
@@ -134,7 +167,7 @@ class Charge:
     Until a response reports usage, its request is charged at the cached-input price per 4 bytes; a response that ends
     without any is also charged its own bytes at the output price. Reported usage then replaces the estimate."""
 
-    def __init__(self, meter: Meter, provider: str, request_body: bytes, streamed: bool):
+    def __init__(self, meter: Meter, provider: str, request_body: bytes, streamed: bool, _reserved: bool = False):
         self.meter, self.provider, self.streamed = meter, provider, streamed
         self.model = None
         try:
@@ -148,7 +181,21 @@ class Charge:
         self.received = 0
         self.pending = b''
         self.body = bytearray()
-        self._settle(self._estimate(0))
+        self._reserved = _reserved
+        self._closed = False
+        if not _reserved:
+            self._settle(self._estimate(0))
+
+    @classmethod
+    def start(cls, meter: Meter, provider: str, request_body: bytes) -> tuple['Charge | None', str | None]:
+        """Atomically reserve budget and an in-flight slot before forwarding an upstream POST/PUT/PATCH."""
+        charge = cls(meter, provider, request_body, streamed=False, _reserved=True)
+        initial = charge._estimate(0)
+        refused = meter.begin(initial)
+        if refused is not None:
+            return None, refused
+        charge.charged = initial
+        return charge, None
 
     def _row(self) -> dict:
         return price_row(self.meter.table, self.provider, self.model)
@@ -189,18 +236,29 @@ class Charge:
                     pass
 
     def finish(self) -> None:
-        if not self.streamed and len(self.body) < BODY_KEEP:
-            try:
-                self._seen(json.loads(bytes(self.body).decode('utf-8')))
-            except (UnicodeDecodeError, ValueError):
-                pass
-        elif self.streamed and self.pending:
-            self.feed(b'\n')
-        if self.usage is None:
-            self._settle(self._estimate(self.received))
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if not self.streamed and len(self.body) < BODY_KEEP:
+                try:
+                    self._seen(json.loads(bytes(self.body).decode('utf-8')))
+                except (UnicodeDecodeError, ValueError):
+                    pass
+            elif self.streamed and self.pending:
+                self.feed(b'\n')
+            if self.usage is None:
+                self._settle(self._estimate(self.received))
+        finally:
+            if self._reserved:
+                self.meter.end()
 
 
 def allowed_path(path: str, rules) -> bool:
+    if not path or not path.startswith('/') or '\\' in path:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in path):
+        return False
     exact, prefixes = rules
     p = path.split('?', 1)[0]
     if '..' in p.split('/') or '//' in p or '%' in p:
@@ -226,23 +284,30 @@ def refused_xai_body(body: bytes) -> bool:
     return any(not isinstance(t, dict) or t.get('type') != 'function' for t in tools)
 
 
-def _decoded(body: bytes, encoding: str | None) -> bytes | None:
-    """The body as the provider will read it, for the search check; None for an encoding it can't read."""
+def _decoded(body: bytes, encoding: str | None, max_bytes: int = MAX_REQUEST_BODY) -> bytes | None:
+    """The body as the provider will read it, bounded to `max_bytes` so a decompression bomb cannot OOM the proxy;
+    None for an unsupported, corrupt, or oversized encoding."""
     enc = (encoding or 'identity').strip().lower()
+    if enc == 'identity':
+        return body if len(body) <= max_bytes else None
+    wbits = 16 + zlib.MAX_WBITS if enc == 'gzip' else zlib.MAX_WBITS if enc == 'deflate' else None
+    if wbits is None:
+        return None
     try:
-        if enc == 'identity':
-            return body
-        if enc == 'gzip':
-            return gzip.decompress(body)
-        if enc == 'deflate':
-            return zlib.decompress(body)
+        dec = zlib.decompressobj(wbits)
+        out = dec.decompress(body, max_bytes + 1)
+        if len(out) > max_bytes or dec.unconsumed_tail:
+            return None
+        tail = dec.flush(max_bytes + 1 - len(out))
+        if len(out) + len(tail) > max_bytes or not dec.eof:
+            return None
+        return out + tail
     except (OSError, zlib.error, EOFError):
         return None
-    return None
 
 
 def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=None, refuse_body=None,
-             meter: Meter | None = None, provider: str = 'anthropic'):
+             meter: Meter | None = None, provider: str = 'anthropic', max_body_bytes: int = MAX_REQUEST_BODY):
     up = urlsplit(upstream)
     via = urlsplit(proxy) if proxy else None
 
@@ -264,46 +329,103 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
             if 'chunked' in (self.headers.get('transfer-encoding') or '').lower():
                 out = bytearray()
                 while True:
-                    size = int(self.rfile.readline().split(b';')[0].strip() or b'0', 16)
+                    line = self.rfile.readline(65536)
+                    if not line:
+                        raise BadRequest('truncated chunk header')
+                    try:
+                        size = int(line.split(b';', 1)[0].strip() or b'0', 16)
+                    except ValueError as err:
+                        raise BadRequest('invalid chunk size') from err
+                    if size < 0:
+                        raise BadRequest('negative chunk size')
                     if size == 0:
-                        while self.rfile.readline() not in (b'\r\n', b'\n', b''):
+                        while self.rfile.readline(65536) not in (b'\r\n', b'\n', b''):
                             pass
                         return bytes(out)
-                    out += self.rfile.read(size)
-                    self.rfile.readline()
-            return self.rfile.read(int(self.headers.get('content-length') or 0))
+                    if len(out) + size > max_body_bytes:
+                        raise BodyTooLarge()
+                    remaining = size
+                    while remaining > 0:
+                        part = self.rfile.read(min(CHUNK, remaining))
+                        if not part:
+                            raise BadRequest('truncated chunk body')
+                        out += part
+                        remaining -= len(part)
+                    self.rfile.readline(65536)
+            raw_len = self.headers.get('content-length')
+            if raw_len is None or raw_len == '':
+                return b''
+            try:
+                length = int(raw_len.strip())
+            except ValueError as err:
+                raise BadRequest('invalid content-length') from err
+            if length < 0:
+                raise BadRequest('negative content-length')
+            if length > max_body_bytes:
+                raise BodyTooLarge()
+            out = bytearray()
+            remaining = length
+            while remaining > 0:
+                part = self.rfile.read(min(CHUNK, remaining))
+                if not part:
+                    raise BadRequest('truncated request body')
+                out += part
+                remaining -= len(part)
+            return bytes(out)
 
         def _refuse(self, status=403, msg=b'{"error":"the key proxy does not forward this endpoint"}'):
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(msg)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(msg)
             print(f'keyproxy: refused ({status}) {self.command} {self.path.split("?", 1)[0][:100]}', file=sys.stderr,
                   flush=True)
 
         def _forward(self):
-            body = self._body()
+            try:
+                body = self._body()
+            except BodyTooLarge:
+                self.close_connection = True
+                return self._refuse(413, b'{"error":"request body too large"}')
+            except BadRequest:
+                self.close_connection = True
+                return self._refuse(400, b'{"error":"invalid request body"}')
             if allowed is not None and not allowed_path(self.path, allowed):
                 return self._refuse()
+            encoding = self.headers.get('content-encoding')
+            plain = body
             if refuse_body is not None:  # a body it can't decode can't be checked, so it isn't forwarded
-                plain = _decoded(body, self.headers.get('content-encoding'))
-                if plain is None or refuse_body(plain):
+                decoded = _decoded(body, encoding, max_bytes=max_body_bytes)
+                if decoded is None or refuse_body(decoded):
                     return self._refuse()
-            if meter is not None and meter.over():
-                return self._refuse(429, b'{"error":{"type":"cost_ceiling","message":"this run reached its cost ceiling"}}')
+                plain = decoded
+            elif meter is not None and encoding and encoding.strip().lower() != 'identity':
+                decoded = _decoded(body, encoding, max_bytes=max_body_bytes)
+                if decoded is None:
+                    return self._refuse(400, b'{"error":"unsupported or oversized content-encoding"}')
+                plain = decoded
+            charge = None
+            if meter is not None:
+                if self.command in ('POST', 'PUT', 'PATCH'):
+                    charge, refused = Charge.start(meter, provider, plain)
+                    if refused == 'limit':
+                        return self._refuse(429, b'{"error":{"type":"cost_ceiling","message":"this run reached its cost ceiling"}}')
+                    if refused == 'concurrency':
+                        return self._refuse(429, b'{"error":{"type":"concurrency_limit","message":"too many concurrent requests"}}')
+                elif meter.over():
+                    return self._refuse(429, b'{"error":{"type":"cost_ceiling","message":"this run reached its cost ceiling"}}')
             headers = {k: v for k, v in self.headers.items() if k.lower() not in REQUEST_DROP}
             headers['Host'] = up.netloc
             headers['Accept-Encoding'] = 'identity'
             headers[header] = f'Bearer {key}' if header == 'authorization' else key
             if body or self.command in ('POST', 'PUT', 'PATCH'):
                 headers['Content-Length'] = str(len(body))
-            charge = None
             try:
                 conn = connect()
                 conn.request(self.command, (up.path.rstrip('/') + self.path) or '/', body=body or None, headers=headers)
-                if meter is not None and self.command == 'POST':
-                    charge = Charge(meter, provider, body, streamed=False)
                 resp = conn.getresponse()
             except Exception as err:  # the provider is unreachable: say so without echoing anything sent
                 if charge is not None:
@@ -312,6 +434,8 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
                 self.send_response(502)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(msg)))
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 self.wfile.write(msg)
                 return
@@ -352,9 +476,11 @@ def _handler(upstream: str, header: str, key: str, proxy: str | None, allowed=No
 
 
 def serve(port: int, upstream: str, header: str, key: str, proxy: str | None, allowed=None,
-          refuse_body=None, meter: Meter | None = None, provider: str = 'anthropic') -> ThreadingHTTPServer:
+          refuse_body=None, meter: Meter | None = None, provider: str = 'anthropic',
+          max_body_bytes: int = MAX_REQUEST_BODY) -> ThreadingHTTPServer:
     srv = ThreadingHTTPServer(('127.0.0.1', port),
-                              _handler(upstream, header, key, proxy, allowed, refuse_body, meter, provider))
+                              _handler(upstream, header, key, proxy, allowed, refuse_body, meter, provider,
+                                       max_body_bytes=max_body_bytes))
     srv.daemon_threads = True
     return srv
 

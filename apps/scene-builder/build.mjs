@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
-import { deployableFiles, extractZip, logTail, MAX_EXTRACT_BYTES, MAX_EXTRACT_FILES, resultLogHeader, whileBusy } from './lib.mjs'
+import { deployableFiles, extractZip, logTail, MAX_EXTRACT_BYTES, MAX_EXTRACT_FILES, readBoundedResponse, resultLogHeader, whileBusy } from './lib.mjs'
 
 const [step, arg] = process.argv.slice(2)
 const LOCAL = step === undefined
@@ -38,10 +38,14 @@ function env(name) {
 async function fetchSource() {
   const res = await fetch(env('BUILD_SOURCE_URL'), {
     headers: { Authorization: `Bearer ${env('BUILD_TOKEN')}` },
+    redirect: 'manual',
     signal: AbortSignal.timeout(HTTP_LIMIT_MS),
   })
-  if (!res.ok) throw new Error(`Downloading the source failed: HTTP ${res.status}`)
-  const zip = new Uint8Array(await res.arrayBuffer())
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {})
+    throw new Error(`Downloading the source failed: HTTP ${res.status}`)
+  }
+  const zip = await readBoundedResponse(res, MAX_EXTRACT_BYTES)
   say(`Downloaded the source (${zip.length} bytes)`)
   if (LOCAL) mkdirSync(SCENE)
   extractZip(zip, SCENE)
@@ -122,9 +126,10 @@ async function post(url, contentType, body, extraHeaders = {}) {
     method: 'POST',
     headers: { Authorization: `Bearer ${env('BUILD_TOKEN')}`, 'Content-Type': contentType, ...extraHeaders },
     body,
+    redirect: 'manual',
     signal: AbortSignal.timeout(HTTP_LIMIT_MS),
   })
-  await res.arrayBuffer().catch(() => {})
+  await res.body?.cancel().catch(() => {})
   return res
 }
 

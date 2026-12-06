@@ -34,6 +34,10 @@ jobs:
       - run: pnpm --filter @virvixr/proof-verify build
       - run: pnpm --filter @virvixr/proof-verify test
       - run: pnpm --filter @virvixr/sdk test
+      - run: pnpm --filter @virvixr/streaming test
+      - run: pnpm --filter @virvixr/hyperfy-app test
+      - working-directory: apps/scene-builder
+        run: npm ci && npm test
       - run: node --test scripts/*.test.mjs
       - run: pnpm --filter @virvixr/web typecheck
       - run: pnpm --filter @virvixr/server typecheck

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, exist
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { zipSync, strToU8, Zip, ZipPassThrough } from 'fflate'
-import { deployableFiles, logTail, safeEntryPath, extractZip, resultLogHeader, whileBusy, LOG_LIMIT, HEADER_LOG_LIMIT, MAX_EXTRACT_FILES, MAX_EXTRACT_BYTES } from '../lib.mjs'
+import { deployableFiles, logTail, safeEntryPath, extractZip, readBoundedResponse, resultLogHeader, whileBusy, LOG_LIMIT, HEADER_LOG_LIMIT, MAX_EXTRACT_FILES, MAX_EXTRACT_BYTES } from '../lib.mjs'
 
 function scene(files) {
   const root = mkdtempSync(join(tmpdir(), 'scene-builder-'))
@@ -267,4 +267,35 @@ test('whileBusy retries a 503 (Virvi busy with other imports) and stops at anyth
   calls = 0
   assert.equal((await whileBusy(async () => { calls++; return { status: 503 } }, { tries: 3, waitMs: 1, sleep })).status, 503)
   assert.equal(calls, 3)
+})
+
+test('readBoundedResponse reads payloads within limit and rejects oversized Content-Length or streams', async () => {
+  const ok = new Response(new Uint8Array([1, 2, 3, 4]))
+  assert.deepEqual(await readBoundedResponse(ok, 4), new Uint8Array([1, 2, 3, 4]))
+
+  // Oversized Content-Length rejected up front without reading stream
+  let readCalled = false
+  const fakeHeaderRes = {
+    headers: new Headers({ 'content-length': '100' }),
+    body: {
+      cancel: async () => {},
+      getReader: () => { readCalled = true; throw new Error('should not read') },
+    },
+  }
+  await assert.rejects(() => readBoundedResponse(fakeHeaderRes, 16), /exceeds 16 bytes/)
+  assert.equal(readCalled, false)
+
+  // Oversized streamed body with no Content-Length rejected mid-stream and cancelled
+  let cancelled = false
+  let pulled = 0
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulled++
+      controller.enqueue(new Uint8Array(10))
+    },
+    cancel() { cancelled = true },
+  })
+  await assert.rejects(() => readBoundedResponse(new Response(stream), 15), /exceeds 15 bytes/)
+  assert.equal(cancelled, true)
+  assert.ok(pulled <= 3)
 })

@@ -181,6 +181,47 @@ export function extractZip(data, root, { maxFiles = MAX_EXTRACT_FILES, maxBytes 
 }
 
 /**
+ * Reads a Fetch `Response` into a `Uint8Array`, refusing payloads larger than `maxBytes` before buffering them in full.
+ */
+export async function readBoundedResponse(res, maxBytes = MAX_EXTRACT_BYTES) {
+  const declared = Number(res.headers?.get?.('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel?.().catch(() => {})
+    throw new Error(`Response exceeds ${maxBytes} bytes`)
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader()
+    const chunks = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value)
+        total += chunk.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new Error(`Response exceeds ${maxBytes} bytes`)
+        }
+        chunks.push(chunk)
+      }
+    } finally {
+      reader.releaseLock?.()
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const c of chunks) {
+      out.set(c, offset)
+      offset += c.byteLength
+    }
+    return out
+  }
+  const buf = new Uint8Array(await res.arrayBuffer())
+  if (buf.byteLength > maxBytes) throw new Error(`Response exceeds ${maxBytes} bytes`)
+  return buf
+}
+
+/**
  * Sends with `send()` again while Virvi answers 503 (it is busy with other imports and refused before reading the
  * body), up to `tries` times, `waitMs` apart. Any other answer, or the last one, is returned as it is.
  */
