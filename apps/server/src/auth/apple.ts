@@ -37,21 +37,31 @@ export class AppleUnknownKeyError extends Error {
 export function verifyAppleIdToken(idToken: string, jwks: AppleJwks, nowMs = Date.now()): AppleIdentity {
   const parts = idToken.split('.')
   if (parts.length !== 3) throw new Error('malformed id_token')
-  let header: { alg?: string; kid?: string }
-  let claims: Record<string, unknown>
+  let rawHeader: unknown
+  let rawClaims: unknown
   try {
-    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString())
-    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString())
+    rawHeader = JSON.parse(Buffer.from(parts[0], 'base64url').toString())
+    rawClaims = JSON.parse(Buffer.from(parts[1], 'base64url').toString())
   } catch { throw new Error('malformed id_token') }
+  if (!rawHeader || typeof rawHeader !== 'object' || Array.isArray(rawHeader) || !rawClaims || typeof rawClaims !== 'object' || Array.isArray(rawClaims)) {
+    throw new Error('malformed id_token')
+  }
+  const header = rawHeader as { alg?: unknown; kid?: unknown }
+  const claims = rawClaims as Record<string, unknown>
   if (header.alg !== 'RS256' && header.alg !== 'ES256') throw new Error('unsupported id_token algorithm')
-  const jwk = jwks.keys.find((k) => k.kid === header.kid && (!k.alg || k.alg === header.alg))
+  if (typeof header.kid !== 'string' || !header.kid) throw new Error('malformed id_token')
+  const expectedKty = header.alg === 'RS256' ? 'RSA' : 'EC'
+  const jwk = jwks.keys.find((k) => k.kid === header.kid && k.kty === expectedKty && (!k.alg || k.alg === header.alg))
   if (!jwk) throw new AppleUnknownKeyError()
   const key = crypto.createPublicKey({ key: jwk as crypto.JsonWebKey, format: 'jwk' })
   const ok = crypto.verify('sha256', Buffer.from(`${parts[0]}.${parts[1]}`), header.alg === 'ES256' ? { key, dsaEncoding: 'ieee-p1363' } : key, Buffer.from(parts[2], 'base64url'))
   if (!ok) throw new Error('bad id_token signature')
   if (claims.iss !== APPLE_ISSUER) throw new Error('wrong id_token issuer')
   if (!config.appleSigninServiceId || claims.aud !== config.appleSigninServiceId) throw new Error('wrong id_token audience')
-  if (typeof claims.exp !== 'number' || claims.exp <= nowMs / 1000) throw new Error('id_token expired')
+  if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) || claims.exp <= nowMs / 1000) throw new Error('id_token expired')
+  if (claims.nbf !== undefined && (typeof claims.nbf !== 'number' || !Number.isFinite(claims.nbf) || claims.nbf > nowMs / 1000 + 60)) {
+    throw new Error('id_token not yet valid')
+  }
   if (typeof claims.sub !== 'string' || !claims.sub) throw new Error('id_token has no subject')
   const email = typeof claims.email === 'string' && claims.email ? claims.email : null
   // Apple only returns addresses it has verified, relay addresses included
@@ -77,7 +87,7 @@ const clientSecret = () => buildAppleClientSecret({
 export const appleClient = {
   /** Apple's current keys, from the network. */
   async downloadJwks(): Promise<AppleJwks> {
-    const res = await fetch(APPLE_KEYS_URL, { signal: AbortSignal.timeout(10_000) })
+    const res = await fetch(APPLE_KEYS_URL, { redirect: 'error', signal: AbortSignal.timeout(10_000) })
     if (!res.ok) throw new Error(`Apple keys request failed (${res.status})`)
     const jwks = (await res.json()) as AppleJwks
     if (!Array.isArray(jwks?.keys)) throw new Error('Apple keys response malformed')
@@ -99,7 +109,7 @@ export const appleClient = {
       grant_type: 'authorization_code',
       redirect_uri: redirectUri,
     })
-    const res = await fetch(APPLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(10_000) })
+    const res = await fetch(APPLE_TOKEN_URL, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(10_000) })
     if (!res.ok) throw new Error(`Apple token request failed (${res.status})`)
     const json = (await res.json()) as { id_token?: string; refresh_token?: string }
     if (!json.id_token) throw new Error('Apple token response had no id_token')
@@ -110,7 +120,7 @@ export const appleClient = {
     const body = new URLSearchParams({
       client_id: config.appleSigninServiceId!, client_secret: clientSecret(), token: refreshToken, token_type_hint: 'refresh_token',
     })
-    const res = await fetch(APPLE_REVOKE_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(10_000) })
+    const res = await fetch(APPLE_REVOKE_URL, { method: 'POST', redirect: 'error', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(10_000) })
     if (!res.ok) throw new Error(`Apple revoke failed (${res.status})`)
   },
 }

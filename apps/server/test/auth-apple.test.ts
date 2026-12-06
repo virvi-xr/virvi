@@ -45,6 +45,11 @@ describe('verifyAppleIdToken', () => {
     expect(() => verifyAppleIdToken(`${t[0]}.${b64(good({ sub: 'someone-else' }))}.${t[2]}`, JWKS, NOW)).toThrow()
     expect(() => verifyAppleIdToken(sign(good()), { keys: [] }, NOW)).toThrow()
     expect(() => verifyAppleIdToken('garbage', JWKS, NOW)).toThrow()
+    // Null JSON header/claims, missing kid, kty/alg mismatch, and future nbf
+    expect(() => verifyAppleIdToken(`${b64(Buffer.from('null'))}.${b64(good())}.sig`, JWKS, NOW)).toThrow('malformed id_token')
+    expect(() => verifyAppleIdToken(`${b64({ alg: 'RS256' })}.${b64(good())}.sig`, { keys: [{ ...rsa.publicKey.export({ format: 'jwk' }), alg: 'RS256' }] }, NOW)).toThrow('malformed id_token')
+    expect(() => verifyAppleIdToken(`${b64({ alg: 'RS256', kid: 'ec1' })}.${b64(good())}.sig`, { keys: [{ ...ec.publicKey.export({ format: 'jwk' }), kid: 'ec1' }] }, NOW)).toThrow('unknown signing key')
+    expect(() => verifyAppleIdToken(sign(good({ nbf: NOW / 1000 + 300 })), JWKS, NOW)).toThrow('id_token not yet valid')
   })
 })
 

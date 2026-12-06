@@ -105,5 +105,18 @@ describe('OAuth for MCP clients', () => {
     expect(redirectAllowed('https://a.example/cb#frag')).toBe(false)
     expect(redirectAllowed('https://user:pass@claude.ai/cb')).toBe(false)
     expect(redirectAllowed('http://user@localhost:6274/cb')).toBe(false)
+    expect(redirectAllowed('https://claude.ai/cb\r\nX-Injected: 1')).toBe(false)
+    expect(redirectAllowed('https://claude.ai/cb\tfoo')).toBe(false)
+  })
+
+  it('rejects duplicate form parameters on /oauth/token (RFC 6749 §3.2)', async () => {
+    const dup = await app.inject({
+      method: 'POST',
+      url: '/oauth/token',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: 'grant_type=authorization_code&client_id=a&client_id=b&code=x&code_verifier=' + 'v'.repeat(43) + '&redirect_uri=' + encodeURIComponent(REDIRECT),
+    })
+    expect(dup.statusCode).toBe(400)
+    expect(dup.json().error).toBe('invalid_request')
   })
 })

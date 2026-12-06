@@ -115,7 +115,12 @@ function tlv(buf: Buffer, at: number): Tlv {
 }
 function children(buf: Buffer, parent: Tlv): Tlv[] {
   const out: Tlv[] = []
-  for (let at = parent.start; at < parent.end; at = out[out.length - 1].end) out.push(tlv(buf, at))
+  for (let at = parent.start; at < parent.end; ) {
+    const child = tlv(buf, at)
+    if (child.end > parent.end) throw new Error('der: child exceeds parent')
+    out.push(child)
+    at = child.end
+  }
   return out
 }
 
@@ -163,7 +168,7 @@ export function verifyAttestation(keyId: string, attestation: Buffer, clientData
   const id = keyIdBytes(keyId)
   if (!id) throw new Error('bad key id')
   const obj = decodeCbor(attestation) as { fmt?: unknown; attStmt?: { x5c?: unknown }; authData?: unknown }
-  if (!obj || typeof obj !== 'object' || obj.fmt !== 'apple-appattest' || !isBytes(obj.authData)) throw new Error('not an App Attest object')
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.fmt !== 'apple-appattest' || !isBytes(obj.authData)) throw new Error('not an App Attest object')
   const x5c = obj.attStmt?.x5c
   if (!Array.isArray(x5c) || x5c.length !== 2 || !x5c.every(isBytes)) throw new Error('bad x5c')
 
@@ -188,7 +193,7 @@ export function verifyAttestation(keyId: string, attestation: Buffer, clientData
   const aaguid = authData.subarray(37, 53)
   if (!same(aaguid, AAGUID[s.env]) && !(s.allowDevelopment && same(aaguid, AAGUID.development))) throw new Error('aaguid')
   const credLen = authData.readUInt16BE(53)
-  if (!same(authData.subarray(55, 55 + credLen), id)) throw new Error('credential id')
+  if (55 + credLen > authData.length || !same(authData.subarray(55, 55 + credLen), id)) throw new Error('credential id')
 
   return cred.publicKey.export({ type: 'spki', format: 'pem' }).toString()
 }
@@ -231,6 +236,7 @@ export async function registerKey(userId: string, body: { keyId?: unknown; attes
  * stores with one conditional UPDATE (a replay, or two requests racing with one counter, gets 401). Returns the key id.
  */
 async function appAttestInstall(request: FastifyRequest, header: string, body: string | Buffer | undefined): Promise<string> {
+  if (header.length > 8192) throw badAssertion()
   const dot = header.indexOf('.')
   const keyId = header.slice(0, dot)
   if (dot < 1 || !keyIdBytes(keyId)) throw badAssertion()

@@ -23,7 +23,7 @@ const b64url = (buf: Buffer) => buf.toString('base64').replace(/\+/g, '-').repla
 
 /** A redirect URI a client may register: https anywhere, or http on this machine (desktop and CLI clients). */
 export function redirectAllowed(uri: unknown): uri is string {
-  if (typeof uri !== 'string' || uri.length > 500) return false
+  if (typeof uri !== 'string' || uri.length > 500 || /[\x00-\x1f\x7f]/.test(uri)) return false
   let u: URL
   try { u = new URL(uri) } catch { return false }
   if (u.hash || u.username || u.password) return false
@@ -90,6 +90,8 @@ export default async function oauthRoutes(app: FastifyInstance) {
     '/api/oauth/clients/:clientId',
     { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
+      reply.header('cache-control', 'no-store')
+      if (request.params.clientId.length > 100) return reply.status(404).send({ error: 'client_not_found' })
       const [c] = await db.select().from(oauthClients).where(eq(oauthClients.id, request.params.clientId))
       if (!c) return reply.status(404).send({ error: 'client_not_found' })
       return reply.send({ clientId: c.id, name: c.name, redirectUris: c.redirectUris })
@@ -101,7 +103,10 @@ export default async function oauthRoutes(app: FastifyInstance) {
     '/api/oauth/authorize',
     { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      if (request.user.viaApiKey || request.user.kind !== 'account' || request.user.trial) return reply.status(403).send({ error: 'account_required', message: 'Sign in to Virvi to connect an app.' })
+      const u = request.user
+      if (!u || u.viaApiKey || u.via || u.readOnlyKey || u.guest || u.kind !== 'account' || u.trial) {
+        return reply.status(403).send({ error: 'account_required', message: 'Sign in to Virvi to connect an app.' })
+      }
       const b = (request.body ?? {}) as Record<string, unknown>
       const [c] = typeof b.clientId === 'string' ? await db.select().from(oauthClients).where(eq(oauthClients.id, b.clientId)) : []
       if (!c) return reply.status(400).send({ error: 'invalid_client', message: 'That app is not registered.' })
@@ -132,10 +137,27 @@ export default async function oauthRoutes(app: FastifyInstance) {
   // The token endpoint takes form bodies (RFC 6749) as well as JSON
   await app.register(async (token) => {
     token.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 16 * 1024 }, (_req, body, done) => {
-      try { done(null, Object.fromEntries(new URLSearchParams(String(body)))) } catch (err) { done(err as Error, undefined) }
+      try {
+        const params = new URLSearchParams(String(body))
+        const parsed: Record<string, unknown> = Object.create(null)
+        for (const [k, v] of params) {
+          // RFC 6749 §3.2: parameters MUST NOT be included more than once
+          if (k in parsed) {
+            parsed.__duplicate_param = k
+            break
+          }
+          parsed[k] = v
+        }
+        done(null, parsed)
+      } catch (err) {
+        done(err as Error, undefined)
+      }
     })
     token.post('/oauth/token', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
       const b = (request.body ?? {}) as Record<string, unknown>
+      if (b.__duplicate_param !== undefined) {
+        return oauthError(reply, 400, 'invalid_request', 'Duplicate form parameters are not allowed.')
+      }
       if (b.grant_type !== 'authorization_code') return oauthError(reply, 400, 'unsupported_grant_type', 'Only authorization_code is supported.')
       const { code, code_verifier: verifier, client_id: clientId, redirect_uri: redirectUri } = b
       if (typeof code !== 'string' || typeof verifier !== 'string' || typeof clientId !== 'string' || typeof redirectUri !== 'string') {
