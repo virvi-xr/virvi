@@ -7,7 +7,7 @@ import { useApi, fileToBase64, mediaContentType, uploadErrorMessage } from '@/li
 import { ASSET_LIBRARY, MEDIA_LIBRARY } from '@/lib/libraries'
 import { MediaPicker } from '@/components/MediaPicker'
 import { useAuth } from '@/lib/auth'
-import { AD_SHAPES, type AdFormats, type ClickEvent, DCL_STREAM_CHOICE, DCL_STREAM_SRC, isDclStream } from '@virvixr/shared'
+import { AD_SHAPES, type AdFormats, type ClickEvent, DCL_STREAM_CHOICE, DCL_STREAM_SRC, isDclStream, readStereoMode, VIDEO_STEREO_HINTS, VIDEO_STEREO_LABELS, VIDEO_STEREO_MODES, type VideoStereoMode } from '@virvixr/shared'
 import { shapeLabel, offImageLabel, adModeHint, isAdsMode, adSpaceRefreshKey } from '@/lib/ads'
 import AdSpaceContent from '@/components/AdSpaceContent'
 import { useSceneRoom } from '@/lib/colyseus'
@@ -452,17 +452,36 @@ function VideoElementEditor({ element, sceneId, screens, onUpdateElement, onUpda
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <span className="text-xs text-gray-500">Off Type</span>
-        <select aria-label="Off Type" value={props.offType ?? 0}
-          onChange={e => updateProp('offType', parseInt(e.target.value))}
-          className="w-48 rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
-          {OFF_TYPES.map(t => (
-            <option key={t.value} value={t.value} disabled={offTypeLocked(t.value, trial)}>
-              {t.label}{offTypeLocked(t.value, trial) ? ' (needs a free account)' : ''}
-            </option>
-          ))}
-        </select>
+      <div className="flex flex-wrap items-start gap-4">
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-gray-500">Off Type</span>
+          <select aria-label="Off Type" value={props.offType ?? 0}
+            onChange={e => updateProp('offType', parseInt(e.target.value))}
+            className="w-48 rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
+            {OFF_TYPES.map(t => (
+              <option key={t.value} value={t.value} disabled={offTypeLocked(t.value, trial)}>
+                {t.label}{offTypeLocked(t.value, trial) ? ' (needs a free account)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-gray-500">3D Video Format (VR/AR Headsets)</span>
+          <select aria-label="3D Video Format" value={readStereoMode(props.stereoMode)}
+            onChange={e => {
+              const next = e.target.value as VideoStereoMode
+              updateProp('stereoMode', next === 'none' ? null : next)
+            }}
+            className="w-60 rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
+            {VIDEO_STEREO_MODES.map(mode => (
+              <option key={mode} value={mode}>{VIDEO_STEREO_LABELS[mode]}</option>
+            ))}
+          </select>
+          {readStereoMode(props.stereoMode) !== 'none' && (
+            <p className="text-xs text-gray-500 max-w-sm">{VIDEO_STEREO_HINTS[readStereoMode(props.stereoMode)]}</p>
+          )}
+        </div>
       </div>
 
       {offImageLabel(props.offType ?? 0) && (

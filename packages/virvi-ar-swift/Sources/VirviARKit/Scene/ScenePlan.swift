@@ -1,5 +1,8 @@
 import Foundation
 
+/// Stereoscopic 3D video layout on a screen; `.none` is standard 2D.
+public enum VideoStereoMode: String, Equatable { case none, sbs, tb }
+
 /// Port of packages/hyperfy-app/src/plan.ts: which nodes to show for a Virvi scene snapshot.
 /// The scene is untyped JSON (from JSONSerialization), so the JS `typeof` checks are mirrored by hand.
 public struct RenderItem: Equatable {
@@ -34,12 +37,15 @@ public struct RenderItem: Equatable {
     public var holdingImage: String?
     /// A scheduled screen's video, once resolved: where the show is, so every visitor sees the same moment.
     public var play: ScheduledPlay?
+    /// Stereoscopic 3D video layout for headset playback (SBS / TB); `.none` for 2D.
+    public var stereoMode: VideoStereoMode = .none
 
     public init(
         key: String, name: String, kind: Kind, src: String, loop: Bool, volume: Double, width: Double, height: Double,
         transform: MappedTransform, clickUrl: String? = nil, elementId: String = "", instanceSk: String = "",
         source: ItemTransform = ItemTransform(position: .zero, rotation: .zero, scale: .one), elementKind: String = "",
-        playlist: [String] = [], scheduled: Bool = false, holdingImage: String? = nil, play: ScheduledPlay? = nil
+        playlist: [String] = [], scheduled: Bool = false, holdingImage: String? = nil, play: ScheduledPlay? = nil,
+        stereoMode: VideoStereoMode = .none
     ) {
         self.key = key
         self.name = name
@@ -59,6 +65,7 @@ public struct RenderItem: Equatable {
         self.scheduled = scheduled
         self.holdingImage = holdingImage
         self.play = play
+        self.stereoMode = stereoMode
     }
 }
 
@@ -175,11 +182,20 @@ private func elementMedia(_ kind: RenderItem.Kind, _ el: Props) -> Media? {
     }
 }
 
+private func stereoModeOf(_ v: Any?) -> VideoStereoMode {
+    switch nonEmptyString(v) {
+    case "sbs": return .sbs
+    case "tb": return .tb
+    default: return .none
+    }
+}
+
 private func planElements(_ out: inout [RenderItem], _ elements: Any?, _ kind: RenderItem.Kind) {
     for case let el as Props in (elements as? [Any]) ?? [] {
         if isFalse(el["enabled"]) { continue }
         guard let media = elementMedia(kind, el) else { continue }
         let volume = kind == .video || kind == .audio ? (number(el["volume"]) ?? 1) : 0
+        let stereo: VideoStereoMode = media.kind == .video ? stereoModeOf(el["stereoMode"]) : .none
         for case let inst as Props in (el["instances"] as? [Any]) ?? [] {
             if isFalse(inst["enabled"]) { continue }
             let scale = vec(inst["scale"], 1)
@@ -202,7 +218,8 @@ private func planElements(_ out: inout [RenderItem], _ elements: Any?, _ kind: R
                 elementKind: kind == .audio ? "sound" : kind.rawValue,
                 playlist: media.playlist,
                 scheduled: media.scheduled,
-                holdingImage: media.holding
+                holdingImage: media.holding,
+                stereoMode: stereo
             ))
         }
     }

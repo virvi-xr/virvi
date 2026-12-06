@@ -10,6 +10,7 @@ import {
 import { Vec3, ClickEvent } from './math.js';
 import type { AdShape, AdFormats } from '../ads.js';
 import type { FrameSettings } from '../frames.js';
+import type { VideoStereoMode } from '../stereo.js';
 
 // ---------------------------------------------------------------------------
 // Generic element types
@@ -63,6 +64,8 @@ export interface VideoProperties {
   adShape?: AdShape; // defaults to '16:9'
   /** A frame around the screen (LIV-129); none when absent. */
   frame?: FrameSettings;
+  /** Stereoscopic 3D layout for VR/AR headsets ('sbs' side-by-side, 'tb' top-bottom); absent/'none' is 2D. */
+  stereoMode?: VideoStereoMode;
   /**
    * Captions (LIV-42): the caption tracks of the videos this screen plays, added by the server when it sends the scene
    * (from the media library), never saved on the element.

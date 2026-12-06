@@ -29,6 +29,7 @@ export * from './click-actions.js';
 export * from './scene-thumbnail.js'
 export * from './placements.js'
 export * from './frames.js'
+export * from './stereo.js'
 export * from './errors.js'
 export * from './raffles.js'
 export * from './beats.js'

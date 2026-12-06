@@ -72,4 +72,20 @@ final class ScenePlanTests: XCTestCase {
         XCTAssertEqual(d.update.map(\.key), ["e:2"])
         XCTAssertEqual(d.add.map(\.key), ["e:3"])
     }
+
+    func testVideoStereoMode() {
+        let sbs = planScene(["videos": [["sk": "v1", "isLive": true, "enableLiveStream": true, "liveSrc": "https://x/3d.m3u8",
+                                         "stereoMode": "sbs", "instances": [["sk": "1"]]]]])
+        XCTAssertEqual(sbs.first?.stereoMode, .sbs)
+        let tb = planScene(["videos": [["sk": "v2", "offType": 2, "playlist": ["https://x/3d.mp4"],
+                                        "stereoMode": "tb", "instances": [["sk": "1"]]]]])
+        XCTAssertEqual(tb.first?.stereoMode, .tb)
+        let offImg = planScene(["videos": [["sk": "v3", "offType": 1, "offImageSrc": "https://x/p.png",
+                                            "stereoMode": "sbs", "instances": [["sk": "1"]]]]])
+        XCTAssertEqual(offImg.first?.kind, .image)
+        XCTAssertEqual(offImg.first?.stereoMode, .none)
+        let unknown = planScene(["videos": [["sk": "v4", "isLive": true, "enableLiveStream": true, "liveSrc": "https://x/2d.m3u8",
+                                             "stereoMode": "other", "instances": [["sk": "1"]]]]])
+        XCTAssertEqual(unknown.first?.stereoMode, .none)
+    }
 }

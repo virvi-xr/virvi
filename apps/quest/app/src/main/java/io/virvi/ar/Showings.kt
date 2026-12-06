@@ -91,7 +91,7 @@ fun resolveScheduled(plan: List<RenderItem>, showings: Map<String, List<ShowingI
       if (state is ScreenState.Playing && extOf(state.item.url) in VIDEO_EXT) {
         return@mapNotNull item.copy(kind = RenderItem.Kind.VIDEO, src = state.item.url, loop = false, play = ScheduledPlay(state.itemStartsAt, state.item.duration))
       }
-      item.holdingImage?.let { item.copy(kind = RenderItem.Kind.IMAGE, src = it, loop = false, volume = 0.0, play = null) }
+      item.holdingImage?.let { item.copy(kind = RenderItem.Kind.IMAGE, src = it, loop = false, volume = 0.0, play = null, stereoMode = VideoStereoMode.NONE) }
     }
 
 /**

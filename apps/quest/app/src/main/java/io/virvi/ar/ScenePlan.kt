@@ -12,6 +12,9 @@ import kotlinx.serialization.json.doubleOrNull
  * Port of packages/hyperfy-app/src/plan.ts (by way of the Swift spike's ScenePlan.swift): which nodes to show
  * for a Virvi scene snapshot. The scene is untyped JSON, so the JS `typeof` checks are mirrored by hand.
  */
+/** Stereoscopic 3D video layout on a screen; [NONE] is standard 2D. */
+enum class VideoStereoMode { NONE, SBS, TB }
+
 data class RenderItem(
     /** "$elementSk:$instanceSk" */
     val key: String,
@@ -37,6 +40,8 @@ data class RenderItem(
     val holdingImage: String? = null,
     /** A scheduled screen's video, once resolved: where the show is, so every visitor sees the same moment. */
     val play: ScheduledPlay? = null,
+    /** Stereoscopic 3D video layout for headset playback (SBS / TB); [VideoStereoMode.NONE] for 2D. */
+    val stereoMode: VideoStereoMode = VideoStereoMode.NONE,
 ) {
   enum class Kind { VIDEO, IMAGE, MODEL, AUDIO }
 }
@@ -165,6 +170,13 @@ private fun elementMedia(kind: RenderItem.Kind, el: JsonObject): Media? =
 private fun lastPathComponent(src: String): String =
     src.split('?', '#').first().trimEnd('/').substringAfterLast('/').ifEmpty { src }
 
+private fun stereoModeOf(v: JsonElement?): VideoStereoMode =
+    when (nonEmptyString(v)) {
+      "sbs" -> VideoStereoMode.SBS
+      "tb" -> VideoStereoMode.TB
+      else -> VideoStereoMode.NONE
+    }
+
 private fun planElements(out: MutableList<RenderItem>, elements: JsonElement?, kind: RenderItem.Kind) {
   for (e in elements.arr()) {
     val el = e.obj() ?: continue
@@ -172,6 +184,7 @@ private fun planElements(out: MutableList<RenderItem>, elements: JsonElement?, k
     val media = elementMedia(kind, el) ?: continue
     val volume =
         if (kind == RenderItem.Kind.VIDEO || kind == RenderItem.Kind.AUDIO) number(el["volume"]) ?: 1.0 else 0.0
+    val stereo = if (media.kind == RenderItem.Kind.VIDEO) stereoModeOf(el["stereoMode"]) else VideoStereoMode.NONE
     for (i in el["instances"].arr()) {
       val inst = i.obj() ?: continue
       if (isFalse(inst["enabled"])) continue
@@ -191,6 +204,7 @@ private fun planElements(out: MutableList<RenderItem>, elements: JsonElement?, k
               playlist = media.playlist,
               scheduled = media.scheduled,
               holdingImage = media.holdingImage,
+              stereoMode = stereo,
           )
       )
     }

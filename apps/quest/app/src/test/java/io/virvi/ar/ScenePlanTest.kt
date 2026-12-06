@@ -77,4 +77,26 @@ class ScenePlanTest {
     assertEquals(listOf("e:2"), d.update.map { it.key })
     assertEquals(listOf("e:3"), d.add.map { it.key })
   }
+
+  @Test
+  fun videoStereoMode() {
+    fun plan(json: String) = planScene(Json.parseToJsonElement(json).jsonObject)
+    val sbs =
+        plan("""{"videos":[{"sk":"v1","isLive":true,"enableLiveStream":true,"liveSrc":"https://x/3d.m3u8","stereoMode":"sbs","instances":[{"sk":"1"}]}]}""")
+            .single()
+    assertEquals(VideoStereoMode.SBS, sbs.stereoMode)
+    val tb =
+        plan("""{"videos":[{"sk":"v2","offType":2,"playlist":["https://x/3d.mp4"],"stereoMode":"tb","instances":[{"sk":"1"}]}]}""")
+            .single()
+    assertEquals(VideoStereoMode.TB, tb.stereoMode)
+    val offImg =
+        plan("""{"videos":[{"sk":"v3","offType":1,"offImageSrc":"https://x/p.png","stereoMode":"sbs","instances":[{"sk":"1"}]}]}""")
+            .single()
+    assertEquals(RenderItem.Kind.IMAGE, offImg.kind)
+    assertEquals(VideoStereoMode.NONE, offImg.stereoMode)
+    val unknown =
+        plan("""{"videos":[{"sk":"v4","isLive":true,"enableLiveStream":true,"liveSrc":"https://x/2d.m3u8","stereoMode":"other","instances":[{"sk":"1"}]}]}""")
+            .single()
+    assertEquals(VideoStereoMode.NONE, unknown.stereoMode)
+  }
 }

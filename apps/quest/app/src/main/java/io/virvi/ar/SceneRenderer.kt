@@ -21,9 +21,11 @@ import com.meta.spatial.runtime.PanelSceneObject
 import com.meta.spatial.runtime.SceneMesh
 import com.meta.spatial.runtime.SceneObject
 import com.meta.spatial.runtime.SceneTexture
+import com.meta.spatial.runtime.StereoMode
 import com.meta.spatial.toolkit.AppSystemActivity
 import com.meta.spatial.toolkit.Box
 import com.meta.spatial.toolkit.Material
+import com.meta.spatial.toolkit.MediaPanelRenderOptions
 import com.meta.spatial.toolkit.MediaPanelSettings
 import com.meta.spatial.toolkit.Mesh
 import com.meta.spatial.toolkit.MeshCollision
@@ -393,6 +395,12 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
           prepare()
           playWhenReady = appliedMedia && !paused
         }
+    val (sdkStereo, displayW, displayH) =
+        when (item.stereoMode) {
+          VideoStereoMode.SBS -> Triple(StereoMode.LeftRight, 3840, 1080)
+          VideoStereoMode.TB -> Triple(StereoMode.UpDown, 1920, 2160)
+          VideoStereoMode.NONE -> Triple(StereoMode.None, 1280, 720)
+        }
     val id = nextPanelId++
     activity.registerPanel(
         VideoSurfacePanelRegistration(
@@ -401,7 +409,8 @@ class SceneRenderer(private val activity: AppSystemActivity) : SceneView, Builde
             settingsCreator = {
               MediaPanelSettings(
                   shape = QuadShapeOptions(width = w, height = h),
-                  display = PixelDisplayOptions(width = 1280, height = 720),
+                  display = PixelDisplayOptions(width = displayW, height = displayH),
+                  rendering = MediaPanelRenderOptions(stereoMode = sdkStereo),
               )
             },
         )

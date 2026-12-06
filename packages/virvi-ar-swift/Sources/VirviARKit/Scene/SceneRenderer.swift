@@ -192,7 +192,30 @@ public final class SceneRenderer {
     private func plane(_ item: RenderItem, material: any RealityKit.Material) -> ModelEntity {
         let w = Float(max(abs(item.width), 0.001))
         let h = Float(max(abs(item.height), 0.001))
+        if item.kind == .video, item.stereoMode != .none, let mesh = stereoFallbackPlane(width: w, height: h, mode: item.stereoMode) {
+            return ModelEntity(mesh: mesh, materials: [material])
+        }
         return ModelEntity(mesh: .generatePlane(width: w, height: h), materials: [material])
+    }
+
+    /// Crops a stereoscopic SBS/TB video frame to its left eye on 2D planes so iPhone (and visionOS before a
+    /// CameraIndexSwitch ShaderGraphMaterial is attached) shows one clean frame instead of two squished eyes.
+    private func stereoFallbackPlane(width w: Float, height h: Float, mode: VideoStereoMode) -> MeshResource? {
+        let hw = w * 0.5, hh = h * 0.5
+        let uMin: Float = 0, uMax: Float = (mode == .sbs ? 0.5 : 1.0)
+        let vMin: Float = (mode == .tb ? 0.5 : 0.0), vMax: Float = 1.0
+        var desc = MeshDescriptor(name: "virvi-stereo-plane")
+        desc.positions = MeshBuffer([
+            SIMD3<Float>(-hw, -hh, 0), SIMD3<Float>(hw, -hh, 0),
+            SIMD3<Float>(hw, hh, 0), SIMD3<Float>(-hw, hh, 0),
+        ])
+        desc.normals = MeshBuffer(Array(repeating: SIMD3<Float>(0, 0, 1), count: 4))
+        desc.textureCoordinates = MeshBuffer([
+            SIMD2<Float>(uMin, vMin), SIMD2<Float>(uMax, vMin),
+            SIMD2<Float>(uMax, vMax), SIMD2<Float>(uMin, vMax),
+        ])
+        desc.primitives = .triangles([0, 1, 2, 0, 2, 3])
+        return try? MeshResource.generate(from: [desc])
     }
 
     private func addImage(_ item: RenderItem, to group: Entity, alive: @escaping () -> Bool) {

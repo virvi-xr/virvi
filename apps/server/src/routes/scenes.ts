@@ -1,4 +1,4 @@
-import { checkClickEvent, checkFrame, checkKioskProperties, DEFAULT_PRIVACY_BUTTON, FRAMEABLE_TYPES, isCommunityRating, KIOSK_ITEMS_KEY, kioskSettings, normalizePrivacyButtonConfig, validatePrivacyButtonConfig } from '@virvixr/shared'
+import { checkClickEvent, checkFrame, checkKioskProperties, checkStereoMode, DEFAULT_PRIVACY_BUTTON, FRAMEABLE_TYPES, isCommunityRating, KIOSK_ITEMS_KEY, kioskSettings, normalizePrivacyButtonConfig, validatePrivacyButtonConfig } from '@virvixr/shared'
 import { runWidgetRules } from '../rules/rules.js'
 import { dclHudStatus, virviDeploysDcl } from '../scenes/hud-version.js'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -211,6 +211,22 @@ function tidyFrame(type: unknown, before: unknown, body: { properties?: unknown 
   if (!c.ok) return bad(c.error)
   if (c.value) p.frame = c.value
   else delete p.frame
+  return true
+}
+
+/** Stereoscopic 3D video mode ('sbs' | 'tb'): checked and tidied; 'none'/null removes the key. Video screens only. */
+function tidyStereoMode(type: unknown, before: unknown, body: { properties?: unknown } | null | undefined, reply: FastifyReply): boolean {
+  const props = body?.properties
+  if (!props || typeof props !== 'object' || Array.isArray(props) || !('stereoMode' in props)) return true
+  const p = props as Record<string, unknown>
+  const stored = before && typeof before === 'object' ? (before as Record<string, unknown>).stereoMode : undefined
+  if (canonicalJson(p.stereoMode) === canonicalJson(stored)) return true
+  const bad = (message: string) => { reply.status(400).send({ error: 'bad_stereo_mode', message }); return false }
+  const c = checkStereoMode(p.stereoMode)
+  if (!c.ok) return bad(c.error)
+  if (c.value && type !== 'video') return bad('Only video screens can use a 3D video format.')
+  if (c.value) p.stereoMode = c.value
+  else delete p.stereoMode
   return true
 }
 
@@ -725,6 +741,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       const trialRefusal = request.user.trial ? trialElementRefusal(type, properties) : null
       if (trialRefusal) return refuseTrial(request, reply, trialRefusal)
       if (!tidyFrame(type, null, request.body, reply)) return reply
+      if (!tidyStereoMode(type, null, request.body, reply)) return reply
       if (!(await tidyKiosk(request, reply, type, null, preset.sceneId))) return reply
 
       // A room-set asset gets the scene's own copy of its set (generated and uploaded before the transaction)
@@ -809,6 +826,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       const trialRefusal = request.user.trial ? trialElementChangeRefusal(element, body) : null
       if (trialRefusal) return refuseTrial(request, reply, trialRefusal)
       if (!tidyFrame(body.type ?? element.type, element.properties, body, reply)) return reply
+      if (!tidyStereoMode(body.type ?? element.type, element.properties, body, reply)) return reply
       if (!(await tidyKiosk(request, reply, body.type ?? element.type, element, element.preset.sceneId))) return reply
 
       const updates: Record<string, unknown> = { updatedAt: new Date() }

@@ -118,6 +118,7 @@ public func resolveScheduled(_ plan: [RenderItem], _ showings: [String: [Showing
         out.kind = .image
         out.src = holding
         out.loop = false
+        out.stereoMode = .none
         out.volume = 0
         out.play = nil
         return out

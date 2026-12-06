@@ -282,7 +282,7 @@ export async function backupSnapshot(sceneId: string): Promise<BackupSnapshot> {
       put(assets, 'offImage', el.offImageSrc, 'texture')
       const list = Array.isArray(el.playlist) ? el.playlist : []
       list.forEach((u, i) => put(assets, `playlist.${i}`, u, 'video'))
-      return { props: pick(el, ['isLive', 'enableLiveStream', 'offType', 'volume', 'emission', 'adShape', 'frame']), assets }
+      return { props: pick(el, ['isLive', 'enableLiveStream', 'offType', 'volume', 'emission', 'adShape', 'frame', 'stereoMode']), assets }
     })
   }
   for (const el of s.sounds) {
