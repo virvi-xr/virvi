@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, asc, eq } from 'drizzle-orm'
+import { and, asc, count, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneElements, screenShowings } from '../db/schema.js'
 import { authenticate, type AuthUser } from '../middleware/auth.js'
@@ -14,15 +14,16 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NEW_ID = '00000000-0000-0000-0000-000000000000'
+const MAX_SHOWINGS_PER_SCREEN = 200
 
-type Screen = { id: string; type: string; presetId: string; clonedFromId: string | null; preset: { sceneId: string } }
+type Screen = { id: string; type: string; presetId: string; clonedFromId: string | null; preset: { sceneId: string; scene?: { deletedAt: Date | null } | null } }
 
 /** The screen, when the user may manage its showings (edit its playlist); null when it's gone, 'forbidden' otherwise. */
 export async function manageableScreen(user: AuthUser, elementId: string): Promise<Screen | null | 'forbidden'> {
   const el = UUID_RE.test(elementId)
-    ? await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: { columns: { sceneId: true } } } })
+    ? await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: { columns: { sceneId: true }, with: { scene: { columns: { deletedAt: true } } } } } })
     : undefined
-  if (!el) return null
+  if (!el || el.preset.scene?.deletedAt) return null
   const access = await getSceneAccess(actorFromClaims(user), el.preset.sceneId)
   return canWriteElement(access, el, { propertyKeys: ['playlist'], fieldKeys: [] }) ? el : 'forbidden'
 }
@@ -102,6 +103,10 @@ export default async function showingRoutes(app: FastifyInstance) {
     if (!screen) return reply
     try {
       const row = await locked(screen.id, async (tx) => {
+        const [{ n }] = await tx.select({ n: count() }).from(screenShowings).where(eq(screenShowings.elementId, screen.id))
+        if (Number(n) >= MAX_SHOWINGS_PER_SCREEN) {
+          throw new ShowingError(409, 'too_many_showings', `A screen can have up to ${MAX_SHOWINGS_PER_SCREEN} showings.`)
+        }
         const values = await prepare(screen.preset.sceneId, screen.id, (request.body ?? {}) as Record<string, unknown>, undefined, tx)
         return (await tx.insert(screenShowings).values({ ...values, sceneId: screen.preset.sceneId, elementId: screen.id, createdBy: request.user.id }).returning())[0]
       })

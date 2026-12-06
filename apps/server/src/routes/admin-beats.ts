@@ -32,6 +32,10 @@ export default async function adminBeatRoutes(app: FastifyInstance) {
   })
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', requireAdmin)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   app.get('/api/admin/beats', async (_request, reply) => {
     const chains: Array<{

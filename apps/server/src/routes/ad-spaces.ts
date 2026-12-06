@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import { and, asc, eq, or } from 'drizzle-orm'
+import { and, asc, eq, isNull, or } from 'drizzle-orm'
 import { AD_CONTENT_DEFAULT } from '@virvixr/shared'
 import type { AdContent, OwnerAdSpace, OwnerAdCandidate } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { ads, adCreatives, adPlacements, adSpaceApprovals, adSpaceSettings, sceneElements, scenePresets } from '../db/schema.js'
+import { ads, adCreatives, adPlacements, adSpaceApprovals, adSpaceSettings, sceneElements, scenePresets, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
@@ -30,7 +30,11 @@ export default async function adSpacesRoutes(app: FastifyInstance) {
       const [o] = await db.select().from(sceneElements).where(eq(sceneElements.id, el.clonedFromId))
       if (o) original = o
     }
-    const [preset] = await db.select({ sceneId: scenePresets.sceneId }).from(scenePresets).where(eq(scenePresets.id, original.presetId))
+    const [preset] = await db
+      .select({ sceneId: scenePresets.sceneId })
+      .from(scenePresets)
+      .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
+      .where(and(eq(scenePresets.id, original.presetId), isNull(scenes.deletedAt)))
     if (!preset) return { status: 404, error: 'not_found' }
     const access = await getSceneAccess(actorFromClaims(request.user), preset.sceneId)
     if (!isFullAccess(access)) return { status: 403, error: 'Forbidden' }

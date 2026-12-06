@@ -12,10 +12,13 @@ import { spaceContentFor } from '../ads/content.js'
 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_AD_NAME = 200
+const MAX_CLICK_URL = 2048
+const MAX_PLACEMENTS = 500
 
 const isShape = (v: unknown): v is AdShape => AD_SHAPES.includes(v as AdShape)
 const isHttps = (v: unknown): v is string => {
-  if (typeof v !== 'string') return false
+  if (typeof v !== 'string' || v.length > MAX_CLICK_URL || /[\u0000-\u001f\u007f]/.test(v)) return false
   try { return new URL(v).protocol === 'https:' } catch { return false }
 }
 /** Parsed date, null for an explicit null, undefined when the value is not a date. */
@@ -70,6 +73,10 @@ async function toAdminAds(rows: (typeof ads.$inferSelect)[]): Promise<AdminAd[]>
 export default async function adminAdsRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', requireAdmin)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   app.get<{ Querystring: { review?: string } }>('/api/admin/ads', async (request, reply) => {
     const pending = request.query.review === 'pending'
@@ -87,8 +94,8 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
       .from(sceneElements)
       .innerJoin(scenePresets, eq(scenePresets.id, sceneElements.presetId))
       .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
-      // booking clones take their original's placements, so only originals are listed
-      .where(and(inArray(sceneElements.type, ['ad_space', 'video']), isNull(sceneElements.clonedFromId)))
+      // booking clones take their original's placements, so only originals in active scenes are listed
+      .where(and(inArray(sceneElements.type, ['ad_space', 'video']), isNull(sceneElements.clonedFromId), isNull(scenes.deletedAt)))
       .orderBy(asc(scenes.name), asc(scenePresets.name), asc(sceneElements.name))
     const capable = rows.filter(isAdCapable)
     const contentById = await spaceContentFor(capable.map((r) => r.id))
@@ -106,7 +113,7 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { name?: unknown; kind?: unknown; clickUrl?: unknown; startsAt?: unknown; endsAt?: unknown } }>('/api/admin/ads', async (request, reply) => {
     const { name, kind, clickUrl, startsAt, endsAt } = request.body ?? {}
-    if (typeof name !== 'string' || !name.trim()) return reply.status(400).send({ error: 'name is required' })
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > MAX_AD_NAME) return reply.status(400).send({ error: 'name is required' })
     if (kind !== 'house' && kind !== 'partner') return reply.status(400).send({ error: 'kind must be house or partner' })
     if (!isHttps(clickUrl)) return reply.status(400).send({ error: 'click_url_must_be_https' })
     const start = startsAt === undefined ? null : parseDate(startsAt)
@@ -121,7 +128,7 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
     const b = request.body ?? {}
     const set: Partial<typeof ads.$inferInsert> = { updatedAt: new Date() }
     if (b.name !== undefined) {
-      if (typeof b.name !== 'string' || !b.name.trim()) return reply.status(400).send({ error: 'name must not be empty' })
+      if (typeof b.name !== 'string' || !b.name.trim() || b.name.trim().length > MAX_AD_NAME) return reply.status(400).send({ error: 'name must not be empty' })
       set.name = b.name.trim()
     }
     if (b.clickUrl !== undefined) {
@@ -198,7 +205,7 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
     if (!ad) return reply.status(404).send({ error: 'Ad not found' })
     if (ad.kind === 'house') return reply.status(400).send({ error: 'house_ads_go_everywhere' })
     const raw = request.body?.elementIds
-    if (!Array.isArray(raw) || !raw.every((id) => typeof id === 'string' && UUID.test(id))) {
+    if (!Array.isArray(raw) || raw.length > MAX_PLACEMENTS || !raw.every((id) => typeof id === 'string' && UUID.test(id))) {
       return reply.status(400).send({ error: 'elementIds must be an array of element ids' })
     }
     const elementIds = [...new Set(raw as string[])]
