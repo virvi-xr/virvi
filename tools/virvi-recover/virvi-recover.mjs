@@ -16,23 +16,33 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only. Copyright Livication LLC. Source: https://github.com/virvi-xr/virvi
 
-import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, mkdirSync, writeFileSync, existsSync, lstatSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** This tool's release (GitHub release virvi-recover-v<version>); bump it with every change. */
-export const TOOL_VERSION = '1.1.0'
+export const TOOL_VERSION = '1.1.1'
 export const FORMAT = 'virvi-account-export'
 export const KNOWN_VERSION = 1
+export const MAX_ZIP_ENTRIES = 10_000
+export const MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 
 export class RecoverError extends Error {
   constructor(message, exitCode = 2) { super(message); this.exitCode = exitCode }
 }
 
+/** True only for a clean relative path with no traversal, drive letter, backslash or control character. */
+export function isSafeEntryPath(name) {
+  if (typeof name !== 'string' || !name || /[\x00-\x1f\x7f\\]/.test(name)) return false
+  if (name.startsWith('/') || /^[a-zA-Z]:/.test(name)) return false
+  return !name.split('/').some((p) => p === '' || p === '.' || p === '..')
+}
+
 /** The zip's files, path to bytes. Stored and deflated entries; not ZIP64 or encrypted ones. */
-export function readZip(buf) {
+export function readZip(buf, { maxEntries = MAX_ZIP_ENTRIES, maxBytes = MAX_UNCOMPRESSED_BYTES } = {}) {
+  if (buf.length < 22) throw new RecoverError("That isn't a zip file.")
   // The end of central directory record: the last PK\x05\x06 within the final 64 KB + 22 bytes
   let eocd = -1
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_557); i--) {
@@ -42,9 +52,11 @@ export function readZip(buf) {
   const count = buf.readUInt16LE(eocd + 10)
   let p = buf.readUInt32LE(eocd + 16)
   if (count === 0xffff || p === 0xffffffff) throw new RecoverError('That zip is in ZIP64 form, which this tool does not read. Unzip it with your computer and zip it again.')
+  if (count > maxEntries) throw new RecoverError(`That zip has more than ${maxEntries} entries, which this tool refuses to read.`, 1)
   const files = new Map()
+  let totalBytes = 0
   for (let n = 0; n < count; n++) {
-    if (buf.readUInt32LE(p) !== 0x02014b50) throw new RecoverError('The zip is damaged: its file list is broken.')
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw new RecoverError('The zip is damaged: its file list is broken.')
     const flags = buf.readUInt16LE(p + 8)
     const method = buf.readUInt16LE(p + 10)
     const compressed = buf.readUInt32LE(p + 20)
@@ -53,18 +65,29 @@ export function readZip(buf) {
     const extraLen = buf.readUInt16LE(p + 30)
     const commentLen = buf.readUInt16LE(p + 32)
     const local = buf.readUInt32LE(p + 42)
+    if (p + 46 + nameLen + extraLen + commentLen > buf.length) throw new RecoverError('The zip is damaged: its file list is broken.')
     const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8')
     p += 46 + nameLen + extraLen + commentLen
     if (name.endsWith('/')) continue // a folder
+    if (files.has(name)) throw new RecoverError(`The zip lists ${name} more than once.`, 1)
     if (flags & 1) throw new RecoverError(`${name} is encrypted, which this tool does not read.`)
-    if (buf.readUInt32LE(local) !== 0x04034b50) throw new RecoverError(`The zip is damaged at ${name}.`)
+    if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw new RecoverError(`The zip is damaged at ${name}.`)
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    if (start > buf.length || start + compressed > buf.length) throw new RecoverError(`The zip is damaged at ${name}.`)
+    if (size > maxBytes - totalBytes) throw new RecoverError(`The zip exceeds this tool's ${maxBytes}-byte uncompressed limit.`, 1)
     const raw = buf.subarray(start, start + compressed)
     let bytes
     if (method === 0) bytes = raw
-    else if (method === 8) bytes = inflateRawSync(raw)
-    else throw new RecoverError(`${name} uses a compression this tool does not read (method ${method}).`)
+    else if (method === 8) {
+      try {
+        bytes = inflateRawSync(raw, { maxOutputLength: maxBytes - totalBytes })
+      } catch (err) {
+        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') throw new RecoverError(`The zip exceeds this tool's ${maxBytes}-byte uncompressed limit.`, 1)
+        throw new RecoverError(`The zip is damaged at ${name}.`)
+      }
+    } else throw new RecoverError(`${name} uses a compression this tool does not read (method ${method}).`)
     if (bytes.length !== size) throw new RecoverError(`The zip is damaged at ${name}: it isn't the size the zip says.`)
+    totalBytes += bytes.length
     files.set(name, bytes)
   }
   return files
@@ -159,12 +182,38 @@ export function attendanceOf(files, beatId) {
   return b ? parseCsv(b.toString('utf8')) : []
 }
 
-/** Unpacks into `dir`, refusing any path that would land outside it. */
+function lstatOrNull(p) {
+  try { return lstatSync(p) } catch (e) { if (e && e.code === 'ENOENT') return null; throw e }
+}
+
+/** Unpacks into `dir`, refusing any unsafe path, escape outside `dir`, or symlink traversal. */
 export function extract(files, dir) {
   const root = resolve(dir)
+  const rootStat = lstatOrNull(root)
+  if (rootStat && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
+    throw new RecoverError(`Refusing ${dir}: destination folder is not a real directory.`, 1)
+  }
+  const plan = []
   for (const [path, bytes] of files) {
+    if (!isSafeEntryPath(path)) throw new RecoverError(`Refusing ${path}: it would land outside ${root}.`, 1)
     const to = resolve(root, path)
-    if (to !== root && !to.startsWith(root + sep)) throw new RecoverError(`Refusing ${path}: it would land outside ${root}.`, 1)
+    if (!to.startsWith(root + sep)) throw new RecoverError(`Refusing ${path}: it would land outside ${root}.`, 1)
+    plan.push([path, to, bytes])
+  }
+  for (const [path, to, bytes] of plan) {
+    const parts = path.split('/')
+    let cur = root
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = resolve(cur, parts[i])
+      const st = lstatOrNull(cur)
+      if (st && (st.isSymbolicLink() || !st.isDirectory())) {
+        throw new RecoverError(`Refusing ${path}: existing path inside ${root} is not a real folder.`, 1)
+      }
+    }
+    const targetStat = lstatOrNull(to)
+    if (targetStat && (targetStat.isSymbolicLink() || !targetStat.isFile())) {
+      throw new RecoverError(`Refusing ${path}: existing target inside ${root} is not a regular file.`, 1)
+    }
     mkdirSync(dirname(to), { recursive: true })
     writeFileSync(to, bytes)
   }

@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { unzipSync, zipSync } from 'fflate'
+import { unzipSync, zipSync, Zip, ZipPassThrough } from 'fflate'
 import { db } from '../src/db/connection.js'
 import { beatClaims, beats, beatTrackingGaps, events } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
@@ -115,7 +115,44 @@ describe('virvi-recover', () => {
 
   it('never unpacks outside the folder it was given', () => {
     expect(() => extract(new Map([['../escape.txt', Buffer.from('x')]]), join(dir, 'safe'))).toThrow(/outside/)
+    expect(() => extract(new Map([['.', Buffer.from('x')]]), join(dir, 'safe'))).toThrow(/outside/)
+    expect(() => extract(new Map([['', Buffer.from('x')]]), join(dir, 'safe'))).toThrow(/outside/)
+    expect(() => extract(new Map([['a\\..\\escape.txt', Buffer.from('x')]]), join(dir, 'safe'))).toThrow(/outside/)
+    expect(() => extract(new Map([['a\x00b.txt', Buffer.from('x')]]), join(dir, 'safe'))).toThrow(/outside/)
     expect(existsSync(join(dir, 'escape.txt'))).toBe(false)
+  })
+
+  it('refuses symlink traversal, duplicate entries, and zip bombs', () => {
+    // Symlinked directory and dangling target symlink inside destination are refused
+    const dest = join(dir, 'dest')
+    mkdirSync(dest)
+    const outsideDir = join(dir, 'outside')
+    mkdirSync(outsideDir)
+    symlinkSync(outsideDir, join(dest, 'linked'))
+    expect(() => extract(new Map([['linked/pwn.txt', Buffer.from('x')]]), dest)).toThrow(/not a real folder/)
+    expect(existsSync(join(outsideDir, 'pwn.txt'))).toBe(false)
+
+    const danglingTarget = join(outsideDir, 'dangling.txt')
+    symlinkSync(danglingTarget, join(dest, 'dangling.txt'))
+    expect(() => extract(new Map([['dangling.txt', Buffer.from('x')]]), dest)).toThrow(/not a regular file/)
+    expect(existsSync(danglingTarget)).toBe(false)
+
+    // Duplicate entry names in a zip are rejected instead of silently overwritten
+    const chunks: Uint8Array[] = []
+    const dup = new Zip((err, chunk) => { if (err) throw err; chunks.push(chunk) })
+    for (const body of ['first', 'second']) {
+      const f = new ZipPassThrough('manifest.json')
+      dup.add(f)
+      f.push(new TextEncoder().encode(body), true)
+    }
+    dup.end()
+    expect(() => readZip(Buffer.concat(chunks))).toThrow(/more than once/)
+
+    // Oversized uncompressed zip (zip bomb) is rejected cleanly before exhausting memory
+    const big = Buffer.from(zipSync({ 'bomb.txt': new Uint8Array(64 * 1024).fill(65) }, { level: 9 }))
+    expect(big.length).toBeLessThan(1024)
+    expect(() => readZip(big, { maxBytes: 4096 })).toThrow(/uncompressed limit/)
+    expect(() => readZip(big, { maxEntries: 0 })).toThrow(/more than 0 entries/)
   })
 
   it('reads CSV with quotes, commas and line breaks in cells', () => {
