@@ -290,7 +290,10 @@ export default async function contractsRoutes(app: FastifyInstance) {
   })
 
   // Share access to a contract's details & distribution controls with another Virvi user
-  app.post<{ Params: { contractId: string } }>('/api/contracts/splits/:contractId/shares', pre, async (request, reply) => {
+  app.post<{ Params: { contractId: string } }>(
+    '/api/contracts/splits/:contractId/shares',
+    { ...pre, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
     if (!UUID_RE.test(request.params.contractId)) {
       return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
     }

@@ -838,4 +838,100 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
     expect(receipt).toBe(fakeReceipt)
     expect(calls).toBe(3)
   })
+
+  it('rejects control chars in split names, invalid distributor checksums, extreme formatTokenUnits decimals, and syncs renounced ownership to immutable', async () => {
+    const { formatTokenUnits, computeSplitHash, buildSplitV2Params } = await import('../src/contracts/validation.js')
+    const { MAX_AUTO_DISTRIBUTE_GAS, setContractsChainClientForTest } = await import('../src/contracts/chain-client.js')
+    const { ZeroAddress } = await import('ethers')
+
+    // 1. Auto-distribute gas cap constant is bounded
+    expect(MAX_AUTO_DISTRIBUTE_GAS).toBeLessThanOrEqual(2_000_000n)
+
+    // 2. formatTokenUnits never hangs/throws on malicious decimals (e.g. from untrusted custom ERC-20)
+    expect(formatTokenUnits(10n ** 18n, 1_000_000)).toBe('1')
+    expect(formatTokenUnits(10n ** 18n, -5)).toBe('1')
+    expect(formatTokenUnits(1_500_000n, 6, 6)).toBe('1.5')
+
+    // 3. Control chars in split name rejected
+    const badName = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'Bad\r\nSplit',
+        chain: 'polygon',
+        recipients: [
+          { address: ADDR_A, percent: '50' },
+          { address: ADDR_B, percent: '50' },
+        ],
+      },
+    })
+    expect(badName.statusCode).toBe(400)
+
+    // 4. Create & deploy a mutable split, then verify invalid distributor checksum returns 400 (not 500)
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'Mutable Check Split',
+        chain: 'polygon',
+        isMutable: true,
+        controller: { address: ADDR_A },
+        recipients: [
+          { address: ADDR_A, percent: '60' },
+          { address: ADDR_B, percent: '40' },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const id = createRes.json().contract.id
+
+    await addCredit(db, ownerId, 2000, 'topup', 'hardening-test-credit')
+    const deployRes = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/checkout`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { method: 'credit', confirmImmutable: true },
+    })
+    expect(deployRes.statusCode).toBe(200)
+
+    // Bad mixed-case checksum in distributor query param returns 400
+    const badChecksum = '0xAbCdEf0123456789abcdef0123456789AbCdEf01'
+    const badDist = await app.inject({
+      method: 'GET',
+      url: `/api/contracts/splits/${id}/chain?distributor=${badChecksum}`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })
+    expect(badDist.statusCode).toBe(400)
+
+    // 5. Syncing mutable split when on-chain owner is ZeroAddress marks split immutable
+    const nextRecipients = [
+      { address: ADDR_A, percentBps: 7000 },
+      { address: ADDR_B, percentBps: 3000 },
+    ]
+    const nextHash = computeSplitHash(buildSplitV2Params(nextRecipients, 0))
+    setContractsChainClientForTest({
+      isDeployerConfigured: () => true,
+      deployerAddress: () => ADDR_A,
+      deployImmutablePushSplit: async () => ({ contractAddress: DEPLOYED_SPLIT, txHash: '0x1', blockNumber: 1, splitHash: nextHash }),
+      getSplitBalances: async () => [],
+      getSplitHistory: async () => [],
+      readOnChainSplitHash: async () => ({ splitHash: nextHash, owner: ZeroAddress }),
+    })
+    const syncRes = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/update-split/sync`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        recipients: [
+          { address: ADDR_A, percent: '70' },
+          { address: ADDR_B, percent: '30' },
+        ],
+      },
+    })
+    expect(syncRes.statusCode).toBe(200)
+    expect(syncRes.json().contract.isMutable).toBe(false)
+    expect(syncRes.json().contract.controllerAddress).toBeNull()
+  })
 })

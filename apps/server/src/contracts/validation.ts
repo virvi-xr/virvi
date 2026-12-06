@@ -288,14 +288,16 @@ export function validateControllerConfig(raw: unknown): NormalizedControllerConf
 
 /** Formats a raw uint256 balance into a human-readable decimal string without precision loss. */
 export function formatTokenUnits(raw: bigint, decimals: number, maxFraction = 6): string {
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 18
+  const safeMaxFrac = Number.isInteger(maxFraction) && maxFraction >= 0 && maxFraction <= safeDecimals ? maxFraction : Math.min(6, safeDecimals)
   if (raw === 0n) return '0'
   const neg = raw < 0n
   const abs = neg ? -raw : raw
-  const base = 10n ** BigInt(decimals)
+  const base = 10n ** BigInt(safeDecimals)
   const whole = abs / base
   const rem = abs % base
-  if (rem === 0n) return `${neg ? '-' : ''}${whole.toString()}`
-  const fracStr = rem.toString().padStart(decimals, '0').slice(0, maxFraction).replace(/0+$/, '')
+  if (rem === 0n || safeMaxFrac === 0) return `${neg ? '-' : ''}${whole.toString()}`
+  const fracStr = rem.toString().padStart(safeDecimals, '0').slice(0, safeMaxFrac).replace(/0+$/, '')
   return fracStr ? `${neg ? '-' : ''}${whole.toString()}.${fracStr}` : `${neg ? '-' : ''}${whole.toString()}`
 }
 

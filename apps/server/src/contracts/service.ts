@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { ZeroAddress, getAddress } from 'ethers'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
@@ -434,7 +435,7 @@ export async function createDraftSplit(ownerId: string, input: CreateDraftSplitI
       : (() => { throw new ContractsError(400, 'invalid_kind', 'Contract kind must be split or waterfall.') })()
 
   const name = typeof input.name === 'string' ? input.name.trim() : ''
-  if (name.length < 2 || name.length > 120) {
+  if (name.length < 2 || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) {
     throw new ContractsError(400, 'invalid_name', `Give your ${kind === 'waterfall' ? 'waterfall' : 'split'} contract a name (2 to 120 characters).`)
   }
   const description = typeof input.description === 'string' ? input.description.trim().slice(0, 400) : ''
@@ -761,10 +762,14 @@ export async function getContractChainStateForUser(
   }
 
   const splitTuple = buildSplitV2Params(detail.recipients, detail.distributionIncentive)
-  const effectiveDistributor =
-    distributorAddress && /^0x[0-9a-fA-F]{40}$/.test(distributorAddress)
-      ? distributorAddress
-      : detail.recipients[0].address
+  let effectiveDistributor = detail.recipients[0].address
+  if (distributorAddress && /^0x[0-9a-fA-F]{40}$/.test(distributorAddress.trim())) {
+    try {
+      effectiveDistributor = getAddress(distributorAddress.trim())
+    } catch {
+      throw new ContractsError(400, 'invalid_distributor', 'Distributor address has an invalid checksum.')
+    }
+  }
 
   const client = contractsChainClient()
   const isWaterfall = detail.kind === 'waterfall' && Boolean(detail.waterfall?.address)
@@ -832,29 +837,43 @@ export async function getContractChainStateForUser(
 }
 
 export async function deleteDraftSplitForUser(contractId: string, userId: string): Promise<void> {
-  const [contract] = await db
-    .select()
-    .from(splitContracts)
-    .where(and(eq(splitContracts.id, contractId), eq(splitContracts.ownerId, userId)))
-    .limit(1)
+  await db.transaction(async (tx) => {
+    const [contract] = await tx
+      .select()
+      .from(splitContracts)
+      .where(and(eq(splitContracts.id, contractId), eq(splitContracts.ownerId, userId)))
+      .limit(1)
 
-  if (!contract) {
-    throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
-  }
-  if (contract.status === 'deployed' || contract.status === 'deploying' || contract.status === 'payment_pending') {
-    throw new ContractsError(409, 'cannot_delete_active', 'Deployed or in-progress split contracts cannot be deleted.')
-  }
+    if (!contract) {
+      throw new ContractsError(404, 'contract_not_found', 'Split contract not found.')
+    }
+    if (contract.status === 'deployed' || contract.status === 'deploying' || contract.status === 'payment_pending') {
+      throw new ContractsError(409, 'cannot_delete_active', 'Deployed or in-progress split contracts cannot be deleted.')
+    }
 
-  const [paid] = await db
-    .select({ id: splitContractPayments.id })
-    .from(splitContractPayments)
-    .where(and(eq(splitContractPayments.contractId, contract.id), eq(splitContractPayments.status, 'paid')))
-    .limit(1)
-  if (paid) {
-    throw new ContractsError(409, 'cannot_delete_paid', 'A paid split contract cannot be deleted — retry deployment instead.')
-  }
+    const [paid] = await tx
+      .select({ id: splitContractPayments.id })
+      .from(splitContractPayments)
+      .where(and(eq(splitContractPayments.contractId, contract.id), eq(splitContractPayments.status, 'paid')))
+      .limit(1)
+    if (paid) {
+      throw new ContractsError(409, 'cannot_delete_paid', 'A paid split contract cannot be deleted — retry deployment instead.')
+    }
 
-  await db.delete(splitContracts).where(eq(splitContracts.id, contract.id))
+    const deleted = await tx
+      .delete(splitContracts)
+      .where(
+        and(
+          eq(splitContracts.id, contract.id),
+          eq(splitContracts.ownerId, userId),
+          inArray(splitContracts.status, ['draft', 'failed']),
+        ),
+      )
+      .returning({ id: splitContracts.id })
+    if (deleted.length === 0) {
+      throw new ContractsError(409, 'cannot_delete_active', 'Deployed or in-progress split contracts cannot be deleted.')
+    }
+  })
 }
 
 // ── Collaborator Sharing & Beneficiary Wallet Recommendations ────────────────
@@ -1357,9 +1376,9 @@ export async function syncMutableSplitUpdateForUser(
       .update(splitContracts)
       .set({
         splitHash: expectedHash,
-        ...(onChain.owner && onChain.owner !== '0x0000000000000000000000000000000000000000'
+        ...(onChain.owner && onChain.owner !== ZeroAddress
           ? { controllerAddress: onChain.owner, controllerAddressLower: onChain.owner.toLowerCase() }
-          : {}),
+          : { isMutable: false, controllerAddress: null, controllerAddressLower: null }),
         updatedAt: now,
       })
       .where(eq(splitContracts.id, detail.id))
@@ -1468,10 +1487,14 @@ export async function getPublicSharedContract(
 
   if (detail.status === 'deployed' && detail.contractAddress) {
     const splitTuple = buildSplitV2Params(detail.recipients, detail.distributionIncentive)
-    const effectiveDistributor =
-      distributorAddress && /^0x[0-9a-fA-F]{40}$/.test(distributorAddress)
-        ? distributorAddress
-        : detail.recipients[0].address
+    let effectiveDistributor = detail.recipients[0].address
+    if (distributorAddress && /^0x[0-9a-fA-F]{40}$/.test(distributorAddress.trim())) {
+      try {
+        effectiveDistributor = getAddress(distributorAddress.trim())
+      } catch {
+        throw new ContractsError(400, 'invalid_distributor', 'Distributor address has an invalid checksum.')
+      }
+    }
     const client = contractsChainClient()
     const isWaterfall = detail.kind === 'waterfall' && Boolean(detail.waterfall?.address)
 

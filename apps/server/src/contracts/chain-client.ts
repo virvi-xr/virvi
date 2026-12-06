@@ -194,6 +194,18 @@ function getProvider(chain: SplitChain): JsonRpcProvider {
 }
 
 const GWEI = 1_000_000_000n
+/** Maximum gas limit Virvi's relayer will ever pay for a single auto-distribute tx (prevents gas-griefing drain). */
+export const MAX_AUTO_DISTRIBUTE_GAS = 1_500_000n
+
+function sanitizeTokenDecimals(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isInteger(n) && n >= 0 && n <= 36 ? n : 18
+}
+
+function sanitizeTokenLabel(raw: unknown, maxLen: number, fallback: string): string {
+  const clean = String(raw ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, maxLen)
+  return clean || fallback
+}
 
 /** Per-chain in-process serialization mutex so concurrent deployments and auto-distribute txs never collide on nonces. */
 const relayerQueues = new Map<string, Promise<unknown>>()
@@ -493,10 +505,10 @@ const defaultChainClient: ContractsChainClient = {
             erc.decimals().catch(() => 18),
           ])
           tokens.push({
-            symbol: String(sym).slice(0, 16),
-            name: String(nm).slice(0, 48),
+            symbol: sanitizeTokenLabel(sym, 16, 'TOKEN'),
+            name: sanitizeTokenLabel(nm, 48, 'Custom Token'),
             address: customAddr,
-            decimals: Number(dec) || 18,
+            decimals: sanitizeTokenDecimals(dec),
             isNative: false,
           })
         } catch {
@@ -732,10 +744,10 @@ const defaultChainClient: ContractsChainClient = {
             erc.decimals().catch(() => 18),
           ])
           candidateTokens.push({
-            symbol: String(sym).slice(0, 16),
-            name: String(nm).slice(0, 48),
+            symbol: sanitizeTokenLabel(sym, 16, 'TOKEN'),
+            name: sanitizeTokenLabel(nm, 48, 'Custom Token'),
             address: customAddr,
-            decimals: Number(dec) || 18,
+            decimals: sanitizeTokenDecimals(dec),
             isNative: false,
           })
         } catch {
@@ -985,6 +997,13 @@ const defaultChainClient: ContractsChainClient = {
     const target = getAddress(to)
     const estimated = await provider.estimateGas({ from: wallet.address, to: target, data: calldata })
     const gasLimit = (estimated * 125n) / 100n
+    if (gasLimit > MAX_AUTO_DISTRIBUTE_GAS) {
+      throw new ContractsError(
+        503,
+        'gas_limit_exceeded',
+        `Estimated gas (${gasLimit.toString()}) exceeds the auto-distribute safety cap.`,
+      )
+    }
     const feeData = await provider.getFeeData()
     const minTip = BigInt(meta.minPriorityFeeGwei) * GWEI
     const maxFeeCap = BigInt(meta.maxFeeGwei) * GWEI
