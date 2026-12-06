@@ -56,6 +56,8 @@ describe('global HTTP security headers', () => {
     const sensitiveUrls = [
       '/auth/handoff?code=secret',
       '/auth/callback?code=oauth&state=123',
+      '/reset-password?token=secret',
+      '/verify-email?token=secret',
       '/app-signed-in?code=one-time',
       '/welcome-back?code=VIP123',
       '/vip?code=VIP-ALEX-1234',
@@ -118,6 +120,10 @@ describe('global HTTP security headers', () => {
 
     // Revocable contract & vault share tokens are redacted from server access logs
     expect(redactPairingCode('/api/contracts/public/share/secretTok123')).toBe('/api/contracts/public/share/:token')
+    expect(redactPairingCode('/api/v1/auth/google/callback?code=secret&state=st')).toBe('/api/v1/auth/google/callback?:redacted')
+    expect(redactPairingCode('/api/auth/verify-email?token=secret123')).toBe('/api/auth/verify-email?token=:token')
+    expect(redactPairingCode('/reset-password?token=resetTok456&x=1')).toBe('/reset-password?token=:token&x=1')
+    expect(redactPairingCode('/verify-email?token=verTok789')).toBe('/verify-email?token=:token')
     expect(redactPairingCode('/api/v1/contracts/public/share/secretTok123')).toBe('/api/v1/contracts/public/share/:token')
     expect(redactPairingCode('/api/contracts/vaults/public/secretVaultTok456')).toBe('/api/contracts/vaults/public/:token')
     expect(redactPairingCode('/api/v1/contracts/vaults/public/secretVaultTok456')).toBe('/api/v1/contracts/vaults/public/:token')

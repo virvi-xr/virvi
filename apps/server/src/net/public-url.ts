@@ -120,6 +120,9 @@ export async function assertPublicHttpUrl(url: string, opts: PublicUrlOptions = 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new UnsafeUrlError('Only http and https URLs are allowed')
   }
+  if (parsed.username || parsed.password) {
+    throw new UnsafeUrlError('URLs with embedded credentials are not allowed')
+  }
   if (opts.allowPrivate) return parsed
 
   const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')

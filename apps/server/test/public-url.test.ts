@@ -62,6 +62,8 @@ describe('assertPublicHttpUrl', () => {
     'http://[::ffff:0:127.0.0.1]/',
     'http://[::ffff:0:10.0.0.1]/',
     'ftp://example.com/',
+    'https://user:secret@example.com/cb',
+    'https://token@example.com/cb',
     'not a url',
   ])('refuses %s', async (url) => {
     await expect(assertPublicHttpUrl(url, { lookup: pub })).rejects.toBeInstanceOf(UnsafeUrlError)

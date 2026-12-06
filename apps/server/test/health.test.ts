@@ -6,6 +6,7 @@ describe('buildApp', () => {
     const app = await testApp()
     const res = await app.inject({ method: 'GET', url: '/api/health' })
     expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
     expect(res.json().checks.postgres).toBe('ok')
     await app.close()
   })

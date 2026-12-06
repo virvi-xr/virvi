@@ -9,14 +9,24 @@
  * Callbacks that haven't re-registered in 5 minutes are cleaned up.
  */
 
-import { eq, lt, sql } from 'drizzle-orm'
+import { and, eq, isNull, lt, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { platformCallbacks } from '../db/schema.js'
+import { platformCallbacks, scenes } from '../db/schema.js'
 import { type Agent, fetch as undiciFetch } from 'undici'
 import { isUuid } from '../auth/scene-from.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent as publicAgent, type Lookup } from '../net/public-agent.js'
 import { config } from '../config.js'
+
+const PING_CONCURRENCY = 20
+
+function safeCallbackTarget(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).origin
+  } catch {
+    return '(invalid-url)'
+  }
+}
 
 /** Refuse non-public targets at send time too: DNS may have changed since registration. */
 const checkTarget = (url: string, lookup?: Lookup) =>
@@ -57,7 +67,7 @@ async function recordCallbackFailure(cb: { id: string; platform: string; callbac
     await db.delete(platformCallbacks).where(eq(platformCallbacks.id, cb.id))
     if (logRemoval) {
       console.log(
-        `[platform-hooks] Removed callback ${cb.id} after ${updated.failureCount} failures (${cb.platform} → ${cb.callbackUrl})`,
+        `[platform-hooks] Removed callback ${cb.id} after ${updated.failureCount} failures (${cb.platform} → ${safeCallbackTarget(cb.callbackUrl)})`,
       )
     }
   }
@@ -75,10 +85,12 @@ export async function dispatchPlatformCallbacks(
   if (!isUuid(sceneId)) return
   let callbacks: (typeof platformCallbacks.$inferSelect)[]
   try {
-    callbacks = await db
-      .select()
+    const rows = await db
+      .select({ cb: platformCallbacks })
       .from(platformCallbacks)
-      .where(eq(platformCallbacks.sceneId, sceneId))
+      .innerJoin(scenes, eq(scenes.id, platformCallbacks.sceneId))
+      .where(and(eq(platformCallbacks.sceneId, sceneId), isNull(scenes.deletedAt)))
+    callbacks = rows.map((r) => r.cb)
   } catch (err) {
     console.error('[platform-hooks] Error querying callbacks:', err)
     return
@@ -142,15 +154,18 @@ export async function pingAllCallbacks(): Promise<void> {
 
   const body = JSON.stringify({ action: 'ping' })
 
-  await Promise.allSettled(
-    callbacks.map(async (cb) => {
-      try {
-        await post(cb, body, defaultAgent)
-      } catch {
-        await recordCallbackFailure(cb, false)
-      }
-    }),
-  )
+  for (let i = 0; i < callbacks.length; i += PING_CONCURRENCY) {
+    const batch = callbacks.slice(i, i + PING_CONCURRENCY)
+    await Promise.allSettled(
+      batch.map(async (cb) => {
+        try {
+          await post(cb, body, defaultAgent)
+        } catch {
+          await recordCallbackFailure(cb, false)
+        }
+      }),
+    )
+  }
 }
 
 /**

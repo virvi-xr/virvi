@@ -53,6 +53,8 @@ export const WEB_CSP_HTTP = buildWebCsp(true)
 const SENSITIVE_REFERRER_PREFIXES = [
   '/auth/handoff',
   '/auth/callback',
+  '/reset-password',
+  '/verify-email',
   '/app-signed-in',
   '/welcome-back',
   '/vip',

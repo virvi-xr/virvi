@@ -143,7 +143,9 @@ export const redactPairingCode = (url: string) =>
     // the app sign-in and dashboard hand-off one-time codes, on the address the website returns them to
     .replace(/^(\/(?:app-signed-in|auth\/handoff)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
-    .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
+    .replace(/^(\/(?:api\/(?:v1\/)?auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
+    // Email verification and password reset tokens in query strings
+    .replace(/^(\/(?:api\/(?:v1\/)?auth\/verify-email|verify-email|reset-password)\/?\?(?:[^#]*&)?token=)[^&#]*/, '$1:token')
     // Virvi Proof challenge codes and short proof reference codes (LIV-270, LIV-273)
     .replace(/^(\/(?:api\/(?:v1\/)?proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
     // Revocable split-contract & creator-vault share tokens in API paths and web query strings
@@ -408,12 +410,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(webhookRoutes)
 
   // Health check
-  app.get('/api/health', async (_request, reply) => {
+  app.get('/api/health', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store')
     let postgresStatus = 'ok'
     try {
       await db.execute(sql`SELECT 1`)
     } catch (err) {
-      postgresStatus = `error: ${(err as Error).message}`
+      request.log.error(err, 'health check postgres error')
+      postgresStatus = 'error'
     }
 
     let redisStatus: string
@@ -557,6 +561,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       const id = (request.params as { id?: string }).id
       if (!id || id === 'index.html') return reply.sendFile('whats-on/index.html')
       if (id === 'index.txt') return reply.sendFile('whats-on/index.txt')
+      if (id.length > 128) return reply.sendFile('whats-on/_/index.html')
       const file = resolve(dashboardPath, 'whats-on/_/index.html')
       const event = existsSync(file) ? await publicEvent(id).catch(() => null) : null
       if (!event) return reply.sendFile('whats-on/_/index.html')
@@ -599,6 +604,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       if (h === 'index.txt') return reply.sendFile('proof/index.txt')
       if (h === 'manage') return reply.sendFile('proof/manage/index.html')
       if (h === 'verify') return reply.sendFile('proof/verify/index.html')
+      if (h.length > 64) return reply.sendFile('proof/_/index.html')
       const file = resolve(dashboardPath, 'proof/_/index.html')
       const card = existsSync(file) ? await loadProofOgCardInput(h).catch(() => null) : null
       if (!card) return reply.sendFile('proof/_/index.html')
