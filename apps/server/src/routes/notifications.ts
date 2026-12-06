@@ -7,6 +7,11 @@ import { listNotifications, markAllRead, markRead, notificationSettingsOf, setNo
 
 /** The bell: a user's own notifications. A trial has none: its list is empty and its count 0. */
 export default async function notificationRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const trial = { preHandler: [authenticate], config: { trial: true as const } }
 
   app.get('/api/notifications', trial, async (request, reply) => {

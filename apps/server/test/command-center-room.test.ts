@@ -90,6 +90,8 @@ describe('VirviCommandCenterRoom cross_world_update', () => {
     const [event] = await db.insert(events).values({ ownerId: a.id, name: 'Festival' }).returning()
     await db.insert(eventSceneLinks).values([{ eventId: event.id, sceneId: mine.id }, { eventId: event.id, sceneId: theirs.id }])
     const o = await join(url, event.id, tokenFor(a))
+    const status = await o.waitFor('command_center_status')
+    expect(status.worlds.map((w: any) => w.sceneId)).toEqual([mine.id])
     o.room.send('cross_world_update', { action: { presetId: 'x' } })
     expect((await o.waitFor('cross_world_dispatched')).targetScenes).toEqual([mine.id])
   })

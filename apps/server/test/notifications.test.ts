@@ -333,4 +333,17 @@ describe('notification settings (LIV-30)', () => {
     expect(await deleteAttendanceNotices(u.id)).toBe(2)
     expect((await db.select().from(notifications).where(eq(notifications.userId, u.id))).map((n) => n.kind)).toEqual(['scene_update'])
   })
+
+  it('sets private no-store cache headers and tolerates malformed studio notification ids without 500s', async () => {
+    const u = await createUser()
+    await db.insert(notifications).values([
+      { userId: u.id, kind: 'studio_prompts', data: { designName: 'Orphan' } },
+      { userId: u.id, kind: 'studio_invite', data: { designId: 'not-a-uuid', inviteId: 'also-bad' } },
+    ])
+    const res = await app.inject({ method: 'GET', url: '/api/notifications', headers: { authorization: `Bearer ${tokenFor(u)}` } })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('private, no-store')
+    expect(res.json().items).toHaveLength(2)
+    expect(res.json().items.every((item: any) => item.gone === true && item.open === false)).toBe(true)
+  })
 })

@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
 import { inWorldNoticeText, isInWorldNotice, notificationGroupOf, isNotificationGroup, NOTIFICATION_GROUPS, type NotificationGroupId } from '@virvixr/shared'
+import { isUuid } from '../auth/scene-from.js'
 import { publishOnBus } from '../realtime/bus.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beats, giveawayClaims, giveaways, notificationSettings, notifications, studioDesignInvites, studioDesignMembers, studioDesigns, users } from '../db/schema.js'
@@ -40,6 +41,7 @@ type Data = Record<string, unknown>
 export const NOTIFICATION_DAYS = 90
 const PAGE = 20
 const MAX_PAGE = 50
+const MAX_PROMPT_SENDERS = 50
 // Each lost race means another writer made progress, so this only has to outlast the writers that can meet at once
 const TRIES = 10
 
@@ -164,7 +166,8 @@ export async function notifyPrompt(design: { id: string; name: string }, senderI
         groupKey: `studio_prompts:${design.id}`,
         merge: (old, next) => {
           const senders = Array.isArray(old.senders) ? old.senders as string[] : []
-          return { ...next, senders: senders.includes(sender) ? senders : [...senders, sender], count: (Number(old.count) || 0) + 1 }
+          const nextSenders = senders.includes(sender) || senders.length >= MAX_PROMPT_SENDERS ? senders : [...senders, sender]
+          return { ...next, senders: nextSenders, count: (Number(old.count) || 0) + 1 }
         },
       })
     }
@@ -199,19 +202,21 @@ export async function notifyPackageReady(designId: string, categories: string[])
 
 /** The designs, out of these, the user has a role on. */
 async function designsWithRole(userId: string, designIds: string[]): Promise<Set<string>> {
-  if (!designIds.length) return new Set()
+  const valid = designIds.filter((id) => isUuid(id))
+  if (!valid.length || !isUuid(userId)) return new Set()
   const owned = await db.select({ id: studioDesigns.id }).from(studioDesigns)
-    .where(and(inArray(studioDesigns.id, designIds), eq(studioDesigns.ownerId, userId)))
+    .where(and(inArray(studioDesigns.id, valid), eq(studioDesigns.ownerId, userId)))
   const member = await db.select({ id: studioDesignMembers.designId }).from(studioDesignMembers)
-    .where(and(inArray(studioDesignMembers.designId, designIds), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt)))
+    .where(and(inArray(studioDesignMembers.designId, valid), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt)))
   return new Set([...owned.map((r) => r.id), ...member.map((r) => r.id)])
 }
 
 /** The ids of the invites still open (unanswered, unexpired). */
 async function openInvites(inviteIds: string[], now: Date): Promise<Set<string>> {
-  if (!inviteIds.length) return new Set()
+  const valid = inviteIds.filter((id) => isUuid(id))
+  if (!valid.length) return new Set()
   const rows = await db.select({ id: studioDesignInvites.id }).from(studioDesignInvites).where(and(
-    inArray(studioDesignInvites.id, inviteIds), isNull(studioDesignInvites.acceptedAt), isNull(studioDesignInvites.declinedAt),
+    inArray(studioDesignInvites.id, valid), isNull(studioDesignInvites.acceptedAt), isNull(studioDesignInvites.declinedAt),
     isNull(studioDesignInvites.cancelledAt), sql`${studioDesignInvites.expiresAt} > ${now.toISOString()}::timestamptz`,
   ))
   return new Set(rows.map((r) => r.id))
@@ -219,28 +224,30 @@ async function openInvites(inviteIds: string[], now: Date): Promise<Set<string>>
 
 /** The user's notifications, newest update first, a page before `before`; `gone` marks ones that point at nothing they can reach now, `open` an invite still waiting on an answer. */
 export async function listNotifications(userId: string, before: Date | null, limit: number, now: Date) {
+  if (!isUuid(userId)) return { items: [], more: false }
   const take = Math.min(Math.max(Math.floor(limit) || PAGE, 1), MAX_PAGE)
   const rows = await db.select().from(notifications)
     .where(and(eq(notifications.userId, userId), before ? lt(notifications.updatedAt, before) : undefined))
     .orderBy(desc(notifications.updatedAt), desc(notifications.id)).limit(take + 1)
   const page = rows.slice(0, take)
-  const dataOf = (n: typeof page[number]) => n.data as Data
-  const roles = await designsWithRole(userId, [...new Set(page.filter((n) => n.kind.startsWith('studio_')).map((n) => String(dataOf(n).designId)))])
-  const open = await openInvites(page.filter((n) => n.kind === 'studio_invite').map((n) => String(dataOf(n).inviteId)), now)
+  const dataOf = (n: typeof page[number]) => (n.data && typeof n.data === 'object' ? n.data as Data : {})
+  const roles = await designsWithRole(userId, [...new Set(page.filter((n) => n.kind.startsWith('studio_')).map((n) => String(dataOf(n).designId ?? '')))])
+  const open = await openInvites(page.filter((n) => n.kind === 'studio_invite').map((n) => String(dataOf(n).inviteId ?? '')), now)
   return {
     items: page.map((n) => ({
       id: n.id, kind: n.kind, data: n.data, createdAt: n.createdAt, updatedAt: n.updatedAt, readAt: n.readAt,
       // An invite is gone only when it is closed and I'm not on the design (an accepted one is closed but not gone)
       // A help request goes to Virvi support, who reach any design: it is never gone
       // Only Studio items point at a design; the others (scene updates, moderation) are never gone
-      gone: n.kind.startsWith('studio_') && n.kind !== 'studio_help' && !roles.has(String(dataOf(n).designId)) && (n.kind !== 'studio_invite' || !open.has(String(dataOf(n).inviteId))),
-      open: n.kind === 'studio_invite' && open.has(String(dataOf(n).inviteId)),
+      gone: n.kind.startsWith('studio_') && n.kind !== 'studio_help' && !roles.has(String(dataOf(n).designId ?? '')) && (n.kind !== 'studio_invite' || !open.has(String(dataOf(n).inviteId ?? ''))),
+      open: n.kind === 'studio_invite' && open.has(String(dataOf(n).inviteId ?? '')),
     })),
     more: rows.length > take,
   }
 }
 
 export async function unreadCount(userId: string): Promise<number> {
+  if (!isUuid(userId)) return 0
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(notifications)
     .where(and(eq(notifications.userId, userId), isNull(notifications.readAt)))
   return n
@@ -248,9 +255,10 @@ export async function unreadCount(userId: string): Promise<number> {
 
 /** Marks one of the user's notifications read; false when it isn't theirs. */
 export async function markRead(userId: string, id: string, now: Date): Promise<boolean> {
+  if (!isUuid(userId) || !isUuid(id)) return false
   const [row] = await db.select({ id: notifications.id }).from(notifications).where(and(eq(notifications.id, id), eq(notifications.userId, userId)))
   if (!row) return false
-  await db.update(notifications).set({ readAt: now }).where(and(eq(notifications.id, id), isNull(notifications.readAt)))
+  await db.update(notifications).set({ readAt: now }).where(and(eq(notifications.id, id), eq(notifications.userId, userId), isNull(notifications.readAt)))
   return true
 }
 

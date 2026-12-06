@@ -22,6 +22,15 @@ export async function accessibleSceneIds(actor: Actor, sceneIds: string[]): Prom
   return sceneIds.filter((_, i) => checks[i])
 }
 
+/** The scenes of `sceneIds` the actor can view; an event's links alone never disclose another user's scene. */
+export async function viewableSceneIds(actor: Actor, sceneIds: string[]): Promise<string[]> {
+  const checks = await Promise.all(sceneIds.map(async (id) => {
+    const { level } = await getSceneAccess(actor, id)
+    return level === 'admin' || level === 'owner' || level === 'cohost' || level === 'editor' || level === 'viewer'
+  }))
+  return sceneIds.filter((_, i) => checks[i])
+}
+
 export default async function commandCenterRoutes(app: FastifyInstance) {
   // ── Event Status ──────────────────────────────────────────────────────
   app.get(
@@ -40,13 +49,22 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       if (!event) {
         return reply.status(404).send({ error: 'Event not found' })
       }
-      if (event.ownerId !== request.user.id && !(await isAdminRequest(request))) {
+      const isAdmin = await isAdminRequest(request)
+      if (event.ownerId !== request.user.id && !isAdmin) {
         return reply.status(404).send({ error: 'Event not found' })
       }
 
-      const { worlds, aggregate } = await eventWorldsStatus(eventId)
+      const links = await db
+        .select({ sceneId: eventSceneLinks.sceneId })
+        .from(eventSceneLinks)
+        .where(eq(eventSceneLinks.eventId, eventId))
+      const actor = actorFromClaims(request.user)
+      const effectiveActor: Actor = isAdmin ? actor : actor.role === 'admin' ? { ...actor, role: 'viewer' } : actor
+      const allowedSceneIds = await viewableSceneIds(effectiveActor, links.map((l) => l.sceneId))
 
-      return reply.send({
+      const { worlds, aggregate } = await eventWorldsStatus(eventId, allowedSceneIds)
+
+      return reply.header('Cache-Control', 'private, no-store').send({
         event: {
           id: event.id,
           name: event.name,

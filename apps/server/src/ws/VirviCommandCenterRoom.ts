@@ -23,7 +23,7 @@ import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { type Actor } from '../auth/actor.js'
 import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
-import { accessibleSceneIds } from '../routes/command-center.js'
+import { accessibleSceneIds, viewableSceneIds } from '../routes/command-center.js'
 import { RelayLimiter } from './relay-limit.js'
 
 interface JoinOptions {
@@ -51,7 +51,7 @@ export class VirviCommandCenterRoom extends Room {
   }
 
   onCreate(options: JoinOptions) {
-    this.eventId = options.eventId || ''
+    this.eventId = typeof options?.eventId === 'string' ? options.eventId : ''
     console.log(`[VirviCommandCenter] Created for event ${this.eventId || 'global'}`)
 
     // ── Cross-World Update ─────────────────────────────────────────────
@@ -163,16 +163,33 @@ export class VirviCommandCenterRoom extends Room {
     if (this.clients.length === 0 || this.broadcasting) return
     this.broadcasting = true
     try {
-      const { worlds, aggregate } = this.eventId
+      const { worlds } = this.eventId
         ? await eventWorldsStatus(this.eventId)
-        : { worlds: [], aggregate: { totalVisitors: 0, worldCount: 0, deployedCount: 0 } }
+        : { worlds: [] }
+      const sceneIds = worlds.map((w) => w.sceneId)
+      const timestamp = Date.now()
 
-      this.broadcast('command_center_status', {
-        eventId: this.eventId || null,
-        worlds,
-        aggregate,
-        timestamp: Date.now(),
-      })
+      await Promise.all(
+        this.clients.map(async (client: Client) => {
+          const actor = client.auth as Actor | undefined
+          if (!actor?.userId || !actor.verified) return
+          const isAdmin = actor.role === 'admin' && (await isVirviAdmin(actor.userId))
+          const effectiveActor: Actor = isAdmin ? actor : actor.role === 'admin' ? { ...actor, role: 'viewer' } : actor
+          if (actor.role === 'admin' && !isAdmin) client.auth = effectiveActor
+          const allowed = new Set(await viewableSceneIds(effectiveActor, sceneIds))
+          const visible = worlds.filter((w) => allowed.has(w.sceneId))
+          client.send('command_center_status', {
+            eventId: this.eventId || null,
+            worlds: visible,
+            aggregate: {
+              totalVisitors: visible.reduce((sum, w) => sum + w.visitorCount, 0),
+              worldCount: visible.length,
+              deployedCount: visible.filter((w) => w.deploymentStatus === 'deployed').length,
+            },
+            timestamp,
+          })
+        }),
+      )
     } catch (err) {
       console.error('[VirviCommandCenter] Error broadcasting status:', err)
     } finally {

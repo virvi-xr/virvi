@@ -9,10 +9,11 @@
  * Callbacks that haven't re-registered in 5 minutes are cleaned up.
  */
 
-import { eq, lt, and } from 'drizzle-orm'
+import { eq, lt, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { platformCallbacks } from '../db/schema.js'
 import { type Agent, fetch as undiciFetch } from 'undici'
+import { isUuid } from '../auth/scene-from.js'
 import { assertPublicHttpUrl } from '../net/public-url.js'
 import { guardedAgent as publicAgent, type Lookup } from '../net/public-agent.js'
 import { config } from '../config.js'
@@ -46,6 +47,22 @@ async function post(cb: { callbackUrl: string }, body: string, agent: Agent, loo
   }
 }
 
+async function recordCallbackFailure(cb: { id: string; platform: string; callbackUrl: string }, logRemoval: boolean) {
+  const [updated] = await db
+    .update(platformCallbacks)
+    .set({ failureCount: sql`${platformCallbacks.failureCount} + 1` })
+    .where(eq(platformCallbacks.id, cb.id))
+    .returning({ failureCount: platformCallbacks.failureCount })
+  if (updated && updated.failureCount >= 3) {
+    await db.delete(platformCallbacks).where(eq(platformCallbacks.id, cb.id))
+    if (logRemoval) {
+      console.log(
+        `[platform-hooks] Removed callback ${cb.id} after ${updated.failureCount} failures (${cb.platform} → ${cb.callbackUrl})`,
+      )
+    }
+  }
+}
+
 /**
  * Dispatch a payload to all registered callbacks for a scene.
  * Fire-and-forget with a short timeout — does not block the caller.
@@ -55,6 +72,7 @@ export async function dispatchPlatformCallbacks(
   payload: Record<string, unknown>,
   opts: { lookup?: Lookup } = {},
 ): Promise<void> {
+  if (!isUuid(sceneId)) return
   let callbacks: (typeof platformCallbacks.$inferSelect)[]
   try {
     callbacks = await db
@@ -69,39 +87,30 @@ export async function dispatchPlatformCallbacks(
   if (callbacks.length === 0) return
 
   const body = JSON.stringify(payload)
-  const agent = opts.lookup ? guardedAgent(opts.lookup) : defaultAgent
+  const customAgent = opts.lookup ? guardedAgent(opts.lookup) : null
+  const agent = customAgent ?? defaultAgent
 
-  await Promise.allSettled(
-    callbacks.map(async (cb) => {
-      try {
-        await post(cb, body, agent, opts.lookup)
+  try {
+    await Promise.allSettled(
+      callbacks.map(async (cb) => {
+        try {
+          await post(cb, body, agent, opts.lookup)
 
-        // Reset failure count on success
-        if (cb.failureCount > 0) {
-          await db
-            .update(platformCallbacks)
-            .set({ failureCount: 0 })
-            .where(eq(platformCallbacks.id, cb.id))
+          // Reset failure count on success
+          if (cb.failureCount > 0) {
+            await db
+              .update(platformCallbacks)
+              .set({ failureCount: 0 })
+              .where(eq(platformCallbacks.id, cb.id))
+          }
+        } catch {
+          await recordCallbackFailure(cb, true)
         }
-      } catch {
-        const newCount = (cb.failureCount || 0) + 1
-        if (newCount >= 3) {
-          // Remove stale callback after 3 consecutive failures
-          await db
-            .delete(platformCallbacks)
-            .where(eq(platformCallbacks.id, cb.id))
-          console.log(
-            `[platform-hooks] Removed callback ${cb.id} after ${newCount} failures (${cb.platform} → ${cb.callbackUrl})`,
-          )
-        } else {
-          await db
-            .update(platformCallbacks)
-            .set({ failureCount: newCount })
-            .where(eq(platformCallbacks.id, cb.id))
-        }
-      }
-    }),
-  )
+      }),
+    )
+  } finally {
+    if (customAgent) await customAgent.close().catch(() => {})
+  }
 }
 
 /**
@@ -138,17 +147,7 @@ export async function pingAllCallbacks(): Promise<void> {
       try {
         await post(cb, body, defaultAgent)
       } catch {
-        const newCount = (cb.failureCount || 0) + 1
-        if (newCount >= 3) {
-          await db
-            .delete(platformCallbacks)
-            .where(eq(platformCallbacks.id, cb.id))
-        } else {
-          await db
-            .update(platformCallbacks)
-            .set({ failureCount: newCount })
-            .where(eq(platformCallbacks.id, cb.id))
-        }
+        await recordCallbackFailure(cb, false)
       }
     }),
   )
@@ -159,8 +158,12 @@ export async function pingAllCallbacks(): Promise<void> {
  * Returns a cleanup function to stop the timers.
  */
 export function startHookCrons(): () => void {
+  let cleaning = false
+  let pinging = false
   // Cleanup stale callbacks every 60 seconds
   const cleanupInterval = setInterval(async () => {
+    if (cleaning) return
+    cleaning = true
     try {
       const removed = await cleanupStaleCallbacks()
       if (removed > 0) {
@@ -168,17 +171,25 @@ export function startHookCrons(): () => void {
       }
     } catch (err) {
       console.error('[platform-hooks] Cleanup cron error:', err)
+    } finally {
+      cleaning = false
     }
   }, 60_000)
+  cleanupInterval.unref?.()
 
   // Keepalive ping every 60 seconds
   const pingInterval = setInterval(async () => {
+    if (pinging) return
+    pinging = true
     try {
       await pingAllCallbacks()
     } catch (err) {
       console.error('[platform-hooks] Ping cron error:', err)
+    } finally {
+      pinging = false
     }
   }, 60_000)
+  pingInterval.unref?.()
 
   return () => {
     clearInterval(cleanupInterval)

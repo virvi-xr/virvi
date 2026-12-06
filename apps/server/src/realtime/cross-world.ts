@@ -59,7 +59,8 @@ export interface EventWorldStatus {
  */
 export async function liveVisitorCountsByScene(sceneIds: string[]): Promise<Map<string, number>> {
   const counts = new Map<string, number>()
-  if (sceneIds.length === 0) return counts
+  const validIds = sceneIds.filter((id) => UUID_RE.test(id))
+  if (validIds.length === 0) return counts
 
   const since = new Date(Date.now() - LIVE_WINDOW_MS)
   const rows = await db
@@ -70,7 +71,7 @@ export async function liveVisitorCountsByScene(sceneIds: string[]): Promise<Map<
     .from(locationSetups)
     .innerJoin(analyticsSessions, eq(analyticsSessions.sceneId, locationSetups.analyticsSceneId))
     .where(and(
-      inArray(locationSetups.virviSceneId, sceneIds),
+      inArray(locationSetups.virviSceneId, validIds),
       isNull(locationSetups.endedAt),
       gte(analyticsSessions.lastSeenAt, since),
     ))
@@ -85,7 +86,7 @@ export async function liveVisitorCountsByScene(sceneIds: string[]): Promise<Map<
     set.add(r.sessionId)
   }
 
-  for (const id of sceneIds) {
+  for (const id of validIds) {
     const analyticsCount = byScene.get(id)?.size ?? 0
     const roomCount = liveSceneRoomVisitors(id)
     counts.set(id, Math.max(analyticsCount, roomCount))
@@ -94,11 +95,18 @@ export async function liveVisitorCountsByScene(sceneIds: string[]): Promise<Map<
 }
 
 /** Load live status, visitor counts, presets, and active-preset elements for every scene linked to an event. */
-export async function eventWorldsStatus(eventId: string): Promise<{
+export async function eventWorldsStatus(eventId: string, allowedSceneIds?: string[]): Promise<{
   worlds: EventWorldStatus[]
   aggregate: { totalVisitors: number; worldCount: number; deployedCount: number }
 }> {
-  const links = await db
+  if (!UUID_RE.test(eventId)) {
+    return { worlds: [], aggregate: { totalVisitors: 0, worldCount: 0, deployedCount: 0 } }
+  }
+  const allowedSet = allowedSceneIds ? new Set(allowedSceneIds) : null
+  if (allowedSet && allowedSet.size === 0) {
+    return { worlds: [], aggregate: { totalVisitors: 0, worldCount: 0, deployedCount: 0 } }
+  }
+  const allLinks = await db
     .select({
       sceneId: scenes.id,
       sceneName: scenes.name,
@@ -108,6 +116,8 @@ export async function eventWorldsStatus(eventId: string): Promise<{
     .from(eventSceneLinks)
     .innerJoin(scenes, eq(eventSceneLinks.sceneId, scenes.id))
     .where(and(eq(eventSceneLinks.eventId, eventId), liveScene()))
+
+  const links = allowedSet ? allLinks.filter((l) => allowedSet.has(l.sceneId)) : allLinks
 
   const sceneIds = links.map((l) => l.sceneId)
   if (sceneIds.length === 0) {
@@ -212,8 +222,17 @@ export async function dispatchCrossWorldAction(
 ): Promise<{ appliedScenes: string[] }> {
   const applied = new Set<string>()
   const type = typeof action.type === 'string' ? action.type : ''
+  const validSceneIds = sceneIds.filter((id) => UUID_RE.test(id))
 
-  if (sceneIds.length === 0) return { appliedScenes: [] }
+  if (!UUID_RE.test(eventId) || validSceneIds.length === 0) return { appliedScenes: [] }
+
+  // Only target live (non-deleted) scenes
+  const liveRows = await db
+    .select({ id: scenes.id, activePresetId: scenes.activePresetId })
+    .from(scenes)
+    .where(and(inArray(scenes.id, validSceneIds), liveScene()))
+  const liveIds = liveRows.map((r) => r.id)
+  if (liveIds.length === 0) return { appliedScenes: [] }
 
   // 1. Preset switch (by presetId or by presetName across linked scenes)
   if (type === 'switch_preset' || type === 'scene_change_preset' || (type === '' && typeof action.presetId === 'string')) {
@@ -224,9 +243,9 @@ export async function dispatchCrossWorldAction(
       const candidates = await db
         .select({ id: scenePresets.id, sceneId: scenePresets.sceneId, name: scenePresets.name })
         .from(scenePresets)
-        .where(inArray(scenePresets.sceneId, sceneIds))
+        .where(inArray(scenePresets.sceneId, liveIds))
 
-      for (const sceneId of sceneIds) {
+      for (const sceneId of liveIds) {
         const match =
           (presetId ? candidates.find((p) => p.sceneId === sceneId && p.id === presetId) : undefined) ??
           (presetName ? candidates.find((p) => p.sceneId === sceneId && p.name.trim().toLowerCase() === presetName) : undefined)
@@ -235,7 +254,7 @@ export async function dispatchCrossWorldAction(
         await db
           .update(scenes)
           .set({ activePresetId: match.id, updatedAt: new Date() })
-          .where(eq(scenes.id, sceneId))
+          .where(and(eq(scenes.id, sceneId), liveScene()))
         await publishVenueEvent({ type: 'preset_changed', sceneId, presetId: match.id })
         applied.add(sceneId)
       }
@@ -249,12 +268,7 @@ export async function dispatchCrossWorldAction(
     const enabled = typeof action.enabled === 'boolean' ? action.enabled : true
 
     if (elementId || elementName) {
-      const sceneRows = await db
-        .select({ id: scenes.id, activePresetId: scenes.activePresetId })
-        .from(scenes)
-        .where(inArray(scenes.id, sceneIds))
-
-      const activePresets = sceneRows.map((s) => s.activePresetId).filter((id): id is string => !!id)
+      const activePresets = liveRows.map((s) => s.activePresetId).filter((id): id is string => !!id)
       if (activePresets.length > 0) {
         const candidates = await db
           .select({
@@ -266,7 +280,7 @@ export async function dispatchCrossWorldAction(
           .from(sceneElements)
           .where(inArray(sceneElements.presetId, activePresets))
 
-        for (const s of sceneRows) {
+        for (const s of liveRows) {
           if (!s.activePresetId) continue
           const match =
             (elementId ? candidates.find((el) => el.presetId === s.activePresetId && el.id === elementId) : undefined) ??
@@ -293,14 +307,14 @@ export async function dispatchCrossWorldAction(
   // 3. In-world announcement / moderator notice
   if (type === 'show_message' || type === 'scene_moderator_message') {
     const rawText = typeof action.text === 'string' ? action.text : typeof action.message === 'string' ? action.message : ''
-    const text = rawText.trim().slice(0, MAX_BROADCAST_TEXT)
+    const text = rawText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim().slice(0, MAX_BROADCAST_TEXT)
     if (text) {
       const color = typeof action.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(action.color) ? action.color : undefined
       const rawFont = typeof action.fontSize === 'number' ? action.fontSize : Number(action.fontSize)
       const fontSize = Number.isFinite(rawFont) && rawFont >= 8 && rawFont <= 128 ? Math.round(rawFont) : undefined
 
       await Promise.allSettled(
-        sceneIds.map(async (sceneId) => {
+        liveIds.map(async (sceneId) => {
           await publishVenueEvent({ type: 'broadcast_message', sceneId, text, color, fontSize })
           applied.add(sceneId)
         }),
@@ -308,13 +322,13 @@ export async function dispatchCrossWorldAction(
     }
   }
 
-  // 4. Non-WS platforms (Second Life / custom HTTP webhooks)
+  // 4. Non-WS platforms (Second Life / custom HTTP webhooks); spread user action first so action/eventId cannot be spoofed
   await Promise.allSettled(
-    sceneIds.map((sceneId) =>
+    liveIds.map((sceneId) =>
       dispatchPlatformCallbacks(sceneId, {
+        ...action,
         action: 'cross_world_update',
         eventId,
-        ...action,
       }),
     ),
   )
