@@ -12,11 +12,16 @@ if (!url || !token) { console.error('[preview] no source'); process.exit(1) }
 
 // Only these files, at these paths: nothing the answer says can write elsewhere
 const ALLOWED = new Set(['bin/index.js', 'scene.json'])
-const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, redirect: 'error' })
+const MAX_B64_CHARS = Math.ceil((20 * 1024 * 1024 * 4) / 3) + 128
+const res = await fetch(url, {
+  headers: { authorization: `Bearer ${token}` },
+  redirect: 'error',
+  signal: AbortSignal.timeout(30_000),
+})
 if (!res.ok) { console.error(`[preview] the source answered ${res.status}`); process.exit(1) }
 const body = await res.json()
 for (const [path, b64] of Object.entries(body?.files ?? {})) {
-  if (!ALLOWED.has(path) || typeof b64 !== 'string') continue
+  if (!ALLOWED.has(path) || typeof b64 !== 'string' || b64.length > MAX_B64_CHARS) continue
   if (path.includes('/')) mkdirSync(`/scene/${path.slice(0, path.lastIndexOf('/'))}`, { recursive: true })
   writeFileSync(`/scene/${path}`, Buffer.from(b64, 'base64'))
 }
