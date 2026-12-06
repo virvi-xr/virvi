@@ -32,9 +32,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @virvixr/shared build
       - run: pnpm --filter @virvixr/client build
+      - run: pnpm --filter @virvixr/hud test
       - run: pnpm --filter @virvixr/core build
       - run: pnpm --filter @virvixr/core test
-      - run: pnpm --filter @virvixr/hud test
       - run: pnpm --filter @virvixr/adapter-dcl test
       - run: pnpm --filter @virvixr/proof-verify build
       - run: pnpm --filter @virvixr/proof-verify test
