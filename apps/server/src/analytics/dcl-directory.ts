@@ -1,4 +1,6 @@
+import { isIP } from 'node:net'
 import { config } from '../config.js'
+import { isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
 
 export interface ActiveScene {
   entityId: string
@@ -38,16 +40,48 @@ export interface DclDirectory {
 export class DirectoryUnavailableError extends Error {}
 
 const TIMEOUT_MS = 3_000
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+const MAX_ESTATE_PARCELS = 400
+const PARCEL_COORD_RE = /^(-?\d{1,4}),(-?\d{1,4})$/
 const lower = (v: unknown) => (typeof v === 'string' && v ? v.toLowerCase() : null)
 const lowerList = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x: string) => x.toLowerCase()) : [])
 
+async function readBoundedJson(res: Response, url: string): Promise<unknown> {
+  const declared = res.headers.get('content-length')
+  if (declared !== null && /^\d+$/.test(declared.trim()) && Number(declared) > MAX_JSON_BODY_BYTES) {
+    await res.body?.cancel().catch(() => {})
+    throw new DirectoryUnavailableError(`${url}: response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+  }
+  if (!res.body) throw new DirectoryUnavailableError(`${url}: empty response`)
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > MAX_JSON_BODY_BYTES) {
+      await reader.cancel().catch(() => {})
+      throw new DirectoryUnavailableError(`${url}: response exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+    }
+    chunks.push(value)
+  }
+  return JSON.parse(Buffer.concat(chunks, total).toString('utf8'))
+}
+
 async function getJson(url: string, init?: RequestInit): Promise<unknown | null> {
   try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) })
+    const res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
     // Only 404/400 mean "not found"; every other non-2xx is an upstream problem, not an answer.
-    if (res.status === 404 || res.status === 400) return null
-    if (!res.ok) throw new DirectoryUnavailableError(`${url}: HTTP ${res.status}`)
-    return await res.json()
+    if (res.status === 404 || res.status === 400) {
+      await res.body?.cancel().catch(() => {})
+      return null
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {})
+      throw new DirectoryUnavailableError(`${url}: HTTP ${res.status}`)
+    }
+    return await readBoundedJson(res, url)
   } catch (err) {
     if (err instanceof DirectoryUnavailableError) throw err
     throw new DirectoryUnavailableError(`${url}: ${(err as Error).message}`)
@@ -164,7 +198,10 @@ export class HttpDclDirectory implements DclDirectory {
         if (typeof s?.baseUrl !== 'string') return []
         try {
           const u = new URL(s.baseUrl)
-          return u.protocol === 'https:' && !u.port ? [u.hostname.toLowerCase()] : []
+          if (u.protocol !== 'https:' || u.port || u.username || u.password) return []
+          const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+          if (!host || isPrivateHostname(host) || (isIP(host) && isPrivateAddress(host))) return []
+          return [host]
         } catch {
           return []
         }
@@ -226,8 +263,9 @@ export class HttpDclDirectory implements DclDirectory {
   async getParcelEstates(parcels: string[]): Promise<Map<string, string | null>> {
     const out = new Map<string, string | null>()
     if (!parcels.length) return out
+    if (parcels.length > MAX_ESTATE_PARCELS) throw new Error(`too many parcels: ${parcels.length}`)
     const fields = parcels.map((p, i) => {
-      const m = /^(-?\d{1,4}),(-?\d{1,4})$/.exec(p)
+      const m = PARCEL_COORD_RE.exec(p)
       if (!m) throw new Error(`bad parcel coordinate: ${p}`)
       return `p${i}: parcels(where:{x:"${m[1]}",y:"${m[2]}"}) { estate { id } }`
     })
@@ -238,10 +276,14 @@ export class HttpDclDirectory implements DclDirectory {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: `{ ${fields.join(' ')} }` }),
+        redirect: 'error',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       })
-      if (!res.ok) throw new DirectoryUnavailableError(`${url}: HTTP ${res.status}`)
-      body = (await res.json()) as typeof body
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        throw new DirectoryUnavailableError(`${url}: HTTP ${res.status}`)
+      }
+      body = (await readBoundedJson(res, url)) as typeof body
     } catch (err) {
       if (err instanceof DirectoryUnavailableError) throw err
       throw new DirectoryUnavailableError(`${url}: ${(err as Error).message}`)
@@ -255,8 +297,9 @@ export class HttpDclDirectory implements DclDirectory {
   }
 
   private async fetchParcelRights(parcel: string): Promise<ParcelRights | null> {
-    const [x, y] = parcel.split(',')
-    const body = (await getJson(`${this.catalyst}/lambdas/parcels/${x}/${y}/operators`)) as Record<string, unknown> | null
+    const m = PARCEL_COORD_RE.exec(parcel)
+    if (!m) return null
+    const body = (await getJson(`${this.catalyst}/lambdas/parcels/${m[1]}/${m[2]}/operators`)) as Record<string, unknown> | null
     if (!body) return null
     return {
       owner: lower(body.owner),

@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm'
+import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import {
   verifyGuardianRecoveryQuorum,
   type GuardianRecoveryApproval,
@@ -29,7 +29,12 @@ function nowSecondsFromClock(): number {
   return Math.floor(d.getTime() / 1000)
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 async function requireOwnedIdentity(userId: string, identityId: string) {
+  if (!UUID_RE.test(identityId)) {
+    throw new ProofError(404, 'identity_not_found', 'Identity not found')
+  }
   const [identity] = await db
     .select()
     .from(identities)
@@ -153,6 +158,7 @@ export async function registerGuardianSet(params: {
       })
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${identity.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)
@@ -205,6 +211,9 @@ export async function submitGuardianApproval(params: {
   subjectIdentityId: string
   approval: unknown
 }) {
+  if (!UUID_RE.test(params.subjectIdentityId)) {
+    throw new ProofError(404, 'identity_not_found', 'Subject identity not found')
+  }
   const [subject] = await db
     .select()
     .from(identities)
@@ -266,6 +275,7 @@ export async function submitGuardianApproval(params: {
     },
     challengeNonce: approval.challengeNonce ?? '',
     minPolicyVersion: activeSet.policyVersion,
+    nowSeconds: nowSecondsFromClock(),
   })
 
   if (check.acceptedApprovals.length !== 1) {
@@ -304,6 +314,7 @@ export async function submitGuardianApproval(params: {
       })
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${subject.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)
@@ -426,6 +437,7 @@ export async function submitGuardianObjection(params: {
       })
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${subject.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)

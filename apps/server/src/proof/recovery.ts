@@ -179,6 +179,27 @@ export function analyzeIndependentFactors(
   }
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+const FORBIDDEN_PRIVATE_JWK_KEYS = new Set(['d', 'p', 'q', 'dp', 'dq', 'qi', 'oth', 'k'])
+const MAX_JWK_COORD_B64_CHARS = 128
+const MAX_PQ_PUBLIC_KEY_B64_CHARS = 4096
+
+function decodeJwkCoord(value: unknown, expectedBytes: number, label: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_JWK_COORD_B64_CHARS || !BASE64URL_RE.test(value)) {
+    throw new Error(`${label} must be valid base64url`)
+  }
+  let bytes: Uint8Array
+  try {
+    bytes = base64UrlToBytes(value)
+  } catch {
+    throw new Error(`${label} must be valid base64url`)
+  }
+  if (bytes.byteLength !== expectedBytes) {
+    throw new Error(`${label} must be exactly ${expectedBytes} bytes`)
+  }
+  return value
+}
+
 /**
  * Validates that a user-supplied public key JWK is strictly PUBLIC (never contains private key parameter `d`),
  * matches the declared algorithm allowlist, and can be parsed by Node's `createPublicKey`.
@@ -206,29 +227,28 @@ export function validateRecoveryPublicKeyJwk(params: {
   const raw = params.publicKeyJwk as Record<string, unknown>
 
   // Security critical: reject private key material if a buggy client accidentally sends `d`!
-  if ('d' in raw || 'p' in raw || 'q' in raw || 'dp' in raw || 'dq' in raw || 'qi' in raw) {
-    throw new Error('Private key material must NEVER be sent to Virvi; submit only the public JWK')
+  for (const key of Object.keys(raw)) {
+    if (FORBIDDEN_PRIVATE_JWK_KEYS.has(key.toLowerCase())) {
+      throw new Error('Private key material must NEVER be sent to Virvi; submit only the public JWK')
+    }
   }
 
   let sanitizedJwk: Record<string, unknown>
   if (algorithm === 'Ed25519') {
-    if (raw.kty !== 'OKP' || raw.crv !== 'Ed25519' || typeof raw.x !== 'string' || raw.x.length < 40) {
+    if (raw.kty !== 'OKP' || raw.crv !== 'Ed25519') {
       throw new Error('Ed25519 publicKeyJwk requires kty="OKP", crv="Ed25519", and base64url x')
     }
-    sanitizedJwk = { kty: 'OKP', crv: 'Ed25519', x: raw.x }
+    const x = decodeJwkCoord(raw.x, 32, 'Ed25519 publicKeyJwk.x')
+    sanitizedJwk = { kty: 'OKP', crv: 'Ed25519', x }
   } else {
     const expectedCrv = algorithm === 'ES384' ? 'P-384' : 'P-256'
-    if (
-      raw.kty !== 'EC' ||
-      raw.crv !== expectedCrv ||
-      typeof raw.x !== 'string' ||
-      typeof raw.y !== 'string' ||
-      raw.x.length < 40 ||
-      raw.y.length < 40
-    ) {
+    const coordBytes = algorithm === 'ES384' ? 48 : 32
+    if (raw.kty !== 'EC' || raw.crv !== expectedCrv) {
       throw new Error(`${algorithm} publicKeyJwk requires kty="EC", crv="${expectedCrv}", and base64url x/y`)
     }
-    sanitizedJwk = { kty: 'EC', crv: expectedCrv, x: raw.x, y: raw.y }
+    const x = decodeJwkCoord(raw.x, coordBytes, `${algorithm} publicKeyJwk.x`)
+    const y = decodeJwkCoord(raw.y, coordBytes, `${algorithm} publicKeyJwk.y`)
+    sanitizedJwk = { kty: 'EC', crv: expectedCrv, x, y }
   }
 
   // Verify Node crypto actually parses this exact public JWK without error
@@ -240,11 +260,16 @@ export function validateRecoveryPublicKeyJwk(params: {
 
   let pqAlgorithm: AllowedPqAlgorithm | null = null
   let pqPublicKey: string | null = null
-  if (params.pqAlgorithm !== undefined && params.pqAlgorithm !== null && params.pqAlgorithm !== '') {
+  const hasPqAlg = params.pqAlgorithm !== undefined && params.pqAlgorithm !== null && params.pqAlgorithm !== ''
+  const hasPqKey = params.pqPublicKey !== undefined && params.pqPublicKey !== null && params.pqPublicKey !== ''
+  if (!hasPqAlg && hasPqKey) {
+    throw new Error('pqAlgorithm is required when pqPublicKey is provided')
+  }
+  if (hasPqAlg) {
     if (!isAllowedPqAlgorithm(params.pqAlgorithm)) {
       throw new Error('pqAlgorithm must be ML-DSA-87 or ML-DSA-65 when provided')
     }
-    if (typeof params.pqPublicKey !== 'string' || !params.pqPublicKey.trim()) {
+    if (typeof params.pqPublicKey !== 'string' || !params.pqPublicKey.trim() || params.pqPublicKey.length > MAX_PQ_PUBLIC_KEY_B64_CHARS) {
       throw new Error('pqPublicKey must be valid base64url FIPS 204 key material when pqAlgorithm is set')
     }
     const trimmedPq = params.pqPublicKey.trim()
@@ -300,12 +325,25 @@ export function verifyRecoveryKeySignature(params: {
   envelope: RecoverySigningEnvelope
   signatureBase64Url: string
 }): boolean {
-  if (typeof params.signatureBase64Url !== 'string' || params.signatureBase64Url.length < 32 || params.signatureBase64Url.length > 2048) {
+  if (
+    typeof params.signatureBase64Url !== 'string' ||
+    params.signatureBase64Url.length < 32 ||
+    params.signatureBase64Url.length > 2048 ||
+    !BASE64URL_RE.test(params.signatureBase64Url)
+  ) {
     return false
+  }
+  const jwk = params.publicKeyJwk
+  if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) return false
+  if (params.algorithm === 'Ed25519') {
+    if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519') return false
+  } else {
+    const expectedCrv = params.algorithm === 'ES384' ? 'P-384' : 'P-256'
+    if (jwk.kty !== 'EC' || jwk.crv !== expectedCrv) return false
   }
   let sigBytes: Buffer
   try {
-    sigBytes = Buffer.from(params.signatureBase64Url, 'base64url')
+    sigBytes = Buffer.from(base64UrlToBytes(params.signatureBase64Url))
   } catch {
     return false
   }
@@ -313,7 +351,7 @@ export function verifyRecoveryKeySignature(params: {
 
   let keyObj: ReturnType<typeof createPublicKey>
   try {
-    keyObj = createPublicKey({ key: params.publicKeyJwk as any, format: 'jwk' })
+    keyObj = createPublicKey({ key: jwk as any, format: 'jwk' })
   } catch {
     return false
   }
@@ -322,6 +360,7 @@ export function verifyRecoveryKeySignature(params: {
 
   try {
     if (params.algorithm === 'Ed25519') {
+      if (sigBytes.length !== 64) return false
       return cryptoVerify(null, data, keyObj, sigBytes)
     }
     const hashAlg = params.algorithm === 'ES384' ? 'sha384' : 'sha256'
@@ -372,16 +411,20 @@ export async function dispatchProofSecurityAlert(params: {
 
   if (params.userEmail) {
     try {
+      const safeSubject = `[Virvi Proof Security Alert] ${params.headline} (@${params.handle})`.replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').slice(0, 200)
+      const safeManageUrl = /^https?:\/\/[^\s\x00-\x1f\x7f]+$/i.test(params.manageUrl)
+        ? params.manageUrl
+        : 'https://virvi.io/proof'
       await sendEmail(
         params.userEmail,
-        `[Virvi Proof Security Alert] ${params.headline} (@${params.handle})`,
+        safeSubject,
         `
           <h2>Virvi Proof Security Alert</h2>
           <p><strong>${escapeHtml(params.headline)}</strong></p>
           <p>Identity: <code>${escapeHtml(params.identityUrn)}</code> (@${escapeHtml(params.handle)})</p>
           <p>${escapeHtml(params.detail)}</p>
           <p>If you did NOT authorize this action, sign in immediately and freeze or revoke unauthorized activity using your existing passkey or hardware security key:</p>
-          <p><a href="${escapeHtml(params.manageUrl)}" style="background:#dc2626;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Open Virvi Proof Security Console</a></p>
+          <p><a href="${escapeHtml(safeManageUrl)}" style="background:#dc2626;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Open Virvi Proof Security Console</a></p>
           <p style="color:#666;font-size:12px">Virvi support cannot override cryptographic recovery holds or transfer identity control.</p>
         `,
       )
@@ -450,8 +493,15 @@ export function buildIdentityExportZip(input: IdentityExportBundleInput): Buffer
   addFile('recovery-methods.json', JSON.stringify(input.recoveryMethods, null, 2) + '\n')
   addFile('recovery-requests.json', JSON.stringify(input.recoveryRequests, null, 2) + '\n')
 
+  const usedIds = new Set<string>()
   for (const p of input.proofs) {
-    const safeId = p.proofId.replace(/[^a-zA-Z0-9._-]/g, '_')
+    const baseId = p.proofId.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '') || 'proof'
+    let safeId = baseId
+    let suffix = 2
+    while (usedIds.has(safeId)) {
+      safeId = `${baseId}_${suffix++}`
+    }
+    usedIds.add(safeId)
     addFile(`proofs/${safeId}.virviproof.json`, JSON.stringify(p.artifact, null, 2) + '\n')
   }
 

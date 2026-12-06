@@ -91,6 +91,39 @@ describe('HttpDclDirectory catalyst list and active scenes', () => {
     }
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
+
+  it('hardens parcel rights, catalyst hosts, redirects, and estate bounds', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/lambdas/contracts/servers')) {
+        return json([
+          { baseUrl: 'https://peer-ok.decentraland.org' },
+          { baseUrl: 'https://localhost' },
+          { baseUrl: 'https://127.0.0.1' },
+          { baseUrl: 'https://user:pass@evil.example.com' },
+        ])
+      }
+      return json({}, 200)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const dir = new HttpDclDirectory('https://cat', 'https://worlds', 'https://subgraph')
+
+    // Path traversal / malformed parcel must be rejected without calling fetch
+    expect(await dir.getParcelRights('../users/0x1/names,0')).toBeNull()
+    expect(await dir.getParcelRights('0,0/../../secret')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Catalyst host list filters private hosts and credentialed URLs, and uses redirect: error
+    expect(await dir.getCatalystHosts()).toEqual(['peer-ok.decentraland.org'])
+    expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe('error')
+
+    // Estate query caps parcel count at 400
+    const tooMany = Array.from({ length: 401 }, (_, i) => `${i},0`)
+    await expect(dir.getParcelEstates(tooMany)).rejects.toThrow(/too many parcels/)
+
+    // Oversized JSON responses are rejected via Content-Length before buffering
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200, headers: { 'content-length': String(3 * 1024 * 1024) } })))
+    await expect(dir.getParcelRights('9,9', { fresh: true })).rejects.toBeInstanceOf(DirectoryUnavailableError)
+  })
 })
 
 describe('TtlCache', () => {

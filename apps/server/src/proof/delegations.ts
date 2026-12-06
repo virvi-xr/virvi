@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from 'drizzle-orm'
+import { and, desc, eq, or, sql } from 'drizzle-orm'
 import {
   verifyAgentDelegatedStatement,
   verifyAgentDelegationGrant,
@@ -44,6 +44,9 @@ function formatDelegationRow(row: typeof identityDelegations.$inferSelect, ident
 }
 
 async function requireOwnedIdentity(userId: string, identityId: string) {
+  if (!UUID_RE.test(identityId)) {
+    throw new ProofError(404, 'identity_not_found', 'Identity not found')
+  }
   const [identity] = await db
     .select()
     .from(identities)
@@ -134,6 +137,7 @@ export async function registerIdentityDelegation(params: {
       })
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${identity.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)
@@ -227,6 +231,7 @@ export async function revokeIdentityDelegation(params: {
       .where(eq(identityDelegations.id, existing.id))
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${identity.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)

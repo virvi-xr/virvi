@@ -16,7 +16,15 @@ import {
 } from '@virvixr/proof-verify'
 import { config } from '../src/config.js'
 import { redactPairingCode } from '../src/app.js'
-import { PROOF_V2_PQ_ENROLL_DOMAIN, buildPqEnrollmentSigningBytes } from '../src/proof/pq.js'
+import {
+  PROOF_V2_PQ_ENROLL_DOMAIN,
+  buildPqEnrollmentSigningBytes,
+  validateEncryptedSeedVault,
+} from '../src/proof/pq.js'
+import { validateRecoveryPublicKeyJwk, verifyRecoveryKeySignature } from '../src/proof/recovery.js'
+import { listIdentityDelegations } from '../src/proof/delegations.js'
+import { getActiveGuardianSet, submitGuardianApproval } from '../src/proof/guardians.js'
+import { listIssuedAttestations } from '../src/proof/attestations.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -695,5 +703,75 @@ describe('Virvi Proof v2 Server Slice 2: FIPS 204 ML-DSA credentials, opaque see
     expect(contentVerifyMismatch.json().verification.overallStatus).toBe('invalid')
     expect(contentVerifyMismatch.json().verification.errorCode).toBe('CONTENT_HASH_MISMATCH')
     expect(contentVerifyMismatch.json().contentHashMatch).toBe('mismatch')
+  })
+
+  it('hardens PQ vault, recovery JWK/signature validation, and non-UUID identity lookups', async () => {
+    // Case-variant secret fields and oversized base64url fields in encrypted seed vault
+    expect(() =>
+      validateEncryptedSeedVault({
+        version: 1,
+        kdf: 'webauthn-prf-hkdf-sha384',
+        cipher: 'aes-256-gcm',
+        salt: 'a'.repeat(32),
+        iv: 'a'.repeat(16),
+        ciphertext: 'a'.repeat(80),
+        SecretKey: 'leaked',
+      }),
+    ).toThrow(/Plaintext secret field/)
+    expect(() =>
+      validateEncryptedSeedVault({
+        version: 1,
+        kdf: 'webauthn-prf-hkdf-sha384',
+        cipher: 'aes-256-gcm',
+        salt: 'a'.repeat(32),
+        iv: 'a'.repeat(16),
+        ciphertext: 'a'.repeat(600),
+      }),
+    ).toThrow(/base64url/)
+
+    // Recovery JWK: case-variant private key field, invalid coord length, orphaned pqPublicKey
+    const ed = generateKeyPairSync('ed25519')
+    const edPub = ed.publicKey.export({ format: 'jwk' }) as Record<string, unknown>
+    expect(() =>
+      validateRecoveryPublicKeyJwk({ algorithm: 'Ed25519', publicKeyJwk: { ...edPub, D: 'secret' } }),
+    ).toThrow(/Private key material/)
+    expect(() =>
+      validateRecoveryPublicKeyJwk({ algorithm: 'Ed25519', publicKeyJwk: { kty: 'OKP', crv: 'Ed25519', x: 'a'.repeat(60) } }),
+    ).toThrow(/32 bytes/)
+    expect(() =>
+      validateRecoveryPublicKeyJwk({ algorithm: 'Ed25519', publicKeyJwk: edPub, pqPublicKey: 'AAAA' }),
+    ).toThrow(/pqAlgorithm is required/)
+
+    // Recovery signature verification rejects non-base64url chars and mismatched kty/crv
+    const envelope = {
+      domain: 'virvi-proof:recovery:v1' as const,
+      action: 'register_recovery_kit' as const,
+      identityUrn: 'urn:virvi:identity:test',
+      genesisFingerprint: '0'.repeat(96),
+      challenge: 'chal',
+    }
+    expect(
+      verifyRecoveryKeySignature({
+        algorithm: 'Ed25519',
+        publicKeyJwk: edPub,
+        envelope,
+        signatureBase64Url: 'invalid+chars/not==base64url'.padEnd(64, 'a'),
+      }),
+    ).toBe(false)
+    expect(
+      verifyRecoveryKeySignature({
+        algorithm: 'ES256',
+        publicKeyJwk: edPub,
+        envelope,
+        signatureBase64Url: 'a'.repeat(86),
+      }),
+    ).toBe(false)
+
+    // Non-UUID identity IDs return clean 404 ProofError instead of Postgres 22P02 500
+    const user = await createUser()
+    await expect(listIdentityDelegations({ userId: user.id, identityId: 'not-a-uuid' })).rejects.toMatchObject({ statusCode: 404, code: 'identity_not_found' })
+    await expect(getActiveGuardianSet({ userId: user.id, identityId: 'not-a-uuid' })).rejects.toMatchObject({ statusCode: 404, code: 'identity_not_found' })
+    await expect(listIssuedAttestations({ userId: user.id, identityId: 'not-a-uuid' })).rejects.toMatchObject({ statusCode: 404, code: 'identity_not_found' })
+    await expect(submitGuardianApproval({ userId: user.id, subjectIdentityId: 'not-a-uuid', approval: {} })).rejects.toMatchObject({ statusCode: 404, code: 'identity_not_found' })
   })
 })

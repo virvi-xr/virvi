@@ -26,15 +26,19 @@ const ALLOWED_VAULT_KEYS = new Set([
 
 const FORBIDDEN_SECRET_KEYS = new Set([
   'seed',
-  'secretKey',
+  'secretkey',
   'secret_key',
-  'privateKey',
+  'privatekey',
   'private_key',
   'plaintext',
   'passphrase',
   'password',
   'mnemonic',
 ])
+
+const MAX_PQ_PUBLIC_KEY_B64_CHARS = 4096
+const MAX_PQ_SIGNATURE_B64_CHARS = 8192
+const MAX_VAULT_FIELD_B64_CHARS = 512
 
 export interface PqEnrollmentEnvelope {
   domain: typeof PROOF_V2_PQ_ENROLL_DOMAIN
@@ -66,7 +70,7 @@ export function validateEncryptedSeedVault(raw: unknown): PqEncryptedSeedVault |
   const obj = raw as Record<string, unknown>
 
   for (const key of Object.keys(obj)) {
-    if (FORBIDDEN_SECRET_KEYS.has(key)) {
+    if (FORBIDDEN_SECRET_KEYS.has(key.toLowerCase())) {
       throw new Error(`Plaintext secret field "${key}" must NEVER be sent to Virvi; wrap the seed client-side`)
     }
     if (!ALLOWED_VAULT_KEYS.has(key)) {
@@ -88,11 +92,11 @@ export function validateEncryptedSeedVault(raw: unknown): PqEncryptedSeedVault |
   let ivBytes: Uint8Array
   let ctBytes: Uint8Array
   try {
-    if (typeof obj.salt !== 'string') throw new Error('salt')
+    if (typeof obj.salt !== 'string' || obj.salt.length > MAX_VAULT_FIELD_B64_CHARS) throw new Error('salt')
     saltBytes = base64UrlToBytes(obj.salt)
-    if (typeof obj.iv !== 'string') throw new Error('iv')
+    if (typeof obj.iv !== 'string' || obj.iv.length > MAX_VAULT_FIELD_B64_CHARS) throw new Error('iv')
     ivBytes = base64UrlToBytes(obj.iv)
-    if (typeof obj.ciphertext !== 'string') throw new Error('ciphertext')
+    if (typeof obj.ciphertext !== 'string' || obj.ciphertext.length > MAX_VAULT_FIELD_B64_CHARS) throw new Error('ciphertext')
     ctBytes = base64UrlToBytes(obj.ciphertext)
   } catch {
     throw new Error('encryptedSeedVault salt, iv, and ciphertext must be valid base64url strings')
@@ -166,7 +170,7 @@ export async function validatePqPublicKeyAndProofOfPossession(params: {
   }
   const algorithm = params.algorithm
 
-  if (typeof params.publicKeyRaw !== 'string' || !params.publicKeyRaw.trim()) {
+  if (typeof params.publicKeyRaw !== 'string' || !params.publicKeyRaw.trim() || params.publicKeyRaw.length > MAX_PQ_PUBLIC_KEY_B64_CHARS) {
     throw new Error('publicKeyRaw is required')
   }
   const publicKeyRaw = params.publicKeyRaw.trim()
@@ -184,7 +188,11 @@ export async function validatePqPublicKeyAndProofOfPossession(params: {
     throw new Error(err instanceof Error ? err.message : `Invalid ${algorithm} public key`)
   }
 
-  if (typeof params.proofOfPossessionSignature !== 'string' || !params.proofOfPossessionSignature.trim()) {
+  if (
+    typeof params.proofOfPossessionSignature !== 'string' ||
+    !params.proofOfPossessionSignature.trim() ||
+    params.proofOfPossessionSignature.length > MAX_PQ_SIGNATURE_B64_CHARS
+  ) {
     throw new Error('proofOfPossessionSignature is required')
   }
 
@@ -193,6 +201,10 @@ export async function validatePqPublicKeyAndProofOfPossession(params: {
     sigBytes = base64UrlToBytes(params.proofOfPossessionSignature.trim())
   } catch {
     throw new Error('proofOfPossessionSignature must be valid base64url')
+  }
+  const expectedSigLen = PQ_ALGORITHM_LENGTHS[algorithm].signature
+  if (sigBytes.byteLength !== expectedSigLen) {
+    throw new Error(`${algorithm} proofOfPossessionSignature must be exactly ${expectedSigLen} bytes`)
   }
 
   const envelope: PqEnrollmentEnvelope = {
@@ -223,6 +235,14 @@ export function verifyPqRecoverySignature(params: {
   signingBytes: Uint8Array
   pqSignatureBase64Url: string
 }): boolean {
+  if (
+    typeof params.pqPublicKey !== 'string' ||
+    params.pqPublicKey.length > MAX_PQ_PUBLIC_KEY_B64_CHARS ||
+    typeof params.pqSignatureBase64Url !== 'string' ||
+    params.pqSignatureBase64Url.length > MAX_PQ_SIGNATURE_B64_CHARS
+  ) {
+    return false
+  }
   try {
     const pkBytes = base64UrlToBytes(params.pqPublicKey)
     const sigBytes = base64UrlToBytes(params.pqSignatureBase64Url)

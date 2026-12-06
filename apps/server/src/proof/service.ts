@@ -237,6 +237,7 @@ async function appendSecurityEvent(
     occurredAt?: Date
   },
 ) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${params.identityId}`}))`)
   const [last] = await tx
     .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
     .from(identitySecurityEvents)

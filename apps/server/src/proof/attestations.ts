@@ -1,4 +1,4 @@
-import { and, desc, eq, or } from 'drizzle-orm'
+import { and, desc, eq, or, sql } from 'drizzle-orm'
 import {
   verifyPeerAttestation,
   type PeerAttestation,
@@ -55,6 +55,9 @@ function formatAttestationRow(
 }
 
 async function requireOwnedIdentity(userId: string, identityId: string) {
+  if (!UUID_RE.test(identityId)) {
+    throw new ProofError(404, 'identity_not_found', 'Identity not found')
+  }
   const [identity] = await db
     .select()
     .from(identities)
@@ -168,6 +171,7 @@ export async function registerPeerAttestation(params: {
       })
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${attester.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)
@@ -274,6 +278,7 @@ export async function revokePeerAttestation(params: {
       .where(eq(identityAttestations.id, existing.id))
       .returning()
 
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`proof-seq:${attester.id}`}))`)
     const [last] = await tx
       .select({ seq: identitySecurityEvents.seq, eventHash: identitySecurityEvents.eventHash })
       .from(identitySecurityEvents)
@@ -367,6 +372,9 @@ export async function getPublicAttestationStatus(attestationId: string) {
 
 export async function listPublicReceivedAttestations(handleOrUrn: string) {
   const key = handleOrUrn.trim()
+  if (!key || key.length > 256) {
+    throw new ProofError(404, 'identity_not_found', 'Virvi Proof identity not found')
+  }
   const isUrn = key.toLowerCase().startsWith('urn:virvi:identity:')
   const [subject] = await db
     .select()
@@ -394,6 +402,7 @@ export async function listPublicReceivedAttestations(handleOrUrn: string) {
       ),
     )
     .orderBy(desc(identityAttestations.createdAt))
+    .limit(200)
 
   const now = Date.now()
   const activeNonExpired = rows.filter(
