@@ -23,6 +23,7 @@ import { saveBlob } from '../../studio/[designId]/PaidRevisions'
 import { ARC_PRINT_COPY, ARC_STYLES, arcAvailable, type ArcStyle } from '@/lib/venue-pin'
 import { claimAllowed } from '@virvixr/shared'
 import { allowedClaimsLabel, trackingGapsNotice } from '@/lib/beats'
+import { safeHttpUrl } from '@/lib/safe-url'
 
 const SLOW_POLL_MS = 30_000
 const ALERT = 'rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300'
@@ -274,8 +275,14 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
               <dt className="text-gray-400">Where</dt>
               <dd className="text-gray-200">
                 {locationLine(beat.location)}
-                {beat.location.url && <> · <a href={beat.location.url} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Event link</a></>}
-                {beat.location.mapUrl && <> · <a href={beat.location.mapUrl} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Map</a></>}
+                {(() => {
+                  const eventHref = safeHttpUrl(beat.location.url)
+                  return eventHref ? <> · <a href={eventHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Event link</a></> : null
+                })()}
+                {(() => {
+                  const mapHref = safeHttpUrl(beat.location.mapUrl)
+                  return mapHref ? <> · <a href={mapHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Map</a></> : null
+                })()}
               </dd>
               <dt className="text-gray-400">Scenes</dt>
               <dd className="flex flex-wrap gap-x-3 text-gray-200">
@@ -290,14 +297,23 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
                 <>
                   <dt className="text-gray-400">Token contract</dt>
                   <dd className="flex flex-wrap items-center gap-2 text-gray-200">
-                    <a
-                      href={beat.customContract.explorerUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-medium text-blue-300 underline underline-offset-2 hover:text-white"
-                    >
-                      {beat.customContract.name} ({beat.customContract.symbol || beat.customContract.standard.toUpperCase()}) ↗
-                    </a>
+                    {(() => {
+                      const explorerHref = safeHttpUrl(beat.customContract.explorerUrl)
+                      return explorerHref ? (
+                        <a
+                          href={explorerHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-blue-300 underline underline-offset-2 hover:text-white"
+                        >
+                          {beat.customContract.name} ({beat.customContract.symbol || beat.customContract.standard.toUpperCase()}) ↗
+                        </a>
+                      ) : (
+                        <span className="font-medium text-gray-200">
+                          {beat.customContract.name} ({beat.customContract.symbol || beat.customContract.standard.toUpperCase()})
+                        </span>
+                      )
+                    })()}
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 font-mono text-[10px] uppercase">
                       {beat.customContract.standard} · {beat.customContract.chain}
                     </span>

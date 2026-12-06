@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, exist
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { zipSync, strToU8, Zip, ZipPassThrough } from 'fflate'
-import { deployableFiles, logTail, safeEntryPath, extractZip, resultLogHeader, whileBusy, LOG_LIMIT, HEADER_LOG_LIMIT } from '../lib.mjs'
+import { deployableFiles, logTail, safeEntryPath, extractZip, resultLogHeader, whileBusy, LOG_LIMIT, HEADER_LOG_LIMIT, MAX_EXTRACT_FILES, MAX_EXTRACT_BYTES } from '../lib.mjs'
 
 function scene(files) {
   const root = mkdtempSync(join(tmpdir(), 'scene-builder-'))
@@ -221,6 +221,21 @@ test('extractZip refuses a zip with a duplicate entry name', () => {
   const root = mkdtempSync(join(tmpdir(), 'scene-extract-'))
   assert.throws(() => extractZip(data, root), /scene\.json/)
   assert.ok(!existsSync(join(root, 'scene.json')))
+})
+
+test('extractZip enforces entry count and uncompressed byte limits without writing files', () => {
+  assert.equal(MAX_EXTRACT_FILES, 5000)
+  assert.equal(MAX_EXTRACT_BYTES, 500 * 1024 * 1024)
+
+  const rootA = mkdtempSync(join(tmpdir(), 'scene-extract-'))
+  const many = zipSync({ 'a.txt': strToU8('1'), 'b.txt': strToU8('2'), 'c.txt': strToU8('3') })
+  assert.throws(() => extractZip(many, rootA, { maxFiles: 2 }), /more than 2 entries/)
+  assert.ok(!existsSync(join(rootA, 'a.txt')))
+
+  const rootB = mkdtempSync(join(tmpdir(), 'scene-extract-'))
+  const big = zipSync({ 'a.txt': strToU8('0123456789'), 'b.txt': strToU8('0123456789') })
+  assert.throws(() => extractZip(big, rootB, { maxBytes: 15 }), /exceeds 15 uncompressed bytes/)
+  assert.ok(!existsSync(join(rootB, 'a.txt')))
 })
 
 test('resultLogHeader is the base64 of at most the last 8 KB, redacted', () => {

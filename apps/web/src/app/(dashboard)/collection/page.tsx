@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { filterCollection, itemSubtitle, KIND_FILTERS, kindCounts, shortWallet, type Collection, type KindFilter } from '@/lib/collection'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { EmptyState, PageHeader, SelectField, Skeleton } from '@/components/ui'
 import { HangerIcon } from '@/components/icons'
 
@@ -70,9 +71,10 @@ export default function CollectionPage() {
             <p className="text-sm text-gray-400">{data.items.length === 0 ? 'Your wallets don’t hold anything on Decentraland yet.' : 'Nothing matches these filters.'}</p>
           ) : (
             <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-              {shown.map((i) => (
-                <li key={i.id}>
-                  <a href={i.url} target="_blank" rel="noopener noreferrer" className="block rounded-lg border border-gray-800 bg-gray-900 p-3 hover:border-gray-600">
+              {shown.map((i) => {
+                const href = safeHttpUrl(i.url)
+                const body = (
+                  <>
                     <div className="mb-3 flex aspect-square items-center justify-center overflow-hidden rounded-md bg-gray-950">
                       {i.image
                         // eslint-disable-next-line @next/next/no-img-element
@@ -82,10 +84,21 @@ export default function CollectionPage() {
                     <p className="truncate text-sm font-medium text-white" title={i.name}>{i.name}</p>
                     <p className="truncate text-xs text-gray-400">{itemSubtitle(i)}</p>
                     {data.wallets.length > 1 && <p className="mt-1 font-mono text-xs text-gray-500">{shortWallet(i.wallet)}</p>}
-                    <span className="sr-only">(opens on the Decentraland Marketplace)</span>
-                  </a>
-                </li>
-              ))}
+                    {href && <span className="sr-only">(opens on the Decentraland Marketplace)</span>}
+                  </>
+                )
+                return (
+                  <li key={i.id}>
+                    {href ? (
+                      <a href={href} target="_blank" rel="noopener noreferrer" className="block rounded-lg border border-gray-800 bg-gray-900 p-3 hover:border-gray-600">
+                        {body}
+                      </a>
+                    ) : (
+                      <div className="block rounded-lg border border-gray-800 bg-gray-900 p-3">{body}</div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
         </>

@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
-import { deployableFiles, extractZip, logTail, resultLogHeader, whileBusy } from './lib.mjs'
+import { deployableFiles, extractZip, logTail, MAX_EXTRACT_BYTES, MAX_EXTRACT_FILES, resultLogHeader, whileBusy } from './lib.mjs'
 
 const [step, arg] = process.argv.slice(2)
 const LOCAL = step === undefined
@@ -142,8 +142,15 @@ async function upload(outcome) {
     let zip = null
     try {
       const files = deployableFiles(SCENE, readDclignore())
+      if (files.length > MAX_EXTRACT_FILES) throw new Error(`Build produced more than ${MAX_EXTRACT_FILES} deployable files`)
       const entries = {}
-      for (const f of files) entries[f] = new Uint8Array(readFileSync(join(SCENE, f)))
+      let totalBytes = 0
+      for (const f of files) {
+        const buf = new Uint8Array(readFileSync(join(SCENE, f)))
+        totalBytes += buf.byteLength
+        if (totalBytes > MAX_EXTRACT_BYTES) throw new Error(`Build output exceeds ${MAX_EXTRACT_BYTES} bytes`)
+        entries[f] = buf
+      }
       zip = zipSync(entries, { level: 6 })
       note(`Packaged ${files.length} deployable files (${zip.length} bytes)`)
     } catch (err) {

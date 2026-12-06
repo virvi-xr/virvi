@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth'
 import { useApi, fileToBase64, mediaContentType, uploadErrorMessage } from '@/lib/api'
 import type { AdminAdSpace } from '@/lib/api'
 import { shapeLabel, isHttpsUrl, clickRate, contentLabel, reviewBadge } from '@/lib/ads'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { PageHeader, PrimaryButton, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import { PlusIcon } from '@/components/icons'
 
@@ -118,6 +119,7 @@ function ReviewQueue({ ads, onReviewed }: { ads: AdminAd[]; onReviewed: (ad: Adm
 }
 
 function ReviewItem({ ad, onReviewed }: { ad: AdminAd; onReviewed: (ad: AdminAd) => void }) {
+  const clickHref = safeHttpUrl(ad.clickUrl)
   return (
     <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
       <div>
@@ -125,7 +127,11 @@ function ReviewItem({ ad, onReviewed }: { ad: AdminAd; onReviewed: (ad: AdminAd)
           <span className="truncate font-semibold">{ad.name}</span>
           <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{ad.kind === 'house' ? 'House' : 'Partner'}</span>
         </div>
-        <a href={ad.clickUrl} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-blue-400 hover:text-blue-300">{ad.clickUrl}</a>
+        {clickHref ? (
+          <a href={clickHref} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-blue-400 hover:text-blue-300">{ad.clickUrl}</a>
+        ) : (
+          <span className="block truncate text-xs text-gray-400">{ad.clickUrl}</span>
+        )}
       </div>
       {ad.creatives.length === 0 ? (
         <p className="text-sm text-gray-500">No creatives yet.</p>

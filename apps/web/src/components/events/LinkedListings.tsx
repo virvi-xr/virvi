@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { discoverWhen, listingChangeLine, platformLabel, type DiscoverEvent, type ListingLink } from '@/lib/discover'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { Badge } from '@/components/ui'
 import { ArrowUpRightIcon } from '@/components/icons'
 
@@ -40,6 +41,7 @@ export function LinkedListings({ eventId, onEventChanged }: { eventId: string; o
       <ul className="space-y-2">
         {links?.map((l) => {
           const change = listingChangeLine(l)
+          const listingHref = safeHttpUrl(l.listing.url)
           return (
             <li key={l.id} className="rounded-md border border-gray-800 bg-gray-950 p-3">
               <p className="flex flex-wrap items-center gap-2">
@@ -57,7 +59,7 @@ export function LinkedListings({ eventId, onEventChanged }: { eventId: string; o
                 </div>
               )}
               <div className="mt-2 flex flex-wrap gap-3">
-                {l.listing.url && <a href={l.listing.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">Go there <ArrowUpRightIcon size={12} /></a>}
+                {listingHref && <a href={listingHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">Go there <ArrowUpRightIcon size={12} /></a>}
                 <button type="button" disabled={busy} onClick={() => act(() => api.unlinkEventListing(eventId, l.id))} aria-label={`Unlink ${l.listing.title}`} className="text-red-400 hover:text-red-300">Unlink</button>
               </div>
             </li>

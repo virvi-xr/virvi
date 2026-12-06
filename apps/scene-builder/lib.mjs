@@ -8,6 +8,9 @@ import ignore from 'ignore'
 export const LOG_LIMIT = 64 * 1024
 // The result's X-Build-Log header (Ruling R9): small enough for ordinary header limits once base64'd (~11 KB)
 export const HEADER_LOG_LIMIT = 8 * 1024
+// Upper bounds on extracted source / packaged deployable trees (matches Virvi's import-build limits)
+export const MAX_EXTRACT_FILES = 5000
+export const MAX_EXTRACT_BYTES = 500 * 1024 * 1024
 
 // The SDK's own deploy ignores: `defaultDclIgnore` plus the extras `getDCLIgnorePatterns` always adds, in
 // @dcl/sdk-commands 7.31.0 dist/logic/dcl-ignore.js. Then the brief's: `src` (bundled into the main file, never loaded
@@ -127,27 +130,43 @@ export function resultLogHeader(log, token) {
 }
 
 /**
- * Extracts a zip into `root` with fflate (never `unzip`/`tar`, which honour links). Every entry name is checked
- * before anything is written; a bad one throws naming it. Files are created exclusively, so nothing is overwritten
- * through an existing path.
+ * Extracts a zip into `root` with fflate (never `unzip`/`tar`, which honour links). Every entry name, count, and
+ * uncompressed byte budget is checked before anything is inflated or written; a bad one throws naming it. Files are
+ * created exclusively, so nothing is overwritten through an existing path.
  */
-export function extractZip(data, root) {
-  // fflate's result is an object, so a repeated name would collapse silently: count them on the way in
+export function extractZip(data, root, { maxFiles = MAX_EXTRACT_FILES, maxBytes = MAX_EXTRACT_BYTES } = {}) {
+  const base = resolve(root)
+  // fflate's result is an object, so a repeated name would collapse silently; also validate paths and
+  // declared size/file caps inside filter before fflate allocates memory to inflate any entry.
   const names = new Set()
+  let declaredBytes = 0
   const entries = unzipSync(data instanceof Uint8Array ? data : new Uint8Array(data), {
     filter: (file) => {
       if (names.has(file.name)) throw new Error(`Refusing zip entry ${JSON.stringify(file.name)}: it appears twice`)
       names.add(file.name)
+      if (names.size > maxFiles) throw new Error(`Refusing zip: more than ${maxFiles} entries`)
+      const isDir = file.name.endsWith('/')
+      const rel = safeEntryPath(isDir ? file.name.slice(0, -1) : file.name)
+      const target = rel && resolve(base, rel)
+      if (!rel || !target.startsWith(base + sep)) throw new Error(`Refusing zip entry ${JSON.stringify(file.name)}`)
+      if (!isDir) {
+        declaredBytes += file.originalSize
+        if (declaredBytes > maxBytes) throw new Error(`Refusing zip: exceeds ${maxBytes} uncompressed bytes`)
+      }
       return true
     },
   })
-  const base = resolve(root)
   const plan = []
+  let actualBytes = 0
   for (const [name, body] of Object.entries(entries)) {
     const isDir = name.endsWith('/')
     const rel = safeEntryPath(isDir ? name.slice(0, -1) : name)
     const target = rel && resolve(base, rel)
     if (!rel || !target.startsWith(base + sep)) throw new Error(`Refusing zip entry ${JSON.stringify(name)}`)
+    if (!isDir) {
+      actualBytes += body.byteLength
+      if (actualBytes > maxBytes) throw new Error(`Refusing zip: exceeds ${maxBytes} uncompressed bytes`)
+    }
     plan.push({ rel, target, isDir, body })
   }
   for (const { target, isDir, body, rel } of plan) {

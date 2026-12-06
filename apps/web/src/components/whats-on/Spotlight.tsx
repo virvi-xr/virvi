@@ -3,6 +3,7 @@
 // poster lighting the page behind it, and every other live event in a row below to switch to.
 import { useState, type ReactNode } from 'react'
 import { eventMeta, progressOf, spotlightTime, woPlatform, type PublicEvent } from '@/lib/whats-on'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Poster, WorldTag } from './Poster'
 
@@ -15,6 +16,7 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
   const meta = eventMeta(lead)
   const others = events.filter((e) => e.id !== lead.id)
   const progress = progressOf(lead, now)
+  const leadHref = safeHttpUrl(lead.url)
 
   return (
     <section aria-labelledby="spotlight-title" className="relative isolate">
@@ -47,8 +49,8 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
               </div>
             )}
             <div className="mt-6 flex flex-wrap gap-3">
-              {lead.url && (
-                <a href={lead.url} target="_blank" rel="noreferrer" aria-label={`Go to ${lead.title} in ${p.name}`}
+              {leadHref && (
+                <a href={leadHref} target="_blank" rel="noreferrer" aria-label={`Go to ${lead.title} in ${p.name}`}
                   className="clip-corner inline-flex items-center gap-2 bg-accent px-6 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
                   {live ? 'Go there now' : 'Go there'} <ArrowUpRightIcon size={15} />
                 </a>

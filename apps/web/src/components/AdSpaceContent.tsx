@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { AdContent, OwnerAdSpace } from '@virvixr/shared'
 import type { useApi } from '@/lib/api'
 import { contentLabel, candidateBadges, adSpaceErrorText } from '@/lib/ads'
+import { safeHttpUrl } from '@/lib/safe-url'
 import AdSpaceDelivery from './AdSpaceDelivery'
 
 const CONTENT_OPTIONS: AdContent[] = ['family', 'all', 'approve']
@@ -80,7 +81,14 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
                     <div className="flex gap-1">
                       {candidateBadges(ad).map((b) => <span key={b} className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{b}</span>)}
                     </div>
-                    <a href={ad.clickUrl} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-blue-400 hover:text-blue-300">{ad.clickUrl}</a>
+                    {(() => {
+                      const clickHref = safeHttpUrl(ad.clickUrl)
+                      return clickHref ? (
+                        <a href={clickHref} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-blue-400 hover:text-blue-300">{ad.clickUrl}</a>
+                      ) : (
+                        <span className="block truncate text-xs text-gray-400">{ad.clickUrl}</span>
+                      )
+                    })()}
                     {ad.decision && (
                       <p className={`text-xs ${ad.decision === 'approved' ? 'text-green-400' : 'text-gray-500'}`}>
                         {ad.decision === 'approved' ? 'Approved' : 'Declined'}

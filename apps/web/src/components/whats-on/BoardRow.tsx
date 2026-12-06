@@ -1,6 +1,7 @@
 'use client'
 // One row of the timetable (LIV-244): the time, the event's picture, what and where, and Go there.
 import { boardTime, eventMeta, isOn, woPlatform, type PublicEvent } from '@/lib/whats-on'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Poster, WorldTag } from './Poster'
 
@@ -9,6 +10,7 @@ export function BoardRow({ e, now }: { e: PublicEvent; now: number }) {
   const on = isOn(e, now)
   const p = woPlatform(e.platform)
   const meta = eventMeta(e)
+  const eventHref = safeHttpUrl(e.url)
   return (
     <li className="group relative grid grid-cols-[4.25rem_6.5rem_1fr] items-center gap-3 border-b border-gray-800/80 py-3 sm:grid-cols-[5rem_10rem_1fr_auto] sm:gap-5 sm:py-4">
       <div className="tabular-nums">
@@ -24,8 +26,8 @@ export function BoardRow({ e, now }: { e: PublicEvent; now: number }) {
         </a>
         {meta && <span className="mt-0.5 block truncate text-sm text-gray-400">{meta}</span>}
       </div>
-      {e.url ? (
-        <a href={e.url} target="_blank" rel="noreferrer" aria-label={`Go to ${e.title} in ${p.name}`}
+      {eventHref ? (
+        <a href={eventHref} target="_blank" rel="noreferrer" aria-label={`Go to ${e.title} in ${p.name}`}
           className="relative z-10 col-span-3 inline-flex w-max items-center gap-1 justify-self-end rounded-lg border border-blue-500/60 px-3 py-1.5 text-sm font-semibold text-blue-200 hover:bg-blue-950 hover:text-white sm:col-span-1">
           Go there <ArrowUpRightIcon size={13} />
         </a>

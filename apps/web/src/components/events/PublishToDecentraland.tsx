@@ -5,6 +5,7 @@ import { useApi } from '@/lib/api'
 import { getBrowserWallet } from '@/lib/auth'
 import { dclListingLine, dclPublishedLine, dclSignedHeaders, type DclPublishPrep } from '@/lib/dcl-events'
 import { wizardErrorMessage } from '@/lib/wizard/run'
+import { safeHttpUrl } from '@/lib/safe-url'
 import { ArrowUpRightIcon } from '@/components/icons'
 
 export function PublishToDecentraland({ eventId, onPublished }: { eventId: string; onPublished: () => void }) {
@@ -37,13 +38,14 @@ export function PublishToDecentraland({ eventId, onPublished }: { eventId: strin
 
   if (!prep) return null
   const line = dclListingLine(prep)
+  const publishedHref = safeHttpUrl(prep.published?.url)
   return (
     <section aria-labelledby="dcl-publish-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
       <h2 id="dcl-publish-heading" className="mb-1 text-lg font-semibold">Publish to Decentraland</h2>
       {prep.published ? (
         <p className="text-gray-300">
           {dclPublishedLine(prep.published)}{' '}
-          {prep.published.url && <a href={prep.published.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>}
+          {publishedHref && <a href={publishedHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>}
         </p>
       ) : (
         <>
