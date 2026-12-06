@@ -54,20 +54,21 @@ export default async function streamingRoutes(app: FastifyInstance) {
   // ── Provision ─────────────────────────────────────────────────────────
   app.post(
     '/api/streaming/provision',
-    { preHandler: [authenticate, requireFeature('streaming')] },
+    { preHandler: [authenticate, requireFeature('streaming')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.streamingEnabled) {
         return reply.status(403).send({ error: 'Streaming is not enabled on this instance' })
       }
 
-      const body = request.body as {
-        name: string
+      const body = (request.body ?? {}) as {
+        name?: unknown
         region?: string
         sceneId?: string
       }
 
-      if (!body.name) {
-        return reply.status(400).send({ error: 'Missing required field: name' })
+      const name = typeof body.name === 'string' ? body.name.trim() : ''
+      if (!name || name.length > 120) {
+        return reply.status(400).send({ error: 'Missing or invalid field: name (1–120 characters)' })
       }
 
       if (body.sceneId != null) {
@@ -83,7 +84,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         .insert(streamingServers)
         .values({
           ownerId: request.user.id,
-          name: body.name,
+          name,
           type: 'shared',
           status: 'ready',
           rtmpUrl: `${ingestUrl}/${streamKey}`,
@@ -95,15 +96,19 @@ export default async function streamingRoutes(app: FastifyInstance) {
         })
         .returning()
 
-      return reply.status(201).send({
-        server,
-        instructions: {
-          rtmpUrl: server.rtmpUrl,
-          streamKey,
-          hlsPlaylistUrl: server.hlsPlaylistUrl,
-          howTo: 'In OBS/Streamlabs: set Server to the rtmpUrl (without stream key), set Stream Key to the streamKey value.',
-        },
-      })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send({
+          server,
+          instructions: {
+            rtmpUrl: server.rtmpUrl,
+            streamKey,
+            hlsPlaylistUrl: server.hlsPlaylistUrl,
+            howTo: 'In OBS/Streamlabs: set Server to the rtmpUrl (without stream key), set Stream Key to the streamKey value.',
+          },
+        })
     },
   )
 
@@ -118,7 +123,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         .where(eq(streamingServers.ownerId, request.user.id))
         .orderBy(desc(streamingServers.createdAt))
 
-      return reply.send({ servers })
+      return reply.header('Cache-Control', 'private, no-store').send({ servers })
     },
   )
 
@@ -128,6 +133,9 @@ export default async function streamingRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Streaming server not found' })
+      }
 
       const server = await db.query.streamingServers.findFirst({
         where: eq(streamingServers.id, id),
@@ -137,7 +145,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: 'Streaming server not found' })
       }
 
-      return reply.send({ server })
+      return reply.header('Cache-Control', 'private, no-store').send({ server })
     },
   )
 
@@ -147,17 +155,16 @@ export default async function streamingRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Streaming server not found' })
+      }
 
       const server = await db.query.streamingServers.findFirst({
         where: eq(streamingServers.id, id),
       })
 
-      if (!server) {
+      if (!server || (server.ownerId !== request.user.id && request.user.role !== 'admin')) {
         return reply.status(404).send({ error: 'Streaming server not found' })
-      }
-
-      if (server.ownerId !== request.user.id && request.user.role !== 'admin') {
-        return reply.status(403).send({ error: 'Forbidden' })
       }
 
       // For dedicated servers with provisioned infrastructure, log a warning.
@@ -189,6 +196,9 @@ export default async function streamingRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
+      if (!isUuid(id)) {
+        return reply.status(404).send({ error: 'Streaming server not found' })
+      }
 
       const server = await db.query.streamingServers.findFirst({ where: eq(streamingServers.id, id) })
       if (!server || (server.ownerId !== request.user.id && request.user.role !== 'admin')) {
@@ -231,7 +241,10 @@ export default async function streamingRoutes(app: FastifyInstance) {
       .select({ streamKey: streamingServers.streamKey })
       .from(streamingServers)
       .where(eq(streamingServers.status, 'live'))
-    return reply.send({ streamKeys: rows.flatMap((r) => (r.streamKey ? [r.streamKey] : [])) })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({ streamKeys: rows.flatMap((r) => (r.streamKey ? [r.streamKey] : [])) })
   })
 
   // ── Webhook (from media server) ───────────────────────────────────────
@@ -240,14 +253,14 @@ export default async function streamingRoutes(app: FastifyInstance) {
     const auth = mediaServerAuth(request.headers as Record<string, unknown>)
     if (!auth.ok) return reply.status(auth.status).send({ error: auth.error })
 
-    const body = request.body as {
-      streamKey: string
-      status: 'live' | 'offline'
+    const body = (request.body ?? {}) as {
+      streamKey?: unknown
+      status?: unknown
       timestamp?: number
     }
 
-    if (!body.streamKey || !body.status) {
-      return reply.status(400).send({ error: 'Missing streamKey or status' })
+    if (typeof body.streamKey !== 'string' || !body.streamKey || (body.status !== 'live' && body.status !== 'offline')) {
+      return reply.status(400).send({ error: 'Missing or invalid streamKey or status' })
     }
 
     // Find the streaming server by stream key

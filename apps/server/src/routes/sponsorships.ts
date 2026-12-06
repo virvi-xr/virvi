@@ -57,7 +57,10 @@ export default async function sponsorshipsRoutes(app: FastifyInstance) {
   })
 
   // Submit a new project sponsorship application
-  app.post('/api/sponsorships', { preHandler: [authenticate, requireFullAccount] }, async (request, reply) => {
+  app.post(
+    '/api/sponsorships',
+    { preHandler: [authenticate, requireFullAccount], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    async (request, reply) => {
     try {
       const body = (request.body ?? {}) as Record<string, unknown>
       const sponsorship = await createSponsorshipApplication(request.user.id, body)

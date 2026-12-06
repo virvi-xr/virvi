@@ -9,6 +9,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
     if (u.kind !== 'account' || u.trial || u.guest) return reply.status(403).send({ error: 'account_required' })
   }
   const pre = { preHandler: [authenticate, guard] }
+  const preWrite = { preHandler: [authenticate, guard], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }
   const fail = (reply: FastifyReply, e: unknown) => {
     if (e instanceof WebhookError) return reply.status(e.status).send({ error: e.code, message: e.message })
     throw e
@@ -16,9 +17,13 @@ export default async function webhookRoutes(app: FastifyInstance) {
 
   app.get('/api/webhooks', pre, async (request, reply) => reply.send({ webhooks: await listWebhooks(request.user.id), events: SUBSCRIBABLE }))
 
-  app.post('/api/webhooks', pre, async (request, reply) => {
+  app.post('/api/webhooks', preWrite, async (request, reply) => {
     try {
-      return reply.status(201).send(await createWebhook(request.user.id, (request.body ?? {}) as Record<string, unknown>))
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send(await createWebhook(request.user.id, (request.body ?? {}) as Record<string, unknown>))
     } catch (e) {
       return fail(reply, e)
     }
@@ -27,7 +32,7 @@ export default async function webhookRoutes(app: FastifyInstance) {
   app.delete<{ Params: { webhookId: string } }>('/api/webhooks/:webhookId', pre, async (request, reply) =>
     (await deleteWebhook(request.user.id, request.params.webhookId)) ? reply.status(204).send() : reply.status(404).send({ error: 'webhook_not_found' }))
 
-  app.post<{ Params: { webhookId: string } }>('/api/webhooks/:webhookId/test', pre, async (request, reply) => {
+  app.post<{ Params: { webhookId: string } }>('/api/webhooks/:webhookId/test', preWrite, async (request, reply) => {
     const r = await testWebhook(request.user.id, request.params.webhookId)
     if (!r) return reply.status(404).send({ error: 'webhook_not_found' })
     const [d] = (await deliveriesOf(request.user.id, request.params.webhookId)) ?? []

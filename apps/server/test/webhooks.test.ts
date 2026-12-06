@@ -164,9 +164,13 @@ describe('webhooks', () => {
     ;(config as { allowPrivateCallbackUrls: boolean }).allowPrivateCallbackUrls = false
     expect((await as(u, 'POST', '/api/webhooks', { url: 'http://example.com/h', events: ['deployment.finished'] })).json().error).toBe('bad_url')
     expect((await as(u, 'POST', '/api/webhooks', { url: 'https://127.0.0.1/h', events: ['deployment.finished'] })).json().error).toBe('bad_url')
+    expect((await as(u, 'POST', '/api/webhooks', { url: 'https://user:pass@example.com/h', events: ['deployment.finished'] })).json().error).toBe('bad_url')
     ;(config as { allowPrivateCallbackUrls: boolean }).allowPrivateCallbackUrls = true
     expect((await as(u, 'POST', '/api/webhooks', { url, events: ['asset.sold'] })).json().error).toBe('bad_events')
-    const { webhook } = (await as(u, 'POST', '/api/webhooks', { url, events: ['deployment.finished'] })).json()
+    const created = await as(u, 'POST', '/api/webhooks', { url, events: ['deployment.finished'] })
+    expect(created.headers['cache-control']).toBe('no-store')
+    expect(created.headers['pragma']).toBe('no-cache')
+    const { webhook } = created.json()
     const other = await createUser()
     for (const [m, p] of [['DELETE', `/api/webhooks/${webhook.id}`], ['POST', `/api/webhooks/${webhook.id}/test`], ['GET', `/api/webhooks/${webhook.id}/deliveries`]] as const) {
       expect((await as(other, m, p)).statusCode, p).toBe(404)

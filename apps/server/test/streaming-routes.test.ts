@@ -146,9 +146,49 @@ describe('streaming routes', () => {
       expect((await provision({ name: 'X', sceneId: 'nope' })).statusCode).toBe(404)
       const ok = await provision({ name: 'X', sceneId: mine.id, type: 'dedicated' })
       expect(ok.statusCode).toBe(201)
+      expect(ok.headers['cache-control']).toBe('no-store')
+      expect(ok.headers['pragma']).toBe('no-cache')
       expect(ok.json().server).toMatchObject({ type: 'shared', sceneId: mine.id })
     } finally {
       ;(config as any).streamingEnabled = prev
     }
+  })
+
+  it('hardens stream-key caching, closes DELETE cross-account oracle, validates UUIDs and webhook status', async () => {
+    const owner = await createUser()
+    const stranger = await createUser()
+    const row = await stream(owner.id, 'secret-stream-key', 'live')
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/streaming', headers: { authorization: `Bearer ${tokenFor(owner)}` } })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const getRes = await app.inject({ method: 'GET', url: `/api/streaming/${row.id}`, headers: { authorization: `Bearer ${tokenFor(owner)}` } })
+    expect(getRes.statusCode).toBe(200)
+    expect(getRes.headers['cache-control']).toBe('private, no-store')
+
+    const liveKeysRes = await media('GET', '/api/streaming/live-keys')
+    expect(liveKeysRes.statusCode).toBe(200)
+    expect(liveKeysRes.headers['cache-control']).toBe('no-store')
+
+    // Stranger DELETE returns 404 (not 403) and does not delete the stream
+    const strangerDel = await app.inject({ method: 'DELETE', url: `/api/streaming/${row.id}`, headers: { authorization: `Bearer ${tokenFor(stranger)}` } })
+    expect(strangerDel.statusCode).toBe(404)
+    expect(await db.query.streamingServers.findFirst({ where: eq(streamingServers.id, row.id) })).toBeTruthy()
+
+    // Malformed UUIDs return 404 instead of 500
+    for (const [method, url] of [
+      ['GET', '/api/streaming/not-a-uuid'],
+      ['DELETE', '/api/streaming/not-a-uuid'],
+      ['GET', '/api/streaming/not-a-uuid/sessions'],
+    ] as const) {
+      expect((await app.inject({ method, url, headers: { authorization: `Bearer ${tokenFor(owner)}` } })).statusCode).toBe(404)
+    }
+
+    // Invalid webhook status is rejected with 400 (not treated as offline)
+    const badStatus = await media('POST', '/api/streaming/webhook', { streamKey: 'secret-stream-key', status: 'bogus' })
+    expect(badStatus.statusCode).toBe(400)
+    const stillLive = await db.query.streamingServers.findFirst({ where: eq(streamingServers.id, row.id) })
+    expect(stillLive?.status).toBe('live')
   })
 })

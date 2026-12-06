@@ -92,6 +92,7 @@ export async function checkWebhookUrl(url: unknown): Promise<string> {
   if (typeof url !== 'string' || url.length > 500) throw new WebhookError(400, 'bad_url', 'Give the endpoint URL, up to 500 characters.')
   let u: URL
   try { u = new URL(url) } catch { throw new WebhookError(400, 'bad_url', "That isn't a URL.") }
+  if (u.username || u.password) throw new WebhookError(400, 'bad_url', 'Webhook URLs must not contain embedded credentials.')
   if (u.protocol !== 'https:' && !config.allowPrivateCallbackUrls) throw new WebhookError(400, 'bad_url', 'Webhook URLs must start with https://.')
   try {
     await assertPublicHttpUrl(url, { allowPrivate: config.allowPrivateCallbackUrls })
