@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { authHandoffCodes } from '../src/db/schema.js'
+import { authHandoffCodes, users } from '../src/db/schema.js'
 import { runDailyJobs } from '../src/analytics/jobs.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor, createScene } from './helpers/factories.js'
@@ -178,5 +178,30 @@ describe('in-world sign-in hand-off', () => {
     const t = tokenFor(u, { kind: 'scene', sceneId: null, orgId: null })
     const res = await app.inject({ method: 'POST', url: '/api/auth/handoff', headers: { authorization: `Bearer ${t}` } })
     expect(res.statusCode).toBe(403)
+  })
+
+  it('refuses exchange for a suspended account and blocks API keys from creating hand-off codes', async () => {
+    const u = await createUser({ wallet: '0x00000000000000000000000000000000000000c5' })
+    const minted = await createCode(tokenFor(u))
+    expect(minted.statusCode).toBe(200)
+    const { code } = minted.json()
+
+    // Suspend the account before the code is exchanged
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, u.id))
+    const ex = await exchange({ code })
+    expect(ex.statusCode).toBe(403)
+    expect(ex.json().error).toBe('account_suspended')
+
+    // Unsuspend, mint an API key, and confirm the API key cannot mint a handoff code
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, u.id))
+    const keyRes = await app.inject({
+      method: 'POST',
+      url: '/api/keys',
+      headers: { authorization: `Bearer ${tokenFor(u)}` },
+      payload: { name: 'cli' },
+    })
+    expect(keyRes.statusCode).toBe(201)
+    const viaKey = await createCode(keyRes.json().key)
+    expect(viaKey.statusCode).toBe(403)
   })
 })

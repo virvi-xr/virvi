@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { Wallet } from 'ethers'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { userAuthMethods, walletBlocks } from '../src/db/schema.js'
+import { userAuthMethods, users, walletBlocks } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor } from './helpers/factories.js'
 
@@ -91,5 +91,40 @@ describe('GET /api/auth/wallets', () => {
   it('requires a signed-in user', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/auth/wallets' })
     expect(res.statusCode).toBe(401)
+  })
+
+  it('blocks suspended users from SIWE sign-in and wallet linking, validates verify inputs, and sets private no-store on wallet list', async () => {
+    const me = await createUser()
+    const w1 = Wallet.createRandom()
+    const w2 = Wallet.createRandom()
+    expect((await link(w1, tokenFor(me))).statusCode).toBe(200)
+
+    const list = await app.inject({ method: 'GET', url: '/api/auth/wallets', headers: { authorization: `Bearer ${tokenFor(me)}` } })
+    expect(list.statusCode).toBe(200)
+    expect(list.headers['cache-control']).toBe('private, no-store')
+
+    // Non-string nonce rejected with 400
+    const badVerify = await app.inject({
+      method: 'POST',
+      url: '/api/auth/wallet/verify',
+      payload: { address: w1.address, nonce: { bad: 1 }, signature: '0x1234' },
+    })
+    expect(badVerify.statusCode).toBe(400)
+
+    // Suspend the account: neither plain wallet sign-in nor bearer wallet linking succeeds
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, me.id))
+
+    const ch1 = await app.inject({ method: 'POST', url: '/api/auth/wallet/challenge', payload: { address: w1.address } })
+    const signInRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/wallet/verify',
+      payload: { address: w1.address, nonce: ch1.json().nonce, signature: await w1.signMessage(ch1.json().message) },
+    })
+    expect(signInRes.statusCode).toBe(403)
+    expect(signInRes.json().error).toBe('account_suspended')
+
+    const linkRes = await link(w2, tokenFor(me))
+    expect(linkRes.statusCode).toBe(403)
+    expect(linkRes.json().error).toBe('account_suspended')
   })
 })

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneRoles, scenes, userAuthMethods, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -15,6 +15,9 @@ const ROLES = new Set(['cohost', 'editor', 'viewer'])
 
 export default async function sceneRoleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   async function guard(request: FastifyRequest<{ Params: { sceneId: string } }>, reply: FastifyReply, hostOnly = false) {
     if (!isUuid(request.params.sceneId)) {
@@ -26,7 +29,7 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
       reply.status(403).send({ error: 'Forbidden' })
       return null
     }
-    const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, request.params.sceneId) })
+    const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, request.params.sceneId), isNull(scenes.deletedAt)) })
     if (!scene) {
       reply.status(404).send({ error: 'Not found' })
       return null
@@ -36,9 +39,6 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
 
   const walletName = async (userId: string | null) =>
     userId ? (await db.query.users.findFirst({ where: eq(users.id, userId), columns: { displayName: true } }))?.displayName ?? null : null
-
-  const activeRow = (sceneId: string, wallet: string) =>
-    db.query.sceneRoles.findFirst({ where: and(eq(sceneRoles.sceneId, sceneId), eq(sceneRoles.walletAddress, wallet), isNull(sceneRoles.revokedAt)) })
 
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/roles', { config: { scenePass: { sceneFrom: fromParam('sceneId'), ar: 'personal' } } }, async (request, reply) => {
     const scene = await guard(request, reply)
@@ -72,14 +72,20 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
       area = c.value
     }
     if ((await verifiedWalletsOf(scene.ownerId)).includes(wallet)) return reply.status(409).send({ error: 'is_host' })
-    const existing = await activeRow(scene.id, wallet)
-    // Left out, an editor's area stays as it was (the HUDs send only wallet and role); null clears it
-    if (rawArea === undefined && role === 'editor' && existing?.role === 'editor') area = existing.area ?? null
     const linked = await db.query.userAuthMethods.findFirst({ where: and(eq(userAuthMethods.type, 'wallet'), eq(userAuthMethods.identifier, wallet)) })
-    const userId = linked && (linked.metadata as { verified?: boolean } | null)?.verified ? linked.userId : null
-    const [row] = existing
-      ? await db.update(sceneRoles).set({ role: role as 'cohost', area, userId: existing.userId ?? userId }).where(eq(sceneRoles.id, existing.id)).returning()
-      : await db.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: wallet, role: role as 'cohost', area, userId, grantedByUserId: request.user.id }).returning()
+    const linkedUserId = linked && (linked.metadata as { verified?: boolean } | null)?.verified ? linked.userId : null
+    const { existing, row } = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`scene_role:${scene.id}:${wallet}`}))`)
+      const current = await tx.query.sceneRoles.findFirst({
+        where: and(eq(sceneRoles.sceneId, scene.id), eq(sceneRoles.walletAddress, wallet), isNull(sceneRoles.revokedAt)),
+      })
+      // Left out, an editor's area stays as it was (the HUDs send only wallet and role); null clears it
+      const nextArea = rawArea === undefined && role === 'editor' && current?.role === 'editor' ? (current.area ?? null) : area
+      const [saved] = current
+        ? await tx.update(sceneRoles).set({ role: role as 'cohost', area: nextArea, userId: current.userId ?? linkedUserId }).where(eq(sceneRoles.id, current.id)).returning()
+        : await tx.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: wallet, role: role as 'cohost', area: nextArea, userId: linkedUserId, grantedByUserId: request.user.id }).returning()
+      return { existing: current, row: saved }
+    })
     const areaChanged = JSON.stringify(existing?.area ?? null) !== JSON.stringify(row.area ?? null)
     if (!existing || existing.role !== row.role || areaChanged) {
       await recordSceneActivity(scene.id, requestActor(request.user), 'role.granted', { type: 'wallet', id: wallet, name: await walletName(row.userId) }, {
@@ -93,6 +99,7 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
     const scene = await guard(request, reply)
     if (!scene) return
     const wallet = request.params.wallet.toLowerCase()
+    if (!WALLET_RE.test(wallet)) return reply.status(400).send({ error: 'Invalid wallet address' })
     if ((await verifiedWalletsOf(scene.ownerId)).includes(wallet)) return reply.status(403).send({ error: 'The host cannot be removed' })
     const revoked = await db.update(sceneRoles).set({ revokedAt: new Date() }).where(and(eq(sceneRoles.sceneId, scene.id), eq(sceneRoles.walletAddress, wallet), isNull(sceneRoles.revokedAt))).returning()
     if (revoked[0]) await recordSceneActivity(scene.id, requestActor(request.user), 'role.revoked', { type: 'wallet', id: wallet, name: await walletName(revoked[0].userId) }, { role: revoked[0].role })
@@ -103,19 +110,36 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
     const scene = await guard(request, reply, true)
     if (!scene) return
     const wallet = typeof request.body?.wallet === 'string' ? request.body.wallet.toLowerCase() : ''
+    if (!WALLET_RE.test(wallet)) return reply.status(409).send({ error: 'not_a_signed_in_cohost' })
     const previousWallet = (await verifiedWalletsOf(scene.ownerId))[0]
     if (!previousWallet) return reply.status(409).send({ error: 'host_has_no_wallet' })
-    const target = WALLET_RE.test(wallet) ? await activeRow(scene.id, wallet) : undefined
-    if (!target || target.role !== 'cohost' || !target.userId) return reply.status(409).send({ error: 'not_a_signed_in_cohost' })
     const now = new Date()
-    await db.transaction(async (tx) => {
-      await tx.update(scenes).set({ ownerId: target.userId!, updatedAt: now }).where(eq(scenes.id, scene.id))
+    const outcome = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ id: scenes.id, ownerId: scenes.ownerId })
+        .from(scenes)
+        .where(and(eq(scenes.id, scene.id), isNull(scenes.deletedAt)))
+        .for('update')
+      if (!locked || locked.ownerId !== scene.ownerId) return { status: 409 as const, error: 'host_changed' }
+      const target = await tx.query.sceneRoles.findFirst({
+        where: and(eq(sceneRoles.sceneId, scene.id), eq(sceneRoles.walletAddress, wallet), isNull(sceneRoles.revokedAt)),
+      })
+      if (!target || target.role !== 'cohost' || !target.userId) return { status: 409 as const, error: 'not_a_signed_in_cohost' }
+      const [targetUser] = await tx
+        .select({ id: users.id, suspendedAt: users.suspendedAt })
+        .from(users)
+        .where(eq(users.id, target.userId))
+        .limit(1)
+      if (!targetUser || targetUser.suspendedAt) return { status: 409 as const, error: 'not_a_signed_in_cohost' }
+      await tx.update(scenes).set({ ownerId: target.userId, updatedAt: now }).where(eq(scenes.id, scene.id))
       await tx.update(sceneRoles).set({ revokedAt: now }).where(eq(sceneRoles.id, target.id))
       await tx.update(sceneRoles).set({ revokedAt: now }).where(and(eq(sceneRoles.sceneId, scene.id), eq(sceneRoles.walletAddress, previousWallet), isNull(sceneRoles.revokedAt)))
       await tx.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: previousWallet, userId: scene.ownerId, role: 'cohost', grantedByUserId: scene.ownerId })
+      return { status: 200 as const, target }
     })
-    await recordSceneActivity(scene.id, requestActor(request.user), 'host.transferred', { type: 'wallet', id: target.walletAddress, name: await walletName(target.userId) })
-    return reply.send({ host: target.userId })
+    if (outcome.status !== 200) return reply.status(outcome.status).send({ error: outcome.error })
+    await recordSceneActivity(scene.id, requestActor(request.user), 'host.transferred', { type: 'wallet', id: outcome.target.walletAddress, name: await walletName(outcome.target.userId) })
+    return reply.send({ host: outcome.target.userId })
   })
 
   // ── The scene's activity log (LIV-32): host and co-hosts, newest first; ?before=<at>,<id> pages back ──
@@ -124,9 +148,11 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
     if (!scene) return
     let before: { at: Date; id: string } | undefined
     if (request.query.before) {
-      const [at, id] = request.query.before.split(',')
+      if (request.query.before.length > 100) return reply.status(400).send({ error: 'bad_cursor' })
+      const parts = request.query.before.split(',')
+      const [at, id] = parts
       const when = new Date(at ?? '')
-      if (Number.isNaN(when.getTime()) || !isUuid(id)) return reply.status(400).send({ error: 'bad_cursor' })
+      if (parts.length !== 2 || Number.isNaN(when.getTime()) || !isUuid(id)) return reply.status(400).send({ error: 'bad_cursor' })
       before = { at: when, id }
     }
     const limit = request.query.limit ? Number(request.query.limit) : undefined

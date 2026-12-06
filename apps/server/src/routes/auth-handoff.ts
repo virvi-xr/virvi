@@ -11,6 +11,7 @@ import { linkWalletGrants } from '../auth/permissions.js'
 import { issueAccountSession, issueWalletSession } from '../auth/sessions.js'
 import { walletBlockedOn } from '../auth/wallet-blocks.js'
 import { issueScenePass } from '../auth/scene-pass.js'
+import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import { TokenBucketLimiter } from '../analytics/limiter.js'
 
 const CODE_TTL_MS = 60_000
@@ -52,6 +53,7 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
   // No `hyperfy` opt-in: a Hyperfy pass is tied to a revocable pairing, and the exchanged session would outlive a revoke.
   // `studio`: the studio scene's pass mints the one-time checkout link instead, an account code that lives 10 minutes.
   app.post('/api/auth/handoff', { preHandler: authenticate, config: { scenePass: { sceneFrom: boundScene, studio: true } } }, async (request, reply) => {
+    if (request.user.viaApiKey) return reply.status(403).send({ error: 'API keys cannot create sign-in hand-off codes' })
     const actor = actorFromClaims(request.user)
     if (!actor.userId || !actor.verified || !actor.wallet) {
       return reply.status(401).send({ error: 'Sign-in hand-off needs a verified wallet' })
@@ -86,7 +88,9 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
   // trades for an account session. Real accounts only: a trial or a pass is refused (no `trial`/`scenePass` opt-in).
   app.post('/api/auth/app-handoff', { preHandler: authenticate }, async (request, reply) => {
     // An API key is a builder's tool, never a sign-in: it can't become the app's full session
-    if (request.user.viaApiKey) return reply.status(403).send({ error: 'API keys cannot sign in the Virvi app' })
+    if (request.user.viaApiKey || request.user.via || request.user.guest || request.user.trial) {
+      return reply.status(403).send({ error: 'API keys cannot sign in the Virvi app' })
+    }
     const actor = actorFromClaims(request.user)
     if (request.user.kind !== 'account' || !actor.userId || !actor.verified) {
       return reply.status(401).send({ error: 'Signing in to the app needs a signed-in account' })
@@ -125,6 +129,7 @@ export default async function authHandoffRoutes(app: FastifyInstance) {
 
     const user = await db.query.users.findFirst({ where: eq(users.id, claimed.userId) })
     if (!user) return reply.status(410).send(EXPIRED)
+    if (user.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
     // A wallet blocked on this account since the code was made (LIV-11 reissue) gets no session
     if (claimed.wallet && (await walletBlockedOn(claimed.wallet, user.id))) return reply.status(403).send({ error: 'wallet_blocked' })
     // An app or social sign-in code has no wallet: the session is the account's own, signed in the way it was made.

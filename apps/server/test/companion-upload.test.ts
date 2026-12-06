@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { mediaAssets, sceneLibrary, sceneRoles, uploadTokens } from '../src/db/schema.js'
+import { mediaAssets, sceneLibrary, sceneRoles, scenes, uploadTokens, users } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { redactPairingCode } from '../src/app.js'
 import { resetDb } from './helpers/db.js'
@@ -278,6 +278,42 @@ describe('companion uploads', () => {
     const api = await app.inject({ method: 'GET', url: '/api/hyperfy/pair/ABC-234' })
     expect(api.statusCode).toBe(401)
     expect(api.body).not.toContain('PAIR')
+  })
+
+  it('sets private no-store on upload-tokens, rejects deleted scenes, control-char filenames, and suspended minters', async () => {
+    const s = await setup()
+    const mintRes = await app.inject({
+      method: 'POST',
+      url: '/api/upload-tokens',
+      headers: { authorization: `Bearer ${tokenFor(s.editor)}` },
+      payload: { sceneId: s.scene.id, kinds: ['image'] },
+    })
+    expect(mintRes.statusCode).toBe(201)
+    expect(mintRes.headers['cache-control']).toBe('private, no-store')
+    const { code } = mintRes.json().token
+
+    // Control-char and non-string filenames rejected with 400
+    expect((await start(code, { filename: 'bad\nname.png' })).statusCode).toBe(400)
+    expect((await start(code, { filename: 123 })).statusCode).toBe(400)
+
+    // Start one upload, then suspend the minter: both start and data transfer are rejected with 403
+    const st = await start(code)
+    expect(st.statusCode).toBe(201)
+    const { assetId } = st.json()
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, s.editor.id))
+    expect((await start(code)).statusCode).toBe(403)
+    expect((await send(code, assetId)).statusCode).toBe(403)
+
+    // Soft-deleted scene cannot mint an upload token
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.scene.id))
+    const deletedSceneMint = await app.inject({
+      method: 'POST',
+      url: '/api/upload-tokens',
+      headers: { authorization: `Bearer ${tokenFor(s.owner)}` },
+      payload: { sceneId: s.scene.id },
+    })
+    expect([403, 404]).toContain(deletedSceneMint.statusCode)
   })
 })
 

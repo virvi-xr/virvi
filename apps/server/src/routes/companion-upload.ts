@@ -16,13 +16,14 @@
 
 import { FastifyInstance } from 'fastify'
 import { randomInt } from 'node:crypto'
-import { eq, and, gt, sql } from 'drizzle-orm'
+import { eq, and, gt, isNull, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
-import { assetLibraryItems, mediaAssets, uploadTokens, users } from '../db/schema.js'
+import { assetLibraryItems, mediaAssets, scenes, uploadTokens, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
+import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { fromBody, isUuid } from '../auth/scene-from.js'
 import { linkToScene, uploadDestination } from '../library/scene-library.js'
@@ -30,10 +31,12 @@ import { publishLibraryChanged } from '../realtime/bus.js'
 import { reserveMedia, fillMedia, StoreMediaError } from '../media/store.js'
 import { reserveModel, fillModel, withoutUploadCode } from '../library/model-uploads.js'
 import { moveMediaModel } from '../library/move-media-models.js'
-import { classifyUpload, isModelFile } from '../storage/upload-policy.js'
+import { classifyUpload, isModelFile, MODEL_MAX_BYTES, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 
 const KINDS = ['image', 'model', 'video'] as const
 type UploadKind = (typeof KINDS)[number]
+const MAX_UPLOAD_BASE64_LEN = Math.ceil((Math.max(VIDEO_MAX_BYTES, MODEL_MAX_BYTES) * 4) / 3) + 16
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
 /** The kind of a classified (allowlisted) content type. */
 function kindOf(contentType: string): UploadKind {
@@ -51,10 +54,14 @@ async function liveToken(code: string) {
   return token ?? null
 }
 
-/** The minter as they are now: role read fresh, wallet and verification as they signed in when minting. */
-async function minterActor(token: typeof uploadTokens.$inferSelect): Promise<Actor> {
-  const user = await db.query.users.findFirst({ where: eq(users.id, token.userId), columns: { role: true } })
-  return { userId: token.userId, role: user?.role ?? 'viewer', wallet: token.minterWallet, verified: token.minterVerified }
+/** The minter as they are now: role & suspension state read fresh, wallet and verification as they signed in when minting. */
+async function loadMinter(token: typeof uploadTokens.$inferSelect): Promise<{ actor: Actor; suspended: boolean } | null> {
+  const user = await db.query.users.findFirst({ where: eq(users.id, token.userId), columns: { role: true, suspendedAt: true } })
+  if (!user) return null
+  return {
+    actor: { userId: token.userId, role: user.role ?? 'viewer', wallet: token.minterWallet, verified: token.minterVerified },
+    suspended: Boolean(user.suspendedAt),
+  }
 }
 
 /** Generate a short alphanumeric code (6 chars, easy to type on mobile, unbiased via randomInt). */
@@ -76,6 +83,10 @@ function clamp(value: unknown, min: number, max: number, fallback: number): numb
 }
 
 export default async function companionUploadRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
   // ── Create Upload Token (authenticated) ───────────────────────────────
   app.post(
     '/api/upload-tokens',
@@ -95,9 +106,17 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
       }
       const kinds = Array.isArray(body.kinds) ? KINDS.filter((k) => (body.kinds as unknown[]).includes(k)) : null
       if (kinds && kinds.length === 0) return reply.status(400).send({ error: 'kinds must include image, model or video' })
-      if (body.sceneId) {
+      let sceneId: string | null = null
+      if (body.sceneId !== undefined && body.sceneId !== null && body.sceneId !== '') {
+        if (typeof body.sceneId !== 'string' || !isUuid(body.sceneId)) return reply.status(403).send({ error: 'forbidden' })
         const access = await getSceneAccess(actorFromClaims(request.user), body.sceneId).catch(() => null)
         if (!access || !hasScope(access, 'scene.edit')) return reply.status(403).send({ error: 'forbidden' })
+        const scene = await db.query.scenes.findFirst({
+          where: and(eq(scenes.id, body.sceneId), isNull(scenes.deletedAt)),
+          columns: { id: true },
+        })
+        if (!scene) return reply.status(404).send({ error: 'Scene not found' })
+        sceneId = scene.id
       }
 
       const code = generateCode()
@@ -109,7 +128,7 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
         .values({
           code,
           userId: request.user.id,
-          sceneId: body.sceneId || null,
+          sceneId,
           maxUploads: clamp(body.maxUploads, 1, 50, 10),
           kinds,
           minterWallet: request.user.wallet ? request.user.wallet.toLowerCase() : null,
@@ -172,9 +191,17 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
     if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
     if (token.uploadCount >= token.maxUploads) return reply.status(410).send({ error: 'Upload limit reached' })
 
-    const body = (request.body ?? {}) as { filename?: string; contentType?: string; sizeBytes?: number }
+    const body = (request.body ?? {}) as { filename?: unknown; contentType?: unknown; sizeBytes?: unknown }
     const sizeBytes = Number(body.sizeBytes)
-    if (!body.filename || typeof body.contentType !== 'string' || !Number.isInteger(sizeBytes) || sizeBytes <= 0) {
+    if (
+      typeof body.filename !== 'string' ||
+      !body.filename.trim() ||
+      body.filename.length > 255 ||
+      CONTROL_CHAR_RE.test(body.filename) ||
+      typeof body.contentType !== 'string' ||
+      !Number.isInteger(sizeBytes) ||
+      sizeBytes <= 0
+    ) {
       return reply.status(400).send({ error: 'Missing required fields: filename, contentType, sizeBytes' })
     }
     const verdict = classifyUpload(body.filename, body.contentType, sizeBytes)
@@ -182,11 +209,14 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
       return reply.status(415).send({ error: 'unsupported_type' })
     }
 
-    // The code is the auth, so re-check the minter's access to the scene now
+    // Re-check the minter's account status and access to the scene now
+    const minter = await loadMinter(token)
+    if (!minter) return reply.status(404).send({ error: 'Invalid or expired upload code' })
+    if (minter.suspended) return reply.status(403).send(ACCOUNT_SUSPENDED)
     let ownerId = token.userId
     let bookingId: string | null = null
     if (token.sceneId) {
-      const dest = await uploadDestination(await minterActor(token), token.sceneId)
+      const dest = await uploadDestination(minter.actor, token.sceneId)
       if (!dest) return reply.status(403).send({ error: 'forbidden' })
       ownerId = dest.ownerId
       bookingId = dest.bookingId
@@ -228,6 +258,9 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
     const { code, assetId } = request.params as { code: string; assetId: string }
     const token = await liveToken(code)
     if (!token) return reply.status(404).send({ error: 'Invalid or expired upload code' })
+    const minter = await loadMinter(token)
+    if (!minter) return reply.status(404).send({ error: 'Invalid or expired upload code' })
+    if (minter.suspended) return reply.status(403).send(ACCOUNT_SUSPENDED)
     const isId = isUuid(assetId)
     const media = isId ? await db.query.mediaAssets.findFirst({ where: eq(mediaAssets.id, assetId) }) : undefined
     const model = isId && !media ? await db.query.assetLibraryItems.findFirst({ where: eq(assetLibraryItems.id, assetId) }) : undefined
@@ -235,6 +268,7 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
     if (!(media || model) || codeOf !== code) return reply.status(404).send({ error: 'Upload not found' })
     const body = (request.body ?? {}) as { fileData?: string }
     if (typeof body.fileData !== 'string' || !body.fileData) return reply.status(400).send({ error: 'Missing required field: fileData' })
+    if (body.fileData.length > MAX_UPLOAD_BASE64_LEN) return reply.status(413).send({ error: 'too_large' })
 
     // Claim it: only one data post per upload gets past 'uploading'
     const [claimed] = media

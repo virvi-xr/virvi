@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { sceneCollaborators, sceneRoles, scenes } from '../src/db/schema.js'
+import { sceneCollaborators, sceneRoles, scenes, users } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, randomWallet } from './helpers/factories.js'
 
@@ -134,6 +134,35 @@ describe('scene roles API', () => {
     expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=0`, tokenFor(admin))).statusCode).toBe(400)
     expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=-5`, tokenFor(admin))).statusCode).toBe(400)
     expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=500`, tokenFor(admin))).statusCode).toBe(400)
-    expect((await call('GET', `/api/scenes/${scene.id}/activity?limit=25`, tokenFor(admin))).statusCode).toBe(200)
+    const act = await call('GET', `/api/scenes/${scene.id}/activity?limit=25`, tokenFor(admin))
+    expect(act.statusCode).toBe(200)
+    expect(act.headers['cache-control']).toBe('private, no-store')
+    expect((await call('GET', `/api/scenes/${scene.id}/activity?before=2026-01-01T00:00:00Z,${scene.id},extra`, tokenFor(admin))).statusCode).toBe(400)
+  })
+
+  it('blocks role operations on soft-deleted scenes, rejects transfer to suspended cohost, validates delete wallet, and sets private no-store', async () => {
+    const host = await createUser({ wallet: randomWallet() })
+    const co = await createUser({ wallet: randomWallet() })
+    const { scene } = await createScene(host)
+    await db.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: co.wallet!, userId: co.id, role: 'cohost' })
+
+    // GET roles carries private, no-store
+    const rolesRes = await call('GET', `/api/scenes/${scene.id}/roles`, tokenFor(host))
+    expect(rolesRes.statusCode).toBe(200)
+    expect(rolesRes.headers['cache-control']).toBe('private, no-store')
+
+    // Invalid wallet on DELETE rejected with 400
+    expect((await call('DELETE', `/api/scenes/${scene.id}/roles/not-a-wallet`, tokenFor(host))).statusCode).toBe(400)
+
+    // Suspended co-host cannot receive host ownership
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, co.id))
+    const xfer = await call('POST', `/api/scenes/${scene.id}/transfer-host`, tokenFor(host), { wallet: co.wallet })
+    expect(xfer.statusCode).toBe(409)
+    expect((await db.query.scenes.findFirst({ where: eq(scenes.id, scene.id) }))!.ownerId).toBe(host.id)
+
+    // Soft-deleted scene rejects role routes cleanly
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    expect([403, 404]).toContain((await call('GET', `/api/scenes/${scene.id}/roles`, tokenFor(host))).statusCode)
+    expect([403, 404]).toContain((await call('POST', `/api/scenes/${scene.id}/roles`, tokenFor(host), { wallet: randomWallet(), role: 'viewer' })).statusCode)
   })
 })

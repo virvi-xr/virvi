@@ -3,9 +3,10 @@ import { randomBytes } from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
 import { getAddress, verifyMessage } from 'ethers'
 import { db } from '../db/connection.js'
-import { userAuthMethods, walletBlocks, walletChallenges } from '../db/schema.js'
+import { userAuthMethods, users, walletBlocks, walletChallenges } from '../db/schema.js'
 import { config } from '../config.js'
 import { actorFromClaims } from '../auth/actor.js'
+import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import { authenticate } from '../middleware/auth.js'
 import { linkWalletGrants } from '../auth/permissions.js'
 import { recordTrialEvent, cleanAction } from '../auth/trial-events.js'
@@ -43,6 +44,7 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
       with: { user: true },
     })
     const verified = !!known && (known.metadata as { verified?: unknown } | null)?.verified === true
+    if (verified && known.user?.suspendedAt) return { suspended: true as const }
     const user = verified
       ? await resolveVerifiedWalletUser(recovered, `${recovered.slice(0, 6)}…${recovered.slice(-4)}`, 'account')
       : await db.transaction(async (tx) => {
@@ -51,6 +53,7 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
           return converted
         }).catch((e) => { if (isTrialGone(e)) return null; throw e })
     if (!user) return null
+    if (user.suspendedAt) return { suspended: true as const }
     const merged = user.id !== trialId ? await mergeTrial(trialId, user.id, fromAction) : false
     if (user.id === trialId) {
       recordTrialEvent('signed_up', trialId, cleanAction(fromAction))
@@ -63,7 +66,7 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { address?: string } }>('/api/auth/wallet/challenge', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const address = request.body?.address
-    if (!address || !ADDRESS_RE.test(address)) return reply.status(400).send({ error: 'address must be a 0x wallet address' })
+    if (typeof address !== 'string' || !ADDRESS_RE.test(address)) return reply.status(400).send({ error: 'address must be a 0x wallet address' })
     const nonce = randomBytes(16).toString('hex')
     const url = siweOrigin()
     const issuedAt = new Date()
@@ -91,7 +94,13 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
   app.post<{ Body: { address?: string; nonce?: string; signature?: string; fromAction?: string } }>('/api/auth/wallet/verify', { preHandler: refuseExpiredTrial(app), config: { rateLimit: CREDENTIAL_RATE_LIMIT } }, async (request, reply) => {
     reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache')
     const { address, nonce, signature } = request.body ?? {}
-    if (!address || !ADDRESS_RE.test(address) || !nonce || !signature) return reply.status(400).send({ error: 'address, nonce and signature are required' })
+    if (
+      typeof address !== 'string' || !ADDRESS_RE.test(address) ||
+      typeof nonce !== 'string' || !nonce || nonce.length > 128 ||
+      typeof signature !== 'string' || !signature || signature.length > 512
+    ) {
+      return reply.status(400).send({ error: 'address, nonce and signature are required' })
+    }
     // Single use: delete first so a failed attempt also burns the nonce.
     const [challenge] = await db.delete(walletChallenges).where(eq(walletChallenges.nonce, nonce)).returning()
     if (!challenge || challenge.expiresAt < new Date() || challenge.address !== address.toLowerCase()) {
@@ -110,14 +119,17 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
 
     const trialId = await trialFromBearer(app, request)
     const fromTrial = trialId ? await signInFromTrial(trialId, recovered, request.body?.fromAction) : null
-    if (fromTrial) return reply.send(fromTrial)
+    if (fromTrial) {
+      if ('suspended' in fromTrial) return reply.status(403).send(ACCOUNT_SUSPENDED)
+      return reply.send(fromTrial)
+    }
 
     const auth = request.headers.authorization
     // Only an account session may link a wallet; a scene pass is ignored as if absent (it must never link one).
     // A trial bearer that lost a concurrent conversion is ignored too: this is then a plain wallet sign-in.
     const bearerKind = auth?.startsWith('Bearer ') ? (app.jwt.decode<{ kind?: string }>(auth.slice(7)) as { kind?: string } | null)?.kind : undefined
     if (!trialId && auth?.startsWith('Bearer ') && bearerKind !== 'scene') {
-      type Bearer = { id: string; refresh?: boolean; guest?: boolean; verified?: boolean; kind?: 'account' | 'scene'; wallet?: string | null; email?: string | null; am?: SignInMethod }
+      type Bearer = { id: string; refresh?: boolean; guest?: boolean; verified?: boolean; kind?: 'account' | 'scene'; via?: 'hyperfy' | 'ar' | 'studio'; wallet?: string | null; email?: string | null; am?: SignInMethod }
       let bearer: Bearer | null = null
       try {
         bearer = app.jwt.verify<Bearer>(auth.slice(7))
@@ -125,7 +137,12 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
         return reply.status(401).send({ error: 'Invalid token' })
       }
       const actor = actorFromClaims(bearer)
-      if (bearer!.kind !== 'account' || bearer!.refresh || !actor.userId || !actor.verified) return reply.status(401).send({ error: 'Invalid token' })
+      if (bearer!.kind !== 'account' || bearer!.refresh || bearer!.guest || bearer!.via || !actor.userId || !actor.verified) {
+        return reply.status(401).send({ error: 'Invalid token' })
+      }
+      const [bearerUser] = await db.select({ id: users.id, suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, actor.userId)).limit(1)
+      if (!bearerUser) return reply.status(401).send({ error: 'Invalid token' })
+      if (bearerUser.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
       // The linking session's own wallet must not be blocked on this account (its access token would be refused elsewhere),
       // and a wallet blocked on this account is never linked back to it
       if (bearer!.wallet && (await walletBlockedOn(bearer!.wallet, actor.userId))) return reply.status(401).send({ error: 'wallet_blocked' })
@@ -137,6 +154,7 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
     }
 
     const user = await resolveVerifiedWalletUser(recovered, `${recovered.slice(0, 6)}…${recovered.slice(-4)}`, 'account')
+    if (user.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
     await linkWalletGrants(user.id, recovered)
     return reply.send(issueWalletSession(app, user, recovered))
   })
@@ -146,7 +164,8 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
    * can no longer sign in (a reissue's old wallet stays linked until the reissue is done; M-8), and `linkedAt` is when
    * it was linked to this account (linked_at, else when its record was made, for links from before it was kept).
    */
-  app.get('/api/auth/wallets', { preHandler: authenticate }, async (request) => {
+  app.get('/api/auth/wallets', { preHandler: authenticate }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     const methods = await db.query.userAuthMethods.findMany({
       where: and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'wallet')),
     })
