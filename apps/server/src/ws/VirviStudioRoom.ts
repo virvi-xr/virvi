@@ -16,7 +16,7 @@ import { db } from '../db/connection.js'
 import { studioDesigns } from '../db/schema.js'
 import { config } from '../config.js'
 import { verifySessionToken } from '../auth/tokens.js'
-import { freshSuspensions } from '../auth/suspensions.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { type Actor } from '../auth/actor.js'
 import { checkedActor } from '../auth/admin.js'
@@ -55,8 +55,11 @@ export class VirviStudioRoom extends Room {
     this.designId = typeof options?.designId === 'string' ? options.designId : ''
     if (!isUuid(this.designId)) return
     this.relay = (e) => {
-      if (e.type === 'member_removed') {
-        for (const c of this.clients.filter((c: Client) => (c.auth as Actor | undefined)?.userId === e.userId)) c.leave(REMOVED)
+      for (const c of [...this.clients] as Client[]) {
+        const uid = (c.auth as Actor | undefined)?.userId
+        if ((e.type === 'member_removed' && uid === e.userId) || isSuspended(uid)) {
+          c.leave(REMOVED)
+        }
       }
       this.broadcast('studio_event', e)
     }

@@ -31,11 +31,13 @@ export class RelayLimiter {
   }
 }
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+
 /** The user_message forwarded to the others: only its id and data, marked inbound; null for a malformed one. */
 export function relayUserMessage(message: unknown): { messageId: string; data: unknown; type: 'inbound' } | null {
   if (!message || typeof message !== 'object') return null
   const { messageId, data } = message as { messageId?: unknown; data?: unknown }
-  if (typeof messageId !== 'string' || !messageId || messageId.length > MESSAGE_ID_MAX) return null
+  if (typeof messageId !== 'string' || !messageId || messageId.length > MESSAGE_ID_MAX || CONTROL_CHAR_RE.test(messageId)) return null
   return { messageId, data, type: 'inbound' }
 }
 

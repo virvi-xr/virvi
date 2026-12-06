@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { studioDesignMembers, studioJobs } from '../src/db/schema.js'
 import { publishStudio } from '../src/studio/events.js'
+import { noteSuspension, resetSuspensions } from '../src/auth/suspensions.js'
 import { config } from '../src/config.js'
 import { memoryStudioStore, setStudioStore } from '../src/studio/store.js'
 import { resetDb } from './helpers/db.js'
@@ -106,5 +107,21 @@ describe('VirviStudioRoom', () => {
     // The others stay and hear it
     expect(await stays.waitForCount(1)).toEqual([{ type: 'member_removed', userId: collab.id }])
     await stays.room.leave()
+  })
+
+  it('disconnects a client whose account is suspended mid-session on the next studio event', async () => {
+    const owner = await createUser()
+    const design = await createDesign(owner)
+    const collab = await createUser()
+    await db.insert(studioDesignMembers).values({ designId: design.id, userId: collab.id, role: 'collaborator' })
+    const s = await joinStudio(gs.url, design.id, tokenFor(collab))
+    const left = new Promise<number>((resolve) => s.room.onLeave((code: number) => resolve(code)))
+    noteSuspension(collab.id, true)
+    try {
+      await publishStudio(design.id, { type: 'progress', jobId: 'job-1', text: 'tick' } as any)
+      expect(await left).toBeGreaterThan(1000)
+    } finally {
+      resetSuspensions()
+    }
   })
 })

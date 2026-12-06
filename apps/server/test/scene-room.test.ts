@@ -363,4 +363,26 @@ describe('VirviSceneRoom auth', () => {
     expect((await fresh.waitFor('auth_status')).authenticated).toBe(false)
     resetSuspensions()
   })
+
+  it('rejects invalid element types on create, blocks edits on soft-deleted scenes, and handles non-UUID sceneId joins cleanly', async () => {
+    const s = await scene()
+    const owner = await joinScene(gs.url, s.scene.id, tokenFor(s.owner))
+    await owner.waitFor('scene_preset_update')
+
+    // Invalid element type is refused cleanly by guard
+    owner.room.send('scene_preset_update', { action: 'create', element: 'bogus_type', elementData: { name: 'Bad' } })
+    expect((await owner.waitFor('virvi_error')).code).toBe('forbidden')
+
+    // Soft-deleted scene rejects mutating scene_preset_update with not_found
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, s.scene.id))
+    owner.room.send('scene_preset_update', update(s.screen.id, { liveSrc: 'https://after-delete/x.m3u8' }))
+    expect((await owner.waitFor('virvi_error')).code).toBe('not_found')
+    expect((await propsOf(s.screen.id)).liveSrc).toBe('https://old.example/live.m3u8')
+
+    // Joining with a malformed non-UUID sceneId gets empty init without Postgres errors
+    const bad = await joinScene(gs.url, 'not-a-uuid')
+    const init = await bad.waitFor('scene_preset_update')
+    expect(init.action).toBe('init')
+    expect(init.scenePreset.videos).toEqual([])
+  })
 })

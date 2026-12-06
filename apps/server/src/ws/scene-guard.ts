@@ -1,8 +1,11 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneElementInstances, sceneElements, scenePresets, scenes, venues } from '../db/schema.js'
 import { canWriteElement, diffKeys, hasScope, tenantMayChangeItem, tenantMayPlace, type SceneAccess, type SceneScope } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
+
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const VALID_ELEMENT_TYPES = new Set(['image', 'video', 'nft', 'sound', 'widget', 'custom', 'model', 'ad_space', 'claim_point'])
 
 /** The element/instance ids the guard authorized; the room must act on these, not re-derive them. */
 export interface GuardTarget {
@@ -40,9 +43,21 @@ export function propertiesOf(data: Record<string, unknown>) {
   const out: Record<string, unknown> = {}
   // Older dashboard relays send { id, properties: {...} }; unwrap so properties are not nested.
   const nested = data.properties
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)) Object.assign(out, nested)
-  for (const [k, v] of Object.entries(data)) if (k !== 'properties' && !STRUCTURAL.has(k) && v !== undefined) out[k] = v
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    for (const [k, v] of Object.entries(nested)) {
+      if (!PROTO_KEYS.has(k) && v !== undefined) out[k] = v
+    }
+  }
+  for (const [k, v] of Object.entries(data)) {
+    if (k !== 'properties' && !STRUCTURAL.has(k) && !PROTO_KEYS.has(k) && v !== undefined) out[k] = v
+  }
   return out
+}
+
+async function sceneIsLive(sceneId: string): Promise<boolean> {
+  if (!isUuid(sceneId)) return false
+  const row = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { id: true } })
+  return Boolean(row)
 }
 
 /** Grant holders may only use live-scene controls during the live window. */
@@ -72,6 +87,7 @@ const OPEN = new Set(['scene_sound_locator', 'user_message'])
 
 export async function authorizeSceneMessage(access: SceneAccess, sceneId: string, type: string, message: any): Promise<GuardResult> {
   if (OPEN.has(type)) return OK_BROADCAST
+  if (!(await sceneIsLive(sceneId))) return NOT_FOUND
   switch (type) {
     case 'scene_setting_update':
       return hasScope(access, 'scene.edit') ? OK_BROADCAST : FORBIDDEN
@@ -122,7 +138,10 @@ async function authorizePresetUpdate(access: SceneAccess, sceneId: string, messa
   if (action !== 'update' || instance) {
     // create/delete of anything, or any instance change: scene editors only
     if (!hasScope(access, 'scene.edit')) return FORBIDDEN
-    if (action === 'create' && !instance) return OK_BROADCAST
+    if (action === 'create' && !instance) {
+      if (message.element !== undefined && !VALID_ELEMENT_TYPES.has(message.element)) return FORBIDDEN
+      return OK_BROADCAST
+    }
     // The dashboard deletes over REST first, then relays the delete here; with the row
     // already gone there is nothing to persist, so just relay it (editors only, checked above).
     const isDelete = DELETE_ACTIONS.has(action)
@@ -162,7 +181,7 @@ async function authorizePresetUpdate(access: SceneAccess, sceneId: string, messa
 }
 
 async function isActive(sceneId: string, presetId: string) {
-  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { activePresetId: true } })
+  const scene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)), columns: { activePresetId: true } })
   return scene?.activePresetId === presetId
 }
 

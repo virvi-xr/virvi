@@ -6,7 +6,7 @@ import { activeRaffle, publicRaffle } from '../raffles/service.js'
 import { availableBeat } from '../beats/visitor.js'
 import { availableGiveaway } from '../giveaways/visitor.js'
 import { beatLiveTiming, clearBeatLive, markBeatLive } from '../beats/live.js'
-import { eq, and, inArray, sql } from 'drizzle-orm'
+import { eq, and, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import {
   scenes,
@@ -66,7 +66,13 @@ interface ClientMeta {
 }
 
 export const DRAFT_ELEMENTS = new Set(['image', 'video', 'model', 'sound', 'ad_space'])
-const isVec3 = (v: any) => !!v && typeof v === 'object' && ['x', 'y', 'z'].every((k) => Number.isFinite(v[k]) && typeof v[k] === 'number')
+const MAX_DRAFT_COORD = 1e6
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+const WALLET_ADDR_RE = /^0x[0-9a-fA-F]{40}$/
+const isVec3 = (v: any) =>
+  !!v &&
+  typeof v === 'object' &&
+  ['x', 'y', 'z'].every((k) => typeof v[k] === 'number' && Number.isFinite(v[k]) && Math.abs(v[k]) <= MAX_DRAFT_COORD)
 export function isValidDraft(m: any) {
   return !!m && DRAFT_ELEMENTS.has(m.element) && isVec3(m.position) && isVec3(m.rotation) && isVec3(m.scale)
 }
@@ -211,7 +217,7 @@ export class VirviSceneRoom extends Room {
       throw new Error('Server room limit reached')
     }
 
-    this.sceneId = options.sceneId || ''
+    this.sceneId = typeof options?.sceneId === 'string' && isUuid(options.sceneId) ? options.sceneId : ''
     if (this.sceneId) {
       if (!roomsByScene.has(this.sceneId)) roomsByScene.set(this.sceneId, new Set())
       roomsByScene.get(this.sceneId)!.add(this)
@@ -402,10 +408,12 @@ export class VirviSceneRoom extends Room {
       const presetId = message.presetId || message.id
       if (presetId && this.sceneId) {
         try {
-          await db
+          const [updated] = await db
             .update(scenes)
             .set({ activePresetId: presetId, updatedAt: new Date() })
-            .where(eq(scenes.id, this.sceneId))
+            .where(and(eq(scenes.id, this.sceneId), isNull(scenes.deletedAt)))
+            .returning({ id: scenes.id })
+          if (!updated) return
           await publishSceneTouched(this.sceneId)
 
           // Load the new preset with all elements and instances
@@ -456,6 +464,7 @@ export class VirviSceneRoom extends Room {
 
     // ── Sound Locators ────────────────────────────────────────────────────
     this.onMessage('scene_sound_locator', (client, message) => {
+      if (!message || typeof message !== 'object' || Array.isArray(message)) return
       if (!this.relayLimit.take(client.sessionId, 'scene_sound_locator')) return
       this.broadcast('scene_sound_locator', message, { except: client })
     })
@@ -488,6 +497,8 @@ export class VirviSceneRoom extends Room {
         try {
           if (!this.sceneId) return ack('no_scene', 'This room has no scene')
           if (!this.relayLimit.take(client.sessionId, 'scene_state')) return ack('rate_limited', 'Too many state changes; slow down')
+          const liveScene = await db.query.scenes.findFirst({ where: and(eq(scenes.id, this.sceneId), isNull(scenes.deletedAt)), columns: { id: true } })
+          if (!liveScene) return ack('no_scene', 'This scene is no longer available')
           const bad = checkState(message?.key, message?.value, type === 'scene_state_set')
           if (bad) return ack(bad, STATE_ERROR_MESSAGES[bad])
           if ((await stateWritesFor(this.sceneId)) !== 'everyone' && !hasScope(await this.getAccess(client), 'scene.edit')) {
@@ -515,9 +526,12 @@ export class VirviSceneRoom extends Room {
     })
     this.onMessage('dcl_stream_key', async (client, message) => {
       if (!this.sceneId || !this.dclReportDue(`${client.sessionId}|key`)) return
+      const createdAt = Number(message?.createdAt)
+      const endsAt = Number(message?.endsAt)
+      if (!Number.isFinite(createdAt) || !Number.isFinite(endsAt)) return
       try {
         if (!hasScope(await this.getAccess(client), 'scene.edit')) return
-        await recordKeyTimes(this.sceneId, Number(message?.createdAt), Number(message?.endsAt))
+        await recordKeyTimes(this.sceneId, createdAt, endsAt)
       } catch (err) { console.error('[VirviSceneRoom] dcl_stream_key failed:', err) }
     })
 
@@ -579,7 +593,14 @@ export class VirviSceneRoom extends Room {
         accountName = null
       }
     }
-    const displayName = accountName || options.user?.displayName || 'Guest'
+    const rawClientName = typeof options.user?.displayName === 'string'
+      ? options.user.displayName.replace(CONTROL_CHAR_RE, '').trim().slice(0, 80)
+      : ''
+    const displayName = accountName || rawClientName || 'Guest'
+    const rawWallet = typeof options.user?.connectedWallet === 'string' && WALLET_ADDR_RE.test(options.user.connectedWallet)
+      ? options.user.connectedWallet
+      : undefined
+    const connectedWallet = actor.wallet ?? rawWallet
 
     this.clientMeta.set(client.sessionId, {
       userId,
@@ -592,7 +613,7 @@ export class VirviSceneRoom extends Room {
 
     // Notify hosts that someone joined
     if (clientType === 'host') {
-      this.broadcast('host_joined', { displayName, connectedWallet: options.user?.connectedWallet })
+      this.broadcast('host_joined', { displayName, connectedWallet })
     }
 
     // Load the active preset and send init data
@@ -779,6 +800,15 @@ export class VirviSceneRoom extends Room {
     for (const key of this.issuedHoldKeys) releaseAll(key)
     this.issuedHoldKeys.clear()
     this.draftTimes.clear()
+    this.draftSeq.clear()
+    this.draftEnds.clear()
+    this.draftsInFlight.clear()
+    this.dclReports.clear()
+    this.messageChains.clear()
+    this.beatLive.clear()
+    this.passExpiry.clear()
+    this.linkedPass.clear()
+    this.fallbackSent.clear()
     this.clientMeta.clear()
     this.accessCache.clear()
     this.lastAccess.clear()
@@ -1168,14 +1198,15 @@ export class VirviSceneRoom extends Room {
       // Create a new element
       const activePresetId = await this.getActivePresetId()
       if (!activePresetId) return
+      const rawElementId = elementData.sk || elementData.id
 
       await db.insert(sceneElements).values({
-        id: elementData.sk || elementData.id || undefined,
+        id: typeof rawElementId === 'string' && isUuid(rawElementId) ? rawElementId : undefined,
         presetId: activePresetId,
         type: element || 'custom',
-        name: elementData.name || element || 'Untitled',
+        name: typeof elementData.name === 'string' && elementData.name.trim() ? elementData.name.replace(CONTROL_CHAR_RE, '').slice(0, 200) : (element || 'Untitled'),
         enabled: elementData.enabled ?? true,
-        customId: elementData.customId || null,
+        customId: typeof elementData.customId === 'string' ? elementData.customId.slice(0, 128) : null,
         customRendering: elementData.customRendering ?? false,
         clickEvent: elementData.clickEvent || null,
         properties: this.extractProperties(elementData, element || 'custom'),
@@ -1188,12 +1219,13 @@ export class VirviSceneRoom extends Room {
       const owner = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), columns: { presetId: true } })
       if (!owner) return
       const parent = await checkParentInstance(owner.presetId, instanceData.parent)
+      const rawInstanceId = instanceData.sk || instanceData.id
 
       await db.insert(sceneElementInstances).values({
-        id: instanceData.sk || instanceData.id || undefined,
+        id: typeof rawInstanceId === 'string' && isUuid(rawInstanceId) ? rawInstanceId : undefined,
         elementId,
         enabled: instanceData.enabled ?? true,
-        customId: instanceData.customId || null,
+        customId: typeof instanceData.customId === 'string' ? instanceData.customId.slice(0, 128) : null,
         customRendering: instanceData.customRendering ?? false,
         position: instanceData.position || null,
         rotation: instanceData.rotation || null,

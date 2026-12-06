@@ -30,7 +30,7 @@ const verifier = createVerifier({ key: config.jwtSecret, algorithms: ['HS256'] }
 
 /** Verify an access token outside Fastify (e.g. Colyseus onAuth). Refresh and kind-less (pre-scene-pass) tokens are rejected; guest tokens pass (they carry guest: true). */
 export function verifySessionToken(token: string | undefined | null): SessionClaims | null {
-  if (!token || token.length > 8192) return null
+  if (typeof token !== 'string' || !token || token.length > 8192) return null
   try {
     const claims = verifier(token) as SessionClaims
     if (claims.refresh) return null
