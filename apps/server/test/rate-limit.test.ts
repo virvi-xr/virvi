@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { buildApp } from '../src/app.js'
 import { config } from '../src/config.js'
+import { rateLimitExempt } from '../src/http/rate-key.js'
 import { tokenFor, type TestUser } from './helpers/factories.js'
 
 describe('global rate limit', () => {
@@ -92,5 +93,20 @@ describe('global rate limit', () => {
     let last = 0
     for (let i = 0; i <= config.rateLimitMax; i++) last = (await hit('/hook/scene?sceneId=x', '198.51.100.30')).statusCode
     expect(last).toBe(429)
+  })
+
+  it('buckets rotating IPv6 host addresses by /64 prefix on the global limiter', async () => {
+    let last = 0
+    for (let i = 0; i <= config.rateLimitMax; i++) {
+      // Rotating lower-64-bit host IDs within the same /64 must share one bucket
+      last = (await hit('/api/health', `2001:db8:cafe:1234::${(i + 1).toString(16)}`)).statusCode
+    }
+    expect(last).toBe(429)
+  })
+
+  it('does not exempt DB-backed /proof/ pages from the global limiter', () => {
+    for (const url of ['/proof/alice', '/proof/alice/', '/proof/challenge/abc', '/proof/v/xyz']) {
+      expect(rateLimitExempt({ method: 'GET', url }), url).toBe(false)
+    }
   })
 })

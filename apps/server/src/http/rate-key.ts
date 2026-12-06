@@ -29,11 +29,11 @@ export function rateKey(app: FastifyInstance, request: FastifyRequest): string {
       // not a token of ours: the address's allowance
     }
   }
-  return `ip:${request.ip}`
+  return `ip:${ipKey(request.ip)}`
 }
 
 /** Paths outside /api/ that do real work (sign-up, tokens, hooks, MCP, metrics, short links, pages with server data). */
-const LIMITED_PREFIXES = ['/api/', '/oauth/', '/mcp', '/hook/', '/metrics', '/pair/', '/s/', '/u/', '/w/', '/whats-on/', '/studio/']
+const LIMITED_PREFIXES = ['/api/', '/oauth/', '/mcp', '/hook/', '/metrics', '/pair/', '/s/', '/u/', '/w/', '/whats-on/', '/studio/', '/proof/']
 
 /**
  * Whether the global limit skips a request: only reads of the dashboard's own files, uploads and well-known files, so

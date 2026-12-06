@@ -136,6 +136,8 @@ describe('global HTTP security headers', () => {
     expect(redactPairingCode('/studio/invite/secretInviteToken12345')).toBe('/studio/invite/:token')
     expect(redactPairingCode('/api/auth/discord?linkToken=signedJwt123')).toBe('/api/auth/discord?linkToken=:token')
     expect(redactPairingCode('/api/v1/auth/discord?state=abc&linkToken=signedJwt123&x=1')).toBe('/api/v1/auth/discord?state=abc&linkToken=:token&x=1')
+    expect(redactPairingCode('/auth/handoff?code=secretHandoffCode')).toBe('/auth/handoff?code=:code')
+    expect(redactPairingCode('/auth/handoff/?next=%2Fscenes&code=secretHandoffCode')).toBe('/auth/handoff/?next=%2Fscenes&code=:code')
   })
 
   it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {

@@ -137,11 +137,11 @@ export const redactPairingCode = (url: string) =>
     // Hyperfy signed BEAT QR code query param
     .replace(/^(\/api\/(?:v1\/)?hyperfy\/beat-qr\.png\?(?:[^#]*&)?c=)[^&#]*/, '$1:code')
     // a Design Studio invite link's token is its credential (LIV-159), the page's and the API's
-    .replace(/^(\/(?:api\/studio\/invite-links|studio\/invite)\/)[^/?#]+/, '$1:token')
+    .replace(/^(\/(?:api\/(?:v1\/)?studio\/invite-links|studio\/invite)\/)[^/?#]+/, '$1:token')
     // ...and the sign-in page's `next` back to it, raw or encoded (the rest of that value goes with it)
     .replace(/([?&]next=(?:\/|%2F)studio(?:\/|%2F)invite(?:\/|%2F))[^&#]*/i, '$1:token')
-    // the app sign-in hand-off's one-time code, on the address the website returns it to
-    .replace(/^(\/app-signed-in\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
+    // the app sign-in and dashboard hand-off one-time codes, on the address the website returns them to
+    .replace(/^(\/(?:app-signed-in|auth\/handoff)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
     .replace(/^(\/(?:api\/auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
     // Virvi Proof challenge codes and short proof reference codes (LIV-270, LIV-273)
@@ -154,8 +154,7 @@ export const redactPairingCode = (url: string) =>
     // Welcome-back & Summit VIP redemption codes in API paths and web query strings
     .replace(/^(\/api\/(?:v1\/)?welcome-back\/)[^/?#]+/, '$1:code')
     .replace(/^(\/(?:welcome-back|vip)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
-    // Studio bearer invite-link tokens and signed Discord OAuth link tokens
-    .replace(/^(\/(?:api\/(?:v1\/)?studio\/invite-links|studio\/invite)\/)[^/?#]+/, '$1:token')
+    // Signed Discord OAuth link tokens
     .replace(/^(\/api\/(?:v1\/)?auth\/discord\/?\?(?:[^#]*&)?linkToken=)[^&#]*/, '$1:token')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
@@ -472,6 +471,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     const metricsToken = config.metricsToken
     if (metricsToken) {
       app.get('/metrics', async (request, reply) => {
+        reply.header('Cache-Control', 'private, no-store')
         if (!bearerMatches(request.headers.authorization, metricsToken)) return reply.status(401).send({ error: 'unauthorized' })
         const metrics = await register.metrics()
         return reply.type(register.contentType).send(metrics)
@@ -491,7 +491,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       prefix: '/uploads/',
       decorateReply: false,
       // Files are served with the type they were stored as; browsers must not guess another (e.g. HTML from an image)
-      setHeaders: (reply) => { reply.header('X-Content-Type-Options', 'nosniff') },
+      setHeaders: (reply) => {
+        reply.header('X-Content-Type-Options', 'nosniff')
+        reply.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
+      },
     })
   }
 
@@ -557,7 +560,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       const file = resolve(dashboardPath, 'whats-on/_/index.html')
       const event = existsSync(file) ? await publicEvent(id).catch(() => null) : null
       if (!event) return reply.sendFile('whats-on/_/index.html')
-      return reply.type('text/html; charset=utf-8').send(withEventMeta(readFileSync(file, 'utf8'), event, `${config.webAppUrl.replace(/\/$/, '')}/whats-on/${id}/`))
+      return reply.type('text/html; charset=utf-8').send(withEventMeta(readFileSync(file, 'utf8'), event, `${config.webAppUrl.replace(/\/$/, '')}/whats-on/${encodeURIComponent(id)}/`))
     }
     app.get('/whats-on/:id', eventPage)
     app.get('/whats-on/:id/', eventPage)
