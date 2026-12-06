@@ -417,4 +417,160 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
     await expect(confirmCreatorVaultDeploy('not-a-uuid', owner.id, { contractAddress: raceAddr })).rejects.toMatchObject({ status: 404, code: 'vault_not_found' })
     await expect(deleteDraftCreatorVault('not-a-uuid', owner.id)).rejects.toMatchObject({ status: 404, code: 'vault_not_found' })
   })
+
+  it('rejects NaN/overflow schedules, hides draft vaults from public share links, rejects zero-zero dispute resolution, and blocks concurrent split retries', async () => {
+    const { retryPaidSplitDeployment } = await import('../src/contracts/payments.js')
+    const { splitContractPayments, splitContracts } = await import('../src/db/schema.js')
+    const owner = await createUser()
+    const headers = { authorization: `Bearer ${tokenFor(owner)}` }
+
+    // Vesting NaN cliffDays and uint64 overflow endTime return clean 400s instead of 500
+    const nanCliff = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'vesting',
+        name: 'Bad Cliff Vesting',
+        chain: 'polygon',
+        token: 'USDC',
+        config: { payer: W_PAYER, beneficiary: W_BENEF, durationDays: 30, cliffDays: 'abc' },
+      },
+    })
+    expect(nanCliff.statusCode).toBe(400)
+
+    const hugeEnd = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'vesting',
+        name: 'Overflow End Vesting',
+        chain: 'polygon',
+        token: 'USDC',
+        config: { payer: W_PAYER, beneficiary: W_BENEF, endTime: 1e20 },
+      },
+    })
+    expect(hugeEnd.statusCode).toBe(400)
+
+    // Prize pool NaN lockDays and overflow refundAfter return clean 400s
+    const nanLock = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'prize_pool',
+        name: 'Bad Lock Prize Pool',
+        chain: 'polygon',
+        token: 'USDC',
+        config: { organizer: W_PAYER, funder: W_PAYER, lockDays: 'abc' },
+      },
+    })
+    expect(nanLock.statusCode).toBe(400)
+
+    const hugeRefund = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'prize_pool',
+        name: 'Overflow Refund Pool',
+        chain: 'polygon',
+        token: 'USDC',
+        config: { organizer: W_PAYER, funder: W_PAYER, refundAfter: 1e20 },
+      },
+    })
+    expect(hugeRefund.statusCode).toBe(400)
+
+    // Draft vault share link must not be readable publicly before deployment
+    const draftEsc = (await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'milestone_escrow',
+        name: 'Draft Escrow',
+        chain: 'polygon',
+        token: 'USDC',
+        config: {
+          client: W_PAYER,
+          provider: W_BENEF,
+          arbiter: W_ARBITER,
+          milestones: [{ title: 'M1', amount: '500' }],
+        },
+      },
+    })).json().vault
+    const pubDraft = await app.inject({ method: 'GET', url: `/api/contracts/vaults/public/${draftEsc.shareToken}` })
+    expect(pubDraft.statusCode).toBe(404)
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${draftEsc.id}/confirm-deploy`,
+      headers,
+      payload: { contractAddress: W_VAULT_4 },
+    })
+
+    // resolveDispute rejects (0, 0) / ("0.00", "0") and accepts one-sided decimal zero
+    const zeroDispute = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${draftEsc.id}/encode-action`,
+      headers,
+      payload: { action: 'resolveDispute', providerAmount: '0.00', clientAmount: '0' },
+    })
+    expect(zeroDispute.statusCode).toBe(400)
+
+    const oneSided = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${draftEsc.id}/encode-action`,
+      headers,
+      payload: { action: 'resolveDispute', providerAmount: '500', clientAmount: '0.00' },
+    })
+    expect(oneSided.statusCode).toBe(200)
+
+    // swapAndForward rejects boolean poolFee
+    const draftSwap = (await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: { kind: 'auto_swap', name: 'Swap Fee Guard', chain: 'polygon', token: 'USDC', config: { recipient: W_BENEF } },
+    })).json().vault
+    await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${draftSwap.id}/confirm-deploy`,
+      headers,
+      payload: { contractAddress: W_VAULT_2 },
+    })
+    const boolFee = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/vaults/${draftSwap.id}/encode-action`,
+      headers,
+      payload: { action: 'swapAndForward', inputToken: MANA_ADDR, poolFee: false, minAmountOut: '10' },
+    })
+    expect(boolFee.statusCode).toBe(400)
+
+    // retryPaidSplitDeployment rejects concurrent retry while status is already 'deploying'
+    const [deployingSplit] = await db
+      .insert(splitContracts)
+      .values({
+        ownerId: owner.id,
+        name: 'Deploying Split',
+        chain: 'polygon',
+        factoryAddress: W_VAULT_1,
+        status: 'deploying',
+        salt: '0x' + '22'.repeat(32),
+      })
+      .returning()
+    await db.insert(splitContractPayments).values({
+      contractId: deployingSplit.id,
+      userId: owner.id,
+      method: 'credit',
+      amountCents: 900,
+      status: 'paid',
+      paidAt: new Date(),
+    })
+    await expect(retryPaidSplitDeployment(deployingSplit.id, owner.id)).rejects.toMatchObject({
+      status: 409,
+      code: 'deploy_in_progress',
+    })
+  })
 })

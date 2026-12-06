@@ -485,6 +485,16 @@ export async function retryPaidSplitDeployment(contractId: string, userId: strin
     throw new ContractsError(402, 'payment_required', 'Complete deployment payment before retrying.')
   }
 
+  // Atomically claim the contract so concurrent retry requests cannot send duplicate on-chain deployments
+  const claimed = await db
+    .update(splitContracts)
+    .set({ status: 'deploying', deployError: null, updatedAt: new Date() })
+    .where(and(eq(splitContracts.id, contract.id), inArray(splitContracts.status, ['failed', 'draft', 'payment_pending'])))
+    .returning({ id: splitContracts.id })
+  if (claimed.length === 0) {
+    throw new ContractsError(409, 'deploy_in_progress', 'This split contract is already deploying on-chain.')
+  }
+
   return executeSplitDeployment(contract.id)
 }
 

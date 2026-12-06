@@ -235,28 +235,36 @@ const defaultVaultChainClient: VaultChainClient = {
         }
       } else if (row.kind === 'prize_pool') {
         const c = new Contract(addr, artifact.abi, p)
-        const [organizer, funder, token, refundAfter] = await Promise.all([
+        const [organizer, funder, token, refundAfter, eventRef] = await Promise.all([
           c.organizer(),
           c.funder(),
           c.token(),
           c.refundAfter(),
+          c.eventRef(),
         ])
+        const expectedEventRef = keccak256(toUtf8Bytes(String(cfg.eventId || row.id))).toLowerCase()
         if (
           String(organizer).toLowerCase() !== String(cfg.organizer).toLowerCase() ||
           String(funder).toLowerCase() !== String(cfg.funder).toLowerCase() ||
           String(token).toLowerCase() !== expectedToken ||
-          Number(refundAfter) !== Number(cfg.refundAfter)
+          Number(refundAfter) !== Number(cfg.refundAfter) ||
+          String(eventRef).toLowerCase() !== expectedEventRef
         ) {
           return { ok: false, reason: 'On-chain Prize Pool parameters do not match this draft contract.' }
         }
       } else {
         const c = new Contract(addr, artifact.abi, p)
-        const [client, provider, arbiter, token, totalBudget] = await Promise.all([
+        const cfgMilestones = Array.isArray(cfg.milestones)
+          ? (cfg.milestones as Array<{ amountWei: string }>)
+          : []
+        const [client, provider, arbiter, token, totalBudget, safetyValveAfter, milestoneCount] = await Promise.all([
           c.client(),
           c.provider(),
           c.arbiter(),
           c.token(),
           c.totalBudget(),
+          c.safetyValveAfter(),
+          c.milestoneCount(),
         ])
         const expectedArbiter = (cfg.arbiter ? getAddress(String(cfg.arbiter)) : ZeroAddress).toLowerCase()
         if (
@@ -264,9 +272,17 @@ const defaultVaultChainClient: VaultChainClient = {
           String(provider).toLowerCase() !== String(cfg.provider).toLowerCase() ||
           String(arbiter).toLowerCase() !== expectedArbiter ||
           String(token).toLowerCase() !== expectedToken ||
-          BigInt(totalBudget) !== BigInt(String(cfg.totalBudgetWei ?? '0'))
+          BigInt(totalBudget) !== BigInt(String(cfg.totalBudgetWei ?? '0')) ||
+          Number(safetyValveAfter) !== Number(cfg.safetyValveAfter ?? 0) ||
+          Number(milestoneCount) !== cfgMilestones.length
         ) {
           return { ok: false, reason: 'On-chain Milestone Escrow parameters do not match this draft contract.' }
+        }
+        const onChainAmounts = await Promise.all(cfgMilestones.map((_, idx) => c.milestoneAmounts(idx)))
+        for (let i = 0; i < cfgMilestones.length; i++) {
+          if (BigInt(onChainAmounts[i]) !== BigInt(cfgMilestones[i].amountWei)) {
+            return { ok: false, reason: 'On-chain Milestone Escrow amounts do not match this draft contract.' }
+          }
         }
       }
     } catch {
@@ -438,6 +454,15 @@ export function vaultChainClient(): VaultChainClient {
 export function setVaultChainClientForTest(client: VaultChainClient | null): void {
   activeVaultChainClient = client ?? defaultVaultChainClient
 }
+
+function parseFiniteNumber(raw: unknown): number | null {
+  if (typeof raw === 'boolean' || raw === null || raw === undefined) return null
+  if (typeof raw === 'string' && raw.trim() === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? n : null
+}
+
+const MAX_UNIX_SEC = 4_102_444_800 // 2100-01-01T00:00:00Z (well within uint64)
 
 function requireEthAddr(raw: unknown, label: string, allowZero = false): string {
   if (typeof raw !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(raw.trim())) {
@@ -668,20 +693,41 @@ export async function createCreatorVault(
     const payer = requireEthAddr(rawCfg.payer, 'Payer wallet')
     const beneficiary = requireEthAddr(rawCfg.beneficiary, 'Beneficiary wallet')
     const nowSec = Math.floor(Date.now() / 1000)
-    const startTime = Number.isFinite(Number(rawCfg.startTime)) && Number(rawCfg.startTime) > 0
-      ? Math.floor(Number(rawCfg.startTime))
-      : nowSec
-    const durationDays = Number(rawCfg.durationDays)
-    const endTime = Number.isFinite(Number(rawCfg.endTime)) && Number(rawCfg.endTime) > startTime
-      ? Math.floor(Number(rawCfg.endTime))
-      : Number.isFinite(durationDays) && durationDays > 0 && durationDays <= 3650
-        ? startTime + Math.floor(durationDays * 86400)
-        : (() => { throw new ContractsError(400, 'invalid_schedule', 'Enter a valid vesting/retainer duration (1 to 3650 days).') })()
-    const cliffDays = Number(rawCfg.cliffDays || 0)
-    const cliffTime = Number.isFinite(Number(rawCfg.cliffTime)) && Number(rawCfg.cliffTime) >= startTime
-      ? Math.floor(Number(rawCfg.cliffTime))
-      : startTime + Math.max(0, Math.floor(cliffDays * 86400))
-    if (cliffTime < startTime || cliffTime > endTime) {
+    const rawStart = parseFiniteNumber(rawCfg.startTime)
+    if (rawCfg.startTime !== undefined && rawCfg.startTime !== null && rawCfg.startTime !== '' && (rawStart === null || rawStart <= 0 || rawStart > MAX_UNIX_SEC)) {
+      throw new ContractsError(400, 'invalid_schedule', 'Enter a valid start timestamp.')
+    }
+    const startTime = rawStart !== null && rawStart > 0 ? Math.floor(rawStart) : nowSec
+    const rawEnd = parseFiniteNumber(rawCfg.endTime)
+    const durationDays = parseFiniteNumber(rawCfg.durationDays)
+    let endTime: number
+    if (rawCfg.endTime !== undefined && rawCfg.endTime !== null && rawCfg.endTime !== '') {
+      if (rawEnd === null || Math.floor(rawEnd) <= startTime || rawEnd > MAX_UNIX_SEC) {
+        throw new ContractsError(400, 'invalid_schedule', 'End time must be after start time and before year 2100.')
+      }
+      endTime = Math.floor(rawEnd)
+    } else if (durationDays !== null && durationDays > 0 && durationDays <= 3650) {
+      endTime = startTime + Math.floor(durationDays * 86400)
+    } else {
+      throw new ContractsError(400, 'invalid_schedule', 'Enter a valid vesting/retainer duration (1 to 3650 days).')
+    }
+    const rawCliff = parseFiniteNumber(rawCfg.cliffTime)
+    const cliffDays = rawCfg.cliffDays === undefined || rawCfg.cliffDays === null || rawCfg.cliffDays === ''
+      ? 0
+      : parseFiniteNumber(rawCfg.cliffDays)
+    let cliffTime: number
+    if (rawCfg.cliffTime !== undefined && rawCfg.cliffTime !== null && rawCfg.cliffTime !== '') {
+      if (rawCliff === null || rawCliff > MAX_UNIX_SEC) {
+        throw new ContractsError(400, 'invalid_schedule', 'Enter a valid cliff timestamp.')
+      }
+      cliffTime = Math.floor(rawCliff)
+    } else {
+      if (cliffDays === null || cliffDays < 0 || cliffDays > 3650) {
+        throw new ContractsError(400, 'invalid_schedule', 'Cliff days must be between 0 and 3650.')
+      }
+      cliffTime = startTime + Math.floor(cliffDays * 86400)
+    }
+    if (!Number.isSafeInteger(cliffTime) || cliffTime < startTime || cliffTime > endTime) {
       throw new ContractsError(400, 'invalid_schedule', 'Cliff must be between the start and end time.')
     }
     const cancelable = rawCfg.cancelable === true
@@ -724,10 +770,22 @@ export async function createCreatorVault(
     const organizer = requireEthAddr(rawCfg.organizer, 'Organizer wallet')
     const funder = rawCfg.funder ? requireEthAddr(rawCfg.funder, 'Funder wallet') : organizer
     const nowSec = Math.floor(Date.now() / 1000)
-    const lockDays = Number(rawCfg.lockDays || 14)
-    const refundAfter = Number.isFinite(Number(rawCfg.refundAfter)) && Number(rawCfg.refundAfter) > nowSec + 300
-      ? Math.floor(Number(rawCfg.refundAfter))
-      : nowSec + Math.max(1, Math.min(365, Math.floor(lockDays))) * 86400
+    const rawRefund = parseFiniteNumber(rawCfg.refundAfter)
+    let refundAfter: number
+    if (rawCfg.refundAfter !== undefined && rawCfg.refundAfter !== null && rawCfg.refundAfter !== '') {
+      if (rawRefund === null || Math.floor(rawRefund) <= nowSec + 300 || rawRefund > MAX_UNIX_SEC) {
+        throw new ContractsError(400, 'invalid_schedule', 'Refund unlock time must be at least 5 minutes in the future and before year 2100.')
+      }
+      refundAfter = Math.floor(rawRefund)
+    } else {
+      const rawLock = rawCfg.lockDays === undefined || rawCfg.lockDays === null || rawCfg.lockDays === ''
+        ? 14
+        : parseFiniteNumber(rawCfg.lockDays)
+      if (rawLock === null || rawLock < 1 || rawLock > 365) {
+        throw new ContractsError(400, 'invalid_schedule', 'Prize pool lock duration must be between 1 and 365 days.')
+      }
+      refundAfter = nowSec + Math.floor(rawLock) * 86400
+    }
     const rawTiers = Array.isArray(rawCfg.prizeTiers) ? rawCfg.prizeTiers.slice(0, 20) : []
     const prizeTiers = rawTiers
       .filter((t): t is { label?: unknown; amount?: unknown } => Boolean(t && typeof t === 'object'))
@@ -1087,8 +1145,10 @@ export async function encodeVaultActionForUser(
       body.inputToken === ZeroAddress || body.inputToken === 'native'
         ? ZeroAddress
         : requireEthAddr(body.inputToken, 'Input token')
-    const poolFee = Number(body.poolFee || 0)
-    if (![0, 100, 500, 3000, 10000].includes(poolFee)) {
+    const rawPoolFee = body.poolFee === undefined || body.poolFee === null || body.poolFee === ''
+      ? 0
+      : parseFiniteNumber(body.poolFee)
+    if (rawPoolFee === null || ![0, 100, 500, 3000, 10000].includes(rawPoolFee)) {
       throw new ContractsError(400, 'invalid_fee_tier', 'Pool fee tier must be 0 (default), 100, 500, 3000, or 10000.')
     }
     const minOut = parsePositiveTokenAmount(body.minAmountOut, view.tokenDecimals, view.tokenSymbol).wei
@@ -1096,18 +1156,23 @@ export async function encodeVaultActionForUser(
       to: view.contractAddress,
       chain: view.chain,
       chainId: view.chainId,
-      data: swapIface.encodeFunctionData('swapAndForward', [inputToken, poolFee, minOut]),
+      data: swapIface.encodeFunctionData('swapAndForward', [inputToken, rawPoolFee, minOut]),
       value: '0x0',
     }
   }
 
   if (action === 'resolveDispute' && view.kind === 'milestone_escrow') {
-    const provAmt = body.providerAmount && String(body.providerAmount).trim() !== '0'
-      ? parsePositiveTokenAmount(body.providerAmount, view.tokenDecimals, view.tokenSymbol).wei
-      : 0n
-    const cliAmt = body.clientAmount && String(body.clientAmount).trim() !== '0'
-      ? parsePositiveTokenAmount(body.clientAmount, view.tokenDecimals, view.tokenSymbol).wei
-      : 0n
+    const parseOptionalAmount = (raw: unknown): bigint => {
+      if (raw === undefined || raw === null) return 0n
+      if (typeof raw === 'string' && (raw.trim() === '' || /^0(?:\.0+)?$/.test(raw.trim()))) return 0n
+      if (typeof raw === 'number' && raw === 0) return 0n
+      return parsePositiveTokenAmount(raw, view.tokenDecimals, view.tokenSymbol).wei
+    }
+    const provAmt = parseOptionalAmount(body.providerAmount)
+    const cliAmt = parseOptionalAmount(body.clientAmount)
+    if (provAmt === 0n && cliAmt === 0n) {
+      throw new ContractsError(400, 'invalid_resolution_amounts', 'At least one of providerAmount or clientAmount must be greater than 0.')
+    }
     return {
       to: view.contractAddress,
       chain: view.chain,
@@ -1130,7 +1195,9 @@ export async function getPublicCreatorVault(token: string): Promise<{
     throw new ContractsError(404, 'vault_not_found', 'Verification link is invalid or unavailable.')
   }
   const [row] = await db.select().from(creatorVaults).where(eq(creatorVaults.shareToken, clean)).limit(1)
-  if (!row) throw new ContractsError(404, 'vault_not_found', 'Verification link is invalid or unavailable.')
+  if (!row || row.status !== 'deployed') {
+    throw new ContractsError(404, 'vault_not_found', 'Verification link is invalid or unavailable.')
+  }
 
   const vault = await formatVault(row, null, true)
   const chainState = row.status === 'deployed' && row.contractAddress ? await vaultChainClient().readVaultState(row) : null
