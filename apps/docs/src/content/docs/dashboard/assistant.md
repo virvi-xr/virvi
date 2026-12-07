@@ -50,7 +50,7 @@ Replies are formatted, with headings, lists, tables and code where they help. Li
 
 ## What it can't do yet
 
-Connecting a new destination, removing a collaborator, switching on, funding or deleting a giveaway, deleting things, finalizing or paying for Studio designs, billing and branding are not available in this release. For those, it points you to the right page. It can't sign a deploy for you either: a destination that needs your signature is always finished on its deploy page.
+Connecting a new destination, removing a collaborator, switching on, funding or deleting a giveaway, deleting things, finalizing or paying for Studio designs, deploying smart contracts or distributing on-chain funds, signing Virvi Proof claims, billing and branding are not available in this release. For those, it explains the steps and points you to the right page (such as [Smart Contracts & Sponsorships](/docs/dashboard/contracts/) at `/contracts` or `/identity`). It can't sign a deploy for you either: a destination that needs your signature is always finished on its deploy page.
 
 ## Making things
 

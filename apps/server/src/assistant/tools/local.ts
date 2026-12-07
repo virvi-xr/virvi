@@ -17,7 +17,11 @@ const EXCERPT_MAX = 1500
 const LEAD = 200
 
 /** The real top-level dashboard pages (apps/web/src/app/(dashboard)/), less admin and demo. */
-const PAGES = ['scenes', 'studio', 'sync', 'events', 'drops', 'virvi-cities', 'cities', 'analytics', 'media', 'streaming', 'beats', 'settings', 'publish', 'assets', 'import', 'command-center']
+const PAGES = [
+  'spaces', 'scenes', 'studio', 'sync', 'events', 'rewards', 'drops', 'beats', 'collection',
+  'library', 'assets', 'media', 'contracts', 'identity', 'ar-apps', 'virvi-cities', 'cities',
+  'analytics', 'streaming', 'settings', 'publish', 'import', 'command-center',
+]
 /** Old paths that redirect (/deploy → /sync, /giveaways → /drops): still accepted, not offered. */
 const OLD_PAGES = ['deploy', 'giveaways']
 const PAGE_RE = new RegExp(`^/(${[...PAGES, ...OLD_PAGES].join('|')})(/[^\\s?#\\\\]*)?(\\?[\\w=&%-]*)?$`)
@@ -51,7 +55,7 @@ export interface HelpResult {
   excerpt: string
 }
 
-/** The docs pages that best match `query`, by how often its terms appear. */
+/** The docs pages that best match `query`, weighting distinct matched terms and title/slug hits so common words like "virvi" don't drown out specific pages. */
 export function searchHelp(query: string, dir = config.docsDir): HelpResult[] {
   const root = resolve(dir)
   if (!existsSync(root)) return []
@@ -61,18 +65,24 @@ export function searchHelp(query: string, dir = config.docsDir): HelpResult[] {
   for (const file of markdownFiles(root)) {
     const text = readFileSync(file, 'utf8')
     const lower = text.toLowerCase()
-    let score = 0
-    let first = -1
-    for (const t of terms) {
-      for (let i = lower.indexOf(t); i !== -1; i = lower.indexOf(t, i + t.length)) {
-        score++
-        if (first === -1 || i < first) first = i
-      }
-    }
-    if (!score) continue
     const heading = /^#\s+(.+)$/m.exec(text)
     const slug = relative(root, file).split(sep).join('/').replace(/\.md$/, '').replace(/(^|\/)index$/, '$1')
     const title = heading?.[1].trim() || slug || 'Virvi docs'
+    const titleAndSlug = `${title} ${slug}`.toLowerCase()
+    let score = 0
+    let first = -1
+    for (const t of terms) {
+      let hits = 0
+      for (let i = lower.indexOf(t); i !== -1; i = lower.indexOf(t, i + t.length)) {
+        hits++
+        if (first === -1 || i < first) first = i
+        if (hits >= 12) break
+      }
+      if (!hits) continue
+      // Distinct matched term + capped frequency + title/slug bonus
+      score += 20 + hits + (titleAndSlug.includes(t) ? 15 : 0)
+    }
+    if (!score) continue
     // Start near the first match, but after the title line
     const bodyStart = heading ? heading.index + heading[0].length : 0
     const start = Math.max(bodyStart, first - LEAD)

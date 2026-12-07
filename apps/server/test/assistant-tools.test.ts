@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { db } from '../src/db/connection.js'
@@ -20,7 +20,7 @@ import { setWorldsClient } from '../src/services/dcl/worlds-client.js'
 import { approvePlan, proposeCard, recordDirect, undoAction } from '../src/assistant/actions.js'
 import { destinationName, nextStep } from '../src/assistant/tools/deploy.js'
 import { routeError } from '../src/assistant/tools/http.js'
-import { isDashboardPath } from '../src/assistant/tools/local.js'
+import { isDashboardPath, searchHelp } from '../src/assistant/tools/local.js'
 import { LABEL_TEXT_MAX, STUDIO_PAUSED, STUDIO_REFUSALS } from '../src/assistant/tools/studio.js'
 import { sceneRoles, userAuthMethods, dclWorldDestinations, sceneDeployments, assistantActions, assistantShows, beats, eventSceneLinks, events, mediaAssets, organizations, orgMembers, raffles, scenePresetSchedules, screenShowings, studioDesigns, studioKindDefaults, users } from '../src/db/schema.js'
 import { RAFFLE_HOST_TERMS, fillRules } from '@virvixr/shared'
@@ -163,12 +163,27 @@ describe('assistant tools, run as the owner', () => {
 
   it('open_page accepts dashboard paths only', async () => {
     expect(await runTool(ctx, 'open_page', { path: '/scenes?id=abc', label: 'Your scene' })).toMatchObject({ ok: true, summary: { href: '/scenes?id=abc', label: 'Your scene' } })
-    for (const path of ['/sync?scene=abc', '/drops', '/drops?id=g1', '/virvi-cities', '/cities', '/deploy', '/giveaways']) {
+    for (const path of ['/sync?scene=abc', '/drops', '/drops?id=g1', '/virvi-cities', '/cities', '/deploy', '/giveaways', '/contracts', '/contracts?tab=vaults', '/contracts?tab=sponsorships', '/identity', '/rewards', '/library', '/spaces', '/ar-apps', '/collection']) {
       expect(isDashboardPath(path), path).toBe(true)
+    }
+    // Every non-admin, non-demo top-level dashboard route directory stays in sync with open_page
+    const dashboardDir = resolve(process.cwd(), '../web/src/app/(dashboard)')
+    const ignored = new Set(['admin', 'demo'])
+    for (const entry of readdirSync(dashboardDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || ignored.has(entry.name) || entry.name.startsWith('(') || entry.name.startsWith('_')) continue
+      expect(isDashboardPath(`/${entry.name}`), `dashboard route /${entry.name}`).toBe(true)
     }
     for (const path of ['https://evil.example', 'javascript:alert(1)', '//evil.example', '/admin', '/scenes/../admin', '/scenes\\..\\admin', '/scenes/%2e%2e/admin']) {
       expect(await runTool(ctx, 'open_page', { path, label: 'x' }), path).toMatchObject({ ok: false, status: 400, error: 'Only Virvi dashboard pages can be opened.' })
     }
+  })
+
+  it('search_help finds Smart Contracts & Virvi Proof docs in the real docs tree', () => {
+    const docsSrc = resolve(process.cwd(), '../docs/src/content/docs')
+    const contracts = searchHelp('smart contract split waterfall vault sponsorship', docsSrc)
+    expect(contracts.some((r) => r.href === '/docs/dashboard/contracts')).toBe(true)
+    const proof = searchHelp('virvi proof recovery guardian', docsSrc)
+    expect(proof.some((r) => r.href.startsWith('/docs/proof/'))).toBe(true)
   })
 
   it('search_help finds docs pages, and nothing without docs', async () => {
