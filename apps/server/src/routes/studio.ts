@@ -179,19 +179,36 @@ async function openLimit(userId: string) {
 }
 
 export default async function studioRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (request.headers.authorization && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+    return payload
+  })
+
+  /** Financial, gift-code, refund, and paid-package routes never accept API keys (keeps dashboard sessions & studio scene passes working). */
+  async function noApiKey(request: FastifyRequest, reply: FastifyReply) {
+    const u = request.user
+    if (!u?.id || u.guest || u.viaApiKey || u.readOnlyKey) {
+      return reply.status(403).send({ error: 'account_required', message: 'Sign in to Virvi Studio to manage payments, gift codes, or paid packages.' })
+    }
+  }
+
   // Every customer route takes the studio scene's pass too (and no other scene pass).
   const routeConfig = { scenePass: STUDIO_ROUTE_SCENE_PASS }
   const auth = { preHandler: [authenticate, studioOn], config: routeConfig }
+  const authSession = { preHandler: [authenticate, noApiKey, studioOn], config: routeConfig }
   const work = { preHandler: [authenticate, studioOn, notPaused], config: routeConfig }
   // The routes a signed-out trial visitor may use (`trial: true`); everything else answers them 403 account_required.
   const trialRoute = { scenePass: STUDIO_ROUTE_SCENE_PASS, trial: true as const }
   const trialAuth = { ...auth, config: trialRoute }
+  const trialAuthSession = { preHandler: [authenticate, noApiKey, studioOn], config: trialRoute }
   const trialWork = { ...work, config: trialRoute }
 
   // Not behind notPaused: a paused account may still redeem. Guessing is slow: 10 tries an hour per account.
   app.post('/api/studio/gift-codes/redeem', {
-    ...auth,
-    config: { ...auth.config, rateLimit: { max: 10, timeWindow: '1 hour', hook: 'preHandler', keyGenerator: (r: FastifyRequest) => r.user.id } },
+    ...authSession,
+    config: { ...authSession.config, rateLimit: { max: 10, timeWindow: '1 hour', hook: 'preHandler', keyGenerator: (r: FastifyRequest) => r.user.id } },
   }, async (request, reply) => {
     const b = (request.body ?? {}) as { code?: unknown }
     if (typeof b.code !== 'string' || b.code.length > 100) return reply.status(400).send({ error: 'code must be text' })
@@ -640,7 +657,7 @@ export default async function studioRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post('/api/studio/designs/:id/finalize', auth, async (request, reply) => {
+  app.post('/api/studio/designs/:id/finalize', authSession, async (request, reply) => {
     const a = await designAccess(request, { need: 'work', ...SUPPORT })
     if (!a || a === VIEWER) return refused(reply, a)
     // Not refused for a paused account: pausing stops new work, never paying for what was made (owner or collaborator)
@@ -681,7 +698,7 @@ export default async function studioRoutes(app: FastifyInstance) {
 
   // Anyone on the design may ask, a viewer too: reportMistake refuses everyone but the revision's payer (a payer since
   // made a viewer still reports on what they paid for)
-  app.post('/api/studio/designs/:id/pieces/:category/revisions/:number/report', trialAuth, async (request, reply) => {
+  app.post('/api/studio/designs/:id/pieces/:category/revisions/:number/report', trialAuthSession, async (request, reply) => {
     const a = await designAccess(request, { need: 'view' })
     if (!a || a === VIEWER) return refused(reply, a)
     const d = a.d
@@ -713,7 +730,7 @@ export default async function studioRoutes(app: FastifyInstance) {
 
   // "Download all": every piece's newest ready package in one zip, to anyone on the design. With the route below, the only ways
   // a model file leaves.
-  app.get('/api/studio/designs/:id/packages', auth, async (request, reply) => {
+  app.get('/api/studio/designs/:id/packages', authSession, async (request, reply) => {
     const a = await designAccess(request, { need: 'view', ...SUPPORT })
     if (!a || a === VIEWER) return refused(reply, a)
     const d = a.d
@@ -753,7 +770,7 @@ export default async function studioRoutes(app: FastifyInstance) {
   }
 
   // The paid revision's package, to anyone on the design
-  app.get('/api/studio/designs/:id/pieces/:category/revisions/:number/package', auth, async (request, reply) => {
+  app.get('/api/studio/designs/:id/pieces/:category/revisions/:number/package', authSession, async (request, reply) => {
     const paid = await paidRevision(request, reply, 'view')
     if (!paid) return reply
     const { e, name } = paid
@@ -764,18 +781,18 @@ export default async function studioRoutes(app: FastifyInstance) {
 
   // "Finalized while you were on it": the packages kept from designs the person has left (pastPackages). Not for
   // trials: they can't be invited, so they never leave a design.
-  app.get('/api/studio/past-packages', auth, async (request) =>
+  app.get('/api/studio/past-packages', authSession, async (request) =>
     (await pastPackages(request.user.id)).map(({ entitlementId, designName, category, revisionNumber, finalizedAt }) =>
       ({ entitlementId, designName, category, revisionNumber, finalizedAt })))
 
-  app.get('/api/studio/past-packages/:entitlementId/package', auth, async (request, reply) => {
+  app.get('/api/studio/past-packages/:entitlementId/package', authSession, async (request, reply) => {
     const { entitlementId } = request.params as { entitlementId: string }
     const [p] = UUID.test(entitlementId) ? await pastPackages(request.user.id, entitlementId) : []
     if (!p) return reply.status(404).send({ error: 'not_found' })
     return sendPackage(reply, p)
   })
 
-  app.post('/api/studio/designs/:id/pieces/:category/revisions/:number/package/retry', auth, async (request, reply) => {
+  app.post('/api/studio/designs/:id/pieces/:category/revisions/:number/package/retry', authSession, async (request, reply) => {
     const paid = await paidRevision(request, reply, 'work')
     if (!paid) return reply
     if (paid.e.status !== 'failed') return reply.status(409).send({ error: 'not_failed', code: 'not_failed' })
@@ -784,7 +801,7 @@ export default async function studioRoutes(app: FastifyInstance) {
   })
 
   // Not behind notPaused: pausing never blocks paying (owner, 2026-11-10)
-  app.post('/api/studio/topups', auth, async (request, reply) => {
+  app.post('/api/studio/topups', authSession, async (request, reply) => {
     const b = (request.body ?? {}) as { packs?: unknown; method?: unknown }
     const method = checkoutMethod(b.method)
     if (!method) return reply.status(400).send({ error: "method must be 'card' or 'mana'" })
@@ -801,7 +818,7 @@ export default async function studioRoutes(app: FastifyInstance) {
   })
 
   // A payment's state, for the page to poll while a MANA transaction confirms
-  app.get('/api/studio/payments/:paymentId', auth, async (request, reply) => {
+  app.get('/api/studio/payments/:paymentId', authSession, async (request, reply) => {
     const id = (request.params as { paymentId: string }).paymentId
     const [pay] = UUID.test(id)
       ? await db.select({
@@ -813,7 +830,7 @@ export default async function studioRoutes(app: FastifyInstance) {
   })
 
   // The customer's page reports the transaction that pays a MANA payment
-  app.post('/api/studio/payments/:paymentId/mana-tx', auth, async (request, reply) => {
+  app.post('/api/studio/payments/:paymentId/mana-tx', authSession, async (request, reply) => {
     const id = (request.params as { paymentId: string }).paymentId
     if (!UUID.test(id)) return reply.status(404).send({ error: 'not_found', code: 'not_found' })
     const txHash = ((request.body ?? {}) as { txHash?: unknown }).txHash
@@ -829,7 +846,7 @@ export default async function studioRoutes(app: FastifyInstance) {
 
   // A refunded mistake report's MANA share, asked back as MANA (the owner sends it by hand). Not behind notPaused:
   // a paused account may still have its money back.
-  app.post('/api/studio/mana-refunds', auth, async (request, reply) => {
+  app.post('/api/studio/mana-refunds', authSession, async (request, reply) => {
     const reportId = ((request.body ?? {}) as { reportId?: unknown }).reportId
     if (typeof reportId !== 'string' || !UUID.test(reportId)) return reply.status(400).send({ error: 'reportId must be a report id' })
     try {

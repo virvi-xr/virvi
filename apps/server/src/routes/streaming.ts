@@ -52,10 +52,18 @@ export function mediaServerAuth(headers: Record<string, unknown>): { ok: true } 
 }
 
 export default async function streamingRoutes(app: FastifyInstance) {
+  /** Streaming server management & secret RTMP stream keys require a real account session (never API keys or linked passes). */
+  const requireAccountSession = async (request: { user?: { id?: string; kind?: string; guest?: boolean; trial?: boolean; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string } }, reply: any) => {
+    const u = request.user
+    if (!u?.id || u.kind !== 'account' || u.guest || u.trial || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  }
+
   // ── Provision ─────────────────────────────────────────────────────────
   app.post(
     '/api/streaming/provision',
-    { preHandler: [authenticate, requireFeature('streaming')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireAccountSession, requireFeature('streaming')], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!config.streamingEnabled) {
         return reply.status(403).send({ error: 'Streaming is not enabled on this instance' })
@@ -116,7 +124,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
   // ── List User's Servers ───────────────────────────────────────────────
   app.get(
     '/api/streaming',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireAccountSession] },
     async (request, reply) => {
       const servers = await db
         .select()
@@ -131,7 +139,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
   // ── Get Server Details ────────────────────────────────────────────────
   app.get(
     '/api/streaming/:id',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireAccountSession] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -153,7 +161,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
   // ── Terminate Server ──────────────────────────────────────────────────
   app.delete(
     '/api/streaming/:id',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireAccountSession] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -194,7 +202,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
   // ── List Sessions ─────────────────────────────────────────────────────
   app.get(
     '/api/streaming/:id/sessions',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireAccountSession] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -213,7 +221,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
         .orderBy(desc(streamingSessions.startedAt))
         .limit(50)
 
-      return reply.send({ sessions })
+      return reply.header('Cache-Control', 'private, no-store').send({ sessions })
     },
   )
 
