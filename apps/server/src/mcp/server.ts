@@ -46,7 +46,7 @@ const result = (id: unknown, r: unknown) => ({ jsonrpc: '2.0', id, result: r })
  * assistant's confirmation card, which an MCP client can't show, and the local ones open dashboard pages; those stay
  * in the dashboard.
  */
-const DASHBOARD_ONLY = new Set(['open_page', 'open_finalize', 'open_beat_pay'])
+const DASHBOARD_ONLY = new Set(['open_page', 'open_finalize', 'open_beat_pay', 'list_contracts', 'list_hyperfy_worlds', 'get_proof_identities'])
 function assistantTools() {
   return Object.values(ASSISTANT_TOOLS).filter((t) =>
     (t.effect === 'read' || t.effect === 'write') && !DASHBOARD_ONLY.has(t.name)

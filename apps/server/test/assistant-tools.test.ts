@@ -186,6 +186,15 @@ describe('assistant tools, run as the owner', () => {
     expect(proof.some((r) => r.href.startsWith('/docs/proof/'))).toBe(true)
   })
 
+  it('read-only inspection tools list_contracts, list_hyperfy_worlds, and get_proof_identities return safe summaries', async () => {
+    const contracts = await runTool(ctx, 'list_contracts', {})
+    expect(contracts).toMatchObject({ ok: true, status: 200, summary: { created: [], receiving: [], sharedWithMe: [], vaults: { created: [], participating: [] } } })
+    const worlds = await runTool(ctx, 'list_hyperfy_worlds', { sceneId })
+    expect(worlds).toMatchObject({ ok: true, status: 200, summary: [] })
+    const proof = await runTool(ctx, 'get_proof_identities', {})
+    expect(proof).toMatchObject({ ok: true, status: 200, summary: [] })
+  })
+
   it('search_help finds docs pages, and nothing without docs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'virvi-docs-'))
     mkdirSync(join(dir, 'guides'))

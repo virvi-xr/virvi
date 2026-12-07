@@ -195,4 +195,48 @@ export const READ_TOOLS: ToolDef<any>[] = [
       events: (res as Obj)?.events ?? [],
     }),
   }),
+  read({
+    name: 'list_contracts',
+    description: "The user's Smart Contracts (Splits, Waterfalls, and Creator Vaults) across Polygon and Base: ones they created, receive from, or were shared with (read-only).",
+    input: none,
+    call: () => [{ method: 'GET', url: '/api/contracts' }, { method: 'GET', url: '/api/contracts/vaults' }],
+    label: () => 'List your smart contracts',
+    summarize: (res) => {
+      const [splits, vaults] = res as [Obj, Obj]
+      const splitKeys = ['id', 'name', 'kind', 'chain', 'status', 'contractAddress', 'autoDistribute', 'isMutable', 'myShareBps', 'recipientCount', 'createdAt'] as const
+      const vaultKeys = ['id', 'name', 'kind', 'chain', 'status', 'contractAddress', 'tokenSymbol', 'createdAt'] as const
+      return {
+        created: list<Obj>(splits?.created).map((c) => pick(c, splitKeys)),
+        receiving: list<Obj>(splits?.receiving).map((c) => pick(c, splitKeys)),
+        sharedWithMe: list<Obj>(splits?.sharedWithMe).map((c) => pick(c, splitKeys)),
+        vaults: {
+          created: list<Obj>(vaults?.created).map((v) => pick(v, vaultKeys)),
+          participating: list<Obj>(vaults?.participating).map((v) => pick(v, vaultKeys)),
+        },
+      }
+    },
+  }),
+  read({
+    name: 'list_hyperfy_worlds',
+    description: "The Hyperfy worlds (self-hosted or Virvi-hosted) connected to a scene.",
+    input: sceneArgs,
+    call: (a) => ({ method: 'GET', url: `/api/hyperfy/worlds?sceneId=${a.sceneId}` }),
+    label: () => "List the scene's Hyperfy worlds",
+    summarize: (res) =>
+      list<Obj>((res as Obj)?.worlds).map((w) => pick(w, ['id', 'name', 'kind', 'status', 'sceneId', 'url', 'endsAt', 'createdAt'])),
+  }),
+  read({
+    name: 'get_proof_identities',
+    description: "The user's Virvi Proof identities, status, verified bindings, and credential/recovery counts (read-only; never keys or secrets).",
+    input: none,
+    call: () => ({ method: 'GET', url: '/api/proof/me/identities' }),
+    label: () => 'Check your Virvi Proof identities',
+    summarize: (res) =>
+      list<Obj>((res as Obj)?.identities).map((i) => ({
+        ...pick(i, ['id', 'urn', 'handle', 'displayName', 'status', 'shortGenesisFingerprint', 'createdAt']),
+        credentialsCount: list(i.credentials).length,
+        recoveryMethodsCount: list(i.recoveryMethods).length,
+        bindings: list<Obj>(i.bindings).map((b) => pick(b, ['kind', 'displayLabel', 'status'])),
+      })),
+  }),
 ]

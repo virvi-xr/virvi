@@ -16,7 +16,7 @@ import { setImageSizeReader } from '../src/beats/image.js'
 import { BEATS_READY } from './helpers/beats-ready.js'
 
 /** Tools that read only the caller's own account: they take no ids, so A can't even name B's data. */
-const ACCOUNT_SCOPED = ['get_plan', 'list_orgs', 'list_scenes', 'list_events', 'list_media', 'list_analytics_locations', 'search_help', 'open_page', 'list_designs', 'get_studio_usage', 'create_scene', 'create_design', 'create_event', 'start_show', 'list_shows']
+const ACCOUNT_SCOPED = ['get_plan', 'list_orgs', 'list_scenes', 'list_events', 'list_media', 'list_analytics_locations', 'search_help', 'open_page', 'list_designs', 'get_studio_usage', 'create_scene', 'create_design', 'create_event', 'start_show', 'list_shows', 'list_contracts', 'get_proof_identities']
 
 type Fixtures = Awaited<ReturnType<typeof fixtures>>
 
@@ -61,6 +61,7 @@ const SAMPLE: Record<string, (f: Fixtures) => unknown> = {
   get_scene_errors: (f) => ({ sceneId: f.scene.id }),
   list_scene_library: (f) => ({ sceneId: f.scene.id }),
   list_scene_streams: (f) => ({ sceneId: f.scene.id }),
+  list_hyperfy_worlds: (f) => ({ sceneId: f.scene.id }),
   list_showings: (f) => ({ elementId: f.element.id }),
   update_scene: (f) => ({ sceneId: f.scene.id, name: 'Taken', description: 'mine now' }),
   create_preset: (f) => ({ sceneId: f.scene.id, name: 'A preset' }),

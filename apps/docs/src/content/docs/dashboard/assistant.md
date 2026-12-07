@@ -23,6 +23,7 @@ The assistant is part of paid plans, and it is rolling out to admin accounts fir
 - Who has a role on a scene.
 - Your Studio designs, their checker results, your prompts left and what finalizing would cost.
 - Your media, a scene's library, its streams and its scheduled showings.
+- Your smart contracts (Splits, Waterfalls, and Creator Vaults), connected Hyperfy worlds, and Virvi Proof identities (read-only).
 - These docs, when you ask how something works.
 
 It can also give you "open" links that take you straight to the dashboard page you need.
