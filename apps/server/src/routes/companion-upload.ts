@@ -98,6 +98,12 @@ export default async function companionUploadRoutes(app: FastifyInstance) {
       },
     },
     async (request, reply) => {
+      if (request.user.viaApiKey || request.user.readOnlyKey || request.user.guest || request.user.trial) {
+        return reply.status(403).send({
+          error: 'api_key_not_allowed',
+          message: 'Creating companion upload codes requires a signed-in session',
+        })
+      }
       const body = (request.body ?? {}) as {
         sceneId?: string
         maxUploads?: number

@@ -501,6 +501,16 @@ async function overlappingParcelDest(actor: Actor, parcels: string[]) {
   return { sceneId: other.sceneId, connectedScene: await connectedSceneOf(actor, other) }
 }
 
+async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
+  const user = request.user
+  if (!user || user.viaApiKey || user.readOnlyKey || user.guest || Boolean(user.via) || user.kind === 'scene') {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'Decentraland destination management requires a signed-in dashboard session',
+    })
+  }
+}
+
 export default async function dclDestinationRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('onSend', async (_request, reply, payload) => {
@@ -508,7 +518,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return payload
   })
 
-  app.get('/api/dcl/names', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+  app.get('/api/dcl/names', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const wallets = await verifiedWalletsOf(request.user.id)
     const out = await Promise.all(wallets.map(async (address) => {
       const [names, storage] = await Promise.all([
@@ -522,7 +532,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ wallets: out })
   }))
 
-  app.get<{ Params: { world: string } }>('/api/dcl/worlds/:world', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { world: string } }>('/api/dcl/worlds/:world', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const world = worldParam(request.params.world)
     const [{ owner }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(request.user.id)])
     const storage = owner ? await read(() => getWorldsClient().getWalletStats(owner)) : null
@@ -530,7 +540,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ ...(await describeWorld(world, storage, connected)), owner: !!owner && wallets.includes(owner) })
   }))
 
-  app.get<{ Querystring: { parcels?: string; base?: string } }>('/api/dcl/parcels', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+  app.get<{ Querystring: { parcels?: string; base?: string } }>('/api/dcl/parcels', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const raw = typeof request.query?.parcels === 'string'
       ? request.query.parcels.split(/[;\s]+/).map((s) => s.trim()).filter(Boolean)
       : []
@@ -553,7 +563,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     })
   }))
 
-  app.post<{ Body: CreateBody }>('/api/dcl/destinations', async (request, reply) => handle(reply, async () => {
+  app.post<{ Body: CreateBody }>('/api/dcl/destinations', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const { sceneId, kind, mode, plot, spawn } = request.body ?? {}
     if (!isUuid(sceneId)) throw new RouteError(400, 'invalid_scene')
     if (kind !== undefined && kind !== 'world' && kind !== 'parcels') throw new RouteError(400, 'invalid_kind')
@@ -679,7 +689,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
   // for its signature is cancelled, so that signature can't land on a World no scene is connected to. Its deploy history
   // stays with the scene (destination_id is set null), uploads that named it stay as they are, and nothing is sent to
   // Decentraland: what is live stays live, and Virvi's deploy permission stays until the owner removes it (`grantKept`).
-  app.delete<{ Params: { id: string } }>('/api/dcl/destinations/:id', async (request, reply) => handle(reply, async () => {
+  app.delete<{ Params: { id: string } }>('/api/dcl/destinations/:id', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const { id } = request.params
     if (!isUuid(id)) throw new RouteError(404, 'not_found')
     const dest = await db.query.dclWorldDestinations.findFirst({ where: eq(dclWorldDestinations.id, id) })
@@ -713,7 +723,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     })
   }))
 
-  app.patch<{ Params: { id: string }; Body: { mode?: unknown } }>('/api/dcl/destinations/:id', async (request, reply) => handle(reply, async () => {
+  app.patch<{ Params: { id: string }; Body: { mode?: unknown } }>('/api/dcl/destinations/:id', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const mode = request.body?.mode
     if (mode !== 'virvi' && mode !== 'sign') throw new RouteError(400, 'invalid_mode')
     const dest = await destinationFor(request, request.params.id, 'full')
@@ -735,7 +745,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ destination: await reload(dest.id), ...(message ? { message } : {}) })
   }))
 
-  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/grant', async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/grant', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     requireWorld(dest)
     await requireOwner(request.user.id, dest)
@@ -744,7 +754,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ virviAddress: virvi, requests: requests.map(signable) })
   }))
 
-  app.post<{ Params: { id: string }; Body: { chains?: unknown; timestamp?: unknown } }>('/api/dcl/destinations/:id/grant', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { chains?: unknown; timestamp?: unknown } }>('/api/dcl/destinations/:id/grant', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     requireWorld(dest)
     const owner = await requireOwner(request.user.id, dest)
@@ -761,14 +771,14 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ destination: await reload(dest.id) })
   }))
 
-  app.delete<{ Params: { id: string } }>('/api/dcl/destinations/:id/grant', async (request, reply) => handle(reply, async () => {
+  app.delete<{ Params: { id: string } }>('/api/dcl/destinations/:id/grant', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     requireWorld(dest)
     await requireOwner(request.user.id, dest)
     return reply.send({ requests: revokeRequests(dest, virviAddress(), Date.now()).map(signable) })
   }))
 
-  app.post<{ Params: { id: string }; Body: { chains?: unknown; timestamp?: unknown } }>('/api/dcl/destinations/:id/revoke', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { chains?: unknown; timestamp?: unknown } }>('/api/dcl/destinations/:id/revoke', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     requireWorld(dest)
     const owner = await requireOwner(request.user.id, dest)
@@ -780,7 +790,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
 
   // `granted`: Virvi holds the rights on-chain; `active`: Virvi deploys (confirmed with check); `from`: the caller's
   // wallet to send the transactions from. `aetheria` is null when the land subgraph can't say (nothing is offered).
-  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant', async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const operator = virviParcelSigner()?.address ?? null
     const active = dest.mode === 'virvi' && !!dest.grantedAt
@@ -819,14 +829,14 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     })
   }))
 
-  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/check', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/check', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const { missing } = await confirmParcelGrant(dest, await requireParcelController(request.user.id, dest))
     if (missing) return reply.send({ granted: false, missing })
     return reply.send({ granted: true, destination: await reload(dest.id) })
   }))
 
-  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/revoke', async (request, reply) => handle(reply, async () => {
+  app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/revoke', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const control = await requireParcelController(request.user.id, dest)
     const virvi = virviParcelAddress()
@@ -838,7 +848,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ canGrant: control.canGrant, transactions, costNote: GRANT_COST_NOTE, ...(other ? { message: OTHER_PERMISSION } : {}) })
   }))
 
-  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/revoke/check', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/parcel-grant/revoke/check', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const control = await requireParcelController(request.user.id, dest)
     const virvi = virviParcelAddress()
@@ -868,7 +878,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ deployment: publicDeployment(deployment), payload, expiresAt })
   }))
 
-  app.post<{ Params: { id: string }; Body: { chain?: unknown } }>('/api/deploy/:id/signature', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { chain?: unknown } }>('/api/deploy/:id/signature', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const chain = request.body?.chain
     if (!Array.isArray(chain)) throw new RouteError(400, 'invalid_chain')
     const dep = await deploymentForCaller(request, request.params.id, 'manage')
@@ -876,7 +886,7 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ deployment: publicDeployment(await submitSignedDeploy(dep.id, chain as AuthChain)) })
   }))
 
-  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/rebase', async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string } }>('/api/dcl/destinations/:id/rebase', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     const entities = await read(() => contentServerFor(dest).liveEntities(dest))
     const live = entities.find((e) => e.pointers.includes(dest.base))

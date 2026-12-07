@@ -173,4 +173,21 @@ describe('AR spaces setup routes', () => {
     const [m] = await db.select().from(arMarkers).where(eq(arMarkers.id, marker.id))
     expect({ code: m.code, ringId: m.ringId }).toEqual({ code: marker.code, ringId: marker.ringId })
   })
+
+  it('rejects API keys on AR space setup mutations and sets private, no-store', async () => {
+    const s = await setup()
+    const listRes = await app.inject({ method: 'GET', url: `/api/scenes/${s.scene.id}/ar/spaces`, headers: as(s.owner) })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const space = await makeSpace(s.owner, s.scene.id)
+    const apiHeaders = { authorization: `Bearer ${tokenFor(s.owner, { viaApiKey: true })}` }
+    const createDenied = await app.inject({ method: 'POST', url: `/api/scenes/${s.scene.id}/ar/spaces`, headers: apiHeaders, payload: { name: 'Leak' } })
+    expect(createDenied.statusCode).toBe(403)
+    expect(createDenied.json().error).toBe('api_key_not_allowed')
+
+    const deleteDenied = await app.inject({ method: 'DELETE', url: `/api/ar/spaces/${space.id}`, headers: apiHeaders })
+    expect(deleteDenied.statusCode).toBe(403)
+    expect(deleteDenied.json().error).toBe('api_key_not_allowed')
+  })
 })

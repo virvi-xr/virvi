@@ -953,6 +953,26 @@ describe('World destination routes', () => {
         sceneId: scene.id, kind: 'parcels', parcels: ['20,20'], mode: 'sign',
       }, stranger)
       expect([forbidden.statusCode, forbidden.json().error]).toEqual([403, 'forbidden'])
+
+      // Rejects API keys on DCL destination management / grant routes while leaving Assistant read routes available
+      const destId = created.json().destination.id
+      const apiHeaders = { authorization: `Bearer ${tokenFor(user, { viaApiKey: true })}` }
+      for (const [method, url, payload] of [
+        ['GET', '/api/dcl/names', undefined],
+        ['GET', '/api/dcl/parcels?parcels=10,-20', undefined],
+        ['POST', '/api/dcl/destinations', { sceneId: scene.id, kind: 'parcels', parcels: ['10,-20'], mode: 'sign' }],
+        ['PATCH', `/api/dcl/destinations/${destId}`, { mode: 'sign' }],
+        ['GET', `/api/dcl/destinations/${destId}/parcel-grant`, undefined],
+        ['POST', `/api/dcl/destinations/${destId}/rebase`, undefined],
+        ['DELETE', `/api/dcl/destinations/${destId}`, undefined],
+      ] as const) {
+        const res = await app.inject({ method, url, headers: apiHeaders, ...(payload ? { payload } : {}) })
+        expect(res.statusCode, `${method} ${url}`).toBe(403)
+        expect(res.json().error).toBe('api_key_not_allowed')
+      }
+      // Assistant read routes stay accessible to API keys
+      const readDest = await app.inject({ method: 'GET', url: `/api/dcl/destinations/${destId}`, headers: apiHeaders })
+      expect(readDest.statusCode).toBe(200)
     })
   })
 })

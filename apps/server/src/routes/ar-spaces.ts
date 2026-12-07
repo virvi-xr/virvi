@@ -25,9 +25,22 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 const optText = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.length <= 500)
 const validDiameter = (v: unknown) => v === undefined || (isNum(v) && v >= MIN_DIAMETER_MM && v <= RING_MAX_DIAMETER_MM)
 
+async function rejectApiKey(request: FastifyRequest, reply: FastifyReply) {
+  if (request.user?.viaApiKey || request.user?.readOnlyKey) {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'AR space setup requires a signed-in session',
+    })
+  }
+}
+
 export default async function arSpaceRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
   // Setup is a dashboard job, not a headset one: only the read-only space list takes an AR pass (`ar: true`).
-  const cfg = (sceneFrom: SceneFrom) => ({ preHandler: [authenticate], config: { scenePass: { sceneFrom } } })
+  const cfg = (sceneFrom: SceneFrom) => ({ preHandler: [authenticate, rejectApiKey], config: { scenePass: { sceneFrom } } })
 
   /** Resolves the scene (404 when unknown), then requires build access (403 no_access). */
   async function guard(request: FastifyRequest, reply: FastifyReply, sceneFrom: SceneFrom) {
@@ -137,7 +150,7 @@ export default async function arSpaceRoutes(app: FastifyInstance) {
   /** Print files for a marker: STL parts, the two-filament 3MF, the paper PDF or the SVG. Mounting shapes the base (STL base and 3MF). Style (normal or inverted) recolours the PDF and 3MF; the SVG and STLs are the same either way. */
   app.get<{ Params: { id: string }; Querystring: { format?: unknown; mounting?: unknown; style?: unknown } }>(
     '/api/ar/markers/:id/files',
-    { preHandler: [authenticate], config: { scenePass: { sceneFrom: fromMarker }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, rejectApiKey], config: { scenePass: { sceneFrom: fromMarker }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
     if (!(await guard(request, reply, fromMarker))) return
     const { format, mounting = 'none', style = 'normal' } = request.query

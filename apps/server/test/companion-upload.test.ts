@@ -292,6 +292,18 @@ describe('companion uploads', () => {
     expect(mintRes.headers['cache-control']).toBe('private, no-store')
     const { code } = mintRes.json().token
 
+    // API keys cannot mint companion upload codes
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/api/upload-tokens',
+        headers: { authorization: `Bearer ${tokenFor(s.editor, extra)}` },
+        payload: { sceneId: s.scene.id, kinds: ['image'] },
+      })
+      expect(denied.statusCode).toBe(403)
+      expect(denied.json().error).toBe('api_key_not_allowed')
+    }
+
     // Control-char and non-string filenames rejected with 400
     expect((await start(code, { filename: 'bad\nname.png' })).statusCode).toBe(400)
     expect((await start(code, { filename: 123 })).statusCode).toBe(400)
