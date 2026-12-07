@@ -16,7 +16,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
@@ -104,6 +104,25 @@ function cleanText(raw: unknown, maxLen: number): string | null {
   return trimmed.slice(0, maxLen)
 }
 
+function parseStrictInt(raw: unknown): number | null {
+  if (typeof raw === 'number') return Number.isInteger(raw) ? raw : null
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const n = Number(raw.trim())
+    return Number.isSafeInteger(n) ? n : null
+  }
+  return null
+}
+
+async function requireInteractiveAccount(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+    return reply.status(403).send({
+      error: 'account_required',
+      message: 'Sign in with a full interactive Virvi account to redeem or RSVP with an invite.',
+    })
+  }
+}
+
 function inviteStatus(row: typeof welcomeBackInvites.$inferSelect, now = new Date()): 'active' | 'redeemed' | 'revoked' | 'expired' {
   if (row.revokedAt) return 'revoked'
   if (row.redeemedAt) return 'redeemed'
@@ -175,6 +194,11 @@ async function createUniqueCode(
 }
 
 export default async function welcomeBackRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   // ── Public Preview ───────────────────────────────────────────────────────
   app.get<{ Params: { code: string } }>(
     '/api/welcome-back/:code',
@@ -206,7 +230,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
   // ── Redeem Code (Authenticated Account) ──────────────────────────────────
   app.post<{ Params: { code: string } }>(
     '/api/welcome-back/:code/redeem',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const code = normalizeInviteCode(request.params.code)
       if (!code) return reply.status(404).send({ error: 'not_found' })
@@ -346,7 +370,7 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
     }
   }>(
     '/api/welcome-back/:code/rsvp',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const code = normalizeInviteCode(request.params.code)
       if (!code) return reply.status(404).send({ error: 'not_found' })
@@ -357,6 +381,8 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         .where(eq(welcomeBackInvites.code, code))
         .limit(1)
       if (!row) return reply.status(404).send({ error: 'not_found' })
+      if (row.revokedAt) return reply.status(410).send({ error: 'revoked' })
+      if (!row.summitVip) return reply.status(403).send({ error: 'not_summit_vip' })
       if (row.redeemedByUserId !== request.user.id && !(await isAdminRequest(request))) {
         return reply.status(403).send({ error: 'redeem_first' })
       }
@@ -391,12 +417,26 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
         .where(eq(users.id, request.user.id))
         .limit(1)
 
-      const email = bodyEmail ?? account?.email?.toLowerCase() ?? row.recipientEmail?.toLowerCase() ?? null
+      const accountEmail = account?.email?.toLowerCase() ?? null
+      const inviteEmail = row.recipientEmail?.toLowerCase() ?? null
+      const email = bodyEmail ?? accountEmail ?? inviteEmail ?? null
       const now = new Date()
 
-      // Sync directly into summit_signups with VIP in-person auto-confirmation
+      // Sync directly into summit_signups with VIP in-person auto-confirmation,
+      // but never allow a caller-supplied contactEmail to overwrite an unrelated user's Summit signup.
       let summitSignupId = row.summitSignupId
       if ((status === 'in_person' || status === 'online') && email && EMAIL_RE.test(email)) {
+        const ownedEmail = email === accountEmail || email === inviteEmail
+        if (!ownedEmail) {
+          const [existingSignup] = await db
+            .select({ id: summitSignups.id })
+            .from(summitSignups)
+            .where(eq(summitSignups.email, email))
+            .limit(1)
+          if (existingSignup && existingSignup.id !== row.summitSignupId) {
+            return reply.status(409).send({ error: 'email_in_use' })
+          }
+        }
         const [signup] = await db
           .insert(summitSignups)
           .values({
@@ -576,14 +616,17 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
     }
     const tier = tierRaw as SubscriptionTier
 
-    const durationMonths = b.durationMonths === undefined ? 24 : Number(b.durationMonths)
-    if (!Number.isInteger(durationMonths) || durationMonths < 1 || durationMonths > 120) {
+    const durationMonths = b.durationMonths === undefined ? 24 : parseStrictInt(b.durationMonths)
+    if (durationMonths === null || durationMonths < 1 || durationMonths > 120) {
       return reply.status(400).send({ error: 'invalid_duration' })
     }
 
-    const summitVip = b.summitVip === undefined ? true : Boolean(b.summitVip)
-    const travelReimbursementUsd = b.travelReimbursementUsd === undefined ? 500 : Number(b.travelReimbursementUsd)
-    if (!Number.isInteger(travelReimbursementUsd) || travelReimbursementUsd < 0 || travelReimbursementUsd > 10000) {
+    if (b.summitVip !== undefined && typeof b.summitVip !== 'boolean') {
+      return reply.status(400).send({ error: 'invalid_summit_vip' })
+    }
+    const summitVip = b.summitVip === undefined ? true : b.summitVip
+    const travelReimbursementUsd = b.travelReimbursementUsd === undefined ? 500 : parseStrictInt(b.travelReimbursementUsd)
+    if (travelReimbursementUsd === null || travelReimbursementUsd < 0 || travelReimbursementUsd > 10000) {
       return reply.status(400).send({ error: 'invalid_travel_reimbursement' })
     }
 
@@ -689,12 +732,14 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
     const tier = typeof d.tier === 'string' && (ALLOWED_TIERS as readonly string[]).includes(d.tier)
       ? (d.tier as SubscriptionTier)
       : 'studio'
-    const durationMonths = Number.isInteger(Number(d.durationMonths)) && Number(d.durationMonths) >= 1 && Number(d.durationMonths) <= 120
-      ? Number(d.durationMonths)
+    const parsedBulkDuration = d.durationMonths === undefined ? 24 : parseStrictInt(d.durationMonths)
+    const durationMonths = parsedBulkDuration !== null && parsedBulkDuration >= 1 && parsedBulkDuration <= 120
+      ? parsedBulkDuration
       : 24
-    const summitVip = d.summitVip === undefined ? true : Boolean(d.summitVip)
-    const travelReimbursementUsd = Number.isInteger(Number(d.travelReimbursementUsd)) && Number(d.travelReimbursementUsd) >= 0 && Number(d.travelReimbursementUsd) <= 10000
-      ? Number(d.travelReimbursementUsd)
+    const summitVip = typeof d.summitVip === 'boolean' ? d.summitVip : true
+    const parsedBulkTravel = d.travelReimbursementUsd === undefined ? 500 : parseStrictInt(d.travelReimbursementUsd)
+    const travelReimbursementUsd = parsedBulkTravel !== null && parsedBulkTravel >= 0 && parsedBulkTravel <= 10000
+      ? parsedBulkTravel
       : 500
     const defaultStyle: CardStyle = typeof d.cardStyle === 'string' && (ALLOWED_STYLES as readonly string[]).includes(d.cardStyle)
       ? (d.cardStyle as CardStyle)
@@ -720,9 +765,12 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       const cardStyle: CardStyle = typeof item.cardStyle === 'string' && (ALLOWED_STYLES as readonly string[]).includes(item.cardStyle)
         ? (item.cardStyle as CardStyle)
         : defaultStyle
-      const preferredCode = item.code !== undefined && item.code !== null && String(item.code).trim() !== ''
-        ? normalizeInviteCode(item.code)
-        : null
+      const hasCustomCode = item.code !== undefined && item.code !== null && String(item.code).trim() !== ''
+      const preferredCode = hasCustomCode ? normalizeInviteCode(item.code) : null
+      if (hasCustomCode && (!preferredCode || preferredCode.length < 4)) {
+        errors.push({ index: i, recipientName, error: 'invalid_code' })
+        continue
+      }
       const code = await createUniqueCode(preferredCode, recipientName, defaultInviteKind)
 
       try {
@@ -815,15 +863,19 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       }
       patch.inviteKind = b.inviteKind as InviteKind
     }
-    if (b.summitVip !== undefined) patch.summitVip = Boolean(b.summitVip)
+    if (b.summitVip !== undefined) {
+      if (typeof b.summitVip !== 'boolean') return reply.status(400).send({ error: 'invalid_summit_vip' })
+      patch.summitVip = b.summitVip
+    }
     if (b.travelReimbursementUsd !== undefined) {
-      const amt = Number(b.travelReimbursementUsd)
-      if (!Number.isInteger(amt) || amt < 0 || amt > 10000) {
+      const amt = parseStrictInt(b.travelReimbursementUsd)
+      if (amt === null || amt < 0 || amt > 10000) {
         return reply.status(400).send({ error: 'invalid_travel_reimbursement' })
       }
       patch.travelReimbursementUsd = amt
     }
     if (b.revoked !== undefined) {
+      if (typeof b.revoked !== 'boolean') return reply.status(400).send({ error: 'invalid_revoked' })
       patch.revokedAt = b.revoked ? new Date() : null
     }
 
@@ -858,15 +910,19 @@ export default async function welcomeBackRoutes(app: FastifyInstance) {
       const { id } = request.params
       if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'not_found' })
 
-      const [existing] = await db
-        .select()
-        .from(welcomeBackInvites)
-        .where(eq(welcomeBackInvites.id, id))
-        .limit(1)
-      if (!existing) return reply.status(404).send({ error: 'not_found' })
-      if (existing.redeemedAt) return reply.status(409).send({ error: 'cannot_delete_redeemed' })
-
-      await db.delete(welcomeBackInvites).where(eq(welcomeBackInvites.id, id))
+      const deleted = await db
+        .delete(welcomeBackInvites)
+        .where(and(eq(welcomeBackInvites.id, id), isNull(welcomeBackInvites.redeemedAt)))
+        .returning({ id: welcomeBackInvites.id })
+      if (deleted.length === 0) {
+        const [existing] = await db
+          .select({ redeemedAt: welcomeBackInvites.redeemedAt })
+          .from(welcomeBackInvites)
+          .where(eq(welcomeBackInvites.id, id))
+          .limit(1)
+        if (!existing) return reply.status(404).send({ error: 'not_found' })
+        return reply.status(409).send({ error: 'cannot_delete_redeemed' })
+      }
       return reply.send({ ok: true })
     },
   )

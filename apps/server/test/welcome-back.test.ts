@@ -241,4 +241,139 @@ describe('Welcome Back apology invites & 2-year Scale redemption', () => {
     const remaining = await db.select().from(welcomeBackInvites)
     expect(remaining).toHaveLength(1)
   })
+
+  it('hardens redeem/RSVP against non-interactive sessions, non-VIP/revoked invites, Summit signup overwrites, and loose admin coercion', async () => {
+    const { auth: adminAuth } = await asAdmin()
+
+    // Reject loose boolean/empty coercion in admin create
+    const badDur = await app.inject({
+      method: 'POST',
+      url: '/api/admin/welcome-back',
+      headers: { authorization: adminAuth },
+      payload: { recipientName: 'Bad Coercion', durationMonths: true },
+    })
+    expect(badDur.statusCode).toBe(400)
+
+    const badVip = await app.inject({
+      method: 'POST',
+      url: '/api/admin/welcome-back',
+      headers: { authorization: adminAuth },
+      payload: { recipientName: 'Bad Bool', summitVip: 'false' },
+    })
+    expect(badVip.statusCode).toBe(400)
+
+    // Create a VIP invite and a non-VIP invite
+    const vipCreate = await app.inject({
+      method: 'POST',
+      url: '/api/admin/welcome-back',
+      headers: { authorization: adminAuth },
+      payload: { recipientName: 'Taylor Reed', code: 'WB-TAYLOR-9999', summitVip: true },
+    })
+    expect(vipCreate.statusCode).toBe(201)
+    const vipInvite = vipCreate.json().invite
+
+    const nonVipCreate = await app.inject({
+      method: 'POST',
+      url: '/api/admin/welcome-back',
+      headers: { authorization: adminAuth },
+      payload: { recipientName: 'Casey Park', code: 'WB-CASEY-8888', summitVip: false },
+    })
+    expect(nonVipCreate.statusCode).toBe(201)
+
+    // Reject loose string boolean on PATCH revoked
+    const badPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/welcome-back/${vipInvite.id}`,
+      headers: { authorization: adminAuth },
+      payload: { revoked: 'false' },
+    })
+    expect(badPatch.statusCode).toBe(400)
+
+    // Reject short custom code in /bulk
+    const badBulk = await app.inject({
+      method: 'POST',
+      url: '/api/admin/welcome-back/bulk',
+      headers: { authorization: adminAuth },
+      payload: { items: [{ recipientName: 'Short Code', code: 'AB' }] },
+    })
+    expect(badBulk.statusCode).toBe(201)
+    expect(badBulk.json().created).toHaveLength(0)
+    expect(badBulk.json().errors[0].error).toBe('invalid_code')
+
+    const client = await createUser({ email: 'taylor@example.com' })
+
+    // Block API keys and trials from redeeming (403 account_required)
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }, { trial: true }]) {
+      const blocked = await app.inject({
+        method: 'POST',
+        url: '/api/welcome-back/WB-TAYLOR-9999/redeem',
+        headers: { authorization: `Bearer ${tokenFor(client, extra)}` },
+      })
+      expect(blocked.statusCode).toBe(403)
+      expect(blocked.json().error).toBe('account_required')
+    }
+
+    // Redeem both invites with real interactive sessions
+    const taylorAuth = `Bearer ${tokenFor(client)}`
+    expect((await app.inject({ method: 'POST', url: '/api/welcome-back/WB-TAYLOR-9999/redeem', headers: { authorization: taylorAuth } })).statusCode).toBe(200)
+
+    const casey = await createUser({ email: 'casey@example.com' })
+    const caseyAuth = `Bearer ${tokenFor(casey)}`
+    expect((await app.inject({ method: 'POST', url: '/api/welcome-back/WB-CASEY-8888/redeem', headers: { authorization: caseyAuth } })).statusCode).toBe(200)
+
+    // Non-VIP invite cannot RSVP to the Summit VIP endpoint
+    const nonVipRsvp = await app.inject({
+      method: 'POST',
+      url: '/api/welcome-back/WB-CASEY-8888/rsvp',
+      headers: { authorization: caseyAuth },
+      payload: { attendance: 'in_person', partySize: 2, travelReimbursementRequested: true },
+    })
+    expect(nonVipRsvp.statusCode).toBe(403)
+    expect(nonVipRsvp.json().error).toBe('not_summit_vip')
+
+    // Seed an unrelated victim Summit signup and verify Taylor cannot overwrite it via contactEmail
+    await db.insert(summitSignups).values({
+      email: 'victim@example.com',
+      name: 'Original Victim',
+      joinAs: 'online',
+      source: 'summit-page',
+      consentAt: new Date(),
+    })
+    const overwriteAttempt = await app.inject({
+      method: 'POST',
+      url: '/api/welcome-back/WB-TAYLOR-9999/rsvp',
+      headers: { authorization: taylorAuth },
+      payload: { attendance: 'in_person', partySize: 4, contactEmail: 'victim@example.com' },
+    })
+    expect(overwriteAttempt.statusCode).toBe(409)
+    expect(overwriteAttempt.json().error).toBe('email_in_use')
+    const [victimRow] = await db.select().from(summitSignups).where(eq(summitSignups.email, 'victim@example.com'))
+    expect(victimRow.name).toBe('Original Victim')
+    expect(victimRow.joinAs).toBe('online')
+
+    // Revoking an invite blocks subsequent VIP RSVP updates
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/admin/welcome-back/${vipInvite.id}`,
+      headers: { authorization: adminAuth },
+      payload: { revoked: true },
+    })
+    const revokedRsvp = await app.inject({
+      method: 'POST',
+      url: '/api/welcome-back/WB-TAYLOR-9999/rsvp',
+      headers: { authorization: taylorAuth },
+      payload: { attendance: 'in_person', partySize: 1 },
+    })
+    expect(revokedRsvp.statusCode).toBe(410)
+    expect(revokedRsvp.json().error).toBe('revoked')
+
+    // Admin list sets Cache-Control: private, no-store
+    const adminList = await app.inject({
+      method: 'GET',
+      url: '/api/admin/welcome-back',
+      headers: { authorization: adminAuth },
+    })
+    expect(adminList.statusCode).toBe(200)
+    expect(adminList.headers['cache-control']).toBe('private, no-store')
+  })
 })
