@@ -978,7 +978,11 @@ if [ -n "$DATABASE_URL" ]; then
         await sql`CREATE UNIQUE INDEX IF NOT EXISTS beat_contracts_owner_chain_addr_uq ON beat_contracts (owner_user_id, chain, address_lower)`;
         await sql`ALTER TABLE beats ADD COLUMN IF NOT EXISTS custom_contract_id UUID CONSTRAINT beats_custom_contract_id_beat_contracts_id_fk REFERENCES beat_contracts(id) ON DELETE SET NULL`;
         await sql`ALTER TABLE beats ADD COLUMN IF NOT EXISTS external_token_id TEXT`;
-        console.log('[virvi-server] Virvi Proof, Trust, Contracts, Sponsorships & Custom BEAT Contracts tables ensured');
+        // Admin monthly cost tracker; matches adminCostEntries in src/db/schema.ts
+        await sql`CREATE TABLE IF NOT EXISTS admin_cost_entries (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, vendor TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'infrastructure', cadence TEXT NOT NULL DEFAULT 'monthly', amount_cents INTEGER NOT NULL, start_month TEXT NOT NULL, end_month TEXT, notes TEXT NOT NULL DEFAULT '', active BOOLEAN NOT NULL DEFAULT true, created_by_user_id UUID CONSTRAINT admin_cost_entries_created_by_user_id_users_id_fk REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS admin_cost_entries_category_idx ON admin_cost_entries (category)`;
+        await sql`CREATE INDEX IF NOT EXISTS admin_cost_entries_active_start_idx ON admin_cost_entries (active, start_month)`;
+        console.log('[virvi-server] Virvi Proof, Trust, Contracts, Sponsorships, Custom BEAT & Admin Cost tables ensured');
       } catch(e) { console.log('[virvi-server] Virvi Proof & Trust tables:', e.message); }
       await sql.end();
     })();

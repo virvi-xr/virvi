@@ -36,6 +36,7 @@ import type {
   ContractInspectionResult,
   CustomBeatContractsListResponse,
 } from './beat-contracts'
+import type { AdminCostEntryView, AdminMonthlyCostsReport } from './admin-costs'
 import type { SceneImportMove, SceneImportView } from '@virvixr/shared'
 import type { ArDeviceKind, ArDeviceSummary, ArPairApprovalInfo, ArFloorView, ArMarkerView, ArSpaceView, AdContent, AdAudience, AdminAd, AdminAdSpace, OwnerAdSpace, OwnerAdSpaceReport, EventAttendanceReport, AdminAdvertiserLead, AdminSummitSignup, AdminSummitSignups, AdminAppLaunchSignups, SummitInPersonStatus, AdReport, AdShape, BeatChain, CatalogPack, HyperfyPairingSummary, HyperfyWorldSummary } from '@virvixr/shared'
 import { overlayDemoApi, type DemoApi } from './demo/store'
@@ -1740,5 +1741,21 @@ function useRealApi() {
       apiFetch<void>(`/api/beats/contracts/${id}`, { method: 'DELETE' }),
     exportCustomBeatContractMetadata: (id: string) =>
       apiFetch<Record<string, unknown>>(`/api/beats/contracts/${id}/metadata-export`),
+    // Admin Monthly Costs & P&L Tracker
+    getAdminCosts: (month?: string, live = false) => {
+      const qs = new URLSearchParams()
+      if (month) qs.set('month', month)
+      if (live) qs.set('live', '1')
+      const suffix = qs.toString() ? `?${qs.toString()}` : ''
+      return apiFetch<AdminMonthlyCostsReport>(`/api/admin/costs${suffix}`)
+    },
+    exportAdminCostsCsv: (month: string) =>
+      downloadBlob(`/api/admin/costs/export.csv?month=${encodeURIComponent(month)}`, `virvi-costs-${month}.csv`),
+    createAdminCostEntry: (body: Record<string, unknown>) =>
+      apiFetch<{ entry: AdminCostEntryView }>('/api/admin/costs/entries', { method: 'POST', body: JSON.stringify(body) }),
+    updateAdminCostEntry: (id: string, body: Record<string, unknown>) =>
+      apiFetch<{ entry: AdminCostEntryView }>(`/api/admin/costs/entries/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    deleteAdminCostEntry: (id: string) =>
+      apiFetch<void>(`/api/admin/costs/entries/${id}`, { method: 'DELETE' }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

@@ -4677,3 +4677,42 @@ export const beatContracts = pgTable('beat_contracts', {
   chainAddrIdx: index('beat_contracts_chain_addr_idx').on(t.chain, t.addressLower),
   ownerChainAddrUq: uniqueIndex('beat_contracts_owner_chain_addr_uq').on(t.ownerUserId, t.chain, t.addressLower),
 }))
+
+export type AdminCostCategory =
+  | 'infrastructure'
+  | 'ai'
+  | 'storage_email'
+  | 'blockchain'
+  | 'domains_licenses'
+  | 'payment_fees'
+  | 'contractors'
+  | 'marketing'
+  | 'other'
+
+export type AdminCostCadence = 'monthly' | 'annual' | 'one_time'
+
+/**
+ * Admin monthly cost ledger for tracking fixed, recurring, annual (amortized / 12),
+ * and one-off Virvi project expenses alongside DB-tracked AI spend and revenue.
+ */
+export const adminCostEntries = pgTable('admin_cost_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull(),
+  vendor: text('vendor').notNull().default(''),
+  category: text('category').$type<AdminCostCategory>().notNull().default('infrastructure'),
+  cadence: text('cadence').$type<AdminCostCadence>().notNull().default('monthly'),
+  /** Full USD cents per billing period (monthly = per month, annual = full year amortized / 12, one_time = single month). */
+  amountCents: integer('amount_cents').notNull(),
+  /** Inclusive start month in YYYY-MM (UTC). */
+  startMonth: text('start_month').notNull(),
+  /** Optional inclusive end month in YYYY-MM (null = ongoing for monthly/annual). */
+  endMonth: text('end_month'),
+  notes: text('notes').notNull().default(''),
+  active: boolean('active').notNull().default(true),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  categoryIdx: index('admin_cost_entries_category_idx').on(t.category),
+  activeStartIdx: index('admin_cost_entries_active_start_idx').on(t.active, t.startMonth),
+}))

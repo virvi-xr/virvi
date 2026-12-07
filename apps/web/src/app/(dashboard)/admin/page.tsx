@@ -176,6 +176,7 @@ export default function AdminPage() {
         subtitle="Platform stats, users and the catalog."
         actions={
           <div className="flex flex-wrap gap-2">
+            <Link href="/admin/costs" className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200 hover:border-emerald-400">Monthly Costs</Link>
             <Link href="/admin/ads" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Ads</Link>
             <Link href="/admin/advertisers" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Advertisers</Link>
             <Link href="/admin/beats" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">BEATs</Link>
