@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { identities, identityBindings, userAuthMethods } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
@@ -193,5 +194,33 @@ describe('Contract Sharing & Beneficiary Wallet Recommendations', () => {
       headers: { authorization: `Bearer ${bobJwt}` },
     })
     expect(bobAfterRevoke.statusCode).toBe(404)
+
+    // 7. Unverified visitor wallet rows (verified: false) cannot receive contract shares by wallet
+    const unverifiedAddr = '0x6666666666666666666666666666666666666666'
+    await db.insert(userAuthMethods).values({
+      userId: stranger.id,
+      type: 'wallet',
+      identifier: unverifiedAddr,
+      metadata: { verified: false },
+    })
+    const shareUnverified = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${contractId}/shares`,
+      headers: { authorization: `Bearer ${ownerJwt}` },
+      payload: { identifier: unverifiedAddr, role: 'distributor' },
+    })
+    expect(shareUnverified.statusCode).toBe(404)
+    expect(shareUnverified.json().error).toBe('user_not_found')
+
+    // 8. Revoked Virvi Proof identity binding cannot receive contract shares by wallet
+    await db.update(identities).set({ status: 'revoked' }).where(eq(identities.id, caraIdentity.id))
+    const shareRevokedProof = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${contractId}/shares`,
+      headers: { authorization: `Bearer ${ownerJwt}` },
+      payload: { identifier: PROOF_CREATOR_WALLET, role: 'viewer' },
+    })
+    expect(shareRevokedProof.statusCode).toBe(404)
+    expect(shareRevokedProof.json().error).toBe('user_not_found')
   })
 })

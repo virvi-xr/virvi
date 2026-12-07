@@ -108,6 +108,7 @@ async function resolveContractAudience(
           .where(
             and(
               eq(userAuthMethods.type, 'wallet'),
+              sql`${userAuthMethods.metadata}->>'verified' = 'true'`,
               sql`lower(${userAuthMethods.identifier}) in (${sql.join(wallets.map((w) => sql`${w}`), sql`, `)})`,
             ),
           )

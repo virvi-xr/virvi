@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { eq, and, count, inArray, isNull } from 'drizzle-orm'
+import { eq, and, count, inArray, isNull, sql } from 'drizzle-orm'
 import crypto from 'node:crypto'
 import { db } from '../db/connection.js'
 import { organizations, orgMembers, orgInvites, userAuthMethods, users } from '../db/schema.js'
@@ -185,10 +185,10 @@ export default async function organizationRoutes(app: FastifyInstance) {
         .from(orgMembers)
         .innerJoin(users, eq(orgMembers.userId, users.id))
         .where(eq(orgMembers.orgId, orgId))
-      // A wallet, for members with neither a name nor an email (LIV-93: the page never shows an id)
+      // A verified wallet, for members with neither a name nor an email (LIV-93: the page never shows an id)
       const wallets = rows.length
         ? await db.select({ userId: userAuthMethods.userId, identifier: userAuthMethods.identifier }).from(userAuthMethods)
-          .where(and(inArray(userAuthMethods.userId, rows.map((r) => r.userId)), eq(userAuthMethods.type, 'wallet')))
+          .where(and(inArray(userAuthMethods.userId, rows.map((r) => r.userId)), eq(userAuthMethods.type, 'wallet'), sql`${userAuthMethods.metadata}->>'verified' = 'true'`))
         : []
       const walletOf = new Map<string, string>()
       for (const w of wallets) if (!walletOf.has(w.userId)) walletOf.set(w.userId, w.identifier)

@@ -30,10 +30,13 @@ describe('Contracts Auto-Distribute & Beneficiary Payment Notifications (LIV-275
     const owner = await createUser({ displayName: 'Creator Alice' })
     const beneficiary = await createUser({ displayName: 'Designer Bob' })
     const mutedUser = await createUser({ displayName: 'Muted Cara' })
+    const unverifiedSpoofer = await createUser({ displayName: 'Unverified Spoofer' })
 
     await db.insert(userAuthMethods).values([
       { userId: beneficiary.id, type: 'wallet', identifier: BENEFICIARY_WALLET.toLowerCase(), metadata: { verified: true } },
       { userId: mutedUser.id, type: 'wallet', identifier: MUTED_WALLET.toLowerCase(), metadata: { verified: true } },
+      // Unverified visitor wallet row matching BENEFICIARY_WALLET must NEVER receive payout notifications
+      { userId: unverifiedSpoofer.id, type: 'wallet', identifier: BENEFICIARY_WALLET.toLowerCase(), metadata: { verified: false } },
     ])
     await db.insert(notificationSettings).values({ userId: mutedUser.id, muted: ['contracts'] })
 
@@ -153,5 +156,9 @@ describe('Contracts Auto-Distribute & Beneficiary Payment Notifications (LIV-275
 
     const bobNotifsAfter = await db.select().from(notifications).where(eq(notifications.userId, beneficiary.id))
     expect(bobNotifsAfter.some((n) => n.kind === 'contract_distributed')).toBe(true)
+
+    // Unverified spoofer wallet row receives ZERO payment or distribution notifications
+    const spooferNotifs = await db.select().from(notifications).where(eq(notifications.userId, unverifiedSpoofer.id))
+    expect(spooferNotifs).toHaveLength(0)
   })
 })

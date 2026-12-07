@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { ZeroAddress, getAddress } from 'ethers'
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import QRCode from 'qrcode'
 import { db } from '../db/connection.js'
 import {
@@ -969,17 +969,27 @@ export async function recommendCollaboratorsForWallets(
       ? db
           .select({ userId: userAuthMethods.userId, identifier: userAuthMethods.identifier })
           .from(userAuthMethods)
-          .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`))
+          .innerJoin(users, eq(users.id, userAuthMethods.userId))
+          .where(
+            and(
+              eq(userAuthMethods.type, 'wallet'),
+              sql`${userAuthMethods.metadata}->>'verified' = 'true'`,
+              isNull(users.suspendedAt),
+              sql`lower(${userAuthMethods.identifier}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`,
+            ),
+          )
       : Promise.resolve([]),
     db
       .select({ ownerUserId: identities.ownerUserId, externalId: identityBindings.externalId })
       .from(identityBindings)
       .innerJoin(identities, eq(identities.id, identityBindings.identityId))
+      .innerJoin(users, eq(users.id, identities.ownerUserId))
       .where(
         and(
           eq(identityBindings.kind, 'ethereum'),
           eq(identityBindings.status, 'active'),
           eq(identities.status, 'active'),
+          isNull(users.suspendedAt),
           sql`lower(${identityBindings.externalId}) in (${sql.join(addrList.map((a) => sql`${a}`), sql`, `)})`,
         ),
       ),
@@ -1120,14 +1130,31 @@ async function resolveCollaboratorUserId(input: {
       .select({ ownerUserId: identities.ownerUserId })
       .from(identityBindings)
       .innerJoin(identities, eq(identities.id, identityBindings.identityId))
-      .where(and(eq(identityBindings.kind, 'ethereum'), eq(identityBindings.status, 'active'), sql`lower(${identityBindings.externalId}) = ${low}`))
+      .innerJoin(users, eq(users.id, identities.ownerUserId))
+      .where(
+        and(
+          eq(identityBindings.kind, 'ethereum'),
+          eq(identityBindings.status, 'active'),
+          eq(identities.status, 'active'),
+          isNull(users.suspendedAt),
+          sql`lower(${identityBindings.externalId}) = ${low}`,
+        ),
+      )
       .limit(1)
     if (binding) return { userId: binding.ownerUserId, matchedWallet: raw }
 
     const [auth] = await db
       .select({ userId: userAuthMethods.userId })
       .from(userAuthMethods)
-      .where(and(eq(userAuthMethods.type, 'wallet'), sql`lower(${userAuthMethods.identifier}) = ${low}`))
+      .innerJoin(users, eq(users.id, userAuthMethods.userId))
+      .where(
+        and(
+          eq(userAuthMethods.type, 'wallet'),
+          sql`${userAuthMethods.metadata}->>'verified' = 'true'`,
+          isNull(users.suspendedAt),
+          sql`lower(${userAuthMethods.identifier}) = ${low}`,
+        ),
+      )
       .limit(1)
     if (auth) return { userId: auth.userId, matchedWallet: raw }
 
@@ -1139,7 +1166,7 @@ async function resolveCollaboratorUserId(input: {
     const [u] = await db
       .select({ id: users.id })
       .from(users)
-      .where(sql`lower(${users.email}) = ${raw.toLowerCase()}`)
+      .where(and(sql`lower(${users.email}) = ${raw.toLowerCase()}`, isNull(users.suspendedAt)))
       .limit(1)
     if (!u) throw new ContractsError(404, 'user_not_found', 'No Virvi account found for that email address.')
     return { userId: u.id, matchedWallet: null }
@@ -1150,7 +1177,8 @@ async function resolveCollaboratorUserId(input: {
   const [ident] = await db
     .select({ ownerUserId: identities.ownerUserId })
     .from(identities)
-    .where(and(sql`lower(${identities.handle}) = ${handleClean}`, eq(identities.status, 'active')))
+    .innerJoin(users, eq(users.id, identities.ownerUserId))
+    .where(and(sql`lower(${identities.handle}) = ${handleClean}`, eq(identities.status, 'active'), isNull(users.suspendedAt)))
     .limit(1)
   if (ident) return { userId: ident.ownerUserId, matchedWallet: null }
 
