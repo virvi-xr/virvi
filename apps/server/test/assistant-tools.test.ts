@@ -163,7 +163,7 @@ describe('assistant tools, run as the owner', () => {
 
   it('open_page accepts dashboard paths only', async () => {
     expect(await runTool(ctx, 'open_page', { path: '/scenes?id=abc', label: 'Your scene' })).toMatchObject({ ok: true, summary: { href: '/scenes?id=abc', label: 'Your scene' } })
-    for (const path of ['/sync?scene=abc', '/drops', '/drops?id=g1', '/virvi-cities', '/cities', '/deploy', '/giveaways', '/contracts', '/contracts?tab=vaults', '/contracts?tab=sponsorships', '/identity', '/rewards', '/library', '/spaces', '/ar-apps', '/collection']) {
+    for (const path of ['/sync?scene=abc', '/drops', '/drops?id=g1', '/virvi-cities', '/cities', '/deploy', '/giveaways', '/contracts', '/contracts?tab=vaults', '/contracts?tab=sponsorships', '/identity', '/rewards', '/library', '/spaces', '/ar-apps', '/collection', '/open-mic/session-123']) {
       expect(isDashboardPath(path), path).toBe(true)
     }
     // Every non-admin, non-demo top-level dashboard route directory stays in sync with open_page
@@ -178,12 +178,16 @@ describe('assistant tools, run as the owner', () => {
     }
   })
 
-  it('search_help finds Smart Contracts & Virvi Proof docs in the real docs tree', () => {
+  it('search_help finds Smart Contracts, Virvi Proof, Open Mic, and Venue docs in the real docs tree', () => {
     const docsSrc = resolve(process.cwd(), '../docs/src/content/docs')
     const contracts = searchHelp('smart contract split waterfall vault sponsorship', docsSrc)
     expect(contracts.some((r) => r.href === '/docs/dashboard/contracts')).toBe(true)
     const proof = searchHelp('virvi proof recovery guardian', docsSrc)
     expect(proof.some((r) => r.href.startsWith('/docs/proof/'))).toBe(true)
+    const openMic = searchHelp('open mic soundcheck stream key countdown', docsSrc)
+    expect(openMic.some((r) => r.href === '/docs/dashboard/open-mic')).toBe(true)
+    const venues = searchHelp('rentable venue live places sound role', docsSrc)
+    expect(venues.some((r) => r.href === '/docs/dashboard/venues')).toBe(true)
   })
 
   it('read-only inspection tools list_contracts, list_hyperfy_worlds, and get_proof_identities return safe summaries', async () => {

@@ -20,7 +20,7 @@ const LEAD = 200
 const PAGES = [
   'spaces', 'scenes', 'studio', 'sync', 'events', 'rewards', 'drops', 'beats', 'collection',
   'library', 'assets', 'media', 'contracts', 'identity', 'ar-apps', 'virvi-cities', 'cities',
-  'analytics', 'streaming', 'settings', 'publish', 'import', 'command-center',
+  'analytics', 'streaming', 'settings', 'publish', 'import', 'command-center', 'open-mic',
 ]
 /** Old paths that redirect (/deploy → /sync, /giveaways → /drops): still accepted, not offered. */
 const OLD_PAGES = ['deploy', 'giveaways']
