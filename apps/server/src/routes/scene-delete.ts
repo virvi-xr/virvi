@@ -54,6 +54,12 @@ async function upcomingEvents(sceneId: string, now = new Date()) {
 
 export default async function sceneDeleteRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('preHandler', async (request, reply) => {
+    const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
+    if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  })
   app.addHook('onSend', async (_request, reply) => {
     if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
   })

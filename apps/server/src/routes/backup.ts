@@ -23,6 +23,10 @@ export default async function backupRoutes(app: FastifyInstance) {
     '/api/scenes/:sceneId/backup.zip',
     { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '5 minutes' } } },
     async (request, reply) => {
+      const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
+      if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
       const { sceneId } = request.params
       const scene = UUID.test(sceneId) ? await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) }) : null
       if (!scene) return reply.status(404).send({ error: 'Scene not found' })
