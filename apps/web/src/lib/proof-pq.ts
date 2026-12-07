@@ -1,6 +1,10 @@
 'use client'
 
-import type { AuthenticationResponseJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialCreationOptionsJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser'
 import {
   base64UrlToBytes,
   bytesToBase64Url,
@@ -175,22 +179,57 @@ export async function unwrapSeedWithPassphrase(vault: PqEncryptedSeedVault, pass
   }
 }
 
-/** Attaches the WebAuthn PRF `eval.first` salt extension to a WebAuthn authentication request. */
+/**
+ * Attaches the WebAuthn PRF `eval.first` salt extension to a WebAuthn authentication request.
+ *
+ * `@simplewebauthn/browser` spreads `optionsJSON` directly into `navigator.credentials.get({ publicKey })` without
+ * decoding `extensions.prf.eval.first`, while the WebAuthn WebIDL requires `BufferSource` (`ArrayBuffer` or
+ * `ArrayBufferView`), not a base64url string.
+ */
 export function withPrfEvalExtension(
   options: PublicKeyCredentialRequestOptionsJSON,
   saltBase64Url: string,
 ): PublicKeyCredentialRequestOptionsJSON {
   const existingExt = (options.extensions ?? {}) as Record<string, unknown>
+  const first = toArrayBufferView(base64UrlToBytes(saltBase64Url))
   return {
     ...options,
     extensions: {
       ...existingExt,
       prf: {
         eval: {
-          first: saltBase64Url,
+          first,
         },
       },
-    } as PublicKeyCredentialRequestOptionsJSON['extensions'],
+    } as unknown as PublicKeyCredentialRequestOptionsJSON['extensions'],
+  }
+}
+
+/**
+ * Attaches `extensions.prf = {}` to WebAuthn passkey registration options so authenticators that require
+ * `hmac-secret` at credential creation time (such as hardware security keys) enable PRF.
+ */
+export function withPrfRegistrationExtension(
+  options: PublicKeyCredentialCreationOptionsJSON,
+): PublicKeyCredentialCreationOptionsJSON {
+  const existingExt = (options.extensions ?? {}) as Record<string, unknown>
+  return {
+    ...options,
+    extensions: {
+      ...existingExt,
+      prf: {},
+    } as unknown as PublicKeyCredentialCreationOptionsJSON['extensions'],
+  }
+}
+
+/** Removes raw PRF results from `clientExtensionResults` before sending an assertion to the server. */
+export function stripPrfFromAssertion(assertion: AuthenticationResponseJSON): AuthenticationResponseJSON {
+  const ext = assertion.clientExtensionResults as Record<string, unknown> | undefined
+  if (!ext || !('prf' in ext)) return assertion
+  const { prf: _prf, ...rest } = ext
+  return {
+    ...assertion,
+    clientExtensionResults: rest as AuthenticationResponseJSON['clientExtensionResults'],
   }
 }
 

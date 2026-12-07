@@ -25,10 +25,12 @@ import {
   loadLocalPqVault,
   saveLocalPqVault,
   signPqEnrollmentProofOfPossession,
+  stripPrfFromAssertion,
   unwrapSeedWithPassphrase,
   unwrapSeedWithPrf,
   withEphemeralPqKeyPair,
   withPrfEvalExtension,
+  withPrfRegistrationExtension,
   wrapSeedWithPassphrase,
   wrapSeedWithPrf,
   type PqEncryptedSeedVault,
@@ -632,6 +634,7 @@ async function completeV2SigningClientSide(params: {
     assertion = await startAuthentication({ optionsJSON: requestOptions })
     if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
       prfOutput = extractPrfOutputFromAssertion(assertion)
+      assertion = stripPrfFromAssertion(assertion)
     }
   } else if (vault.kdf === 'webauthn-prf-hkdf-sha384') {
     throw new Error(
@@ -867,7 +870,7 @@ export async function createIdentityWithWebAuthn(
     body: JSON.stringify(input),
   })
 
-  const attestation = await startRegistration({ optionsJSON: started.options })
+  const attestation = await startRegistration({ optionsJSON: withPrfRegistrationExtension(started.options) })
 
   return proofJson<{ identity: ManagedProofIdentity; credential: PublicProofCredential }>(
     '/api/proof/identities/create/verify',
@@ -1101,8 +1104,9 @@ export async function enrollPqCredentialWithStepUp(
   const stepUpOptions = prfSalt
     ? withPrfEvalExtension(stepUpStarted.options, prfSalt.saltBase64Url)
     : stepUpStarted.options
-  const assertion = await startAuthentication({ optionsJSON: stepUpOptions })
-  const prfOutput = prfSalt ? extractPrfOutputFromAssertion(assertion) : null
+  const rawAssertion = await startAuthentication({ optionsJSON: stepUpOptions })
+  const prfOutput = prfSalt ? extractPrfOutputFromAssertion(rawAssertion) : null
+  const assertion = stripPrfFromAssertion(rawAssertion)
 
   const stepUp = await proofJson<{ stepUpToken: string; credentialId: string; expiresAt: string }>(
     `/api/proof/identities/${encodeURIComponent(identityId)}/step-up/verify`,
@@ -1212,7 +1216,7 @@ export async function enrollAdditionalCredential(
     body: JSON.stringify({ stepUpToken: stepUp.stepUpToken, label, authenticatorPreference }),
   })
 
-  const attestation = await startRegistration({ optionsJSON: started.options })
+  const attestation = await startRegistration({ optionsJSON: withPrfRegistrationExtension(started.options) })
 
   return proofJson<{ credential: PublicProofCredential; event: PublicProofEvent }>(
     `/api/proof/identities/${encodeURIComponent(identityId)}/credentials/enroll/verify`,
