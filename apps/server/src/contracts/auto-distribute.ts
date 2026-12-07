@@ -63,6 +63,28 @@ export function dustFloorWeiFor(symbol: string, decimals: number): bigint {
   return 10n ** BigInt(decimals)
 }
 
+/**
+ * Minimum incoming balance delta required before sending a `contract_payment` notification.
+ * Filters out 0xSplits v2's intentional 1-wei post-distribution storage dust and sub-display micro-dust
+ * that would otherwise format as "received 0 MANA".
+ */
+export const NOTIFICATION_DUST_FLOORS_WEI: Record<string, bigint> = {
+  USDC: 10_000n, // $0.01 (6 decimals)
+  MANA: 1_000_000_000_000_000n, // 0.001 MANA (18 decimals)
+  POL: 1_000_000_000_000_000n, // 0.001 POL (18 decimals)
+  MATIC: 1_000_000_000_000_000n,
+  ETH: 10_000_000_000_000n, // 0.00001 ETH (18 decimals)
+  WETH: 10_000_000_000_000n, // 0.00001 WETH (18 decimals)
+}
+
+export function notificationDustFloorWeiFor(symbol: string, decimals: number): bigint {
+  const key = symbol.toUpperCase()
+  if (key in NOTIFICATION_DUST_FLOORS_WEI) return NOTIFICATION_DUST_FLOORS_WEI[key]
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 18
+  const minDisplayShift = Math.max(0, safeDecimals - Math.min(6, safeDecimals))
+  return 10n ** BigInt(minDisplayShift)
+}
+
 export interface ContractSweepResult {
   checked: number
   paymentsNotified: number
@@ -167,14 +189,16 @@ async function sendContractNotifications(
 ): Promise<number> {
   const chainLabel = SPLIT_CHAIN_META[contract.chain]?.label ?? contract.chain
   const formattedAmount = formatTokenUnits(info.amountWei, info.tokenDecimals)
+  // Never emit a notification whose displayed amount is zero (e.g. 1-wei Splits v2 residual dust).
+  if (info.amountWei <= 0n || formattedAmount === '0') return 0
   const txUrl = info.txHash ? explorerTxUrl(contract.chain, info.txHash) : null
   let sent = 0
 
   for (const target of audience) {
-    const estimatedShare =
-      target.shareBps && target.shareBps > 0
-        ? formatTokenUnits((info.amountWei * BigInt(target.shareBps)) / 10_000n, info.tokenDecimals)
-        : null
+    const rawShare =
+      target.shareBps && target.shareBps > 0 ? (info.amountWei * BigInt(target.shareBps)) / 10_000n : 0n
+    const formattedShare = rawShare > 0n ? formatTokenUnits(rawShare, info.tokenDecimals) : null
+    const estimatedShare = formattedShare && formattedShare !== '0' ? formattedShare : null
     try {
       await notify(
         target.userId,
@@ -297,21 +321,26 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
         const wfKey = `wf:${wf.paybackTokenAddress.toLowerCase()}`
         const curWfWei = BigInt(wf.waitingPaybackWei)
         const prevWfWei = BigInt(prevBalances[wfKey] ?? '0')
-        if (curWfWei > prevWfWei) {
-          const delta = curWfWei - prevWfWei
-          result.paymentsNotified += await sendContractNotifications('contract_payment', contract, await getAudience(), {
-            tokenSymbol: wf.paybackTokenSymbol,
-            tokenDecimals: wf.paybackTokenDecimals,
-            amountWei: delta,
-          })
-        }
-        if (curWfWei.toString() !== (prevBalances[wfKey] ?? '0')) {
-          nextBalances[wfKey] = curWfWei.toString()
-          balancesDirty = true
+        const wfNotifyFloor = notificationDustFloorWeiFor(wf.paybackTokenSymbol, wf.paybackTokenDecimals)
+        if (!wf.waitingReadFailed) {
+          const delta = curWfWei > prevWfWei ? curWfWei - prevWfWei : 0n
+          if (delta >= wfNotifyFloor) {
+            result.paymentsNotified += await sendContractNotifications('contract_payment', contract, await getAudience(), {
+              tokenSymbol: wf.paybackTokenSymbol,
+              tokenDecimals: wf.paybackTokenDecimals,
+              amountWei: delta,
+            })
+          }
+          // Only advance the watermark when balance dropped (e.g. manual distribution) or cleared the notification floor,
+          // so sub-display dust never spams and RPC hiccups never reset lastKnownBalances to 0.
+          if ((curWfWei < prevWfWei || delta >= wfNotifyFloor) && curWfWei.toString() !== (prevBalances[wfKey] ?? '0')) {
+            nextBalances[wfKey] = curWfWei.toString()
+            balancesDirty = true
+          }
         }
 
         // Auto-execute waterfallFunds() if balance clears dust floor
-        if (canExecute && wf.hasWaitingPayback && curWfWei >= dustFloorWeiFor(wf.paybackTokenSymbol, wf.paybackTokenDecimals)) {
+        if (!wf.waitingReadFailed && canExecute && wf.hasWaitingPayback && curWfWei >= dustFloorWeiFor(wf.paybackTokenSymbol, wf.paybackTokenDecimals)) {
           try {
             const exec = await client.executeContractCall!(contract.chain as SplitChain, contract.waterfallAddress, encodeWaterfallFunds())
             latestTx = exec.txHash
@@ -356,19 +385,22 @@ async function sweepContracts(now: Date): Promise<ContractSweepResult> {
       const distributor = client.deployerAddress() ?? recipients[0].address
 
       for (const bal of splitBalances) {
+        // Never overwrite lastKnownBalances with 0 on a transient RPC failure (which would re-notify on the next tick).
+        if (bal.readFailed) continue
         const key = `sp:${bal.address.toLowerCase()}`
         const curWei = BigInt(bal.totalBalanceWei)
         const prevWei = BigInt(prevBalances[key] ?? '0')
+        const notifyFloor = notificationDustFloorWeiFor(bal.symbol, bal.decimals)
+        const delta = curWei > prevWei ? curWei - prevWei : 0n
 
-        if (curWei > prevWei) {
-          const delta = curWei - prevWei
+        if (delta >= notifyFloor) {
           result.paymentsNotified += await sendContractNotifications('contract_payment', contract, await getAudience(), {
             tokenSymbol: bal.symbol,
             tokenDecimals: bal.decimals,
             amountWei: delta,
           })
         }
-        if (curWei.toString() !== (prevBalances[key] ?? '0')) {
+        if ((curWei < prevWei || delta >= notifyFloor) && curWei.toString() !== (prevBalances[key] ?? '0')) {
           nextBalances[key] = curWei.toString()
           balancesDirty = true
         }

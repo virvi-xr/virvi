@@ -76,6 +76,8 @@ export interface WaterfallOnChainState {
   waitingPaybackWei: string
   formattedWaitingPayback: string
   hasWaitingPayback: boolean
+  /** True when reading the live waiting payback balance from RPC failed (callers must not treat 0 as a real drop). */
+  waitingReadFailed?: boolean
   nonPaybackBalances: WaterfallNonPaybackBalance[]
 }
 
@@ -90,6 +92,8 @@ export interface TokenBalanceView {
   totalBalanceWei: string
   formattedBalance: string
   hasBalance: boolean
+  /** True when reading this token's balance from RPC failed (callers must not treat 0 as a real drop). */
+  readFailed?: boolean
 }
 
 export interface SplitHistoryEvent {
@@ -524,13 +528,15 @@ const defaultChainClient: ContractsChainClient = {
           const s = BigInt(splitBal)
           const w = BigInt(warehouseBal)
           const total = s + w
+          const formattedBalance = formatTokenUnits(total, tok.decimals)
           return {
             ...tok,
             splitBalanceWei: s.toString(),
             warehouseBalanceWei: w.toString(),
             totalBalanceWei: total.toString(),
-            formattedBalance: formatTokenUnits(total, tok.decimals),
-            hasBalance: total > 0n,
+            formattedBalance,
+            // 0xSplits v2 intentionally leaves 1 wei in storage after distribute() to save gas; ignore sub-display dust.
+            hasBalance: total > 1n && formattedBalance !== '0',
           }
         } catch {
           // Fallback to direct balanceOf / getBalance if RPC hiccups
@@ -538,13 +544,14 @@ const defaultChainClient: ContractsChainClient = {
             const raw = tok.isNative
               ? await provider.getBalance(splitAddr)
               : BigInt(await new Contract(tok.address, ERC20_MIN_ABI, provider).balanceOf(splitAddr))
+            const formattedBalance = formatTokenUnits(raw, tok.decimals)
             return {
               ...tok,
               splitBalanceWei: raw.toString(),
               warehouseBalanceWei: '0',
               totalBalanceWei: raw.toString(),
-              formattedBalance: formatTokenUnits(raw, tok.decimals),
-              hasBalance: raw > 0n,
+              formattedBalance,
+              hasBalance: raw > 1n && formattedBalance !== '0',
             }
           } catch {
             return {
@@ -554,6 +561,7 @@ const defaultChainClient: ContractsChainClient = {
               totalBalanceWei: '0',
               formattedBalance: '0',
               hasBalance: false,
+              readFailed: true,
             }
           }
         }
@@ -716,12 +724,14 @@ const defaultChainClient: ContractsChainClient = {
     }
 
     let waitingPaybackWei = 0n
+    let waitingReadFailed = false
     try {
       waitingPaybackWei = isPaybackNative
         ? await provider.getBalance(wmAddr)
         : BigInt(await new Contract(getAddress(params.paybackTokenAddress), ERC20_MIN_ABI, provider).balanceOf(wmAddr))
     } catch {
       waitingPaybackWei = 0n
+      waitingReadFailed = true
     }
 
     const paidBackWei = distributedFundsWei >= effectiveThreshold ? effectiveThreshold : distributedFundsWei
@@ -799,7 +809,8 @@ const defaultChainClient: ContractsChainClient = {
       paybackComplete,
       waitingPaybackWei: waitingPaybackWei.toString(),
       formattedWaitingPayback: formatTokenUnits(waitingPaybackWei, params.paybackTokenDecimals),
-      hasWaitingPayback: waitingPaybackWei > 0n,
+      hasWaitingPayback: waitingPaybackWei > 1n && formatTokenUnits(waitingPaybackWei, params.paybackTokenDecimals) !== '0',
+      ...(waitingReadFailed ? { waitingReadFailed: true } : {}),
       nonPaybackBalances,
     }
   },

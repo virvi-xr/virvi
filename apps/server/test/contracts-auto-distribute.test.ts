@@ -3,7 +3,11 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { notificationSettings, notifications, splitContracts, userAuthMethods } from '../src/db/schema.js'
 import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
-import { runContractAutoDistributeTick } from '../src/contracts/auto-distribute.js'
+import {
+  notificationDustFloorWeiFor,
+  resetAutoDistributeStateForTest,
+  runContractAutoDistributeTick,
+} from '../src/contracts/auto-distribute.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -17,6 +21,7 @@ describe('Contracts Auto-Distribute & Beneficiary Payment Notifications (LIV-275
   let app: Awaited<ReturnType<typeof testApp>>
 
   beforeEach(async () => {
+    resetAutoDistributeStateForTest()
     await resetDb()
     app = await testApp()
   })
@@ -160,5 +165,105 @@ describe('Contracts Auto-Distribute & Beneficiary Payment Notifications (LIV-275
     // Unverified spoofer wallet row receives ZERO payment or distribution notifications
     const spooferNotifs = await db.select().from(notifications).where(eq(notifications.userId, unverifiedSpoofer.id))
     expect(spooferNotifs).toHaveLength(0)
+  })
+
+  it('ignores 1-wei Splits v2 residual dust and transient RPC read failures without sending "received 0 MANA"', async () => {
+    const owner = await createUser({ displayName: 'Creator Alice' })
+    const ownerJwt = tokenFor(owner)
+
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerJwt}` },
+      payload: {
+        kind: 'split',
+        name: 'Collab Split',
+        chain: 'polygon',
+        autoDistribute: true,
+        recipients: [
+          { address: OWNER_WALLET, inputLabel: 'alice', resolvedSource: 'address', percentBps: 5000 },
+          { address: BENEFICIARY_WALLET, inputLabel: 'bob', resolvedSource: 'address', percentBps: 5000 },
+        ],
+      },
+    })
+    expect(createRes.statusCode).toBe(201)
+    const contractId = createRes.json().contract.id
+
+    await db
+      .update(splitContracts)
+      .set({ status: 'deployed', contractAddress: SPLIT_ADDR, deployedAt: new Date() })
+      .where(eq(splitContracts.id, contractId))
+
+    let manaWei = 1n // 0xSplits v2 intentionally leaves 1 wei in storage after distribute()
+    let readFailed = false
+
+    setContractsChainClientForTest({
+      isDeployerConfigured: () => true,
+      deployerAddress: () => OWNER_WALLET,
+      deployImmutablePushSplit: async () => {
+        throw new Error('unused')
+      },
+      getSplitBalances: async () => [
+        {
+          symbol: 'MANA',
+          name: 'Decentraland MANA',
+          address: MANA_ADDR,
+          decimals: 18,
+          isNative: false,
+          splitBalanceWei: readFailed ? '0' : manaWei.toString(),
+          warehouseBalanceWei: '0',
+          totalBalanceWei: readFailed ? '0' : manaWei.toString(),
+          formattedBalance: readFailed || manaWei <= 1n ? '0' : '1',
+          hasBalance: !readFailed && manaWei > 1n,
+          ...(readFailed ? { readFailed: true } : {}),
+        },
+      ],
+      getSplitHistory: async () => [],
+      executeContractCall: async () => {
+        manaWei = 1n // realistic 0xSplits v2 post-distribution 1-wei remainder
+        return { txHash: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', blockNumber: 999 }
+      },
+    })
+
+    // Tick 1: 1 wei sitting in contract -> MUST NOT send "received 0 MANA"
+    const t1 = await runContractAutoDistributeTick(new Date())
+    expect(t1.paymentsNotified).toBe(0)
+    expect(t1.distributionsSent).toBe(0)
+    expect(await db.select().from(notifications).where(eq(notifications.userId, owner.id))).toHaveLength(0)
+
+    // Tick 2: 0.25 MANA arrives (above notification floor, below 1 MANA auto-distribute floor) -> notifies ONCE
+    manaWei = 250_000_000_000_000_000n
+    const t2 = await runContractAutoDistributeTick(new Date())
+    expect(t2.paymentsNotified).toBe(1)
+    const afterT2 = await db.select().from(notifications).where(eq(notifications.userId, owner.id))
+    expect(afterT2).toHaveLength(1)
+    expect((afterT2[0].data as any).amount).toBe('0.25')
+
+    // Tick 3: Transient Polygon RPC error returns 0 with readFailed=true -> MUST NOT reset lastKnownBalances
+    readFailed = true
+    const t3 = await runContractAutoDistributeTick(new Date())
+    expect(t3.paymentsNotified).toBe(0)
+    const [midContract] = await db.select().from(splitContracts).where(eq(splitContracts.id, contractId))
+    expect(midContract.lastKnownBalances?.[`sp:${MANA_ADDR.toLowerCase()}`]).toBe('250000000000000000')
+
+    // Tick 4: RPC recovers with same 0.25 MANA -> MUST NOT re-notify
+    readFailed = false
+    const t4 = await runContractAutoDistributeTick(new Date())
+    expect(t4.paymentsNotified).toBe(0)
+
+    // Tick 5: 10 MANA lands -> auto-distributes and leaves 1 wei on-chain
+    manaWei = 10_000_000_000_000_000_000n
+    const t5 = await runContractAutoDistributeTick(new Date())
+    expect(t5.distributionsSent).toBe(1)
+
+    // Tick 6: Next minute sees the 1-wei post-distribution remainder -> MUST NOT emit "received 0 MANA"
+    const t6 = await runContractAutoDistributeTick(new Date())
+    expect(t6.paymentsNotified).toBe(0)
+    const finalNotifs = await db.select().from(notifications).where(eq(notifications.userId, owner.id))
+    expect(finalNotifs.every((n) => (n.data as any).amount !== '0')).toBe(true)
+
+    expect(notificationDustFloorWeiFor('MANA', 18)).toBe(1_000_000_000_000_000n)
+    expect(notificationDustFloorWeiFor('USDC', 6)).toBe(10_000n)
+    expect(notificationDustFloorWeiFor('CUSTOM', 18)).toBe(1_000_000_000_000n)
   })
 })
