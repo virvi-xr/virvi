@@ -166,6 +166,9 @@ export default async function walletAuthRoutes(app: FastifyInstance) {
    */
   app.get('/api/auth/wallets', { preHandler: authenticate }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
+    if (request.user.kind !== 'account' || request.user.guest || request.user.trial || request.user.viaApiKey || request.user.readOnlyKey || request.user.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
     const methods = await db.query.userAuthMethods.findMany({
       where: and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'wallet')),
     })

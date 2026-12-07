@@ -1,10 +1,18 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { DEFAULT_PRIVACY_BUTTON, normalizePrivacyButtonConfig, validatePrivacyButtonConfig } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { BadPrivacyDecisionError, StalePrivacyError, privacyStatus, recordPrivacyDecision } from '../auth/privacy.js'
+
+/** Legal privacy decisions & account-wide Privacy button defaults require a real account session (never API keys or linked-service passes). */
+async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (u.kind !== 'account' || u.guest || u.trial || u.viaApiKey || u.readOnlyKey || u.via) {
+    return reply.status(403).send({ error: 'forbidden', message: 'Account session required.' })
+  }
+}
 
 /** The dashboard privacy notice (GDPR notice): the account's decision on the notice in force, and making one. */
 export default async function privacyRoutes(app: FastifyInstance) {
@@ -13,9 +21,9 @@ export default async function privacyRoutes(app: FastifyInstance) {
     return payload
   })
 
-  app.get('/api/auth/privacy', { preHandler: [authenticate] }, async (request) => privacyStatus(request.user.id))
+  app.get('/api/auth/privacy', { preHandler: [authenticate, requireAccountSession] }, async (request) => privacyStatus(request.user.id))
 
-  app.post<{ Body: { decision?: unknown; version?: unknown; via?: unknown } }>('/api/auth/privacy', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post<{ Body: { decision?: unknown; version?: unknown; via?: unknown } }>('/api/auth/privacy', { preHandler: [authenticate, requireAccountSession], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const via = request.body?.via === 'settings' ? 'settings' : 'prompt'
     try {
       await recordPrivacyDecision(request.user.id, request.body?.decision, request.body?.version, via)
@@ -28,7 +36,7 @@ export default async function privacyRoutes(app: FastifyInstance) {
   })
 
   // Account-wide default for the in-scene "Privacy" button (visibility, anchor, px/% offset)
-  app.get('/api/auth/privacy-button', { preHandler: [authenticate] }, async (request, reply) => {
+  app.get('/api/auth/privacy-button', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
     const row = await db.query.users.findFirst({
       where: eq(users.id, request.user.id),
       columns: { privacyButtonDefault: true },
@@ -40,8 +48,8 @@ export default async function privacyRoutes(app: FastifyInstance) {
     })
   })
 
-  app.put<{ Body: { privacyButton?: unknown } }>('/api/auth/privacy-button', { preHandler: [authenticate] }, async (request, reply) => {
-    if (request.user.kind !== 'account' || request.user.guest || request.user.readOnlyKey || request.user.via) {
+  app.put<{ Body: { privacyButton?: unknown } }>('/api/auth/privacy-button', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
+    if (request.user.kind !== 'account' || request.user.guest || request.user.viaApiKey || request.user.readOnlyKey || request.user.via) {
       return reply.status(403).send({ error: 'forbidden', message: 'Account session required to update Privacy button default.' })
     }
     const raw = request.body?.privacyButton

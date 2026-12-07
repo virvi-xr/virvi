@@ -1,7 +1,15 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { TERMS_VERSION } from '@virvixr/shared'
 import { authenticate } from '../middleware/auth.js'
 import { StaleTermsError, acceptTerms, termsStatus } from '../auth/terms.js'
+
+/** Terms of Service status and acceptance require a real interactive account session (never API keys or linked-service passes). */
+async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (u.kind !== 'account' || u.guest || u.trial || u.viaApiKey || u.readOnlyKey || u.via) {
+    return reply.status(403).send({ error: 'Forbidden' })
+  }
+}
 
 /** The Terms of Service agreement: has this account agreed to the version in force, and agree to it. */
 export default async function termsRoutes(app: FastifyInstance) {
@@ -10,9 +18,9 @@ export default async function termsRoutes(app: FastifyInstance) {
     return payload
   })
 
-  app.get('/api/auth/terms', { preHandler: [authenticate] }, async (request) => termsStatus(request.user.id))
+  app.get('/api/auth/terms', { preHandler: [authenticate, requireAccountSession] }, async (request) => termsStatus(request.user.id))
 
-  app.post<{ Body: { version?: unknown } }>('/api/auth/terms', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post<{ Body: { version?: unknown } }>('/api/auth/terms', { preHandler: [authenticate, requireAccountSession], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     try {
       await acceptTerms(request.user.id, request.body?.version, 'prompt')
     } catch (err) {

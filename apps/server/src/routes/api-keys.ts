@@ -141,6 +141,9 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
     '/api/keys',
     { preHandler: [authenticate] },
     async (request, reply) => {
+      if (request.user.viaApiKey || request.user.readOnlyKey || request.user.via || request.user.guest || request.user.trial || request.user.kind !== 'account') {
+        return reply.status(403).send({ error: 'API keys cannot list API keys' })
+      }
       const keys = await db
         .select({
           id: apiKeys.id,
@@ -162,6 +165,9 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
   // ── GET /api/keys/:keyId/calls — a key's recent MCP tool calls (LIV-170) ──
 
   app.get<{ Params: { keyId: string } }>('/api/keys/:keyId/calls', { preHandler: [authenticate] }, async (request, reply) => {
+    if (request.user.viaApiKey || request.user.readOnlyKey || request.user.via || request.user.guest || request.user.trial || request.user.kind !== 'account') {
+      return reply.status(403).send({ error: 'API keys cannot view API key audit logs' })
+    }
     if (!UUID.test(request.params.keyId)) return reply.status(404).send({ error: 'API key not found' })
     const calls = await callsOfKey(request.user.id, request.params.keyId)
     if (!calls) return reply.status(404).send({ error: 'API key not found' })
@@ -174,7 +180,7 @@ export default async function apiKeyRoutes(app: FastifyInstance) {
     '/api/keys/:keyId',
     { preHandler: [authenticate] },
     async (request, reply) => {
-      if (request.user.viaApiKey) {
+      if (request.user.viaApiKey || request.user.readOnlyKey || request.user.via || request.user.guest || request.user.trial || request.user.kind !== 'account') {
         return reply.status(403).send({ error: 'API keys cannot delete API keys' })
       }
       const { keyId } = request.params
