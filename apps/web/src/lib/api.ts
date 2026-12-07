@@ -1458,6 +1458,71 @@ function useRealApi() {
       }),
     cancelVenueBooking: (bookingId: string) =>
       apiFetch<{ booking: any }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST', userAction: true }),
+    // Open Mic for Venues & Scenes (LIV-288)
+    listSceneOpenMic: (sceneId: string) =>
+      apiFetch<{ series: any[]; sessions: any[]; videoScreens: Array<{ id: string; name: string }> }>(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic`),
+    createOpenMicSeries: (sceneId: string, data: Record<string, unknown>) =>
+      apiFetch<{ series: any; sessions: any[] }>(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic/series`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    getOpenMicConsole: (sessionId: string) =>
+      apiFetch<any>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`),
+    getOpenMicBackstage: (sessionId: string) =>
+      apiFetch<any>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/backstage`),
+    signUpOpenMic: (sessionId: string, data: { stageName: string; setTitle?: string; requestedMinutes: number }) =>
+      apiFetch<{ slot: any }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/signup`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    cancelOpenMicSlot: (sessionId: string) =>
+      apiFetch<{ cancelled: boolean; promotedSlotId: string | null }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot`, {
+        method: 'DELETE',
+        userAction: true,
+      }),
+    sendOpenMicMessage: (sessionId: string, data: { slotId?: string | null; kind?: 'chat' | 'cue'; cueCode?: string; body?: string }) =>
+      apiFetch<{ message: any }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/messages`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    markOpenMicSoundcheck: (sessionId: string, slotId: string, data: { passed?: boolean; moveOnDeck?: boolean }) =>
+      apiFetch<{ slot: any }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/soundcheck`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    goLiveOpenMicSlot: (sessionId: string, slotId: string) =>
+      apiFetch<{ slot: any; serverNow: string }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/go-live`, {
+        method: 'POST',
+        userAction: true,
+      }),
+    setOpenMicSlotStatus: (sessionId: string, slotId: string, data: { status?: string; approved?: boolean }) =>
+      apiFetch<{ slot: any }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/status`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    reorderOpenMicSlots: (sessionId: string, slotIds: string[]) =>
+      apiFetch<{ ok: boolean }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/reorder`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ slotIds }),
+      }),
+    controlOpenMicTimer: (sessionId: string, data: { action: 'extend' | 'pause' | 'resume' | 'end_set'; minutes?: number }) =>
+      apiFetch<any>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/timer`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    setOpenMicSessionStatus: (sessionId: string, status: string) =>
+      apiFetch<{ session: any }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ status }),
+      }),
     getEvent: (id: string) => apiFetch<{ event: any; presetSchedules?: import('./event-presets').EventPresetSchedule[]; scenePresets?: import('./event-presets').ScenePresetOption[]; showings?: import('./event-presets').EventShowing[] }>(`/api/events/${id}`),
     createEvent: (data: { name: string; description?: string; startTime?: string; endTime?: string; timezone?: string }) =>
       apiFetch<{ event: any }>('/api/events', { method: 'POST', userAction: true, body: JSON.stringify(data) }),

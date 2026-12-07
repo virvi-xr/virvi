@@ -83,6 +83,7 @@ import sponsorshipsRoutes from './routes/sponsorships.js'
 import beatContractsRoutes from './routes/beat-contracts.js'
 import venueRoutes from './routes/venues.js'
 import publicVenueRoutes from './routes/public-venues.js'
+import openMicRoutes from './routes/open-mic.js'
 import ingestRoutes from './routes/ingest.js'
 import analyticsConsentRoutes from './routes/analytics-consent.js'
 import wizardRoutes from './routes/wizard.js'
@@ -386,6 +387,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(beatContractsRoutes)
   await app.register(venueRoutes)
   await app.register(publicVenueRoutes)
+  await app.register(openMicRoutes)
   await app.register(ingestRoutes)
   await app.register(analyticsConsentRoutes)
   await app.register(wizardRoutes)
@@ -592,6 +594,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     // AR space pages (/s/<code>): the static export has one page for every code, at s/_/
     app.get('/s/:code', (_request, reply) => reply.sendFile('s/_/index.html'))
     app.get('/s/:code/', (_request, reply) => reply.sendFile('s/_/index.html'))
+
+    // Open Mic performer sign-up & backstage pages (/open-mic/<sessionId>, LIV-288)
+    app.get('/open-mic/:sessionId', (_request, reply) => reply.sendFile('open-mic/_/index.html'))
+    app.get('/open-mic/:sessionId/', (_request, reply) => reply.sendFile('open-mic/_/index.html'))
 
     // Headset pairing approval links (/pair/headset/<code>): own page at pair/headset/_/
     app.get('/pair/headset/:code', (_request, reply) => reply.sendFile('pair/headset/_/index.html'))

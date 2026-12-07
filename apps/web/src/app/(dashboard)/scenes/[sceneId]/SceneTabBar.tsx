@@ -5,7 +5,7 @@ import { sceneTabLocked } from '@/lib/trial-scene'
 
 export type SceneTabKey =
   | 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-  | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
+  | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 
 export type SceneTabGroupId = 'content' | 'interactive' | 'rewards' | 'publishing' | 'access'
 
@@ -29,6 +29,7 @@ export const SCENE_TABS: readonly SceneTabDef[] = [
   { key: 'model', label: 'Models', group: 'content' },
   { key: 'sound', label: 'Sounds', group: 'content' },
   { key: 'widget', label: 'Widgets', group: 'interactive' },
+  { key: 'open_mic', label: 'Open Mic', group: 'interactive' },
   { key: 'moderation', label: 'Moderation', group: 'interactive' },
   { key: 'ad_space', label: 'Ad spaces', group: 'rewards' },
   { key: 'claim_point', label: 'Kiosks', group: 'rewards' },

@@ -11,12 +11,13 @@ export const VENUE_SCOPES = [
 ] as const
 export type VenueScope = (typeof VENUE_SCOPES)[number]
 
-export const VENUE_ROLES = ['host', 'cohost', 'vj', 'lighting', 'performer', 'door'] as const
+export const VENUE_ROLES = ['host', 'cohost', 'sound', 'vj', 'lighting', 'performer', 'door'] as const
 export type VenueRole = (typeof VENUE_ROLES)[number]
 
 export const VENUE_ROLE_SCOPES: Record<VenueRole, readonly VenueScope[]> = {
   host: VENUE_SCOPES,
   cohost: VENUE_SCOPES,
+  sound: ['audio', 'screens', 'schedule'],
   vj: ['screens', 'playlist', 'schedule'],
   lighting: ['lights.cue', 'lights.faders', 'schedule'],
   performer: ['lights.cue'],

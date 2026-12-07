@@ -1798,7 +1798,7 @@ export const venueScopeEnum = pgEnum('venue_scope', [
   'moderation',
   'crew',
 ])
-export const venueRoleEnum = pgEnum('venue_role', ['host', 'cohost', 'vj', 'lighting', 'performer', 'door'])
+export const venueRoleEnum = pgEnum('venue_role', ['host', 'cohost', 'sound', 'vj', 'lighting', 'performer', 'door'])
 
 export const venues = pgTable('venues', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -4715,4 +4715,136 @@ export const adminCostEntries = pgTable('admin_cost_entries', {
 }, (t) => ({
   categoryIdx: index('admin_cost_entries_category_idx').on(t.category),
   activeStartIdx: index('admin_cost_entries_active_start_idx').on(t.active, t.startMonth),
+}))
+
+// ── Open Mic for Venues & Scenes (LIV-288) ─────────────────────────────────
+
+export const openMicSeries = pgTable('open_mic_series', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id')
+    .notNull()
+    .references(() => scenes.id, { onDelete: 'cascade' }),
+  venueId: uuid('venue_id').references(() => venues.id, { onDelete: 'set null' }),
+  ownerId: uuid('owner_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  timezone: text('timezone').notNull().default('UTC'),
+  /** once | weekly | biweekly | monthly */
+  frequency: text('frequency').notNull().default('weekly'),
+  /** 0 = Sunday .. 6 = Saturday */
+  dayOfWeek: integer('day_of_week'),
+  /** Local start time in HH:MM */
+  startTimeLocal: text('start_time_local').notNull().default('20:00'),
+  durationMinutes: integer('duration_minutes').notNull().default(120),
+  /** How many hours before start sign-ups open (0 = open immediately). */
+  signupOpensHoursBefore: integer('signup_opens_hours_before').notNull().default(24),
+  signupClosesAtStart: boolean('signup_closes_at_start').notNull().default(false),
+  maxSetMinutes: integer('max_set_minutes').notNull().default(15),
+  minSetMinutes: integer('min_set_minutes').notNull().default(3),
+  defaultSetMinutes: integer('default_set_minutes').notNull().default(10),
+  bufferMinutes: integer('buffer_minutes').notNull().default(2),
+  maxSlots: integer('max_slots').notNull().default(20),
+  requireApproval: boolean('require_approval').notNull().default(false),
+  targetElementId: uuid('target_element_id'),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sceneIdx: index('open_mic_series_scene_idx').on(t.sceneId, t.createdAt),
+  ownerIdx: index('open_mic_series_owner_idx').on(t.ownerId),
+}))
+
+export const openMicSessions = pgTable('open_mic_sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  seriesId: uuid('series_id').references(() => openMicSeries.id, { onDelete: 'set null' }),
+  sceneId: uuid('scene_id')
+    .notNull()
+    .references(() => scenes.id, { onDelete: 'cascade' }),
+  venueId: uuid('venue_id').references(() => venues.id, { onDelete: 'set null' }),
+  eventId: uuid('event_id').references(() => events.id, { onDelete: 'set null' }),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  timezone: text('timezone').notNull().default('UTC'),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  signupOpensAt: timestamp('signup_opens_at', { withTimezone: true }).notNull(),
+  signupClosesAtStart: boolean('signup_closes_at_start').notNull().default(false),
+  maxSetMinutes: integer('max_set_minutes').notNull().default(15),
+  minSetMinutes: integer('min_set_minutes').notNull().default(3),
+  defaultSetMinutes: integer('default_set_minutes').notNull().default(10),
+  bufferMinutes: integer('buffer_minutes').notNull().default(2),
+  maxSlots: integer('max_slots').notNull().default(20),
+  requireApproval: boolean('require_approval').notNull().default(false),
+  targetElementId: uuid('target_element_id'),
+  /** scheduled | soundcheck | live | ended | cancelled */
+  status: text('status').notNull().default('scheduled'),
+  activeSlotId: uuid('active_slot_id'),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sceneStartsIdx: index('open_mic_sessions_scene_starts_idx').on(t.sceneId, t.startsAt),
+  seriesStartsIdx: index('open_mic_sessions_series_starts_idx').on(t.seriesId, t.startsAt),
+  statusIdx: index('open_mic_sessions_status_idx').on(t.status, t.startsAt),
+}))
+
+export const openMicSlots = pgTable('open_mic_slots', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionId: uuid('session_id')
+    .notNull()
+    .references(() => openMicSessions.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  walletAddress: text('wallet_address'),
+  stageName: text('stage_name').notNull(),
+  setTitle: text('set_title'),
+  requestedMinutes: integer('requested_minutes').notNull().default(10),
+  position: integer('position').notNull().default(0),
+  /** queued | waitlist | on_deck | live | completed | skipped | cancelled */
+  status: text('status').notNull().default('queued'),
+  approved: boolean('approved').notNull().default(true),
+  /** Dedicated per-performer RTMP stream key (never exposed in public endpoints). */
+  streamKey: text('stream_key').unique(),
+  /** Isolated playback ID for private soundcheck preview and stage routing. */
+  playbackId: text('playback_id').unique(),
+  /** offline | testing | live */
+  ingestStatus: text('ingest_status').notNull().default('offline'),
+  soundcheckPassed: boolean('soundcheck_passed').notNull().default(false),
+  liveStartedAt: timestamp('live_started_at', { withTimezone: true }),
+  liveEndsAt: timestamp('live_ends_at', { withTimezone: true }),
+  liveEndedAt: timestamp('live_ended_at', { withTimezone: true }),
+  /** Non-null while host/crew paused the performer's live countdown timer. */
+  pausedRemainingSeconds: integer('paused_remaining_seconds'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sessionPosIdx: index('open_mic_slots_session_pos_idx').on(t.sessionId, t.position),
+  sessionUserIdx: index('open_mic_slots_session_user_idx').on(t.sessionId, t.userId),
+  statusIdx: index('open_mic_slots_status_idx').on(t.sessionId, t.status),
+}))
+
+export const openMicMessages = pgTable('open_mic_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sessionId: uuid('session_id')
+    .notNull()
+    .references(() => openMicSessions.id, { onDelete: 'cascade' }),
+  /** Null = broadcast to backstage; set = direct thread with that performer's slot. */
+  slotId: uuid('slot_id').references(() => openMicSlots.id, { onDelete: 'set null' }),
+  senderUserId: uuid('sender_user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  senderName: text('sender_name').notNull(),
+  /** host | cohost | sound | vj | lighting | performer */
+  senderRole: text('sender_role').notNull(),
+  /** chat | cue */
+  kind: text('kind').notNull().default('chat'),
+  cueCode: text('cue_code'),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sessionCreatedIdx: index('open_mic_messages_session_created_idx').on(t.sessionId, t.createdAt),
+  slotCreatedIdx: index('open_mic_messages_slot_created_idx').on(t.slotId, t.createdAt),
 }))

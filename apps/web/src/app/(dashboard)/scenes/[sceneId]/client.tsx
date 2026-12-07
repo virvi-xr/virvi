@@ -49,6 +49,7 @@ import { DCL_CHANGELOG_URL, hudBehindNote, hudMissingNote, hudRedeployHere, type
 import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
 import { SceneTabBar } from './SceneTabBar'
 import { SceneVenueTab } from './SceneVenueTab'
+import { SceneOpenMicTab } from './SceneOpenMicTab'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
 import { sceneTabFromParam } from '@/lib/conversion-bridges'
@@ -60,9 +61,9 @@ import { FallbackStreamsField } from '@/components/streaming/FallbackStreamsFiel
 // ---------------------------------------------------------------------------
 
 type ElementType = 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-type TabKey = ElementType | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
+type TabKey = ElementType | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 /** Tabs that aren't a list of one element type. */
-const PANEL_TABS = new Set<TabKey>(['moderation', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
+const PANEL_TABS = new Set<TabKey>(['moderation', 'open_mic', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
 
 interface Instance {
   id: string
@@ -132,6 +133,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'ad_space', label: 'Ad spaces' },
   { key: 'claim_point', label: 'Kiosks' },
   { key: 'moderation', label: 'Moderation' },
+  { key: 'open_mic', label: 'Open Mic' },
   { key: 'roles', label: 'Roles' },
   { key: 'raffles', label: 'Raffles' },
   { key: 'ar', label: 'AR spaces' },
@@ -2089,6 +2091,11 @@ export default function SceneEditorPage() {
       {/* Moderation tab */}
       {activeTab === 'moderation' && (
         <ModerationPanel sendMessage={sendMessage} />
+      )}
+
+      {/* Open Mic tab (LIV-288) */}
+      {activeTab === 'open_mic' && !trial && (
+        <SceneOpenMicTab sceneId={sceneId} sceneName={scene.name} />
       )}
 
       {/* Roles tab */}

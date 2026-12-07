@@ -27,6 +27,7 @@ import { touchScenesWithFallback } from '../streaming/fallback.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
+import { authorizeOpenMicStreamKey, handleOpenMicStreamWebhook, listLiveOpenMicStreamKeys } from '../open-mic/service.js'
 
 const hlsBaseUrl = () => process.env.HLS_BASE_URL || 'http://localhost:8000/streams'
 /** Public playback URL for a playback id (the stream key never appears in it: it is shown to every visitor). */
@@ -251,8 +252,12 @@ export default async function streamingRoutes(app: FastifyInstance) {
       .from(streamingServers)
       .where(eq(streamingServers.streamKey, streamKey))
       .limit(1)
-    if (!row) return reply.status(403).send({ error: 'unknown_key' })
-    if (!row.playbackId) return reply.status(403).send({ error: 'unknown_key' })
+    if (!row || !row.playbackId) {
+      // LIV-288: Open Mic multi-key ingest authorization (on-deck / soundcheck / live performer slots)
+      const openMicPlaybackId = await authorizeOpenMicStreamKey(streamKey)
+      if (!openMicPlaybackId) return reply.status(403).send({ error: 'unknown_key' })
+      return reply.send({ ok: true, playbackId: openMicPlaybackId })
+    }
     // The media server writes HLS under the playback id
     return reply.send({ ok: true, playbackId: row.playbackId })
   })
@@ -261,14 +266,17 @@ export default async function streamingRoutes(app: FastifyInstance) {
   app.get('/api/streaming/live-keys', async (request, reply) => {
     const auth = mediaServerAuth(request.headers as Record<string, unknown>)
     if (!auth.ok) return reply.status(auth.status).send({ error: auth.error })
-    const rows = await db
-      .select({ streamKey: streamingServers.streamKey })
-      .from(streamingServers)
-      .where(eq(streamingServers.status, 'live'))
+    const [rows, openMicKeys] = await Promise.all([
+      db
+        .select({ streamKey: streamingServers.streamKey })
+        .from(streamingServers)
+        .where(eq(streamingServers.status, 'live')),
+      listLiveOpenMicStreamKeys(),
+    ])
     return reply
       .header('Cache-Control', 'no-store')
       .header('Pragma', 'no-cache')
-      .send({ streamKeys: rows.flatMap((r) => (r.streamKey ? [r.streamKey] : [])) })
+      .send({ streamKeys: [...rows.flatMap((r) => (r.streamKey ? [r.streamKey] : [])), ...openMicKeys] })
   })
 
   // ── Webhook (from media server) ───────────────────────────────────────
@@ -295,6 +303,9 @@ export default async function streamingRoutes(app: FastifyInstance) {
       .limit(1)
 
     if (!server) {
+      if (await handleOpenMicStreamWebhook(body.streamKey, body.status)) {
+        return reply.send({ ok: true })
+      }
       return reply.status(404).send({ error: 'Unknown stream key' })
     }
 
