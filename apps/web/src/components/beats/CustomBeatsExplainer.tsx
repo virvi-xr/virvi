@@ -7,8 +7,8 @@ const quiet = 'text-sm text-[var(--bw-dim)] hover:text-[var(--bw-chrome)]'
 
 const ADVANTAGES = [
   {
-    title: 'Real proof of attendance, not link-farming',
-    text: 'Verify actual time spent inside Decentraland, Hyperfy, or AR spaces — or use rotating 30-second door QR codes, staff wallet/pass scanning, and printable ARCs in person. Per-network caps, new-wallet rate limits, profile checks, and optional host review stop bots before anything mints.',
+    title: 'Real proof of attendance, not static link-farming',
+    text: 'Verify actual time spent inside Decentraland and Hyperfy (with in-scene AR attendance planned) — or use rotating 30-second door QR codes and staff wallet/pass scanning in person. Per-network caps, new-wallet rate limits, profile checks, and optional host review help reduce automated claims before anything mints.',
   },
   {
     title: 'Zero friction for every attendee',
@@ -28,40 +28,28 @@ const ADVANTAGES = [
   },
   {
     title: 'One system across virtual and IRL events',
-    text: 'Run virtual-world drops, AR check-ins, and physical door scans against the same contract, collection, and supply cap — without juggling separate tools or splintering your community’s collection.',
+    text: 'Run Decentraland drops, Hyperfy check-ins, and physical door scans against the same contract, collection, and supply cap — with in-scene AR attendance planned on the same contract, without splintering your community’s collection.',
   },
 ] as const
 
-const COMPARISON = [
+const EXIT_STEPS = [
   {
-    feature: 'Contract & brand ownership',
-    virvi: 'Your own wallet-deployed ERC-1155 (VirviBrandedBeat) or your existing ERC-721/ERC-1155 under your own name & symbol',
-    others: 'Shared platform contract with platform branding and naming',
+    step: '01',
+    title: 'Export your metadata bundle',
+    detail: 'Download a self-hostable ERC-1155 JSON + artwork bundle for every event on your contract directly from the Rewards dashboard.',
+    call: 'Export metadata bundle (JSON + artwork)',
   },
   {
-    feature: 'Admin keys & exit path',
-    virvi: 'You hold DEFAULT_ADMIN_ROLE; revoke Virvi’s MINTER_ROLE or export metadata to IPFS and call setBaseURI anytime',
-    others: 'Platform controls contract upgrades, minters, and hosted metadata',
+    step: '02',
+    title: 'Host it yourself and update the base URI',
+    detail: 'Pin the exported folder to IPFS or serve it from your own domain, then call setBaseURI from your admin wallet so wallets and explorers resolve metadata without Virvi.',
+    call: 'contract.setBaseURI("ipfs://<your-cid>/")',
   },
   {
-    feature: 'Proof of attendance',
-    virvi: 'Verified in-world dwell time, rotating 30s door codes, staff scan, ARCs, Sybil caps & optional host review',
-    others: 'Static claim links or secret passphrases easily leaked to farming groups',
-  },
-  {
-    feature: 'Attendee gas & onboarding',
-    virvi: 'Always gasless with no wallet signature required; optional collect-now, link-wallet-later flow',
-    others: 'Often requires an existing wallet up front or attendee-paid gas',
-  },
-  {
-    feature: 'Smart-wallet & batch safety',
-    virvi: 'On-chain 1-per-wallet guard, MintSkipped receiver gas isolation, and 50-recipient batch minting',
-    others: 'Single reverting smart contract wallet can fail batch drops or burn gas',
-  },
-  {
-    feature: 'Soulbound + wallet recovery',
-    virvi: 'Optional ERC-6454 non-transferable tokens with built-in compromised-wallet reissue',
-    others: 'Either freely resold on secondary markets or permanently lost if soulbound',
+    step: '03',
+    title: 'Revoke Virvi’s minter role — keep full admin control',
+    detail: 'Call revokeRole for MINTER_ROLE from your DEFAULT_ADMIN_ROLE wallet. Virvi can no longer mint on your contract, existing tokens stay untouched, and you can appoint any new minter you choose.',
+    call: 'contract.revokeRole(MINTER_ROLE, virviMinter)',
   },
 ] as const
 
@@ -215,33 +203,41 @@ export function CustomBeatsExplainer({ fontClassName = '' }: { fontClassName?: s
           </div>
         </section>
 
-        {/* Comparison Table */}
-        <section className="mx-auto max-w-5xl border-t border-[var(--bw-grid)] px-4 py-20 sm:px-6" aria-labelledby="compare-heading">
-          <h2 id="compare-heading" className="bw-display text-2xl font-bold sm:text-3xl">
-            Virvi Custom BEATs vs. traditional attendance token platforms
+        {/* Organizer Control / If Virvi Goes Offline */}
+        <section className="mx-auto max-w-5xl border-t border-[var(--bw-grid)] px-4 py-20 sm:px-6" aria-labelledby="control-heading">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--bw-cyan)]">
+            Organizer Control · Verifiable Exit Path
+          </p>
+          <h2 id="control-heading" className="bw-display mt-2 text-2xl font-bold sm:text-3xl">
+            What happens if Virvi goes offline?
           </h2>
-          <div className="mt-8 overflow-x-auto rounded-2xl border border-[var(--bw-grid)] bg-[rgb(18_12_43/0.6)]">
-            <table className="w-full min-w-[600px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-[var(--bw-grid)] text-xs uppercase tracking-[0.1em]">
-                  <th scope="col" className="px-5 py-4 text-[var(--bw-dim)]">Capability</th>
-                  <th scope="col" className="px-5 py-4 text-[var(--bw-cyan)]">Virvi Custom BEATs</th>
-                  <th scope="col" className="px-5 py-4 text-[var(--bw-dim)]">Typical Attendance Platforms</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--bw-grid)]">
-                {COMPARISON.map((row) => (
-                  <tr key={row.feature} className="align-top">
-                    <th scope="row" className="px-5 py-4 font-semibold text-[var(--bw-chrome)]">
-                      {row.feature}
-                    </th>
-                    <td className="px-5 py-4 leading-relaxed text-[var(--bw-chrome)]">{row.virvi}</td>
-                    <td className="px-5 py-4 leading-relaxed text-[var(--bw-dim)]">{row.others}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <p className="mt-3 max-w-2xl leading-relaxed text-[var(--bw-dim)]">
+            No lock-in shouldn’t be a marketing promise — it should be something you can test on chain today. Because
+            your wallet holds <code className="font-mono text-xs text-[var(--bw-chrome)]">DEFAULT_ADMIN_ROLE</code>{' '}
+            and Virvi only holds a revocable{' '}
+            <code className="font-mono text-xs text-[var(--bw-chrome)]">MINTER_ROLE</code>, you can move metadata off
+            Virvi and remove Virvi’s minting access in three steps while keeping full control of your contract:
+          </p>
+
+          <ol className="mt-8 grid gap-6 md:grid-cols-3">
+            {EXIT_STEPS.map((item) => (
+              <li
+                key={item.step}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--bw-grid)] bg-[rgb(18_12_43/0.65)] p-6"
+              >
+                <div>
+                  <span className="font-mono text-xs font-semibold tracking-[0.14em] text-[var(--bw-cyan)]">
+                    STEP {item.step}
+                  </span>
+                  <h3 className="mt-2 font-semibold text-[var(--bw-chrome)]">{item.title}</h3>
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--bw-dim)]">{item.detail}</p>
+                </div>
+                <p className="mt-5 rounded-lg border border-[var(--bw-grid)] bg-[rgb(8_6_24/0.8)] px-3 py-2 font-mono text-xs text-[var(--bw-chrome)] break-all">
+                  {item.call}
+                </p>
+              </li>
+            ))}
+          </ol>
         </section>
 
         {/* 4-Step Launch Flow */}

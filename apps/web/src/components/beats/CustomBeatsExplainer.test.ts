@@ -18,8 +18,13 @@ describe('CustomBeatsExplainer (/beat/custom)', () => {
     expect(html).toContain('setBaseURI')
   })
 
-  it('includes comparison table and navigation links to rewards, how-it-works, and transparency', () => {
-    expect(html).toContain('Virvi Custom BEATs vs. traditional attendance token platforms')
+  it('documents the organizer exit path, honest AR status, and navigation links without a comparison table', () => {
+    expect(html).toContain('What happens if Virvi goes offline?')
+    expect(html).toContain('revokeRole(MINTER_ROLE, virviMinter)')
+    expect(html).toContain('reduce automated claims')
+    expect(html).not.toMatch(/stop bots/i)
+    expect(html).toContain('in-scene AR attendance planned')
+    expect(html).not.toContain('<table')
     expect(html).toContain('href="/beat/how-it-works/"')
     expect(html).toContain('href="/transparency/"')
     expect(html).toContain('next=%2Frewards')
