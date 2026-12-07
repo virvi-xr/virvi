@@ -64,14 +64,29 @@ interface WinnerRow {
   amount: string
 }
 
+export const VAULT_KIND_LABELS: Record<CreatorVaultKind, string> = {
+  vesting: KIND_META.vesting.title,
+  auto_swap: KIND_META.auto_swap.title,
+  prize_pool: KIND_META.prize_pool.title,
+  milestone_escrow: KIND_META.milestone_escrow.title,
+}
+
 export default function CreatorVaultsWorkspace({
   config,
   availableSplits,
   initialCreateKind,
+  initialVaultId,
+  hideList = false,
+  onBack,
+  onVaultsChanged,
 }: {
   config: ContractsConfigResponse | null
   availableSplits: SplitContractSummary[]
   initialCreateKind?: CreatorVaultKind | null
+  initialVaultId?: string | null
+  hideList?: boolean
+  onBack?: () => void
+  onVaultsChanged?: () => void
 }) {
   const api = useApi()
   const [created, setCreated] = useState<CreatorVaultView[]>([])
@@ -148,8 +163,12 @@ export default function CreatorVaultsWorkspace({
   }, [api])
 
   useEffect(() => {
-    void loadList()
-  }, [loadList])
+    if (!hideList && !initialVaultId) {
+      void loadList()
+    } else {
+      setLoading(false)
+    }
+  }, [loadList, hideList, initialVaultId])
 
   const loadVaultDetail = useCallback(
     async (vaultId: string) => {
@@ -174,6 +193,12 @@ export default function CreatorVaultsWorkspace({
     },
     [api],
   )
+
+  useEffect(() => {
+    if (initialVaultId) {
+      void loadVaultDetail(initialVaultId)
+    }
+  }, [initialVaultId, loadVaultDetail])
 
   async function resolveInput(raw: string): Promise<{ address: string; label: string }> {
     const clean = raw.trim()
@@ -257,7 +282,8 @@ export default function CreatorVaultsWorkspace({
       setSelected(vault)
       setChainState(null)
       setNotice('Contract draft ready! Click "Deploy with Browser Wallet" below to publish it on-chain with 0% Virvi fee.')
-      await loadList()
+      onVaultsChanged?.()
+      if (!hideList) await loadList()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create contract draft.')
     } finally {
@@ -283,7 +309,8 @@ export default function CreatorVaultsWorkspace({
         })
         setSelected(vault)
         setNotice(`Deployed on ${vault.chainLabel} at ${vault.contractAddress}!`)
-        await loadList()
+        onVaultsChanged?.()
+        if (!hideList) await loadList()
         await loadVaultDetail(vault.id)
       } else {
         setNotice(
@@ -372,6 +399,32 @@ export default function CreatorVaultsWorkspace({
   const selectedChainCfg = config?.chains.find((c) => c.id === chain) ?? config?.chains[0]
   const deployedSplits = availableSplits.filter((s) => s.status === 'deployed' && s.primaryAddress)
 
+  // ── Vault Detail Loading Placeholder (when opened directly via initialVaultId) ─
+  if (initialVaultId && !selected) {
+    return (
+      <div className="space-y-4">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
+          >
+            ← Back to Contracts
+          </button>
+        )}
+        {error ? (
+          <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
+            {error}
+          </p>
+        ) : (
+          <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
+            Loading contract details…
+          </div>
+        )}
+      </div>
+    )
+  }
+
   // ── Vault Detail View ────────────────────────────────────────────────────
   if (selected) {
     const publicUrl =
@@ -389,10 +442,11 @@ export default function CreatorVaultsWorkspace({
               setChainState(null)
               setError(null)
               setNotice(null)
+              onBack?.()
             }}
             className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
           >
-            ← Back to Vaults &amp; Escrows
+            {onBack ? '← Back to Contracts' : '← Back to Vaults & Escrows'}
           </button>
           <div className="flex items-center gap-2">
             {selected.status === 'deployed' && (
@@ -414,7 +468,12 @@ export default function CreatorVaultsWorkspace({
                   try {
                     await api.deleteCreatorVault(selected.id)
                     setSelected(null)
-                    await loadList()
+                    onVaultsChanged?.()
+                    if (onBack) {
+                      onBack()
+                    } else if (!hideList) {
+                      await loadList()
+                    }
                   } finally {
                     setBusy(null)
                   }
@@ -1439,6 +1498,7 @@ export default function CreatorVaultsWorkspace({
         </div>
       </section>
 
+      {!hideList && (
       <section aria-labelledby="my-vaults-heading">
         <h2 id="my-vaults-heading" className="text-lg font-semibold text-white">
           Your Vaults, Prize Pools &amp; Escrows ({allVaults.length})
@@ -1491,6 +1551,7 @@ export default function CreatorVaultsWorkspace({
           </div>
         )}
       </section>
+      )}
     </div>
   )
 }

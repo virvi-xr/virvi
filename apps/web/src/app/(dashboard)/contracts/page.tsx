@@ -7,7 +7,7 @@ import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
-import CreatorVaultsWorkspace from '@/components/contracts/CreatorVaultsWorkspace'
+import CreatorVaultsWorkspace, { VAULT_KIND_LABELS } from '@/components/contracts/CreatorVaultsWorkspace'
 import { ContractSharesCard } from '@/components/contracts/ContractSharesCard'
 import { MutableSplitEditor } from '@/components/contracts/MutableSplitEditor'
 import {
@@ -28,6 +28,7 @@ import {
   statusLabel,
   type ContractsConfigResponse,
   type ContractsListResponse,
+  type CreatorVaultView,
   type SplitChain,
   type SplitChainStateResponse,
   type SplitContractDetail,
@@ -101,7 +102,7 @@ function ContractsContent() {
   const selectedId = searchParams.get('id')
   const paymentQuery = searchParams.get('payment')
   const rawTab = searchParams.get('tab')
-  const activeTab: 'contracts' | 'vaults' | 'sponsorships' =
+  const urlTab: 'contracts' | 'vaults' | 'sponsorships' =
     rawTab === 'sponsorships' ? 'sponsorships' : rawTab === 'vaults' ? 'vaults' : 'contracts'
   const newVaultParam = searchParams.get('new')
   const initialVaultKind =
@@ -112,8 +113,40 @@ function ContractsContent() {
       ? newVaultParam
       : null
 
+  const [creatorOpen, setCreatorOpen] = useState(
+    Boolean(rawTab === 'vaults' || rawTab === 'sponsorships' || initialVaultKind),
+  )
+  const [activeTab, setActiveTab] = useState<'contracts' | 'vaults' | 'sponsorships'>(urlTab)
+  const [selectedVaultId, setSelectedVaultId] = useState<string | null>(null)
+  const [vaults, setVaults] = useState<{ created: CreatorVaultView[]; participating: CreatorVaultView[] }>({
+    created: [],
+    participating: [],
+  })
+
+  useEffect(() => {
+    if (rawTab === 'vaults' || rawTab === 'sponsorships' || initialVaultKind) {
+      setActiveTab(urlTab)
+      setCreatorOpen(true)
+    }
+  }, [rawTab, urlTab, initialVaultKind])
+
+  const openNewContractPicker = (tab: 'contracts' | 'vaults' | 'sponsorships' = 'contracts') => {
+    setError(null)
+    setNotice(null)
+    setActiveTab(tab)
+    setCreatorOpen(true)
+  }
+
+  const closeNewContractPicker = () => {
+    setCreatorOpen(false)
+    setWizardOpen(false)
+    if (rawTab || newVaultParam) {
+      router.replace('/contracts')
+    }
+  }
+
   const switchTab = (next: 'contracts' | 'vaults' | 'sponsorships') => {
-    router.replace(next === 'contracts' ? '/contracts' : `/contracts?tab=${next}`)
+    setActiveTab(next)
   }
 
   const [config, setConfig] = useState<ContractsConfigResponse | null>(null)
@@ -173,12 +206,14 @@ function ContractsContent() {
     setLoading(true)
     setError(null)
     try {
-      const [cfg, lst] = await Promise.all([
+      const [cfg, lst, vlt] = await Promise.all([
         api.getContractsConfig(),
         api.listContracts(),
+        api.listCreatorVaults().catch(() => ({ created: [], participating: [] })),
       ])
       setConfig(cfg)
       setList(lst)
+      setVaults(vlt)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Contracts')
     } finally {
@@ -568,6 +603,7 @@ function ContractsContent() {
         `Deployed immutable ${contract.kind === 'waterfall' ? 'waterfall' : 'split'} contract at ${deployedAddr}!`,
       )
       setWizardOpen(false)
+      setCreatorOpen(false)
       setCreatedDraft(null)
       router.push(`/contracts?id=${contract.id}`)
       void loadDetail(contract.id)
@@ -1619,6 +1655,25 @@ function ContractsContent() {
     )
   }
 
+  // ── Vault Detail View (opened from Your Vaults list) ────────────────────
+  if (selectedVaultId) {
+    return (
+      <div className="mx-auto max-w-5xl">
+        <CreatorVaultsWorkspace
+          config={config}
+          availableSplits={list?.created ?? []}
+          initialVaultId={selectedVaultId}
+          hideList
+          onBack={() => {
+            setSelectedVaultId(null)
+            void loadOverview()
+          }}
+          onVaultsChanged={() => void loadOverview()}
+        />
+      </div>
+    )
+  }
+
   // ── Create Split Wizard ──────────────────────────────────────────────────
   if (wizardOpen) {
     const sumOk = totalBps === 10_000
@@ -1633,7 +1688,7 @@ function ContractsContent() {
             }}
             className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
           >
-            ← Cancel &amp; back to Contracts
+            {creatorOpen ? '← Back to Contract Templates' : '← Cancel & back to Contracts'}
           </button>
           <span className="font-mono text-xs text-gray-400">
             Step{' '}
@@ -2377,89 +2432,214 @@ function ContractsContent() {
     )
   }
 
-  return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+  // ── New Contract Picker (opened via "+ New Contract") ───────────────────
+  if (creatorOpen) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-6">
         <div>
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
+          <button
+            type="button"
+            onClick={closeNewContractPicker}
+            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
+          >
+            ← Back to Your Contracts
+          </button>
+          <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
             <ContractsIcon size={15} /> Smart Contracts &amp; Sponsorships
           </p>
           <h1 className="mt-1 text-2xl font-bold text-white">
             {activeTab === 'sponsorships'
               ? 'Project Sponsorships'
               : activeTab === 'vaults'
-                ? 'Vaults, Prize Pools & Milestone Escrows'
-                : 'Contracts, Splits & Waterfalls'}
+                ? 'New Vault, Prize Pool or Escrow'
+                : 'New Smart Contract'}
           </h1>
           <p className="mt-1 text-sm text-gray-400">
             {activeTab === 'sponsorships'
               ? 'Apply for Virvi or community sponsorship to fund wearable, emote, scene, and event creation — with proceeds routed transparently on-chain.'
               : activeTab === 'vaults'
                 ? 'Deploy non-custodial Vesting/Retainers, Auto-Swap USDC Receivers, Pre-Funded Event Prize Pools, and Milestone Escrows with $0 Virvi fee.'
-                : 'Deploy audited, immutable contracts on Polygon and Base without managing gas or writing Solidity.'}
+                : 'Choose a contract type to deploy on Polygon or Base without managing gas or writing Solidity.'}
           </p>
         </div>
-        {activeTab === 'contracts' && (
-          <div className="flex flex-wrap items-center gap-2">
+
+        {/* Tabbed Switcher: Splits & Waterfalls | Vaults & Escrows | Sponsorships */}
+        <div
+          className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm"
+          role="tablist"
+          aria-label="Contract categories"
+          onKeyDown={rovingKeys}
+        >
+          {(
+            [
+              { key: 'contracts', label: 'Splits & Waterfalls' },
+              { key: 'vaults', label: 'Vaults & Escrows' },
+              { key: 'sponsorships', label: 'Sponsorships' },
+            ] as const
+          ).map((t, i) => (
             <button
+              key={t.key}
+              id={`contracts-tab-${t.key}`}
               type="button"
-              onClick={() => openWizard('waterfall')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+              role="tab"
+              aria-selected={activeTab === t.key}
+              tabIndex={rovingTabIndex(activeTab === t.key, i, true)}
+              onClick={() => switchTab(t.key)}
+              className={`rounded px-3.5 py-1.5 transition-colors ${
+                activeTab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'
+              }`}
             >
-              <PlusIcon size={16} /> New Waterfall
+              {t.label}
             </button>
-            <button
-              type="button"
-              onClick={() => openWizard('split')}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-            >
-              <PlusIcon size={16} /> New Split Contract
-            </button>
-          </div>
+          ))}
+        </div>
+
+        {activeTab === 'sponsorships' ? (
+          <SponsorshipsWorkspace availableContracts={list?.created ?? []} />
+        ) : activeTab === 'vaults' ? (
+          <CreatorVaultsWorkspace
+            config={config}
+            availableSplits={list?.created ?? []}
+            initialCreateKind={initialVaultKind}
+            hideList
+            onBack={() => {
+              closeNewContractPicker()
+              void loadOverview()
+            }}
+            onVaultsChanged={() => void loadOverview()}
+          />
+        ) : (
+          <section aria-labelledby="templates-heading">
+            <h2 id="templates-heading" className="text-sm font-semibold uppercase tracking-wide text-gray-400">
+              Contract Templates
+            </h2>
+            <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <div className="flex flex-col justify-between rounded-2xl border border-blue-900/70 bg-gray-900/70 p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-800 bg-cyan-950/60 text-cyan-300">
+                      <ContractsIcon size={18} />
+                    </span>
+                    <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                      {formatUsd(config?.chains.find((c) => !c.testnet)?.quote.amountCents ?? 900)} · 0% Cut
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-base font-semibold text-white">Immutable Beneficiary Split</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    One locked-forever address on Polygon or Base that splits wearable sales, tips, or collab revenue across 2–50
+                    wallets via audited 0xSplits v2.2.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openWizard('split', { mutable: false })}
+                  className="mt-4 w-full rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
+                >
+                  Create Immutable Split →
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-amber-900/70 bg-gray-900/70 p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-800 bg-amber-950/60 text-amber-300">
+                      <ContractsIcon size={18} />
+                    </span>
+                    <span className="rounded-full border border-amber-800 bg-amber-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
+                      Safe / Controller
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-base font-semibold text-white">Mutable Studio Split</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Editable revenue share for collectives, venues, or studios with rotating DJs &amp; builders — controlled by a Safe multisig or designated controller wallet.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openWizard('split', { mutable: true })}
+                  className="mt-4 w-full rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500"
+                >
+                  Create Studio Split →
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-indigo-900/70 bg-gray-900/70 p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-800 bg-indigo-950/60 text-indigo-300">
+                      <ShieldIcon size={18} />
+                    </span>
+                    <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                      1–10 Tranches
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-base font-semibold text-white">Multi-Tranche Waterfall</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Repay 1 to 10 upfront costs in order (sponsor → builder → promoter) in MANA, POL, ETH, or USDC — then
+                    automatically split all residual profits.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openWizard('waterfall')}
+                  className="mt-4 w-full rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                >
+                  Create Waterfall →
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-gray-800 bg-gray-900/50 p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-purple-800 bg-purple-950/60 text-purple-300">
+                      <MedalIcon size={18} />
+                    </span>
+                    <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-[11px] text-gray-300">
+                      Virvi BEATs
+                    </span>
+                  </div>
+                  <h3 className="mt-3 text-base font-semibold text-white">Attendance Token Contract</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
+                    Issue verified Proof-of-Attendance BEATs for live virtual and in-person events, with custom artwork and
+                    event windows.
+                  </p>
+                </div>
+                <Link
+                  href="/beats"
+                  className="mt-4 block w-full rounded-lg border border-gray-700 bg-gray-800 px-3.5 py-2 text-center text-xs font-semibold text-gray-200 hover:bg-gray-700"
+                >
+                  Open Virvi BEATs →
+                </Link>
+              </div>
+            </div>
+          </section>
         )}
       </div>
+    )
+  }
 
-      {/* Primary Tab Bar: Contracts | Vaults & Escrows | Sponsorships */}
-      <div
-        className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm"
-        role="tablist"
-        aria-label="Contracts sections"
-        onKeyDown={rovingKeys}
-      >
-        {(
-          [
-            { key: 'contracts', label: 'Splits & Waterfalls' },
-            { key: 'vaults', label: 'Vaults & Escrows' },
-            { key: 'sponsorships', label: 'Sponsorships' },
-          ] as const
-        ).map((t, i) => (
-          <button
-            key={t.key}
-            id={`contracts-tab-${t.key}`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === t.key}
-            tabIndex={rovingTabIndex(activeTab === t.key, i, true)}
-            onClick={() => switchTab(t.key)}
-            className={`rounded px-3.5 py-1.5 transition-colors ${
-              activeTab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+  const allVaults = [...vaults.created, ...vaults.participating]
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
+            <ContractsIcon size={15} /> Smart Contracts
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-white">Contracts</h1>
+          <p className="mt-1 text-sm text-gray-400">
+            Your deployed splits, waterfalls, vaults, and escrows on Polygon and Base.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => openNewContractPicker('contracts')}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
+        >
+          <PlusIcon size={16} /> New Contract
+        </button>
       </div>
-
-      {activeTab === 'sponsorships' ? (
-        <SponsorshipsWorkspace availableContracts={list?.created ?? []} />
-      ) : activeTab === 'vaults' ? (
-        <CreatorVaultsWorkspace
-          config={config}
-          availableSplits={list?.created ?? []}
-          initialCreateKind={initialVaultKind}
-        />
-      ) : (
-        <div className="space-y-8">
 
       {error && (
         <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
@@ -2472,112 +2652,6 @@ function ContractsContent() {
         </p>
       )}
 
-      {/* Ready-Made Templates */}
-      <section aria-labelledby="templates-heading">
-        <h2 id="templates-heading" className="text-sm font-semibold uppercase tracking-wide text-gray-400">
-          Contract Templates
-        </h2>
-        <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <div className="flex flex-col justify-between rounded-2xl border border-blue-900/70 bg-gray-900/70 p-5">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-800 bg-cyan-950/60 text-cyan-300">
-                  <ContractsIcon size={18} />
-                </span>
-                <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                  {formatUsd(config?.chains.find((c) => !c.testnet)?.quote.amountCents ?? 900)} · 0% Cut
-                </span>
-              </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Immutable Beneficiary Split</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                One locked-forever address on Polygon or Base that splits wearable sales, tips, or collab revenue across 2–50
-                wallets via audited 0xSplits v2.2.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openWizard('split', { mutable: false })}
-              className="mt-4 w-full rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
-            >
-              Create Immutable Split →
-            </button>
-          </div>
-
-          <div className="flex flex-col justify-between rounded-2xl border border-amber-900/70 bg-gray-900/70 p-5">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-amber-800 bg-amber-950/60 text-amber-300">
-                  <ContractsIcon size={18} />
-                </span>
-                <span className="rounded-full border border-amber-800 bg-amber-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-amber-300">
-                  Safe / Controller
-                </span>
-              </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Mutable Studio Split</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                Editable revenue share for collectives, venues, or studios with rotating DJs &amp; builders — controlled by a Safe multisig or designated controller wallet.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openWizard('split', { mutable: true })}
-              className="mt-4 w-full rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500"
-            >
-              Create Studio Split →
-            </button>
-          </div>
-
-          <div className="flex flex-col justify-between rounded-2xl border border-indigo-900/70 bg-gray-900/70 p-5">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-800 bg-indigo-950/60 text-indigo-300">
-                  <ShieldIcon size={18} />
-                </span>
-                <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
-                  1–10 Tranches
-                </span>
-              </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Multi-Tranche Waterfall</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                Repay 1 to 10 upfront costs in order (sponsor → builder → promoter) in MANA, POL, ETH, or USDC — then
-                automatically split all residual profits.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openWizard('waterfall')}
-              className="mt-4 w-full rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-            >
-              Create Waterfall →
-            </button>
-          </div>
-
-          <div className="flex flex-col justify-between rounded-2xl border border-gray-800 bg-gray-900/50 p-5">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-purple-800 bg-purple-950/60 text-purple-300">
-                  <MedalIcon size={18} />
-                </span>
-                <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-[11px] text-gray-300">
-                  Virvi BEATs
-                </span>
-              </div>
-              <h3 className="mt-3 text-base font-semibold text-white">Attendance Token Contract</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                Issue verified Proof-of-Attendance BEATs for live virtual and in-person events, with custom artwork and
-                event windows.
-              </p>
-            </div>
-            <Link
-              href="/beats"
-              className="mt-4 block w-full rounded-lg border border-gray-700 bg-gray-800 px-3.5 py-2 text-center text-xs font-semibold text-gray-200 hover:bg-gray-700"
-            >
-              Open Virvi BEATs →
-            </Link>
-          </div>
-        </div>
-      </section>
-
       {/* Created Splits & Waterfalls */}
       <section aria-labelledby="created-splits-heading">
         <h2 id="created-splits-heading" className="text-lg font-semibold text-white">
@@ -2589,8 +2663,7 @@ function ContractsContent() {
           </div>
         ) : (list?.created ?? []).length === 0 ? (
           <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
-            No contracts yet. Click <strong>New Split Contract</strong> or <strong>New Waterfall</strong> above to deploy
-            your first immutable contract.
+            No contracts yet. Click <strong>New Contract</strong> above to deploy a split, waterfall, vault, or escrow.
           </div>
         ) : (
           <div className="mt-3 space-y-2.5">
@@ -2598,6 +2671,66 @@ function ContractsContent() {
           </div>
         )}
       </section>
+
+      {/* Your Vaults, Prize Pools & Escrows (shown when you have any) */}
+      {allVaults.length > 0 && (
+        <section aria-labelledby="my-vaults-heading">
+          <h2 id="my-vaults-heading" className="text-lg font-semibold text-white">
+            Your Vaults, Prize Pools &amp; Escrows ({allVaults.length})
+          </h2>
+          <div className="mt-3 space-y-2.5">
+            {allVaults.map((v) => (
+              <div
+                key={v.id}
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-gray-900/60 p-4"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-white">{v.name}</span>
+                    <span className="rounded-full border border-cyan-800 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
+                      {VAULT_KIND_LABELS[v.kind]}
+                    </span>
+                    <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
+                      {v.chainLabel} · {v.tokenSymbol}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        v.status === 'deployed'
+                          ? 'border-emerald-700 bg-emerald-950/70 text-emerald-300'
+                          : 'border-amber-700 bg-amber-950/70 text-amber-200'
+                      }`}
+                    >
+                      {v.status === 'deployed' ? 'Live On-Chain' : 'Draft'}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-gray-400">
+                    {v.contractAddress ? v.contractAddress : 'Ready to deploy from your wallet'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {v.contractAddress && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(v.contractAddress!, `vault-${v.id}`)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
+                    >
+                      {copiedKey === `vault-${v.id}` ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                      {copiedKey === `vault-${v.id}` ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVaultId(v.id)}
+                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                  >
+                    Open
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Contracts Where You're a Recipient */}
       <section aria-labelledby="recipient-splits-heading">
@@ -2634,8 +2767,6 @@ function ContractsContent() {
             {(list?.sharedWithMe ?? []).map((c) => renderContractCard(c, true))}
           </div>
         </section>
-      )}
-        </div>
       )}
     </div>
   )
