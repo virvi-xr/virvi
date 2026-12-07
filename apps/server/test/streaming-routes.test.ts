@@ -144,11 +144,13 @@ describe('streaming routes', () => {
       expect(refused.statusCode).toBe(404)
       expect(refused.json()).toEqual({ error: 'Scene not found' })
       expect((await provision({ name: 'X', sceneId: 'nope' })).statusCode).toBe(404)
-      const ok = await provision({ name: 'X', sceneId: mine.id, type: 'dedicated' })
+      expect((await provision({ name: 'X', region: 'invalid region!!' })).statusCode).toBe(400)
+      expect((await provision({ name: 'X', region: 123 })).statusCode).toBe(400)
+      const ok = await provision({ name: 'X', sceneId: mine.id, type: 'dedicated', region: 'EU-WEST-1' })
       expect(ok.statusCode).toBe(201)
       expect(ok.headers['cache-control']).toBe('no-store')
       expect(ok.headers['pragma']).toBe('no-cache')
-      expect(ok.json().server).toMatchObject({ type: 'shared', sceneId: mine.id })
+      expect(ok.json().server).toMatchObject({ type: 'shared', sceneId: mine.id, region: 'eu-west-1' })
     } finally {
       ;(config as any).streamingEnabled = prev
     }

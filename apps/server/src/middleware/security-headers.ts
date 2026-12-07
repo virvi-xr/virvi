@@ -65,6 +65,8 @@ const SENSITIVE_REFERRER_PREFIXES = [
   '/proof',
   '/contracts/share',
   '/contracts/vault',
+  '/claim',
+  '/oauth/authorize',
 ]
 
 function matchesSegmentPrefix(pathname: string, prefix: string): boolean {

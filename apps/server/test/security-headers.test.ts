@@ -117,6 +117,8 @@ describe('global HTTP security headers', () => {
     expect(isSensitiveReferrerPath('/contracts/share')).toBe(true)
     expect(isSensitiveReferrerPath('/contracts/vault')).toBe(true)
     expect(isSensitiveReferrerPath('/contracts')).toBe(false)
+    expect(isSensitiveReferrerPath('/claim')).toBe(true)
+    expect(isSensitiveReferrerPath('/oauth/authorize')).toBe(true)
 
     // Revocable contract & vault share tokens are redacted from server access logs
     expect(redactPairingCode('/api/contracts/public/share/secretTok123')).toBe('/api/contracts/public/share/:token')
@@ -144,6 +146,8 @@ describe('global HTTP security headers', () => {
     expect(redactPairingCode('/api/v1/auth/discord?state=abc&linkToken=signedJwt123&x=1')).toBe('/api/v1/auth/discord?state=abc&linkToken=:token&x=1')
     expect(redactPairingCode('/auth/handoff?code=secretHandoffCode')).toBe('/auth/handoff?code=:code')
     expect(redactPairingCode('/auth/handoff/?next=%2Fscenes&code=secretHandoffCode')).toBe('/auth/handoff/?next=%2Fscenes&code=:code')
+    expect(redactPairingCode('/claim?c=secretDoorCode123')).toBe('/claim?c=:code')
+    expect(redactPairingCode('/claim/?ref=qr&c=secretDoorCode123&x=1')).toBe('/claim/?ref=qr&c=:code&x=1')
   })
 
   it('trusts X-Forwarded-Proto from loopback/private proxies but ignores spoofing from public peers', async () => {

@@ -159,6 +159,8 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/(?:welcome-back|vip)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // Signed Discord OAuth link tokens
     .replace(/^(\/api\/(?:v1\/)?auth\/discord\/?\?(?:[^#]*&)?linkToken=)[^&#]*/, '$1:token')
+    // BEAT door claim codes in query strings (/claim?c=<code>)
+    .replace(/^(\/claim\/?\?(?:[^#]*&)?c=)[^&#]*/, '$1:code')
 
 /** The response header carrying the request ID (Fastify's genReqId) */
 export const REQUEST_ID_HEADER = 'x-request-id'

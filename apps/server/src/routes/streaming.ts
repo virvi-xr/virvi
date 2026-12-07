@@ -51,7 +51,14 @@ export function mediaServerAuth(headers: Record<string, unknown>): { ok: true } 
   return { ok: true }
 }
 
+const STREAM_REGION_RE = /^[a-z0-9-]{2,32}$/i
+
 export default async function streamingRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   /** Streaming server management & secret RTMP stream keys require a real account session (never API keys or linked passes). */
   const requireAccountSession = async (request: { user?: { id?: string; kind?: string; guest?: boolean; trial?: boolean; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string } }, reply: any) => {
     const u = request.user
@@ -71,13 +78,21 @@ export default async function streamingRoutes(app: FastifyInstance) {
 
       const body = (request.body ?? {}) as {
         name?: unknown
-        region?: string
+        region?: unknown
         sceneId?: string
       }
 
       const name = typeof body.name === 'string' ? body.name.trim() : ''
       if (!name || name.length > 120) {
         return reply.status(400).send({ error: 'Missing or invalid field: name (1–120 characters)' })
+      }
+
+      let region = 'us-east-1'
+      if (body.region !== undefined && body.region !== null && body.region !== '') {
+        if (typeof body.region !== 'string' || !STREAM_REGION_RE.test(body.region.trim())) {
+          return reply.status(400).send({ error: 'Invalid field: region' })
+        }
+        region = body.region.trim().toLowerCase()
       }
 
       if (body.sceneId != null) {
@@ -100,7 +115,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
           streamKey,
           playbackId,
           hlsPlaylistUrl: playlistUrlFor(playbackId),
-          region: body.region || 'us-east-1',
+          region,
           sceneId: body.sceneId || null,
         })
         .returning()
