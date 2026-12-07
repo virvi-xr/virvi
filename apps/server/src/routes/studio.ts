@@ -1121,7 +1121,7 @@ export default async function studioRoutes(app: FastifyInstance) {
       if (!png) {
         const obj = await store.get(jobFileKey(f.designId, f.jobId, framePath(f)))
         if (!obj) return reply.status(404).send({ error: 'frame_not_found' })
-        png = await sharp(obj.body).png().toBuffer()
+        png = await sharp(obj.body, { failOn: 'error', limitInputPixels: 40_000_000 }).png().toBuffer()
         await store.put(pngKey, png, 'image/png').catch((err: unknown) => request.log.warn({ err }, 'studio: could not store a PNG frame'))
       }
       return reply.type('image/png').header('Cache-Control', 'private, max-age=3600').send(png)

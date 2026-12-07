@@ -14,6 +14,7 @@ const localUploadAgent = guardedAgent(undefined, { allowPrivate: () => true })
 export type ImageSizeReader = (url: string) => Promise<{ width: number; height: number } | null>
 
 const MAX_BYTES = 10 * 1024 * 1024
+const MAX_INPUT_PIXELS = 40_000_000
 
 /** True only when `url` points at this server's own /uploads/ path (used by local/single-mode media storage). */
 function isOwnLocalUploadUrl(url: string): boolean {
@@ -79,7 +80,7 @@ async function readFromUrl(url: string): Promise<{ width: number; height: number
   try {
     const buf = await fetchBytes(url)
     if (!buf) return null
-    const meta = await sharp(buf, { failOn: 'error' }).metadata()
+    const meta = await sharp(buf, { failOn: 'error', limitInputPixels: MAX_INPUT_PIXELS }).metadata()
     return meta.width && meta.height ? { width: meta.width, height: meta.height } : null
   } catch {
     return null
@@ -112,7 +113,7 @@ export const BEAT_FROZEN_MAX_BYTES = 2 * 1024 * 1024
 export async function frozenImage(data: Buffer): Promise<Buffer | null> {
   for (const quality of [BEAT_FROZEN_QUALITY, 70, 55]) {
     try {
-      const out = await sharp(data, { failOn: 'error' }).rotate()
+      const out = await sharp(data, { failOn: 'error', limitInputPixels: MAX_INPUT_PIXELS }).rotate()
         .resize(BEAT_FROZEN_MAX_PX, BEAT_FROZEN_MAX_PX, { fit: 'inside', withoutEnlargement: true })
         .webp({ quality }).toBuffer()
       if (out.length <= BEAT_FROZEN_MAX_BYTES) return out

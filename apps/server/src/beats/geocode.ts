@@ -16,15 +16,18 @@ const TIMEOUT_MS = 5000
 const SPACING_MS = 1000
 const CACHE_MS = 24 * 3_600_000
 const CACHE_MAX = 1000
+const MAX_QUEUE_DEPTH = 30
 
 const cache = new Map<string, { at: number; point: GeoPoint | null }>()
 let tail: Promise<unknown> = Promise.resolve()
+let queuedDepth = 0
 let lastStartedAt = -Infinity
 
 /** Forgets the cache and the queue's clock (tests). */
 export function resetGeocoder(): void {
   cache.clear()
   tail = Promise.resolve()
+  queuedDepth = 0
   lastStartedAt = -Infinity
 }
 
@@ -32,11 +35,19 @@ const normalise = (q: string) => q.toLowerCase().replace(/\s+/g, ' ').trim()
 
 /** Runs `job` once every earlier lookup has started and a second has passed since the last one did. */
 function queued<T>(job: () => Promise<T>): Promise<T> {
+  if (queuedDepth >= MAX_QUEUE_DEPTH) {
+    return Promise.reject(new Error('geocoder queue saturated'))
+  }
+  queuedDepth++
   const run = tail.then(async () => {
-    const wait = lastStartedAt + SPACING_MS - Date.now()
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait))
-    lastStartedAt = Date.now()
-    return job()
+    try {
+      const wait = lastStartedAt + SPACING_MS - Date.now()
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+      lastStartedAt = Date.now()
+      return await job()
+    } finally {
+      queuedDepth = Math.max(0, queuedDepth - 1)
+    }
   })
   tail = run.catch(() => {})
   return run
