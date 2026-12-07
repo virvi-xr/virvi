@@ -5,6 +5,7 @@ import { MAX_PLOT_SIDE, type Plot } from '@virvixr/shared'
 import { useApi, type ConnectedScene, type DclDeployment, type DclDestination, type DclDestinationMode, type DclParcelCheck, type DclWorld } from '@/lib/api'
 import { getBrowserWallet, signWalletChallenge } from '@/lib/auth'
 import { buildRectParcels, parseParcelList, PLOT_PRESETS } from '@/lib/dcl-parcels'
+import { linkedWalletNote } from '@/lib/dcl-link-wallet'
 import { normalizeWorldName, shortAddress } from '@/lib/wizard/helpers'
 import {
   deployVirvi, errorCode, GRANT_PARTIAL_MESSAGE, grantVirvi, jumpInUrl, progressLines, publishSigned, watchDeployment, wizardErrorMessage,
@@ -75,6 +76,7 @@ export function AddDclDestinationPanel({
   const [tab, setTab] = useState<TargetTab>('world')
   const [linking, setLinking] = useState(false)
   const [linkError, setLinkError] = useState<string | null>(null)
+  const [linkNote, setLinkNote] = useState<string | null>(null)
 
   // ── World picker state ─────────────────────────────────────────────────────
   const [names, setNames] = useState<NamesState>({ status: 'loading' })
@@ -124,8 +126,12 @@ export function AddDclDestinationPanel({
   const linkWallet = async () => {
     setLinking(true)
     setLinkError(null)
+    setLinkNote(null)
+    const before = names.status === 'ready' ? names.wallets.map((w) => w.address) : []
     try {
-      await api.linkWallet(await signWalletChallenge())
+      const proof = await signWalletChallenge()
+      await api.linkWallet(proof)
+      if (alive.current) setLinkNote(linkedWalletNote(before, proof.address))
       loadNames()
       setParcelCheck(null)
     } catch (err) {
@@ -404,6 +410,7 @@ export function AddDclDestinationPanel({
                 {linking ? 'Waiting for wallet…' : 'Link wallet'}
               </button>
               {linkError && <p className="text-red-300" role="alert">{linkError}</p>}
+              {linkNote && <p className="text-green-300" role="status">{linkNote}</p>}
             </div>
           )}
 
@@ -418,6 +425,7 @@ export function AddDclDestinationPanel({
                 </button>
               </div>
               {linkError && <p className="text-red-300" role="alert">{linkError}</p>}
+              {linkNote && <p className="text-green-300" role="status">{linkNote}</p>}
 
               {listed.length > 0 ? (
                 <ul className="grid gap-2 sm:grid-cols-2" aria-label="Your Decentraland Worlds">
@@ -615,11 +623,17 @@ export function AddDclDestinationPanel({
                 Custom parcel list
               </button>
             </div>
-            <button type="button" onClick={linkWallet} disabled={linking || running} className="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50">
-              {linking ? 'Linking…' : '+ Link wallet'}
-            </button>
+            <div className="flex items-center gap-3 text-xs">
+              {wallets.length > 0 && (
+                <span className="text-gray-500">Linked {wallets.length === 1 ? 'wallet' : 'wallets'}: {wallets.map((w) => shortAddress(w.address)).join(', ')}</span>
+              )}
+              <button type="button" onClick={linkWallet} disabled={linking || running} className="text-blue-400 hover:text-blue-300 disabled:opacity-50">
+                {linking ? 'Linking…' : wallets.length > 0 ? '+ Link another wallet' : '+ Link wallet'}
+              </button>
+            </div>
           </div>
           {linkError && <p className="text-red-300" role="alert">{linkError}</p>}
+              {linkNote && <p className="text-green-300" role="status">{linkNote}</p>}
 
           <form onSubmit={checkParcels} className="space-y-3">
             {parcelMode === 'rect' ? (
