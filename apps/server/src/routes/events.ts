@@ -101,8 +101,24 @@ async function loadEventAttendance(
   return eventAttendance(from, to, sessions, new Set(tenures.map((t) => t.setup.analyticsSceneId)).size)
 }
 
+const EVENT_NAME_MAX = 200
+const EVENT_DESC_MAX = 10_000
+const EVENT_TZ_MAX = 100
+
+function parseOptionalDate(value: unknown, field: string): { ok: true; value: Date | null } | { ok: false; error: string } {
+  if (value === null || value === '') return { ok: true, value: null }
+  if (typeof value !== 'string') return { ok: false, error: `${field} must be a valid date string` }
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return { ok: false, error: `${field} must be a valid date string` }
+  return { ok: true, value: d }
+}
+
 export default async function eventRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   // ── GET /api/events — list user's events ──────────────────────────────────
 
@@ -117,22 +133,32 @@ export default async function eventRoutes(app: FastifyInstance) {
   // ── POST /api/events — create event ───────────────────────────────────────
 
   app.post<{ Body: CreateEventBody }>('/api/events', async (request, reply) => {
-    const { name, description, startTime, endTime, timezone } = request.body
-
-    if (!name) {
-      return reply.status(400).send({ error: 'name is required' })
+    const body = (request.body ?? {}) as unknown as Record<string, unknown>
+    const rawName = typeof body.name === 'string' ? body.name.trim() : ''
+    if (!rawName || rawName.length > EVENT_NAME_MAX) {
+      return reply.status(400).send({ error: `name is required (1-${EVENT_NAME_MAX} characters)` })
     }
+    if (body.description !== undefined && body.description !== null && (typeof body.description !== 'string' || body.description.length > EVENT_DESC_MAX)) {
+      return reply.status(400).send({ error: `description must be a string up to ${EVENT_DESC_MAX} characters` })
+    }
+    if (body.timezone !== undefined && body.timezone !== null && (typeof body.timezone !== 'string' || body.timezone.length > EVENT_TZ_MAX)) {
+      return reply.status(400).send({ error: `timezone must be a string up to ${EVENT_TZ_MAX} characters` })
+    }
+    const parsedStart = body.startTime !== undefined ? parseOptionalDate(body.startTime, 'startTime') : { ok: true as const, value: null }
+    if (!parsedStart.ok) return reply.status(400).send({ error: parsedStart.error })
+    const parsedEnd = body.endTime !== undefined ? parseOptionalDate(body.endTime, 'endTime') : { ok: true as const, value: null }
+    if (!parsedEnd.ok) return reply.status(400).send({ error: parsedEnd.error })
 
     const [event] = await db
       .insert(events)
       .values({
         ownerId: request.user.id,
         orgId: request.user.orgId ?? null,
-        name,
-        description: description || null,
-        startTime: startTime ? new Date(startTime) : null,
-        endTime: endTime ? new Date(endTime) : null,
-        timezone: timezone || 'UTC',
+        name: rawName,
+        description: typeof body.description === 'string' && body.description ? body.description : null,
+        startTime: parsedStart.value,
+        endTime: parsedEnd.value,
+        timezone: typeof body.timezone === 'string' && body.timezone.trim() ? body.timezone.trim() : 'UTC',
       })
       .returning()
 
@@ -377,7 +403,7 @@ export default async function eventRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { eventId } = request.params
       if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
-      const { name, description, startTime, endTime, timezone } = (request.body ?? {}) as UpdateEventBody
+      const body = (request.body ?? {}) as unknown as Record<string, unknown>
 
       const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
       if (!event) return reply.status(404).send({ error: 'Event not found' })
@@ -386,14 +412,38 @@ export default async function eventRoutes(app: FastifyInstance) {
       }
 
       const updates: Record<string, unknown> = { updatedAt: new Date() }
-      if (name !== undefined) updates.name = name
-      if (description !== undefined) updates.description = description
-      if (startTime !== undefined) updates.startTime = startTime ? new Date(startTime) : null
-      if (endTime !== undefined) updates.endTime = endTime ? new Date(endTime) : null
-      if (timezone !== undefined) updates.timezone = timezone
+      if (body.name !== undefined) {
+        const trimmed = typeof body.name === 'string' ? body.name.trim() : ''
+        if (!trimmed || trimmed.length > EVENT_NAME_MAX) {
+          return reply.status(400).send({ error: `name must be 1-${EVENT_NAME_MAX} characters` })
+        }
+        updates.name = trimmed
+      }
+      if (body.description !== undefined) {
+        if (body.description !== null && (typeof body.description !== 'string' || body.description.length > EVENT_DESC_MAX)) {
+          return reply.status(400).send({ error: `description must be a string up to ${EVENT_DESC_MAX} characters` })
+        }
+        updates.description = body.description
+      }
+      if (body.startTime !== undefined) {
+        const parsed = parseOptionalDate(body.startTime, 'startTime')
+        if (!parsed.ok) return reply.status(400).send({ error: parsed.error })
+        updates.startTime = parsed.value
+      }
+      if (body.endTime !== undefined) {
+        const parsed = parseOptionalDate(body.endTime, 'endTime')
+        if (!parsed.ok) return reply.status(400).send({ error: parsed.error })
+        updates.endTime = parsed.value
+      }
+      if (body.timezone !== undefined) {
+        if (typeof body.timezone !== 'string' || !body.timezone.trim() || body.timezone.length > EVENT_TZ_MAX) {
+          return reply.status(400).send({ error: `timezone must be a non-empty string up to ${EVENT_TZ_MAX} characters` })
+        }
+        updates.timezone = body.timezone.trim()
+      }
 
       const [updated] = await db.update(events).set(updates).where(eq(events.id, eventId)).returning()
-      if (startTime !== undefined || endTime !== undefined || timezone !== undefined) {
+      if (body.startTime !== undefined || body.endTime !== undefined || body.timezone !== undefined) {
         await syncEventSchedules(eventId)
         await syncEventShowings(eventId)
       }

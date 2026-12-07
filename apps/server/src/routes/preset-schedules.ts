@@ -19,6 +19,10 @@ const MAX_SCHEDULES_PER_SCENE = 100
  */
 export default async function presetScheduleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   const allowed = async (request: FastifyRequest, sceneId: string) => canManagePresets(await getSceneAccess(actorFromClaims(request.user), sceneId))
 

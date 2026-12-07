@@ -15,16 +15,74 @@
 import { FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 import { eq, ilike, and, or, sql, arrayContains, inArray, isNull, like, notLike, desc } from 'drizzle-orm'
-import type { FastifyReply } from 'fastify'
+import type { FastifyReply, FastifyRequest } from 'fastify'
 
 /** The `mine` filter's values: the caller's assets, only the Design Studio's, or only the rest. */
 const MINE = ['all', 'studio', 'uploads']
+const ASSET_NAME_MAX = 200
+const ASSET_DESC_MAX = 4000
+const ASSET_SHORT_MAX = 120
+const ASSET_MAX_TAGS = 30
+const ASSET_TAG_MAX = 60
 import { db } from '../db/connection.js'
 import { assetLibraryItems, catalogPacks, users } from '../db/schema.js'
 import { browsableAsset } from '../catalog/visibility.js'
 import { authenticate } from '../middleware/auth.js'
 import { createStorage } from '../storage/index.js'
-import { classifyUpload, extensionFor } from '../storage/upload-policy.js'
+import { classifyUpload, extensionFor, MODEL_MAX_BYTES } from '../storage/upload-policy.js'
+
+const MAX_MODEL_BASE64_LEN = Math.ceil((MODEL_MAX_BYTES * 4) / 3) + 16
+
+async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind !== 'account') {
+    return reply.status(403).send({ error: 'api_key_not_allowed', message: 'Sign in on the web dashboard to manage 3D models.' })
+  }
+}
+
+function parseOptionalString(value: unknown, field: string, max: number): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (value === null || value === '') return { ok: true, value: null }
+  if (typeof value !== 'string' || value.length > max) return { ok: false, error: `${field} must be a string up to ${max} characters` }
+  return { ok: true, value }
+}
+
+function parseOptionalTags(value: unknown): { ok: true; value: string[] | null } | { ok: false; error: string } {
+  if (value === null) return { ok: true, value: null }
+  if (!Array.isArray(value) || value.length > ASSET_MAX_TAGS) {
+    return { ok: false, error: `tags must be an array of up to ${ASSET_MAX_TAGS} strings` }
+  }
+  const clean: string[] = []
+  for (const t of value) {
+    if (typeof t !== 'string' || t.length > ASSET_TAG_MAX) {
+      return { ok: false, error: `each tag must be a string up to ${ASSET_TAG_MAX} characters` }
+    }
+    const trimmed = t.trim()
+    if (trimmed) clean.push(trimmed)
+  }
+  return { ok: true, value: clean }
+}
+
+function parseOptionalNonNegInt(value: unknown, field: string): { ok: true; value: number | null } | { ok: false; error: string } {
+  if (value === null || value === undefined) return { ok: true, value: null }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 2_000_000_000) {
+    return { ok: false, error: `${field} must be a non-negative integer` }
+  }
+  return { ok: true, value }
+}
+
+function parseOptionalDimensions(value: unknown): { ok: true; value: { width: number; height: number; depth: number } | null } | { ok: false; error: string } {
+  if (value === null || value === undefined) return { ok: true, value: null }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, error: 'dimensions must be an object with width, height, depth' }
+  const d = value as Record<string, unknown>
+  if (
+    typeof d.width !== 'number' || !Number.isFinite(d.width) || d.width < 0
+    || typeof d.height !== 'number' || !Number.isFinite(d.height) || d.height < 0
+    || typeof d.depth !== 'number' || !Number.isFinite(d.depth) || d.depth < 0
+  ) {
+    return { ok: false, error: 'dimensions width, height, and depth must be non-negative numbers' }
+  }
+  return { ok: true, value: { width: d.width, height: d.height, depth: d.depth } }
+}
 import { assertStorageQuota } from '../media/quota.js'
 import { StoreMediaError } from '../media/store.js'
 import { verifySessionToken } from '../auth/tokens.js'
@@ -57,6 +115,12 @@ function optionalAccount(authorization: string | undefined) {
 
 export default async function assetRoutes(app: FastifyInstance) {
   const storage = createStorage()
+  app.addHook('onSend', async (request, reply, payload) => {
+    if ((request.user || request.headers.authorization) && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+    return payload
+  })
 
   // ── Browse / Search ───────────────────────────────────────────────────
   // Browsing is public; a trial bearer reads as signed out (public assets only). `config.trial` marks it as open to trials.
@@ -204,29 +268,35 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Upload New Asset ──────────────────────────────────────────────────
   app.post(
     '/api/assets',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const body = (request.body ?? {}) as {
-        name?: unknown
-        description?: string
-        category?: string
-        tags?: string[]
-        fileData?: unknown // base64 encoded
-        contentType?: unknown
-        filename?: unknown
-        triangleCount?: number
-        textureCount?: number
-        materialCount?: number
-        dimensions?: { width: number; height: number; depth: number }
-        license?: string
-        author?: string
-      }
+      const body = (request.body ?? {}) as Record<string, unknown>
 
-      if (typeof body.name !== 'string' || !body.name.trim() || typeof body.fileData !== 'string' || !body.fileData || typeof body.contentType !== 'string' || !body.contentType) {
+      const name = typeof body.name === 'string' ? body.name.trim() : ''
+      if (!name || name.length > ASSET_NAME_MAX || typeof body.fileData !== 'string' || !body.fileData || typeof body.contentType !== 'string' || !body.contentType) {
         return reply.status(400).send({
           error: 'Missing required fields: name, fileData, contentType',
         })
       }
+      if (body.fileData.length > MAX_MODEL_BASE64_LEN) {
+        return reply.status(413).send({ error: 'too_large' })
+      }
+      const desc = body.description !== undefined ? parseOptionalString(body.description, 'description', ASSET_DESC_MAX) : { ok: true as const, value: null }
+      if (!desc.ok) return reply.status(400).send({ error: desc.error })
+      const category = body.category !== undefined ? parseOptionalString(body.category, 'category', ASSET_SHORT_MAX) : { ok: true as const, value: null }
+      if (!category.ok) return reply.status(400).send({ error: category.error })
+      const author = body.author !== undefined ? parseOptionalString(body.author, 'author', ASSET_SHORT_MAX) : { ok: true as const, value: null }
+      if (!author.ok) return reply.status(400).send({ error: author.error })
+      const tags = body.tags !== undefined ? parseOptionalTags(body.tags) : { ok: true as const, value: null }
+      if (!tags.ok) return reply.status(400).send({ error: tags.error })
+      const triangleCount = parseOptionalNonNegInt(body.triangleCount, 'triangleCount')
+      if (!triangleCount.ok) return reply.status(400).send({ error: triangleCount.error })
+      const textureCount = parseOptionalNonNegInt(body.textureCount, 'textureCount')
+      if (!textureCount.ok) return reply.status(400).send({ error: textureCount.error })
+      const materialCount = parseOptionalNonNegInt(body.materialCount, 'materialCount')
+      if (!materialCount.ok) return reply.status(400).send({ error: materialCount.error })
+      const dimensions = parseOptionalDimensions(body.dimensions)
+      if (!dimensions.ok) return reply.status(400).send({ error: dimensions.error })
 
       const buffer = Buffer.from(body.fileData, 'base64')
       const verdict = classifyUpload(typeof body.filename === 'string' && body.filename ? body.filename : 'asset.glb', body.contentType, buffer.length)
@@ -247,21 +317,21 @@ export default async function assetRoutes(app: FastifyInstance) {
       const [asset] = await db
         .insert(assetLibraryItems)
         .values({
-          name: body.name,
-          description: body.description || null,
-          category: body.category || null,
-          tags: body.tags || null,
+          name,
+          description: desc.value,
+          category: category.value,
+          tags: tags.value,
           storageKey: key,
           cdnUrl: publicUrl,
           thumbnailUrl: null,
           fileSizeBytes: buffer.length,
-          triangleCount: body.triangleCount || null,
-          textureCount: body.textureCount || null,
-          materialCount: body.materialCount || null,
-          dimensions: body.dimensions || null,
+          triangleCount: triangleCount.value,
+          textureCount: textureCount.value,
+          materialCount: materialCount.value,
+          dimensions: dimensions.value,
           // New uploads are private, with no license until they're shared (LIV-20)
           license: null,
-          author: body.author || null,
+          author: author.value,
           isPublic: false,
           uploadedBy: request.user.id,
         })
@@ -289,7 +359,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Update Asset Metadata ─────────────────────────────────────────────
   app.put(
     '/api/assets/:id',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireDashboardSession] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -315,11 +385,33 @@ export default async function assetRoutes(app: FastifyInstance) {
       if (body.isPublic !== undefined || body.license !== undefined) return reply.status(400).send(USE_SHARE)
 
       const updates: Record<string, unknown> = {}
-      if (body.name !== undefined) updates.name = body.name
-      if (body.description !== undefined) updates.description = body.description
-      if (body.category !== undefined) updates.category = body.category
-      if (body.tags !== undefined) updates.tags = body.tags
-      if (body.author !== undefined) updates.author = body.author
+      if (body.name !== undefined) {
+        const trimmed = typeof body.name === 'string' ? body.name.trim() : ''
+        if (!trimmed || trimmed.length > ASSET_NAME_MAX) {
+          return reply.status(400).send({ error: `name must be 1-${ASSET_NAME_MAX} characters` })
+        }
+        updates.name = trimmed
+      }
+      if (body.description !== undefined) {
+        const desc = parseOptionalString(body.description, 'description', ASSET_DESC_MAX)
+        if (!desc.ok) return reply.status(400).send({ error: desc.error })
+        updates.description = desc.value
+      }
+      if (body.category !== undefined) {
+        const cat = parseOptionalString(body.category, 'category', ASSET_SHORT_MAX)
+        if (!cat.ok) return reply.status(400).send({ error: cat.error })
+        updates.category = cat.value
+      }
+      if (body.tags !== undefined) {
+        const tags = parseOptionalTags(body.tags)
+        if (!tags.ok) return reply.status(400).send({ error: tags.error })
+        updates.tags = tags.value
+      }
+      if (body.author !== undefined) {
+        const author = parseOptionalString(body.author, 'author', ASSET_SHORT_MAX)
+        if (!author.ok) return reply.status(400).send({ error: author.error })
+        updates.author = author.value
+      }
       if (Object.keys(updates).length === 0) {
         return reply.send({ asset: forViewer(existing, request.user.id) })
       }
@@ -337,7 +429,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Delete Asset ──────────────────────────────────────────────────────
   app.delete(
     '/api/assets/:id',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireDashboardSession] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -396,7 +488,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   })
 
   // ── Sharing (LIV-20) ──────────────────────────────────────────────────
-  app.post('/api/assets/:id/share', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post('/api/assets/:id/share', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     const [me] = await db.select({ id: users.id, displayName: users.displayName }).from(users).where(eq(users.id, request.user.id))
@@ -406,7 +498,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.post('/api/assets/:id/unshare', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post('/api/assets/:id/unshare', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     try {
@@ -414,7 +506,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.post('/api/assets/:id/report', { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+  app.post('/api/assets/:id/report', { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     const body = (request.body ?? {}) as { reason?: unknown; details?: unknown }
@@ -425,7 +517,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   })
 
   // ── Appeals (LIV-34): the owner of a model Virvi took down asks it to look again ──
-  app.post('/api/assets/:id/appeal', { preHandler: [authenticate] }, async (request, reply) => {
+  app.post('/api/assets/:id/appeal', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     try {
@@ -434,7 +526,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.get('/api/assets/:id/appeal', { preHandler: [authenticate] }, async (request, reply) => {
+  app.get('/api/assets/:id/appeal', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     try {

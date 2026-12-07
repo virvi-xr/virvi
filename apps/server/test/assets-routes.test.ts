@@ -173,4 +173,36 @@ describe('asset library routes', () => {
     expect(emptyPut.statusCode).toBe(200)
     expect(emptyPut.json().asset.name).toBe('Secret')
   })
+
+  it('rejects API keys on asset mutations/moderation, validates field types, and sets Cache-Control: private, no-store on authenticated responses', async () => {
+    const owner = await createUser()
+    const [priv] = await db.insert(assetLibraryItems).values({ name: 'Model', storageKey: 'm1', uploadedBy: owner.id, isPublic: false }).returning()
+    const apiHeaders = { authorization: `Bearer ${tokenFor(owner, { viaApiKey: true })}` }
+    const ownerHeaders = { authorization: `Bearer ${tokenFor(owner)}` }
+
+    // API keys blocked on mutation / sharing / report / appeal routes
+    expect((await app.inject({ method: 'POST', url: '/api/assets', headers: apiHeaders, payload: { name: 'Duck', filename: 'duck.glb', contentType: 'model/gltf-binary', fileData: 'AAAA' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: apiHeaders, payload: { name: 'Renamed' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'DELETE', url: `/api/assets/${priv.id}`, headers: apiHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/assets/${priv.id}/share`, headers: apiHeaders, payload: { license: 'cc-by' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/assets/${priv.id}/unshare`, headers: apiHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/assets/${priv.id}/report`, headers: apiHeaders, payload: { reason: 'spam' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/assets/${priv.id}/appeal`, headers: apiHeaders, payload: { message: 'hi' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: `/api/assets/${priv.id}/appeal`, headers: apiHeaders })).statusCode).toBe(403)
+
+    // Malformed field types return 400 (not 500)
+    expect((await post(owner, { tags: 'not-an-array' })).statusCode).toBe(400)
+    expect((await post(owner, { triangleCount: 'abc' })).statusCode).toBe(400)
+    expect((await post(owner, { dimensions: 'wide' })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: ownerHeaders, payload: { tags: 'not-an-array' } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PUT', url: `/api/assets/${priv.id}`, headers: ownerHeaders, payload: { name: '   ' } })).statusCode).toBe(400)
+
+    // Authenticated responses carry Cache-Control: private, no-store
+    const listRes = await app.inject({ method: 'GET', url: '/api/assets?mine=all', headers: ownerHeaders })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+    const itemRes = await app.inject({ method: 'GET', url: `/api/assets/${priv.id}`, headers: ownerHeaders })
+    expect(itemRes.statusCode).toBe(200)
+    expect(itemRes.headers['cache-control']).toBe('private, no-store')
+  })
 })

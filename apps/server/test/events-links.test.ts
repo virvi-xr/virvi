@@ -71,4 +71,23 @@ describe('event links and command center REST authorization', () => {
     expect(res.json().sceneIds).toEqual([mine.id])
     expect(dispatch.mock.calls.map((c) => c[0])).toEqual([mine.id])
   })
+
+  it('validates event input dates/types and sets Cache-Control: private, no-store', async () => {
+    const { a, event } = await setup()
+    const headers = { authorization: `Bearer ${tokenFor(a)}` }
+
+    // Invalid dates & types return 400 (not 500)
+    expect((await call(a, 'POST', '/api/events', { name: '   ' })).statusCode).toBe(400)
+    expect((await call(a, 'POST', '/api/events', { name: 'Bad Date', startTime: 'not-a-date' })).statusCode).toBe(400)
+    expect((await call(a, 'POST', '/api/events', { name: 'Bad End', endTime: {} })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PUT', url: `/api/events/${event.id}`, headers, payload: { startTime: 'not-a-date' } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PUT', url: `/api/events/${event.id}`, headers, payload: { name: '   ' } })).statusCode).toBe(400)
+
+    const listRes = await call(a, 'GET', '/api/events')
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+    const oneRes = await call(a, 'GET', `/api/events/${event.id}`)
+    expect(oneRes.statusCode).toBe(200)
+    expect(oneRes.headers['cache-control']).toBe('private, no-store')
+  })
 })

@@ -310,6 +310,10 @@ function refuse(reply: FastifyReply, message: string): false {
 export default async function sceneRoutes(app: FastifyInstance) {
   // All scene routes require authentication
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   const accessFor = (request: { user: AuthUser }, sceneId: string) =>
     getSceneAccess(actorFromClaims(request.user), sceneId)

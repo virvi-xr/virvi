@@ -36,6 +36,10 @@ export async function manageableScreen(user: AuthUser, elementId: string): Promi
  */
 export default async function showingRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   /** The screen, if the caller may manage its showings; otherwise the reply is sent and null comes back. */
   async function screenFor(request: FastifyRequest, reply: FastifyReply, elementId: string, mustBeVideo = true): Promise<Screen | null> {
