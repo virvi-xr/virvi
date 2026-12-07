@@ -165,7 +165,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       virvi.onModelsMissing((n) => r.setMissingModels(n))
       renderer = r
     } catch (err) {
-      console.warn('[Virvi] HUD initialization failed:', err)
+      console.log('[Virvi] HUD initialization failed:', err)
     }
     return renderer
   }
@@ -230,7 +230,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       console.log('[Virvi] Connected to scene:', config.sceneId)
       // Edit rights come from the setup at this location, not from config.sceneId: say so instead of failing silently.
       if (virvi.binding?.sceneId !== config.sceneId) {
-        console.warn(`[Virvi] Scene ${config.sceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`)
+        console.log(`[Virvi] Scene ${config.sceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`)
         renderer?.showNotification({
           id: `virvi-binding-${Date.now()}`,
           type: 'warning',

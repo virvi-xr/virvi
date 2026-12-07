@@ -157,7 +157,7 @@ export class HUDManager {
    */
   togglePanel(panel: HUDPanelType): boolean {
     if (!this.renderer.supportsPanel(panel)) {
-      console.warn(`[HUD] Panel ${panel} not supported on this platform`)
+      console.log(`[HUD] Panel ${panel} not supported on this platform`)
       return false
     }
 

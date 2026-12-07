@@ -194,7 +194,7 @@ export class VirviHttpClient {
       } catch (err) {
         if (opts.signedOnly) throw err
         // If signedRequest fails, fall through to regular fetch
-        console.warn('[VirviHttpClient] signedRequest failed, falling back to regular fetch:', err)
+        console.log('[VirviHttpClient] signedRequest failed, falling back to regular fetch:', err)
       }
     }
 

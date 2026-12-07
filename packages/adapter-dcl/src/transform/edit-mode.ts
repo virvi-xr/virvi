@@ -547,7 +547,7 @@ export class DclEditMode implements EditHost {
     try {
       this.onChange()
     } catch (err) {
-      console.warn('[Virvi] edit mode onChange failed:', err)
+      console.log('[Virvi] edit mode onChange failed:', err)
     }
   }
 }

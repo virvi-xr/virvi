@@ -12,7 +12,7 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(25)
+    expect(DCL_RUNTIME_VERSION).toBe(26)
   })
 
   it('names Virvi items for analytics (v4)', async () => {
@@ -189,6 +189,14 @@ describe('dcl runtime', () => {
   it('rejects an unknown version', async () => {
     await expect(runtimeFiles(99)).rejects.toThrow()
     await expect(runtimeFiles(0)).rejects.toThrow()
+  })
+
+  it('is @virvixr/dcl 2.25.1: Virvi never calls console.warn, which Decentraland scenes lack (v26)', async () => {
+    const src = Buffer.from((await runtimeFiles(26)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('"2.25.1"')
+    // Virvi's own notes go to console.log ("console.warn is not a function" stopped the HUD on The Silt, 2026-12-07)
+    expect(src).not.toMatch(/console\.warn\(["'`]\[(Virvi|HUD|VirviHttpClient)/)
+    expect(src).toMatch(/console\.log\(`\[Virvi\] Scene \$\{[^}]+\} is not set up at this location/)
   })
 
   it('is @virvixr/dcl 2.25.0: one Virvi per scene, Privacy button placement, item update notice (v25)', async () => {

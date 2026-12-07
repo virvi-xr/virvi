@@ -11,6 +11,10 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.25.1 — unreleased
+
+- **Fix:** in some Decentraland clients the HUD could stop with "Something went wrong: console.warn is not a function", for example on entering a scene that isn't set up for Virvi at that location, or when a signed request fell back to a plain one. Virvi now logs those notes with `console.log`, which every Decentraland client has.
+
 ## 2.25.0 — 2026-12-04
 
 - **Virvi Manager for Creator Hub:** a drag-in item you can download from [virvi.io/downloads](https://virvi.io/downloads/). It carries its own copy of Virvi, so no terminal is needed. When a newer one is out, the HUD tells your team to download it again.
