@@ -33,6 +33,8 @@ interface JoinOptions {
   [key: string]: unknown
 }
 
+const MAX_TARGET_SCENES = 200
+
 export class VirviCommandCenterRoom extends Room {
   private eventId: string = ''
   private userId: string = ''
@@ -45,8 +47,8 @@ export class VirviCommandCenterRoom extends Room {
     const claims = verifySessionToken(options?.sessionToken)
     if (await claimsWalletBlocked(claims)) throw new Error('Unauthorized') // a blocked wallet (LIV-11 reissue)
     const actor = await checkedActor(claims) // an admin claim is checked against the database
-    // Account sessions only: no anonymous visitors, no scene passes, no unverified wallets.
-    if (claims?.kind !== 'account' || !actor.userId || !actor.verified) throw new Error('Unauthorized')
+    // Account sessions only: no anonymous visitors, no scene/app passes, no unverified wallets.
+    if (claims?.kind !== 'account' || claims.via || claims.guest || !actor.userId || !actor.verified) throw new Error('Unauthorized')
     return actor
   }
 
@@ -100,6 +102,9 @@ export class VirviCommandCenterRoom extends Room {
 
         let sceneIds = await accessibleSceneIds(effectiveActor, links.map((l) => l.sceneId))
         if (Array.isArray(msg.targetScenes)) {
+          if (msg.targetScenes.length > MAX_TARGET_SCENES) {
+            return client.send('virvi_error', { code: 'bad_request', messageType: 'cross_world_update' })
+          }
           const allowed = new Set(msg.targetScenes.filter((id: unknown): id is string => typeof id === 'string'))
           sceneIds = sceneIds.filter((id) => allowed.has(id))
         }
@@ -108,13 +113,29 @@ export class VirviCommandCenterRoom extends Room {
         // AND to HTTP platform callbacks (Second Life / custom webhooks).
         const { appliedScenes } = await dispatchCrossWorldAction(this.eventId, sceneIds, action)
 
-        // Broadcast confirmation back to all command center clients
-        this.broadcast('cross_world_dispatched', {
+        // Deliver confirmation only to still-authorized, non-suspended command center clients
+        const dispatchedPayload = {
           eventId: this.eventId,
           targetScenes: sceneIds,
           appliedScenes,
           action,
-        })
+        }
+        await Promise.all(
+          [...this.clients].map(async (c: Client) => {
+            const cActor = c.auth as Actor | undefined
+            if (!cActor?.userId || !cActor.verified || isSuspended(cActor.userId)) {
+              c.leave(4003)
+              return
+            }
+            const cAdmin = cActor.role === 'admin' && (await isVirviAdmin(cActor.userId))
+            if (event.ownerId !== cActor.userId && !cAdmin) {
+              if (cActor.role === 'admin') c.auth = { ...cActor, role: 'viewer' }
+              c.leave(4003)
+              return
+            }
+            c.send('cross_world_dispatched', dispatchedPayload)
+          }),
+        )
         await this.broadcastStatus()
       } catch (err) {
         console.error('[VirviCommandCenter] Error dispatching cross-world update:', err)
@@ -163,6 +184,10 @@ export class VirviCommandCenterRoom extends Room {
     if (this.clients.length === 0 || this.broadcasting) return
     this.broadcasting = true
     try {
+      await freshSuspensions().catch(() => {})
+      const event = this.eventId && isUuid(this.eventId)
+        ? await db.query.events.findFirst({ where: eq(events.id, this.eventId), columns: { ownerId: true } })
+        : null
       const { worlds } = this.eventId
         ? await eventWorldsStatus(this.eventId)
         : { worlds: [] }
@@ -170,12 +195,19 @@ export class VirviCommandCenterRoom extends Room {
       const timestamp = Date.now()
 
       await Promise.all(
-        this.clients.map(async (client: Client) => {
+        [...this.clients].map(async (client: Client) => {
           const actor = client.auth as Actor | undefined
-          if (!actor?.userId || !actor.verified) return
+          if (!actor?.userId || !actor.verified || isSuspended(actor.userId)) {
+            client.leave(4003)
+            return
+          }
           const isAdmin = actor.role === 'admin' && (await isVirviAdmin(actor.userId))
           const effectiveActor: Actor = isAdmin ? actor : actor.role === 'admin' ? { ...actor, role: 'viewer' } : actor
           if (actor.role === 'admin' && !isAdmin) client.auth = effectiveActor
+          if (!event || (event.ownerId !== actor.userId && !isAdmin)) {
+            client.leave(4003)
+            return
+          }
           const allowed = new Set(await viewableSceneIds(effectiveActor, sceneIds))
           const visible = worlds.filter((w) => allowed.has(w.sceneId))
           client.send('command_center_status', {

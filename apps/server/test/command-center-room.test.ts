@@ -122,4 +122,24 @@ describe('VirviCommandCenterRoom cross_world_update', () => {
     expect((await o.waitFor('virvi_error')).code).toBe('account_suspended')
     resetSuspensions()
   })
+
+  it('evicts demoted admins instead of leaking cross_world_dispatched and rejects oversized targetScenes', async () => {
+    const owner = await createUser()
+    const admin = await createUser({ role: 'admin' })
+    const [event] = await db.insert(events).values({ ownerId: owner.id, name: 'Live2' }).returning()
+
+    const o = await join(url, event.id, tokenFor(owner))
+    const a = await join(url, event.id, tokenFor(admin))
+    const adminLeft = new Promise<number>((resolve) => a.room.onLeave((code: number) => resolve(code)))
+
+    // Oversized targetScenes rejected
+    o.room.send('cross_world_update', { action: { presetId: 'x' }, targetScenes: Array.from({ length: 201 }, (_, i) => `s-${i}`) })
+    expect((await o.waitFor('virvi_error')).code).toBe('bad_request')
+
+    // Demote admin, then owner broadcasts: demoted admin is evicted and does not receive the broadcast
+    await db.update(users).set({ role: 'creator' }).where(eq(users.id, admin.id))
+    o.room.send('cross_world_update', { action: { presetId: 'secret' } })
+    expect((await o.waitFor('cross_world_dispatched')).action).toEqual({ presetId: 'secret' })
+    expect(await adminLeft).toBe(4003)
+  })
 })

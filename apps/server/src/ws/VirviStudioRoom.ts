@@ -42,8 +42,8 @@ export class VirviStudioRoom extends Room {
     const claims = verifySessionToken(options?.sessionToken)
     if (await claimsWalletBlocked(claims)) throw new Error('Unauthorized') // a blocked wallet (LIV-11 reissue)
     const actor = await checkedActor(claims)
-    // Account sessions only: no anonymous visitors, no scene passes, no unverified wallets.
-    if (!config.studioEnabled || claims?.kind !== 'account' || !actor.userId || !actor.verified) throw new Error('Unauthorized')
+    // Account sessions only: no anonymous visitors, no scene/app passes, no unverified wallets.
+    if (!config.studioEnabled || claims?.kind !== 'account' || claims.via || claims.guest || !actor.userId || !actor.verified) throw new Error('Unauthorized')
     if (!options?.designId || !isUuid(options.designId) || options.designId !== this.designId) throw new Error('Unauthorized')
     const [design] = await db.select({ id: studioDesigns.id }).from(studioDesigns).where(eq(studioDesigns.id, options.designId))
     if (!design || (!(await designRole(design.id, actor.userId)) && !(await isVirviAdmin(actor.userId)))) throw new Error('Unauthorized')
@@ -55,13 +55,17 @@ export class VirviStudioRoom extends Room {
     this.designId = typeof options?.designId === 'string' ? options.designId : ''
     if (!isUuid(this.designId)) return
     this.relay = (e) => {
-      for (const c of [...this.clients] as Client[]) {
-        const uid = (c.auth as Actor | undefined)?.userId
-        if ((e.type === 'member_removed' && uid === e.userId) || isSuspended(uid)) {
-          c.leave(REMOVED)
+      void (async () => {
+        await freshSuspensions().catch(() => {})
+        for (const c of [...this.clients] as Client[]) {
+          const uid = (c.auth as Actor | undefined)?.userId
+          if ((e.type === 'member_removed' && uid === e.userId) || isSuspended(uid)) {
+            c.leave(REMOVED)
+            continue
+          }
+          c.send('studio_event', e)
         }
-      }
-      this.broadcast('studio_event', e)
+      })()
     }
     await this.presence.subscribe(studioTopic(this.designId), this.relay)
   }
