@@ -481,8 +481,17 @@ async function fetchLiveVendorSignals(month: string): Promise<LiveVendorSignals>
         },
         body: JSON.stringify({
           query: `query($projectId: String!) {
-            project(id: $projectId) { name }
+            project(id: $projectId) {
+              name
+              workspace {
+                plan
+                customer {
+                  currentUsage
+                }
+              }
+            }
             estimatedUsage(projectId: $projectId, measurements: [CPU_USAGE, MEMORY_USAGE_GB, NETWORK_TX_GB, DISK_USAGE_GB]) {
+              measurement
               estimatedValue
             }
           }`,
@@ -494,15 +503,39 @@ async function fetchLiveVendorSignals(month: string): Promise<LiveVendorSignals>
       }
       const json = (await res.json()) as {
         data?: {
-          project?: { name?: string }
-          estimatedUsage?: Array<{ estimatedValue?: number }>
+          project?: {
+            name?: string
+            workspace?: {
+              plan?: string
+              customer?: { currentUsage?: number | null } | null
+            } | null
+          }
+          estimatedUsage?: Array<{ measurement?: string; estimatedValue?: number }>
         }
         errors?: Array<{ message?: string }>
       }
       if (json.errors?.length) {
         return { configured: true, estimatedMonthlyCents: null, projectName: null, error: json.errors[0].message ?? 'GraphQL error' }
       }
-      const totalUsd = (json.data?.estimatedUsage ?? []).reduce((sum, u) => sum + (Number(u.estimatedValue) || 0), 0)
+      // Prefer Railway's direct USD currentUsage figure; fall back to unit-converted estimatedUsage
+      // (estimatedUsage returns raw resource units like vCPU-minutes & GB-minutes, NOT USD!)
+      const directUsd = json.data?.project?.workspace?.customer?.currentUsage
+      let totalUsd: number
+      if (typeof directUsd === 'number' && Number.isFinite(directUsd) && directUsd >= 0) {
+        totalUsd = directUsd
+      } else {
+        // Railway published usage rates (per vCPU-min, GB-min RAM, GB egress, GB-min disk)
+        const UNIT_USD: Record<string, number> = {
+          CPU_USAGE: 0.000463,
+          MEMORY_USAGE_GB: 0.000231,
+          NETWORK_TX_GB: 0.05,
+          DISK_USAGE_GB: 0.00000347,
+        }
+        totalUsd = (json.data?.estimatedUsage ?? []).reduce((sum, u) => {
+          const rate = UNIT_USD[u.measurement ?? ''] ?? 0
+          return sum + (Number(u.estimatedValue) || 0) * rate
+        }, 0)
+      }
       return {
         configured: true,
         estimatedMonthlyCents: Math.round(totalUsd * 100),
