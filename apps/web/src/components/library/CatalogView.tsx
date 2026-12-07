@@ -7,7 +7,6 @@ import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
 import { formatBytes, plural } from '@/lib/format'
 import { formatTriangles, libraryHref, showCatalogStudioCta, type CatalogSource } from '@/lib/library'
-import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { Badge, EmptyState, SearchField, SelectField, useStoredView, ViewToggle } from '@/components/ui'
 import { CubeIcon, GridIcon, LayersIcon, ListIcon, SparkleIcon } from '@/components/icons'
 import { AddToSpace } from './AssetDetail'
@@ -107,28 +106,11 @@ export function CatalogView({
 
   return (
     <div>
-      {/* Source switch: Open-Source Packs vs Community */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Catalog source" onKeyDown={rovingKeys}>
-          {([['packs', 'Open-Source Packs & Catalog'], ['community', 'Community Shared']] as const).map(([val, label], i) => {
-            const on = source === val
-            return (
-              <button
-                key={val}
-                type="button"
-                role="tab"
-                aria-selected={on}
-                tabIndex={rovingTabIndex(on, i, true)}
-                onClick={() => onSourceChange(val)}
-                className={`rounded px-3 py-1.5 transition-colors ${on ? 'bg-white/[0.07] text-white' : 'text-gray-400 hover:text-white'}`}
-              >
-                {label}
-              </button>
-            )
-          })}
-        </div>
-        <p className="text-xs text-gray-400">Ready-made 3D assets you can drop into any space — zero storage used.</p>
-      </div>
+      <p className="mb-4 text-xs text-gray-400">
+        {source === 'community'
+          ? 'Community-shared 3D models ready to drop into any space — zero storage used.'
+          : 'Ready-made open-source 3D asset packs you can drop into any space — zero storage used.'}
+      </p>
 
       {/* Pack showcase pills (e.g. Dhingia's buildings, Last Slice's models) */}
       {source === 'packs' && packs.length > 0 && (

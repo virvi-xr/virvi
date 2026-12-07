@@ -177,7 +177,7 @@ function StreamingContent() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Tools', 'Streaming']}
+        crumbs={['Workspace', { label: 'Events', href: '/events' }, 'Streaming']}
         title="Streaming"
         count={loading ? undefined : countLabel(servers.length)}
         subtitle="Run live video into your scenes."
@@ -341,7 +341,7 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Tools', { label: 'Streaming', href: '/streaming' }, server.name]}
+        crumbs={['Workspace', { label: 'Events', href: '/events' }, { label: 'Streaming', href: '/streaming' }, server.name]}
         title={server.name}
         subtitle={<span className="capitalize">{server.type} server</span>}
         actions={<StatusBadge status={server.status} />}

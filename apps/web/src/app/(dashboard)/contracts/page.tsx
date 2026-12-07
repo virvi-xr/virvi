@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import { Breadcrumbs, PageHeader, PrimaryButton } from '@/components/ui'
 import SponsorshipsWorkspace from '@/components/contracts/SponsorshipsWorkspace'
 import CreatorVaultsWorkspace, { VAULT_KIND_LABELS } from '@/components/contracts/CreatorVaultsWorkspace'
 import { ContractSharesCard } from '@/components/contracts/ContractSharesCard'
@@ -117,6 +118,7 @@ function ContractsContent() {
     Boolean(rawTab === 'vaults' || rawTab === 'sponsorships' || initialVaultKind),
   )
   const [activeTab, setActiveTab] = useState<'contracts' | 'vaults' | 'sponsorships'>(urlTab)
+  const [roleFilter, setRoleFilter] = useState<'all' | 'created' | 'receiving' | 'shared'>('all')
   const [selectedVaultId, setSelectedVaultId] = useState<string | null>(null)
   const [vaults, setVaults] = useState<{ created: CreatorVaultView[]; participating: CreatorVaultView[] }>({
     created: [],
@@ -822,9 +824,10 @@ function ContractsContent() {
     return (
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/contracts" className="text-sm text-gray-400 underline underline-offset-2 hover:text-white">
-            ← Back to Contracts
-          </Link>
+          <Breadcrumbs
+            className="mb-0"
+            crumbs={['Workspace', { label: 'Contracts', href: '/contracts' }, detail?.name ?? 'Contract']}
+          />
           {detail?.canDelete && (
             <button
               type="button"
@@ -1679,17 +1682,33 @@ function ContractsContent() {
     const sumOk = totalBps === 10_000
     return (
       <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => {
-              setWizardOpen(false)
-              setError(null)
-            }}
-            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
-          >
-            {creatorOpen ? '← Back to Contract Templates' : '← Cancel & back to Contracts'}
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Breadcrumbs
+            className="mb-0"
+            crumbs={[
+              'Workspace',
+              {
+                label: 'Contracts',
+                onClick: () => {
+                  setWizardOpen(false)
+                  closeNewContractPicker()
+                  setError(null)
+                },
+              },
+              ...(creatorOpen
+                ? [
+                    {
+                      label: 'New Contract',
+                      onClick: () => {
+                        setWizardOpen(false)
+                        setError(null)
+                      },
+                    },
+                  ]
+                : []),
+              wizardKind === 'waterfall' ? 'New Waterfall' : 'New Split',
+            ]}
+          />
           <span className="font-mono text-xs text-gray-400">
             Step{' '}
             {wizardStep === 'edit'
@@ -2343,7 +2362,10 @@ function ContractsContent() {
   }
 
   // ── Contracts Hub Overview (/contracts/) ─────────────────────────────────
-  const renderContractCard = (c: SplitContractSummary, showRoleShare = false) => {
+  const renderContractCard = (
+    c: SplitContractSummary,
+    roles: { isCreator?: boolean; isRecipient?: boolean; isShared?: boolean } = {},
+  ) => {
     const displayAddr = c.primaryAddress ?? c.contractAddress
     return (
       <div
@@ -2370,12 +2392,17 @@ function ContractsContent() {
             <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
               {c.chainLabel}
             </span>
-            {showRoleShare && c.isPaybackRecipient && (
+            {roles.isCreator && (
+              <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
+                Creator
+              </span>
+            )}
+            {c.isPaybackRecipient && (
               <span className="rounded-full border border-amber-700/80 bg-amber-950/60 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                 Pay-Back Recipient
               </span>
             )}
-            {showRoleShare && c.mySharePercent && (
+            {c.mySharePercent && (
               <span className="rounded-full border border-purple-700/80 bg-purple-950/60 px-2 py-0.5 font-mono text-[10px] font-semibold text-purple-200">
                 Your Share: {c.mySharePercent}%
               </span>
@@ -2436,32 +2463,27 @@ function ContractsContent() {
   if (creatorOpen) {
     return (
       <div className="mx-auto max-w-5xl space-y-6">
-        <div>
-          <button
-            type="button"
-            onClick={closeNewContractPicker}
-            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
-          >
-            ← Back to Your Contracts
-          </button>
-          <p className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
-            <ContractsIcon size={15} /> Smart Contracts &amp; Sponsorships
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-white">
-            {activeTab === 'sponsorships'
+        <PageHeader
+          crumbs={[
+            'Workspace',
+            { label: 'Contracts', onClick: closeNewContractPicker },
+            'New Contract',
+          ]}
+          title={
+            activeTab === 'sponsorships'
               ? 'Project Sponsorships'
               : activeTab === 'vaults'
                 ? 'New Vault, Prize Pool or Escrow'
-                : 'New Smart Contract'}
-          </h1>
-          <p className="mt-1 text-sm text-gray-400">
-            {activeTab === 'sponsorships'
+                : 'New Smart Contract'
+          }
+          subtitle={
+            activeTab === 'sponsorships'
               ? 'Apply for Virvi or community sponsorship to fund wearable, emote, scene, and event creation — with proceeds routed transparently on-chain.'
               : activeTab === 'vaults'
                 ? 'Deploy non-custodial Vesting/Retainers, Auto-Swap USDC Receivers, Pre-Funded Event Prize Pools, and Milestone Escrows with $0 Virvi fee.'
-                : 'Choose a contract type to deploy on Polygon or Base without managing gas or writing Solidity.'}
-          </p>
-        </div>
+                : 'Choose a contract type to deploy on Polygon or Base without managing gas or writing Solidity.'
+          }
+        />
 
         {/* Tabbed Switcher: Splits & Waterfalls | Vaults & Escrows | Sponsorships */}
         <div
@@ -2618,28 +2640,89 @@ function ContractsContent() {
     )
   }
 
-  const allVaults = [...vaults.created, ...vaults.participating]
+  // Deduplicate splits/waterfalls across created, receiving, and sharedWithMe so a contract you both
+  // created and receive from appears once with all applicable badges, while matching both filters.
+  const mergedContracts = (() => {
+    const map = new Map<
+      string,
+      { contract: SplitContractSummary; isCreator: boolean; isRecipient: boolean; isShared: boolean }
+    >()
+    const upsert = (c: SplitContractSummary, role: 'created' | 'receiving' | 'shared') => {
+      const prev = map.get(c.id)
+      if (!prev) {
+        map.set(c.id, {
+          contract: { ...c },
+          isCreator: role === 'created',
+          isRecipient: role === 'receiving',
+          isShared: role === 'shared',
+        })
+        return
+      }
+      prev.contract = {
+        ...prev.contract,
+        mySharePercent: prev.contract.mySharePercent ?? c.mySharePercent,
+        isPaybackRecipient: prev.contract.isPaybackRecipient || c.isPaybackRecipient,
+        shareRole: prev.contract.shareRole ?? c.shareRole,
+      }
+      if (role === 'created') prev.isCreator = true
+      if (role === 'receiving') prev.isRecipient = true
+      if (role === 'shared') prev.isShared = true
+    }
+    for (const c of list?.created ?? []) upsert(c, 'created')
+    for (const c of list?.receiving ?? []) upsert(c, 'receiving')
+    for (const c of list?.sharedWithMe ?? []) upsert(c, 'shared')
+    return [...map.values()]
+  })()
+
+  // Deduplicate vaults across created and participating the same way
+  const mergedVaults = (() => {
+    const map = new Map<string, { vault: CreatorVaultView; isCreator: boolean; isRecipient: boolean }>()
+    for (const v of vaults.created) map.set(v.id, { vault: v, isCreator: true, isRecipient: false })
+    for (const v of vaults.participating) {
+      const prev = map.get(v.id)
+      if (prev) prev.isRecipient = true
+      else map.set(v.id, { vault: v, isCreator: false, isRecipient: true })
+    }
+    return [...map.values()]
+  })()
+
+  const matchesFilter = (item: { isCreator: boolean; isRecipient: boolean; isShared?: boolean }) => {
+    if (roleFilter === 'created') return item.isCreator
+    if (roleFilter === 'receiving') return item.isRecipient
+    if (roleFilter === 'shared') return Boolean(item.isShared)
+    return true
+  }
+
+  const visibleContracts = mergedContracts.filter(matchesFilter)
+  const visibleVaults = mergedVaults.filter(matchesFilter)
+
+  const totalAll = mergedContracts.length + mergedVaults.length
+  const totalCreated =
+    mergedContracts.filter((x) => x.isCreator).length + mergedVaults.filter((x) => x.isCreator).length
+  const totalReceiving =
+    mergedContracts.filter((x) => x.isRecipient).length + mergedVaults.filter((x) => x.isRecipient).length
+  const totalShared = mergedContracts.filter((x) => x.isShared).length
+
+  const filterChips: Array<{ key: 'all' | 'created' | 'receiving' | 'shared'; label: string; count: number }> = [
+    { key: 'all', label: 'All', count: totalAll },
+    { key: 'created', label: 'Created by You', count: totalCreated },
+    { key: 'receiving', label: 'Recipient', count: totalReceiving },
+    ...(totalShared > 0 ? [{ key: 'shared' as const, label: 'Shared With You', count: totalShared }] : []),
+  ]
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-widest text-cyan-300">
-            <ContractsIcon size={15} /> Smart Contracts
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-white">Contracts</h1>
-          <p className="mt-1 text-sm text-gray-400">
-            Your deployed splits, waterfalls, vaults, and escrows on Polygon and Base.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => openNewContractPicker('contracts')}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
-        >
-          <PlusIcon size={16} /> New Contract
-        </button>
-      </div>
+      <PageHeader
+        crumbs={['Workspace', 'Contracts']}
+        title="Contracts"
+        count={loading ? undefined : String(totalAll)}
+        subtitle="Your deployed splits, waterfalls, vaults, and escrows on Polygon and Base."
+        actions={
+          <PrimaryButton type="button" onClick={() => openNewContractPicker('contracts')}>
+            <PlusIcon size={16} /> New Contract
+          </PrimaryButton>
+        }
+      />
 
       {error && (
         <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
@@ -2652,34 +2735,78 @@ function ContractsContent() {
         </p>
       )}
 
-      {/* Created Splits & Waterfalls */}
-      <section aria-labelledby="created-splits-heading">
-        <h2 id="created-splits-heading" className="text-lg font-semibold text-white">
-          Your Deployed &amp; Draft Contracts ({list?.created.length ?? 0})
+      {/* Role filter chips */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter contracts">
+          {filterChips.map((chip) => {
+            const on = roleFilter === chip.key
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setRoleFilter(chip.key)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  on
+                    ? 'border-accent bg-accent/15 text-accent'
+                    : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'
+                }`}
+              >
+                {chip.label} <span className="ml-1 tabular-nums opacity-70">{chip.count}</span>
+              </button>
+            )
+          })}
+        </div>
+        {roleFilter === 'receiving' && (list?.knownWallets ?? []).length === 0 && (
+          <p className="text-xs text-gray-400">
+            Link a wallet in Settings or bind an Ethereum address on Virvi Proof so splits you receive appear here.
+          </p>
+        )}
+      </div>
+
+      {/* Unified Splits & Waterfalls */}
+      <section aria-labelledby="your-contracts-heading">
+        <h2 id="your-contracts-heading" className="sr-only">
+          Your Contracts
         </h2>
         {loading ? (
-          <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
+          <div className="rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
             Loading your contracts…
           </div>
-        ) : (list?.created ?? []).length === 0 ? (
-          <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
-            No contracts yet. Click <strong>New Contract</strong> above to deploy a split, waterfall, vault, or escrow.
+        ) : visibleContracts.length === 0 && visibleVaults.length === 0 ? (
+          <div className="rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-sm text-gray-400">
+            {roleFilter === 'all' ? (
+              <>
+                No contracts yet. Click <strong>New Contract</strong> above to deploy a split, waterfall, vault, or escrow.
+              </>
+            ) : roleFilter === 'receiving' ? (
+              <>
+                No contracts currently list your connected wallets as a recipient
+                {(list?.knownWallets ?? []).length === 0
+                  ? ' — link a wallet in Settings or bind an Ethereum address on Virvi Proof so splits you receive appear here.'
+                  : '.'}
+              </>
+            ) : (
+              'No contracts match this filter.'
+            )}
           </div>
         ) : (
-          <div className="mt-3 space-y-2.5">
-            {(list?.created ?? []).map((c) => renderContractCard(c, false))}
+          <div className="space-y-2.5">
+            {visibleContracts.map(({ contract, isCreator, isRecipient, isShared }) =>
+              renderContractCard(contract, { isCreator, isRecipient, isShared }),
+            )}
           </div>
         )}
       </section>
 
-      {/* Your Vaults, Prize Pools & Escrows (shown when you have any) */}
-      {allVaults.length > 0 && (
+      {/* Deduplicated Vaults, Prize Pools & Escrows (shown when any match the active filter) */}
+      {visibleVaults.length > 0 && (
         <section aria-labelledby="my-vaults-heading">
-          <h2 id="my-vaults-heading" className="text-lg font-semibold text-white">
-            Your Vaults, Prize Pools &amp; Escrows ({allVaults.length})
+          <h2 id="my-vaults-heading" className="text-base font-semibold text-white">
+            Vaults, Prize Pools &amp; Escrows ({visibleVaults.length})
           </h2>
           <div className="mt-3 space-y-2.5">
-            {allVaults.map((v) => (
+            {visibleVaults.map(({ vault: v, isCreator, isRecipient }) => (
               <div
                 key={v.id}
                 className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-gray-900/60 p-4"
@@ -2702,6 +2829,16 @@ function ContractsContent() {
                     >
                       {v.status === 'deployed' ? 'Live On-Chain' : 'Draft'}
                     </span>
+                    {isCreator && (
+                      <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
+                        Creator
+                      </span>
+                    )}
+                    {isRecipient && (
+                      <span className="rounded-full border border-purple-700/80 bg-purple-950/60 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
+                        Participant
+                      </span>
+                    )}
                   </div>
                   <p className="font-mono text-xs text-gray-400">
                     {v.contractAddress ? v.contractAddress : 'Ready to deploy from your wallet'}
@@ -2728,43 +2865,6 @@ function ContractsContent() {
                 </div>
               </div>
             ))}
-          </div>
-        </section>
-      )}
-
-      {/* Contracts Where You're a Recipient */}
-      <section aria-labelledby="recipient-splits-heading">
-        <h2 id="recipient-splits-heading" className="text-lg font-semibold text-white">
-          Contracts Where You&apos;re a Recipient ({list?.receiving.length ?? 0})
-        </h2>
-        <p className="mt-0.5 text-xs text-gray-400">
-          Automatically matched against your linked Virvi wallets and verified Virvi Proof Ethereum bindings.
-        </p>
-        {(list?.receiving ?? []).length === 0 ? (
-          <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/40 p-5 text-xs text-gray-400">
-            No deployed splits currently list your connected wallets
-            {(list?.knownWallets ?? []).length === 0
-              ? ' — link a wallet in Settings or bind an Ethereum address on Virvi Proof so splits you receive appear here.'
-              : '.'}
-          </div>
-        ) : (
-          <div className="mt-3 space-y-2.5">
-            {(list?.receiving ?? []).map((c) => renderContractCard(c, true))}
-          </div>
-        )}
-      </section>
-
-      {/* Shared With You */}
-      {(list?.sharedWithMe ?? []).length > 0 && (
-        <section aria-labelledby="shared-splits-heading">
-          <h2 id="shared-splits-heading" className="text-lg font-semibold text-white">
-            Shared With You ({list?.sharedWithMe?.length ?? 0})
-          </h2>
-          <p className="mt-0.5 text-xs text-gray-400">
-            Contracts another creator explicitly shared with you for tracking details and triggering distributions.
-          </p>
-          <div className="mt-3 space-y-2.5">
-            {(list?.sharedWithMe ?? []).map((c) => renderContractCard(c, true))}
           </div>
         </section>
       )}

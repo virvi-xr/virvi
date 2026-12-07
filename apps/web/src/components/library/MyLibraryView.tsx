@@ -16,7 +16,6 @@ import {
   UNIVERSAL_UPLOAD_RULES,
   type MyLibraryFilter,
 } from '@/lib/library'
-import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
 import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, TrashIcon, UploadIcon } from '@/components/icons'
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
@@ -333,20 +332,18 @@ export function MyLibraryView({
 
       {/* Filter pills + search + view toggle */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <div className="inline-flex flex-wrap rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Filter My Library" onKeyDown={rovingKeys}>
-          {FILTER_TABS.map(({ value, label }, i) => {
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter My Library">
+          {FILTER_TABS.map(({ value, label }) => {
             const on = filter === value
             return (
               <button
                 key={value}
                 type="button"
-                role="tab"
-                aria-selected={on}
-                tabIndex={rovingTabIndex(on, i, true)}
+                aria-pressed={on}
                 onClick={() => onFilterChange(value)}
-                className={`rounded px-3 py-1.5 transition-colors ${on ? 'bg-white/[0.07] text-white' : 'text-gray-400 hover:text-white'}`}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${on ? 'border-accent bg-accent/15 text-accent' : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'}`}
               >
-                {label} <span className="ml-1 tabular-nums text-xs opacity-70">{counts[value]}</span>
+                {label} <span className="ml-1 tabular-nums opacity-70">{counts[value]}</span>
               </button>
             )
           })}

@@ -30,7 +30,7 @@ export default function CollectionPage() {
 
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader crumbs={['Portal', 'My Collection']} title="My Collection" count={data ? String(data.items.length) : undefined}
+      <PageHeader crumbs={['System', 'My Collection']} title="My Collection" count={data ? String(data.items.length) : undefined}
         subtitle="The wearables, emotes, names and land your linked wallets hold in Decentraland."
         actions={<Link href="/scenes" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">Open Creator Workspace</Link>} />
       {error && <p role="alert" className="text-red-400">{error}</p>}

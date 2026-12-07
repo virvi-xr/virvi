@@ -197,31 +197,39 @@ export function TableScroll({ label, className = '', children }: { label: string
   )
 }
 
-/** A breadcrumb step: plain text, or a link back up to that page. */
-export type Crumb = string | { label: string; href: string }
+/** A breadcrumb step: plain text, a link back up to a route, or a button callback for in-page sub-views. */
+export type Crumb = string | { label: string; href: string } | { label: string; onClick: () => void }
+
+/** Standard accessible breadcrumb trail used by PageHeader and detail views. */
+export function Breadcrumbs({ crumbs, className = 'mb-3' }: { crumbs: Crumb[]; className?: string }) {
+  if (!crumbs.length) return null
+  return (
+    <nav aria-label="Breadcrumb" className={`${className} text-sm text-gray-500`}>
+      {/* A list, so each step is its own item: a link isn't sitting in a run of gray text told apart only by color */}
+      <ol className="flex flex-wrap items-center">
+        {crumbs.map((c, i) => {
+          const last = i === crumbs.length - 1
+          return (
+            <li key={i} className="flex items-center">
+              {i > 0 && <span aria-hidden="true" className="mx-2 text-gray-600">/</span>}
+              {typeof c === 'string'
+                ? <span className={last ? 'text-gray-200' : ''} aria-current={last ? 'page' : undefined}>{c}</span>
+                : 'href' in c
+                  ? <Link href={c.href} className="text-gray-400 transition-colors hover:text-blue-300">{c.label}</Link>
+                  : <button type="button" onClick={c.onClick} className="text-gray-400 transition-colors hover:text-blue-300">{c.label}</button>}
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
+  )
+}
 
 /** Breadcrumb, title with an optional count badge, subtitle, and the page's actions on the right. Detail pages link their parent crumb instead of a back link. */
 export function PageHeader({ crumbs, title, count, subtitle, actions }: { crumbs?: Crumb[]; title: ReactNode; count?: string; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="mb-6 border-b border-gray-800 pb-6">
-      {crumbs && crumbs.length > 0 && (
-        <nav aria-label="Breadcrumb" className="mb-3 text-sm text-gray-500">
-          {/* A list, so each step is its own item: a link isn't sitting in a run of gray text told apart only by color */}
-          <ol className="flex flex-wrap items-center">
-            {crumbs.map((c, i) => {
-              const last = i === crumbs.length - 1
-              return (
-                <li key={i} className="flex items-center">
-                  {i > 0 && <span aria-hidden="true" className="mx-2 text-gray-600">/</span>}
-                  {typeof c === 'string'
-                    ? <span className={last ? 'text-gray-200' : ''} aria-current={last ? 'page' : undefined}>{c}</span>
-                    : <Link href={c.href} className="text-gray-400 hover:text-blue-300">{c.label}</Link>}
-                </li>
-              )
-            })}
-          </ol>
-        </nav>
-      )}
+      {crumbs && crumbs.length > 0 && <Breadcrumbs crumbs={crumbs} />}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">

@@ -24,7 +24,9 @@ function PillarTabsInner({ pathname, beatsOn, trial, onLocked }: Props) {
     <div className="mx-auto max-w-7xl">
       <nav aria-label={group.label} className="no-scrollbar -mx-1 mb-5 flex gap-1 overflow-x-auto border-b border-gray-800 px-1">
         {group.tabs.map((t) => {
-          const open = trial ? trialNav(t.href) : { href: t.href, demo: false }
+          const [tPath, tQuery] = t.href.split('?')
+          const baseOpen = trial ? trialNav(tPath) : { href: tPath, demo: false }
+          const open = baseOpen ? { ...baseOpen, href: tQuery ? `${baseOpen.href}?${tQuery}` : baseOpen.href } : null
           if (!open) {
             return (
               <button
@@ -39,7 +41,12 @@ function PillarTabsInner({ pathname, beatsOn, trial, onLocked }: Props) {
               </button>
             )
           }
-          const active = under(pathname, open.href)
+          const [openPath, openQuery] = open.href.split('?')
+          const expectedTab = openQuery ? new URLSearchParams(openQuery).get('tab') : null
+          const currentTab = searchParams.get('tab')
+          const active = expectedTab
+            ? under(pathname, openPath) && currentTab === expectedTab
+            : under(pathname, openPath) && (!group.tabs.some((other) => other.href.startsWith(`${tPath}?tab=${currentTab}`)))
           return (
             <Link
               key={t.href}

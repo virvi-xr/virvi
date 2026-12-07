@@ -40,7 +40,7 @@ type Req<T> = { status: 'loading' | 'error' | 'ready'; data?: T }
 export function NoAccess() {
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader crumbs={['Tools', 'Analytics']} title="Analytics" />
+      <PageHeader crumbs={['Workspace', 'Analytics']} title="Analytics" />
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-sm text-gray-300">
         <p>You don&apos;t have access to this scene&apos;s analytics.</p>
         <Link href="/analytics/" className="mt-3 inline-block text-blue-400 hover:text-blue-300 underline underline-offset-2">See the scenes you can view</Link>
@@ -177,7 +177,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
     <div className="mx-auto max-w-7xl space-y-4">
       {/* 1. Header */}
       <PageHeader
-        crumbs={['Tools', showAllLink ? { label: 'Analytics', href: '/analytics/' } : 'Analytics', title]}
+        crumbs={['Workspace', showAllLink ? { label: 'Analytics', href: '/analytics/' } : 'Analytics', title]}
         title={title}
         subtitle={
           <>

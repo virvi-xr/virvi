@@ -5,7 +5,6 @@ import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { CREATE_CLOSED, beatCounts, beatFieldError, beatWindow, newBeatHref, type BeatAvailability, type PublicBeat } from '@/lib/beats'
 import { rewardsHref } from '@/lib/rewards'
-import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { EmptyState, Skeleton } from '@/components/ui'
 import { MedalIcon, PlusIcon } from '@/components/icons'
 import { BeatBadges, BeatsGate } from '@/components/beats/BeatBits'
@@ -33,20 +32,21 @@ export function BeatsSection({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-xs" role="tablist" aria-label="BEATs view" onKeyDown={rovingKeys}>
-          {([['Hosting', 'hosting'], ['Collected', 'collected'], ['Custom Contracts', 'contracts']] as const).map(([label, value], i) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={subTab === value}
-              tabIndex={rovingTabIndex(subTab === value, i, true)}
-              onClick={() => onSubTabChange(value)}
-              className={`rounded px-3 py-1.5 transition-colors ${subTab === value ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="BEATs view">
+          {([['Hosting', 'hosting'], ['Collected', 'collected'], ['Custom Contracts', 'contracts']] as const).map(([label, value]) => {
+            const on = subTab === value
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onSubTabChange(value)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${on ? 'border-accent bg-accent/15 text-accent' : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'}`}
+              >
+                {label}
+              </button>
+            )
+          })}
         </div>
         {subTab === 'collected' && (
           <Link href="/beats/pass" className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700">

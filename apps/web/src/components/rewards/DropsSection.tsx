@@ -39,7 +39,7 @@ export function DropsSection({
   if (!availability.enabled) {
     return (
       <div>
-        {standalone && <PageHeader crumbs={['Rewards', 'Drops']} title="Drops" subtitle="Give wearables to the people who visit your spaces." />}
+        {standalone && <PageHeader crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, 'Drops']} title="Drops" subtitle="Give wearables to the people who visit your spaces." />}
         <p role="note" className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300">{GIVEAWAYS_OFF}</p>
       </div>
     )
@@ -90,7 +90,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
     <div className="space-y-4">
       {standalone ? (
         <PageHeader
-          crumbs={['Rewards', 'Drops']}
+          crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, 'Drops']}
           title="Drops"
           count={drops ? countLabel(drops.length) : undefined}
           subtitle="Give wearables to the people who visit your spaces. Each drop has its own wallet that mints them."

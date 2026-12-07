@@ -156,7 +156,7 @@ export default function NewScenePage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={[{ label: 'Scenes', href: '/scenes' }, 'New scene']}
+        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'New space']}
         title="New scene"
         subtitle="Pick where it goes, a plot and a few things to put on it. Virvi deploys it, then you jump in."
       />

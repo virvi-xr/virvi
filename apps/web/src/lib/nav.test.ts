@@ -34,7 +34,7 @@ describe('pillarTabsFor', () => {
     expect(pillarTabsFor('/scenes/new')).toBeNull()
     expect(pillarTabsFor('/scenes/abc-123')).toBeNull()
 
-    expect(pillarTabsFor('/events')?.tabs.map((t) => t.href)).toEqual(['/events', '/command-center', '/streaming'])
+    expect(pillarTabsFor('/events')?.tabs.map((t) => t.href)).toEqual(['/events', '/events?tab=discover', '/command-center', '/streaming'])
     expect(pillarTabsFor('/command-center')?.label).toBe('Events')
     expect(pillarTabsFor('/streaming')?.label).toBe('Events')
   })

@@ -122,7 +122,7 @@ export function AssetDetail({
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Library', { label: backLabel, href: libraryHref({ tab: backTab }) }, asset.name]}
+        crumbs={['Workspace', { label: 'Library', href: '/library' }, { label: backLabel, href: libraryHref({ tab: backTab }) }, asset.name]}
         title={asset.name}
         subtitle={asset.description || undefined}
         actions={!editing && (

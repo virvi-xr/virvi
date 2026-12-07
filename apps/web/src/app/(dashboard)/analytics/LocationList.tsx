@@ -17,7 +17,7 @@ export function tenureLabel(l: Pick<AnalyticsLocation, 'since' | 'until'>): stri
 export function LocationList({ locations, note }: { locations: AnalyticsLocation[]; note?: string }) {
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader crumbs={['Tools', 'Analytics']} title="Analytics" count={countLabel(locations.length)} subtitle="See who visits your scenes and when." />
+      <PageHeader crumbs={['Workspace', 'Analytics']} title="Analytics" count={countLabel(locations.length)} subtitle="See who visits your scenes and when." />
       {note && (
         <p className="mb-4 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300" role="status">{note}</p>
       )}

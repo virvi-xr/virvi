@@ -26,7 +26,7 @@ export default function ArAppsPage() {
 
   return (
     <div className="max-w-5xl">
-      <PageHeader title="AR" subtitle="Put your scene in a real place, life-size, with an ARC by the door." />
+      <PageHeader crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'AR Apps']} title="AR" subtitle="Put your scene in a real place, life-size, with an ARC by the door." />
 
       <section aria-labelledby="ar-apps">
         <h2 id="ar-apps" className="mb-3 text-lg font-semibold">The Virvi apps: the same spaces, three platforms</h2>

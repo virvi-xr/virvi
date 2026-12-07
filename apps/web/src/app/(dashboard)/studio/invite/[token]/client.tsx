@@ -59,7 +59,7 @@ export default function InvitePage() {
   const closed = view ? inviteStatusCopy(view.status) : null
   return (
     <div className="mx-auto max-w-xl">
-      <PageHeader crumbs={[{ label: 'Design Studio', href: '/studio' }, 'Invite']} title={view && !closed ? view.designName : 'Invite to a design'} />
+      <PageHeader crumbs={['Workspace', { label: 'Design Studio', href: '/studio' }, 'Invite']} title={view && !closed ? view.designName : 'Invite to a design'} />
       {trial ? (
         <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
           <p className="text-gray-200">Create a free account to join this design. Your trial designs and scenes come with you.</p>

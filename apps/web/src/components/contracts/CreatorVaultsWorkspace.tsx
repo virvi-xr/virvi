@@ -13,6 +13,7 @@ import {
   type VaultOnChainState,
 } from '@/lib/contracts'
 import { ArrowUpRightIcon, CheckIcon, ContractsIcon, CopyIcon, PlusIcon, ShieldIcon } from '@/components/icons'
+import { Breadcrumbs } from '@/components/ui'
 
 const KIND_META: Record<
   CreatorVaultKind,
@@ -404,13 +405,10 @@ export default function CreatorVaultsWorkspace({
     return (
       <div className="space-y-4">
         {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
-          >
-            ← Back to Contracts
-          </button>
+          <Breadcrumbs
+            className="mb-0"
+            crumbs={['Workspace', { label: 'Contracts', onClick: onBack }, 'Contract']}
+          />
         )}
         {error ? (
           <p role="alert" className="rounded-xl border border-red-800 bg-red-950/50 p-3.5 text-sm text-red-200">
@@ -435,19 +433,39 @@ export default function CreatorVaultsWorkspace({
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              setSelected(null)
-              setChainState(null)
-              setError(null)
-              setNotice(null)
-              onBack?.()
-            }}
-            className="text-sm text-gray-400 underline underline-offset-2 hover:text-white"
-          >
-            {onBack ? '← Back to Contracts' : '← Back to Vaults & Escrows'}
-          </button>
+          <Breadcrumbs
+            className="mb-0"
+            crumbs={
+              onBack
+                ? [
+                    'Workspace',
+                    {
+                      label: 'Contracts',
+                      onClick: () => {
+                        setSelected(null)
+                        setChainState(null)
+                        setError(null)
+                        setNotice(null)
+                        onBack()
+                      },
+                    },
+                    selected.name,
+                  ]
+                : [
+                    'Workspace',
+                    {
+                      label: 'Vaults & Escrows',
+                      onClick: () => {
+                        setSelected(null)
+                        setChainState(null)
+                        setError(null)
+                        setNotice(null)
+                      },
+                    },
+                    selected.name,
+                  ]
+            }
+          />
           <div className="flex items-center gap-2">
             {selected.status === 'deployed' && (
               <button

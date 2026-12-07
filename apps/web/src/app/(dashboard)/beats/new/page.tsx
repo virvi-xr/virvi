@@ -14,7 +14,7 @@ export default function NewBeatPage() {
     <Suspense fallback={<Skeleton />}>
       <div className="mx-auto max-w-3xl">
         {/* Above the gate, so the page keeps its title while BEATs are closed or not set up */}
-        <PageHeader crumbs={[{ label: 'BEATs', href: '/beats' }, 'New BEAT']} title="New BEAT"
+        <PageHeader crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: 'BEATs', href: '/rewards?tab=beats' }, 'New BEAT']} title="New BEAT"
           subtitle="Visitors who stay long enough claim one, and it's sent to their wallet." />
         <BeatsGate>{(a) => <NewBeat availability={a} />}</BeatsGate>
       </div>

@@ -1985,7 +1985,7 @@ export default function SceneEditorPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Scenes', href: '/scenes' }, scene.name]}
+        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, scene.name]}
         title={
           <span className="flex items-center gap-3">
             {scene.thumbnailUrl && (

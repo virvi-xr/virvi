@@ -532,7 +532,7 @@ function DeployContent() {
   return (
     <div className="mx-auto max-w-7xl space-y-8">
       <PageHeader
-        crumbs={['Workspace', 'Sync']}
+        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Sync & Worlds']}
         title="Sync"
         subtitle="Publish your scenes to their worlds."
       />

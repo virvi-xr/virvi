@@ -1,12 +1,12 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import jsQR from 'jsqr'
 import type { PublicBeat } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { scanOutcome, SAME_CODE_MS, type ScanTone } from '@/lib/beat-scan'
+import { Breadcrumbs } from '@/components/ui'
 
 const TONE: Record<ScanTone, string> = {
   ok: 'border-emerald-500 bg-emerald-950 text-emerald-100',
@@ -105,8 +105,8 @@ export default function ScanAttendees() {
   return (
     <div className="mx-auto max-w-md space-y-4">
       <div>
-        <Link href={`/beats/_/?id=${encodeURIComponent(beatId)}`} className="text-sm text-blue-300 underline underline-offset-2">Back to the BEAT</Link>
-        <h1 className="mt-2 text-xl font-semibold text-white">Scan attendees</h1>
+        <Breadcrumbs crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: beat ? beat.name : 'BEAT', href: `/beats/_/?id=${encodeURIComponent(beatId)}` }, 'Scan']} />
+        <h1 className="text-xl font-semibold text-white">Scan attendees</h1>
         <p className="text-sm text-gray-400">{beat ? beat.name : loadError ?? 'Loading…'}</p>
       </div>
       <p className="text-sm text-gray-300">Ask each attendee to show their wallet address as a QR code (in their wallet app, under Receive), or, without a wallet, their BEAT pass from virvi.io. Each scan claims their BEAT, and it&apos;s sent like any other.</p>

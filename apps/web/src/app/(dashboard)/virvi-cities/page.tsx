@@ -54,7 +54,7 @@ function VirviCitiesContent() {
   return (
     <div className="mx-auto max-w-6xl space-y-10">
       <PageHeader
-        crumbs={['Portal', 'Virvi City']}
+        crumbs={['Workspace', 'Virvi City']}
         title="Cities"
         subtitle="Multi-platform worlds run by Virvi — tour live spaces or book a venue slot without buying land."
         actions={

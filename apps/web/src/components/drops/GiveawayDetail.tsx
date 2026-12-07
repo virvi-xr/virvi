@@ -74,7 +74,7 @@ export function GiveawayDetail({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Rewards', { label: 'Drops', href: prefix ? `${prefix}/drops` : '/rewards?tab=drops' }, g.name]}
+        crumbs={['Workspace', { label: 'Rewards', href: prefix ? `${prefix}/drops` : '/rewards' }, { label: 'Drops', href: prefix ? `${prefix}/drops` : '/rewards?tab=drops' }, g.name]}
         title={g.name}
         subtitle={g.chain === 'polygon-amoy' ? <Badge tone="violet">{TEST_BADGE}</Badge> : undefined}
       />

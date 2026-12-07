@@ -46,7 +46,7 @@ function AnalyticsContent() {
   if (failed) {
     return (
       <div className="mx-auto max-w-7xl">
-        <PageHeader crumbs={['Tools', 'Analytics']} title="Analytics" />
+        <PageHeader crumbs={['Workspace', 'Analytics']} title="Analytics" />
         <p className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm text-gray-400" role="alert">
           Couldn&apos;t load your scenes —{' '}
           <button type="button" onClick={load} className="text-blue-400 hover:text-blue-300 underline underline-offset-2">Retry</button>

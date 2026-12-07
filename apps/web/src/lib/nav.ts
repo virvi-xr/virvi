@@ -41,6 +41,7 @@ const SPACES_TABS: PillarTab[] = [
 
 const EVENTS_TABS: PillarTab[] = [
   { label: 'Events', href: '/events' },
+  { label: 'Discover', href: '/events?tab=discover' },
   { label: 'Live Console', href: '/command-center' },
   { label: 'Streaming', href: '/streaming' },
 ]

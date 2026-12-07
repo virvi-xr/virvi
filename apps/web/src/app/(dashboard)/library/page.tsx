@@ -80,24 +80,22 @@ function LibraryContent() {
         className="no-scrollbar -mx-1 mb-6 flex gap-1 overflow-x-auto border-b border-gray-800 px-1"
       >
         {([
-          ['mine', 'My Library'],
-          ['catalog', 'Catalog'],
-        ] as const).map(([tab, label], i) => {
-          const active = route.tab === tab
-          return (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              tabIndex={rovingTabIndex(active, i, true)}
-              onClick={() => goTab(tab)}
-              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${active ? 'border-accent text-white' : 'border-transparent text-gray-400 hover:text-white'}`}
-            >
-              {label}
-            </button>
-          )
-        })}
+          { key: 'mine', label: 'My Library', active: route.tab === 'mine', onClick: () => goTab('mine') },
+          { key: 'packs', label: 'Asset Packs', active: route.tab === 'catalog' && route.source === 'packs', onClick: () => goSource('packs') },
+          { key: 'community', label: 'Community', active: route.tab === 'catalog' && route.source === 'community', onClick: () => goSource('community') },
+        ] as const).map((t, i) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={t.active}
+            tabIndex={rovingTabIndex(t.active, i, true)}
+            onClick={t.onClick}
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${t.active ? 'border-accent text-white' : 'border-transparent text-gray-400 hover:text-white'}`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
       {route.tab === 'mine' ? (

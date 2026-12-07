@@ -50,7 +50,7 @@ function PublishContent() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-2xl space-y-6">
-        <PageHeader crumbs={['Tools', 'Publish']} title="Publish" />
+        <PageHeader crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Publish']} title="Publish" />
         <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{loadError}</p>
         <Link href="/sync" className="text-sm text-blue-400 hover:text-blue-300">Open Sync</Link>
       </div>
@@ -66,7 +66,7 @@ function PublishContent() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <PageHeader crumbs={['Tools', 'Publish']} title={copy.place} subtitle={copy.subtitle} />
+      <PageHeader crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Publish']} title={copy.place} subtitle={copy.subtitle} />
 
       <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
         {live ? (

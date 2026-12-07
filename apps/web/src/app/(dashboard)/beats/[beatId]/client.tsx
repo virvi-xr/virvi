@@ -204,7 +204,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader crumbs={[{ label: 'BEATs', href: '/beats' }, beat.name]} title={<span ref={titleRef} tabIndex={-1} className="outline-none">{beat.name}</span>}
+      <PageHeader crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: 'BEATs', href: '/rewards?tab=beats' }, beat.name]} title={<span ref={titleRef} tabIndex={-1} className="outline-none">{beat.name}</span>}
         subtitle={<BeatBadges status={beat.status} test={beat.test} />}
         actions={mode.kind === 'view' && actions.length > 0 ? (
           <div className="flex flex-wrap gap-2">

@@ -75,7 +75,7 @@ function StudioContent() {
     <div className="mx-auto max-w-7xl">
       <StudioTabs active={tab} />
       <PageHeader
-        crumbs={['Studio', title]}
+        crumbs={['Workspace', 'Design Studio']}
         title={title}
         count={lists ? countLabel(lists.mine.length) : undefined}
         subtitle={usage ? usageLine(usage) : 'Design Decentraland wearables, emotes, buildings and decor with an agent.'}

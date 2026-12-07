@@ -163,7 +163,7 @@ export default function StudioDesignPage() {
   if (missing) {
     return (
       <div className="mx-auto max-w-7xl">
-        <PageHeader crumbs={[{ label: 'Design Studio', href: '/studio' }, 'Not found']} title="Design not found" />
+        <PageHeader crumbs={['Workspace', { label: 'Design Studio', href: '/studio' }, 'Not found']} title="Design not found" />
         <p className="text-gray-400">This design doesn’t exist, or you’re not on it. <Link href="/studio" className="text-blue-300 underline">Back to your designs</Link></p>
       </div>
     )
@@ -176,7 +176,7 @@ export default function StudioDesignPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={detail.support ? [{ label: 'Studio admin', href: '/admin/studio' }, d.name] : [{ label: designTabTitle(designChoice(d)), href: `/studio?kind=${designChoice(d)}` }, d.name]}
+        crumbs={detail.support ? ['System', { label: 'Admin', href: '/admin' }, { label: 'Studio', href: '/admin/studio' }, d.name] : ['Workspace', { label: 'Design Studio', href: '/studio' }, d.name]}
         title={d.name}
         subtitle={<span className="flex flex-wrap items-center gap-2">{designKindLabel(d)} <Badge tone={badge.tone}>{badge.label}</Badge></span>}
         actions={(controls.people || controls.designMenu) ? (
