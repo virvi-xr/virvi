@@ -26,7 +26,7 @@ export default async function beatContractsRoutes(app: FastifyInstance) {
 
   const requireFullAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
       return reply.status(403).send({
         error: 'account_required',
         message: 'Sign in with a full Virvi account to connect custom attendance token contracts.',

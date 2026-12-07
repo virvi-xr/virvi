@@ -205,8 +205,20 @@ function checkParcels(location: Extract<ImportLocation, { kind: 'parcels' }>): v
 const reload = async (id: string) => (await db.query.sceneImports.findFirst({ where: eq(sceneImports.id, id) }))!
 
 export default async function importRoutes(app: FastifyInstance) {
+  /** Scene zip uploads, build logs, and deploys require a dashboard session (account or trial), never API keys or passes. */
+  const requireDashboardSession = async (request: FastifyRequest, reply: FastifyReply) => {
+    const u = request.user
+    if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  }
+
   // The upload: the zip's bytes, whatever type the browser says (readSceneZip decides)
   await app.register(async (upload) => {
+    upload.addHook('onSend', async (_request, reply, payload) => {
+      if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+      return payload
+    })
     upload.removeAllContentTypeParsers()
     upload.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: SCENE_IMPORT_MAX_BYTES }, (_req, body, done) => done(null, body))
     // At most IMPORT_CONCURRENCY uploads at once (import-work.ts); the slot goes back when the handler ends
@@ -228,7 +240,7 @@ export default async function importRoutes(app: FastifyInstance) {
       error: 'upload_too_slow', message: UPLOAD_TOO_SLOW,
     })
     upload.post('/api/imports', {
-      onRequest: [authenticate, trialGate, buildsGate, slot], bodyLimit: SCENE_IMPORT_MAX_BYTES, config: { trial: true },
+      onRequest: [authenticate, requireDashboardSession, trialGate, buildsGate, slot], bodyLimit: SCENE_IMPORT_MAX_BYTES, config: { trial: true },
     }, async (request, reply) => handle(reply, async () => {
       try {
         return await uploadImport(request, reply)
@@ -325,6 +337,7 @@ export default async function importRoutes(app: FastifyInstance) {
 
   await app.register(async (reads) => {
     reads.addHook('preHandler', authenticate)
+    reads.addHook('preHandler', requireDashboardSession)
     reads.addHook('onSend', async (_request, reply, payload) => {
       reply.header('Cache-Control', 'private, no-store')
       return payload

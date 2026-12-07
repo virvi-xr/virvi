@@ -27,6 +27,13 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     return payload
   })
 
+  const requireAccountSession = async (request: { user?: { id?: string; kind?: string; guest?: boolean; trial?: boolean; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string } }, reply: FastifyReply) => {
+    const u = request.user
+    if (!u?.id || u.kind !== 'account' || u.guest || u.trial || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  }
+
   app.get<{ Querystring: { platform?: string; q?: string; live?: string; from?: string; to?: string } }>('/api/external-events', async (request) => {
     const now = new Date()
     const { platform, q, live } = request.query
@@ -73,7 +80,7 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     }
   })
 
-  app.post<{ Body: { url?: unknown; name?: unknown; platform?: unknown } }>('/api/event-feeds', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
+  app.post<{ Body: { url?: unknown; name?: unknown; platform?: unknown } }>('/api/event-feeds', { preHandler: [requireAccountSession], config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (request, reply) => {
     const raw = typeof request.body?.url === 'string' ? request.body.url.trim().replace(/^webcal:\/\//i, 'https://') : ''
     let validUrl = false
     if (/^https:\/\/\S+$/.test(raw) && raw.length <= 1000 && !/[\x00-\x1f\x7f]/.test(raw)) {
@@ -118,7 +125,7 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     return { feed: { id: feed.id, public: feed.public } }
   })
 
-  app.delete<{ Params: { id: string } }>('/api/event-feeds/:id', async (request, reply) => {
+  app.delete<{ Params: { id: string } }>('/api/event-feeds/:id', { preHandler: [requireAccountSession] }, async (request, reply) => {
     if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     const [feed] = await db.select().from(eventFeeds).where(eq(eventFeeds.id, request.params.id))
     if (!feed || (feed.addedBy !== request.user.id && !(await isAdminRequest(request)))) return reply.status(404).send({ error: 'not_found' })
@@ -155,11 +162,11 @@ export default async function externalEventRoutes(app: FastifyInstance) {
   })
 
   // ── Publishing to Decentraland (LIV-90 part 3): prepared here, signed in the browser, forwarded here ──
-  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/decentraland', async (request, reply) => {
+  app.get<{ Params: { eventId: string } }>('/api/events/:eventId/decentraland', { preHandler: [requireAccountSession] }, async (request, reply) => {
     if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
     try { return await prepareDclPublish(request.user, request.params.eventId) } catch (e) { return fail(reply, e) }
   })
-  app.post<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { preHandler: [requireAccountSession], config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
     try { return reply.status(201).send({ published: await publishToDcl(request.user, request.params.eventId, request.body?.headers) }) } catch (e) { return fail(reply, e) }
   })
