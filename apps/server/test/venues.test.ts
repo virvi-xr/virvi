@@ -475,5 +475,18 @@ describe('/api/venues', () => {
     expect((await app.inject({ method: 'POST', url: '/api/venues/bookings/not-a-uuid/cancel', headers: as(s.admin) })).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/not-a-uuid/grants', headers: as(s.admin) })).statusCode).toBe(404)
     expect((await app.inject({ method: 'DELETE', url: '/api/venues/grants/not-a-uuid', headers: as(s.admin) })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'POST', url: '/api/venues', headers: as(s.admin), payload: { sceneId: 'not-a-uuid', name: 'Bad' } })).statusCode).toBe(400)
+  })
+
+  it('rejects API keys and sets private, no-store on venue routes', async () => {
+    const s = await venueSetup()
+    const listRes = await app.inject({ method: 'GET', url: '/api/venues', headers: as(s.admin) })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const apiHeaders = { authorization: `Bearer ${tokenFor(s.admin, { viaApiKey: true })}` }
+    expect((await app.inject({ method: 'GET', url: '/api/venues', headers: apiHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/venues/bookings/mine', headers: apiHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/venues/${s.venue.id}/book`, headers: apiHeaders, payload: {} })).statusCode).toBe(403)
   })
 })

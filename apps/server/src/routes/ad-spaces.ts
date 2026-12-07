@@ -19,6 +19,18 @@ type Resolved = { status: number; error: string } | { originalId: string; space:
 export default async function adSpacesRoutes(app: FastifyInstance) {
   // No `scenePass` config: in-world passes (Hyperfy, AR, scene) are refused by default.
   app.addHook('preHandler', authenticate)
+  app.addHook('preHandler', async (request, reply) => {
+    const u = request.user
+    if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+      return reply.status(403).send({
+        error: 'api_key_not_allowed',
+        message: 'Ad space management requires a signed-in dashboard session',
+      })
+    }
+  })
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   /** The element's original (booking clones resolve to it), after a full-access check on its scene. */
   async function resolve(request: { user: Parameters<typeof actorFromClaims>[0] }, elementId: string): Promise<Resolved> {

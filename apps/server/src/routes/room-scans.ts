@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, count, desc, eq } from 'drizzle-orm'
 import { layoutFootprint, validateLayout } from '@virvixr/shared'
 import { config } from '../config.js'
@@ -57,11 +57,30 @@ export async function saveRoomScan(userId: string, name: unknown, layout: unknow
   return { status: 201, scan }
 }
 
+async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'Room scans require a signed-in dashboard session',
+    })
+  }
+}
+
+async function rejectApiKey(request: FastifyRequest, reply: FastifyReply) {
+  if (request.user?.viaApiKey || request.user?.readOnlyKey) {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'Uploading room scans requires a headset or signed-in session',
+    })
+  }
+}
+
 export default async function roomScanRoutes(app: FastifyInstance) {
   // The headset's pass is bound to its space's scene, so the resolver accepts the pass's own scene.
   app.post<{ Body: { name?: unknown; layout?: unknown } }>(
     '/api/ar/room-scans',
-    { bodyLimit: ROOM_SCAN_BODY_LIMIT, preHandler: [authenticate], config: { scenePass: { ar: true, sceneFrom: boundScene }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { bodyLimit: ROOM_SCAN_BODY_LIMIT, preHandler: [authenticate, rejectApiKey], config: { scenePass: { ar: true, sceneFrom: boundScene }, rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { name, layout } = request.body ?? {}
       if (typeof name !== 'string' || name.length < 1 || name.length > 120) {
@@ -93,7 +112,7 @@ export default async function roomScanRoutes(app: FastifyInstance) {
     },
   )
 
-  app.get('/api/room-scans', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
+  app.get('/api/room-scans', { preHandler: [authenticate, requireDashboardSession], config: { trial: true } }, async (request, reply) => {
     const rows = await db.select().from(roomScans).where(eq(roomScans.userId, request.user.id)).orderBy(desc(roomScans.createdAt), desc(roomScans.id))
     return reply.header('Cache-Control', 'private, no-store').send({
       scans: rows.map((s) => ({
@@ -108,14 +127,14 @@ export default async function roomScanRoutes(app: FastifyInstance) {
     })
   })
 
-  app.get<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
+  app.get<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate, requireDashboardSession], config: { trial: true } }, async (request, reply) => {
     if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     const [scan] = await db.select().from(roomScans).where(and(eq(roomScans.id, request.params.id), eq(roomScans.userId, request.user.id)))
     if (!scan) return reply.status(404).send({ error: 'not_found' })
     return reply.header('Cache-Control', 'private, no-store').send({ scan })
   })
 
-  app.delete<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate], config: { trial: true } }, async (request, reply) => {
+  app.delete<{ Params: { id: string } }>('/api/room-scans/:id', { preHandler: [authenticate, requireDashboardSession], config: { trial: true } }, async (request, reply) => {
     if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     const deleted = await db
       .delete(roomScans)

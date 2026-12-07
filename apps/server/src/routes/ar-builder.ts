@@ -17,12 +17,21 @@ const asVec3 = (v: unknown, ok: (n: number) => boolean = () => true): Vec3 | nul
   return o && typeof o === 'object' && isNum(o.x) && isNum(o.y) && isNum(o.z) && ok(o.x) && ok(o.y) && ok(o.z) ? { x: o.x, y: o.y, z: o.z } : null
 }
 
+async function rejectApiKey(request: FastifyRequest, reply: FastifyReply) {
+  if (request.user?.viaApiKey || request.user?.readOnlyKey) {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'AR builder updates require a headset or signed-in session',
+    })
+  }
+}
+
 /** The builder's saves: ring alignments and "Just this place" adjustments. The headset may do both (`ar: true`). */
 export default async function arBuilderRoutes(app: FastifyInstance) {
   app.addHook('onSend', async (_request, reply) => {
     if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
   })
-  const cfg = (sceneFrom: SceneFrom) => ({ preHandler: [authenticate], config: { scenePass: { sceneFrom, ar: true as const } } })
+  const cfg = (sceneFrom: SceneFrom) => ({ preHandler: [authenticate, rejectApiKey], config: { scenePass: { sceneFrom, ar: true as const } } })
 
   async function guard(request: FastifyRequest, reply: FastifyReply, sceneFrom: SceneFrom) {
     const sceneId = await sceneFrom(request)

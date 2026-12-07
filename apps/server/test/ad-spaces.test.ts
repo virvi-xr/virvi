@@ -247,4 +247,20 @@ describe('owner ad space API', () => {
     expect((await call(editor, 'GET', `/api/ad-spaces/${el.id}/report`)).statusCode).toBe(403)
     expect((await call(await createUser(), 'GET', `/api/ad-spaces/${el.id}/report`)).statusCode).toBe(403)
   })
+
+  it('rejects API keys and sets private, no-store on ad-space routes', async () => {
+    const { owner, el } = await seed()
+    const ok = await call(owner, 'GET', `/api/ad-spaces/${el.id}`)
+    expect(ok.statusCode).toBe(200)
+    expect(ok.headers['cache-control']).toBe('private, no-store')
+
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const getRes = await call(owner, 'GET', `/api/ad-spaces/${el.id}`, undefined, extra)
+      expect(getRes.statusCode).toBe(403)
+      expect(getRes.json().error).toBe('api_key_not_allowed')
+
+      const putRes = await call(owner, 'PUT', `/api/ad-spaces/${el.id}/content`, { content: 'all' }, extra)
+      expect(putRes.statusCode).toBe(403)
+    }
+  })
 })

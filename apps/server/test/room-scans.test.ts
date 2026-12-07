@@ -197,4 +197,16 @@ describe('room scans', () => {
     expect(kept.scanId).toBeNull()
     expect(kept.glbUrl).toBe('u')
   })
+
+  it('rejects API keys on room-scan listing, reading, deletion, and upload', async () => {
+    const a = await createUser()
+    const { scan } = (await upload((await headset(a)).pass, { name: 'mine', layout: layout() })).json()
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const headers = bearer(tokenFor(a, extra))
+      expect((await app.inject({ method: 'GET', url: '/api/room-scans', headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'GET', url: `/api/room-scans/${scan.id}`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'DELETE', url: `/api/room-scans/${scan.id}`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: '/api/ar/room-scans', headers, payload: { name: 'x', layout: layout() } })).statusCode).toBe(403)
+    }
+  })
 })

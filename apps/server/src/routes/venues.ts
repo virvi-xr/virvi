@@ -32,6 +32,18 @@ function fail(reply: FastifyReply, err: unknown) {
 
 export default async function venueRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('preHandler', async (request, reply) => {
+    const u = request.user
+    if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+      return reply.status(403).send({
+        error: 'api_key_not_allowed',
+        message: 'Venue and booking management requires a signed-in dashboard session',
+      })
+    }
+  })
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
 
   const actorOf = (request: { user: any }) => actorFromClaims(request.user)
 
@@ -67,7 +79,9 @@ export default async function venueRoutes(app: FastifyInstance) {
 
   app.post<{ Body: Record<string, any> }>('/api/venues', async (request, reply) => {
     try {
-      if (!(await canManageScene(request, request.body?.sceneId))) return reply.status(403).send({ error: 'Forbidden' })
+      const sceneId = request.body?.sceneId
+      if (typeof sceneId !== 'string' || !isUuid(sceneId)) return reply.status(400).send({ error: 'Invalid sceneId' })
+      if (!(await canManageScene(request, sceneId))) return reply.status(403).send({ error: 'Forbidden' })
       return reply.status(201).send({ venue: await createVenue(request.body as CreateVenueInput) })
     } catch (err) {
       return fail(reply, err)

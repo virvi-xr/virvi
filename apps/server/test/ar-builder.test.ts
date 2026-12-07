@@ -160,4 +160,19 @@ describe('AR builder: alignment saves and per-space adjustments', () => {
     expect((await pose({}, as(viewer))).statusCode).toBe(403)
     expect((await adjust(spaceId, instanceId, as(viewer))).statusCode).toBe(403)
   })
+
+  it('rejects API keys on AR builder pose and adjustment saves', async () => {
+    const apiHeaders = { authorization: `Bearer ${tokenFor(owner, { viaApiKey: true })}` }
+    const poseRes = await pose({}, apiHeaders)
+    expect(poseRes.statusCode).toBe(403)
+    expect(poseRes.json().error).toBe('api_key_not_allowed')
+
+    const adjRes = await adjust(spaceId, instanceId, apiHeaders)
+    expect(adjRes.statusCode).toBe(403)
+    expect(adjRes.json().error).toBe('api_key_not_allowed')
+
+    const delRes = await app.inject({ method: 'DELETE', url: `/api/ar/spaces/${spaceId}/adjustments/${instanceId}`, headers: apiHeaders })
+    expect(delRes.statusCode).toBe(403)
+    expect(delRes.json().error).toBe('api_key_not_allowed')
+  })
 })
