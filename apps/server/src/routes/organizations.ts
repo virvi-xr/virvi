@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { eq, and, count, inArray, isNull, sql } from 'drizzle-orm'
 import crypto from 'node:crypto'
 import { db } from '../db/connection.js'
@@ -24,11 +24,20 @@ export default async function organizationRoutes(app: FastifyInstance) {
     if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
     return payload
   })
+
+  const requireInteractiveAccount = async (request: FastifyRequest, reply: FastifyReply) => {
+    const u = request.user
+    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+      return reply.status(403).send({ error: 'account_required', message: 'Sign in with a full interactive Virvi account to manage organizations.' })
+    }
+  }
+  const pre = { preHandler: [authenticate, requireInteractiveAccount] }
+
   // ── GET /api/orgs — list user's organizations ───────────────────────────
 
   // Flat, as Settings → Your Organizations reads it (LIV-93): the org, your role in it, how many members it has, and
   // whether it's your active one.
-  app.get('/api/orgs', { preHandler: [authenticate] }, async (request) => {
+  app.get('/api/orgs', pre, async (request) => {
     const rows = await db
       .select({
         id: organizations.id,
@@ -56,7 +65,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { name?: unknown; slug?: unknown } }>(
     '/api/orgs',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
     async (request, reply) => {
       const body = (request.body ?? {}) as { name?: unknown; slug?: unknown }
       if (typeof body.name !== 'string') return reply.status(400).send({ error: 'name is required' })
@@ -126,7 +135,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { orgId: string }; Body: { name?: unknown; logoUrl?: unknown } }>(
     '/api/orgs/:orgId',
-    { preHandler: [authenticate] },
+    pre,
     async (request, reply) => {
       const { orgId } = request.params
       const membership = await getOrgMembership(request.user.id, orgId)
@@ -168,7 +177,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { orgId: string } }>(
     '/api/orgs/:orgId/members',
-    { preHandler: [authenticate] },
+    pre,
     async (request, reply) => {
       const { orgId } = request.params
       const membership = await getOrgMembership(request.user.id, orgId)
@@ -201,7 +210,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { orgId: string }; Body: { email?: unknown; role?: unknown } }>(
     '/api/orgs/:orgId/invites',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
     async (request, reply) => {
       const { orgId } = request.params
       const body = (request.body ?? {}) as { email?: unknown; role?: unknown }
@@ -253,7 +262,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { token?: unknown } }>(
     '/api/orgs/accept-invite',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
+    { preHandler: [authenticate, requireInteractiveAccount], config: { rateLimit: { max: 20, timeWindow: '15 minutes' } } },
     async (request, reply) => {
       const body = (request.body ?? {}) as { token?: unknown }
       const token = typeof body.token === 'string' ? body.token.trim() : ''
@@ -302,7 +311,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { orgId: string } }>(
     '/api/orgs/:orgId/active',
-    { preHandler: [authenticate] },
+    pre,
     async (request, reply) => {
       const { orgId } = request.params
       const membership = await getOrgMembership(request.user.id, orgId)
@@ -317,7 +326,7 @@ export default async function organizationRoutes(app: FastifyInstance) {
 
   app.delete<{ Params: { orgId: string; userId: string } }>(
     '/api/orgs/:orgId/members/:userId',
-    { preHandler: [authenticate] },
+    pre,
     async (request, reply) => {
       const { orgId, userId } = request.params
 

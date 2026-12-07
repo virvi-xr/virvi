@@ -406,5 +406,22 @@ describe('webhooks', () => {
     const [after] = await db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, delRow.id))
     expect(after.lastError).toMatch(/https:\/\//)
     expect(got).toHaveLength(0)
+
+    // API keys (full and read-only) cannot list, register, or delete security/event webhooks
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const tok = tokenFor(u, extra)
+      const listBlocked = await app.inject({ method: 'GET', url: '/api/webhooks', headers: { authorization: `Bearer ${tok}` } })
+      expect(listBlocked.statusCode).toBe(403)
+      expect(listBlocked.json().error).toBe('account_required')
+
+      const createBlocked = await app.inject({
+        method: 'POST',
+        url: '/api/webhooks',
+        headers: { authorization: `Bearer ${tok}` },
+        payload: { url, events: ['proof.recovery_initiated'] },
+      })
+      expect(createBlocked.statusCode).toBe(403)
+      expect(createBlocked.json().error).toBe('account_required')
+    }
   })
 })

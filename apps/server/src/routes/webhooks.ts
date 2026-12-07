@@ -13,7 +13,9 @@ export default async function webhookRoutes(app: FastifyInstance) {
 
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest) return reply.status(403).send({ error: 'account_required' })
+    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+      return reply.status(403).send({ error: 'account_required' })
+    }
   }
   const pre = { preHandler: [authenticate, guard] }
   const preWrite = { preHandler: [authenticate, guard], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } }

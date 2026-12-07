@@ -107,7 +107,7 @@ async function requireInteractiveAccount(request: FastifyRequest, reply: Fastify
   await authenticate(request, reply)
   if (reply.sent) return
   const u = request.user
-  if (!u || u.kind !== 'account' || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+  if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
     return reply.status(403).send({
       error: 'account_session_required',
       message: 'Virvi Proof identity management requires an interactive Virvi account session',

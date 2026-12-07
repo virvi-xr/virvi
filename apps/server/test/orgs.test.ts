@@ -187,5 +187,22 @@ describe('org roles', () => {
     const membersRes = await app.inject({ method: 'GET', url: `/api/orgs/${s.org.id}/members`, headers: as(s.owner) })
     expect(membersRes.statusCode).toBe(200)
     expect(membersRes.headers['cache-control']).toBe('private, no-store')
+
+    // API keys (full and read-only) cannot manage or read org memberships / invites
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const headers = { authorization: `Bearer ${tokenFor(s.owner, extra)}` }
+      const blockedList = await app.inject({ method: 'GET', url: `/api/orgs/${s.org.id}/members`, headers })
+      expect(blockedList.statusCode).toBe(403)
+      expect(blockedList.json().error).toBe('account_required')
+
+      const blockedInvite = await app.inject({
+        method: 'POST',
+        url: `/api/orgs/${s.org.id}/invites`,
+        headers,
+        payload: { email: 'attacker@example.com', role: 'admin' },
+      })
+      expect(blockedInvite.statusCode).toBe(403)
+      expect(blockedInvite.json().error).toBe('account_required')
+    }
   })
 })
