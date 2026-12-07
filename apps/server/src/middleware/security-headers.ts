@@ -76,6 +76,8 @@ function matchesSegmentPrefix(pathname: string, prefix: string): boolean {
 /** True for endpoints that serve API JSON, uploads, or machine protocols rather than web HTML. */
 export function isStrictApiPath(pathname: string): boolean {
   if (matchesSegmentPrefix(pathname, '/api/docs')) return false
+  // Next.js OAuth consent page is an HTML web route; /oauth/token and /oauth/register stay strict API.
+  if (matchesSegmentPrefix(pathname, '/oauth/authorize')) return false
   return (
     matchesSegmentPrefix(pathname, '/api') ||
     matchesSegmentPrefix(pathname, '/hook') ||

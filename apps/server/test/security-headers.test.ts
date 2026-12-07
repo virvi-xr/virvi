@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { readdirSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { testApp } from './helpers/factories.js'
 import { config } from '../src/config.js'
 import {
@@ -41,6 +44,41 @@ describe('global HTTP security headers', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff')
     expect(res.headers['x-frame-options']).toBe('DENY')
     expect(res.headers['content-security-policy']).toBe(WEB_CSP_HTTP)
+  })
+
+  it('uses web CSP and no-referrer on OAuth consent page (/oauth/authorize) while keeping API CSP on /oauth/token', async () => {
+    const consentRes = await app.inject({ method: 'GET', url: '/oauth/authorize/?response_type=code&client_id=test' })
+    expect(consentRes.headers['content-security-policy']).toBe(WEB_CSP_HTTP)
+    expect(consentRes.headers['referrer-policy']).toBe('no-referrer')
+    expect(consentRes.headers['x-frame-options']).toBe('DENY')
+
+    const tokenRes = await app.inject({ method: 'POST', url: '/oauth/token', payload: {} })
+    expect(tokenRes.headers['content-security-policy']).toBe(API_CSP)
+  })
+
+  it('never applies strict API CSP to any Next.js web route in apps/web/src/app', () => {
+    const webAppDir = join(dirname(fileURLToPath(import.meta.url)), '../../web/src/app')
+    const routes: string[] = []
+    const walk = (dir: string, segments: string[]) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          // Route groups like (dashboard) do not appear in the public URL path
+          const next = /^\(.+\)$/.test(entry.name)
+            ? segments
+            : [...segments, entry.name.replace(/^\[.+\]$/, 'sample')]
+          walk(join(dir, entry.name), next)
+        } else if (entry.name === 'page.tsx') {
+          routes.push('/' + segments.join('/'))
+        }
+      }
+    }
+    walk(webAppDir, [])
+    expect(routes.length).toBeGreaterThan(20)
+    expect(routes).toContain('/oauth/authorize')
+    for (const route of routes) {
+      expect(isStrictApiPath(route), `Web route ${route} must not receive API_CSP`).toBe(false)
+      expect(isStrictApiPath(`${route}/`), `Web route ${route}/ must not receive API_CSP`).toBe(false)
+    }
   })
 
   it('uses web CSP on non-API routes and 404 responses', async () => {
@@ -101,6 +139,9 @@ describe('global HTTP security headers', () => {
     expect(isStrictApiPath('/api/v1/scenes')).toBe(true)
     expect(isStrictApiPath('/hook/register')).toBe(true)
     expect(isStrictApiPath('/oauth/token')).toBe(true)
+    expect(isStrictApiPath('/oauth/register')).toBe(true)
+    expect(isStrictApiPath('/oauth/authorize')).toBe(false)
+    expect(isStrictApiPath('/oauth/authorize/')).toBe(false)
     expect(isStrictApiPath('/mcp')).toBe(true)
     expect(isStrictApiPath('/metrics')).toBe(true)
     expect(isStrictApiPath('/uploads/avatar.svg')).toBe(true)
