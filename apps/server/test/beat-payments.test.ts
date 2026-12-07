@@ -656,5 +656,16 @@ describe('BEAT payments (LIV-11)', () => {
       await webhook('checkout.session.completed', session(pay.id))
       expect((await beatOf(b.id))).toMatchObject({ status: 'paid', tokenId: 1 })
     })
+
+    it('rejects API keys on BEAT checkout and cap routes and sets Cache-Control: private, no-store', async () => {
+      const b = await seed()
+      const apiHeaders = { authorization: `Bearer ${tokenFor(host, { viaApiKey: true })}` }
+      const co = await app.inject({ method: 'POST', url: `/api/beats/${b.id}/checkout`, headers: apiHeaders, payload: { method: 'card' } })
+      expect([co.statusCode, co.json().error]).toEqual([403, 'account_required'])
+      expect(co.headers['cache-control']).toBe('private, no-store')
+      const cap = await app.inject({ method: 'POST', url: `/api/beats/${b.id}/cap`, headers: apiHeaders, payload: { cap: 200, method: 'card' } })
+      expect([cap.statusCode, cap.json().error]).toEqual([403, 'account_required'])
+      expect(cap.headers['cache-control']).toBe('private, no-store')
+    })
   })
 })

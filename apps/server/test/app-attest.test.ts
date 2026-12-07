@@ -183,10 +183,18 @@ describe('App Attest', () => {
     })
   })
 
-  it('sets private no-store headers on App Attest challenge responses', async () => {
+  it('sets private no-store headers on App Attest challenge responses and blocks API keys', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/app/attest/challenge', headers: { authorization: `Bearer ${tokenFor(user)}` } })
     expect(res.statusCode).toBe(200)
     expect(res.headers['cache-control']).toBe('private, no-store')
     expect(res.headers['pragma']).toBe('no-cache')
+
+    const apiHeaders = { authorization: `Bearer ${tokenFor(user, { viaApiKey: true })}` }
+    const apiChallenge = await app.inject({ method: 'GET', url: '/api/app/attest/challenge', headers: apiHeaders })
+    expect([apiChallenge.statusCode, apiChallenge.json().error]).toEqual([403, 'account_required'])
+    expect(apiChallenge.headers['cache-control']).toBe('private, no-store')
+    const apiRegister = await app.inject({ method: 'POST', url: '/api/app/attest/register', headers: apiHeaders, payload: {} })
+    expect([apiRegister.statusCode, apiRegister.json().error]).toEqual([403, 'account_required'])
+    expect(apiRegister.headers['cache-control']).toBe('private, no-store')
   })
 })

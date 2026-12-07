@@ -24,6 +24,10 @@ export const mayRunRaffles = async (user: AuthUser, sceneId: string) => hasScope
  */
 export default async function raffleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
 
   const sceneScoped = { config: { scenePass: { sceneFrom: fromParam('sceneId') } } }
   const raffleScoped = { config: { scenePass: { sceneFrom: fromRaffle } } }

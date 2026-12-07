@@ -63,6 +63,12 @@ export default async function beatRoutes(app: FastifyInstance) {
     ) return
     await authenticate(request, reply)
   })
+  app.addHook('onSend', async (request, reply, payload) => {
+    if ((request.user || request.headers.authorization) && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+    return payload
+  })
 
   // The claim page swaps a fresh door code for a 15-minute ticket (LIV-181): public, since the fresh code is the
   // permission; limited per address so codes can't be guessed at speed (they're signed anyway)
@@ -195,7 +201,7 @@ export default async function beatRoutes(app: FastifyInstance) {
 
   const requirePersonalAccount = (request: FastifyRequest, reply: FastifyReply): boolean => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.viaApiKey || u.readOnlyKey || u.guest) {
+    if (u.kind !== 'account' || u.trial || u.via || u.viaApiKey || u.readOnlyKey || u.guest) {
       reply.status(403).send({ error: 'account_required', message: 'Sign in to your Virvi account to do this.' })
       return false
     }
@@ -285,6 +291,7 @@ export default async function beatRoutes(app: FastifyInstance) {
     '/api/beats/:beatId/checkout',
     { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
+    if (!requirePersonalAccount(request, reply)) return reply
     try {
       return reply.send(await checkoutBeat(await caller(request), request.params.beatId, body(request)))
     } catch (e) {
@@ -296,6 +303,7 @@ export default async function beatRoutes(app: FastifyInstance) {
     '/api/beats/:beatId/cap',
     { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
     async (request, reply) => {
+    if (!requirePersonalAccount(request, reply)) return reply
     try {
       return reply.send(await raiseBeatCap(await caller(request), request.params.beatId, body(request)))
     } catch (e) {

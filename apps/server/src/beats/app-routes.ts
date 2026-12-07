@@ -31,6 +31,21 @@ export default async function appBeatRoutes(app: FastifyInstance) {
     if (request.routeOptions.url === SPACE_BEAT_URL && !request.headers.authorization) return
     return authenticate(request, reply)
   })
+  app.addHook('onSend', async (request, reply, payload) => {
+    if ((request.user || request.headers.authorization) && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+    return payload
+  })
+
+  const requireInteractiveSession = (request: FastifyRequest, reply: FastifyReply): boolean => {
+    const u = request.user
+    if (u.kind !== 'account' || u.trial || u.via || u.viaApiKey || u.readOnlyKey || u.guest) {
+      reply.status(403).send({ error: 'account_required', message: 'Sign in with a Virvi account session to register an app device.' })
+      return false
+    }
+    return true
+  }
 
   const body = (request: FastifyRequest) => (request.body && typeof request.body === 'object' ? request.body : {}) as Record<string, unknown>
   const rawBody = (request: FastifyRequest) => (request as { rawBody?: string }).rawBody
@@ -48,17 +63,20 @@ export default async function appBeatRoutes(app: FastifyInstance) {
   app.get(
     '/api/app/attest/challenge',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
-    async (request, reply) =>
-      reply
+    async (request, reply) => {
+      if (!requireInteractiveSession(request, reply)) return reply
+      return reply
         .header('Cache-Control', 'private, no-store')
         .header('Pragma', 'no-cache')
-        .send({ challenge: await issueChallenge(request.user.id) }),
+        .send({ challenge: await issueChallenge(request.user.id) })
+    },
   )
 
   app.post(
     '/api/app/attest/register',
     { config: { rateLimit: { max: 15, timeWindow: '15 minutes' } } },
     async (request, reply) => {
+    if (!requireInteractiveSession(request, reply)) return reply
     try {
       return reply.status(201).send(await registerKey(request.user.id, body(request)))
     } catch (e) {
