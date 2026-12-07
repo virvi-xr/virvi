@@ -342,7 +342,7 @@ async function runningDeploy(destinationId: string, api: Pick<RunApi, 'getDclDes
 }
 
 /** `replaceLive`: overwrite what changed outside Virvi with Virvi's scene (the owner chose it on the World card). */
-export type DeployRequest = { replaceLive?: boolean }
+export type DeployRequest = { replaceLive?: boolean; force?: boolean }
 
 /** Mode virvi: starts a deploy (Virvi signs) and returns its id; a deploy already running is followed instead. */
 export async function deployVirvi(destinationId: string, api: Pick<RunApi, 'deployDclDestination' | 'getDclDestination'>, opts?: DeployRequest): Promise<string> {

@@ -3,7 +3,7 @@
 // browser by an owner or operator, or by Virvi once it is an operator), "Use the live version", signing each deploy
 // yourself again (free), and the optional operator grant.
 import { useEffect, useState } from 'react'
-import { useApi, type DclDeployment, type DclDestination } from '@/lib/api'
+import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus } from '@/lib/api'
 import { canReplaceLive, deploymentStatusLabel, destinationLocation, formatDateTime, modeLabel, replaceLivePrompt, signErrorMessage, statusView } from '@/lib/deploy'
 import { placeLabel, SIGNERS_UNKNOWN_NOTE } from '@/lib/import'
 import { jumpInUrl, progressLines } from '@/lib/wizard/run'
@@ -12,6 +12,7 @@ import { ProgressLines, useShownPhase } from '@/components/wizard/ProgressLines'
 import { useWorldSigning } from './useWorldSigning'
 import { DownloadLiveButton } from './DownloadLiveButton'
 import { DownloadBackupButton } from './DownloadBackupButton'
+import { LiveStatusLine } from './LiveStatusLine'
 import { MapDataLine } from './MapDataLine'
 import { ParcelGrantCard } from './ParcelGrantCard'
 
@@ -28,6 +29,7 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
   const [dest, setDest] = useState(destination)
   const [signers, setSigners] = useState<string[] | null | undefined>(undefined)
   const [mapStale, setMapStale] = useState(false)
+  const [liveStatus, setLiveStatus] = useState<DclLiveStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<null | 'rebase' | 'mode'>(null)
@@ -39,7 +41,7 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
 
   const load = () =>
     api.getDclDestination(dest.id)
-      .then((d) => { setDest(d.destination); setSigners(d.signers); setMapStale(!!d.mapOutOfDate) })
+      .then((d) => { setDest(d.destination); setSigners(d.signers); setMapStale(!!d.mapOutOfDate); setLiveStatus(d.liveStatus ?? null) })
       .catch((err) => setError(signErrorMessage(err, { ...dest, kind: 'parcels' })))
   useEffect(() => { load() }, [dest.id])
 
@@ -79,6 +81,13 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
     onChanged(dest)
     load()
   }
+  const forceRedeploy = async () => {
+    setError(null)
+    setNotice(null)
+    await signing.deploy({ force: true })
+    onChanged(dest)
+    load()
+  }
   // The live scene changed outside Virvi and the owner wants Virvi's scene back there, overwriting it
   const replaceLive = async () => {
     setError(null)
@@ -87,6 +96,8 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
     onChanged(dest)
     load()
   }
+
+  const canForce = !dest.adopted && liveStatus?.codeSource !== 'creator_hub' && (!!dest.lastEntityId || history.length > 0)
 
   return (
     <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
@@ -104,6 +115,8 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       </div>
 
       {status.line && <p className={status.tone === 'danger' ? 'text-red-300' : 'text-yellow-200'}>{status.line}</p>}
+
+      <LiveStatusLine liveStatus={liveStatus} />
 
       <div>
         <p className="text-xs text-gray-500">Last deploy</p>
@@ -129,6 +142,11 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
         <button type="button" onClick={redeploy} disabled={running} className={button}>
           {redeploying ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
         </button>
+        {canForce && (
+          <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
+            Force redeploy
+          </button>
+        )}
         {active && (
           <button type="button" onClick={signEach} disabled={running} className={secondary}>
             {busy === 'mode' ? 'Working…' : 'Sign each deploy myself'}

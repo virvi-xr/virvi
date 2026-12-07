@@ -550,6 +550,31 @@ describe('every deploy path checks first', () => {
     expect((await destRow(dest.id)).adopted).toBe(true)
   })
 
+  it('force: true re-uploads Virvi runtime even when already up to date, and is refused on adopted scenes', async () => {
+    const { user, dest } = await setup()
+    await whenSettled((await startVirviDeploy(dest.id, user.id, { fetch: fetcher })).id)
+    goLive()
+
+    // Normal redeploy has nothing new
+    const noop = await startVirviDeploy(dest.id, user.id, { fetch: fetcher })
+    await whenSettled(noop.id)
+    expect((await depRow(noop.id)).status).toBe('failed')
+    expect(fake.deployed).toHaveLength(1)
+
+    // Force redeploy refreshes runtime files and lands a fresh entity
+    const forced = await startVirviDeploy(dest.id, user.id, { fetch: fetcher, force: true })
+    await whenSettled(forced.id)
+    expect((await depRow(forced.id)).status).toBe('deployed')
+    expect(fake.deployed).toHaveLength(2)
+
+    // Adopted (Creator Hub / imported) destinations refuse force redeploy
+    await db.update(dclWorldDestinations).set({ adopted: true }).where(eq(dclWorldDestinations.id, dest.id))
+    await expect(startVirviDeploy(dest.id, user.id, { fetch: fetcher, force: true })).rejects.toMatchObject({
+      status: 409,
+      code: 'cant_replace_own_code',
+    })
+  })
+
   it('a redeploy after renaming the scene deploys the new title', async () => {
     const { user, dest } = await setup()
     await whenSettled((await startVirviDeploy(dest.id, user.id, { fetch: fetcher })).id)

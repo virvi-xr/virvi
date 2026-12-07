@@ -12,7 +12,7 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(26)
+    expect(DCL_RUNTIME_VERSION).toBe(27)
   })
 
   it('names Virvi items for analytics (v4)', async () => {
@@ -191,6 +191,13 @@ describe('dcl runtime', () => {
     await expect(runtimeFiles(0)).rejects.toThrow()
   })
 
+  it('shims missing console.warn/info/debug/trace onto console.log for third-party bundles (v27)', async () => {
+    const src = Buffer.from((await runtimeFiles(27)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('"2.25.1"')
+    expect(src).toContain('"warn","info","debug","trace"')
+    expect(src).not.toMatch(/console\.warn\(["'`]\[(Virvi|HUD|VirviHttpClient)/)
+  })
+
   it('is @virvixr/dcl 2.25.1: Virvi never calls console.warn, which Decentraland scenes lack (v26)', async () => {
     const src = Buffer.from((await runtimeFiles(26)).get('bin/index.js')!).toString('utf8')
     expect(src).toContain('"2.25.1"')
@@ -200,7 +207,7 @@ describe('dcl runtime', () => {
   })
 
   it('is @virvixr/dcl 2.25.0: one Virvi per scene, Privacy button placement, item update notice (v25)', async () => {
-    const src = Buffer.from((await runtimeFiles()).get('bin/index.js')!).toString('utf8')
+    const src = Buffer.from((await runtimeFiles(25)).get('bin/index.js')!).toString('utf8')
     expect(src).toContain('"2.25.0"')
     expect(src).toContain('__virviSceneRuntime_v1')
     expect(src).toContain('privacyButton')

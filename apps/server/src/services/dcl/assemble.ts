@@ -584,6 +584,9 @@ export async function assembleRedeploy(input: {
   /** LIV-135 part 1: a placements file that differs from the live one is itself a change to deploy (the daily drift
    *  redeploy, redeploy-sweep.ts). Without it a placements-only difference is no change, as the LIV-134 ruling says. */
   placementsDrift?: boolean
+  /** Re-upload Virvi's runtime (or chosen Scene Code bundle) even when the live entity is already on the current version.
+   *  Ignored for adopted / Creator Hub scenes whose code Virvi never replaces. */
+  force?: boolean
 }): Promise<Assembled> {
   const { live } = input
   const have = new Set(live.content.map((c) => c.file.toLowerCase()))
@@ -594,7 +597,8 @@ export async function assembleRedeploy(input: {
   let metadata = live.metadata
   const newFiles = new Map<string, Uint8Array>(got)
   // Only a scene Virvi built (it carries the `virvi` block) gets Virvi's runtime; anything else is the owner's code.
-  const upgrade = !input.adopted && !!live.metadata.virvi && live.metadata.virvi.runtime < DCL_RUNTIME_VERSION
+  const forced = !!input.force && !input.adopted && !!live.metadata.virvi
+  const upgrade = !input.adopted && !!live.metadata.virvi && (live.metadata.virvi.runtime < DCL_RUNTIME_VERSION || forced)
   if (upgrade) {
     for (const [file, bytes] of await runtimeFiles()) {
       existing = existing.filter((c) => c.file !== file)

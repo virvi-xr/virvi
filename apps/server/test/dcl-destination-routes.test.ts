@@ -274,6 +274,50 @@ describe('World destination routes', () => {
       expect((await req('GET', '/api/dcl/destinations/not-a-uuid')).statusCode).toBe(404)
     })
 
+    it('reports liveStatus (virvi_runtime behind vs creator_hub) and heals adopted when tracking the live entity', async () => {
+      const { scene } = await createScene(user)
+      const dest = await insertDest(scene.id, { lastEntityId: 'e-virvi', adopted: false })
+      worlds.entities.set(WORLD, [{
+        ...liveEntity('e-virvi', ['0,0']),
+        metadata: {
+          display: { title: 'Test' },
+          scene: { parcels: ['0,0'], base: '0,0' },
+          main: 'bin/index.js',
+          ecs7: true,
+          runtimeVersion: '7',
+          spawnPoints: [],
+          virvi: { runtime: 25, apiUrl: 'https://virvi.io', wssUrl: 'wss://virvi.io' },
+        },
+      } as any])
+
+      const res1 = await req('GET', `/api/dcl/destinations/${dest.id}`)
+      expect(res1.statusCode).toBe(200)
+      expect(res1.json().liveStatus).toMatchObject({
+        reachable: true,
+        entityId: 'e-virvi',
+        codeSource: 'virvi_runtime',
+        liveRuntime: 25,
+        runtimeBehind: true,
+        customCodeVersion: null,
+        matchesRecordedEntity: true,
+      })
+
+      // Non-Virvi entity tracked by lastEntityId heals adopted=true and reports creator_hub
+      const dest2 = await insertDest(scene.id, { worldName: 'other.dcl.eth', lastEntityId: 'e-ch', adopted: false })
+      worlds.entities.set('other.dcl.eth', [liveEntity('e-ch', ['0,0'])])
+      const res2 = await req('GET', `/api/dcl/destinations/${dest2.id}`)
+      expect(res2.statusCode).toBe(200)
+      expect(res2.json().liveStatus).toMatchObject({
+        reachable: true,
+        entityId: 'e-ch',
+        codeSource: 'creator_hub',
+        liveRuntime: null,
+        runtimeBehind: false,
+        matchesRecordedEntity: true,
+      })
+      expect(res2.json().destination.adopted).toBe(true)
+    })
+
     it('switching to sign clears grantedAt and says how to revoke', async () => {
       const { scene } = await createScene(user)
       const dest = await insertDest(scene.id, { grantedAt: new Date() })

@@ -1,4 +1,23 @@
 import { Virvi, resolveApiUrl, analyticsUrlFor, handoffUrlFor, dashboardOriginFor, hudStatus, applyLibraryChange, placedMessage } from '@virvixr/core'
+
+/**
+ * Decentraland's scene runtime provides only `console.log` and `console.error`, while bundled dependencies
+ * (such as `@colyseus/schema` and `@dcl/sdk`) may invoke `console.warn` / `info` / `debug` / `trace`.
+ * Shimming missing methods onto `console.log` prevents "console.warn is not a function" crashes in-world.
+ */
+function ensureDclConsole(): void {
+  try {
+    const c = (globalThis as unknown as { console?: Record<string, unknown> }).console
+    if (!c || typeof c.log !== 'function') return
+    const fallback = (...args: unknown[]) => (c.log as (...a: unknown[]) => void)(...args)
+    for (const method of ['warn', 'info', 'debug', 'trace']) {
+      if (typeof c[method] !== 'function') c[method] = fallback
+    }
+  } catch {
+    // Read-only console object: Virvi's own code only calls console.log and console.error.
+  }
+}
+ensureDclConsole()
 import { sceneRuntime, shareOne } from './scene-runtime.js'
 import { VirviHttpClient } from '@virvixr/client'
 import type { SetupStatus, SceneLibraryItem } from '@virvixr/client'

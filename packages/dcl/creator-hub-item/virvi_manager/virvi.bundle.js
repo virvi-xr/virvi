@@ -394,10 +394,11 @@ var require_venues = __commonJS({
       "moderation",
       "crew"
     ];
-    exports.VENUE_ROLES = ["host", "cohost", "vj", "lighting", "performer", "door"];
+    exports.VENUE_ROLES = ["host", "cohost", "sound", "vj", "lighting", "performer", "door"];
     exports.VENUE_ROLE_SCOPES = {
       host: exports.VENUE_SCOPES,
       cohost: exports.VENUE_SCOPES,
+      sound: ["audio", "screens", "schedule"],
       vj: ["screens", "playlist", "schedule"],
       lighting: ["lights.cue", "lights.faders", "schedule"],
       performer: ["lights.cue"],
@@ -3667,6 +3668,66 @@ var require_in_world_notices = __commonJS({
   }
 });
 
+// ../shared/dist/open-mic.js
+var require_open_mic = __commonJS({
+  "../shared/dist/open-mic.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.DEFAULT_OPEN_MIC_CONFIG = exports.OPEN_MIC_CUES = exports.OPEN_MIC_CREW_ROLES = exports.OPEN_MIC_INGEST_STATUSES = exports.OPEN_MIC_SLOT_STATUSES = exports.OPEN_MIC_SESSION_STATUSES = exports.OPEN_MIC_FREQUENCIES = void 0;
+    exports.isOpenMicFrequency = isOpenMicFrequency;
+    exports.isOpenMicSessionStatus = isOpenMicSessionStatus;
+    exports.isOpenMicSlotStatus = isOpenMicSlotStatus;
+    exports.findOpenMicCue = findOpenMicCue;
+    exports.OPEN_MIC_FREQUENCIES = ["once", "weekly", "biweekly", "monthly"];
+    exports.OPEN_MIC_SESSION_STATUSES = ["scheduled", "soundcheck", "live", "ended", "cancelled"];
+    exports.OPEN_MIC_SLOT_STATUSES = [
+      "queued",
+      "waitlist",
+      "on_deck",
+      "live",
+      "completed",
+      "skipped",
+      "cancelled"
+    ];
+    exports.OPEN_MIC_INGEST_STATUSES = ["offline", "testing", "live"];
+    exports.OPEN_MIC_CREW_ROLES = ["host", "cohost", "sound", "vj", "lighting"];
+    exports.OPEN_MIC_CUES = [
+      { code: "audio_good", label: "Audio looks good", body: "Sound check looks good \u2014 audio and video are coming through cleanly.", severity: "info" },
+      { code: "mic_hot", label: "Mic is hot / turn down", body: "Your audio level is running hot \u2014 please turn your gain down a touch.", severity: "warning" },
+      { code: "audio_low", label: "Audio is quiet / turn up", body: "Your audio is a little quiet \u2014 please bring your gain up slightly.", severity: "warning" },
+      { code: "up_next", label: "You're up next", body: "You're up next on stage \u2014 get ready to go live!", severity: "info" },
+      { code: "two_min_left", label: "2 minutes left", body: "2 minutes left in your set.", severity: "warning" },
+      { code: "wrap_up", label: "Wrap up", body: "Time to wrap up your set \u2014 we are transitioning to the next performer.", severity: "urgent" }
+    ];
+    exports.DEFAULT_OPEN_MIC_CONFIG = {
+      durationMinutes: 120,
+      signupOpensHoursBefore: 24,
+      signupClosesAtStart: false,
+      maxSetMinutes: 15,
+      minSetMinutes: 3,
+      defaultSetMinutes: 10,
+      bufferMinutes: 2,
+      maxSlots: 20,
+      requireApproval: false,
+      maxConcurrentSoundchecks: 3
+    };
+    function isOpenMicFrequency(v) {
+      return typeof v === "string" && exports.OPEN_MIC_FREQUENCIES.includes(v);
+    }
+    function isOpenMicSessionStatus(v) {
+      return typeof v === "string" && exports.OPEN_MIC_SESSION_STATUSES.includes(v);
+    }
+    function isOpenMicSlotStatus(v) {
+      return typeof v === "string" && exports.OPEN_MIC_SLOT_STATUSES.includes(v);
+    }
+    function findOpenMicCue(code) {
+      if (typeof code !== "string")
+        return null;
+      return exports.OPEN_MIC_CUES.find((c) => c.code === code) ?? null;
+    }
+  }
+});
+
 // ../shared/dist/index.js
 var require_dist = __commonJS({
   "../shared/dist/index.js"(exports) {
@@ -3738,6 +3799,7 @@ var require_dist = __commonJS({
     __exportStar(require_community_streams(), exports);
     __exportStar(require_dcl_stream(), exports);
     __exportStar(require_in_world_notices(), exports);
+    __exportStar(require_open_mic(), exports);
   }
 });
 
@@ -22428,6 +22490,20 @@ function hudUpdateNotice(status, current = import_shared30.DCL_HUD_VERSION, dist
 init_analytics();
 init_scene_runtime();
 init_placements();
+function ensureDclConsole() {
+  try {
+    const c = globalThis.console;
+    if (!c || typeof c.log !== "function")
+      return;
+    const fallback = (...args) => c.log(...args);
+    for (const method of ["warn", "info", "debug", "trace"]) {
+      if (typeof c[method] !== "function")
+        c[method] = fallback;
+    }
+  } catch {
+  }
+}
+ensureDclConsole();
 var str = (v) => typeof v === "string" && v ? v : void 0;
 var OWNER_CHECK_BACKOFF_MS = [1e4, 2e4, 4e4, 8e4];
 var ROLE_ERRORS = {

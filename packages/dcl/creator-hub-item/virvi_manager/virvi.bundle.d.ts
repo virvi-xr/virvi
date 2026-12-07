@@ -1919,7 +1919,7 @@ interface ManagerOptions {
 declare class DclAdapter implements VirviPlatformAdapter {
     /** Sent with every request, so the server can tell an old HUD to redeploy (426 redeploy_required). */
     readonly hudProtocol = 1;
-    readonly hudVersion = "2.25.1";
+    readonly hudVersion = "2.25.0";
     /** Models with collisions on: the GltfContainer visible-mesh mask to (re)apply whenever their model is set. */
     private meshCollisionMasks;
     private videoPlayerEntities;

@@ -3,7 +3,7 @@
 // permission for Virvi, "Use the live version", "Download what went live", the deploy history and "Disconnect this World".
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useApi, type DclDeployment, type DclDestination, type DclPendingModel } from '@/lib/api'
+import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus, type DclPendingModel } from '@/lib/api'
 import {
   canReplaceLive, deploymentStatusLabel, deploymentSummary, replaceLivePrompt, formatDateTime, modeLabel, pendingLine, signErrorMessage, statusView,
 } from '@/lib/deploy'
@@ -14,6 +14,7 @@ import { ProgressLines, useShownPhase } from '@/components/wizard/ProgressLines'
 import { useWorldSigning } from './useWorldSigning'
 import { DownloadLiveButton } from './DownloadLiveButton'
 import { DownloadBackupButton } from './DownloadBackupButton'
+import { LiveStatusLine } from './LiveStatusLine'
 import { MapDataLine } from './MapDataLine'
 
 interface Detail {
@@ -22,6 +23,7 @@ interface Detail {
   pending: DclPendingModel[]
   refused: Array<{ name: string; reason: string }>
   lastDeployment: DclDeployment | null
+  liveStatus: DclLiveStatus | null
 }
 
 const button = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50'
@@ -58,7 +60,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
     api.getDclDestination(dest.id)
       .then((d) => {
         setDest(d.destination)
-        setDetail({ pending: d.pending, refused: d.refused, lastDeployment: d.lastDeployment, warning: d.warning ?? null })
+        setDetail({ pending: d.pending, refused: d.refused, lastDeployment: d.lastDeployment, warning: d.warning ?? null, liveStatus: d.liveStatus ?? null })
       })
       .catch((err) => setError(signErrorMessage(err, dest)))
 
@@ -116,6 +118,13 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
     onChanged(dest)
     load()
   }
+  const forceRedeploy = async () => {
+    setError(null)
+    setNotice(null)
+    await signing.deploy({ force: true })
+    onChanged(dest)
+    load()
+  }
   // The live scene changed outside Virvi and the owner wants Virvi's scene back there, overwriting it
   const replaceLive = async () => {
     setError(null)
@@ -128,6 +137,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   const status = statusView(dest)
   const granted = dest.mode === 'virvi' && !!dest.grantedAt
   const running = view.status === 'running' || busy !== null
+  const canForce = !dest.adopted && detail?.liveStatus?.codeSource !== 'creator_hub' && (!!dest.lastEntityId || history.length > 0) && (dest.mode === 'sign' || granted)
   const pending = detail?.pending.length ?? null
   const last = detail?.lastDeployment ?? history[0] ?? null
   const lines = progressLines(shownPhase, view.models, view.status === 'failed')
@@ -146,6 +156,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       {status.line && <p className={status.tone === 'danger' ? 'text-red-300' : 'text-yellow-200'}>{status.line}</p>}
       {detail?.warning && <p className="text-yellow-200">{detail.warning}</p>}
+      <LiveStatusLine liveStatus={detail?.liveStatus} />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
@@ -197,6 +208,11 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
             {view.status === 'running' ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
           </button>
         ) : null}
+        {canForce && (
+          <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
+            Force redeploy
+          </button>
+        )}
         {virviDeploys && !granted && (
           <button type="button" onClick={grant} disabled={running} className={dest.mode === 'sign' ? secondary : button}>
             {busy === 'grant' ? 'Working…' : 'Let Virvi deploy for me'}

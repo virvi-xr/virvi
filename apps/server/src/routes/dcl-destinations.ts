@@ -90,6 +90,7 @@ import { mayManageDeletion } from '../scenes/deleted.js'
 import { parcelControl, type ParcelControl } from '../services/dcl/parcel-control.js'
 import { GRANT_COST_NOTE, grantMissing, grantTransactions, heldAsUpdateOperator, isAetheria } from '../services/dcl/parcel-grant.js'
 import { CatalystError, contentServerFor } from '../services/dcl/catalyst-client.js'
+import { DCL_RUNTIME_VERSION } from '../services/dcl/runtime.js'
 import { recordSceneActivity, requestActor } from '../scenes/activity.js'
 
 /** Signed-fetch metadata Virvi sends on permission calls (see the header comment). */
@@ -708,18 +709,81 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ world, sceneId: gone.sceneId, grantKept, ...(grantKept ? { message: GRANT_KEPT(world) } : {}) })
   }))
 
+interface DclLiveStatus {
+  reachable: boolean
+  entityId: string | null
+  codeSource: 'virvi_runtime' | 'custom_code' | 'creator_hub' | 'empty' | 'unknown'
+  liveRuntime: number | null
+  latestRuntime: number
+  runtimeBehind: boolean
+  customCodeVersion: number | null
+  matchesRecordedEntity: boolean | null
+}
+
+/**
+ * Reads what is currently live on Decentraland at `dest.base` so the dashboard can show the exact code source and
+ * runtime version. Never fails the destination detail route when Decentraland is unreachable. When the live entity is
+ * the one Virvi tracks (`live.id === dest.lastEntityId`), also heals a stale `adopted` flag in place.
+ */
+async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
+  let entities: LiveEntity[]
+  try {
+    entities = await contentServerFor(dest).liveEntities(dest)
+  } catch {
+    return {
+      reachable: false, entityId: null, codeSource: 'unknown', liveRuntime: null,
+      latestRuntime: DCL_RUNTIME_VERSION, runtimeBehind: false, customCodeVersion: null, matchesRecordedEntity: null,
+    }
+  }
+  const live = entities.find((e) => e.pointers.includes(dest.base)) ?? null
+  if (!live) {
+    return {
+      reachable: true, entityId: null, codeSource: 'empty', liveRuntime: null,
+      latestRuntime: DCL_RUNTIME_VERSION, runtimeBehind: false, customCodeVersion: null,
+      matchesRecordedEntity: dest.lastEntityId ? false : null,
+    }
+  }
+  const virviBuilt = builtByVirvi(live.metadata)
+  if (!dest.pendingImportId && dest.lastEntityId && live.id === dest.lastEntityId && dest.adopted !== !virviBuilt) {
+    const nextAdopted = !virviBuilt
+    dest.adopted = nextAdopted
+    await db.update(dclWorldDestinations).set({ adopted: nextAdopted, updatedAt: new Date() }).where(eq(dclWorldDestinations.id, dest.id))
+  }
+  const liveRuntime = virviBuilt && typeof live.metadata?.virvi?.runtime === 'number' ? live.metadata.virvi.runtime : null
+  const customCodeVersion = virviBuilt && typeof live.metadata?.virvi?.code === 'number' ? live.metadata.virvi.code : null
+  const codeSource: DclLiveStatus['codeSource'] = !virviBuilt
+    ? 'creator_hub'
+    : customCodeVersion !== null
+      ? 'custom_code'
+      : 'virvi_runtime'
+  return {
+    reachable: true,
+    entityId: live.id,
+    codeSource,
+    liveRuntime,
+    latestRuntime: DCL_RUNTIME_VERSION,
+    runtimeBehind: codeSource === 'virvi_runtime' && liveRuntime !== null && liveRuntime < DCL_RUNTIME_VERSION,
+    customCodeVersion,
+    matchesRecordedEntity: dest.lastEntityId ? live.id === dest.lastEntityId : null,
+  }
+}
+
   app.get<{ Params: { id: string } }>('/api/dcl/destinations/:id', async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'edit')
-    const last = await db.query.sceneDeployments.findFirst({
-      where: eq(sceneDeployments.destinationId, dest.id),
-      orderBy: [desc(sceneDeployments.createdAt)],
-    })
+    const [last, liveStatus] = await Promise.all([
+      db.query.sceneDeployments.findFirst({
+        where: eq(sceneDeployments.destinationId, dest.id),
+        orderBy: [desc(sceneDeployments.createdAt)],
+      }),
+      inspectLiveStatus(dest),
+    ])
     const refused = (last?.assetBundle as { refused?: unknown } | null)?.refused ?? []
     return reply.send({
       destination: dest, kind: dest.kind, parcels: dest.parcels, signers: await signersOf(request.user.id, dest),
       pending: await pendingModels(dest), refused, lastDeployment: last ? publicDeployment(last) : null,
       warning: sceneTriangleWarning(dest, await modelsInScene(dest.sceneId)),
       mapOutOfDate: await mapOutOfDate(dest),
+      liveStatus,
     })
   }))
 
@@ -858,13 +922,17 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ revoked: true, destination: await reload(dest.id) })
   }))
 
-  app.post<{ Params: { id: string }; Body: { replaceLive?: unknown } | null }>('/api/dcl/destinations/:id/deploy', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+  app.post<{ Params: { id: string }; Body: { replaceLive?: unknown; force?: unknown } | null }>('/api/dcl/destinations/:id/deploy', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const dest = await destinationFor(request, request.params.id, 'full')
     await requireOwner(request.user.id, dest)
     // On Genesis City parcels a moved, added or removed model is worth a deploy by itself: it updates the map and the
     // distant view (LIV-135). A World has neither, so there it isn't. `replaceLive`: the owner chose to overwrite what
-    // changed outside Virvi with Virvi's scene.
-    const opts = { placementsDrift: dest.kind === 'parcels', replaceLive: request.body?.replaceLive === true }
+    // changed outside Virvi with Virvi's scene. `force`: re-upload Virvi's runtime/code even when already up to date.
+    const opts = {
+      placementsDrift: dest.kind === 'parcels',
+      replaceLive: request.body?.replaceLive === true,
+      force: request.body?.force === true,
+    }
     const noteDeploy = (deploymentId: string) => dest.sceneId
       ? recordSceneActivity(dest.sceneId, requestActor(request.user), 'deploy.started', { type: 'destination', id: dest.id, name: dest.worldName ?? `parcel ${dest.base}` }, { deploymentId, signed: dest.mode !== 'virvi' })
       : Promise.resolve()

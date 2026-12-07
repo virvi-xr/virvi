@@ -14,6 +14,19 @@ import { createVirvi, placeDeployedModels } from '@virvixr/dcl'
 // @ts-ignore provided by the Decentraland runtime
 import { getSceneInformation } from '~system/Runtime'
 
+// Ensure third-party bundles (e.g. @colyseus/schema) cannot crash Decentraland's minimal console runtime.
+try {
+  const c = (globalThis as unknown as { console?: Record<string, unknown> }).console
+  if (c && typeof c.log === 'function') {
+    const fallback = (...args: unknown[]) => (c.log as (...a: unknown[]) => void)(...args)
+    for (const m of ['warn', 'info', 'debug', 'trace']) {
+      if (typeof c[m] !== 'function') c[m] = fallback
+    }
+  }
+} catch {
+  // Ignore read-only console
+}
+
 async function main() {
   await placeDeployedModels() // never throws; places nothing without a snapshot; gives up after 5 s of frames
   try {

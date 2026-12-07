@@ -158,14 +158,22 @@ export interface DeployOptions {
    * check and build the scene fresh, so nothing of the other build stays. Only for scenes Virvi builds itself.
    */
   replaceLive?: boolean
+  /**
+   * Force a fresh upload of Virvi's current runtime (or chosen Scene Code bundle) even when the live entity already
+   * has the same runtime version and models. Refused for adopted / Creator Hub scenes.
+   */
+  force?: boolean
 }
 
 /** A World or parcels running the owner's own code can't be replaced: Virvi doesn't have that code. */
 const CANT_REPLACE_OWN_CODE =
   "This scene runs your own Creator Hub code, which Virvi doesn't have, so it can't put it back. Deploy it again from the Creator Hub, then use the live version here."
+const CANT_FORCE_OWN_CODE =
+  "This scene runs your own Creator Hub or imported code, so Virvi can't force-redeploy its runtime here. Update @virvixr/dcl or the Virvi Manager item in your project and deploy or re-import it."
 
 function assertReplaceable(dest: Destination, opts: DeployOptions) {
   if (opts.replaceLive && dest.adopted && !dest.pendingImportId) throw new DeployerError(409, 'cant_replace_own_code', CANT_REPLACE_OWN_CODE)
+  if (opts.force && dest.adopted && !dest.pendingImportId) throw new DeployerError(409, 'cant_replace_own_code', CANT_FORCE_OWN_CODE)
 }
 
 /** How to recreate one new file of a prepared deployment. */
@@ -465,7 +473,7 @@ async function sceneCodeFor(sceneId: string): Promise<(SceneCodeBundle & { key: 
   return { version: v.version, bundle: new Uint8Array(obj.body.buffer, obj.body.byteOffset, obj.body.byteLength), key: v.bundleKey! }
 }
 
-async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false, replaceLive = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string; codeKey?: string }> {
+async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFetcher, placementsDrift = false, replaceLive = false, force = false): Promise<{ assembled: Assembled; baseEntityId: string | null; storedPrefix?: string; codeKey?: string }> {
   if (dest.pendingImportId) {
     // An import replaces whatever is live (deployed outside Virvi too); the live entity is still what it builds on
     const prefix = await pendingImportPrefix(dest)
@@ -515,8 +523,9 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
     dest.adopted = true
     await db.update(dclWorldDestinations).set({ adopted: true, updatedAt: new Date() }).where(eq(dclWorldDestinations.id, dest.id))
   }
+  if (force && adopted) throw new DeployerError(409, 'cant_replace_own_code', CANT_FORCE_OWN_CODE)
   const ownThumbnail = await ownThumbnailFile(dest.id)
-  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code }), baseEntityId: live.id, codeKey: code?.key }
+  return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code, force }), baseEntityId: live.id, codeKey: code?.key }
 }
 
 /** Every file in the entity, path and hash, read from the entity file itself. */
@@ -801,7 +810,7 @@ async function runVirviDeploy(
   let signing = false
   try {
     const started = Date.now()
-    const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive)
+    const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive, opts.force)
     if (!packed.assembled.changed) {
       const err = await nothingToDeploy(dest, packed.assembled)
       await markFailed(deploymentId, err, undefined, { assetBundle: noopBundle(packed) })
@@ -871,7 +880,7 @@ export async function prepareSignedDeploy(
   assertReplaceable(dest, opts)
   await assertFits(dest)
   const started = Date.now()
-  const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive)
+  const packed = await assembleFor(dest, started, opts.fetch, opts.placementsDrift, opts.replaceLive, opts.force)
   if (!packed.assembled.changed) {
     const err = await nothingToDeploy(dest, packed.assembled)
     // Record what was refused so the sweep keeps the destination held on it (mode A's row does the same).

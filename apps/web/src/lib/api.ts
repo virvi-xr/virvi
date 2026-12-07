@@ -217,6 +217,18 @@ export interface DclDestination {
 
 export type DclMapStatus = 'pending' | 'ready' | 'none' | 'unknown'
 
+/** Live code state inspected directly from Decentraland for a destination. */
+export interface DclLiveStatus {
+  reachable: boolean
+  entityId: string | null
+  codeSource: 'virvi_runtime' | 'custom_code' | 'creator_hub' | 'empty' | 'unknown'
+  liveRuntime: number | null
+  latestRuntime: number
+  runtimeBehind: boolean
+  customCodeVersion: number | null
+  matchesRecordedEntity: boolean | null
+}
+
 /** A model in the scene that the World doesn't have yet. */
 export interface DclPendingModel {
   elementId: string
@@ -959,6 +971,7 @@ function useRealApi() {
         /** Wallets that may sign this destination's deploys; null when Decentraland couldn't be reached. */
         signers: string[] | null
         pending: DclPendingModel[]; refused: Array<{ name: string; reason: string }>; lastDeployment: DclDeployment | null; warning?: string | null
+        liveStatus?: DclLiveStatus
       }>(`/api/dcl/destinations/${id}`),
     /** Genesis City parcels: whether Virvi may be made an operator, and the owner's transactions that do it. */
     getParcelGrant: (id: string) => apiFetch<ParcelGrant>(`/api/dcl/destinations/${id}/parcel-grant`),
@@ -977,8 +990,15 @@ function useRealApi() {
     submitDclRevoke: (id: string, data: DclSignedSubmission) =>
       apiFetch<{ destination: DclDestination }>(`/api/dcl/destinations/${id}/revoke`, { method: 'POST', body: JSON.stringify(data) }),
     /** Mode virvi answers 202 with just the deployment; mode sign adds the `payload` to sign (then `submitDeploySignature`). */
-    deployDclDestination: (id: string, opts?: { replaceLive?: boolean }) =>
-      apiFetch<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>(`/api/dcl/destinations/${id}/deploy`, { method: 'POST', userAction: true, ...(opts?.replaceLive ? { body: JSON.stringify({ replaceLive: true }) } : {}) }),
+    deployDclDestination: (id: string, opts?: { replaceLive?: boolean; force?: boolean }) => {
+      const payload: Record<string, boolean> = {}
+      if (opts?.replaceLive) payload.replaceLive = true
+      if (opts?.force) payload.force = true
+      return apiFetch<{ deployment: DclDeployment; payload?: string; expiresAt?: string }>(
+        `/api/dcl/destinations/${id}/deploy`,
+        { method: 'POST', userAction: true, ...(Object.keys(payload).length ? { body: JSON.stringify(payload) } : {}) },
+      )
+    },
     /** 409 `expired`: prepare the deploy again. */
     submitDeploySignature: (deploymentId: string, chain: AuthChain) =>
       apiFetch<{ deployment: DclDeployment }>(`/api/deploy/${deploymentId}/signature`, { method: 'POST', userAction: true, body: JSON.stringify({ chain }) }),
