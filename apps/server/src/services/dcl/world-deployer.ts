@@ -40,6 +40,10 @@ import { CatalystError, contentServerFor } from './catalyst-client.js'
 import { getWorldsClient, WorldsError, type LiveEntity } from './worlds-client.js'
 import { worldOf } from './world-of.js'
 import { recordJobFailure } from '../../errors/record.js'
+import { syncDclHudOnRuntimeDeploy } from '../../scenes/hud-version.js'
+
+const runsLatestRuntime = (dest: Pick<Destination, 'adopted' | 'pendingImportId'>, metadata?: SceneMetadata | null) =>
+  !dest.adopted && !dest.pendingImportId && !!metadata?.virvi && metadata.virvi.runtime >= DCL_RUNTIME_VERSION && typeof metadata.virvi.code !== 'number'
 
 /** The server's limit, inside Decentraland's ~5-minute entity timestamp window. */
 export const DEPLOY_WINDOW_MS = 240_000
@@ -411,6 +415,7 @@ async function nothingToDeploy(dest: Destination, a: Assembled): Promise<Deploye
     .update(dclWorldDestinations)
     .set({ status: detail ? 'needs_review' : 'ok', statusDetail: detail, deployedFiles: a.deployedFiles.map((f) => f.toLowerCase()), updatedAt: new Date() })
     .where(eq(dclWorldDestinations.id, dest.id))
+  if (runsLatestRuntime(dest, a.metadata)) await syncDclHudOnRuntimeDeploy(dest.sceneId)
   return new DeployerError(409, 'nothing_to_deploy', detail ?? say(dest, NOTHING_NEW, NOTHING_NEW_PARCELS))
 }
 
@@ -656,6 +661,7 @@ export function whenFilesKept(deploymentId: string): Promise<void> {
 export async function afterDeploy(
   dest: Destination, entityId: string, deployedFiles: string[], deploymentId: string,
   kept?: { content: ContentRef[]; files: Map<string, Uint8Array> },
+  metadata?: SceneMetadata | null,
 ): Promise<void> {
   const now = new Date()
   await db.transaction(async (tx) => {
@@ -679,6 +685,7 @@ export async function afterDeploy(
       .set({ status: 'deployed', errorCode: null, errorMessage: null, finishedAt: now, updatedAt: now })
       .where(and(eq(sceneImports.deploymentId, deploymentId), eq(sceneImports.status, 'deploying')))
   })
+  if (runsLatestRuntime(dest, metadata)) await syncDclHudOnRuntimeDeploy(dest.sceneId)
   // LIV-39: the scene's owner's webhooks hear it went live (background; never fails the deploy)
   void emitDeploymentFinished({ deploymentId, sceneId: dest.sceneId, status: 'deployed', entityId })
   try {
@@ -785,7 +792,7 @@ async function runVirviDeploy(
       .update(sceneDeployments)
       .set({ assetBundle: { ...bundle, progress: { ...progress, modelsUploaded: progress.modelsTotal } } })
       .where(eq(sceneDeployments.id, deploymentId))
-    await afterDeploy(dest, a.entityId, a.deployedFiles, deploymentId, { content, files: a.files })
+    await afterDeploy(dest, a.entityId, a.deployedFiles, deploymentId, { content, files: a.files }, a.metadata)
   } catch (err) {
     console.error('[world-deployer] deploy failed:', deploymentId, err instanceof Error ? err.message : err)
     // The owner removed Virvi on-chain: say so once and go back to browser signing, not a loop of failures
@@ -952,14 +959,15 @@ export async function submitSignedDeploy(deploymentId: string, chain: AuthChain,
         : say(dest, 'Your World changed since this deploy was prepared. Start it again.', 'These parcels changed since this deploy was prepared. Start it again.'))
     }
     const newFiles = await rebuildNewFiles(bundle.newFiles, opts.fetch ?? defaultModelFetcher)
+    const signedMetadata = JSON.parse(bundle.metadataJson) as SceneMetadata
     const { entityId, files } = await buildEntity({
-      pointers: bundle.pointers, metadata: JSON.parse(bundle.metadataJson) as SceneMetadata, existing: bundle.existing, newFiles, timestamp: bundle.timestamp,
+      pointers: bundle.pointers, metadata: signedMetadata, existing: bundle.existing, newFiles, timestamp: bundle.timestamp,
     })
     if (entityId !== bundle.entityId) throw new DeployerError(500, 'entity_mismatch', 'The rebuilt deployment did not match what was signed')
     const content = bundle.content ?? entityContent({ entityId, files })
     await contentServerFor(dest).deploy({ entityId, authChain: chain, files })
     live = true
-    await afterDeploy(dest, entityId, bundle.deployedFiles, dep.id, { content, files })
+    await afterDeploy(dest, entityId, bundle.deployedFiles, dep.id, { content, files }, bundle.importId ? null : signedMetadata)
   } catch (err) {
     if (!live) {
       await markFailed(dep.id, err).catch(() => {})
@@ -1005,7 +1013,7 @@ export async function reconcileStaleDeployments(now: Date = new Date()): Promise
       const bundle = row.assetBundle as { entityId?: string; deployedFiles?: string[] } | null
       const live = entities.find((e) => e.pointers.includes(dest.base))
       if (bundle?.entityId && live?.id === bundle.entityId) {
-        await afterDeploy(dest, bundle.entityId, bundle.deployedFiles ?? [], row.id)
+        await afterDeploy(dest, bundle.entityId, bundle.deployedFiles ?? [], row.id, undefined, live.metadata)
       } else {
         const interrupted = new DeployerError(500, 'interrupted', 'This deploy was interrupted. Virvi will try again.')
         await markFailed(row.id, interrupted, row.status, { importMessage: IMPORT_INTERRUPTED })

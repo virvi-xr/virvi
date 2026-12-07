@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs'
 import { DCL_HUD_LATEST, DCL_HUD_VERSION, HUD_VERSION_HEADER, compareHudVersions } from '@virvixr/shared'
 import { resetDb } from './helpers/db.js'
 import { db } from '../src/db/connection.js'
-import { sceneDeployments } from '../src/db/schema.js'
+import { dclWorldDestinations, sceneDeployments, scenes } from '../src/db/schema.js'
 import { eq } from 'drizzle-orm'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
-import { clearHudVersionThrottle, dclHudStatus, noteDclHud } from '../src/scenes/hud-version.js'
+import { clearHudVersionThrottle, dclHudStatus, noteDclHud, syncDclHudOnRuntimeDeploy } from '../src/scenes/hud-version.js'
 
 const dclPass = (u: any, sceneId: string) => tokenFor(u, { kind: 'scene', sceneId, locationId: null, orgId: null })
 const flush = () => new Promise((r) => setTimeout(r, 50))
@@ -63,6 +63,36 @@ describe('which Decentraland HUD release a scene runs (LIV-33)', () => {
     await db.insert(sceneDeployments).values({ sceneId: scene.id, platform: 'hyperfy', status: 'deployed', deploymentType: 'instance', target: {} })
     await db.insert(sceneDeployments).values({ sceneId: scene.id, platform: 'decentraland', status: 'failed', deploymentType: 'world', target: {} })
     expect((await detail(owner, scene.id)).dclHud).toMatchObject({ virviDeploys: false })
+  })
+
+  it('marks adopted destinations and custom Scene Code as not upgraded by Virvi redeploy, and syncs HUD version on runtime deploy', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner)
+    await hudCall(owner, scene.id, '2.14.0')
+    await flush()
+
+    // Adopted destination (Creator Hub / imported scene): even with a deployed row, Virvi never replaces its runtime
+    const [dest] = await db.insert(dclWorldDestinations).values({
+      sceneId: scene.id, ownerUserId: owner.id, ownerWallet: '0x' + '11'.repeat(20),
+      worldName: 'adopted.dcl.eth', base: '0,0', parcels: ['0,0'], mode: 'virvi', adopted: true,
+    }).returning()
+    await db.insert(sceneDeployments).values({
+      sceneId: scene.id, destinationId: dest.id, platform: 'decentraland', status: 'deployed', deploymentType: 'world', target: {},
+    })
+    expect((await detail(owner, scene.id)).dclHud).toMatchObject({ behind: true, virviDeploys: false })
+
+    // Switching to a Virvi-managed destination makes Redeploy applicable
+    await db.update(dclWorldDestinations).set({ adopted: false }).where(eq(dclWorldDestinations.id, dest.id))
+    expect((await detail(owner, scene.id)).dclHud).toMatchObject({ behind: true, virviDeploys: true })
+
+    // Custom Scene Code overrides the plain runtime, so Redeploy won't upgrade @virvixr/dcl
+    await db.update(scenes).set({ codeVersion: 1 }).where(eq(scenes.id, scene.id))
+    expect((await detail(owner, scene.id)).dclHud).toMatchObject({ behind: true, virviDeploys: false })
+
+    // Syncing after deploying Virvi's latest runtime clears the stale behind state immediately
+    await db.update(scenes).set({ codeVersion: null }).where(eq(scenes.id, scene.id))
+    await syncDclHudOnRuntimeDeploy(scene.id)
+    expect((await detail(owner, scene.id)).dclHud).toMatchObject({ version: DCL_HUD_LATEST, behind: false })
   })
 
   it('the newest release seen wins, so an old copy still running during a redeploy can\'t flip it back', async () => {

@@ -1,7 +1,7 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { compareHudVersions, DCL_HUD_LATEST, parseHudVersion } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { sceneDeployments, scenes } from '../db/schema.js'
+import { dclWorldDestinations, sceneDeployments, scenes } from '../db/schema.js'
 
 /**
  * LIV-33: which Decentraland HUD release each scene runs, from the x-virvi-hud-version its HUD sends with every
@@ -51,8 +51,40 @@ export function dclHudStatus(s: { dclHudVersion: string | null; dclHudSeenAt: Da
   return { version: s.dclHudVersion, latest, seenAt: s.dclHudSeenAt, behind, virviDeploys }
 }
 
-/** Whether Virvi has a live Decentraland deployment of the scene (a World, or parcels), which its Redeploy can replace. */
+/**
+ * When Virvi deploys (or confirms Decentraland already runs) its latest built-in runtime, advance a scene's stored
+ * `dclHudVersion` so the dashboard doesn't stay stuck saying the scene is behind until someone opens the HUD in-world.
+ * Only touches scenes that have already recorded a HUD (`dclHudSeenAt != null`).
+ */
+export async function syncDclHudOnRuntimeDeploy(sceneId: string, version: string = DCL_HUD_LATEST, now = Date.now()): Promise<void> {
+  if (!parseHudVersion(version)) return
+  try {
+    const [row] = await db
+      .select({ v: scenes.dclHudVersion, seenAt: scenes.dclHudSeenAt })
+      .from(scenes)
+      .where(eq(scenes.id, sceneId))
+    if (!row?.seenAt) return
+    if (row.v && compareHudVersions(row.v, version) >= 0) return
+    written.set(sceneId, { version, at: now })
+    await db.update(scenes).set({ dclHudVersion: version }).where(eq(scenes.id, sceneId))
+  } catch (err) {
+    console.error('[hud-version] not synced after deploy:', err instanceof Error ? err.message : err)
+  }
+}
+
+/**
+ * Whether Virvi manages the scene's Decentraland runtime (a non-adopted destination without custom Scene Code), so
+ * pressing Redeploy in the dashboard will actually upgrade its HUD. Adopted/imported scenes and custom Scene Code
+ * keep the creator's own bundle, so redeploying them from Virvi never replaces `@virvixr/dcl`.
+ */
 export async function virviDeploysDcl(sceneId: string): Promise<boolean> {
+  const [scene] = await db.select({ codeVersion: scenes.codeVersion }).from(scenes).where(eq(scenes.id, sceneId)).limit(1)
+  if (scene?.codeVersion != null) return false
+  const dests = await db
+    .select({ adopted: dclWorldDestinations.adopted })
+    .from(dclWorldDestinations)
+    .where(eq(dclWorldDestinations.sceneId, sceneId))
+  if (dests.length > 0) return dests.some((d) => !d.adopted)
   const [row] = await db.select({ id: sceneDeployments.id }).from(sceneDeployments).where(and(
     eq(sceneDeployments.sceneId, sceneId), eq(sceneDeployments.platform, 'decentraland'),
     eq(sceneDeployments.status, 'deployed'), isNull(sceneDeployments.removedAt),

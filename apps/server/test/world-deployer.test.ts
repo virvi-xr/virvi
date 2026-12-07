@@ -494,6 +494,23 @@ describe('every deploy path checks first', () => {
     await expect(prepareSignedDeploy(dest.id, user.id, { fetch: fetcher })).rejects.toMatchObject({ status: 409, code: 'nothing_to_deploy' })
   })
 
+  it('advances stale dclHudVersion on runtime deploy and on nothing_to_deploy when already on latest runtime', async () => {
+    const { user, dest } = await setup()
+    await db.update(scenes).set({ dclHudVersion: '2.20.0', dclHudSeenAt: new Date() }).where(eq(scenes.id, dest.sceneId))
+
+    await whenSettled((await startVirviDeploy(dest.id, user.id, { fetch: fetcher })).id)
+    const afterFirst = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { dclHudVersion: true } })
+    expect(afterFirst?.dclHudVersion).not.toBe('2.20.0')
+
+    // Even if a scene's dclHudVersion was stale while Decentraland already ran the latest runtime, nothing_to_deploy syncs it
+    goLive()
+    await db.update(scenes).set({ dclHudVersion: '2.20.0', dclHudSeenAt: new Date() }).where(eq(scenes.id, dest.sceneId))
+    const dep = await startVirviDeploy(dest.id, user.id, { fetch: fetcher })
+    await whenSettled(dep.id)
+    const afterNoop = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { dclHudVersion: true } })
+    expect(afterNoop?.dclHudVersion).not.toBe('2.20.0')
+  })
+
   it('a redeploy after renaming the scene deploys the new title', async () => {
     const { user, dest } = await setup()
     await whenSettled((await startVirviDeploy(dest.id, user.id, { fetch: fetcher })).id)
