@@ -95,6 +95,14 @@ describe('Custom & Imported Attendance Token Contracts (LIV-247 Phase 1)', () =>
       userId: organizer.id,
       type: 'wallet',
       identifier: VAULT_WALLET.toLowerCase(),
+      metadata: { verified: true },
+    })
+    // Outsider having an unverified visitor wallet row for VAULT_WALLET must NEVER pass ownership verification
+    await db.insert(userAuthMethods).values({
+      userId: outsider.id,
+      type: 'wallet',
+      identifier: VAULT_WALLET.toLowerCase(),
+      metadata: { verified: false },
     })
     const orgJwt = tokenFor(organizer)
     const outJwt = tokenFor(outsider)

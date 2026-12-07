@@ -15,6 +15,7 @@ import {
   trustLedgerEvents,
   trustProfiles,
   userAuthMethods,
+  users,
 } from '../db/schema.js'
 import { isIdentityUrn } from '../proof/handles.js'
 import { formatShortFingerprint } from '../proof/canonical.js'
@@ -91,32 +92,25 @@ export interface FormattedLedgerEntry {
   createdAt: string
 }
 
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, '\\$&')
+}
+
 async function resolveIdentity(handleOrUrnOrId: string) {
   const trimmed = handleOrUrnOrId.trim()
   if (!trimmed || trimmed.length > 200) return null
-  if (UUID_RE.test(trimmed)) {
-    const [row] = await db
-      .select()
-      .from(identities)
-      .where(and(eq(identities.id, trimmed), eq(identities.status, 'active')))
-      .limit(1)
-    return row ?? null
-  }
-  if (isIdentityUrn(trimmed)) {
-    const [row] = await db
-      .select()
-      .from(identities)
-      .where(and(eq(identities.urn, trimmed.toLowerCase()), eq(identities.status, 'active')))
-      .limit(1)
-    return row ?? null
-  }
-  const cleanHandle = trimmed.replace(/^@/, '').toLowerCase()
+  const baseCond = UUID_RE.test(trimmed)
+    ? eq(identities.id, trimmed)
+    : isIdentityUrn(trimmed)
+      ? eq(identities.urn, trimmed.toLowerCase())
+      : eq(identities.handle, trimmed.replace(/^@/, '').toLowerCase())
   const [row] = await db
-    .select()
+    .select({ ident: identities })
     .from(identities)
-    .where(and(eq(identities.handle, cleanHandle), eq(identities.status, 'active')))
+    .innerJoin(users, eq(users.id, identities.ownerUserId))
+    .where(and(baseCond, eq(identities.status, 'active'), isNull(users.suspendedAt)))
     .limit(1)
-  return row ?? null
+  return row?.ident ?? null
 }
 
 function countIndependentFactorBuckets(
@@ -373,7 +367,7 @@ export async function collectVerifiedSignalsAndAwards(
       .from(identityBindings)
       .where(and(eq(identityBindings.identityId, identityId), eq(identityBindings.status, 'active'))),
     db
-      .select({ identifier: userAuthMethods.identifier })
+      .select({ identifier: userAuthMethods.identifier, metadata: userAuthMethods.metadata })
       .from(userAuthMethods)
       .where(and(eq(userAuthMethods.userId, ownerUserId), eq(userAuthMethods.type, 'wallet'))),
     db
@@ -427,6 +421,7 @@ export async function collectVerifiedSignalsAndAwards(
       .where(
         and(
           eq(beatClaims.userId, ownerUserId),
+          eq(beatClaims.deleteRequested, false),
           inArray(beatClaims.status, ['claimed', 'minting', 'minted']),
         ),
       ),
@@ -568,10 +563,12 @@ export async function collectVerifiedSignalsAndAwards(
   const genesisAnchoredBindingsCount = activeBindings.filter((b) => b.anchorsGenesisFingerprint).length
   const deployedSpacesCount = deployedSceneIds.size
 
-  // Verified Decentraland Trust badges across bound & linked Ethereum wallets (deduped once per badge & wallet)
+  // Verified Decentraland Trust badges across bound & verified Ethereum wallets (deduped once per badge & wallet)
   const verifiedWallets = [
     ...activeBindings.filter((b) => b.kind === 'ethereum').map((b) => b.externalId),
-    ...walletAuthRows.map((w) => w.identifier),
+    ...walletAuthRows
+      .filter((w) => (w.metadata as { verified?: boolean } | null)?.verified === true)
+      .map((w) => w.identifier),
   ]
   const { dclTrustBadges, dclTrustBadgesCount, dclBadgeAwards } = await collectDclTrustBadgesForIdentity(
     identityId,
@@ -1026,7 +1023,12 @@ export async function giftKarma(params: {
   category?: unknown
   reason?: unknown
 }) {
-  const rawAmount = typeof params.amount === 'number' ? params.amount : Number(params.amount)
+  const rawAmount =
+    typeof params.amount === 'number'
+      ? params.amount
+      : typeof params.amount === 'string' && params.amount.trim() !== ''
+        ? Number(params.amount.trim())
+        : Number.NaN
   if (!Number.isFinite(rawAmount)) {
     throw new TrustError(400, 'invalid_amount', 'Amount must be a valid number')
   }
@@ -1261,6 +1263,18 @@ export async function getTrustLeaderboard(params: { q?: string; limit?: number }
   const search = (params.q ?? '').trim().slice(0, 100).toLowerCase()
   const now = new Date()
 
+  const whereClauses = [eq(identities.status, 'active'), isNull(users.suspendedAt)]
+  if (search) {
+    const pattern = `%${escapeLike(search)}%`
+    whereClauses.push(
+      or(
+        sql`lower(${identities.handle}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`lower(${identities.displayName}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`lower(${identities.urn}) LIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    )
+  }
+
   const rows = await db
     .select({
       identityId: identities.id,
@@ -1279,18 +1293,17 @@ export async function getTrustLeaderboard(params: { q?: string; limit?: number }
       lastCalculatedAt: trustProfiles.lastCalculatedAt,
     })
     .from(identities)
+    .innerJoin(users, eq(users.id, identities.ownerUserId))
     .leftJoin(trustProfiles, eq(identities.id, trustProfiles.identityId))
-    .where(eq(identities.status, 'active'))
+    .where(and(...whereClauses))
+    .orderBy(
+      desc(sql`coalesce(${trustProfiles.karmaBalance}, 0)`),
+      desc(sql`coalesce(${trustProfiles.uniqueEndorsersCount}, 0)`),
+      desc(identities.createdAt),
+    )
     .limit(200)
 
-  const filtered = search
-    ? rows.filter(
-        (r) =>
-          r.handle.toLowerCase().includes(search) ||
-          r.displayName.toLowerCase().includes(search) ||
-          r.urn.toLowerCase().includes(search),
-      )
-    : rows
+  const filtered = rows
 
   // Batch counts for active bindings & device-bound keys for fast leaderboard tiering
   const identIds = filtered.map((r) => r.identityId)
@@ -1376,7 +1389,11 @@ export async function getTrustLeaderboard(params: { q?: string; limit?: number }
 
 export async function getTrustStats() {
   const [identityCountRow, giftStatsRow, awardStatsRow, recentGifts] = await Promise.all([
-    db.select({ cnt: sql<number>`count(*)::int` }).from(identities).where(eq(identities.status, 'active')),
+    db
+      .select({ cnt: sql<number>`count(*)::int` })
+      .from(identities)
+      .innerJoin(users, eq(users.id, identities.ownerUserId))
+      .where(and(eq(identities.status, 'active'), isNull(users.suspendedAt))),
     db
       .select({
         totalGifts: sql<number>`count(*)::int`,

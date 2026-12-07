@@ -314,9 +314,9 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
       .returning()
 
     await db.insert(userAuthMethods).values([
-      { userId: uOwner.id, type: 'wallet', identifier: ADDR_A.toLowerCase() },
-      { userId: uRec.id, type: 'wallet', identifier: ADDR_B.toLowerCase() },
-      { userId: uOut.id, type: 'wallet', identifier: ADDR_C.toLowerCase() },
+      { userId: uOwner.id, type: 'wallet', identifier: ADDR_A.toLowerCase(), metadata: { verified: true } },
+      { userId: uRec.id, type: 'wallet', identifier: ADDR_B.toLowerCase(), metadata: { verified: true } },
+      { userId: uOut.id, type: 'wallet', identifier: ADDR_C.toLowerCase(), metadata: { verified: true } },
     ])
 
     ownerId = uOwner.id

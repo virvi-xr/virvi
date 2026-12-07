@@ -267,10 +267,11 @@ function computeTrancheProgress(
 export async function getUserKnownWalletsLower(userId: string): Promise<string[]> {
   const wallets = new Set<string>()
   const walletAuthRows = await db
-    .select({ identifier: userAuthMethods.identifier })
+    .select({ identifier: userAuthMethods.identifier, metadata: userAuthMethods.metadata })
     .from(userAuthMethods)
     .where(and(eq(userAuthMethods.userId, userId), eq(userAuthMethods.type, 'wallet')))
   for (const row of walletAuthRows) {
+    if ((row.metadata as { verified?: boolean } | null)?.verified !== true) continue
     if (row.identifier && /^0x[0-9a-fA-F]{40}$/.test(row.identifier)) {
       wallets.add(row.identifier.toLowerCase())
     }
@@ -279,7 +280,7 @@ export async function getUserKnownWalletsLower(userId: string): Promise<string[]
   const userIdentities = await db
     .select({ id: identities.id })
     .from(identities)
-    .where(eq(identities.ownerUserId, userId))
+    .where(and(eq(identities.ownerUserId, userId), eq(identities.status, 'active')))
   if (userIdentities.length > 0) {
     const bindings = await db
       .select({ externalId: identityBindings.externalId })

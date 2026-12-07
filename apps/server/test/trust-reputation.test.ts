@@ -417,11 +417,12 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
         const aliceId1 = await seedProofIdentity(alice.id, 'alice-dcl', 'Alice DCL', false)
         const bobId = await seedProofIdentity(bob.id, 'bob-dcl', 'Bob DCL', false)
 
-        // Alice links Wallet A via wallet auth AND binds Wallet B via Virvi Proof ethereum binding
+        // Alice links Wallet A via verified wallet auth AND binds Wallet B via Virvi Proof ethereum binding
         await db.insert(userAuthMethods).values({
           userId: alice.id,
           type: 'wallet',
           identifier: walletA,
+          metadata: { verified: true },
         })
         await db.insert(identityBindings).values({
           identityId: aliceId1.id,
@@ -460,8 +461,8 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
         // 3. Bob links Wallet A (already claimed by Alice) AND Wallet C (unclaimed emote_creator)
         //    Bob gets ONLY emote_creator; Wallet A's dclcitizen & land_architect do NOT re-credit!
         await db.insert(userAuthMethods).values([
-          { userId: bob.id, type: 'wallet', identifier: walletA },
-          { userId: bob.id, type: 'wallet', identifier: walletC },
+          { userId: bob.id, type: 'wallet', identifier: walletA, metadata: { verified: true } },
+          { userId: bob.id, type: 'wallet', identifier: walletC, metadata: { verified: true } },
         ])
         const bobMe = (
           await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${bobJwt}` } })
@@ -480,6 +481,28 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
           await app.inject({ method: 'GET', url: '/api/trust/me', headers: { authorization: `Bearer ${aliceJwt}` } })
         ).json()
         expect(aliceDuringOutage.profile.signals.dclTrustBadgesCount).toBe(3)
+
+        // 5. Unverified visitor wallet auth rows (verified: false) must NEVER claim Decentraland Trust badges
+        const walletUnverified = '0x4444444444444444444444444444444444444444'
+        mockByWallet[walletUnverified] = [{ id: 'land_architect', completedAt: oldCitizenMs }]
+        setDclBadgeFetcherForTests(async (w) => mockByWallet[w] ?? [])
+        const attacker = await createUser({ displayName: 'Unverified Visitor' })
+        await seedProofIdentity(attacker.id, 'unverified-visitor', 'Unverified Visitor', false)
+        await db.insert(userAuthMethods).values({
+          userId: attacker.id,
+          type: 'wallet',
+          identifier: walletUnverified,
+          metadata: { verified: false },
+        })
+        const attackerMe = (
+          await app.inject({
+            method: 'GET',
+            url: '/api/trust/me',
+            headers: { authorization: `Bearer ${tokenFor(attacker)}` },
+          })
+        ).json()
+        expect(attackerMe.profile.signals.dclTrustBadgesCount).toBe(0)
+        expect(attackerMe.newlyAwardedCount).toBe(0)
       } finally {
         setDclBadgeFetcherForTests(null)
       }
@@ -576,6 +599,40 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
       })
       expect(foreignSync.statusCode).toBe(404)
       expect(foreignSync.json().error).toBe('identity_not_found')
+
+      // Boolean & empty-string gift amounts are rejected with 400 invalid_amount
+      const boolAmount = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: aliceId.id, toIdentity: 'carol-active', amount: true },
+      })
+      expect(boolAmount.statusCode).toBe(400)
+      expect(boolAmount.json().error).toBe('invalid_amount')
+
+      const emptyAmount = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: aliceId.id, toIdentity: 'carol-active', amount: '' },
+      })
+      expect(emptyAmount.statusCode).toBe(400)
+      expect(emptyAmount.json().error).toBe('invalid_amount')
+
+      // Suspending Carol hides her from profiles, leaderboard, and Karma gifting
+      const { users } = await import('../src/db/schema.js')
+      await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, carol.id))
+      expect((await app.inject({ method: 'GET', url: '/api/trust/profiles/carol-active' })).statusCode).toBe(404)
+      const lbRes = (await app.inject({ method: 'GET', url: '/api/trust/leaderboard?q=carol' })).json()
+      expect(lbRes.entries).toHaveLength(0)
+      const giftSuspended = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: aliceId.id, toIdentity: 'carol-active', amount: 1 },
+      })
+      expect(giftSuspended.statusCode).toBe(404)
+      expect(giftSuspended.json().error).toBe('recipient_not_found')
     })
   })
 })
