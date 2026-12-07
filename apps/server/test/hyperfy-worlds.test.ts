@@ -208,6 +208,26 @@ describe('connect-your-own Hyperfy world', () => {
     expect(header.blueprint).toBeTruthy()
     expect(Array.isArray(header.assets)).toBe(true)
   })
+
+  it('rejects API keys and sets private, no-store on authenticated Hyperfy world routes', async () => {
+    const { world } = (await connect()).json()
+    const listRes = await call(owner, 'GET', `/api/hyperfy/worlds?sceneId=${sceneId}`)
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const apiKeyHeaders = { authorization: `Bearer ${tokenFor(owner, { viaApiKey: true })}` }
+    const roKeyHeaders = { authorization: `Bearer ${tokenFor(owner, { viaApiKey: true, readOnlyKey: true })}` }
+    for (const headers of [apiKeyHeaders, roKeyHeaders]) {
+      expect((await app.inject({ method: 'GET', url: `/api/hyperfy/worlds?sceneId=${sceneId}`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'GET', url: '/api/hyperfy/slots', headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: '/api/hyperfy/worlds', headers, payload: { sceneId, name: 'Leak' } })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'PATCH', url: `/api/hyperfy/worlds/${world.id}`, headers, payload: { name: 'Leak' } })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: `/api/hyperfy/worlds/${world.id}/admin-code`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: `/api/hyperfy/worlds/${world.id}/rotate-key`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'POST', url: `/api/hyperfy/worlds/${world.id}/restore`, headers })).statusCode).toBe(403)
+      expect((await app.inject({ method: 'DELETE', url: `/api/hyperfy/worlds/${world.id}`, headers })).statusCode).toBe(403)
+    }
+  })
 })
 
 

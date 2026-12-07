@@ -165,4 +165,20 @@ describe('scene roles API', () => {
     expect([403, 404]).toContain((await call('GET', `/api/scenes/${scene.id}/roles`, tokenFor(host))).statusCode)
     expect([403, 404]).toContain((await call('POST', `/api/scenes/${scene.id}/roles`, tokenFor(host), { wallet: randomWallet(), role: 'viewer' })).statusCode)
   })
+
+  it('rejects API keys on permanent host ownership transfer', async () => {
+    const host = await createUser({ wallet: randomWallet() })
+    const co = await createUser({ wallet: randomWallet() })
+    const { scene } = await createScene(host)
+    await db.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: co.wallet!, userId: co.id, role: 'cohost' })
+
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const res = await call('POST', `/api/scenes/${scene.id}/transfer-host`, tokenFor(host, extra), { wallet: co.wallet })
+      expect(res.statusCode).toBe(403)
+      expect(res.json().error).toBe('api_key_not_allowed')
+    }
+    const guestRes = await call('POST', `/api/scenes/${scene.id}/transfer-host`, tokenFor(host, { guest: true }), { wallet: co.wallet })
+    expect([401, 403]).toContain(guestRes.statusCode)
+    expect((await db.query.scenes.findFirst({ where: eq(scenes.id, scene.id) }))!.ownerId).toBe(host.id)
+  })
 })

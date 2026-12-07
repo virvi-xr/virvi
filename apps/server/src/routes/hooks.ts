@@ -20,16 +20,26 @@ import {
   sceneElements,
   sceneCollaborators,
   sceneRoles,
+  elementTypeEnum,
 } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
 import { assertPublicHttpUrl, UnsafeUrlError } from '../net/public-url.js'
 import { config } from '../config.js'
 
 export const MAX_CALLBACKS_PER_SCENE = 20
+const VALID_ELEMENT_TYPES = new Set<string>(elementTypeEnum.enumValues)
+const MAX_METADATA_BYTES = 16 * 1024
 
 export default async function hookRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (request, reply) => {
+    if (request.user && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+  })
+
   // ── GET /api/hooks — List all platform callbacks for user's scenes ──────
   app.get(
     '/api/hooks',
@@ -107,6 +117,9 @@ export default async function hookRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { hookId } = request.params
+      if (!isUuid(hookId)) {
+        return reply.status(404).send({ error: 'Hook not found' })
+      }
 
       // Find the callback
       const [callback] = await db
@@ -141,21 +154,51 @@ export default async function hookRoutes(app: FastifyInstance) {
   // Requires owner / full-access JWT or scene-scoped virvi_ API key (LIV-258),
   // preventing unauthenticated callers from filling a scene's 20 callback slots.
   app.post('/hook/register', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
-    const body = request.body as {
-      sceneId: string
-      elementId?: string
-      elementType?: string
-      callbackUrl: string
-      platform: string
-      mode?: string
-      region?: string
-      metadata?: Record<string, unknown>
+    const body = (request.body ?? {}) as {
+      sceneId?: unknown
+      elementId?: unknown
+      elementType?: unknown
+      callbackUrl?: unknown
+      platform?: unknown
+      mode?: unknown
+      region?: unknown
+      metadata?: unknown
     }
 
-    if (!body.sceneId || !body.callbackUrl || !body.platform) {
+    if (
+      typeof body.sceneId !== 'string' ||
+      !body.sceneId ||
+      typeof body.callbackUrl !== 'string' ||
+      !body.callbackUrl ||
+      typeof body.platform !== 'string' ||
+      !body.platform
+    ) {
       return reply.status(400).send({
         error: 'Missing required fields: sceneId, callbackUrl, platform',
       })
+    }
+
+    if (body.platform.length > 64 || body.callbackUrl.length > 2048) {
+      return reply.status(400).send({ error: 'Invalid field length' })
+    }
+
+    const elementId = typeof body.elementId === 'string' && body.elementId.length <= 128 ? body.elementId : undefined
+    const elementType = typeof body.elementType === 'string' && body.elementType.length <= 64 ? body.elementType : undefined
+    const mode = typeof body.mode === 'string' && body.mode.length > 0 && body.mode.length <= 64 ? body.mode : 'element'
+    const region = typeof body.region === 'string' && body.region.length <= 128 ? body.region : undefined
+    let metadata: Record<string, unknown> | null = null
+    if (body.metadata !== undefined && body.metadata !== null) {
+      if (typeof body.metadata !== 'object' || Array.isArray(body.metadata)) {
+        return reply.status(400).send({ error: 'metadata must be a JSON object' })
+      }
+      if (Buffer.byteLength(JSON.stringify(body.metadata), 'utf8') > MAX_METADATA_BYTES) {
+        return reply.status(400).send({ error: 'metadata too large' })
+      }
+      metadata = body.metadata as Record<string, unknown>
+    }
+
+    if (!isUuid(body.sceneId)) {
+      return reply.status(404).send({ error: 'Scene not found' })
     }
 
     const access = await getSceneAccess(actorFromClaims(request.user), body.sceneId)
@@ -174,8 +217,6 @@ export default async function hookRoutes(app: FastifyInstance) {
       }
       throw err
     }
-
-    const mode = body.mode || 'element'
 
     // Upsert: match on scene + element + type + platform
     // Check for existing callback
@@ -198,11 +239,11 @@ export default async function hookRoutes(app: FastifyInstance) {
         .set({
           lastRegistered: new Date(),
           failureCount: 0,
-          elementId: body.elementId || null,
-          elementType: body.elementType || null,
+          elementId: elementId || null,
+          elementType: elementType || null,
           mode,
-          region: body.region || null,
-          metadata: body.metadata || null,
+          region: region || null,
+          metadata,
         })
         .where(eq(platformCallbacks.id, existing[0].id))
     } else {
@@ -216,13 +257,13 @@ export default async function hookRoutes(app: FastifyInstance) {
       }
       await db.insert(platformCallbacks).values({
         sceneId: body.sceneId,
-        elementId: body.elementId || null,
-        elementType: body.elementType || null,
+        elementId: elementId || null,
+        elementType: elementType || null,
         platform: body.platform,
         mode,
         callbackUrl: body.callbackUrl,
-        region: body.region || null,
-        metadata: body.metadata || null,
+        region: region || null,
+        metadata,
       })
     }
 
@@ -231,8 +272,8 @@ export default async function hookRoutes(app: FastifyInstance) {
       return getSceneConfig(body.sceneId, reply)
     }
 
-    if (body.elementId && body.elementType) {
-      return getElementConfig(body.sceneId, body.elementId, body.elementType, reply)
+    if (elementId && elementType) {
+      return getElementConfig(body.sceneId, elementId, elementType, reply)
     }
 
     // If no specific element requested, return scene config
@@ -280,6 +321,12 @@ async function getElementConfig(
   elementType: string,
   reply: any,
 ) {
+  if (!isUuid(sceneId)) {
+    return reply.status(404).send({ error: 'Scene not found or no active preset' })
+  }
+  if (!VALID_ELEMENT_TYPES.has(elementType)) {
+    return reply.status(404).send({ error: 'Element not found' })
+  }
   const scene = await db.query.scenes.findFirst({
     where: eq(scenes.id, sceneId),
   })
@@ -316,6 +363,9 @@ async function getElementConfig(
  * Strips instances (SL scripts manage their own prim positioning).
  */
 async function getSceneConfig(sceneId: string, reply: any) {
+  if (!isUuid(sceneId)) {
+    return reply.status(404).send({ error: 'Scene not found or no active preset' })
+  }
   const scene = await db.query.scenes.findFirst({
     where: eq(scenes.id, sceneId),
   })

@@ -107,6 +107,13 @@ export default async function sceneRoleRoutes(app: FastifyInstance) {
   })
 
   app.post<{ Params: { sceneId: string }; Body: { wallet?: string } }>('/api/scenes/:sceneId/transfer-host', { config: { scenePass: { sceneFrom: fromParam('sceneId') } } }, async (request, reply) => {
+    // Permanent scene ownership transfer requires an interactive session (or in-world DCL pass), never an API key.
+    if (request.user.viaApiKey || request.user.readOnlyKey || request.user.guest || request.user.trial) {
+      return reply.status(403).send({
+        error: 'api_key_not_allowed',
+        message: 'Transferring scene ownership requires a signed-in session',
+      })
+    }
     const scene = await guard(request, reply, true)
     if (!scene) return
     const wallet = typeof request.body?.wallet === 'string' ? request.body.wallet.toLowerCase() : ''

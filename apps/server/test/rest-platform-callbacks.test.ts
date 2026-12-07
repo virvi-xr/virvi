@@ -211,4 +211,20 @@ describe('platform hook callback safety', () => {
     expect((await del(editor)).statusCode).toBe(403)
     expect((await del(cohost)).statusCode).toBe(204)
   })
+
+  it('rejects malformed UUIDs and unknown element types cleanly without 500, and sets private no-store on authenticated hooks', async () => {
+    const host = await createUser()
+    const { scene } = await createScene(host)
+    const auth = { authorization: `Bearer ${tokenFor(host)}` }
+
+    const list = await app.inject({ method: 'GET', url: '/api/hooks', headers: auth })
+    expect(list.statusCode).toBe(200)
+    expect(list.headers['cache-control']).toBe('private, no-store')
+
+    expect((await app.inject({ method: 'DELETE', url: '/api/hooks/not-a-uuid', headers: auth })).statusCode).toBe(404)
+    expect((await register('not-a-uuid', 'https://93.184.216.1/cb', tokenFor(host))).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/hook/scene?sceneId=not-a-uuid' })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/hook/config?sceneId=not-a-uuid&elementId=x&elementType=video' })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: `/hook/config?sceneId=${scene.id}&elementId=x&elementType=bogus_enum` })).statusCode).toBe(404)
+  })
 })

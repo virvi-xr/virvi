@@ -85,10 +85,26 @@ function parseEndsAt(value: unknown): Date | null | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date
 }
 
+async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
+  const user = request.user
+  if (!user || user.viaApiKey || user.readOnlyKey || user.guest || Boolean(user.via) || user.kind === 'scene') {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'Hyperfy world management requires a signed-in dashboard session',
+    })
+  }
+}
+
 export default async function hyperfyWorldRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (request, reply) => {
+    if (request.user && !reply.getHeader('Cache-Control')) {
+      reply.header('Cache-Control', 'private, no-store')
+    }
+  })
+
   // Only connecting needs a plan that can deploy; an owner who downgrades can still list, rotate a leaked key or remove a world.
-  const createPreHandler = [authenticate, requireFeature('deployment')]
-  const preHandler = [authenticate]
+  const createPreHandler = [authenticate, requireDashboardSession, requireFeature('deployment')]
+  const preHandler = [authenticate, requireDashboardSession]
 
   // Public: the built Virvi app, to drop into a Hyperfy world. Read per request so a rebuilt file is served without a restart.
   app.get('/api/hyperfy/app.hyp', async (request, reply) => {
