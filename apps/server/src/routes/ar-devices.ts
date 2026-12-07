@@ -52,7 +52,14 @@ function codeParam(request: FastifyRequest, reply: FastifyReply): string | null 
  * `authenticate` has already refused every pass.
  */
 function accountOrTrial(request: FastifyRequest, reply: FastifyReply): boolean {
-  if (request.user.kind !== 'account' && request.user.kind !== 'trial') {
+  const u = request.user
+  if (
+    (u.kind !== 'account' && u.kind !== 'trial') ||
+    u.guest ||
+    u.viaApiKey ||
+    u.readOnlyKey ||
+    u.via
+  ) {
     void reply.status(403).send({ error: 'account_required' })
     return false
   }
@@ -60,6 +67,10 @@ function accountOrTrial(request: FastifyRequest, reply: FastifyReply): boolean {
 }
 
 export default async function arDeviceRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   app.post('/api/ar/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     const body = (request.body ?? {}) as { secretHash?: unknown; deviceName?: unknown; purpose?: unknown }
     const deviceName = optName(body.deviceName)

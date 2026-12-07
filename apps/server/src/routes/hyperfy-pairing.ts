@@ -61,6 +61,19 @@ function codeParam(request: { params: unknown }, reply: FastifyReply): string | 
 }
 
 export default async function hyperfyPairingRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
+  /** Pairing approval & management require a real account session (never API keys, scene passes, or linked-service tokens). */
+  const requireAccountSession = async (request: { user?: { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string } }, reply: FastifyReply) => {
+    const u = request.user
+    if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  }
+
   app.post('/api/hyperfy/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     const body = (request.body ?? {}) as { worldKey?: unknown; secretHash?: unknown; playerName?: unknown }
     const worldKey = str(body.worldKey, MAX_SECRET)
@@ -87,7 +100,7 @@ export default async function hyperfyPairingRoutes(app: FastifyInstance) {
     return reply.header('Cache-Control', 'private, no-store').type('image/png').send(png)
   })
 
-  app.get('/api/hyperfy/pair/:code', { preHandler: [authenticate] }, async (request, reply) => {
+  app.get('/api/hyperfy/pair/:code', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
     const code = codeParam(request, reply)
     if (!code) return
     const info = await pairingForApproval(code)
@@ -96,7 +109,7 @@ export default async function hyperfyPairingRoutes(app: FastifyInstance) {
   })
 
   // Per IP: a refused code is spent, so approve must not be a way to mass-refuse other people's codes.
-  app.post('/api/hyperfy/pair/:code/approve', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
+  app.post('/api/hyperfy/pair/:code/approve', { preHandler: [authenticate, requireAccountSession], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const code = codeParam(request, reply)
     if (!code) return
     const result = await approvePairing(code, actorFromClaims(request.user))
@@ -145,11 +158,11 @@ export default async function hyperfyPairingRoutes(app: FastifyInstance) {
     return reply.send({ ...result, approveUrl: approveUrlFor(result.code), qrUrl: qrUrlFor(result.code) })
   })
 
-  app.get('/api/hyperfy/pairings', { preHandler: [authenticate] }, async (request, reply) => {
+  app.get('/api/hyperfy/pairings', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
     return reply.send({ pairings: await listPairings(request.user.id) })
   })
 
-  app.delete('/api/hyperfy/pairings/:id', { preHandler: [authenticate] }, async (request, reply) => {
+  app.delete('/api/hyperfy/pairings/:id', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!UUID.test(id) || !(await revokePairing(id, request.user.id))) return reply.status(404).send({ error: 'not_found' })
     return reply.send({ revoked: true })

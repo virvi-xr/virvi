@@ -44,6 +44,11 @@ export async function deploymentForCaller(
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export default async function deployRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   // ── Get Deployment Status ─────────────────────────────────────────────
   app.get(
     '/api/deploy/:id',
@@ -66,6 +71,10 @@ export default async function deployRoutes(app: FastifyInstance) {
     '/api/deploy/:id/files.zip',
     { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '5 minutes' } } },
     async (request, reply) => {
+      const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
+      if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
       const { id } = request.params as { id: string }
       const deployment = await deploymentForCaller(request, id, 'read')
       if (!deployment) return reply.status(404).send({ error: 'Deployment not found' })
