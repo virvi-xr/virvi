@@ -100,12 +100,29 @@ describe('Admin Monthly Costs & P&L Tracker', () => {
       amountCents: 10_000,
       paidAt: new Date(`${thisMonth}-05T12:00:00Z`),
     })
-    // Active paid pro subscription ($49/mo = 4900 cents)
-    await db.insert(subscriptions).values({
-      userId: creator.id,
-      tier: 'pro',
-      status: 'active',
-    })
+    // Active Stripe-billed Pro subscription ($49/mo = 4900 cents) -> COUNTED
+    // Admin Scale ('studio') subscription and comped non-Stripe Scale subscription -> EXCLUDED from MRR
+    const compedCreator = await createUser({ role: 'creator', name: 'Comped VIP' })
+    await db.insert(subscriptions).values([
+      {
+        userId: creator.id,
+        tier: 'pro',
+        status: 'active',
+        stripeSubscriptionId: 'sub_test_pro_paying',
+      },
+      {
+        userId: admin.id,
+        tier: 'studio',
+        status: 'active',
+        stripeSubscriptionId: 'sub_test_admin_excluded',
+      },
+      {
+        userId: compedCreator.id,
+        tier: 'studio',
+        status: 'active',
+        stripeSubscriptionId: null,
+      },
+    ])
     // 12 GB of ready media assets -> 10 GB free + 2 GB billable at $0.015/GB = 3 cents
     const oneGb = 1024 * 1024 * 1024
     await db.insert(mediaAssets).values(
@@ -194,8 +211,10 @@ describe('Admin Monthly Costs & P&L Tracker', () => {
     expect(report.summary.r2EstimatedCents).toBe(3)
     expect(report.summary.totalCostCents).toBe(2000 + 8500 + 320 + 3)
 
-    // Revenue: 10000 (Studio card) + 4900 (Pro MRR) = 14900
+    // Revenue: 10000 (Studio card) + 4900 (Pro MRR; admin & comped Scale subs excluded) = 14900
     expect(report.summary.studioRevenueCents).toBe(10_000)
+    expect(report.summary.activePaidSubscriptions).toBe(1)
+    expect(report.summary.subscriptionsByTier).toEqual({ pro: 1 })
     expect(report.summary.subscriptionMrrCents).toBe(4900)
     expect(report.summary.totalRevenueCents).toBe(14_900)
     expect(report.summary.netCents).toBe(14_900 - (2000 + 8500 + 320 + 3))

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, lt, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte, ne, sql } from 'drizzle-orm'
 import { JsonRpcProvider, Wallet, formatEther } from 'ethers'
 import { db } from '../db/connection.js'
 import {
@@ -13,11 +13,12 @@ import {
   studioTrialSpendDays,
   studioUsageDays,
   subscriptions,
+  users,
   type AdminCostCadence,
   type AdminCostCategory,
 } from '../db/schema.js'
 import { config } from '../config.js'
-import { getStripe } from '../integrations/stripe.js'
+import { getStripe, planPrices, type PaidTier } from '../integrations/stripe.js'
 
 export const ADMIN_COST_CATEGORIES: readonly AdminCostCategory[] = [
   'infrastructure',
@@ -578,20 +579,31 @@ export async function getAdminMonthlyCostsReport(
   const now = opts.now ?? new Date()
   const month = parseMonthParam(rawMonth, now)
 
-  const [allEntries, storageRow, subRows, worldsRow] = await Promise.all([
+  const [allEntries, storageRow, subRows, worldsRow, livePlanPrices] = await Promise.all([
     db.select().from(adminCostEntries).orderBy(desc(adminCostEntries.active), adminCostEntries.category, adminCostEntries.name),
     db
       .select({ totalBytes: sql<number>`coalesce(sum(${mediaAssets.sizeBytes}), 0)::bigint` })
       .from(mediaAssets),
+    // Count only real Stripe-billed, non-admin subscriptions toward MRR (exclude admins and complimentary/manual grants)
     db
       .select({ tier: subscriptions.tier, cnt: sql<number>`count(*)::int` })
       .from(subscriptions)
-      .where(eq(subscriptions.status, 'active'))
+      .innerJoin(users, eq(users.id, subscriptions.userId))
+      .where(
+        and(
+          eq(subscriptions.status, 'active'),
+          ne(users.role, 'admin'),
+          isNotNull(subscriptions.stripeSubscriptionId),
+        ),
+      )
       .groupBy(subscriptions.tier),
     db
       .select({ cnt: sql<number>`count(*)::int` })
       .from(hyperfyWorlds)
       .where(and(eq(hyperfyWorlds.status, 'running'), isNull(hyperfyWorlds.purgedAt))),
+    !process.env.VITEST && process.env.NODE_ENV !== 'test'
+      ? planPrices().catch(() => null)
+      : Promise.resolve(null),
   ])
 
   const r2StorageBytes = Number(storageRow[0]?.totalBytes ?? 0)
@@ -604,9 +616,15 @@ export async function getAdminMonthlyCostsReport(
   let subscriptionMrrCents = 0
   for (const r of subRows) {
     const cnt = Number(r.cnt)
-    subscriptionsByTier[r.tier] = cnt
-    const price = SUBSCRIPTION_MRR_CENTS[r.tier] ?? 0
+    const livePrice = livePlanPrices ? livePlanPrices[r.tier as PaidTier] : null
+    const price =
+      livePrice && livePrice.amountCents > 0
+        ? livePrice.interval === 'year'
+          ? Math.round(livePrice.amountCents / 12)
+          : livePrice.amountCents
+        : (SUBSCRIPTION_MRR_CENTS[r.tier] ?? 0)
     if (price > 0) {
+      subscriptionsByTier[r.tier] = cnt
       activePaidSubscriptions += cnt
       subscriptionMrrCents += cnt * price
     }

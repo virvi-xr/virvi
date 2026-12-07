@@ -2,6 +2,7 @@
 
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
+import { tierName } from '@/lib/billing'
 import {
   COST_CADENCE_LABELS,
   COST_CATEGORY_OPTIONS,
@@ -525,7 +526,11 @@ export default function AdminCostsPage() {
                     {formatSignedUsd(report.unitEconomics.assistantVsMrrCents)}
                   </p>
                   <p className="mt-0.5 text-[11px] text-gray-500">
-                    {summary.activePaidSubscriptions} paid subs ({Object.entries(summary.subscriptionsByTier).map(([k, v]) => `${k}: ${v}`).join(', ') || 'none'})
+                    {summary.activePaidSubscriptions} paid {summary.activePaidSubscriptions === 1 ? 'sub' : 'subs'} (
+                    {Object.entries(summary.subscriptionsByTier)
+                      .map(([k, v]) => `${tierName(k)}: ${v}`)
+                      .join(', ') || 'none — excludes admins & comps'}
+                    )
                   </p>
                 </div>
               </div>
