@@ -346,4 +346,46 @@ describe('notification settings (LIV-30)', () => {
     expect(res.json().items).toHaveLength(2)
     expect(res.json().items.every((item: any) => item.gone === true && item.open === false)).toBe(true)
   })
+
+  it('halts cleanly with 401 on invalid/expired JWT without running downstream preHandlers or route handlers', async () => {
+    const Fastify = (await import('fastify')).default
+    const { authenticate, registerJwt } = await import('../src/middleware/auth.js')
+    const mini = Fastify({ logger: false })
+    await registerJwt(mini, 'test-secret-key-for-auth-halt')
+    let downstreamRan = false
+    let handlerRan = false
+    const errors: unknown[] = []
+    mini.addHook('onError', async (_req, _reply, err) => { errors.push(err) })
+    mini.get('/guarded', {
+      preHandler: [
+        authenticate,
+        async (_req, reply) => {
+          downstreamRan = true
+          return reply.status(403).send({ error: 'Forbidden' })
+        },
+      ],
+    }, async () => {
+      handlerRan = true
+      return { ok: true }
+    })
+    await mini.ready()
+    try {
+      const miniRes = await mini.inject({ method: 'GET', url: '/guarded', headers: { authorization: 'Bearer invalid.jwt.token' } })
+      expect(miniRes.statusCode).toBe(401)
+      expect(downstreamRan).toBe(false)
+      expect(handlerRan).toBe(false)
+      expect(errors).toHaveLength(0)
+    } finally {
+      await mini.close()
+    }
+
+    const headers = { authorization: 'Bearer invalid.jwt.token' }
+    const notifRes = await app.inject({ method: 'GET', url: '/api/notifications/unread-count', headers })
+    expect(notifRes.statusCode).toBe(401)
+    expect(notifRes.json()).toMatchObject({ error: 'Unauthorized' })
+
+    const eventsRes = await app.inject({ method: 'GET', url: '/api/events', headers })
+    expect(eventsRes.statusCode).toBe(401)
+    expect(eventsRes.json()).toMatchObject({ error: 'Unauthorized' })
+  })
 })
