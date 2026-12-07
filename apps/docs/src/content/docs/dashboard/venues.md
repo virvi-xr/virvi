@@ -37,7 +37,7 @@ Each booking gets its own copy of the default preset. Bookings whose live window
 
 ## Crew
 
-The renter (host) adds crew by wallet with a role — `cohost`, `vj`, `lighting`, `performer`, `door` — and can toggle individual scopes. Crew don't need a Virvi account; access attaches when their wallet signs in from Decentraland. Revoked crew can be added again; their old grant is restored with the new role and scopes.
+The renter (host) adds crew by wallet with a role — `cohost`, `sound`, `vj`, `lighting`, `performer`, `door` — and can toggle individual scopes. Crew don't need a Virvi account; access attaches when their wallet signs in from Decentraland. Revoked crew can be added again; their old grant is restored with the new role and scopes.
 
 ## API summary
 
