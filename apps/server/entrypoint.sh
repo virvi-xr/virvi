@@ -6,8 +6,9 @@ if [ -n "$DATABASE_URL" ]; then
   echo "[virvi-server] Running drizzle-kit push to sync schema..."
   cd /app/apps/server
   # Drop the legacy (never-populated) analytics tables first, or push stops at a rename prompt.
-  node scripts/pre-push-upgrade.mjs 2>&1 || echo "[virvi-server] pre-push upgrade SQL failed"
-  yes | npx drizzle-kit push 2>&1 || echo "[virvi-server] drizzle-kit push failed, trying raw SQL fallback..."
+  timeout 30 node scripts/pre-push-upgrade.mjs 2>&1 || echo "[virvi-server] pre-push upgrade SQL failed or timed out"
+  # Bound drizzle-kit push so a transient Postgres lock/introspection stall never hangs a Railway deploy past healthcheck timeout.
+  timeout 45 sh -c 'yes | npx drizzle-kit push 2>&1' || echo "[virvi-server] drizzle-kit push failed or timed out, trying raw SQL fallback..."
 
   # Fallback: ensure critical columns exist even if drizzle-kit push fails
   echo "[virvi-server] Ensuring critical schema columns exist..."
