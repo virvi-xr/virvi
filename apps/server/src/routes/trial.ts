@@ -58,11 +58,16 @@ export default async function trialRoutes(app: FastifyInstance) {
   )
 
   // Back from Google or Discord: the browser that held the trial moves it into the account it just signed in to. The trial
-  // token in the body is the proof (a crafted sign-in link can't put one in someone else's browser). Account bearers only.
+  // token in the body is the proof (a crafted sign-in link can't put one in someone else's browser). Interactive account sessions only.
   app.post<{ Body: { trialToken?: unknown; fromAction?: string } }>(
     '/api/auth/trial/adopt',
     { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
     async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
+      const u = request.user
+      if (u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind !== 'account') {
+        return reply.status(403).send({ error: 'api_key_not_allowed', message: 'Sign in on the web dashboard to adopt a trial.' })
+      }
       const trialId = await trialFromHeldToken(app, request.body?.trialToken)
       if (!trialId || trialId === request.user.id) return reply.send({ moved: false })
       const merged = await mergeTrial(trialId, request.user.id, request.body?.fromAction)

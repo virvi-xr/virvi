@@ -31,7 +31,14 @@ export async function viewableSceneIds(actor: Actor, sceneIds: string[]): Promis
   return sceneIds.filter((_, i) => checks[i])
 }
 
+const MAX_TARGET_SCENES = 200
+
 export default async function commandCenterRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   // ── Event Status ──────────────────────────────────────────────────────
   app.get(
     '/api/command-center/:eventId/status',
@@ -97,9 +104,13 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       if (
         body.targetScenes !== undefined &&
         body.targetScenes !== 'all' &&
-        (!Array.isArray(body.targetScenes) || !body.targetScenes.every((s) => typeof s === 'string'))
+        (
+          !Array.isArray(body.targetScenes) ||
+          body.targetScenes.length > MAX_TARGET_SCENES ||
+          !body.targetScenes.every((s) => typeof s === 'string' && s.length > 0 && s.length <= 128)
+        )
       ) {
-        return reply.status(400).send({ error: 'targetScenes must be "all" or an array of scene IDs' })
+        return reply.status(400).send({ error: `targetScenes must be "all" or an array of up to ${MAX_TARGET_SCENES} scene IDs` })
       }
 
       const event = await db.query.events.findFirst({

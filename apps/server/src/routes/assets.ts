@@ -268,7 +268,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Upload New Asset ──────────────────────────────────────────────────
   app.post(
     '/api/assets',
-    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const body = (request.body ?? {}) as Record<string, unknown>
 
@@ -359,7 +359,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Update Asset Metadata ─────────────────────────────────────────────
   app.put(
     '/api/assets/:id',
-    { preHandler: [authenticate, requireDashboardSession] },
+    { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -429,7 +429,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   // ── Delete Asset ──────────────────────────────────────────────────────
   app.delete(
     '/api/assets/:id',
-    { preHandler: [authenticate, requireDashboardSession] },
+    { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!isUuid(id)) {
@@ -488,7 +488,7 @@ export default async function assetRoutes(app: FastifyInstance) {
   })
 
   // ── Sharing (LIV-20) ──────────────────────────────────────────────────
-  app.post('/api/assets/:id/share', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
+  app.post('/api/assets/:id/share', { preHandler: [authenticate] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     const [me] = await db.select({ id: users.id, displayName: users.displayName }).from(users).where(eq(users.id, request.user.id))
@@ -498,7 +498,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.post('/api/assets/:id/unshare', { preHandler: [authenticate, requireDashboardSession] }, async (request, reply) => {
+  app.post('/api/assets/:id/unshare', { preHandler: [authenticate] }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     try {
@@ -506,7 +506,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     } catch (err) { return shareRefusal(reply, err) }
   })
 
-  app.post('/api/assets/:id/report', { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
+  app.post('/api/assets/:id/report', { preHandler: [authenticate], config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request, reply) => {
     const { id } = request.params as { id: string }
     if (!isUuid(id)) return reply.status(404).send({ error: 'not_found' })
     const body = (request.body ?? {}) as { reason?: unknown; details?: unknown }

@@ -89,5 +89,11 @@ describe('event links and command center REST authorization', () => {
     const oneRes = await call(a, 'GET', `/api/events/${event.id}`)
     expect(oneRes.statusCode).toBe(200)
     expect(oneRes.headers['cache-control']).toBe('private, no-store')
+
+    // Command Center rejects oversized targetScenes arrays
+    const tooMany = Array.from({ length: 201 }, (_, i) => `scene-${i}`)
+    const badBc = await call(a, 'POST', `/api/command-center/${event.id}/broadcast`, { action: { presetId: 'x' }, targetScenes: tooMany })
+    expect(badBc.statusCode).toBe(400)
+    expect(badBc.headers['cache-control']).toBe('private, no-store')
   })
 })

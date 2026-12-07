@@ -154,7 +154,7 @@ export default async function summitSignupRoutes(app: FastifyInstance) {
   )
 
   app.get('/api/admin/summit/signups', { preHandler: [authenticate, requireAdmin] }, async (_request, reply) => {
-    const rows = await db.select().from(summitSignups).orderBy(desc(summitSignups.createdAt))
+    const rows = await db.select().from(summitSignups).orderBy(desc(summitSignups.createdAt)).limit(5000)
     const signups = rows.map(toAdmin)
     const body: AdminSummitSignups = { signups, totals: summitTotals(signups) }
     return reply.header('Cache-Control', 'private, no-store').send(body)
@@ -164,6 +164,7 @@ export default async function summitSignupRoutes(app: FastifyInstance) {
     '/api/admin/summit/signups/:id/in-person',
     { preHandler: [authenticate, requireAdmin] },
     async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store')
       const { id } = request.params
       const status = request.body?.status
       if (!SUMMIT_IN_PERSON_STATUSES.includes(status as SummitInPersonStatus)) return reply.status(400).send({ error: 'invalid_status' })

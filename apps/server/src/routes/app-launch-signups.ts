@@ -57,7 +57,7 @@ export default async function appLaunchSignupRoutes(app: FastifyInstance) {
   )
 
   app.get('/api/admin/app-launch-signups', { preHandler: [authenticate, requireAdmin] }, async (_request, reply) => {
-    const rows = await db.select().from(appLaunchSignups).orderBy(desc(appLaunchSignups.createdAt))
+    const rows = await db.select().from(appLaunchSignups).orderBy(desc(appLaunchSignups.createdAt)).limit(5000)
     const signups = rows.map(toAdmin)
     const totals = Object.fromEntries(APP_LAUNCH_APPS.map((a) => [a, signups.filter((s) => s.apps.includes(a)).length])) as Record<AppLaunchApp, number>
     const body: AdminAppLaunchSignups = { signups, totals }
@@ -66,6 +66,7 @@ export default async function appLaunchSignupRoutes(app: FastifyInstance) {
 
   // Deletion on request (the privacy policy's promise), from the admin list
   app.delete<{ Params: { id: string } }>('/api/admin/app-launch-signups/:id', { preHandler: [authenticate, requireAdmin] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
     if (!UUID.test(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     const gone = await db.delete(appLaunchSignups).where(eq(appLaunchSignups.id, request.params.id)).returning({ id: appLaunchSignups.id })
     if (!gone.length) return reply.status(404).send({ error: 'not_found' })

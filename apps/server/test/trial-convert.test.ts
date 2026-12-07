@@ -129,11 +129,15 @@ describe('converting and merging a trial', () => {
     expect((await db.select().from(users).where(eq(users.id, t.u.id)))[0].isTrial).toBe(true)
   })
 
-  it('only an account can take a trial over: a trial bearer or no bearer is refused', async () => {
+  it('only an account can take a trial over: a trial bearer, API key, or no bearer is refused', async () => {
     const t = await makeTrial()
     const t2 = await makeTrial()
+    const owner = await createUser()
     const asTrial = await adopt(t2.accessToken, t.refreshToken)
     expect([asTrial.statusCode, asTrial.json().error]).toEqual([403, 'account_required'])
+    const asApiKey = await adopt(tokenFor(owner, { viaApiKey: true }), t.refreshToken)
+    expect([asApiKey.statusCode, asApiKey.json().error]).toEqual([403, 'api_key_not_allowed'])
+    expect(asApiKey.headers['cache-control']).toBe('private, no-store')
     const none = await app.inject({ method: 'POST', url: '/api/auth/trial/adopt', payload: { trialToken: t.refreshToken } })
     expect(none.statusCode).toBe(401)
   })
