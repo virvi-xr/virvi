@@ -110,4 +110,17 @@ describe('community streams', () => {
     expect(await browse()).toHaveLength(0)
     expect((await review(other, 'approve')).json().error).toBe('withdrawn')
   })
+
+  it('rejects API keys on user community-stream management routes and sets private, no-store', async () => {
+    const id = (await submit({ kind: 'virvi', streamingServerId: serverId })).json().stream.id
+    const listRes = await app.inject({ method: 'GET', url: '/api/community-streams', headers: as(creator) })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const apiHeaders = { authorization: `Bearer ${tokenFor(creator, { viaApiKey: true })}` }
+    expect((await app.inject({ method: 'GET', url: '/api/community-streams/mine', headers: apiHeaders })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: '/api/community-streams', headers: apiHeaders, payload: { name: 'Leak' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'PATCH', url: `/api/community-streams/${id}`, headers: apiHeaders, payload: { name: 'Leak' } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: `/api/community-streams/${id}/withdraw`, headers: apiHeaders })).statusCode).toBe(403)
+  })
 })

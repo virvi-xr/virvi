@@ -310,5 +310,15 @@ describe('wizard routes', () => {
       expect(res.headers['cache-control']).toBe('private, no-store')
       expect(res.json()).toMatchObject({ error: 'too_many_items', limit: 500 })
     })
+
+    it('rejects API keys on wizard routes', async () => {
+      const u = await createUser()
+      for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+        const headers = { authorization: `Bearer ${tokenFor(u, extra)}` }
+        expect((await app.inject({ method: 'GET', url: '/api/wizard/options', headers })).statusCode).toBe(403)
+        expect((await app.inject({ method: 'GET', url: '/api/wizard/catalog', headers })).statusCode).toBe(403)
+        expect((await app.inject({ method: 'POST', url: '/api/wizard/scenes', headers, payload: { name: 'Leak', plot: plot1, spawn: { x: 8, z: 8 }, dcl: false, items: [] } })).statusCode).toBe(403)
+      }
+    })
   })
 })

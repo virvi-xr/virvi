@@ -33,8 +33,8 @@ export default async function accountBackupRoutes(app: FastifyInstance) {
   })
 
   const me = (request: FastifyRequest, reply: FastifyReply): string | null => {
-    const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; trial?: boolean; via?: string }
-    if (!u.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.trial || u.via) {
+    const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; trial?: boolean; via?: string }
+    if (!u.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.trial || u.via) {
       void reply.status(403).send({ error: 'account_required', message: 'Sign in to the dashboard to set up backups.' })
       return null
     }

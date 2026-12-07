@@ -8,7 +8,7 @@
  *                            `dcl: false` (Hyperfy/AR only) skips Decentraland's triangle and entity budget
  */
 
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { dclBudget, plotParcels, plotSizeM, validPlot, type Plot } from '@virvixr/shared'
 import { db } from '../db/connection.js'
@@ -73,8 +73,19 @@ interface BootstrapBody {
   roomSet?: unknown
 }
 
+async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
+  const u = request.user
+  if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+    return reply.status(403).send({
+      error: 'api_key_not_allowed',
+      message: 'The scene wizard requires a signed-in dashboard session',
+    })
+  }
+}
+
 export default async function wizardRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
+  app.addHook('preHandler', requireDashboardSession)
 
   // A trial walks the wizard up to Deploy: it reads the catalog and options, but the save below needs an account.
   app.get('/api/wizard/catalog', { config: { trial: true } }, async (_request, reply) => {
