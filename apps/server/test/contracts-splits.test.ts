@@ -934,4 +934,65 @@ describe('contracts routes — split creation, checkout, deploy, refund & recipi
     expect(syncRes.json().contract.isMutable).toBe(false)
     expect(syncRes.json().contract.controllerAddress).toBeNull()
   })
+
+  it('blocks API keys on /api/contracts, sets private no-store, and rejects invalid checkout payment methods', async () => {
+    const apiKeyToken = app.jwt.sign({
+      id: ownerId,
+      email: 'owner@virvi.test',
+      role: 'creator',
+      kind: 'account',
+      viaApiKey: true,
+    })
+    const readOnlyToken = app.jwt.sign({
+      id: ownerId,
+      email: 'owner@virvi.test',
+      role: 'creator',
+      kind: 'account',
+      readOnlyKey: true,
+    })
+
+    for (const tok of [apiKeyToken, readOnlyToken]) {
+      const blocked = await app.inject({
+        method: 'GET',
+        url: '/api/contracts',
+        headers: { authorization: `Bearer ${tok}` },
+      })
+      expect(blocked.statusCode).toBe(403)
+      expect(blocked.json().error).toBe('account_required')
+    }
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/contracts',
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    const draftRes = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/splits',
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: {
+        name: 'Strict Method Check',
+        chain: 'polygon',
+        recipients: [
+          { address: ADDR_A, percent: '50' },
+          { address: ADDR_B, percent: '50' },
+        ],
+      },
+    })
+    expect(draftRes.statusCode).toBe(201)
+    const id = draftRes.json().contract.id
+
+    // Unknown payment method must NOT silently fall through to spending account credit
+    const badMethod = await app.inject({
+      method: 'POST',
+      url: `/api/contracts/splits/${id}/checkout`,
+      headers: { authorization: `Bearer ${ownerToken}` },
+      payload: { method: 'stripe', confirmImmutable: true },
+    })
+    expect(badMethod.statusCode).toBe(400)
+    expect(badMethod.json().error).toBe('invalid_payment_method')
+  })
 })

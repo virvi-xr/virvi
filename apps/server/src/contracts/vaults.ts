@@ -751,8 +751,11 @@ export async function createCreatorVault(
         ? requireEthAddr(rawCfg.operator, 'Operator wallet')
         : recipient
     const infra = SWAP_INFRA_BY_CHAIN[chain]
-    const fee = Number(rawCfg.defaultPoolFee || 3000)
-    if (![100, 500, 3000, 10000].includes(fee)) {
+    const fee =
+      rawCfg.defaultPoolFee === undefined || rawCfg.defaultPoolFee === null || rawCfg.defaultPoolFee === ''
+        ? 3000
+        : parseFiniteNumber(rawCfg.defaultPoolFee)
+    if (fee === null || ![100, 500, 3000, 10000].includes(fee)) {
       throw new ContractsError(400, 'invalid_fee_tier', 'Uniswap V3 fee tier must be 100, 500, 3000, or 10000.')
     }
     participantSet.add(recipient.toLowerCase())
@@ -793,7 +796,10 @@ export async function createCreatorVault(
         label: typeof t.label === 'string' && t.label.trim() ? t.label.trim().slice(0, 80) : `Place #${i + 1}`,
         amountDisplay: typeof t.amount === 'string' ? t.amount.trim().slice(0, 40) : '',
       }))
-    if (typeof input.linkedEventId === 'string' && isUuid(input.linkedEventId.trim())) {
+    if (input.linkedEventId !== undefined && input.linkedEventId !== null && input.linkedEventId !== '') {
+      if (typeof input.linkedEventId !== 'string' || !isUuid(input.linkedEventId.trim())) {
+        throw new ContractsError(400, 'invalid_event_id', 'Linked event ID must be a valid UUID.')
+      }
       const candidateEventId = input.linkedEventId.trim()
       const [ev] = await db
         .select({ id: events.id, ownerId: events.ownerId })
@@ -1059,16 +1065,19 @@ export async function deleteDraftCreatorVault(vaultId: string, ownerId: string):
   if (!isUuid(vaultId) || !isUuid(ownerId)) {
     throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
   }
-  const [row] = await db
-    .select()
-    .from(creatorVaults)
-    .where(and(eq(creatorVaults.id, vaultId), eq(creatorVaults.ownerId, ownerId)))
-    .limit(1)
-  if (!row) throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
-  if (row.status === 'deployed') {
+  const deleted = await db
+    .delete(creatorVaults)
+    .where(and(eq(creatorVaults.id, vaultId), eq(creatorVaults.ownerId, ownerId), eq(creatorVaults.status, 'draft')))
+    .returning({ id: creatorVaults.id })
+  if (deleted.length === 0) {
+    const [row] = await db
+      .select({ status: creatorVaults.status })
+      .from(creatorVaults)
+      .where(and(eq(creatorVaults.id, vaultId), eq(creatorVaults.ownerId, ownerId)))
+      .limit(1)
+    if (!row) throw new ContractsError(404, 'vault_not_found', 'Contract vault not found.')
     throw new ContractsError(409, 'cannot_delete_deployed', 'Deployed on-chain contracts cannot be deleted.')
   }
-  await db.delete(creatorVaults).where(and(eq(creatorVaults.id, row.id), eq(creatorVaults.ownerId, ownerId), eq(creatorVaults.status, 'draft')))
 }
 
 /** Encodes action calldata (fund, awardWinners, swapAndForward, resolveDispute) cleanly on the server. */

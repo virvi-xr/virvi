@@ -38,9 +38,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * All endpoints require a full signed-in account (no trials or scene passes).
  */
 export default async function contractsRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
       return reply.status(403).send({ error: 'account_required', message: 'Sign in with a full Virvi account to manage contracts.' })
     }
   }
@@ -151,7 +156,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
   app.get<{
     Params: { contractId: string }
     Querystring: { token?: string; distributor?: string }
-  }>('/api/contracts/splits/:contractId/chain', pre, async (request, reply) => {
+  }>('/api/contracts/splits/:contractId/chain', { ...pre, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!UUID_RE.test(request.params.contractId)) {
       return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
     }
@@ -172,7 +177,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
   app.post<{
     Params: { contractId: string }
     Body: { method?: unknown; confirmImmutable?: unknown }
-  }>('/api/contracts/splits/:contractId/checkout', pre, async (request, reply) => {
+  }>('/api/contracts/splits/:contractId/checkout', { ...pre, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!UUID_RE.test(request.params.contractId)) {
       return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })
     }
@@ -185,8 +190,14 @@ export default async function contractsRoutes(app: FastifyInstance) {
           'Confirm that you understand recipients and percentages can never be changed after deployment.',
         )
       }
-      const method: SplitPayMethod =
-        body.method === 'card' ? 'card' : body.method === 'admin' ? 'admin' : 'credit'
+      if (body.method !== 'card' && body.method !== 'credit' && body.method !== 'admin') {
+        throw new ContractsError(
+          400,
+          'invalid_payment_method',
+          'Payment method must be card, credit, or admin.',
+        )
+      }
+      const method: SplitPayMethod = body.method
       const result = await checkoutAndDeploySplit(
         request.params.contractId,
         {
@@ -348,7 +359,7 @@ export default async function contractsRoutes(app: FastifyInstance) {
   // Verify live on-chain splitHash() matches submitted recipients and sync Virvi's stored recipients
   app.post<{ Params: { contractId: string } }>(
     '/api/contracts/splits/:contractId/update-split/sync',
-    pre,
+    { ...pre, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!UUID_RE.test(request.params.contractId)) {
         return reply.status(404).send({ error: 'contract_not_found', message: 'Split contract not found.' })

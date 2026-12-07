@@ -573,4 +573,58 @@ describe('Creator Smart-Contract Vaults (Vesting/Retainer, Auto-Swap USDC, Event
       code: 'deploy_in_progress',
     })
   })
+
+  it('blocks API keys on /api/contracts/vaults, sets private no-store, and rejects invalid poolFee & linkedEventId', async () => {
+    const owner = await createUser()
+    const headers = { authorization: `Bearer ${tokenFor(owner)}` }
+
+    for (const extra of [{ viaApiKey: true }, { readOnlyKey: true }]) {
+      const blocked = await app.inject({
+        method: 'GET',
+        url: '/api/contracts/vaults',
+        headers: { authorization: `Bearer ${tokenFor(owner, extra)}` },
+      })
+      expect(blocked.statusCode).toBe(403)
+      expect(blocked.json().error).toBe('account_required')
+    }
+
+    const listRes = await app.inject({ method: 'GET', url: '/api/contracts/vaults', headers })
+    expect(listRes.statusCode).toBe(200)
+    expect(listRes.headers['cache-control']).toBe('private, no-store')
+
+    // defaultPoolFee: 0 or false must be rejected, not silently defaulted to 3000
+    for (const badFee of [0, false]) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/contracts/vaults',
+        headers,
+        payload: {
+          kind: 'auto_swap',
+          name: 'Bad Fee Swap',
+          chain: 'polygon',
+          token: 'USDC',
+          config: { recipient: W_BENEF, defaultPoolFee: badFee },
+        },
+      })
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toBe('invalid_fee_tier')
+    }
+
+    // Malformed linkedEventId must be rejected with 400
+    const badEvent = await app.inject({
+      method: 'POST',
+      url: '/api/contracts/vaults',
+      headers,
+      payload: {
+        kind: 'prize_pool',
+        name: 'Bad Event Link',
+        chain: 'polygon',
+        token: 'USDC',
+        linkedEventId: 'not-a-uuid',
+        config: { organizer: W_PAYER, lockDays: 7 },
+      },
+    })
+    expect(badEvent.statusCode).toBe(400)
+    expect(badEvent.json().error).toBe('invalid_event_id')
+  })
 })

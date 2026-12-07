@@ -24,13 +24,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * - Milestone Escrows / Commissions (VirviMilestoneEscrow)
  */
 export default async function contractVaultRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     const u = request.user
-    if (u.kind !== 'account' || u.trial || u.guest) {
+    if (u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
       return reply.status(403).send({ error: 'account_required', message: 'Sign in with a full Virvi account to manage contracts.' })
     }
   }
   const pre = { preHandler: [authenticate, guard] }
+  const preRpc = { preHandler: [authenticate, guard], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }
 
   const fail = (reply: FastifyReply, err: unknown) => {
     if (err instanceof ContractsError) {
@@ -71,7 +77,7 @@ export default async function contractVaultRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { vaultId: string } }>(
     '/api/contracts/vaults/:vaultId/confirm-deploy',
-    pre,
+    preRpc,
     async (request, reply) => {
       if (!UUID_RE.test(request.params.vaultId)) {
         return reply.status(404).send({ error: 'vault_not_found', message: 'Contract vault not found.' })
@@ -86,7 +92,7 @@ export default async function contractVaultRoutes(app: FastifyInstance) {
     },
   )
 
-  app.get<{ Params: { vaultId: string } }>('/api/contracts/vaults/:vaultId/chain', pre, async (request, reply) => {
+  app.get<{ Params: { vaultId: string } }>('/api/contracts/vaults/:vaultId/chain', preRpc, async (request, reply) => {
     if (!UUID_RE.test(request.params.vaultId)) {
       return reply.status(404).send({ error: 'vault_not_found', message: 'Contract vault not found.' })
     }
@@ -100,7 +106,7 @@ export default async function contractVaultRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { vaultId: string } }>(
     '/api/contracts/vaults/:vaultId/encode-action',
-    pre,
+    preRpc,
     async (request, reply) => {
       if (!UUID_RE.test(request.params.vaultId)) {
         return reply.status(404).send({ error: 'vault_not_found', message: 'Contract vault not found.' })
