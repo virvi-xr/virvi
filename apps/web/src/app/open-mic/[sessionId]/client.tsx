@@ -323,6 +323,7 @@ export default function OpenMicBackstageClient() {
             <form onSubmit={handleReply} className="flex gap-2">
               <input
                 type="text"
+                aria-label="Message to sound and lighting crew"
                 maxLength={500}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}

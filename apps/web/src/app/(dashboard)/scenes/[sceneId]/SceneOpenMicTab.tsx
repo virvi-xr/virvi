@@ -442,7 +442,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
 
               {/* Lineup queue */}
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Lineup &amp; Soundcheck Queue ({consoleData.slots.length})</h4>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Lineup &amp; Soundcheck Queue ({consoleData.slots.length})</h3>
                 {consoleData.slots.length === 0 ? (
                   <p className="text-xs text-gray-500">No performers signed up yet. Share the sign-up link above.</p>
                 ) : (
@@ -497,8 +497,8 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
               {/* Backstage Comms & 1-Click Cues */}
               <div className="space-y-3 border-t border-gray-800 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Backstage Comms &amp; 1-Click Stage Cues</h4>
-                  <select value={chatTargetSlotId} onChange={(e) => setChatTargetSlotId(e.target.value)} className="rounded border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-200">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Backstage Comms &amp; 1-Click Stage Cues</h3>
+                  <select aria-label="Backstage message recipient" value={chatTargetSlotId} onChange={(e) => setChatTargetSlotId(e.target.value)} className="rounded border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-200">
                     <option value="">Broadcast to all performers</option>
                     {consoleData.slots
                       .filter((s: any) => ['queued', 'on_deck', 'live'].includes(s.status))
@@ -544,6 +544,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
                 <form onSubmit={sendChat} className="flex gap-2">
                   <input
                     type="text"
+                    aria-label="Backstage chat message"
                     maxLength={500}
                     value={chatText}
                     onChange={(e) => setChatText(e.target.value)}
