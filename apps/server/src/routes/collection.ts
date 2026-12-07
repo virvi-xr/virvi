@@ -6,7 +6,7 @@ import { collectionFor } from '../collection/collection.js'
 export default async function collectionRoutes(app: FastifyInstance) {
   app.get('/api/collection', { preHandler: [authenticate], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     reply.header('Cache-Control', 'private, no-store')
-    if (request.user.guest || request.user.kind === 'scene' || request.user.kind === 'trial' || request.user.trial || request.user.via) return reply.status(403).send({ error: 'account_required' })
+    if (request.user.guest || request.user.kind === 'scene' || request.user.kind === 'trial' || request.user.trial || request.user.via || request.user.viaApiKey || request.user.readOnlyKey) return reply.status(403).send({ error: 'account_required' })
     return reply.send(await collectionFor(request.user.id))
   })
 }

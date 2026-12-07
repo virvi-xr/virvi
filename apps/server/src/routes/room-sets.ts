@@ -30,10 +30,21 @@ function refuse(reply: FastifyReply, err: unknown) {
 }
 
 export default async function roomSetRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
+  const requireUserSession = async (request: { user?: { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string } }, reply: FastifyReply) => {
+    const u = request.user
+    if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+      return reply.status(403).send({ error: 'Forbidden' })
+    }
+  }
+
   app.get<{ Params: { id: string }; Querystring: PreviewQuery }>(
     '/api/room-scans/:id/preview.glb',
     // A trial previews its own scans in the wizard (nothing is stored); making or placing a room set needs an account
-    { preHandler: [authenticate], config: { trial: true, rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireUserSession], config: { trial: true, rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const scan = isUuid(request.params.id) ? await loadOwnedScan(request.user.id, request.params.id) : null
       if (!scan) return reply.status(404).send({ error: 'not_found' })
@@ -56,7 +67,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { scanId?: unknown; name?: unknown; options?: unknown } }>(
     '/api/room-sets/asset',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireUserSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const { scanId, name, options } = request.body ?? {}
       if (typeof name !== 'string' || name.trim().length < 1 || name.length > 120 || /[\x00-\x1f\x7f]/.test(name)) {
@@ -74,7 +85,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
     },
   )
 
-  app.get<{ Params: { id: string } }>('/api/room-sets/:id', { preHandler: [authenticate] }, async (request, reply) => {
+  app.get<{ Params: { id: string } }>('/api/room-sets/:id', { preHandler: [authenticate, requireUserSession] }, async (request, reply) => {
     if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
     try {
       return { set: await getRoomSet(request.user.id, request.params.id) }
@@ -85,7 +96,7 @@ export default async function roomSetRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { id: string }; Body: { options?: unknown; nudges?: unknown; snap?: unknown } }>(
     '/api/room-sets/:id',
-    { preHandler: [authenticate], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    { preHandler: [authenticate, requireUserSession], config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
     async (request, reply) => {
       if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
       const { options, nudges, snap } = request.body ?? {}

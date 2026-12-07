@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { authenticate } from '../middleware/auth.js'
-import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
-import { isAdminRequest } from '../auth/admin.js'
+import { checkedActor, isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { db } from '../db/connection.js'
 import { scenes } from '../db/schema.js'
@@ -17,8 +16,13 @@ import { activePreviews, endPreview, previewsAvailable, previewView, startPrevie
 export const sceneCodeAudience = (): 'admins' | 'editors' => (process.env.SCENE_CODE_AUDIENCE?.trim() === 'editors' ? 'editors' : 'admins')
 
 async function allowed(request: FastifyRequest, reply: FastifyReply, sceneId: string): Promise<boolean> {
+  const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
+  if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+    reply.status(403).send({ error: 'forbidden' })
+    return false
+  }
   if (!isUuid(sceneId)) { reply.status(404).send({ error: 'not_found' }); return false }
-  const access = await getSceneAccess(actorFromClaims(request.user), sceneId)
+  const access = await getSceneAccess(await checkedActor(request.user), sceneId)
   if (!hasScope(access, 'scene.edit')) { reply.status(access.level === 'none' ? 404 : 403).send({ error: access.level === 'none' ? 'not_found' : 'forbidden' }); return false }
   if (sceneCodeAudience() === 'admins' && !(await isAdminRequest(request))) { reply.status(403).send({ error: 'not_yet', message: 'Scene code is being tried out by Virvi first.' }); return false }
   return true

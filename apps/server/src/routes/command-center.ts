@@ -111,7 +111,8 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       }
 
       // Verify user owns the event
-      if (event.ownerId !== request.user.id && !(await isAdminRequest(request))) {
+      const isAdmin = await isAdminRequest(request)
+      if (event.ownerId !== request.user.id && !isAdmin) {
         return reply.status(403).send({ error: 'Forbidden' })
       }
 
@@ -121,7 +122,9 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
         .from(eventSceneLinks)
         .where(eq(eventSceneLinks.eventId, eventId))
 
-      let sceneIds = await accessibleSceneIds(actorFromClaims(request.user), links.map((l) => l.sceneId))
+      const actor = actorFromClaims(request.user)
+      const effectiveActor: Actor = isAdmin ? actor : actor.role === 'admin' ? { ...actor, role: 'viewer' } : actor
+      let sceneIds = await accessibleSceneIds(effectiveActor, links.map((l) => l.sceneId))
 
       // Filter to specific scenes if requested
       if (Array.isArray(body.targetScenes)) {
@@ -131,7 +134,7 @@ export default async function commandCenterRoutes(app: FastifyInstance) {
       // Fan out to live Colyseus scene rooms (DCL/Hyperfy/AR) AND HTTP callbacks (Second Life)
       const { appliedScenes } = await dispatchCrossWorldAction(eventId, sceneIds, body.action as Record<string, unknown>)
 
-      return reply.send({
+      return reply.header('Cache-Control', 'private, no-store').send({
         dispatched: sceneIds.length,
         sceneIds,
         appliedScenes,

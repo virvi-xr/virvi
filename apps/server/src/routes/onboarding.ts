@@ -9,7 +9,8 @@ export default async function onboardingRoutes(app: FastifyInstance) {
     reply.header('Cache-Control', 'private, no-store')
     return payload
   })
-  const accountOnly = (request: any) => request.user.guest || request.user.kind === 'scene' || request.user.kind === 'trial' || request.user.trial
+  const accountOnly = (request: any) =>
+    request.user.guest || request.user.kind === 'scene' || request.user.kind === 'trial' || request.user.trial || request.user.via || request.user.viaApiKey || request.user.readOnlyKey
 
   app.get('/api/me/onboarding', { preHandler: [authenticate] }, async (request, reply) => {
     if (accountOnly(request)) return reply.status(403).send({ error: 'account_required' })
