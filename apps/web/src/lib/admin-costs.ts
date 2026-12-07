@@ -90,6 +90,24 @@ export interface LiveVendorSignals {
   }>
 }
 
+export interface TopAiUserSpend {
+  userId: string
+  displayName: string
+  email: string | null
+  role: string
+  tier: string
+  paidViaStripe: boolean
+  studioAiCents: number
+  studioPrompts: number
+  assistantAiCents: number
+  assistantMessages: number
+  assistantTokensIn: number
+  assistantTokensOut: number
+  totalAiCents: number
+  studioRevenueCents: number
+  netCents: number
+}
+
 export interface AdminMonthlyCostsReport {
   month: string
   generatedAt: string
@@ -128,6 +146,7 @@ export interface AdminMonthlyCostsReport {
     amountCents: number
     detail: string
   }>
+  topAiUsers: TopAiUserSpend[]
   entries: AdminCostEntryView[]
   trend: MonthlyBucketSummary[]
   live: LiveVendorSignals | null

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNotNull, isNull, lt, lte, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from 'drizzle-orm'
 import { JsonRpcProvider, Wallet, formatEther } from 'ethers'
 import { db } from '../db/connection.js'
 import {
@@ -200,6 +200,24 @@ export interface MonthlyBucketSummary {
   netCents: number
 }
 
+export interface TopAiUserSpend {
+  userId: string
+  displayName: string
+  email: string | null
+  role: string
+  tier: string
+  paidViaStripe: boolean
+  studioAiCents: number
+  studioPrompts: number
+  assistantAiCents: number
+  assistantMessages: number
+  assistantTokensIn: number
+  assistantTokensOut: number
+  totalAiCents: number
+  studioRevenueCents: number
+  netCents: number
+}
+
 export interface AdminMonthlyCostsReport {
   month: string
   generatedAt: string
@@ -238,9 +256,165 @@ export interface AdminMonthlyCostsReport {
     amountCents: number
     detail: string
   }>
+  topAiUsers: TopAiUserSpend[]
   entries: AdminCostEntryView[]
   trend: MonthlyBucketSummary[]
   live: LiveVendorSignals | null
+}
+
+async function fetchTopAiUsers(month: string, limit = 25): Promise<TopAiUserSpend[]> {
+  const { start, end, startDay, endDay } = monthBounds(month)
+  const startIso = start.toISOString()
+  const endIso = end.toISOString()
+
+  const [studioRows, assistantRows] = await Promise.all([
+    db
+      .select({
+        userId: studioUsageDays.userId,
+        costUsd: sql<number>`coalesce(sum(${studioUsageDays.costUsd}), 0)::double precision`,
+        prompts: sql<number>`coalesce(sum(${studioUsageDays.prompts}), 0)::int`,
+      })
+      .from(studioUsageDays)
+      .where(and(gte(studioUsageDays.day, startDay), lte(studioUsageDays.day, endDay)))
+      .groupBy(studioUsageDays.userId),
+    db
+      .select({
+        userId: assistantUsage.userId,
+        costUsd: sql<number>`coalesce(sum(${assistantUsage.costUsd}), 0)::double precision`,
+        messages: sql<number>`coalesce(sum(${assistantUsage.messages}), 0)::int`,
+        tokensIn: sql<number>`coalesce(sum(${assistantUsage.tokensIn}), 0)::bigint`,
+        tokensOut: sql<number>`coalesce(sum(${assistantUsage.tokensOut}), 0)::bigint`,
+      })
+      .from(assistantUsage)
+      .where(and(gte(assistantUsage.day, startDay), lte(assistantUsage.day, endDay)))
+      .groupBy(assistantUsage.userId),
+  ])
+
+  const merged = new Map<
+    string,
+    {
+      studioAiCents: number
+      studioPrompts: number
+      assistantAiCents: number
+      assistantMessages: number
+      assistantTokensIn: number
+      assistantTokensOut: number
+    }
+  >()
+
+  for (const r of studioRows) {
+    const cur = merged.get(r.userId) ?? {
+      studioAiCents: 0,
+      studioPrompts: 0,
+      assistantAiCents: 0,
+      assistantMessages: 0,
+      assistantTokensIn: 0,
+      assistantTokensOut: 0,
+    }
+    cur.studioAiCents = Math.round(Number(r.costUsd ?? 0) * 100)
+    cur.studioPrompts = Number(r.prompts ?? 0)
+    merged.set(r.userId, cur)
+  }
+
+  for (const r of assistantRows) {
+    const cur = merged.get(r.userId) ?? {
+      studioAiCents: 0,
+      studioPrompts: 0,
+      assistantAiCents: 0,
+      assistantMessages: 0,
+      assistantTokensIn: 0,
+      assistantTokensOut: 0,
+    }
+    cur.assistantAiCents = Math.round(Number(r.costUsd ?? 0) * 100)
+    cur.assistantMessages = Number(r.messages ?? 0)
+    cur.assistantTokensIn = Number(r.tokensIn ?? 0)
+    cur.assistantTokensOut = Number(r.tokensOut ?? 0)
+    merged.set(r.userId, cur)
+  }
+
+  const ranked = [...merged.entries()]
+    .map(([userId, v]) => ({ userId, ...v, totalAiCents: v.studioAiCents + v.assistantAiCents }))
+    .filter((u) => u.totalAiCents > 0 || u.studioPrompts > 0 || u.assistantMessages > 0)
+    .sort((a, b) => b.totalAiCents - a.totalAiCents || b.studioPrompts + b.assistantMessages - (a.studioPrompts + a.assistantMessages))
+    .slice(0, limit)
+
+  if (ranked.length === 0) return []
+
+  const userIds = ranked.map((r) => r.userId)
+  const [userRows, subRows, payRows] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        email: users.email,
+        role: users.role,
+      })
+      .from(users)
+      .where(inArray(users.id, userIds)),
+    db
+      .select({
+        userId: subscriptions.userId,
+        tier: subscriptions.tier,
+        stripeSubscriptionId: subscriptions.stripeSubscriptionId,
+      })
+      .from(subscriptions)
+      .where(and(inArray(subscriptions.userId, userIds), eq(subscriptions.status, 'active'))),
+    db
+      .select({
+        userId: studioPayments.userId,
+        amountCents: studioPayments.amountCents,
+        refundedCents: studioPayments.refundedCents,
+        method: studioPayments.method,
+      })
+      .from(studioPayments)
+      .where(
+        and(
+          inArray(studioPayments.userId, userIds),
+          eq(studioPayments.status, 'paid'),
+          sql`coalesce(${studioPayments.paidAt}, ${studioPayments.createdAt}) >= ${startIso}::timestamptz`,
+          sql`coalesce(${studioPayments.paidAt}, ${studioPayments.createdAt}) < ${endIso}::timestamptz`,
+        ),
+      ),
+  ])
+
+  const userById = new Map(userRows.map((u) => [u.id, u]))
+  const subByUser = new Map<string, { tier: string; paidViaStripe: boolean }>()
+  for (const s of subRows) {
+    const existing = subByUser.get(s.userId)
+    const paid = Boolean(s.stripeSubscriptionId)
+    if (!existing || paid) {
+      subByUser.set(s.userId, { tier: s.tier, paidViaStripe: paid })
+    }
+  }
+  const revByUser = new Map<string, number>()
+  for (const p of payRows) {
+    if (!p.userId || p.method === 'credit') continue
+    const net = Math.max(0, Number(p.amountCents) - Number(p.refundedCents ?? 0))
+    revByUser.set(p.userId, (revByUser.get(p.userId) ?? 0) + net)
+  }
+
+  return ranked.map((r) => {
+    const u = userById.get(r.userId)
+    const sub = subByUser.get(r.userId)
+    const studioRevenueCents = revByUser.get(r.userId) ?? 0
+    return {
+      userId: r.userId,
+      displayName: u?.displayName || u?.email || 'Deleted user',
+      email: u?.email ?? null,
+      role: u?.role ?? 'creator',
+      tier: sub?.tier ?? 'free',
+      paidViaStripe: sub?.paidViaStripe ?? false,
+      studioAiCents: r.studioAiCents,
+      studioPrompts: r.studioPrompts,
+      assistantAiCents: r.assistantAiCents,
+      assistantMessages: r.assistantMessages,
+      assistantTokensIn: r.assistantTokensIn,
+      assistantTokensOut: r.assistantTokensOut,
+      totalAiCents: r.totalAiCents,
+      studioRevenueCents,
+      netCents: studioRevenueCents - r.totalAiCents,
+    }
+  })
 }
 
 async function computeMonthAggregates(
@@ -763,10 +937,12 @@ export async function getAdminMonthlyCostsReport(
     }
   })
 
-  const live =
+  const [topAiUsers, live] = await Promise.all([
+    fetchTopAiUsers(month, 25),
     opts.includeLive && !process.env.VITEST && process.env.NODE_ENV !== 'test'
-      ? await fetchLiveVendorSignals(month)
-      : null
+      ? fetchLiveVendorSignals(month)
+      : Promise.resolve(null),
+  ])
 
   return {
     month,
@@ -794,6 +970,7 @@ export async function getAdminMonthlyCostsReport(
     },
     categories,
     autoLineItems,
+    topAiUsers,
     entries: entriesView,
     trend,
     live,

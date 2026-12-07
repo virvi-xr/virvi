@@ -73,12 +73,20 @@ describe('Admin Monthly Costs & P&L Tracker', () => {
     const earlierMonth = `${earlierDate.getUTCFullYear()}-${String(earlierDate.getUTCMonth() + 1).padStart(2, '0')}`
 
     // Seed DB usage & revenue for current UTC month
-    await db.insert(studioUsageDays).values({
-      userId: creator.id,
-      day: `${thisMonth}-02`,
-      prompts: 18,
-      costUsd: 12.5,
-    })
+    await db.insert(studioUsageDays).values([
+      {
+        userId: creator.id,
+        day: `${thisMonth}-02`,
+        prompts: 18,
+        costUsd: 12.5,
+      },
+      {
+        userId: admin.id,
+        day: `${thisMonth}-02`,
+        prompts: 2,
+        costUsd: 1.0,
+      },
+    ])
     await db.insert(studioTrialSpendDays).values({
       day: `${thisMonth}-03`,
       costUsd: 3.25,
@@ -198,18 +206,43 @@ describe('Admin Monthly Costs & P&L Tracker', () => {
     const report = reportRes.json()
 
     expect(report.month).toBe(thisMonth)
-    expect(report.summary.studioPaidAiCents).toBe(1250)
+    expect(report.summary.studioPaidAiCents).toBe(1350)
     expect(report.summary.studioTrialAiCents).toBe(325)
     expect(report.summary.assistantAiCents).toBe(425)
-    expect(report.summary.variableAiCents).toBe(2000)
-    expect(report.summary.studioPrompts).toBe(18)
+    expect(report.summary.variableAiCents).toBe(2100)
+    expect(report.summary.studioPrompts).toBe(20)
     expect(report.summary.assistantMessages).toBe(42)
+
+    // Top AI spenders ranked descending by total AI cost
+    expect(report.topAiUsers).toHaveLength(2)
+    expect(report.topAiUsers[0]).toMatchObject({
+      userId: creator.id,
+      displayName: 'Studio Creator',
+      role: 'creator',
+      tier: 'pro',
+      paidViaStripe: true,
+      studioAiCents: 1250,
+      studioPrompts: 18,
+      assistantAiCents: 425,
+      assistantMessages: 42,
+      totalAiCents: 1675,
+      studioRevenueCents: 10_000,
+      netCents: 10_000 - 1675,
+    })
+    expect(report.topAiUsers[1]).toMatchObject({
+      userId: admin.id,
+      role: 'admin',
+      studioAiCents: 100,
+      totalAiCents: 100,
+      studioRevenueCents: 0,
+      netCents: -100,
+    })
 
     // Ledger for thisMonth: 2500 (Railway) + 1000 (Apple ÷12) + 5000 (Contractor) = 8500
     expect(report.summary.vendorLedgerCents).toBe(8500)
     expect(report.summary.paymentFeesCents).toBe(320)
     expect(report.summary.r2EstimatedCents).toBe(3)
-    expect(report.summary.totalCostCents).toBe(2000 + 8500 + 320 + 3)
+    expect(report.summary.totalCostCents).toBe(2100 + 8500 + 320 + 3)
 
     // Revenue: 10000 (Studio card) + 4900 (Pro MRR; admin & comped Scale subs excluded) = 14900
     expect(report.summary.studioRevenueCents).toBe(10_000)
@@ -217,7 +250,7 @@ describe('Admin Monthly Costs & P&L Tracker', () => {
     expect(report.summary.subscriptionsByTier).toEqual({ pro: 1 })
     expect(report.summary.subscriptionMrrCents).toBe(4900)
     expect(report.summary.totalRevenueCents).toBe(14_900)
-    expect(report.summary.netCents).toBe(14_900 - (2000 + 8500 + 320 + 3))
+    expect(report.summary.netCents).toBe(14_900 - (2100 + 8500 + 320 + 3))
 
     // 6-month trend ends at thisMonth and scopes one_time only to thisMonth
     expect(report.trend).toHaveLength(6)

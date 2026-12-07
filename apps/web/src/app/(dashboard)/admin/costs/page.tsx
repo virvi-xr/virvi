@@ -94,6 +94,7 @@ export default function AdminCostsPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [hideAdminAi, setHideAdminAi] = useState(false)
 
   const loadReport = useCallback(async (targetMonth: string, live: boolean) => {
     setError(null)
@@ -672,6 +673,97 @@ export default function AdminCostsPage() {
               )}
             </section>
           </div>
+
+          {/* Top AI Spenders (Per-User AI Cost vs Revenue) */}
+          <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-white">Top AI Spenders ({report.month})</h2>
+                <p className="text-xs text-gray-400">
+                  Highest-cost signed-in accounts across Design Studio + Virvi Assistant, alongside their Studio revenue for the month.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={hideAdminAi}
+                  onChange={(e) => setHideAdminAi(e.target.checked)}
+                />
+                Exclude admins
+              </label>
+            </div>
+
+            {(() => {
+              const allSpenders = report.topAiUsers ?? []
+              const visibleSpenders = hideAdminAi
+                ? allSpenders.filter((u) => u.role !== 'admin')
+                : allSpenders
+              if (visibleSpenders.length === 0) {
+                return (
+                  <div className="rounded-md border border-dashed border-gray-800 px-6 py-8 text-center text-sm text-gray-400">
+                    {allSpenders.length > 0 && hideAdminAi
+                      ? `All recorded account AI spend in ${report.month} came from admin accounts.`
+                      : `No signed-in account AI usage recorded in ${report.month}.`}
+                  </div>
+                )
+              }
+              return (
+                <TableScroll label="Top AI spenders by user">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className={tableHeadBand}>
+                        <th className="py-2 pr-3">User</th>
+                        <th className="py-2 px-2 text-right">Studio AI</th>
+                        <th className="py-2 px-2 text-right">Assistant AI</th>
+                        <th className="py-2 px-2 text-right">Total AI Cost</th>
+                        <th className="py-2 px-2 text-right">Studio Paid</th>
+                        <th className="py-2 pl-2 text-right">Net Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800/70">
+                      {visibleSpenders.map((u) => (
+                        <tr key={u.userId}>
+                          <td className="py-2.5 pr-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-white">{u.displayName}</span>
+                              {u.role === 'admin' && <Badge tone="violet">Admin</Badge>}
+                              {u.tier !== 'free' && (
+                                <Badge tone={u.paidViaStripe ? 'info' : 'neutral'}>
+                                  {tierName(u.tier)}{u.paidViaStripe ? '' : ' (comp)'}
+                                </Badge>
+                              )}
+                            </div>
+                            {u.email && <div className="text-xs text-gray-500">{u.email}</div>}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-xs text-gray-200">
+                            <div>{formatUsd(u.studioAiCents)}</div>
+                            <div className="text-[11px] text-gray-500">{u.studioPrompts.toLocaleString()} prompts</div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-xs text-gray-200">
+                            <div>{formatUsd(u.assistantAiCents)}</div>
+                            <div className="text-[11px] text-gray-500">{u.assistantMessages.toLocaleString()} msgs</div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-xs font-semibold text-amber-300">
+                            {formatUsd(u.totalAiCents)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono text-xs text-gray-200">
+                            {formatUsd(u.studioRevenueCents)}
+                          </td>
+                          <td
+                            className={`py-2.5 pl-2 text-right font-mono text-xs font-semibold ${
+                              u.netCents >= 0 ? 'text-emerald-400' : 'text-red-400'
+                            }`}
+                          >
+                            {formatSignedUsd(u.netCents)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableScroll>
+              )
+            })()}
+          </section>
 
           {/* Vendor & Recurring Bills Ledger */}
           <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
