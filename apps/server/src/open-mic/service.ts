@@ -7,7 +7,7 @@
  * - Scoped backstage chat & 1-click crew cues
  */
 import { randomBytes } from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm'
 import {
   DEFAULT_OPEN_MIC_CONFIG,
   OPEN_MIC_CREW_ROLES,
@@ -29,6 +29,7 @@ import {
   openMicSessions,
   openMicSlots,
   sceneElements,
+  scenePresets,
   scenes,
   venues,
 } from '../db/schema.js'
@@ -182,20 +183,19 @@ export async function createOpenMicSeries(input: CreateSeriesInput, now = new Da
     if (typeof input.targetElementId !== 'string' || !isUuid(input.targetElementId)) {
       throw new OpenMicError(400, 'invalid_target_element', 'targetElementId must be a valid video screen ID in this scene')
     }
-    if (scene.activePresetId) {
-      const [el] = await db
-        .select({ id: sceneElements.id })
-        .from(sceneElements)
-        .where(
-          and(
-            eq(sceneElements.id, input.targetElementId),
-            eq(sceneElements.presetId, scene.activePresetId),
-            eq(sceneElements.type, 'video'),
-          ),
-        )
-        .limit(1)
-      if (!el) throw new OpenMicError(400, 'invalid_target_element', 'targetElementId must be a video screen in this scene')
-    }
+    const [el] = await db
+      .select({ id: sceneElements.id })
+      .from(sceneElements)
+      .innerJoin(scenePresets, eq(sceneElements.presetId, scenePresets.id))
+      .where(
+        and(
+          eq(sceneElements.id, input.targetElementId),
+          eq(scenePresets.sceneId, scene.id),
+          eq(sceneElements.type, 'video'),
+        ),
+      )
+      .limit(1)
+    if (!el) throw new OpenMicError(400, 'invalid_target_element', 'targetElementId must be a video screen in this scene')
     targetElementId = input.targetElementId
   }
 
@@ -385,6 +385,7 @@ export async function ensureOnDeckStreamKeys(sessionId: string, now = new Date()
 
   let soundcheckBudget = DEFAULT_OPEN_MIC_CONFIG.maxConcurrentSoundchecks
   for (const slot of slots) {
+    if (!slot.approved && slot.status !== 'live') continue
     const eligible = slot.status === 'live' || slot.status === 'on_deck' || soundcheckBudget > 0
     if (slot.status !== 'live' && eligible) soundcheckBudget--
     if (eligible && (!slot.streamKey || !slot.playbackId)) {
@@ -522,45 +523,51 @@ export async function signUpForOpenMic(input: {
     session.defaultSetMinutes,
   )
 
-  const existing = await db
-    .select({ id: openMicSlots.id })
-    .from(openMicSlots)
-    .where(
-      and(
-        eq(openMicSlots.sessionId, session.id),
-        eq(openMicSlots.userId, input.userId),
-        inArray(openMicSlots.status, ['queued', 'waitlist', 'on_deck', 'live']),
-      ),
-    )
-    .limit(1)
-  if (existing.length > 0) {
-    throw new OpenMicError(409, 'already_signed_up', 'You already have an active slot in this Open Mic lineup.')
-  }
+  const slot = await db.transaction(async (tx) => {
+    // Serialize sign-ups per session so concurrent requests cannot race past maxSlots, duplicate positions, or double-book a user.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`open-mic-signup:${session.id}`}))`)
 
-  const allSlots = await db
-    .select({ position: openMicSlots.position, status: openMicSlots.status })
-    .from(openMicSlots)
-    .where(eq(openMicSlots.sessionId, session.id))
-  const maxPos = allSlots.reduce((m, s) => Math.max(m, s.position), 0)
-  const activeCount = allSlots.filter((s) => s.status === 'queued' || s.status === 'on_deck' || s.status === 'live').length
-  const status: OpenMicSlotStatus = activeCount < session.maxSlots ? 'queued' : 'waitlist'
+    const existing = await tx
+      .select({ id: openMicSlots.id })
+      .from(openMicSlots)
+      .where(
+        and(
+          eq(openMicSlots.sessionId, session.id),
+          eq(openMicSlots.userId, input.userId),
+          inArray(openMicSlots.status, ['queued', 'waitlist', 'on_deck', 'live']),
+        ),
+      )
+      .limit(1)
+    if (existing.length > 0) {
+      throw new OpenMicError(409, 'already_signed_up', 'You already have an active slot in this Open Mic lineup.')
+    }
 
-  const [slot] = await db
-    .insert(openMicSlots)
-    .values({
-      sessionId: session.id,
-      userId: input.userId,
-      walletAddress: input.walletAddress?.toLowerCase() ?? null,
-      stageName,
-      setTitle,
-      requestedMinutes,
-      position: maxPos + 1,
-      status,
-      approved: !session.requireApproval,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning()
+    const allSlots = await tx
+      .select({ position: openMicSlots.position, status: openMicSlots.status })
+      .from(openMicSlots)
+      .where(eq(openMicSlots.sessionId, session.id))
+    const maxPos = allSlots.reduce((m, s) => Math.max(m, s.position), 0)
+    const activeCount = allSlots.filter((s) => s.status === 'queued' || s.status === 'on_deck' || s.status === 'live').length
+    const status: OpenMicSlotStatus = activeCount < session.maxSlots ? 'queued' : 'waitlist'
+
+    const [inserted] = await tx
+      .insert(openMicSlots)
+      .values({
+        sessionId: session.id,
+        userId: input.userId,
+        walletAddress: input.walletAddress?.toLowerCase() ?? null,
+        stageName,
+        setTitle,
+        requestedMinutes,
+        position: maxPos + 1,
+        status,
+        approved: !session.requireApproval,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning()
+    return inserted
+  })
 
   await ensureOnDeckStreamKeys(session.id, now)
   const [fresh] = await db.select().from(openMicSlots).where(eq(openMicSlots.id, slot.id)).limit(1)
@@ -639,6 +646,7 @@ export async function getPerformerBackstage(sessionId: string, userId: string, n
     mySlot &&
       mySlot.streamKey &&
       mySlot.playbackId &&
+      (mySlot.approved || mySlot.status === 'live') &&
       ['queued', 'on_deck', 'live'].includes(mySlot.status),
   )
 
@@ -812,13 +820,25 @@ export async function cutSlotLive(sessionId: string, slotId: string, now = new D
     .set({ status: 'live', activeSlotId: liveSlot.id, updatedAt: now })
     .where(eq(openMicSessions.id, session.id))
 
-  // Route the venue's configured stage video screen to this performer's HLS URL seamlessly
+  // Route the venue's configured stage video screen to this performer's HLS URL seamlessly (verified against session.sceneId)
   if (session.targetElementId) {
     const playlistUrl = openMicPlaylistUrl(playbackId)
     const [el] = await db
-      .select()
+      .select({
+        id: sceneElements.id,
+        presetId: sceneElements.presetId,
+        type: sceneElements.type,
+        properties: sceneElements.properties,
+      })
       .from(sceneElements)
-      .where(and(eq(sceneElements.id, session.targetElementId), eq(sceneElements.type, 'video')))
+      .innerJoin(scenePresets, eq(sceneElements.presetId, scenePresets.id))
+      .where(
+        and(
+          eq(sceneElements.id, session.targetElementId),
+          eq(scenePresets.sceneId, session.sceneId),
+          eq(sceneElements.type, 'video'),
+        ),
+      )
       .limit(1)
     if (el) {
       const nextProps = { ...((el.properties as Record<string, unknown>) ?? {}), src: playlistUrl, liveSrc: playlistUrl, isLive: true }
@@ -932,19 +952,33 @@ export async function updateSlotByCrew(
     nextStatus = patch.status
   }
 
-  const revokeKey = nextStatus === 'completed' || nextStatus === 'skipped' || nextStatus === 'cancelled' || nextStatus === 'waitlist'
+  const revokeKey =
+    nextStatus === 'completed' ||
+    nextStatus === 'skipped' ||
+    nextStatus === 'cancelled' ||
+    nextStatus === 'waitlist' ||
+    patch.approved === false
+  const leavingLive = slot.status === 'live' && nextStatus !== 'live'
   const [updated] = await db
     .update(openMicSlots)
     .set({
       status: nextStatus,
       ...(patch.approved !== undefined && { approved: Boolean(patch.approved) }),
       ...(revokeKey ? { streamKey: null, ingestStatus: 'offline' } : {}),
+      ...(leavingLive ? { liveEndedAt: now, pausedRemainingSeconds: null } : {}),
       updatedAt: now,
     })
     .where(eq(openMicSlots.id, slot.id))
     .returning()
 
-  if (nextStatus === 'on_deck' || revokeKey) {
+  if (leavingLive) {
+    await db
+      .update(openMicSessions)
+      .set({ activeSlotId: null, updatedAt: now })
+      .where(and(eq(openMicSessions.id, sessionId), eq(openMicSessions.activeSlotId, slot.id)))
+  }
+
+  if (nextStatus === 'on_deck' || revokeKey || patch.approved === true) {
     await ensureOnDeckStreamKeys(sessionId, now)
   }
   return updated
@@ -986,6 +1020,17 @@ export async function setSessionStatus(sessionId: string, status: unknown, now =
     .returning()
 
   if (status === 'ended' || status === 'cancelled') {
+    await db
+      .update(openMicSlots)
+      .set({
+        status: 'completed',
+        liveEndedAt: now,
+        pausedRemainingSeconds: null,
+        streamKey: null,
+        ingestStatus: 'offline',
+        updatedAt: now,
+      })
+      .where(and(eq(openMicSlots.sessionId, session.id), eq(openMicSlots.status, 'live')))
     await db
       .update(openMicSlots)
       .set({ streamKey: null, ingestStatus: 'offline', updatedAt: now })
@@ -1074,6 +1119,7 @@ export async function authorizeOpenMicStreamKey(streamKey: string, now = new Dat
   const [slot] = await db.select().from(openMicSlots).where(eq(openMicSlots.streamKey, streamKey)).limit(1)
   if (!slot || !slot.playbackId) return null
   if (!['queued', 'on_deck', 'live'].includes(slot.status)) return null
+  if (!slot.approved && slot.status !== 'live') return null
 
   const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, slot.sessionId)).limit(1)
   if (!session || !isSoundcheckWindowOpen(session, now)) return null

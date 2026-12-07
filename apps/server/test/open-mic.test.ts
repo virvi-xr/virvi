@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { openMicSlots, sceneElements } from '../src/db/schema.js'
+import { openMicSessions, openMicSlots, sceneElements, scenes } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, randomWallet, testApp, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue } from '../src/venues/service.js'
@@ -348,5 +348,107 @@ describe('LIV-288: Open Mic for Venues & Scenes', () => {
       payload: { streamKey: p1StreamKey },
     })
     expect(revokedAuth.statusCode).toBe(403)
+  })
+
+  it('hardens targetElementId against cross-scene IDOR, gates stream keys on approval, and cleans up live slots on skip/end', async () => {
+    const ownerA = await createUser({ displayName: 'Owner A' })
+    const ownerB = await createUser({ displayName: 'Owner B' })
+    const performer = await createUser({ displayName: 'Performer Z' })
+    const { scene: sceneA } = await createScene(ownerA, 'Venue A')
+    const { preset: presetB } = await createScene(ownerB, 'Venue B')
+    const foreignScreen = await createElement(presetB.id, { type: 'video', name: 'Foreign Stage' })
+
+    // Even if Scene A has no activePresetId, binding a video screen from Scene B MUST fail (400)
+    await db.update(scenes).set({ activePresetId: null }).where(eq(scenes.id, sceneA.id))
+    const idorRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${sceneA.id}/open-mic/series`,
+      headers: as(ownerA),
+      payload: {
+        title: 'Cross-Scene Attempt',
+        startsAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        targetElementId: foreignScreen.id,
+      },
+    })
+    expect(idorRes.statusCode).toBe(400)
+    expect(idorRes.json().error).toBe('invalid_target_element')
+
+    // Approval-gated session: unapproved performer must NOT receive a stream key until approved
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${sceneA.id}/open-mic/series`,
+      headers: as(ownerA),
+      payload: {
+        title: 'Curated Open Mic',
+        startsAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        requireApproval: true,
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    const sessionId = created.json().sessions[0].id
+
+    const signup = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/signup`,
+      headers: as(performer),
+      payload: { stageName: 'Performer Z', requestedMinutes: 10 },
+    })
+    expect(signup.statusCode).toBe(201)
+    const slotId = signup.json().slot.id
+    expect(signup.json().slot.approved).toBe(false)
+
+    const bsPending = await app.inject({
+      method: 'GET',
+      url: `/api/open-mic/sessions/${sessionId}/backstage`,
+      headers: as(performer),
+    })
+    expect(bsPending.statusCode).toBe(200)
+    expect(bsPending.json().mySlot.streaming).toBeNull()
+
+    // Approve slot -> stream key is minted and RTMP auth succeeds
+    const approve = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/slots/${slotId}/status`,
+      headers: as(ownerA),
+      payload: { approved: true },
+    })
+    expect(approve.statusCode).toBe(200)
+    const bsApproved = await app.inject({
+      method: 'GET',
+      url: `/api/open-mic/sessions/${sessionId}/backstage`,
+      headers: as(performer),
+    })
+    const key = bsApproved.json().mySlot.streaming?.streamKey as string
+    expect(key).toMatch(/^om_/)
+
+    // Go live, then end the session -> live slot transitions to completed, activeSlot clears, key revoked
+    const live = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/slots/${slotId}/go-live`,
+      headers: as(ownerA),
+    })
+    expect(live.statusCode).toBe(200)
+
+    const ended = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/status`,
+      headers: as(ownerA),
+      payload: { status: 'ended' },
+    })
+    expect(ended.statusCode).toBe(200)
+
+    const pubAfter = await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/public` })
+    expect(pubAfter.json().activeSlot).toBeNull()
+    expect(pubAfter.json().lineup[0].status).toBe('completed')
+
+    const [sessRow] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId))
+    expect(sessRow.activeSlotId).toBeNull()
+
+    const authAfterEnd = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      payload: { streamKey: key },
+    })
+    expect(authAfterEnd.statusCode).toBe(403)
   })
 })
