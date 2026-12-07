@@ -7,7 +7,7 @@ import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { actorFromClaims } from '../auth/actor.js'
-import { getBookingGrant, getSceneAccess, isFullAccess } from '../auth/permissions.js'
+import { getBookingGrant, getSceneAccess, isFullAccess, isHostAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
 import {
   type CreateVenueInput,
@@ -19,6 +19,7 @@ import {
   createVenue,
   getBookingWithVenue,
   getGrant,
+  getSceneVenueOverview,
   listGrants,
   revokeGrant,
   updateGrant,
@@ -47,10 +48,10 @@ export default async function venueRoutes(app: FastifyInstance) {
 
   const actorOf = (request: { user: any }) => actorFromClaims(request.user)
 
-  /** Admin, or owner of the scene. */
+  /** Admin, or owner of the scene (LIV-291: owners and admins only — not co-hosts or editors). */
   async function canManageScene(request: { user: any }, sceneId: string) {
     const access = await getSceneAccess(actorOf(request), sceneId)
-    return isFullAccess(access)
+    return isHostAccess(access)
   }
 
   /** Crew management: admins/owners always; grant holders only via a `crew` grant on this very booking. */
@@ -76,6 +77,17 @@ export default async function venueRoutes(app: FastifyInstance) {
   /** Scopes a grant would end up with: the explicit list, else the role's defaults. */
   const requestedScopes = (role: unknown, scopes: unknown) =>
     scopes !== undefined ? scopes : isVenueRole(role) ? VENUE_ROLE_SCOPES[role] : undefined
+
+  app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/venue', async (request, reply) => {
+    const { sceneId } = request.params
+    if (!isUuid(sceneId)) return reply.status(404).send({ error: 'Scene not found' })
+    const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId), columns: { id: true, deletedAt: true } })
+    if (!scene || scene.deletedAt) return reply.status(404).send({ error: 'Scene not found' })
+    if (!(await canManageScene(request, sceneId))) return reply.status(403).send({ error: 'Forbidden' })
+    const overview = await getSceneVenueOverview(sceneId)
+    if (!overview) return reply.status(404).send({ error: 'Scene not found' })
+    return reply.send(overview)
+  })
 
   app.post<{ Body: Record<string, any> }>('/api/venues', async (request, reply) => {
     try {

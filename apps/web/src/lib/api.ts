@@ -1413,8 +1413,42 @@ function useRealApi() {
     getEvents: () => apiFetch<{ events: any[] }>('/api/events'),
     getEventAttendance: (id: string) => apiFetch<EventAttendanceReport>(`/api/events/${encodeURIComponent(id)}/attendance`),
     getEventReport: (id: string) => apiFetch<import('./command-center').EventReport>(`/api/events/${encodeURIComponent(id)}/report`),
-    // Virvi City / Venues & Bookings (IA-6 / LIV-265)
+    // Virvi City / Venues & Bookings (IA-6 / LIV-265 + LIV-291)
     getPublicVenues: () => apiFetch<{ venues: import('./virvi-city').PublicVenue[] }>('/api/public/venues'),
+    getSceneVenue: (sceneId: string) =>
+      apiFetch<import('./virvi-city').SceneVenueOverview>(`/api/scenes/${encodeURIComponent(sceneId)}/venue`),
+    createVenue: (data: {
+      sceneId: string
+      name: string
+      slug: string
+      description?: string
+      timezone?: string
+      rules?: Partial<import('@virvixr/shared').VenueRules>
+      rentableElementIds?: string[]
+      isListed?: boolean
+    }) =>
+      apiFetch<{ venue: import('./virvi-city').SceneVenueRecord }>('/api/venues', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    updateVenue: (
+      venueId: string,
+      data: Partial<{
+        name: string
+        slug: string
+        description: string
+        timezone: string
+        rules: Partial<import('@virvixr/shared').VenueRules>
+        rentableElementIds: string[]
+        isListed: boolean
+      }>,
+    ) =>
+      apiFetch<{ venue: import('./virvi-city').SceneVenueRecord }>(`/api/venues/${encodeURIComponent(venueId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
     getMyVenueBookings: () => apiFetch<{ bookings: import('./virvi-city').MyVenueBooking[] }>('/api/venues/bookings/mine'),
     bookVenue: (venueId: string, data: { title: string; description?: string; startsAt: string; endsAt: string; timezone?: string; createEvent?: boolean }) =>
       apiFetch<{ booking: any; hostGrant: any; event: { id: string; name: string } | null }>(`/api/venues/${encodeURIComponent(venueId)}/book`, {

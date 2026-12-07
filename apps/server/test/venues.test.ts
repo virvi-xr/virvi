@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { sceneElementInstances, sceneElements, accessGrants, scenes, scenePresets, sceneCollaborators, userAuthMethods } from '../src/db/schema.js'
+import { sceneElementInstances, sceneElements, accessGrants, scenes, scenePresets, sceneCollaborators, userAuthMethods, dclWorldDestinations } from '../src/db/schema.js'
 import { getSceneAccess } from '../src/auth/permissions.js'
 import { actorFromClaims } from '../src/auth/actor.js'
 import { resetDb } from './helpers/db.js'
@@ -70,7 +70,20 @@ describe('/api/venues', () => {
     const get = (u: any) => app.inject({ method: 'GET', url: `/api/venues/${s.venue.id}`, headers: as(u) })
     expect((await get(stranger)).statusCode).toBe(404)
     expect((await get(s.admin)).statusCode).toBe(200)
-    await app.inject({ method: 'PATCH', url: `/api/venues/${s.venue.id}`, headers: as(s.admin), payload: { isListed: true } })
+    // A venue needs at least one live place before it can be listed (LIV-291)
+    await db.insert(dclWorldDestinations).values({
+      sceneId: s.scene.id,
+      ownerUserId: s.admin.id,
+      ownerWallet: '0x00000000000000000000000000000000000000cc',
+      kind: 'world',
+      worldName: 'caldera.dcl.eth',
+      base: '0,0',
+      parcels: ['0,0'],
+      mode: 'virvi',
+      status: 'ok',
+    })
+    const listed = await app.inject({ method: 'PATCH', url: `/api/venues/${s.venue.id}`, headers: as(s.admin), payload: { isListed: true } })
+    expect(listed.statusCode).toBe(200)
     expect((await get(stranger)).statusCode).toBe(200)
   })
 

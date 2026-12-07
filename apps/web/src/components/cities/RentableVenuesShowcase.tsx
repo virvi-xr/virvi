@@ -7,11 +7,13 @@ import { eventLiveHref, eventOverviewHref } from '@/lib/command-center'
 import {
   defaultBookingWindow,
   formatSlotRange,
+  placeKindLabel,
   validateBookingWindow,
   type PublicVenue,
+  type SceneLivePlace,
 } from '@/lib/virvi-city'
 import { ArrowUpRightIcon, CalendarIcon, CheckIcon } from '@/components/icons'
-import { Badge, PlatformBadge, Skeleton } from '@/components/ui'
+import { Badge, Skeleton } from '@/components/ui'
 
 const INPUT = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
@@ -209,13 +211,35 @@ export function RentableVenuesShowcase({
                     </div>
                     {v.description && <p className="text-xs leading-relaxed text-gray-400">{v.description}</p>}
 
-                    <div className="flex flex-wrap gap-1.5">
-                      {v.platforms.length > 0 ? (
-                        v.platforms.map((p) => <PlatformBadge key={p} platform={p} />)
-                      ) : (
-                        <Badge tone="neutral">Multi-platform</Badge>
-                      )}
-                    </div>
+                    {v.places && v.places.length > 0 ? (
+                      <ul className="space-y-1.5" aria-label="Places where this venue is live">
+                        {v.places.map((p: SceneLivePlace, i: number) => (
+                          <li
+                            key={`${p.kind}-${p.label}-${i}`}
+                            className="flex items-center justify-between gap-2 rounded-md border border-gray-800/80 bg-gray-950/60 px-2.5 py-1.5 text-xs"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="text-[11px] text-gray-400">{placeKindLabel(p.kind)}: </span>
+                              <span className="font-medium text-gray-200">{p.label}</span>
+                            </div>
+                            {p.url && (
+                              <a
+                                href={p.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-blue-400 hover:text-blue-300"
+                              >
+                                Visit <ArrowUpRightIcon size={11} />
+                              </a>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge tone="neutral">Live venue</Badge>
+                      </div>
+                    )}
 
                     <p className="text-xs text-gray-500">
                       {v.rules.minHours}–{v.rules.maxHours} hr slots · {v.rules.setupLeadMinutes} min setup lead · {v.timezone}

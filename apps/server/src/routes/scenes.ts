@@ -14,12 +14,14 @@ import {
   users,
   organizations,
   orgMembers,
+  venues,
 } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import type { AuthUser } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { recordTrialBlocked } from '../auth/trial-events.js'
-import { getSceneAccess, hasScope, isFullAccess, canWriteElement, diffKeys, outsideAreaReply, tenantMayChangeItem, tenantMayPlace } from '../auth/permissions.js'
+import { getSceneAccess, hasScope, isFullAccess, isHostAccess, canWriteElement, diffKeys, outsideAreaReply, tenantMayChangeItem, tenantMayPlace } from '../auth/permissions.js'
+import { hasActiveVenueBookings } from '../venues/service.js'
 import { config } from '../config.js'
 import { publishElementChanged, publishSceneTouched, publishVenueEvent } from '../realtime/bus.js'
 import { activatePreset, canManagePresets, cleanPresetName, createPreset, deletePreset, deleteRefusal, PRESET_NAME_MAX, renamePreset } from '../scenes/presets.js'
@@ -500,7 +502,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       : { ...DEFAULT_PRIVACY_BUTTON }
 
     // `dclHud`: the Decentraland HUD release the scene runs, whether it is behind (LIV-33) and whether Virvi deploys it (LIV-13); null until a HUD has called
-    return reply.send({ scene: { ...scene, accountPrivacyButtonDefault, presets: await withRoomSets(scene.presets), canDelete: await mayManageDeletion(actorFromClaims(request.user), scene), editAreas: access.level === 'tenant' ? access.areas ?? [] : null, dclHud: dclHudStatus(scene, undefined, scene.dclHudSeenAt ? await virviDeploysDcl(scene.id) : true) } })
+    return reply.send({ scene: { ...scene, accountPrivacyButtonDefault, presets: await withRoomSets(scene.presets), canDelete: await mayManageDeletion(actorFromClaims(request.user), scene), canManageVenue: isHostAccess(access), editAreas: access.level === 'tenant' ? access.areas ?? [] : null, dclHud: dclHudStatus(scene, undefined, scene.dclHudSeenAt ? await virviDeploysDcl(scene.id) : true) } })
   })
 
   // ── PUT /api/scenes/:sceneId — update scene ─────────────────────────────
@@ -920,6 +922,27 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!hasScope(access, 'scene.edit')) {
         if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
         if (!tenantMayChangeItem(access, await copiesOf(elementId))) return reply.status(403).send(outsideAreaReply(access))
+      }
+
+      // LIV-291 safety check: block deleting a renter-changeable venue item while an active/upcoming booking depends on it
+      const sceneVenue = await db.query.venues.findFirst({
+        where: eq(venues.sceneId, element.preset.sceneId),
+        columns: { id: true, rentableElementIds: true },
+      })
+      if (sceneVenue?.rentableElementIds.includes(elementId)) {
+        if (await hasActiveVenueBookings(sceneVenue.id)) {
+          return reply.status(409).send({
+            error: 'element_in_use_by_booking',
+            message: "This item is on the venue's renter-changeable list and can't be deleted while an active or upcoming booking depends on it.",
+          })
+        }
+        await db
+          .update(venues)
+          .set({
+            rentableElementIds: sceneVenue.rentableElementIds.filter((id) => id !== elementId),
+            updatedAt: new Date(),
+          })
+          .where(eq(venues.id, sceneVenue.id))
       }
 
       const roomSetsToDelete = await sceneOwnedRoomSets({ elementId })

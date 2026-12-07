@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, notLike, or, sql } from 'drizzle-orm'
 import { copyRules } from '../rules/rules.js'
 import {
   DEFAULT_VENUE_RULES,
@@ -24,6 +24,7 @@ import {
 import { liveWindowEnd } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
 import { publishVenueEvent } from '../realtime/bus.js'
+import { livePlacesForScene, type SceneLivePlace } from './places.js'
 
 export class VenueError extends Error {
   constructor(public status: number, message: string) {
@@ -88,6 +89,58 @@ export interface CreateVenueInput {
   isListed?: boolean
 }
 
+const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/
+const RENTABLE_TYPES = ['video', 'image', 'sound'] as const
+
+function cleanVenueName(raw: unknown): string {
+  if (typeof raw !== 'string') throw new VenueError(400, 'name is required')
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 120 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+    throw new VenueError(400, 'name must be 1–120 characters')
+  }
+  return trimmed
+}
+
+function cleanVenueSlug(raw: unknown): string {
+  if (typeof raw !== 'string') throw new VenueError(400, 'slug is required')
+  const normalized = raw.trim().toLowerCase()
+  if (!SLUG_RE.test(normalized)) {
+    throw new VenueError(400, 'Link name must use lowercase letters, numbers, and hyphens (1–80 characters)')
+  }
+  return normalized
+}
+
+function cleanVenueDescription(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null
+  if (typeof raw !== 'string') throw new VenueError(400, 'description must be text')
+  const trimmed = raw.trim()
+  if (trimmed.length > 1000) throw new VenueError(400, 'description must be 1,000 characters or fewer')
+  return trimmed || null
+}
+
+function cleanVenueTimezone(raw: unknown): string {
+  if (raw === undefined || raw === null || raw === '') return 'UTC'
+  if (typeof raw !== 'string' || raw.trim().length > 100 || /[\x00-\x1f\x7f]/.test(raw)) {
+    throw new VenueError(400, 'timezone must be a valid timezone name')
+  }
+  return raw.trim()
+}
+
+export async function hasActiveVenueBookings(venueId: string, now = new Date()): Promise<boolean> {
+  const [row] = await db
+    .select({ id: bookings.id })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.venueId, venueId),
+        inArray(bookings.status, ['pending', 'confirmed', 'live']),
+        or(gt(bookings.endsAt, now), eq(bookings.status, 'live')),
+      ),
+    )
+    .limit(1)
+  return Boolean(row)
+}
+
 async function assertRentableInPreset(presetId: string, ids: string[]) {
   if (!ids.length) return
   if (!ids.every((id) => typeof id === 'string' && isUuid(id))) {
@@ -102,25 +155,35 @@ async function assertRentableInPreset(presetId: string, ids: string[]) {
 
 export async function createVenue(input: CreateVenueInput) {
   if (!input.name || !input.slug) throw new VenueError(400, 'name and slug are required')
+  const name = cleanVenueName(input.name)
+  const slug = cleanVenueSlug(input.slug)
+  const description = cleanVenueDescription(input.description)
+  const timezone = cleanVenueTimezone(input.timezone)
   if (!isUuid(input.sceneId)) throw new VenueError(404, 'Scene not found')
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, input.sceneId) })
-  if (!scene) throw new VenueError(404, 'Scene not found')
+  if (!scene || scene.deletedAt) throw new VenueError(404, 'Scene not found')
   if (!scene.activePresetId) throw new VenueError(400, 'Scene has no active preset to use as the venue default')
   const rules = { ...DEFAULT_VENUE_RULES, ...input.rules }
   assertValidRules(rules)
-  const rentable = input.rentableElementIds ?? []
+  const rentable = [...new Set(input.rentableElementIds ?? [])]
   await assertRentableInPreset(scene.activePresetId, rentable)
+  if (input.isListed === true) {
+    const places = await livePlacesForScene(scene.id)
+    if (places.length === 0) {
+      throw new VenueError(400, 'This scene is not live anywhere yet. Deploy it to at least one place before listing it on Virvi City.')
+    }
+  }
   try {
     const [venue] = await db
       .insert(venues)
       .values({
         sceneId: scene.id,
-        name: input.name,
-        slug: input.slug,
-        description: input.description ?? null,
+        name,
+        slug,
+        description,
         kind: input.kind ?? 'permanent',
         defaultPresetId: scene.activePresetId,
-        timezone: input.timezone ?? 'UTC',
+        timezone,
         rules,
         rentableElementIds: rentable,
         isListed: input.isListed ?? false,
@@ -135,27 +198,136 @@ export async function createVenue(input: CreateVenueInput) {
 
 export async function updateVenue(
   id: string,
-  patch: Partial<Pick<CreateVenueInput, 'name' | 'description' | 'timezone' | 'rules' | 'rentableElementIds' | 'isListed'>>,
+  patch: Partial<Pick<CreateVenueInput, 'name' | 'slug' | 'description' | 'timezone' | 'rules' | 'rentableElementIds' | 'isListed'>>,
+  now = new Date(),
 ) {
   if (!isUuid(id)) throw new VenueError(404, 'Venue not found')
   const venue = await db.query.venues.findFirst({ where: eq(venues.id, id) })
   if (!venue) throw new VenueError(404, 'Venue not found')
+  const nextName = patch.name !== undefined ? cleanVenueName(patch.name) : undefined
+  const nextSlug = patch.slug !== undefined ? cleanVenueSlug(patch.slug) : undefined
+  const nextDescription = patch.description !== undefined ? cleanVenueDescription(patch.description) : undefined
+  const nextTimezone = patch.timezone !== undefined ? cleanVenueTimezone(patch.timezone) : undefined
   if (patch.rules !== undefined) assertValidRules({ ...venue.rules, ...patch.rules })
-  if (patch.rentableElementIds) await assertRentableInPreset(venue.defaultPresetId, patch.rentableElementIds)
-  const [updated] = await db
-    .update(venues)
-    .set({
-      ...(patch.name !== undefined && { name: patch.name }),
-      ...(patch.description !== undefined && { description: patch.description }),
-      ...(patch.timezone !== undefined && { timezone: patch.timezone }),
-      ...(patch.rules !== undefined && { rules: { ...venue.rules, ...patch.rules } }),
-      ...(patch.rentableElementIds !== undefined && { rentableElementIds: patch.rentableElementIds }),
-      ...(patch.isListed !== undefined && { isListed: patch.isListed }),
-      updatedAt: new Date(),
-    })
-    .where(eq(venues.id, id))
-    .returning()
-  return updated
+
+  let nextRentable: string[] | undefined
+  if (patch.rentableElementIds !== undefined) {
+    if (!Array.isArray(patch.rentableElementIds)) {
+      throw new VenueError(400, 'rentableElementIds must be a list of element IDs')
+    }
+    nextRentable = [...new Set(patch.rentableElementIds)]
+    await assertRentableInPreset(venue.defaultPresetId, nextRentable)
+    const nextSet = new Set(nextRentable)
+    const removed = venue.rentableElementIds.filter((elId) => !nextSet.has(elId))
+    if (removed.length > 0 && (await hasActiveVenueBookings(venue.id, now))) {
+      throw new VenueError(
+        409,
+        "You can't remove screens, posters, or sounds from the renter-changeable list while an active or upcoming booking depends on them.",
+      )
+    }
+  }
+
+  if (patch.isListed === true) {
+    const places = await livePlacesForScene(venue.sceneId)
+    if (places.length === 0) {
+      throw new VenueError(400, 'This scene is not live anywhere yet. Deploy it to at least one place before listing it on Virvi City.')
+    }
+  }
+
+  try {
+    const [updated] = await db
+      .update(venues)
+      .set({
+        ...(nextName !== undefined && { name: nextName }),
+        ...(nextSlug !== undefined && { slug: nextSlug }),
+        ...(nextDescription !== undefined && { description: nextDescription }),
+        ...(nextTimezone !== undefined && { timezone: nextTimezone }),
+        ...(patch.rules !== undefined && { rules: { ...venue.rules, ...patch.rules } }),
+        ...(nextRentable !== undefined && { rentableElementIds: nextRentable }),
+        ...(patch.isListed !== undefined && { isListed: patch.isListed }),
+        updatedAt: now,
+      })
+      .where(eq(venues.id, id))
+      .returning()
+    return updated
+  } catch (err) {
+    if (pgCode(err) === '23505') throw new VenueError(409, 'That link name is already taken by another venue')
+    throw err
+  }
+}
+
+export interface SceneVenueOverview {
+  venue: typeof venues.$inferSelect | null
+  places: SceneLivePlace[]
+  defaultPreset: { id: string; name: string } | null
+  rentableCandidates: Array<{ id: string; name: string; type: 'video' | 'image' | 'sound' }>
+  upcomingBookings: Array<{ id: string; title: string; startsAt: string; endsAt: string; status: string }>
+  hasActiveBookings: boolean
+}
+
+/** Loads everything the scene page's Venue tab needs in one owner-only read (LIV-291). */
+export async function getSceneVenueOverview(sceneId: string, now = new Date()): Promise<SceneVenueOverview | null> {
+  if (!isUuid(sceneId)) return null
+  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
+  if (!scene || scene.deletedAt) return null
+
+  const [venue, places] = await Promise.all([
+    db.query.venues.findFirst({ where: eq(venues.sceneId, scene.id) }),
+    livePlacesForScene(scene.id),
+  ])
+
+  const presetId = venue?.defaultPresetId ?? scene.activePresetId ?? null
+  const [presetRow, candidateRows, bookingRows] = await Promise.all([
+    presetId
+      ? db.query.scenePresets.findFirst({ where: eq(scenePresets.id, presetId), columns: { id: true, name: true } })
+      : Promise.resolve(undefined),
+    presetId
+      ? db
+          .select({ id: sceneElements.id, name: sceneElements.name, type: sceneElements.type })
+          .from(sceneElements)
+          .where(and(eq(sceneElements.presetId, presetId), inArray(sceneElements.type, [...RENTABLE_TYPES])))
+          .orderBy(asc(sceneElements.type), asc(sceneElements.name))
+      : Promise.resolve([]),
+    venue
+      ? db
+          .select({
+            id: bookings.id,
+            title: bookings.title,
+            startsAt: bookings.startsAt,
+            endsAt: bookings.endsAt,
+            status: bookings.status,
+          })
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.venueId, venue.id),
+              inArray(bookings.status, ['pending', 'confirmed', 'live']),
+              or(gt(bookings.endsAt, now), eq(bookings.status, 'live')),
+            ),
+          )
+          .orderBy(asc(bookings.startsAt))
+          .limit(50)
+      : Promise.resolve([]),
+  ])
+
+  return {
+    venue: venue ?? null,
+    places,
+    defaultPreset: presetRow ? { id: presetRow.id, name: presetRow.name } : null,
+    rentableCandidates: candidateRows.map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: c.type as 'video' | 'image' | 'sound',
+    })),
+    upcomingBookings: bookingRows.map((b) => ({
+      id: b.id,
+      title: b.title,
+      startsAt: b.startsAt.toISOString(),
+      endsAt: b.endsAt.toISOString(),
+      status: b.status,
+    })),
+    hasActiveBookings: bookingRows.length > 0,
+  }
 }
 
 // ── Preset cloning ───────────────────────────────────────────────────────

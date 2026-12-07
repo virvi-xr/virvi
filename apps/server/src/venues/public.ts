@@ -3,12 +3,13 @@
  * Returns listed venues, their deployed platforms, thumbnails, rules, and anonymized
  * upcoming booked time ranges (never exposing renter names, wallets, or private titles).
  */
-import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray } from 'drizzle-orm'
 import type { VenueRules } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { bookings, sceneDeployments, scenes, venues } from '../db/schema.js'
+import { bookings, scenes, venues } from '../db/schema.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { isUuid } from '../auth/scene-from.js'
+import { livePlacesByScene, platformsFromPlaces, type SceneLivePlace } from './places.js'
 
 export interface PublicBookedSlot {
   startsAt: string
@@ -26,11 +27,12 @@ export interface PublicVenue {
   timezone: string
   rules: VenueRules
   thumbnailUrl: string | null
+  places: SceneLivePlace[]
   platforms: string[]
   upcomingBooked: PublicBookedSlot[]
 }
 
-/** List all publicly listed venues on live scenes, enriched with platforms and anonymized booked windows. */
+/** List all publicly listed venues on live scenes, enriched with live places and anonymized booked windows. */
 export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]> {
   const rows = await db
     .select({
@@ -49,17 +51,8 @@ export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]>
   const sceneIds = rows.map((r) => r.venue.sceneId)
   const venueIds = rows.map((r) => r.venue.id)
 
-  const [deploys, activeBookings] = await Promise.all([
-    db
-      .select({
-        sceneId: sceneDeployments.sceneId,
-        platform: sceneDeployments.platform,
-        status: sceneDeployments.status,
-        createdAt: sceneDeployments.createdAt,
-      })
-      .from(sceneDeployments)
-      .where(inArray(sceneDeployments.sceneId, sceneIds))
-      .orderBy(desc(sceneDeployments.createdAt)),
+  const [placesByScene, activeBookings] = await Promise.all([
+    livePlacesByScene(sceneIds),
     db
       .select({
         venueId: bookings.venueId,
@@ -76,17 +69,6 @@ export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]>
       .orderBy(asc(bookings.startsAt)),
   ])
 
-  const platformsByScene = new Map<string, Set<string>>()
-  for (const d of deploys) {
-    if (d.status !== 'deployed' || !d.platform) continue
-    let set = platformsByScene.get(d.sceneId)
-    if (!set) {
-      set = new Set<string>()
-      platformsByScene.set(d.sceneId, set)
-    }
-    set.add(d.platform)
-  }
-
   const slotsByVenue = new Map<string, PublicBookedSlot[]>()
   for (const b of activeBookings) {
     const list = slotsByVenue.get(b.venueId) ?? []
@@ -98,19 +80,23 @@ export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]>
     slotsByVenue.set(b.venueId, list)
   }
 
-  return rows.map(({ venue, sceneThumbnailUrl }) => ({
-    id: venue.id,
-    sceneId: venue.sceneId,
-    name: venue.name,
-    slug: venue.slug,
-    description: venue.description,
-    kind: venue.kind as 'permanent' | 'popup',
-    timezone: venue.timezone,
-    rules: venue.rules,
-    thumbnailUrl: sceneThumbnailUrl,
-    platforms: [...(platformsByScene.get(venue.sceneId) ?? [])],
-    upcomingBooked: slotsByVenue.get(venue.id) ?? [],
-  }))
+  return rows.map(({ venue, sceneThumbnailUrl }) => {
+    const places = placesByScene.get(venue.sceneId) ?? []
+    return {
+      id: venue.id,
+      sceneId: venue.sceneId,
+      name: venue.name,
+      slug: venue.slug,
+      description: venue.description,
+      kind: venue.kind as 'permanent' | 'popup',
+      timezone: venue.timezone,
+      rules: venue.rules,
+      thumbnailUrl: sceneThumbnailUrl,
+      places,
+      platforms: platformsFromPlaces(places),
+      upcomingBooked: slotsByVenue.get(venue.id) ?? [],
+    }
+  })
 }
 
 /** Return anonymized booked windows for a single publicly listed venue. */

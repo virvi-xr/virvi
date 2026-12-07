@@ -4,6 +4,15 @@
  */
 import type { VenueRules } from '@virvixr/shared'
 
+export type ScenePlaceKind = 'dcl_world' | 'dcl_parcels' | 'hyperfy' | 'ar'
+
+export interface SceneLivePlace {
+  kind: ScenePlaceKind
+  label: string
+  detail: string | null
+  url: string | null
+}
+
 export interface PublicBookedSlot {
   startsAt: string
   endsAt: string
@@ -20,8 +29,55 @@ export interface PublicVenue {
   timezone: string
   rules: VenueRules
   thumbnailUrl: string | null
+  places: SceneLivePlace[]
   platforms: string[]
   upcomingBooked: PublicBookedSlot[]
+}
+
+export interface SceneVenueRecord {
+  id: string
+  sceneId: string
+  name: string
+  slug: string
+  description: string | null
+  kind: 'permanent' | 'popup'
+  defaultPresetId: string
+  timezone: string
+  rules: VenueRules
+  rentableElementIds: string[]
+  isListed: boolean
+}
+
+export interface SceneVenueOverview {
+  venue: SceneVenueRecord | null
+  places: SceneLivePlace[]
+  defaultPreset: { id: string; name: string } | null
+  rentableCandidates: Array<{ id: string; name: string; type: 'video' | 'image' | 'sound' }>
+  upcomingBookings: Array<{ id: string; title: string; startsAt: string; endsAt: string; status: string }>
+  hasActiveBookings: boolean
+}
+
+/** Converts a venue name into a URL-safe lowercase link name (slug). */
+export function slugifyVenueName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+}
+
+/** Short human-readable platform label for a live scene place. */
+export function placeKindLabel(kind: ScenePlaceKind): string {
+  switch (kind) {
+    case 'dcl_world':
+      return 'Decentraland World'
+    case 'dcl_parcels':
+      return 'Genesis City'
+    case 'hyperfy':
+      return 'Hyperfy'
+    case 'ar':
+      return 'AR Space'
+  }
 }
 
 export interface MyVenueBooking {

@@ -48,6 +48,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { DCL_CHANGELOG_URL, hudBehindNote, hudMissingNote, hudRedeployHere, type DclHudStatus } from '@/lib/hud-version'
 import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
 import { SceneTabBar } from './SceneTabBar'
+import { SceneVenueTab } from './SceneVenueTab'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
 import { sceneTabFromParam } from '@/lib/conversion-bridges'
@@ -59,9 +60,9 @@ import { FallbackStreamsField } from '@/components/streaming/FallbackStreamsFiel
 // ---------------------------------------------------------------------------
 
 type ElementType = 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-type TabKey = ElementType | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'settings'
+type TabKey = ElementType | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 /** Tabs that aren't a list of one element type. */
-const PANEL_TABS = new Set<TabKey>(['moderation', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'settings'])
+const PANEL_TABS = new Set<TabKey>(['moderation', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
 
 interface Instance {
   id: string
@@ -110,6 +111,8 @@ interface Scene {
   presets: Preset[]
   /** LIV-83: the caller may delete it (its host, an owner or admin of its organization). */
   canDelete?: boolean
+  /** LIV-291: owners and admins only may turn this scene into a venue or edit its venue settings. */
+  canManageVenue?: boolean
   /** Per-scene override for the in-scene Privacy button (null = inherit account default). */
   privacyButton?: import('@virvixr/shared').PrivacyButtonConfig | null
   /** Owner's account-wide default for the in-scene Privacy button. */
@@ -135,6 +138,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'performance', label: 'Performance' },
   { key: 'activity', label: 'Activity' },
   { key: 'code', label: 'Code' },
+  { key: 'venue', label: 'Venue' },
   { key: 'settings', label: 'Settings' },
 ]
 
@@ -2077,6 +2081,7 @@ export default function SceneEditorPage() {
           TABS.filter((t) => !PANEL_TABS.has(t.key)).map((t) => [t.key, elements.filter((el) => el.type === t.key).length]),
         )}
         codeOpen={codeOpen}
+        venueOpen={!trial && !!scene.canManageVenue}
         trial={trial}
         onLocked={askSceneSignUp}
       />
@@ -2108,6 +2113,11 @@ export default function SceneEditorPage() {
 
       {/* Code tab: the scene's own code (LIV-256), while it's open to this account */}
       {activeTab === 'code' && codeOpen && <SceneCode sceneId={sceneId} />}
+
+      {/* Venue tab (LIV-291): owners and admins only */}
+      {activeTab === 'venue' && !trial && scene.canManageVenue && (
+        <SceneVenueTab sceneId={sceneId} sceneName={scene.name} />
+      )}
 
       {/* Settings tab: the scene's thumbnail (LIV-88), Privacy button placement & state */}
       {activeTab === 'settings' && (

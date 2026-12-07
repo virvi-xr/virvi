@@ -5,7 +5,7 @@ import { sceneTabLocked } from '@/lib/trial-scene'
 
 export type SceneTabKey =
   | 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-  | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'settings'
+  | 'moderation' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 
 export type SceneTabGroupId = 'content' | 'interactive' | 'rewards' | 'publishing' | 'access'
 
@@ -38,18 +38,20 @@ export const SCENE_TABS: readonly SceneTabDef[] = [
   { key: 'code', label: 'Code', group: 'publishing' },
   { key: 'roles', label: 'Roles', group: 'access' },
   { key: 'activity', label: 'Activity', group: 'access' },
+  { key: 'venue', label: 'Venue', group: 'access' },
   { key: 'settings', label: 'Settings', group: 'access' },
 ] as const
 
 /**
  * 2-tier grouped Space Editor navigation (IA-7 / LIV-266):
- * Organizes the 15 scene tabs into 5 clear workflow groups while preserving every direct tab key.
+ * Organizes the scene tabs into 5 clear workflow groups while preserving every direct tab key.
  */
 export function SceneTabBar({
   activeTab,
   onSelect,
   counts,
   codeOpen,
+  venueOpen = false,
   trial,
   onLocked,
 }: {
@@ -57,10 +59,11 @@ export function SceneTabBar({
   onSelect: (tab: SceneTabKey) => void
   counts: Partial<Record<SceneTabKey, number>>
   codeOpen: boolean
+  venueOpen?: boolean
   trial: boolean
   onLocked: (tab: SceneTabKey, label: string) => void
 }) {
-  const visible = SCENE_TABS.filter((t) => t.key !== 'code' || codeOpen)
+  const visible = SCENE_TABS.filter((t) => (t.key !== 'code' || codeOpen) && (t.key !== 'venue' || venueOpen))
   const activeGroup: SceneTabGroupId = visible.find((t) => t.key === activeTab)?.group ?? 'content'
   const groupTabs = visible.filter((t) => t.group === activeGroup)
 

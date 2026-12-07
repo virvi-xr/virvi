@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { eventSceneLinks, sceneDeployments } from '../src/db/schema.js'
+import { dclWorldDestinations, eventSceneLinks, hyperfyWorlds } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue, getBookingWithVenue, getGrant, listGrants, revokeGrant, updateGrant, updateVenue } from '../src/venues/service.js'
@@ -17,10 +17,29 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
   async function createListedVenue(listed = true) {
     const admin = await createUser({ role: 'admin' })
     const { scene } = await createScene(admin, 'Virvi Gallery')
-    await db.insert(sceneDeployments).values([
-      { sceneId: scene.id, platform: 'decentraland', status: 'deployed', deploymentType: 'world', target: 'virvicity.dcl.eth' },
-      { sceneId: scene.id, platform: 'hyperfy', status: 'deployed', deploymentType: 'hosted', target: 'virvi-city' },
-    ])
+    const suffix = Math.random().toString(36).slice(2, 7)
+    await db.insert(dclWorldDestinations).values({
+      sceneId: scene.id,
+      ownerUserId: admin.id,
+      ownerWallet: '0x00000000000000000000000000000000000000aa',
+      kind: 'world',
+      worldName: `virvicity-${suffix}.dcl.eth`,
+      base: '0,0',
+      parcels: ['0,0'],
+      mode: 'virvi',
+      status: 'ok',
+    })
+    await db.insert(hyperfyWorlds).values({
+      sceneId: scene.id,
+      ownerId: admin.id,
+      name: 'Virvi City Hyperfy',
+      kind: 'hosted',
+      keyHash: `kh_${suffix}_${Math.random().toString(36).slice(2, 10)}`,
+      keyPrefix: 'vw_test00000',
+      slug: `virvi-city-${suffix}`,
+      address: `virvi-city-${suffix}.virvi.world`,
+      status: 'running',
+    })
     const res = await app.inject({
       method: 'POST',
       url: '/api/venues',
@@ -28,7 +47,7 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
       payload: {
         sceneId: scene.id,
         name: 'Virvi City Gallery',
-        slug: `virvi-gallery-${Math.random().toString(36).slice(2, 7)}`,
+        slug: `virvi-gallery-${suffix}`,
         description: 'Multi-platform showcase space in Virvi City.',
         timezone: 'America/New_York',
         isListed: listed,
@@ -38,7 +57,7 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
     return { admin, scene, venue: res.json().venue }
   }
 
-  it('serves only listed venues publicly with platforms and anonymized booked slots', async () => {
+  it('serves only listed venues publicly with live places, platforms, and anonymized booked slots', async () => {
     const listed = await createListedVenue(true)
     await createListedVenue(false)
 
@@ -48,6 +67,8 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
     expect(list).toHaveLength(1)
     expect(list[0].id).toBe(listed.venue.id)
     expect(list[0].platforms.sort()).toEqual(['decentraland', 'hyperfy'])
+    expect(list[0].places).toHaveLength(2)
+    expect(list[0].places.map((p: any) => p.kind).sort()).toEqual(['dcl_world', 'hyperfy'])
     expect(list[0].upcomingBooked).toEqual([])
   })
 
