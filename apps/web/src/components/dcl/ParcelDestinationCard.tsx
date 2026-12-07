@@ -122,7 +122,7 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={redeploy} disabled={running} className={button}>
-          {redeploying ? 'Deploying…' : 'Redeploy now'}
+          {redeploying ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
         </button>
         {active && (
           <button type="button" onClick={signEach} disabled={running} className={secondary}>

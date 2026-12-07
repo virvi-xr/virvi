@@ -463,7 +463,9 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   const code = await sceneCodeFor(dest.sceneId)
   if ((dest.lastEntityId == null || replaceLive) && !dest.adopted) {
     const metadata = wizardSceneJson({
-      title: scene?.name ?? worldOf(dest), world: worldOf(dest), base: dest.base, parcels: dest.parcels,
+      title: scene?.name ?? (dest.kind === 'parcels' ? `Parcel ${dest.base}` : worldOf(dest)),
+      world: dest.kind === 'parcels' ? null : worldOf(dest),
+      base: dest.base, parcels: dest.parcels,
       spawn: dest.spawn ?? defaultSpawn(dest.parcels),
     })
     return { assembled: await assembleFresh({ metadata, models, timestamp, fetch, placements, code }), baseEntityId: live?.id ?? null, codeKey: code?.key }

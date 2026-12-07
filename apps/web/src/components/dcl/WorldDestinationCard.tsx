@@ -191,10 +191,10 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       <div className="flex flex-wrap items-center gap-2">
         {dest.mode === 'sign' ? (
-          <Link href={`/publish/?d=${dest.id}`} className={button}>Redeploy now</Link>
+          <Link href={`/publish/?d=${dest.id}`} className={button}>{dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}</Link>
         ) : granted ? (
           <button type="button" onClick={redeploy} disabled={running} className={button}>
-            {view.status === 'running' ? 'Deploying…' : 'Redeploy now'}
+            {view.status === 'running' ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
           </button>
         ) : null}
         {virviDeploys && !granted && (

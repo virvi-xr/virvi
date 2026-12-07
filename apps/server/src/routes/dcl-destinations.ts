@@ -64,7 +64,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
-import { plotParcels, validPlot, type Plot } from '@virvixr/shared'
+import { MAX_PLOT_SIDE, parseParcel, plotParcels, validPlot, type Plot } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { analyticsScenes, dclWorldDestinations, locationSetups, sceneDeployments, sceneImports, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
@@ -448,10 +448,57 @@ async function sendGrant(dest: Destination, steps: GrantStep[], chains: AuthChai
 
 interface CreateBody {
   sceneId?: unknown
+  kind?: unknown
   world?: unknown
+  parcels?: unknown
+  base?: unknown
   mode?: unknown
   plot?: unknown
   spawn?: unknown
+}
+
+const MAX_PARCELS = MAX_PLOT_SIDE * MAX_PLOT_SIDE
+const PARCEL_COORD_LIMIT = 150
+
+/** Validates a Genesis City parcels list (1..100 unique `"x,y"` parcels within [-150, 150]) and optional base parcel. */
+function parseParcelsInput(rawParcels: unknown, rawBase?: unknown): { base: string; parcels: string[] } {
+  if (!Array.isArray(rawParcels) || rawParcels.length === 0 || rawParcels.length > MAX_PARCELS) {
+    throw new RouteError(400, 'invalid_parcels', { message: `Choose between 1 and ${MAX_PARCELS} parcels.` })
+  }
+  const seen = new Set<string>()
+  const parcels: string[] = []
+  for (const item of rawParcels) {
+    if (typeof item !== 'string') throw new RouteError(400, 'invalid_parcels', { message: 'Every parcel must be formatted as "x,y".' })
+    const trimmed = item.trim()
+    const pt = parseParcel(trimmed)
+    if (!pt || Math.abs(pt.x) > PARCEL_COORD_LIMIT || Math.abs(pt.y) > PARCEL_COORD_LIMIT) {
+      throw new RouteError(400, 'invalid_parcels', { message: `"${trimmed}" is not a valid Genesis City parcel coordinate.` })
+    }
+    const norm = `${pt.x},${pt.y}`
+    if (!seen.has(norm)) {
+      seen.add(norm)
+      parcels.push(norm)
+    }
+  }
+  let base = parcels[0]
+  if (rawBase !== undefined && rawBase !== null && rawBase !== '') {
+    if (typeof rawBase !== 'string') throw new RouteError(400, 'invalid_parcels', { message: 'Base parcel must be formatted as "x,y".' })
+    const pt = parseParcel(rawBase.trim())
+    const norm = pt ? `${pt.x},${pt.y}` : ''
+    if (!norm || !seen.has(norm)) throw new RouteError(400, 'invalid_parcels', { message: 'Base parcel must be one of the selected parcels.' })
+    base = norm
+  }
+  return { base, parcels }
+}
+
+async function overlappingParcelDest(actor: Actor, parcels: string[]) {
+  const overlap = sql`ARRAY[${sql.join(parcels.map((p) => sql`${p}`), sql`, `)}]::text[]`
+  const other = await db.query.dclWorldDestinations.findFirst({
+    where: and(eq(dclWorldDestinations.kind, 'parcels'), sql`${dclWorldDestinations.parcels} && ${overlap}`),
+    columns: { id: true, sceneId: true },
+  })
+  if (!other) return null
+  return { sceneId: other.sceneId, connectedScene: await connectedSceneOf(actor, other) }
 }
 
 export default async function dclDestinationRoutes(app: FastifyInstance) {
@@ -483,14 +530,95 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
     return reply.send({ ...(await describeWorld(world, storage, connected)), owner: !!owner && wallets.includes(owner) })
   }))
 
+  app.get<{ Querystring: { parcels?: string; base?: string } }>('/api/dcl/parcels', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
+    const raw = typeof request.query?.parcels === 'string'
+      ? request.query.parcels.split(/[;\s]+/).map((s) => s.trim()).filter(Boolean)
+      : []
+    const { base, parcels } = parseParcelsInput(raw, request.query?.base)
+    const [wallets, taken, entities] = await Promise.all([
+      verifiedWalletsOf(request.user.id),
+      overlappingParcelDest(actorFromClaims(request.user), parcels),
+      read(() => contentServerFor({ kind: 'parcels', worldName: null, parcels }).liveEntities({ kind: 'parcels', worldName: null, parcels })),
+    ])
+    const control = await parcelControl(wallets, parcels, undefined, { fresh: false })
+    return reply.send({
+      base,
+      parcels,
+      controlled: !!control.wallet,
+      wallet: control.wallet,
+      missing: control.missing,
+      hasScene: entities.length > 0,
+      footprint: footprint(entities),
+      connectedScene: taken?.connectedScene ?? null,
+    })
+  }))
+
   app.post<{ Body: CreateBody }>('/api/dcl/destinations', async (request, reply) => handle(reply, async () => {
-    const { sceneId, mode, plot, spawn } = request.body ?? {}
+    const { sceneId, kind, mode, plot, spawn } = request.body ?? {}
     if (!isUuid(sceneId)) throw new RouteError(400, 'invalid_scene')
+    if (kind !== undefined && kind !== 'world' && kind !== 'parcels') throw new RouteError(400, 'invalid_kind')
+    const s = spawn as { x?: unknown; z?: unknown } | undefined
+    if (spawn !== undefined && !(s && typeof s === 'object' && isNum(s.x) && isNum(s.z))) throw new RouteError(400, 'invalid_spawn')
+
+    if (kind === 'parcels') {
+      if (mode !== 'sign') {
+        throw new RouteError(400, 'invalid_mode', { message: 'Genesis City parcels start in sign-each-deploy mode. You can make Virvi an operator after connecting.' })
+      }
+      let base: string
+      let parcels: string[]
+      if (request.body?.parcels !== undefined) {
+        ;({ base, parcels } = parseParcelsInput(request.body.parcels, request.body.base))
+      } else if (plot !== undefined) {
+        if (!validPlot(plot)) throw new RouteError(400, 'invalid_plot')
+        parcels = plotParcels(plot)
+        base = parcels[0]
+      } else {
+        throw new RouteError(400, 'invalid_parcels', { message: 'Specify at least one parcel.' })
+      }
+
+      if (!isFullAccess(await getSceneAccess(actorFromClaims(request.user), sceneId))) throw new RouteError(403, 'forbidden')
+      const control = await parcelControl(await verifiedWalletsOf(request.user.id), parcels)
+      if (!control.wallet) {
+        throw new RouteError(403, 'not_parcel_controller', {
+          missing: control.missing,
+          message: control.missing
+            ? `None of your linked wallets can deploy to parcel ${control.missing}. Link the wallet that owns or operates these parcels first.`
+            : 'None of your linked wallets can deploy to these parcels.',
+        })
+      }
+      const inUse = async () => {
+        const hit = await overlappingParcelDest(actorFromClaims(request.user), parcels)
+        return hit ? new RouteError(409, 'parcels_in_use', hit) : null
+      }
+      const taken = await inUse()
+      if (taken) throw taken
+
+      const entities = await read(() => contentServerFor({ kind: 'parcels', worldName: null, parcels }).liveEntities({ kind: 'parcels', worldName: null, parcels }))
+      const replaces = entities.length ? { parcels: overlapping(entities, parcels) } : undefined
+
+      let destination: Destination
+      try {
+        ;[destination] = await db.insert(dclWorldDestinations).values({
+          sceneId,
+          ownerUserId: request.user.id,
+          ownerWallet: control.wallet,
+          kind: 'parcels',
+          worldName: null,
+          base,
+          parcels,
+          mode: 'sign',
+          spawn: s ? { x: s.x as number, y: 0, z: s.z as number } : null,
+        }).returning()
+      } catch (err) {
+        if ((err as { code?: string })?.code === '23505' || (err as { cause?: { code?: string } })?.cause?.code === '23505') throw (await inUse()) ?? err
+        throw err
+      }
+      return reply.status(201).send({ destination, ...(replaces ? { replaces } : {}) })
+    }
+
     const world = worldParam(request.body?.world)
     if (mode !== 'virvi' && mode !== 'sign') throw new RouteError(400, 'invalid_mode')
     if (plot !== undefined && !validPlot(plot)) throw new RouteError(400, 'invalid_plot')
-    const s = spawn as { x?: unknown; z?: unknown } | undefined
-    if (spawn !== undefined && !(s && typeof s === 'object' && isNum(s.x) && isNum(s.z))) throw new RouteError(400, 'invalid_spawn')
 
     if (!isFullAccess(await getSceneAccess(actorFromClaims(request.user), sceneId))) throw new RouteError(403, 'forbidden')
     const owner = await ownerFor(request.user.id, world)

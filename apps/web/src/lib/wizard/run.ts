@@ -22,9 +22,13 @@ const UNREACHABLE = "Decentraland didn't answer just now. Try again in a minute.
 
 const CODE_MESSAGES: Record<string, string> = {
   world_unreachable: UNREACHABLE,
+  catalyst_unreachable: UNREACHABLE,
   directory_unavailable: "Decentraland's name service didn't answer just now. Try again in a minute.",
   not_world_owner: "That World isn't owned by a wallet linked to your account. Sign with the wallet that owns the name.",
+  not_parcel_controller: "None of your linked wallets can deploy to those parcels. Link the wallet that owns or operates them first.",
   world_in_use: 'That World is already connected to another Virvi scene.',
+  parcels_in_use: 'One or more of those parcels are already connected to another Virvi scene.',
+  invalid_parcels: 'Enter valid Genesis City parcel coordinates (for example 10,-20).',
   invalid_world: 'That isn\'t a World name. World names end in .dcl.eth or .eth.',
   expired: 'The signatures took too long to reach Decentraland. Try again and sign straight away.',
   invalid_signature: "The signature didn't check out. Try again.",

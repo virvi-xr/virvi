@@ -9,12 +9,14 @@ import { assetLibraryItems, dclWorldDestinations, sceneCollaborators, sceneDeplo
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
 import { dclHash, signedFetchPayload, virviSigner } from '../src/services/dcl/entity.js'
 import { memoryPrivateStore, setImportStore } from '../src/storage/private-store.js'
+import { setCatalystClient } from '../src/services/dcl/catalyst-client.js'
 import { setWorldsClient, WorldsError, type LiveEntity } from '../src/services/dcl/worlds-client.js'
 import { startVirviDeploy, whenSettled } from '../src/services/dcl/world-deployer.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createInstance, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 import { createAnalyticsScene } from './helpers/analytics.js'
 import { createSetup } from './helpers/setups.js'
+import { FakeCatalystClient } from './helpers/fake-catalyst.js'
 import { FakeDclDirectory } from './helpers/fake-dcl.js'
 import { FakeWorldsClient } from './helpers/fake-worlds.js'
 
@@ -44,6 +46,7 @@ function liveEntity(id: string, parcels: string[], files: string[] = ['bin/index
 describe('World destination routes', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   let worlds: FakeWorldsClient
+  let catalyst: FakeCatalystClient
   let dir: FakeDclDirectory
   let owner: Identity
   let user: TestUser
@@ -57,8 +60,10 @@ describe('World destination routes', () => {
     cfg.cdnUrl = CDN
     virvi = virviSigner()!.address
     worlds = new FakeWorldsClient()
+    catalyst = new FakeCatalystClient()
     dir = new FakeDclDirectory()
     setWorldsClient(worlds)
+    setCatalystClient(catalyst)
     setDclDirectory(dir)
     // Every deploy keeps its files: in memory here, never on disk
     setImportStore(memoryPrivateStore())
@@ -71,6 +76,7 @@ describe('World destination routes', () => {
     cfg.virviDclDeployKey = saved.key
     cfg.cdnUrl = saved.cdn
     setWorldsClient(null)
+    setCatalystClient(null)
     setDclDirectory(null)
     setImportStore(null)
     await app.close()
@@ -866,6 +872,87 @@ describe('World destination routes', () => {
       const stranger = await createUser()
       const strangerPass = { authorization: `Bearer ${tokenFor(stranger, { kind: 'scene', sceneId: scene.id, locationId: null, orgId: null })}` }
       expect((await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/dcl/publish-status`, headers: strangerPass })).statusCode).toBe(404)
+    })
+  })
+
+  describe('Genesis City parcels (GET /api/dcl/parcels & POST /api/dcl/destinations kind=parcels)', () => {
+    const grantRights = (parcel: string, addr: string) =>
+      dir.rights.set(parcel, { owner: addr.toLowerCase(), operator: null, updateOperator: null, updateManagers: [], approvedForAll: [] })
+
+    it('checks parcel control, live scene presence, and existing Virvi connection', async () => {
+      grantRights('10,-20', user.wallet!)
+      grantRights('10,-21', user.wallet!)
+      catalyst.entities.set('10,-20', [liveEntity('gc1', ['10,-20', '10,-21'])])
+
+      const ok = await req('GET', '/api/dcl/parcels?parcels=10,-20;10,-21')
+      expect(ok.statusCode).toBe(200)
+      expect(ok.json()).toEqual({
+        base: '10,-20',
+        parcels: ['10,-20', '10,-21'],
+        controlled: true,
+        wallet: user.wallet,
+        missing: null,
+        hasScene: true,
+        footprint: { base: '10,-20', parcels: ['10,-20', '10,-21'] },
+        connectedScene: null,
+      })
+
+      const unowned = await req('GET', '/api/dcl/parcels?parcels=10,-20;11,-20')
+      expect(unowned.statusCode).toBe(200)
+      expect(unowned.json().controlled).toBe(false)
+      expect(unowned.json().missing).toBe('11,-20')
+
+      const bad = await req('GET', '/api/dcl/parcels?parcels=999,0')
+      expect([bad.statusCode, bad.json().error]).toEqual([400, 'invalid_parcels'])
+    })
+
+    it('creates a Genesis City parcels destination and enforces ownership, mode, and overlap rules', async () => {
+      const { scene } = await createScene(user, 'Gallery')
+      const { scene: second } = await createScene(user, 'Second')
+      grantRights('10,-20', user.wallet!)
+      grantRights('10,-21', user.wallet!)
+
+      // Rejects virvi mode upfront on Genesis City parcels
+      const wrongMode = await req('POST', '/api/dcl/destinations', {
+        sceneId: scene.id, kind: 'parcels', parcels: ['10,-20'], mode: 'virvi',
+      })
+      expect([wrongMode.statusCode, wrongMode.json().error]).toEqual([400, 'invalid_mode'])
+
+      // Rejects parcels the caller's wallets don't control
+      const notOwner = await req('POST', '/api/dcl/destinations', {
+        sceneId: scene.id, kind: 'parcels', parcels: ['10,-20', '99,99'], mode: 'sign',
+      })
+      expect([notOwner.statusCode, notOwner.json().error]).toEqual([403, 'not_parcel_controller'])
+
+      // Creates the parcels destination cleanly
+      const created = await req('POST', '/api/dcl/destinations', {
+        sceneId: scene.id, kind: 'parcels', parcels: ['10,-20', '10,-21'], base: '10,-20', mode: 'sign',
+      })
+      expect(created.statusCode).toBe(201)
+      expect(created.json().destination).toMatchObject({
+        sceneId: scene.id,
+        kind: 'parcels',
+        worldName: null,
+        base: '10,-20',
+        parcels: ['10,-20', '10,-21'],
+        mode: 'sign',
+        ownerWallet: user.wallet,
+      })
+
+      // Rejects overlapping parcels for another scene with 409 parcels_in_use
+      const overlap = await req('POST', '/api/dcl/destinations', {
+        sceneId: second.id, kind: 'parcels', parcels: ['10,-21'], mode: 'sign',
+      })
+      expect([overlap.statusCode, overlap.json().error]).toEqual([409, 'parcels_in_use'])
+      expect(overlap.json().connectedScene).toMatchObject({ sceneId: scene.id, name: 'Gallery' })
+
+      // Rejects caller without full scene access
+      const stranger = await createUser({ wallet: Wallet.createRandom().address })
+      grantRights('20,20', stranger.wallet!)
+      const forbidden = await req('POST', '/api/dcl/destinations', {
+        sceneId: scene.id, kind: 'parcels', parcels: ['20,20'], mode: 'sign',
+      }, stranger)
+      expect([forbidden.statusCode, forbidden.json().error]).toEqual([403, 'forbidden'])
     })
   })
 })

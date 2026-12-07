@@ -164,6 +164,18 @@ export interface DclWorld {
   connectedScene?: ConnectedScene | null
 }
 
+/** Genesis City parcels check returned by GET /api/dcl/parcels. */
+export interface DclParcelCheck {
+  base: string
+  parcels: string[]
+  controlled: boolean
+  wallet: string | null
+  missing: string | null
+  hasScene: boolean
+  footprint: { base: string; parcels: string[] } | null
+  connectedScene: ConnectedScene | null
+}
+
 /**
  * Who holds a World in Virvi: named only for someone with access to that scene, and disconnectable (with the
  * destination to remove) only with full access. Otherwise just "another Virvi account".
@@ -915,11 +927,20 @@ function useRealApi() {
     updateRoomSet: (id: string, data: { options?: Partial<RoomSetOptions>; nudges?: RoomNudge[]; snap?: boolean }) =>
       apiFetch<{ set: Omit<RoomSetDetail, 'rooms'> }>(`/api/room-sets/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
 
-    // Decentraland Worlds
+    // Decentraland Worlds & Genesis City Land
     getDclNames: () => apiFetch<{ wallets: Array<{ address: string; names: DclWorld[] }> }>('/api/dcl/names'),
     getDclWorld: (world: string) => apiFetch<DclWorld & { owner: boolean }>(`/api/dcl/worlds/${encodeURIComponent(world)}`),
-    /** Pass `plot` (and `spawn`) to build a new scene there, or omit both to adopt the live scene. 409 `world_in_use` carries `sceneId` and `connectedScene`. */
-    createDclDestination: (data: { sceneId: string; world: string; mode: DclDestinationMode; plot?: Plot; spawn?: { x: number; z: number } }) =>
+    checkDclParcels: (parcels: string[], base?: string) => {
+      const qs = new URLSearchParams({ parcels: parcels.join(';') })
+      if (base) qs.set('base', base)
+      return apiFetch<DclParcelCheck>(`/api/dcl/parcels?${qs}`)
+    },
+    /** Pass `plot` (and `spawn`) to build a new World scene there, omit both to adopt a live World scene, or pass `kind: 'parcels'` for Genesis City LAND. */
+    createDclDestination: (
+      data:
+        | { sceneId: string; kind?: 'world'; world: string; mode: DclDestinationMode; plot?: Plot; spawn?: { x: number; z: number } }
+        | { sceneId: string; kind: 'parcels'; parcels: string[]; base?: string; mode: 'sign'; spawn?: { x: number; z: number } },
+    ) =>
       apiFetch<{ destination: DclDestination; replaces?: { parcels: string[] } }>('/api/dcl/destinations', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     /** The scene's World destinations, and Worlds set up in-world for it (Creator Hub `@virvixr/dcl` scenes) it can adopt. */
     getSceneDclDestinations: (sceneId: string) =>

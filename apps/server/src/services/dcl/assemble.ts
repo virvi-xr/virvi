@@ -436,7 +436,7 @@ export const defaultModelFetcher: ModelFetcher = virviFileFetcher(DCL_MAX_FILE_B
 
 export function wizardSceneJson(d: {
   title: string
-  world: string
+  world?: string | null
   base: string
   parcels: string[]
   spawn: { x: number; y: number; z: number }
@@ -449,7 +449,7 @@ export function wizardSceneJson(d: {
     scene: { parcels: d.parcels, base: d.base },
     ecs7: true,
     runtimeVersion: '7',
-    worldConfiguration: { name: d.world },
+    ...(d.world ? { worldConfiguration: { name: d.world } } : {}),
     spawnPoints: [{ name: 'spawn1', default: true, position: { x: d.spawn.x, y: d.spawn.y, z: d.spawn.z }, cameraTarget: { x: d.spawn.x, y: d.spawn.y, z: d.spawn.z + 8 } }],
     virvi: {
       runtime: DCL_RUNTIME_VERSION,

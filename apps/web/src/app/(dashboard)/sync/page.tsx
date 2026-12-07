@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, Suspense } from 'react'
 import { ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
 import { AdoptWorldCard, WorldDestinationCard } from '@/components/dcl/WorldDestinationCard'
 import { ParcelDestinationCard } from '@/components/dcl/ParcelDestinationCard'
+import { AddDclDestinationPanel } from '@/components/dcl/AddDclDestinationPanel'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { canDisconnectScene } from '@/lib/world-disconnect'
 import { appMissingNote, HYPERFY_CHANGELOG_URL } from '@/lib/hyperfy-changelog'
@@ -429,10 +430,11 @@ function DeployContent() {
     }).catch(() => setLoadingScenes(false))
   }, [token])
 
-  // Decentraland Worlds
+  // Decentraland Worlds & Land
   const [worlds, setWorlds] = useState<WorldsState | null>(null)
   const [worldsError, setWorldsError] = useState<string | null>(null)
   const [virviDeploys, setVirviDeploys] = useState(false)
+  const [showAddDcl, setShowAddDcl] = useState(searchParams.get('deploy') === '1')
 
   useEffect(() => {
     if (!token) return
@@ -442,10 +444,11 @@ function DeployContent() {
   const loadHistory = (sceneId: string) =>
     api.getDeployments(sceneId).then((d) => d.deployments as DclDeployment[]).catch(() => [] as DclDeployment[])
 
-  // Load the scene's Worlds when the scene changes
+  // Load the scene's Worlds & Land destinations when the scene changes
   useEffect(() => {
     setWorlds(null)
     setWorldsError(null)
+    if (searchParams.get('deploy') !== '1') setShowAddDcl(false)
     if (!token || !selectedSceneId) return
     let stale = false
     Promise.all([api.getSceneDclDestinations(selectedSceneId), loadHistory(selectedSceneId)])
@@ -463,6 +466,41 @@ function DeployContent() {
     const history = await loadHistory(sceneId)
     setWorlds((w) => (w && currentScene.current === sceneId ? { ...w, history } : w))
   }
+
+  const refreshDestinations = async () => {
+    const sceneId = selectedSceneId
+    if (!sceneId) return
+    try {
+      const [{ destinations, adoptable }, history] = await Promise.all([
+        api.getSceneDclDestinations(sceneId),
+        loadHistory(sceneId),
+      ])
+      setWorlds((w) => (currentScene.current === sceneId
+        ? { destinations, adoptable: adoptable.map((a) => a.world), history, offerGrant: w?.offerGrant ?? new Set() }
+        : w))
+    } catch {
+      // keep existing state on background refresh failure
+    }
+  }
+
+  const handleDestinationCreated = (dest: DclDestination, deployed: boolean) => {
+    setWorlds((w) => {
+      if (!w) return w
+      const exists = w.destinations.some((d) => d.id === dest.id)
+      const destinations = exists
+        ? w.destinations.map((d) => (d.id === dest.id ? dest : d))
+        : [...w.destinations, dest]
+      return {
+        ...w,
+        destinations,
+        adoptable: dest.worldName ? w.adoptable.filter((x) => x !== dest.worldName) : w.adoptable,
+      }
+    })
+    if (deployed) void refreshDestinations()
+  }
+
+  const selectedScene = scenes.find((s) => s.id === selectedSceneId)
+  const canManageSelectedScene = canDisconnectScene(selectedScene?.relationship)
 
   const adopted = (dest: DclDestination) =>
     setWorlds((w) => w && {
@@ -523,22 +561,59 @@ function DeployContent() {
 
       {selectedSceneId && (
         <div className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold">Decentraland Worlds</h2>
-            <p className="text-sm text-gray-500">Virvi deploys from what&apos;s live in your World, so you never need the scene&apos;s files.</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">Decentraland Worlds &amp; Land</h2>
+              <p className="text-sm text-gray-500">Deploy this scene to any Decentraland World you own or to Genesis City LAND parcels.</p>
+            </div>
+            {canManageSelectedScene && (
+              <button
+                type="button"
+                onClick={() => setShowAddDcl((v) => !v)}
+                className="rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                {showAddDcl ? 'Hide deploy form' : '+ Deploy to Decentraland'}
+              </button>
+            )}
           </div>
           {worldNotice && <p className="rounded-lg border border-blue-900/60 bg-blue-950/40 px-4 py-3 text-sm text-blue-200" role="status">{worldNotice}</p>}
+          {showAddDcl && canManageSelectedScene && (
+            <AddDclDestinationPanel
+              sceneId={selectedSceneId}
+              virviDeploys={virviDeploys}
+              existingWorlds={new Set((worlds?.destinations ?? []).map((d) => d.worldName).filter((w): w is string => !!w))}
+              onCreated={handleDestinationCreated}
+              onClose={() => setShowAddDcl(false)}
+            />
+          )}
           {worldsError ? (
             <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{worldsError}</p>
           ) : !worlds ? (
             <Skeleton rows={1} className="h-32" />
           ) : worlds.destinations.length === 0 && worlds.adoptable.length === 0 ? (
-            <div className="rounded-lg border border-gray-800 bg-gray-900 py-6 text-center text-sm text-gray-500">
-              <p>This scene isn&apos;t deployed to a Decentraland World.</p>
-              <p className="mt-1">
-                <Link href="/scenes/new" className="text-blue-400 hover:text-blue-300">Make a new scene</Link> to deploy one, or set this scene up in your own Creator Hub scene with virvi-dcl.
-              </p>
-            </div>
+            !showAddDcl && (
+              <div className="rounded-lg border border-gray-800 bg-gray-900 px-6 py-8 text-center text-sm text-gray-400">
+                <p className="text-base font-medium text-white">This scene isn&apos;t deployed to Decentraland yet.</p>
+                <p className="mt-1 text-gray-400">
+                  Deploy it directly to a Decentraland World you own or onto Genesis City LAND parcels.
+                </p>
+                {canManageSelectedScene && (
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddDcl(true)}
+                      className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                    >
+                      Deploy to a World or Land
+                    </button>
+                  </div>
+                )}
+                <p className="mt-3 text-xs text-gray-500">
+                  Or set this scene up in your own Creator Hub project with <code className="text-gray-300">@virvixr/dcl</code>, or{' '}
+                  <Link href="/scenes/new" className="text-blue-400 hover:text-blue-300">create a new scene</Link>.
+                </p>
+              </div>
+            )
           ) : (
             <div className="space-y-4">
               {worlds.destinations.map((d) => d.kind === 'parcels' ? (
@@ -552,7 +627,7 @@ function DeployContent() {
                   offerGrant={worlds.offerGrant.has(d.id)}
                   onChanged={refreshHistory}
                   onDisconnected={disconnected}
-                  canDisconnect={canDisconnectScene(scenes.find((s) => s.id === selectedSceneId)?.relationship)}
+                  canDisconnect={canManageSelectedScene}
                 />
               ))}
               {worlds.adoptable.map((world) => (

@@ -2009,12 +2009,24 @@ export default function SceneEditorPage() {
             </div>
           </>
         }
-        actions={live ? (
-          <Badge tone={connected ? 'success' : 'neutral'}>
-            <span className={`inline-block h-1.5 w-1.5 rounded-full ${connected ? 'bg-green-400' : 'bg-gray-600'}`} />
-            {connected ? 'Connected' : 'Disconnected'}
-          </Badge>
-        ) : undefined}
+        actions={
+          <div className="flex items-center gap-2">
+            {!trial && (
+              <Link
+                href={`/sync?scene=${sceneId}`}
+                className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                Deploy / Sync
+              </Link>
+            )}
+            {live && (
+              <Badge tone={connected ? 'success' : 'neutral'}>
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${connected ? 'bg-green-400' : 'bg-gray-600'}`} />
+                {connected ? 'Connected' : 'Disconnected'}
+              </Badge>
+            )}
+          </div>
+        }
       />
 
       {scene.editAreas && (

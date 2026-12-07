@@ -44,6 +44,14 @@ async function live(over: Partial<LiveEntity['metadata']> = {}, runtime = DCL_RU
 }
 
 describe('assembleRedeploy', () => {
+  it('wizardSceneJson omits worldConfiguration for Genesis City parcels when world is null', () => {
+    const gc = wizardSceneJson({ title: 'Genesis Plaza', world: null, base: '10,-20', parcels: ['10,-20'], spawn: { x: 8, y: 0, z: 8 } })
+    expect(gc.worldConfiguration).toBeUndefined()
+    expect(gc.scene).toEqual({ base: '10,-20', parcels: ['10,-20'] })
+    const worldMeta = wizardSceneJson({ title: 'My World', world: 'me.dcl.eth', base: '0,0', parcels: ['0,0'], spawn: { x: 8, y: 0, z: 8 } })
+    expect(worldMeta.worldConfiguration).toEqual({ name: 'me.dcl.eth' })
+  })
+
   it('uploads only models that are not already live', async () => {
     const l = await live()
     const f = fetcher()
