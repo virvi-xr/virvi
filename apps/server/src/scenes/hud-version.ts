@@ -1,7 +1,7 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { compareHudVersions, DCL_HUD_LATEST, parseHudVersion } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { dclWorldDestinations, sceneDeployments, scenes } from '../db/schema.js'
+import { dclWorldDestinations, notifications, sceneDeployments, scenes } from '../db/schema.js'
 
 /**
  * LIV-33: which Decentraland HUD release each scene runs, from the x-virvi-hud-version its HUD sends with every
@@ -11,6 +11,17 @@ import { dclWorldDestinations, sceneDeployments, scenes } from '../db/schema.js'
 /** At most one write per scene per hour while nothing changes: the HUD calls often, and the dashboard needs no more. */
 const WRITE_EVERY_MS = 60 * 60_000
 const written = new Map<string, { version: string | null; at: number }>()
+
+/** Remove stale `scene_update` bell notifications for a scene once it is confirmed up to date. */
+export async function clearSceneUpdateNotifications(sceneId: string): Promise<void> {
+  try {
+    await db
+      .delete(notifications)
+      .where(and(eq(notifications.kind, 'scene_update'), sql`${notifications.data}->>'sceneId' = ${sceneId}`))
+  } catch (err) {
+    console.error('[hud-version] could not clear scene_update notifications:', err instanceof Error ? err.message : err)
+  }
+}
 
 /** A Decentraland HUD called for this scene, sending `raw` as its version (absent for HUDs before the header). */
 export async function noteDclHud(sceneId: string, raw: unknown, now = Date.now()): Promise<void> {
@@ -25,6 +36,9 @@ export async function noteDclHud(sceneId: string, raw: unknown, now = Date.now()
     if (!row) return
     const keep = row.v && compareHudVersions(row.v, version) > 0 ? row.v : version ?? row.v
     await db.update(scenes).set({ dclHudVersion: keep, dclHudSeenAt: new Date(now) }).where(eq(scenes.id, sceneId))
+    if (keep && compareHudVersions(keep, DCL_HUD_LATEST) >= 0) {
+      await clearSceneUpdateNotifications(sceneId)
+    }
   } catch (err) {
     console.error('[hud-version] not recorded:', err instanceof Error ? err.message : err)
   }
@@ -53,22 +67,28 @@ export function dclHudStatus(s: { dclHudVersion: string | null; dclHudSeenAt: Da
 
 /**
  * When Virvi deploys (or confirms Decentraland already runs) its latest built-in runtime, advance a scene's stored
- * `dclHudVersion` so the dashboard doesn't stay stuck saying the scene is behind until someone opens the HUD in-world.
- * Only touches scenes that have already recorded a HUD (`dclHudSeenAt != null`).
+ * `dclHudVersion` so the dashboard doesn't stay stuck saying the scene is behind until someone opens the HUD in-world,
+ * and clear any stale `scene_update` bell notification for the scene.
+ * Returns true if the scene's stored HUD version was actually behind and advanced.
  */
-export async function syncDclHudOnRuntimeDeploy(sceneId: string, version: string = DCL_HUD_LATEST, now = Date.now()): Promise<void> {
-  if (!parseHudVersion(version)) return
+export async function syncDclHudOnRuntimeDeploy(sceneId: string, version: string = DCL_HUD_LATEST, now = Date.now()): Promise<boolean> {
+  if (!parseHudVersion(version)) return false
   try {
+    if (compareHudVersions(version, DCL_HUD_LATEST) >= 0) {
+      await clearSceneUpdateNotifications(sceneId)
+    }
     const [row] = await db
       .select({ v: scenes.dclHudVersion, seenAt: scenes.dclHudSeenAt })
       .from(scenes)
       .where(eq(scenes.id, sceneId))
-    if (!row?.seenAt) return
-    if (row.v && compareHudVersions(row.v, version) >= 0) return
+    if (!row?.seenAt) return false
+    if (row.v && compareHudVersions(row.v, version) >= 0) return false
     written.set(sceneId, { version, at: now })
     await db.update(scenes).set({ dclHudVersion: version }).where(eq(scenes.id, sceneId))
+    return true
   } catch (err) {
     console.error('[hud-version] not synced after deploy:', err instanceof Error ? err.message : err)
+    return false
   }
 }
 

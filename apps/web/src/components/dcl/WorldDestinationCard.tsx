@@ -260,7 +260,13 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
         </p>
       )}
       {view.status === 'done' && <p className="text-green-300">Live in {dest.worldName}.</p>}
-      {(error || view.error) && <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error ?? view.error}</p>}
+      {(error || view.error) && (
+        (error ?? view.error)?.includes('already running the latest Virvi release') ? (
+          <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{error ?? view.error}</p>
+        ) : (
+          <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error ?? view.error}</p>
+        )
+      )}
       {notice && <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{notice}</p>}
 
       {history.length > 0 && (

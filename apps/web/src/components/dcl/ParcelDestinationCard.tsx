@@ -93,7 +93,12 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <a href={jumpInUrl(loc)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{placeLabel(loc)}</a>
-          <p className="text-gray-400">{modeLabel(dest)}</p>
+          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? ' · Your own Creator Hub scene' : ''}</p>
+          {dest.adopted && (
+            <p className="mt-1 text-xs text-gray-500">
+              Virvi adds your placed models and map layout here without touching your Creator Hub or imported code.
+            </p>
+          )}
         </div>
         <Badge tone={status.tone}>{status.label}</Badge>
       </div>
@@ -163,7 +168,13 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       )}
       {view.status === 'done' && <p className="text-green-300">Live in {placeLabel(loc)}.</p>}
       {notice && <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{notice}</p>}
-      {(error || view.error) && <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error ?? view.error}</p>}
+      {(error || view.error) && (
+        (error ?? view.error)?.includes('already running the latest Virvi release') ? (
+          <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{error ?? view.error}</p>
+        ) : (
+          <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error ?? view.error}</p>
+        )
+      )}
 
       <ParcelGrantCard key={grantKey} destinationId={dest.id} onChanged={() => { load(); onChanged(dest) }} />
     </div>

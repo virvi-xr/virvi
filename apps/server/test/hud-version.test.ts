@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DCL_HUD_LATEST, DCL_HUD_VERSION, HUD_VERSION_HEADER, compareHudVersions } from '@virvixr/shared'
 import { resetDb } from './helpers/db.js'
 import { db } from '../src/db/connection.js'
-import { dclWorldDestinations, sceneDeployments, scenes } from '../src/db/schema.js'
+import { dclWorldDestinations, notifications, sceneDeployments, scenes } from '../src/db/schema.js'
 import { eq } from 'drizzle-orm'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
 import { clearHudVersionThrottle, dclHudStatus, noteDclHud, syncDclHudOnRuntimeDeploy } from '../src/scenes/hud-version.js'
@@ -89,10 +89,17 @@ describe('which Decentraland HUD release a scene runs (LIV-33)', () => {
     await db.update(scenes).set({ codeVersion: 1 }).where(eq(scenes.id, scene.id))
     expect((await detail(owner, scene.id)).dclHud).toMatchObject({ behind: true, virviDeploys: false })
 
-    // Syncing after deploying Virvi's latest runtime clears the stale behind state immediately
+    // Syncing after deploying Virvi's latest runtime clears the stale behind state and stale bell notification immediately
     await db.update(scenes).set({ codeVersion: null }).where(eq(scenes.id, scene.id))
-    await syncDclHudOnRuntimeDeploy(scene.id)
+    await db.insert(notifications).values({
+      userId: owner.id,
+      kind: 'scene_update',
+      data: { sceneId: scene.id, sceneName: scene.name, version: '2.14.0', latest: DCL_HUD_LATEST, virviDeploys: true },
+    })
+    expect(await syncDclHudOnRuntimeDeploy(scene.id)).toBe(true)
+    expect(await syncDclHudOnRuntimeDeploy(scene.id)).toBe(false)
     expect((await detail(owner, scene.id)).dclHud).toMatchObject({ version: DCL_HUD_LATEST, behind: false })
+    expect(await db.select().from(notifications)).toHaveLength(0)
   })
 
   it('the newest release seen wins, so an old copy still running during a redeploy can\'t flip it back', async () => {

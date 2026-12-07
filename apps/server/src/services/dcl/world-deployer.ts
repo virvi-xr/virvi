@@ -18,7 +18,7 @@
  */
 import { emitDeploymentFinished } from '../../webhooks/webhooks.js'
 import { and, eq, inArray, isNull, lt, lte, or, sql, TransactionRollbackError } from 'drizzle-orm'
-import { DCL_MAX_FILE_BYTES, DCL_PARCEL_M, PLACEMENTS_FILE, dclBudget, parseParcel, type ImportLocation } from '@virvixr/shared'
+import { DCL_HUD_LATEST, DCL_MAX_FILE_BYTES, DCL_PARCEL_M, PLACEMENTS_FILE, dclBudget, parseParcel, type ImportLocation } from '@virvixr/shared'
 import { db } from '../../db/connection.js'
 import { dclWorldDestinations, sceneDeployments, sceneImports, scenes, sceneCodeVersions } from '../../db/schema.js'
 import { DirectoryUnavailableError } from '../../analytics/dcl-directory.js'
@@ -40,7 +40,7 @@ import { CatalystError, contentServerFor } from './catalyst-client.js'
 import { getWorldsClient, WorldsError, type LiveEntity } from './worlds-client.js'
 import { worldOf } from './world-of.js'
 import { recordJobFailure } from '../../errors/record.js'
-import { syncDclHudOnRuntimeDeploy } from '../../scenes/hud-version.js'
+import { dclHudStatus, syncDclHudOnRuntimeDeploy } from '../../scenes/hud-version.js'
 
 const runsLatestRuntime = (dest: Pick<Destination, 'adopted' | 'pendingImportId'>, metadata?: SceneMetadata | null) =>
   !dest.adopted && !dest.pendingImportId && !!metadata?.virvi && metadata.virvi.runtime >= DCL_RUNTIME_VERSION && typeof metadata.virvi.code !== 'number'
@@ -59,6 +59,12 @@ const UNREACHABLE_PARCELS = "Couldn't read these parcels from Decentraland"
 export const REFUSED_PREFIX = "Virvi couldn't add "
 const NOTHING_NEW = 'Your World already has everything in this scene, so there was nothing to deploy.'
 const NOTHING_NEW_PARCELS = 'These parcels already have everything in this scene, so there was nothing to deploy.'
+const ALREADY_LATEST = `Your World is already running the latest Virvi release (${DCL_HUD_LATEST}) — your dashboard status has been updated, so no redeploy was needed.`
+const ALREADY_LATEST_PARCELS = `These parcels are already running the latest Virvi release (${DCL_HUD_LATEST}) — your dashboard status has been updated, so no redeploy was needed.`
+const ADOPTED_BEHIND = `Your World runs your own Creator Hub or imported code, so redeploying from Virvi does not update its HUD. Update @virvixr/dcl to ${DCL_HUD_LATEST} in your project and deploy or re-import it to update.`
+const ADOPTED_BEHIND_PARCELS = `These parcels run your own Creator Hub or imported code, so redeploying from Virvi does not update its HUD. Update @virvixr/dcl to ${DCL_HUD_LATEST} in your project and deploy or re-import it to update.`
+const CODE_BEHIND = `Your World runs your custom Scene Code, so redeploying does not replace it with Virvi's built-in runtime. Rebuild your code or switch back to the built-in runtime in the Code tab to get Virvi ${DCL_HUD_LATEST}.`
+const CODE_BEHIND_PARCELS = `These parcels run your custom Scene Code, so redeploying does not replace it with Virvi's built-in runtime. Rebuild your code or switch back to the built-in runtime in the Code tab to get Virvi ${DCL_HUD_LATEST}.`
 /** The World sentence, or the Genesis City parcels one. */
 const say = (dest: Pick<Destination, 'kind'>, world: string, parcels: string) => (dest.kind === 'parcels' ? parcels : world)
 const GENERIC_FAILURE = 'Something went wrong on our side while deploying. Try again in a few minutes.'
@@ -415,7 +421,25 @@ async function nothingToDeploy(dest: Destination, a: Assembled): Promise<Deploye
     .update(dclWorldDestinations)
     .set({ status: detail ? 'needs_review' : 'ok', statusDetail: detail, deployedFiles: a.deployedFiles.map((f) => f.toLowerCase()), updatedAt: new Date() })
     .where(eq(dclWorldDestinations.id, dest.id))
-  if (runsLatestRuntime(dest, a.metadata)) await syncDclHudOnRuntimeDeploy(dest.sceneId)
+  if (runsLatestRuntime(dest, a.metadata)) {
+    const synced = await syncDclHudOnRuntimeDeploy(dest.sceneId)
+    if (!detail && synced) {
+      return new DeployerError(409, 'nothing_to_deploy', say(dest, ALREADY_LATEST, ALREADY_LATEST_PARCELS))
+    }
+  } else if (!detail) {
+    const scene = await db.query.scenes.findFirst({
+      where: eq(scenes.id, dest.sceneId),
+      columns: { dclHudVersion: true, dclHudSeenAt: true, codeVersion: true },
+    })
+    if (scene && dclHudStatus(scene)?.behind) {
+      if (dest.adopted || !builtByVirvi(a.metadata)) {
+        return new DeployerError(409, 'nothing_to_deploy', say(dest, ADOPTED_BEHIND, ADOPTED_BEHIND_PARCELS))
+      }
+      if (typeof a.metadata?.virvi?.code === 'number' || scene.codeVersion != null) {
+        return new DeployerError(409, 'nothing_to_deploy', say(dest, CODE_BEHIND, CODE_BEHIND_PARCELS))
+      }
+    }
+  }
   return new DeployerError(409, 'nothing_to_deploy', detail ?? say(dest, NOTHING_NEW, NOTHING_NEW_PARCELS))
 }
 
@@ -477,11 +501,19 @@ async function assembleFor(dest: Destination, timestamp: number, fetch?: ModelFe
   }
   if (!live) throw new DeployerError(409, 'no_live_scene', say(dest, 'Your World has no scene to add models to', 'These parcels have no scene to add models to'))
   let adopted = dest.adopted
-  if (adopted && builtByVirvi(live.metadata)) {
+  const virviBuilt = builtByVirvi(live.metadata)
+  if (adopted && virviBuilt) {
     // Marked adopted by mistake (connected before connecting checked who built it): Virvi's runtime is live there,
-    // so the scene is Virvi's to rename and upgrade.
+    // so the scene is Virvi's to rename and upgrade. Keep in-memory `dest.adopted` in sync for nothingToDeploy / afterDeploy.
     adopted = false
+    dest.adopted = false
     await db.update(dclWorldDestinations).set({ adopted: false, updatedAt: new Date() }).where(eq(dclWorldDestinations.id, dest.id))
+  } else if (!adopted && !virviBuilt) {
+    // Live entity runs the owner's own Creator Hub or imported code (no `virvi.runtime` marker): heal `adopted = true`
+    // so the dashboard stops telling the owner to Redeploy from Virvi when Virvi leaves their code untouched.
+    adopted = true
+    dest.adopted = true
+    await db.update(dclWorldDestinations).set({ adopted: true, updatedAt: new Date() }).where(eq(dclWorldDestinations.id, dest.id))
   }
   const ownThumbnail = await ownThumbnailFile(dest.id)
   return { assembled: await assembleRedeploy({ live, adopted, models, timestamp, fetch, title: scene?.name, ownThumbnail, placements, placementsDrift, code }), baseEntityId: live.id, codeKey: code?.key }

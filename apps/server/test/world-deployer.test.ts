@@ -5,9 +5,9 @@ import { Wallet } from 'ethers'
 import { and, eq, isNull } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
-import { analyticsScenes, assetLibraryItems, dclWorldDestinations, locationSetups, sceneDeployments, sceneElementInstances, sceneElements, scenes } from '../src/db/schema.js'
+import { analyticsScenes, assetLibraryItems, dclWorldDestinations, locationSetups, notifications, sceneDeployments, sceneElementInstances, sceneElements, scenes } from '../src/db/schema.js'
 import { PLACEMENTS_FILE, decodePlacements, defaultFrame } from '@virvixr/shared'
-import { chainSigner, verifyChain, virviSigner } from '../src/services/dcl/entity.js'
+import { chainSigner, dclHash, verifyChain, virviSigner } from '../src/services/dcl/entity.js'
 import { memoryPrivateStore, setImportStore } from '../src/storage/private-store.js'
 import { setWorldsClient, WorldsError, type LiveEntity } from '../src/services/dcl/worlds-client.js'
 import { DCL_RUNTIME_VERSION } from '../src/services/dcl/runtime.js'
@@ -502,13 +502,52 @@ describe('every deploy path checks first', () => {
     const afterFirst = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { dclHudVersion: true } })
     expect(afterFirst?.dclHudVersion).not.toBe('2.20.0')
 
-    // Even if a scene's dclHudVersion was stale while Decentraland already ran the latest runtime, nothing_to_deploy syncs it
+    // Even if a scene's dclHudVersion was stale (and adopted was wrongly true) while Decentraland already ran the latest runtime,
+    // nothing_to_deploy heals adopted=false, syncs dclHudVersion, clears stale scene_update notices, and says so clearly
     goLive()
+    await db.update(dclWorldDestinations).set({ adopted: true }).where(eq(dclWorldDestinations.id, dest.id))
     await db.update(scenes).set({ dclHudVersion: '2.20.0', dclHudSeenAt: new Date() }).where(eq(scenes.id, dest.sceneId))
+    await db.insert(notifications).values({
+      userId: user.id,
+      kind: 'scene_update',
+      data: { sceneId: dest.sceneId, sceneName: 'Gallery', version: '2.20.0', latest: '2.25.0', virviDeploys: true },
+    })
     const dep = await startVirviDeploy(dest.id, user.id, { fetch: fetcher })
     await whenSettled(dep.id)
     const afterNoop = await db.query.scenes.findFirst({ where: eq(scenes.id, dest.sceneId), columns: { dclHudVersion: true } })
     expect(afterNoop?.dclHudVersion).not.toBe('2.20.0')
+    expect((await destRow(dest.id)).adopted).toBe(false)
+    expect((await depRow(dep.id)).errorMessage).toMatch(/already running the latest Virvi release/)
+    expect(await db.select().from(notifications)).toHaveLength(0)
+  })
+
+  it('heals adopted=true and explains Creator Hub/import updates when a destination runs non-Virvi code and HUD is behind', async () => {
+    const { user, dest } = await setup({ mode: 'sign', models: [] })
+    const customEntity = {
+      id: 'bafycreatorhub',
+      pointers: ['0,0', '1,0'],
+      content: [
+        { file: 'bin/index.js', hash: await dclHash(new TextEncoder().encode('// custom code')) },
+        { file: 'scene.json', hash: await dclHash(new TextEncoder().encode('{}')) },
+      ],
+      metadata: {
+        display: { title: 'My Creator Hub Scene' },
+        scene: { parcels: ['0,0', '1,0'], base: '0,0' },
+        main: 'bin/index.js',
+        ecs7: true,
+        runtimeVersion: '7',
+      },
+    }
+    fake.entities.set(WORLD, [customEntity as any])
+    await db.update(dclWorldDestinations).set({ lastEntityId: customEntity.id, adopted: false }).where(eq(dclWorldDestinations.id, dest.id))
+    await db.update(scenes).set({ dclHudVersion: '2.24.0', dclHudSeenAt: new Date() }).where(eq(scenes.id, dest.sceneId))
+
+    await expect(prepareSignedDeploy(dest.id, user.id, { fetch: fetcher })).rejects.toMatchObject({
+      status: 409,
+      code: 'nothing_to_deploy',
+      message: expect.stringMatching(/Creator Hub or imported code.*@virvixr\/dcl/i),
+    })
+    expect((await destRow(dest.id)).adopted).toBe(true)
   })
 
   it('a redeploy after renaming the scene deploys the new title', async () => {

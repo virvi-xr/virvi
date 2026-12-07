@@ -5,7 +5,7 @@ import { notifications, scenes } from '../db/schema.js'
 import { config } from '../config.js'
 import { withLock } from '../errors/jobs.js'
 import { notifySceneUpdate } from '../notifications/notifications.js'
-import { dclHudStatus, virviDeploysDcl } from './hud-version.js'
+import { clearSceneUpdateNotifications, dclHudStatus, virviDeploysDcl } from './hud-version.js'
 
 /**
  * LIV-30 / LIV-13: the owner of a scene whose Decentraland HUD is behind the latest release hears of it in the bell,
@@ -23,9 +23,25 @@ export async function sweepHudUpdates(now = new Date(), latest = DCL_HUD_LATEST)
     .where(and(isNull(scenes.deletedAt), gte(scenes.dclHudSeenAt, new Date(now.getTime() - ACTIVE_DAYS * 24 * 3600_000))))
   let sent = 0
   for (const s of rows) {
-    if (!dclHudStatus(s, latest)?.behind) continue
+    if (!dclHudStatus(s, latest)?.behind) {
+      await clearSceneUpdateNotifications(s.id)
+      continue
+    }
     try {
-      if (await notifySceneUpdate({ ownerId: s.ownerId, sceneId: s.id, sceneName: s.name, version: s.dclHudVersion, latest, virviDeploys: await virviDeploysDcl(s.id) })) sent++
+      const virviDeploys = await virviDeploysDcl(s.id)
+      // If a previous notice had the wrong `virviDeploys` flag (e.g. an adopted scene healed to adopted=true), update it in place
+      await db
+        .update(notifications)
+        .set({ data: sql`jsonb_set(${notifications.data}, '{virviDeploys}', to_jsonb(${virviDeploys}::boolean), true)` })
+        .where(
+          and(
+            eq(notifications.kind, 'scene_update'),
+            sql`${notifications.data}->>'sceneId' = ${s.id}`,
+            sql`${notifications.data}->>'latest' = ${latest}`,
+            sql`(${notifications.data}->>'virviDeploys')::boolean is distinct from ${virviDeploys}`,
+          ),
+        )
+      if (await notifySceneUpdate({ ownerId: s.ownerId, sceneId: s.id, sceneName: s.name, version: s.dclHudVersion, latest, virviDeploys })) sent++
     } catch (err) {
       console.error('[hud-notices] not sent:', s.id, err instanceof Error ? err.message : err)
     }
