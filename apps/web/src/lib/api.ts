@@ -822,6 +822,9 @@ function useRealApi() {
     // Account
     updateProfile: (displayName: string) =>
       apiFetch<{ user: any }>('/api/auth/profile', { method: 'PUT', userAction: true, body: JSON.stringify({ displayName }) }),
+    getLocale: () => apiFetch<{ locale: string | null }>('/api/auth/locale'),
+    updateLocale: (locale: string | null) =>
+      apiFetch<{ locale: string | null }>('/api/auth/locale', { method: 'PUT', userAction: true, body: JSON.stringify({ locale }) }),
     changePassword: (currentPassword: string, newPassword: string) =>
       apiFetch<{ success: boolean }>('/api/auth/password', { method: 'PUT', body: JSON.stringify({ currentPassword, newPassword }) }),
     // Email verification (LIV-161)

@@ -27,23 +27,28 @@ import { canManageBranding } from '@/lib/branding'
 import { BrandingSettings } from './BrandingSettings'
 import { BillingSection } from './BillingSection'
 import { Webhooks } from './Webhooks'
+import { LanguageSetting } from './LanguageSetting'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 
 type SettingsTab = 'account' | 'wallets' | 'billing' | 'developer' | 'data'
-const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
-  { id: 'account', label: 'Account & Security' },
-  { id: 'wallets', label: 'Wallets & Devices' },
-  { id: 'billing', label: 'Billing & Orgs' },
-  { id: 'developer', label: 'Developer' },
-  { id: 'data', label: 'Data & Branding' },
+const SETTINGS_TAB_KEYS: readonly { id: SettingsTab; labelKey: MessageKey }[] = [
+  { id: 'account', labelKey: 'settings.tab.account' },
+  { id: 'wallets', labelKey: 'settings.tab.wallets' },
+  { id: 'billing', labelKey: 'settings.tab.billing' },
+  { id: 'developer', labelKey: 'settings.tab.developer' },
+  { id: 'data', labelKey: 'settings.tab.data' },
 ]
 
 export default function SettingsPage() {
   const { user, token, updateUser, signOut } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
+  const settingsTabs = SETTINGS_TAB_KEYS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }))
   const [activeTab, setActiveTab] = useState<SettingsTab>('account')
   useEffect(() => {
     const raw = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null
-    if (raw && SETTINGS_TABS.some((t) => t.id === raw)) setActiveTab(raw)
+    if (raw && SETTINGS_TAB_KEYS.some((tab) => tab.id === raw)) setActiveTab(raw)
   }, [])
   const chooseTab = (next: SettingsTab) => {
     setActiveTab(next)
@@ -350,9 +355,9 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      <PageHeader crumbs={['System', 'Settings']} title="Settings" subtitle="Your account, wallets, billing, developer keys, and data backups." />
+      <PageHeader crumbs={[t('nav.section.system'), t('settings.title')]} title={t('settings.title')} subtitle={t('settings.subtitle')} />
 
-      <Tabs label="Settings sections" items={SETTINGS_TABS} value={activeTab} onChange={chooseTab} idPrefix="settings-tab" />
+      <Tabs label={t('settings.tabsLabel')} items={settingsTabs} value={activeTab} onChange={chooseTab} idPrefix="settings-tab" />
 
       {error && (
         <div className="rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
@@ -365,13 +370,13 @@ export default function SettingsPage() {
         <div className="space-y-6">
           {/* Display Name */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-            <h3 className="text-sm font-medium text-gray-300 mb-3">Display Name</h3>
+            <h3 className="text-sm font-medium text-gray-300 mb-3">{t('settings.displayName')}</h3>
             <form onSubmit={handleUpdateProfile} className="flex gap-3">
-              <input aria-label="Your display name"
+              <input aria-label={t('settings.displayNamePlaceholder')}
                 type="text"
                 value={displayName}
                 onChange={e => setDisplayName(e.target.value)}
-                placeholder="Your display name"
+                placeholder={t('settings.displayNamePlaceholder')}
                 className="flex-1 rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
               />
               <button
@@ -379,11 +384,12 @@ export default function SettingsPage() {
                 disabled={profileSaving || displayName.trim() === (user?.displayName || '')}
                 className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
               >
-                {profileSaving ? 'Saving...' : profileSuccess ? 'Saved!' : 'Save'}
+                {profileSaving ? t('common.saving') : profileSuccess ? t('common.saved') : t('common.save')}
               </button>
             </form>
           </div>
 
+          <LanguageSetting />
           <EmailVerification />
           <ConnectedAccounts />
           <NotificationSettings />

@@ -36,7 +36,7 @@ import { markVerifiedByReset, sendVerification } from '../auth/email-verificatio
 import { acceptTerms } from '../auth/terms.js'
 import { appleClient, appleConfigured, appleNameFromUserField, verifyAppleIdTokenFresh } from '../auth/apple.js'
 import { parse as parseForm } from 'node:querystring'
-import { TERMS_VERSION } from '@virvixr/shared'
+import { TERMS_VERSION, normalizeLocale, SUPPORTED_LOCALES } from '@virvixr/shared'
 
 /** Precomputed cost-12 bcrypt hash for constant-time unknown-email login rejection. */
 const DUMMY_BCRYPT_HASH = '$2a$12$.ra2KV5b8bbrLnFzOeLvoOdxuR1xKEVtd0qUvu9dwe2BMXt/FZobS'
@@ -1103,10 +1103,43 @@ export default async function authRoutes(app: FastifyInstance) {
       }
 
       return reply.send({
-        user: { id: updated.id, displayName: updated.displayName, email: updated.email, role: updated.role },
+        user: { id: updated.id, displayName: updated.displayName, email: updated.email, role: updated.role, locale: updated.locale ?? null },
       })
     },
   )
+
+  // ── GET / PUT /api/auth/locale — Preferred language (LIV-28) ─────────────
+
+  app.get('/api/auth/locale', { preHandler: [authenticate] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    const row = await db.query.users.findFirst({ where: eq(users.id, request.user.id), columns: { locale: true } })
+    return reply.send({ locale: row?.locale ?? null })
+  })
+
+  app.put<{ Body: { locale?: unknown } }>('/api/auth/locale', { preHandler: [authenticate] }, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store')
+    if (request.user.viaApiKey || request.user.readOnlyKey || request.user.guest || request.user.trial || request.user.via) {
+      return reply.status(403).send({ error: 'account_required', message: 'Sign in with a Virvi account to save your language preference.' })
+    }
+    const raw = request.body?.locale
+    let next: string | null
+    if (raw === null || raw === '') {
+      next = null
+    } else {
+      const normalized = normalizeLocale(raw)
+      if (!normalized) {
+        return reply.status(400).send({ error: 'unsupported_locale', supported: SUPPORTED_LOCALES })
+      }
+      next = normalized
+    }
+    const [updated] = await db
+      .update(users)
+      .set({ locale: next, updatedAt: new Date() })
+      .where(eq(users.id, request.user.id))
+      .returning({ locale: users.locale })
+    if (!updated) return reply.status(404).send({ error: 'User not found' })
+    return reply.send({ locale: updated.locale ?? null })
+  })
 
   // ── PUT /api/auth/password — Change password ─────────────────────────────
 

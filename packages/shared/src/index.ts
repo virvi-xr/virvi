@@ -49,3 +49,4 @@ export * from './community-streams.js';
 export * from './dcl-stream.js';
 export * from './in-world-notices.js';
 export * from './open-mic.js';
+export * from './i18n.js';

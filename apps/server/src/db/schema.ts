@@ -157,6 +157,8 @@ export const users = pgTable('users', {
   suspendedReason: text('suspended_reason'),
   /** Account-wide default visibility & screen position for the in-scene Privacy button (null = built-in default). */
   privacyButtonDefault: jsonb('privacy_button_default').$type<PrivacyButtonConfig | null>(),
+  /** Preferred UI & notification language (LIV-28: BCP-47 tag from SUPPORTED_LOCALES; null = follow browser). */
+  locale: text('locale'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
