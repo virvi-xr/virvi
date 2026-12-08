@@ -9,6 +9,7 @@ import { requireAdmin } from '../auth/admin.js'
 import { adReport } from '../ads/report.js'
 import { recordReview, resetReview } from '../ads/review.js'
 import { spaceContentFor } from '../ads/content.js'
+import { computeAdPricingOverview, recordAdPricingSnapshot, saveAdPricingConfig } from '../ads/pricing.js'
 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -82,6 +83,27 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
     const pending = request.query.review === 'pending'
     const rows = await db.select().from(ads).where(pending ? eq(ads.reviewStatus, 'pending') : undefined).orderBy(asc(ads.createdAt))
     return reply.send({ ads: await toAdminAds(rows) })
+  })
+
+  app.get('/api/admin/ads/pricing', async (_request, reply) => {
+    return reply.send({ pricing: await computeAdPricingOverview() })
+  })
+
+  app.put('/api/admin/ads/pricing', async (request, reply) => {
+    const body = request.body && typeof request.body === 'object' ? (request.body as Record<string, unknown>) : {}
+    const configPayload = body.config && typeof body.config === 'object' ? body.config : body
+    await saveAdPricingConfig(configPayload, request.user.id)
+    const pricing = await computeAdPricingOverview()
+    const snapshot = await recordAdPricingSnapshot(pricing, request.user.id, 'Admin pricing update')
+    return reply.send({ pricing: { ...pricing, snapshots: [snapshot, ...pricing.snapshots.slice(0, 9)] } })
+  })
+
+  app.post('/api/admin/ads/pricing/snapshot', async (request, reply) => {
+    const body = request.body && typeof request.body === 'object' ? (request.body as Record<string, unknown>) : {}
+    const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 120) : 'Manual snapshot'
+    const pricing = await computeAdPricingOverview()
+    const snapshot = await recordAdPricingSnapshot(pricing, request.user.id, reason)
+    return reply.status(201).send({ snapshot, pricing: { ...pricing, snapshots: [snapshot, ...pricing.snapshots.slice(0, 9)] } })
   })
 
   // Registered before the :id routes; the static segment wins either way

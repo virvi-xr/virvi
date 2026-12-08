@@ -6,6 +6,7 @@ import { verifyDclSceneRequest, type SceneRequestContext } from '../middleware/d
 import { bindSceneRequest } from '../auth/scene-binding.js'
 import { selectAdsForElements } from '../ads/select.js'
 import { elementsInScene, recordAdEvents } from '../ads/events.js'
+import { getPublicAdPricingSummary } from '../ads/pricing.js'
 import { anyDeclined, consentSubject } from '../analytics/consent.js'
 
 const MAX_SERVE_IDS = 50
@@ -34,6 +35,12 @@ async function boundSceneId(signed: { wallet: string; scene: SceneRequestContext
 export default async function adRoutes(app: FastifyInstance) {
   app.addHook('onSend', async (_request, reply) => {
     if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+  })
+
+  // Public rate card for virvi.io/advertise (LIV-63): floor, launch network CPMs, and 90/10 owner share.
+  app.get('/api/ads/pricing', async (_request, reply) => {
+    reply.header('Cache-Control', 'public, max-age=300')
+    return reply.send({ pricing: await getPublicAdPricingSummary() })
   })
 
   app.post<{ Body: { elementIds?: unknown } }>('/api/ads/serve', async (request, reply) => {

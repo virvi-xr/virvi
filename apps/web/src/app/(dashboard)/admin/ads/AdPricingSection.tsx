@@ -1,0 +1,308 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import type { AdPricingConfig, AdPricingOverview, AdVenueType } from '@virvixr/shared'
+import { useApi } from '@/lib/api'
+import { tableHeadBand, TableScroll } from '@/components/ui'
+
+const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`
+const pct = (ratio: number) => `${(ratio * 100).toFixed(1)}%`
+
+export function AdPricingSection() {
+  const api = useApi()
+  const [pricing, setPricing] = useState<AdPricingOverview | null>(null)
+  const [draft, setDraft] = useState<AdPricingConfig | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [snapshotting, setSnapshotting] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.getAdminAdPricing()
+      .then((d) => { setPricing(d.pricing); setDraft(d.pricing.config) })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load ad pricing'))
+  }, [])
+
+  if (error && !pricing) {
+    return (
+      <section className="mb-8 rounded-lg border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-300">
+        {error}
+      </section>
+    )
+  }
+
+  if (!pricing || !draft) return null
+
+  const saveConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.updateAdminAdPricing(draft)
+      setPricing(res.pricing)
+      setDraft(res.pricing.config)
+      setNotice('Pricing saved and snapshot recorded.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save pricing')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const recordSnapshot = async () => {
+    setSnapshotting(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const res = await api.snapshotAdminAdPricing('Manual admin snapshot')
+      setPricing(res.pricing)
+      setNotice('Pricing audit snapshot recorded.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not record snapshot')
+    } finally {
+      setSnapshotting(false)
+    }
+  }
+
+  const setVenueOverride = (vt: AdVenueType, raw: string) => {
+    const next = { ...draft.venueOverridesCents }
+    if (!raw.trim()) {
+      delete next[vt]
+    } else {
+      const dollars = Number(raw)
+      if (Number.isFinite(dollars) && dollars > 0) next[vt] = Math.round(dollars * 100)
+    }
+    setDraft({ ...draft, venueOverridesCents: next })
+  }
+
+  const na = pricing.networkAverage
+
+  return (
+    <section className="mb-8 space-y-5 rounded-xl border border-gray-800 bg-gray-900/60 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-white">Pricing &amp; Network Rate</h2>
+          <p className="mt-0.5 text-xs text-gray-400">
+            Virvi sets prices from verified level-2 (&ldquo;on screen&rdquo;) traffic. Owners keep 90%; Virvi keeps 10%.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={snapshotting}
+          onClick={recordSnapshot}
+          className="rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white disabled:opacity-50"
+        >
+          {snapshotting ? 'Recording...' : 'Record audit snapshot'}
+        </button>
+      </div>
+
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      {notice && <p role="status" className="text-xs text-emerald-400">{notice}</p>}
+
+      {/* Network Average Paid Owner Rate */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+            Effective Owner Rate (per 1k views)
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-white">{usd(na.effectiveOwnerRateCpmCents)}</p>
+          <p className="mt-1 text-xs text-gray-400">
+            {na.calculable
+              ? `Live ${na.windowDays}d paid average (gross ${usd(na.grossCpmCents ?? 0)} × 90%)`
+              : `Floor fallback (${usd(draft.floorCpmCents)} × 90%)`}
+          </p>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+            Trailing {na.windowDays}d Paid Volume
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-white">
+            {na.paidViews.toLocaleString('en-US')} <span className="text-sm font-normal text-gray-400">views</span>
+          </p>
+          <p className="mt-1 text-xs text-gray-400">
+            {na.paidCampaigns} paid {na.paidCampaigns === 1 ? 'campaign' : 'campaigns'} (min {draft.networkAvgMinViews.toLocaleString('en-US')} views / {draft.networkAvgMinCampaigns} campaigns)
+          </p>
+        </div>
+        <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
+            Payout Rules
+          </p>
+          <p className="mt-1 text-2xl font-semibold text-white">{usd(draft.payoutMinCents)} min</p>
+          <p className="mt-1 text-xs text-gray-400">
+            {draft.payoutHoldDays}-day settlement hold · {pricing.snapshots.length} recent audit snapshots
+          </p>
+        </div>
+      </div>
+
+      {na.reason && (
+        <p className="rounded-md border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+          {na.reason}
+        </p>
+      )}
+
+      {/* Pricing parameters form */}
+      <form onSubmit={saveConfig} className="space-y-4 rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <label className="block text-xs text-gray-400">
+            Floor CPM ($)
+            <input
+              type="number"
+              step="0.50"
+              min="1"
+              value={(draft.floorCpmCents / 100).toFixed(2)}
+              onChange={(e) => setDraft({ ...draft, floorCpmCents: Math.max(100, Math.round(Number(e.target.value) * 100)) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-gray-400">
+            Launch Network CPM ($)
+            <input
+              type="number"
+              step="0.50"
+              min="1"
+              value={(draft.startingNetworkCpmCents / 100).toFixed(2)}
+              onChange={(e) => setDraft({ ...draft, startingNetworkCpmCents: Math.max(100, Math.round(Number(e.target.value) * 100)) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-gray-400">
+            Specific Premium (%)
+            <input
+              type="number"
+              min="5"
+              max="200"
+              value={draft.specificSpacePremiumPct}
+              onChange={(e) => setDraft({ ...draft, specificSpacePremiumPct: Number(e.target.value) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-gray-400">
+            Min Rental Weeks
+            <input
+              type="number"
+              min="1"
+              max="12"
+              value={draft.minRentalWeeks}
+              onChange={(e) => setDraft({ ...draft, minRentalWeeks: Number(e.target.value) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-gray-400">
+            Min Views / Week
+            <input
+              type="number"
+              min="10"
+              value={draft.minRentalWeeklyViews}
+              onChange={(e) => setDraft({ ...draft, minRentalWeeklyViews: Number(e.target.value) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+          <label className="block text-xs text-gray-400">
+            Payout Hold (days)
+            <input
+              type="number"
+              min="0"
+              max="90"
+              value={draft.payoutHoldDays}
+              onChange={(e) => setDraft({ ...draft, payoutHoldDays: Number(e.target.value) })}
+              className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+            />
+          </label>
+        </div>
+
+        {/* Venue Network Rates + Optional Overrides */}
+        <div>
+          <p className="mb-2 text-xs font-medium text-gray-300">Network CPM by venue type (optional manual override)</p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+            {pricing.venueRates.map((vr) => (
+              <label key={vr.venueType} className="block rounded border border-gray-800 bg-gray-900/70 p-2.5 text-xs text-gray-400">
+                <span className="block font-medium text-gray-200">{vr.label}</span>
+                <span className="block text-[11px] text-gray-500">
+                  Live: {usd(vr.networkCpmCents)} (owner {usd(vr.ownerCpmCents)})
+                </span>
+                <input
+                  type="number"
+                  step="0.50"
+                  min="1"
+                  placeholder="Auto"
+                  aria-label={`${vr.label} manual CPM override in USD`}
+                  value={draft.venueOverridesCents[vr.venueType] !== undefined ? (draft.venueOverridesCents[vr.venueType]! / 100).toFixed(2) : ''}
+                  onChange={(e) => setVenueOverride(vr.venueType, e.target.value)}
+                  className="mt-1.5 w-full rounded border border-gray-800 bg-gray-950 px-2 py-1 text-xs text-white"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-3">
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Save pricing & record snapshot'}
+          </button>
+        </div>
+      </form>
+
+      {/* Per-space computed prices & traffic breakdown */}
+      {pricing.spaces.length > 0 && (
+        <div>
+          <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">
+            Space prices ({pricing.spaces.length} ad spaces)
+          </h3>
+          <TableScroll label="Ad space prices">
+            <table className="w-full text-left text-xs">
+              <thead className={tableHeadBand}>
+                <tr>
+                  <th className="px-3 py-2">Space</th>
+                  <th className="px-3 py-2">Venue</th>
+                  <th className="px-3 py-2">28d Verified Views</th>
+                  <th className="px-3 py-2">Look / Click</th>
+                  <th className="px-3 py-2">Network CPM</th>
+                  <th className="px-3 py-2">Specific CPM</th>
+                  <th className="px-3 py-2">Weekly Rental</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-800/80">
+                {pricing.spaces.map((sp) => (
+                  <tr key={sp.elementId} className="hover:bg-white/[0.02]">
+                    <td className="px-3 py-2">
+                      <p className="font-medium text-gray-200">{sp.sceneName} · {sp.elementName}</p>
+                      <p className="text-[11px] text-gray-500">{sp.inputs.summary}</p>
+                    </td>
+                    <td className="px-3 py-2 capitalize text-gray-300">{sp.venueType}</td>
+                    <td className="px-3 py-2 text-gray-300">
+                      {sp.traffic.verifiedOnScreenViews.toLocaleString('en-US')}
+                      <span className="block text-[11px] text-gray-500">
+                        {Math.round(sp.traffic.weeklyOnScreenViews)}/wk · {sp.traffic.weeksWithData}w
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-gray-300">
+                      {pct(sp.traffic.lookRate)} / {pct(sp.traffic.clickRate)}
+                      <span className="block text-[11px] text-gray-500">×{sp.inputs.qualityMultiplier.toFixed(2)}</span>
+                    </td>
+                    <td className="px-3 py-2 text-gray-300">{usd(sp.networkCpmCents)}</td>
+                    <td className="px-3 py-2 font-medium text-white">
+                      {usd(sp.specificCpmCents)}
+                      {sp.specificOverride && <span className="ml-1 text-[10px] text-amber-300">(override)</span>}
+                    </td>
+                    <td className="px-3 py-2 text-gray-300">
+                      {sp.weeklyRentalCents !== null ? (
+                        <span className="font-medium text-emerald-300">{usd(sp.weeklyRentalCents)}/wk</span>
+                      ) : (
+                        <span className="text-[11px] text-gray-500">{sp.rentalIneligibleReason}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </TableScroll>
+        </div>
+      )}
+    </section>
+  )
+}

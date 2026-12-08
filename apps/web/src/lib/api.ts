@@ -1371,6 +1371,18 @@ function useRealApi() {
     setAdminAdPlacements: (id: string, elementIds: string[]) =>
       apiFetch<{ ad: AdminAd }>(`/api/admin/ads/${id}/placements`, { method: 'PUT', body: JSON.stringify({ elementIds }) }),
     getAdminAdSpaces: () => apiFetch<{ spaces: AdminAdSpace[] }>('/api/admin/ads/spaces'),
+    getAdminAdPricing: () => apiFetch<{ pricing: import('@virvixr/shared').AdPricingOverview }>('/api/admin/ads/pricing'),
+    updateAdminAdPricing: (config: import('@virvixr/shared').AdPricingConfig) =>
+      apiFetch<{ pricing: import('@virvixr/shared').AdPricingOverview }>('/api/admin/ads/pricing', {
+        method: 'PUT',
+        userAction: true,
+        body: JSON.stringify({ config }),
+      }),
+    snapshotAdminAdPricing: (reason?: string) =>
+      apiFetch<{ snapshot: import('@virvixr/shared').AdPricingSnapshotSummary; pricing: import('@virvixr/shared').AdPricingOverview }>(
+        '/api/admin/ads/pricing/snapshot',
+        { method: 'POST', userAction: true, body: JSON.stringify(reason ? { reason } : {}) },
+      ),
     getAdminArReports: (status: 'open' | 'resolved' | 'all' = 'open') =>
       apiFetch<{ reports: AdminArReport[] }>(`/api/admin/ar-reports?status=${status}`),
     setAdminArReportStatus: (id: string, status: 'open' | 'resolved') =>

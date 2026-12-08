@@ -10,6 +10,7 @@ import { shapeLabel, isHttpsUrl, clickRate, contentLabel, reviewBadge } from '@/
 import { safeHttpUrl } from '@/lib/safe-url'
 import { PageHeader, PrimaryButton, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import { PlusIcon } from '@/components/icons'
+import { AdPricingSection } from './AdPricingSection'
 
 const ERRORS: Record<string, string> = {
   click_url_must_be_https: 'The click URL must start with https://',
@@ -82,6 +83,7 @@ export default function AdminAdsPage() {
         actions={<PrimaryButton onClick={() => setCreating((v) => !v)}><PlusIcon size={16} />New ad</PrimaryButton>}
       />
       {error && <p className="mb-4 text-sm text-red-400">{error}</p>}
+      <AdPricingSection />
       {creating && (
         <NewAdForm
           onCreated={(ad) => { setAds((prev) => [...(prev ?? []), ad]); setCreating(false); setOpenId(ad.id) }}

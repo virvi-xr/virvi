@@ -256,3 +256,15 @@ The work is four projects, built in this order. Each is usable on its own.
 - How prices are derived from traffic.
 - Data model, API shape, and how ad events fit the existing analytics pipeline.
 - How an owner tags their scene's venue type for network targeting.
+
+## Pricing decisions (LIV-63)
+
+Implemented in `packages/shared/src/ad-pricing.ts` and `apps/server/src/ads/pricing.ts` with admin controls on `/admin/ads` and a public rate card at `GET /api/ads/pricing`:
+
+- **Floor & launch starting prices:** Admin-configurable floor CPM (default `$8.00` per 1,000 verified on-screen views) and launch starting network CPM (default `$12.00`).
+- **Network buys by venue type:** Six venue categories (`nightclub` 1.20x, `festival` 1.30x, `mall` 1.10x, `gallery` 1.05x, `venue` 1.15x, `general` 1.00x), never below the floor, with optional per-venue manual overrides.
+- **Specific-space buys:** Derived from the space's venue network rate × specific-space premium (default `+35%`) × bounded traffic engagement multiplier (`0.85x–1.60x`, neutral `1.00x` below 50 verified on-screen views) from trailing 28-day look rate, click rate, and average look dwell time. Always strictly above the network rate unless explicitly overridden by an admin.
+- **Weekly exclusive rentals:** Requires at least `2` weeks of traffic data and `100` verified on-screen views/week (both admin-configurable); priced as `(weeklyOnScreenViews / 1000) × specificCpmCents × rentalMultiplier` (default `1.10x`), floored at `floorCpmCents`.
+- **Network average paid owner rate:** Weighted owner earnings per 1,000 verified on-screen views across paid partner campaigns over the trailing `90` days after the 90/10 split (`ads.cpm_cents` locks each campaign's purchase price). Requires at least `1,000` paid views across `3` distinct paid campaigns; below that threshold it is marked not calculable and falls back to `floorCpmCents × 0.90`.
+- **Payout parameters:** Default `$25.00` minimum payout balance and `14`-day settlement holding period after delivery.
+- **Auditability:** Admin edits and manual snapshots write full input/output records to `ad_pricing_snapshots`.

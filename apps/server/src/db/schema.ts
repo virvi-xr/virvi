@@ -2310,6 +2310,8 @@ export const ads = pgTable('ads', {
   reviewerKind: text('reviewer_kind').$type<'human' | 'ai'>(),
   reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  /** Locked-in buyer CPM (USD cents per 1,000 verified on-screen views) at campaign purchase (LIV-63). */
+  cpmCents: integer('cpm_cents'),
 })
 
 export const adCreatives = pgTable('ad_creatives', {
@@ -2414,6 +2416,32 @@ export const adSpaceSettings = pgTable('ad_space_settings', {
   updatedBy: uuid('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/** Singleton ad pricing configuration & admin overrides (LIV-63). */
+export const adPricingSettings = pgTable('ad_pricing_settings', {
+  id: text('id').primaryKey().default('default'),
+  config: jsonb('config').notNull(),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/** Append-only audit trail of computed ad prices and inputs (LIV-63). */
+export const adPricingSnapshots = pgTable(
+  'ad_pricing_snapshots',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    computedAt: timestamp('computed_at', { withTimezone: true }).notNull().defaultNow(),
+    reason: text('reason'),
+    config: jsonb('config').notNull(),
+    networkAverage: jsonb('network_average').notNull(),
+    spaceQuotes: jsonb('space_quotes').notNull(),
+    spaceCount: integer('space_count').notNull().default(0),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => ({
+    byComputedAt: index('ad_pricing_snapshots_computed_at_idx').on(t.computedAt),
+  }),
+)
 
 /** An ad space owner's decision on a specific ad. */
 export const adSpaceApprovals = pgTable(
