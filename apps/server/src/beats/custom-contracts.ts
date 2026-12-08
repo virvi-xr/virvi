@@ -209,6 +209,10 @@ export function setBeatCustomProviderForTest(fn: ((chain: CustomBeatChain) => Js
   customProviderForTests = fn
 }
 
+export function getCustomBeatProvider(chain: CustomBeatChain): JsonRpcProvider {
+  return getCustomProvider(chain)
+}
+
 function getCustomProvider(chain: CustomBeatChain): JsonRpcProvider {
   if (customProviderForTests) return customProviderForTests(chain)
   const url = rpcUrlForCustomChain(chain)

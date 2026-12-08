@@ -18,7 +18,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db/connection.js'
 import { trackingGaps } from '../../beats/tracking.js'
 import {
-  beatClaims, beats, dclWorldDestinations, eventSceneLinks, events, giveawayItems, giveaways, hyperfyWorlds, mediaAssets,
+  beatClaims, beatContracts, beats, dclWorldDestinations, eventSceneLinks, events, giveawayItems, giveaways, hyperfyWorlds, mediaAssets,
   sceneCodeVersions, sceneElementInstances, sceneElements, scenePresetSchedules, scenePresets, sceneRules, scenes,
   userAuthMethods, users,
 } from '../../db/schema.js'
@@ -113,7 +113,9 @@ export async function buildAccountExport(userId: string, now = new Date()): Prom
   text.set('events.json', json(ownEvents.map((e) => ({ ...clean(e), sceneIds: links.filter((l) => l.eventId === e.id).map((l) => l.sceneId) }))))
   text.set('events.csv', toCsv(['id', 'name', 'startTime', 'endTime', 'timezone', 'listedPublic', 'goUrl', 'description'], ownEvents))
 
-  // ── BEATs: the ones this account issued, with consented attendance; and the ones it claimed ──
+  // ── BEATs: the ones this account issued, its custom contracts, with consented attendance; and the ones it claimed ──
+  const ownBeatContracts = await db.select().from(beatContracts).where(eq(beatContracts.ownerUserId, userId)).orderBy(asc(beatContracts.createdAt))
+  text.set('beat-contracts.json', json(ownBeatContracts.map(clean)))
   const ownBeats = await db.select().from(beats).where(eq(beats.ownerUserId, userId)).orderBy(asc(beats.startsAt))
   text.set('beats.json', json(ownBeats.map(clean)))
   for (const b of ownBeats) {
@@ -152,7 +154,7 @@ export async function buildAccountExport(userId: string, now = new Date()): Prom
     version: EXPORT_VERSION,
     createdAt: now.toISOString(),
     accountId: userId,
-    counts: { scenes: ownScenes.length, events: ownEvents.length, beats: ownBeats.length, giveaways: ownGiveaways.length, media: media.length },
+    counts: { scenes: ownScenes.length, events: ownEvents.length, beats: ownBeats.length, beatContracts: ownBeatContracts.length, giveaways: ownGiveaways.length, media: media.length },
     files: [...files].map(([path, b]) => ({ path, bytes: b.byteLength, sha256: sha256(b) })),
   }
   files.set('manifest.json', new TextEncoder().encode(json(manifest)))
@@ -168,7 +170,7 @@ Everything the Virvi account "${who}" owned on ${now.toISOString()}, in plain JS
 - scenes/<scene id>/scene.json: a scene with its presets, elements, instances, rules, schedules, where it deploys,
   and the source files of its code versions; elements.csv beside it lists the elements
 - events.json, events.csv: events
-- beats.json: the BEATs you issued; beats/<beat id>/attendance.csv: their claimants, as on the BEAT's page
+- beats.json: the BEATs you issued; beat-contracts.json: your custom BEAT contracts; beats/<beat id>/attendance.csv: their claimants, as on the BEAT's page
 - my-beats.csv: the BEATs you claimed
 - giveaways.json: giveaways and their items
 - media.json, assets.csv: every file you uploaded, with its public address and size. Download the ones you want

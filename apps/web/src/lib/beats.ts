@@ -20,6 +20,18 @@ export type { PublicBeat, BeatStatus, BeatClaimStatus, BeatLocation, BeatLocatio
 export interface BeatAvailability { enabled: boolean; chain: BeatChain; test: boolean; canCreate: boolean; reason?: 'not_configured' | null }
 /** GET /api/beats/:id/quote. */
 export interface BeatQuote { cents: number; lines: { label: string; cents: number }[]; refundableUnclaimed: false }
+/** POST /api/beats/:id/reconcile-independent (LIV-251). */
+export interface BeatIndependentReconcileResult {
+  beatId: string
+  contractAddress: string
+  chain: string
+  reconciled: number
+  alreadyMinted: number
+  stillPending: number
+  createdOnChain: boolean
+  verifiedTxHashes: string[]
+  unmatchedTxHashes: Array<{ txHash: string; reason: string }>
+}
 /** POST /api/beats/:id/checkout and /cap: Stripe's page, or paid at once (credit, or a free test BEAT). */
 export type BeatCheckoutResult = { url: string } | { paid: true }
 /** GET /api/beats/:id/claimants. */

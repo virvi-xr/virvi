@@ -11,7 +11,7 @@ import {
   ACTION_LABELS, ART_FAILED, ART_PENDING, CLAIM_STATUS_LABELS, COUNT_LABELS, COUNTS_NOTE, PAYMENT_POLL_MS, PAYMENT_SLOW_MS, STATUS_HELP,
   beatActions, beatsPayable, beatCounts, beatEditBody, beatFieldError, beatLocked, beatToInput, beatWindow, arcDownloadError, cancelledNote, claimRemovedNote, claimUntil, confirmBeatAction,
   formatWhen, locationLine, paymentNote, pollPayment, reviewSummary, topupKey,
-  type BeatAction, type BeatAvailability, type BeatClaimant, type BeatInput, type FieldError, type PublicBeat,
+  type BeatAction, type BeatAvailability, type BeatClaimant, type BeatIndependentReconcileResult, type BeatInput, type FieldError, type PublicBeat,
 } from '@/lib/beats'
 import { ConfirmDialog, PageHeader, Skeleton } from '@/components/ui'
 import { MediaPicker } from '@/components/MediaPicker'
@@ -378,6 +378,10 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
             )
           })()}
 
+          {beat.customContract && beat.status !== 'draft' && beat.status !== 'cancelled' && (
+            <IndependentReconcile beatId={beat.id} onReconciled={load} />
+          )}
+
           <Claimants claimants={claimants} beat={beat} error={claimantsError} busy={busy} onRetry={loadClaimants} onRemove={remove} />
         </>
       )}
@@ -447,6 +451,105 @@ function ChangeImage({ beat, onSaved, onBack }: { beat: PublicBeat; onSaved: (b:
         <button type="button" className={BTN} onClick={onBack}>Back</button>
       </div>
       {picking && <MediaPicker api={api} accept="image/png,image/jpeg,image/webp" onClose={() => setPicking(false)} onSelect={(url, asset) => { setPicked({ id: asset.id, url }); setPicking(false) }} />}
+    </section>
+  )
+}
+
+function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReconciled: () => Promise<void> }) {
+  const api = useApi()
+  const [open, setOpen] = useState(false)
+  const [txInput, setTxInput] = useState('')
+  const [receiptJson, setReceiptJson] = useState<Record<string, unknown> | null>(null)
+  const [receiptFileName, setReceiptFileName] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<BeatIndependentReconcileResult | null>(null)
+
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setError(null)
+    try {
+      const parsed = JSON.parse(await file.text())
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setError('That file is not a valid virvi-mint receipt JSON.')
+        return
+      }
+      setReceiptJson(parsed as Record<string, unknown>)
+      setReceiptFileName(file.name)
+    } catch {
+      setError('Could not read that JSON file.')
+    }
+  }
+
+  const submit = async (checkOnChainOnly: boolean) => {
+    setBusy(true); setError(null); setResult(null)
+    try {
+      const txHashes = checkOnChainOnly
+        ? []
+        : txInput.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
+      const res = await api.reconcileIndependentBeatMints(beatId, {
+        ...(txHashes.length ? { txHashes } : {}),
+        ...(!checkOnChainOnly && receiptJson ? { receipt: receiptJson } : {}),
+        checkOnChain: true,
+      })
+      setResult(res)
+      await onReconciled()
+    } catch (err) {
+      setError(beatFieldError(err).message)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <section aria-labelledby="beat-reconcile-heading" className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 id="beat-reconcile-heading" className="text-sm font-medium text-gray-300">Independent issuance recovery</h2>
+          <p className="text-xs text-gray-400">
+            Minted tokens directly from your own contract during a Virvi outage? Verify those transactions on-chain and update attendee statuses so nothing is sent twice.
+          </p>
+        </div>
+        <button type="button" className={BTN} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide' : 'Reconcile mints'}
+        </button>
+      </div>
+      {open && (
+        <div className="space-y-4 border-t border-gray-800 pt-4">
+          {error && <p role="alert" className={ALERT}>{error}</p>}
+          {result && (
+            <div role="status" className="rounded-md border border-green-800/70 bg-green-950/40 px-4 py-2 text-sm text-green-100">
+              Reconciled {result.reconciled} claim{result.reconciled === 1 ? '' : 's'} on-chain ({result.alreadyMinted} already delivered, {result.stillPending} still pending).
+              {result.unmatchedTxHashes.length > 0 && (
+                <span className="block text-xs text-amber-200">
+                  {result.unmatchedTxHashes.length} transaction hash{result.unmatchedTxHashes.length === 1 ? '' : 'es'} had no matching confirmed events on this contract.
+                </span>
+              )}
+            </div>
+          )}
+          <div>
+            <label htmlFor="beat-reconcile-file" className="block text-xs text-gray-400">Upload virvi-mint receipt JSON (optional)</label>
+            <input id="beat-reconcile-file" type="file" accept="application/json,.json" onChange={onFile}
+              className="mt-1 block text-xs text-gray-300 file:mr-3 file:rounded-md file:border-0 file:bg-gray-800 file:px-3 file:py-1.5 file:text-xs file:text-gray-200 hover:file:bg-gray-700" />
+            {receiptFileName && <p className="mt-1 text-xs text-gray-400">Loaded: {receiptFileName}</p>}
+          </div>
+          <div>
+            <label htmlFor="beat-reconcile-txs" className="block text-xs text-gray-400">Or paste transaction hashes (one per line)</label>
+            <textarea id="beat-reconcile-txs" rows={2} value={txInput} onChange={(e) => setTxInput(e.target.value)}
+              placeholder="0x..."
+              className="mt-1 block w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-xs text-white outline-none focus:border-blue-400" />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={() => submit(false)}
+              className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
+              {busy ? 'Checking chain…' : 'Verify & reconcile'}
+            </button>
+            <button type="button" disabled={busy} onClick={() => submit(true)} className={BTN}>
+              Scan contract state only
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

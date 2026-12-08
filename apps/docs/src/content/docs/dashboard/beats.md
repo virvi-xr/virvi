@@ -197,6 +197,15 @@ What Virvi does instead:
 
 For an in-person event, [scanning at the door](#scanning-attendees-at-the-door) or [showing a claim code](#showing-a-claim-code-at-the-door) doesn't depend on time in a scene: once Virvi is back, anyone you couldn't count can still claim that way while the claim window is open.
 
+### Minting independently from your own contract
+
+If your BEAT uses your own smart contract (a Virvi-branded BEAT contract or an imported ERC-1155 / ERC-721 contract), you don't need Virvi online to send tokens to eligible attendees:
+
+1. **Keep a verified export.** Download `virvi-export.zip` from **Settings → Export your data**. It includes `beat-contracts.json`, `beats.json`, and each BEAT's `attendance.csv`, all protected by a SHA-256 `manifest.json`.
+2. **Preview transactions and fees offline.** Run `tools/virvi-mint/virvi-mint.mjs preview <export.zip> "<beat>" --rpc <your-rpc> --from <your-wallet>` against any independent Polygon, Base, or Polygon Amoy RPC. It verifies the export checksums, checks on-chain state to skip anyone already minted, and prints the exact transaction plan and worst-case gas fees (with optional `--out-plan` for Safe multisig execution).
+3. **Mint with your organizer wallet.** Run `mint ... --execute` with `VIRVI_MINT_KEY` or a `chmod 600` `--key-file` (passing `--auto-grant-minter` if your admin wallet needs `MINTER_ROLE` on your branded contract first). Every confirmed transaction is written atomically to a local receipt JSON so re-running never double-mints.
+4. **Reconcile when Virvi recovers.** Open the BEAT's page in the dashboard, choose **Reconcile mints**, and upload the receipt JSON (or paste the transaction hashes, or scan the contract state directly). Virvi verifies every transaction on-chain before marking those claims **Delivered**.
+
 ## Scanning attendees at the door
 
 For an in-person event, your team can hand out the BEAT at the door by scanning each attendee's wallet.

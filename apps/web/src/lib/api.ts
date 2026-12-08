@@ -590,6 +590,8 @@ function useRealApi() {
     raiseBeatCap: (beatId: string, supplyCap: number, body: ReturnType<typeof payBody>) =>
       apiFetch<BeatCheckoutResult>(beatApiPath(beatId, 'cap'), { method: 'POST', userAction: true, body: JSON.stringify({ ...body, supplyCap }) }),
     releaseBeatMints: (beatId: string) => apiFetch<PublicBeat>(beatApiPath(beatId, 'release'), { method: 'POST', userAction: true, body: '{}' }),
+    reconcileIndependentBeatMints: (beatId: string, body: { txHashes?: string[]; receipt?: Record<string, unknown>; checkOnChain?: boolean }) =>
+      apiFetch<import('./beats').BeatIndependentReconcileResult>(beatApiPath(beatId, 'reconcile-independent'), { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     removeBeatClaim: (beatId: string, claimId: string) =>
       apiFetch<{ removed: true }>(beatApiPath(beatId, `claims/${encodeURIComponent(claimId)}`), { method: 'DELETE', userAction: true }),
     // BEAT reissue (LIV-11): the person's own requests

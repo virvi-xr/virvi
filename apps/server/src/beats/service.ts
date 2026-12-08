@@ -46,6 +46,7 @@ const isAmoy = (chain: BeatChain) => chain === 'polygon-amoy'
 const mayRun = async (c: BeatCaller, sceneId: string) => hasScope(await getSceneAccess(c.actor, sceneId), 'events.run')
 
 async function mayRunAll(c: BeatCaller, sceneIds: string[]) {
+  if (!sceneIds.length) return false
   for (const id of sceneIds) if (!(await mayRun(c, id))) return false
   return true
 }

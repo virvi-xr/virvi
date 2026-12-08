@@ -20,6 +20,7 @@ import walletBeatsRoutes, { WALLET_BEATS_ROUTE, collectionFor, walletsOf } from 
 import { fulfilOnRead } from './waiting.js'
 import beatMetadataRoutes, { BEAT_CONTRACT_METADATA_ROUTE, BEAT_METADATA_ROUTE } from './metadata.js'
 import { cancelMyReissueRequest, createReissueRequest, listMyReissueRequests, type ReissueCaller } from './reissue.js'
+import { reconcileIndependentBeatMints } from './reconcile.js'
 import { signInOf } from '../auth/wallet-blocks.js'
 
 /** The request as the BEAT service sees it: the read and write rules live there (the creator, or `events.run`). */
@@ -269,6 +270,19 @@ export default async function beatRoutes(app: FastifyInstance) {
       return fail(reply, e)
     }
   })
+
+  // LIV-251: Reconcile tokens issued independently during a Virvi outage (verifies tx receipts / on-chain state)
+  app.post<{ Params: { beatId: string } }>(
+    '/api/beats/:beatId/reconcile-independent',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        return reply.send(await reconcileIndependentBeatMints(await caller(request), request.params.beatId, body(request)))
+      } catch (e) {
+        return fail(reply, e)
+      }
+    },
+  )
 
   app.delete<{ Params: { beatId: string; claimId: string } }>('/api/beats/:beatId/claims/:claimId', async (request, reply) => {
     try {
