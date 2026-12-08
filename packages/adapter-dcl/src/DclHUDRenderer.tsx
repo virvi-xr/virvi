@@ -27,6 +27,7 @@ import type {
   BudgetUsage,
   BudgetLimits,
   Scene,
+  OpenMicConsoleSnapshot,
 } from '@virvixr/shared'
 import { HUDPanelType, WidgetControlType } from '@virvixr/shared'
 import type { EditArea, EntityHandle, WorldStatus } from '@virvixr/shared'
@@ -38,6 +39,14 @@ import { markHudPress } from './hud/press.js'
 import { EditModeBar, NO_EDIT_MODE, type EditModeHUDState } from './hud/EditModeBar.js'
 import { STATUS_LABEL, type HUDRaffle } from './raffle/host.js'
 import { plainText } from './raffle/card.js'
+import {
+  consoleLiveCountdown,
+  HUD_CUES,
+  INGEST_LABEL,
+  SESSION_STATUS_LABEL,
+  SLOT_STATUS_LABEL,
+  type OpenMicSessionSummary,
+} from './open-mic/host.js'
 import { isHudVisible, setHudVisible } from './hud/visibility.js'
 import { HUD_ICON_MISSING_HINT, HUD_ICON_SRC, hudIconDot, hudIconInScene } from './hud/icon.js'
 
@@ -157,6 +166,20 @@ interface HUDState {
   raffle: HUDRaffle | null
   raffleLoaded: boolean
   raffleBusy: boolean
+
+  // Open Mic tab (host, co-hosts, editors; LIV-288): stage crew console + quick-start
+  openMicSessions: OpenMicSessionSummary[]
+  openMicConsole: OpenMicConsoleSnapshot | null
+  openMicLoaded: boolean
+  openMicBusy: boolean
+  openMicClockOffsetMs: number
+  openMicTickMs: number
+  openMicCueTargetSlotId: string | null
+  openMicChatDraft: string
+  openMicCreating: boolean
+  openMicCreateTitle: string
+  openMicCreateMaxMin: number
+  openMicError: string | null
 }
 
 type SceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
@@ -254,6 +277,19 @@ const state: HUDState = {
   raffle: null,
   raffleLoaded: false,
   raffleBusy: false,
+
+  openMicSessions: [],
+  openMicConsole: null,
+  openMicLoaded: false,
+  openMicBusy: false,
+  openMicClockOffsetMs: 0,
+  openMicTickMs: Date.now(),
+  openMicCueTargetSlotId: null,
+  openMicChatDraft: '',
+  openMicCreating: false,
+  openMicCreateTitle: 'Open Mic Night',
+  openMicCreateMaxMin: 10,
+  openMicError: null,
 }
 
 /** The raffle and BEAT overlays (raffle/RaffleOverlay.tsx, beat/BeatOverlay.tsx), drawn in this tree so the scene has one Virvi UI root. */
@@ -772,6 +808,7 @@ function NavBar() {
     ...panels,
     ...(hasRoles ? [{ type: HUDPanelType.ROLES, label: 'Roles' }] : []),
     ...(canEditAll() ? [{ type: HUDPanelType.RAFFLE, label: 'Raffle' }] : []),
+    ...(canEditAll() ? [{ type: HUDPanelType.OPEN_MIC, label: 'Mic' }] : []),
     // Only in scenes that have widgets: most don't
     ...(canEditAll() && state.widgets.length > 0 ? [{ type: HUDPanelType.WIDGETS, label: 'Widgets' }] : []),
     // The HUD only renders the NavBar for connected role holders, so every role gets Stats
@@ -822,6 +859,9 @@ function NavBar() {
               state.widgetDrafts = {}
             } else if (p.type === HUDPanelType.RAFFLE) {
               if (opened) onSceneAction?.('raffle_refresh')
+            } else if (p.type === HUDPanelType.OPEN_MIC) {
+              state.openMicError = null
+              if (opened) onSceneAction?.('open_mic_refresh')
             } else if (p.type === HUDPanelType.EVENT_CONTROL) {
               state.presetConfirm = null
               state.presetDraft = null
@@ -1842,6 +1882,344 @@ function RafflePanel() {
 }
 
 // ---------------------------------------------------------------------------
+// Panel: Open Mic Stage Crew Console (LIV-288)
+// ---------------------------------------------------------------------------
+
+function OpenMicPanel() {
+  const c = state.openMicConsole
+  const busy = state.openMicBusy
+  const act = (action: string, data?: Record<string, unknown>) => () => {
+    if (!busy) onSceneAction?.(action, data)
+  }
+
+  const showCreate = state.openMicCreating || (state.openMicLoaded && !c)
+  const liveInfo = consoleLiveCountdown(c, state.openMicClockOffsetMs, state.openMicTickMs)
+  const lineup = (c?.slots ?? []).filter(
+    (s) => s.status === 'on_deck' || s.status === 'queued' || s.status === 'waitlist',
+  )
+  const cueTarget = lineup.find((s) => s.id === state.openMicCueTargetSlotId)
+    ?? (liveInfo?.slot.id === state.openMicCueTargetSlotId ? liveInfo.slot : null)
+  const messages = (c?.messages ?? []).slice(-6)
+  const sessionIdx = c ? state.openMicSessions.findIndex((s) => s.id === c.session.id) : -1
+
+  return (
+    <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+      <PanelHeader title="Open Mic" subtitle={state.currentSceneName || undefined} onClose={() => { state.activePanel = null }} />
+      <UiEntity uiTransform={{ width: '100%', maxHeight: 428, flexDirection: 'column', padding: 8, overflow: 'scroll' }}>
+        {state.openMicError && (
+          <UiEntity uiTransform={{ width: '100%', padding: 6, margin: { bottom: 6 } }} uiBackground={{ color: C.bgCard }}>
+            <Label value={state.openMicError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%' }} />
+          </UiEntity>
+        )}
+
+        {!state.openMicLoaded ? (
+          <Label value="Loading Open Mic…" fontSize={11} color={C.textDim} uiTransform={{ height: 24 }} />
+        ) : showCreate ? (
+          <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 8 }} uiBackground={{ color: C.bgCard }}>
+            <Label value="Start an Open Mic Now" fontSize={12} color={C.text} textAlign="top-left" uiTransform={{ width: '100%', height: 20 }} />
+            <Label value="Creates a series & opens a 2-hour session right away." fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 18, margin: { bottom: 6 } }} />
+            <Input
+              value={state.openMicCreateTitle}
+              placeholder="Open Mic Night"
+              fontSize={11}
+              color={C.text}
+              placeholderColor={C.textMuted}
+              onChange={(v) => { state.openMicCreateTitle = v }}
+              uiTransform={{ width: '100%', height: 28, margin: { bottom: 6 } }}
+              uiBackground={{ color: C.bgLight }}
+            />
+            <Label value={`Max set length: ${state.openMicCreateMaxMin} min`} fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 16, margin: { bottom: 4 } }} />
+            <UiEntity uiTransform={{ width: '100%', height: 26, flexDirection: 'row', justifyContent: 'space-between', margin: { bottom: 8 } }}>
+              {[5, 10, 15, 20].map((m) => (
+                <Button
+                  key={m}
+                  label={`${m}m`}
+                  color={state.openMicCreateMaxMin === m ? C.accent : C.bgHover}
+                  width={72}
+                  height={24}
+                  fontSize={10}
+                  onPress={() => { state.openMicCreateMaxMin = m }}
+                />
+              ))}
+            </UiEntity>
+            <UiEntity uiTransform={{ width: '100%', height: 28, flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Button
+                label={busy ? 'Starting…' : 'Start Open Mic'}
+                color={C.accent}
+                width={c ? 184 : 210}
+                height={28}
+                fontSize={11}
+                onPress={act('open_mic_quick_create', { title: state.openMicCreateTitle, maxSlotMinutes: state.openMicCreateMaxMin })}
+              />
+              {c ? (
+                <Button label="Back" width={116} height={28} fontSize={10} onPress={() => { state.openMicCreating = false }} />
+              ) : (
+                <Button label="Refresh" width={90} height={28} fontSize={10} onPress={act('open_mic_refresh')} />
+              )}
+            </UiEntity>
+          </UiEntity>
+        ) : c && (
+          <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+            {/* Session header + switcher */}
+            <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Label value={plainText(c.session.title)} fontSize={13} color={C.text} textAlign="top-left" uiTransform={{ width: 210, height: 20 }} />
+              <Label
+                value={SESSION_STATUS_LABEL[c.session.status] ?? c.session.status}
+                fontSize={10}
+                color={c.session.status === 'live' ? C.dangerText : c.session.status === 'soundcheck' ? C.warning : C.accentText}
+                textAlign="middle-right"
+                uiTransform={{ width: 100, height: 20 }}
+              />
+            </UiEntity>
+
+            {state.openMicSessions.length > 1 && (
+              <UiEntity uiTransform={{ width: '100%', height: 24, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', margin: { top: 2, bottom: 4 } }}>
+                <Button
+                  label="< Prev"
+                  width={68}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => {
+                    if (busy || state.openMicSessions.length < 2) return
+                    const nextIdx = (sessionIdx <= 0 ? state.openMicSessions.length - 1 : sessionIdx - 1)
+                    onSceneAction?.('open_mic_select_session', { sessionId: state.openMicSessions[nextIdx].id })
+                  }}
+                />
+                <Label value={`Session ${sessionIdx >= 0 ? sessionIdx + 1 : 1} of ${state.openMicSessions.length}`} fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />
+                <Button
+                  label="Next >"
+                  width={68}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => {
+                    if (busy || state.openMicSessions.length < 2) return
+                    const nextIdx = (sessionIdx + 1) % state.openMicSessions.length
+                    onSceneAction?.('open_mic_select_session', { sessionId: state.openMicSessions[nextIdx].id })
+                  }}
+                />
+              </UiEntity>
+            )}
+
+            {/* Session phase & utility controls */}
+            <UiEntity uiTransform={{ width: '100%', height: 28, flexDirection: 'row', justifyContent: 'space-between', margin: { top: 4, bottom: 6 } }}>
+              {c.session.status === 'scheduled' && (
+                <Button label="Soundcheck" color={C.warning} textColor={C.bg} width={86} height={26} fontSize={10}
+                  onPress={act('open_mic_session_status', { sessionId: c.session.id, status: 'soundcheck' })} />
+              )}
+              {(c.session.status === 'scheduled' || c.session.status === 'soundcheck') && (
+                <Button label="Go Live" color={C.accent} width={72} height={26} fontSize={10}
+                  onPress={act('open_mic_session_status', { sessionId: c.session.id, status: 'live' })} />
+              )}
+              {(c.session.status === 'soundcheck' || c.session.status === 'live') && (
+                <Button label="End Show" color={C.danger} width={76} height={26} fontSize={10}
+                  onPress={act('open_mic_session_status', { sessionId: c.session.id, status: 'ended' })} />
+              )}
+              <Button label="Web" width={48} height={26} fontSize={10} onPress={act('open_mic_open_web', { sessionId: c.session.id })} />
+              <Button label="Sync" width={48} height={26} fontSize={10} onPress={act('open_mic_refresh', { sessionId: c.session.id })} />
+              {(c.session.status === 'ended' || c.session.status === 'cancelled') && (
+                <Button label="+ New" color={C.accent} width={58} height={26} fontSize={10} onPress={() => { state.openMicCreating = true }} />
+              )}
+            </UiEntity>
+
+            {/* Live Stage Banner + Crew Timer */}
+            {liveInfo ? (
+              <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 8, margin: { bottom: 6 } }} uiBackground={{ color: C.bgCard }}>
+                <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Label value={`LIVE: ${plainText(liveInfo.slot.stageName)}`} fontSize={12} color={C.text} textAlign="top-left" uiTransform={{ width: 200, height: 20 }} />
+                  <Label
+                    value={liveInfo.countdown.label}
+                    fontSize={13}
+                    color={liveInfo.countdown.urgency === 'urgent' || liveInfo.countdown.urgency === 'overtime' ? C.dangerText : liveInfo.countdown.urgency === 'warning' ? C.warning : C.success}
+                    textAlign="middle-right"
+                    uiTransform={{ width: 100, height: 20 }}
+                  />
+                </UiEntity>
+                {liveInfo.slot.setTitle && (
+                  <Label value={plainText(liveInfo.slot.setTitle)} fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 16 }} />
+                )}
+                <UiEntity uiTransform={{ width: '100%', height: 26, flexDirection: 'row', justifyContent: 'space-between', margin: { top: 6 } }}>
+                  <Button label="+2m" width={54} height={24} fontSize={10}
+                    onPress={act('open_mic_timer', { sessionId: c.session.id, slotId: liveInfo.slot.id, action: 'extend_2m' })} />
+                  <Button label="+5m" width={54} height={24} fontSize={10}
+                    onPress={act('open_mic_timer', { sessionId: c.session.id, slotId: liveInfo.slot.id, action: 'extend_5m' })} />
+                  <Button
+                    label={liveInfo.countdown.paused ? 'Resume' : 'Pause'}
+                    color={C.warning}
+                    textColor={C.bg}
+                    width={72}
+                    height={24}
+                    fontSize={10}
+                    onPress={act('open_mic_timer', { sessionId: c.session.id, slotId: liveInfo.slot.id, action: liveInfo.countdown.paused ? 'resume' : 'pause' })}
+                  />
+                  <Button label="End Set" color={C.danger} width={72} height={24} fontSize={10}
+                    onPress={act('open_mic_timer', { sessionId: c.session.id, slotId: liveInfo.slot.id, action: 'end_now' })} />
+                </UiEntity>
+              </UiEntity>
+            ) : (
+              <UiEntity uiTransform={{ width: '100%', padding: 6, margin: { bottom: 6 } }} uiBackground={{ color: C.bgCard }}>
+                <Label value="Stage idle — click Cut Live on any queued performer below." fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%' }} />
+              </UiEntity>
+            )}
+
+            {/* Lineup Queue */}
+            <Label value={`Lineup (${lineup.length} waiting)`} fontSize={11} color={C.accentText} textAlign="top-left" uiTransform={{ width: '100%', height: 18, margin: { bottom: 2 } }} />
+            {lineup.length === 0 ? (
+              <Label value="No performers in queue yet. Visitors can sign up via the Open Mic card." fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 28, margin: { bottom: 6 } }} />
+            ) : (
+              lineup.map((slot, idx) => {
+                const isTarget = state.openMicCueTargetSlotId === slot.id
+                const ingest = INGEST_LABEL[slot.ingestStatus] ?? slot.ingestStatus
+                const statusTxt = SLOT_STATUS_LABEL[slot.status] ?? slot.status
+                return (
+                  <UiEntity
+                    key={slot.id}
+                    uiTransform={{ width: '100%', flexDirection: 'column', padding: 6, margin: { bottom: 4 } }}
+                    uiBackground={{ color: isTarget ? C.bgLight : C.bgCard }}
+                  >
+                    <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Label
+                        value={`#${slot.position} ${plainText(slot.stageName)} (${slot.requestedMinutes}m)`}
+                        fontSize={11}
+                        color={C.text}
+                        textAlign="top-left"
+                        uiTransform={{ width: 200, height: 18 }}
+                      />
+                      <Label
+                        value={`${statusTxt} · ${ingest}${slot.soundcheckPassed ? ' · SC OK' : ''}`}
+                        fontSize={10}
+                        color={slot.soundcheckPassed ? C.success : C.textDim}
+                        textAlign="middle-right"
+                        uiTransform={{ width: 108, height: 18 }}
+                      />
+                    </UiEntity>
+                    <UiEntity uiTransform={{ width: '100%', height: 24, flexDirection: 'row', justifyContent: 'space-between', margin: { top: 4 } }}>
+                      {slot.status === 'waitlist' ? (
+                        <Button label="Approve" color={C.accent} width={64} height={22} fontSize={10}
+                          onPress={act('open_mic_slot_status', { sessionId: c.session.id, slotId: slot.id, status: 'queued' })} />
+                      ) : (
+                        <Button
+                          label={slot.soundcheckPassed ? 'SC OK' : 'Pass SC'}
+                          color={slot.soundcheckPassed ? C.bgHover : C.warning}
+                          textColor={slot.soundcheckPassed ? C.success : C.bg}
+                          width={58}
+                          height={22}
+                          fontSize={10}
+                          onPress={act('open_mic_soundcheck', { sessionId: c.session.id, slotId: slot.id, passed: !slot.soundcheckPassed })}
+                        />
+                      )}
+                      <Button label="Cut Live" color={C.accent} width={60} height={22} fontSize={10}
+                        onPress={act('open_mic_go_live', { sessionId: c.session.id, slotId: slot.id })} />
+                      <Button label="Up" width={32} height={22} fontSize={10}
+                        onPress={() => { if (!busy && idx > 0) onSceneAction?.('open_mic_reorder', { sessionId: c.session.id, slotId: slot.id, delta: -1 }) }} />
+                      <Button label="Dn" width={32} height={22} fontSize={10}
+                        onPress={() => { if (!busy && idx < lineup.length - 1) onSceneAction?.('open_mic_reorder', { sessionId: c.session.id, slotId: slot.id, delta: 1 }) }} />
+                      <Button
+                        label={isTarget ? 'Target' : 'Cue'}
+                        color={isTarget ? C.accent : C.bgHover}
+                        width={46}
+                        height={22}
+                        fontSize={10}
+                        onPress={() => { state.openMicCueTargetSlotId = isTarget ? null : slot.id }}
+                      />
+                      <Button label="Skip" color={C.danger} width={40} height={22} fontSize={10}
+                        onPress={act('open_mic_slot_status', { sessionId: c.session.id, slotId: slot.id, status: 'skipped' })} />
+                    </UiEntity>
+                  </UiEntity>
+                )
+              })
+            )}
+
+            <Divider />
+
+            {/* Crew Cues + Backstage Chat */}
+            <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', margin: { bottom: 4 } }}>
+              <Label
+                value={`Cues -> ${cueTarget ? plainText(cueTarget.stageName) : 'All Greenroom'}`}
+                fontSize={11}
+                color={C.accentText}
+                textAlign="top-left"
+                uiTransform={{ width: 220, height: 18 }}
+              />
+              {cueTarget && (
+                <Button label="All" width={54} height={20} fontSize={10} onPress={() => { state.openMicCueTargetSlotId = null }} />
+              )}
+            </UiEntity>
+
+            <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', margin: { bottom: 4 } }}>
+              {HUD_CUES.slice(0, 3).map((cue) => (
+                <Button
+                  key={cue.code}
+                  label={cue.label}
+                  color={cue.severity === 'urgent' ? C.danger : cue.severity === 'warning' ? C.warning : C.bgHover}
+                  textColor={cue.severity === 'warning' ? C.bg : cue.code === 'audio_good' ? C.success : C.text}
+                  width={102}
+                  height={24}
+                  fontSize={10}
+                  onPress={act('open_mic_cue', { sessionId: c.session.id, cueCode: cue.code, slotId: cueTarget?.id ?? null })}
+                />
+              ))}
+            </UiEntity>
+            <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', margin: { bottom: 6 } }}>
+              {HUD_CUES.slice(3, 6).map((cue) => (
+                <Button
+                  key={cue.code}
+                  label={cue.label}
+                  color={cue.severity === 'urgent' ? C.danger : cue.severity === 'warning' ? C.warning : C.bgHover}
+                  textColor={cue.severity === 'warning' ? C.bg : C.text}
+                  width={102}
+                  height={24}
+                  fontSize={10}
+                  onPress={act('open_mic_cue', { sessionId: c.session.id, cueCode: cue.code, slotId: cueTarget?.id ?? null })}
+                />
+              ))}
+            </UiEntity>
+
+            <UiEntity uiTransform={{ width: '100%', height: 28, flexDirection: 'row', justifyContent: 'space-between', margin: { bottom: 6 } }}>
+              <Input
+                value={state.openMicChatDraft}
+                placeholder="Backstage message…"
+                fontSize={10}
+                color={C.text}
+                placeholderColor={C.textMuted}
+                onChange={(v) => { state.openMicChatDraft = v }}
+                uiTransform={{ width: 244, height: 26 }}
+                uiBackground={{ color: C.bgLight }}
+              />
+              <Button
+                label="Send"
+                color={C.accent}
+                width={66}
+                height={26}
+                fontSize={10}
+                onPress={act('open_mic_chat', { sessionId: c.session.id, body: state.openMicChatDraft, slotId: cueTarget?.id ?? null })}
+              />
+            </UiEntity>
+
+            {messages.length > 0 && (
+              <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 6 }} uiBackground={{ color: C.bgCard }}>
+                <Label value="Backstage Feed" fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 16 }} />
+                {messages.map((m) => (
+                  <Label
+                    key={m.id}
+                    value={`${plainText(m.senderName)}: ${plainText(m.body)}`}
+                    fontSize={10}
+                    color={m.kind === 'cue' ? C.warning : C.text}
+                    textAlign="top-left"
+                    uiTransform={{ width: '100%', margin: { top: 2 } }}
+                  />
+                ))}
+              </UiEntity>
+            )}
+
+            {busy && <Label value="Working…" fontSize={10} color={C.textDim} uiTransform={{ height: 18, margin: { top: 4 } }} />}
+          </UiEntity>
+        )}
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Panel: Notifications
 // ---------------------------------------------------------------------------
 
@@ -2014,6 +2392,7 @@ function VirviHUD() {
                 {state.activePanel === HUDPanelType.NOTIFICATIONS && <NotificationsPanel />}
                 {state.activePanel === HUDPanelType.ROLES && <RolesPanel />}
                 {state.activePanel === HUDPanelType.RAFFLE && canEditAll() && <RafflePanel />}
+                {state.activePanel === HUDPanelType.OPEN_MIC && canEditAll() && <OpenMicPanel />}
                 {state.activePanel === HUDPanelType.WIDGETS && canEditAll() && <WidgetsPanel />}
               </UiEntity>
             )
@@ -2408,6 +2787,40 @@ export class DclHUDRenderer implements HUDRenderer {
 
   raffleTabOpen(): boolean {
     return state.activePanel === HUDPanelType.RAFFLE
+  }
+
+  // --- Open Mic tab (LIV-288) ---
+
+  setOpenMic(sessions: OpenMicSessionSummary[], consoleData: OpenMicConsoleSnapshot | null, clockOffsetMs: number): void {
+    state.openMicSessions = sessions
+    state.openMicConsole = consoleData
+    state.openMicClockOffsetMs = clockOffsetMs
+    state.openMicTickMs = Date.now()
+    state.openMicLoaded = true
+    if (consoleData) state.openMicCreating = false
+    if (state.openMicCueTargetSlotId && !consoleData?.slots.some((s) => s.id === state.openMicCueTargetSlotId)) {
+      state.openMicCueTargetSlotId = null
+    }
+  }
+
+  setOpenMicBusy(busy: boolean): void {
+    state.openMicBusy = busy
+  }
+
+  setOpenMicError(error: string | null): void {
+    state.openMicError = error
+  }
+
+  tickOpenMic(nowMs: number): void {
+    state.openMicTickMs = nowMs
+  }
+
+  openMicTabOpen(): boolean {
+    return state.activePanel === HUDPanelType.OPEN_MIC
+  }
+
+  clearOpenMicChatDraft(): void {
+    state.openMicChatDraft = ''
   }
 
   /** Draw an overlay (the raffle's, the BEAT card) inside this HUD's tree (one UI root). Adding one twice is a no-op. */

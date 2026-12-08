@@ -63,6 +63,19 @@ export interface HudActions {
   choose(id: string): void
   typeField(field: 'search'): void
   place(): void
+  // Open Mic stage crew panel (LIV-288)
+  openMicRefresh?(): void
+  openMicQuickStart?(): void
+  openMicSelectSession?(delta: -1 | 1): void
+  openMicSessionStatus?(status: string): void
+  openMicSoundcheck?(slotId: string, passed: boolean): void
+  openMicGoLive?(slotId: string): void
+  openMicSlotStatus?(slotId: string, status: string): void
+  openMicReorder?(slotId: string, delta: -1 | 1): void
+  openMicTimer?(action: 'extend' | 'pause' | 'resume' | 'end_set', minutes?: number): void
+  openMicTargetCue?(slotId: string | null): void
+  openMicSendCue?(cueCode: string): void
+  openMicOpenWeb?(): void
 }
 
 const C = {
@@ -97,6 +110,7 @@ const PANELS: Array<[Exclude<Panel, null>, string]> = [
   ['layout', 'Scene layout'],
   ['streams', 'Streams'],
   ['assets', '3D Models'],
+  ['open_mic', 'Open Mic'],
 ]
 const TAB_LABEL: Record<AssetTab, string> = { library: 'Library', catalog: 'Catalog', link: 'Link' }
 
@@ -412,6 +426,135 @@ export class HudView {
             rows.push(this.row([this.button(e.name, () => a.choose(e.id), e.chosen)]))
         }
         if (s.canPlace) rows.push(this.row([this.button(s.placeLabel, () => a.place(), true)]))
+        return rows
+      }
+      case 'open_mic': {
+        const om = vm.openMic
+        if (om.loading) return [this.row([this.label('Loading Open Mic…', C.dim)])]
+        if (!om.session) {
+          return [
+            this.row([this.label('No active Open Mic yet', C.text, 14, true)]),
+            this.row([this.label('Starts a 2-hour open mic session right away.', C.dim, 12)]),
+            this.row([
+              this.button(om.busy ? 'Starting…' : 'Start Open Mic Now', () => a.openMicQuickStart?.(), true),
+              this.button('Refresh', () => a.openMicRefresh?.()),
+            ]),
+          ]
+        }
+        const sess = om.session
+        const rows: UiNode[] = [
+          this.row([
+            this.label(`${sess.title}`, C.text, 14, true),
+            this.label(
+              sess.statusLabel,
+              sess.status === 'live' ? C.error : sess.status === 'soundcheck' ? C.warning : C.virvi,
+              12,
+              true,
+            ),
+          ]),
+        ]
+        if (om.sessionCount > 1) {
+          rows.push(
+            this.row([
+              this.button('< Prev', () => a.openMicSelectSession?.(-1)),
+              this.label(`${om.sessionIndex >= 0 ? om.sessionIndex + 1 : 1} / ${om.sessionCount}`, C.dim, 12),
+              this.button('Next >', () => a.openMicSelectSession?.(1)),
+            ]),
+          )
+        }
+        rows.push(
+          this.row([
+            ...(sess.status === 'scheduled'
+              ? [this.button('Soundcheck', () => a.openMicSessionStatus?.('soundcheck'))]
+              : []),
+            ...(sess.status === 'scheduled' || sess.status === 'soundcheck'
+              ? [this.button('Go Live', () => a.openMicSessionStatus?.('live'), true)]
+              : []),
+            ...(sess.status === 'soundcheck' || sess.status === 'live'
+              ? [this.button('End Show', () => a.openMicSessionStatus?.('ended'))]
+              : []),
+            ...(sess.status === 'ended' || sess.status === 'cancelled'
+              ? [this.button('+ New', () => a.openMicQuickStart?.(), true)]
+              : []),
+            this.button('Web', () => a.openMicOpenWeb?.()),
+            this.button('Sync', () => a.openMicRefresh?.()),
+          ]),
+        )
+        if (om.live) {
+          const cd = om.live.countdown
+          const cdColor =
+            cd.urgency === 'urgent' || cd.urgency === 'overtime'
+              ? C.error
+              : cd.urgency === 'warning'
+                ? C.warning
+                : C.info
+          rows.push(
+            this.row([
+              this.label(`LIVE: ${om.live.stageName}`, C.text, 13, true),
+              this.label(cd.label, cdColor, 14, true),
+            ]),
+            this.row([
+              this.button('+2m', () => a.openMicTimer?.('extend', 2)),
+              this.button('+5m', () => a.openMicTimer?.('extend', 5)),
+              this.button(cd.paused ? 'Resume' : 'Pause', () => a.openMicTimer?.(cd.paused ? 'resume' : 'pause')),
+              this.button('End Set', () => a.openMicTimer?.('end_set')),
+            ]),
+          )
+        } else {
+          rows.push(this.row([this.label('Stage idle — click Cut Live on a performer below.', C.dim, 12)]))
+        }
+        rows.push(this.row([this.label(`Lineup (${om.lineup.length} waiting)`, C.dim, 12)]))
+        if (!om.lineup.length) {
+          rows.push(this.row([this.label('No performers in queue yet.', C.dim, 12)]))
+        } else {
+          for (const slot of om.lineup.slice(0, 5)) {
+            rows.push(
+              this.row([
+                this.label(
+                  `#${slot.position} ${slot.stageName} (${slot.requestedMinutes}m)`,
+                  C.text,
+                  12,
+                  slot.isTarget,
+                ),
+                this.label(
+                  `${slot.statusLabel} · ${slot.ingestLabel}${slot.soundcheckPassed ? ' · SC OK' : ''}`,
+                  slot.soundcheckPassed ? C.info : C.dim,
+                  11,
+                ),
+              ]),
+              this.row([
+                ...(slot.status === 'waitlist'
+                  ? [this.button('Approve', () => a.openMicSlotStatus?.(slot.id, 'queued'), true)]
+                  : [
+                      this.button(
+                        slot.soundcheckPassed ? 'SC OK' : 'Pass SC',
+                        () => a.openMicSoundcheck?.(slot.id, !slot.soundcheckPassed),
+                        slot.soundcheckPassed,
+                      ),
+                    ]),
+                this.button('Cut Live', () => a.openMicGoLive?.(slot.id), true),
+                ...(slot.canUp ? [this.button('Up', () => a.openMicReorder?.(slot.id, -1))] : []),
+                ...(slot.canDown ? [this.button('Dn', () => a.openMicReorder?.(slot.id, 1))] : []),
+                this.button(slot.isTarget ? 'Target' : 'Cue', () => a.openMicTargetCue?.(slot.isTarget ? null : slot.id), slot.isTarget),
+                this.button('Skip', () => a.openMicSlotStatus?.(slot.id, 'skipped')),
+              ]),
+            )
+          }
+        }
+        rows.push(
+          this.row([
+            this.label(`Cues -> ${om.cueTargetLabel}`, C.dim, 12),
+            ...(om.cueTargetSlotId ? [this.button('All', () => a.openMicTargetCue?.(null))] : []),
+          ]),
+          this.row(om.cues.slice(0, 3).map((c) => this.button(c.label, () => a.openMicSendCue?.(c.code)))),
+          this.row(om.cues.slice(3, 6).map((c) => this.button(c.label, () => a.openMicSendCue?.(c.code)))),
+          this.row([this.label(om.chatHint, C.dim, 11)], 22),
+        )
+        for (const m of om.messages) {
+          rows.push(
+            this.row([this.label(`${m.senderName}: ${m.body}`, m.isCue ? C.warning : C.text, 11)], 22),
+          )
+        }
         return rows
       }
       default:

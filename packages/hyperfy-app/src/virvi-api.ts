@@ -1,4 +1,4 @@
-import type { Vec3 } from '@virvixr/shared'
+import type { OpenMicConsoleSnapshot, Vec3 } from '@virvixr/shared'
 import { parseIsoTime } from './iso-time.js'
 import type { ScriptFetch } from './poller.js'
 
@@ -204,6 +204,83 @@ export class VirviApi {
   /** POST /api/scenes/:id/library { assetItemId } */
   addFromCatalog(sceneId: string, item: { id: string }): Promise<ApiResult<unknown>> {
     return this.call('POST', `/api/scenes/${encodeURIComponent(sceneId)}/library`, { assetItemId: item.id })
+  }
+
+  // ── Open Mic (LIV-288 HUD integration) ──────────────────────────────────
+
+  /** GET /api/scenes/:id/open-mic */
+  async listOpenMic(sceneId: string): Promise<ApiResult<{ sessions: Array<{ id: string; title: string; status: string; startsAt: string; endsAt: string; queuedCount: number; waitlistCount: number }> }>> {
+    const r = await this.call<{ sessions?: Array<{ id: string; title?: string; status?: string; startsAt?: string; endsAt?: string; queuedCount?: number; waitlistCount?: number }> }>(
+      'GET',
+      `/api/scenes/${encodeURIComponent(sceneId)}/open-mic`,
+    )
+    if (!r.ok) return r
+    return {
+      ok: true,
+      value: {
+        sessions: (r.value.sessions ?? []).map((s) => ({
+          id: s.id,
+          title: s.title || 'Open Mic',
+          status: s.status || 'scheduled',
+          startsAt: s.startsAt || '',
+          endsAt: s.endsAt || '',
+          queuedCount: Number(s.queuedCount ?? 0),
+          waitlistCount: Number(s.waitlistCount ?? 0),
+        })),
+      },
+    }
+  }
+
+  /** POST /api/scenes/:id/open-mic/series */
+  createOpenMicSeries(sceneId: string, body: Record<string, unknown>): Promise<ApiResult<{ series?: { id: string }; sessions?: Array<{ id: string }> }>> {
+    return this.call('POST', `/api/scenes/${encodeURIComponent(sceneId)}/open-mic/series`, body)
+  }
+
+  /** GET /api/open-mic/sessions/:id/console */
+  getOpenMicConsole(sessionId: string): Promise<ApiResult<OpenMicConsoleSnapshot>> {
+    return this.call('GET', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`)
+  }
+
+  /** POST /api/open-mic/sessions/:id/status */
+  setOpenMicSessionStatus(sessionId: string, status: string): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, { status })
+  }
+
+  /** POST /api/open-mic/sessions/:id/slots/:slotId/soundcheck */
+  openMicSoundcheck(sessionId: string, slotId: string, body: { passed?: boolean; moveOnDeck?: boolean }): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/soundcheck`, body)
+  }
+
+  /** POST /api/open-mic/sessions/:id/slots/:slotId/go-live */
+  openMicGoLive(sessionId: string, slotId: string): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/go-live`, {})
+  }
+
+  /** POST /api/open-mic/sessions/:id/slots/:slotId/status */
+  openMicSlotStatus(sessionId: string, slotId: string, body: { status?: string; approved?: boolean }): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/status`, body)
+  }
+
+  /** POST /api/open-mic/sessions/:id/reorder */
+  openMicReorder(sessionId: string, slotIds: string[]): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/reorder`, { slotIds })
+  }
+
+  /** POST /api/open-mic/sessions/:id/timer */
+  openMicTimer(sessionId: string, action: 'extend' | 'pause' | 'resume' | 'end_set', minutes?: number): Promise<ApiResult<unknown>> {
+    return this.call(
+      'POST',
+      `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/timer`,
+      action === 'extend' ? { action, minutes: minutes ?? 2 } : { action },
+    )
+  }
+
+  /** POST /api/open-mic/sessions/:id/messages */
+  openMicSendMessage(
+    sessionId: string,
+    body: { slotId?: string | null; kind?: 'chat' | 'cue'; cueCode?: string; body?: string },
+  ): Promise<ApiResult<unknown>> {
+    return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/messages`, body)
   }
 
   /**

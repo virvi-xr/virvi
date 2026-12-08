@@ -3,6 +3,7 @@ const _require = createRequire(import.meta.url)
 const { Room } = _require('colyseus') as any
 type Client = any
 import { activeRaffle, publicRaffle } from '../raffles/service.js'
+import { getActiveSceneOpenMic } from '../open-mic/service.js'
 import { availableBeat } from '../beats/visitor.js'
 import { availableGiveaway } from '../giveaways/visitor.js'
 import { beatLiveTiming, clearBeatLive, markBeatLive } from '../beats/live.js'
@@ -626,6 +627,7 @@ export class VirviSceneRoom extends Room {
     client.send('auth_status', { authenticated: !!actor.userId && actor.verified })
     await this.sendVenueAccess(client)
     await this.sendCurrentRaffle(client)
+    await this.sendCurrentOpenMic(client)
     await this.sendBeatAvailable(client)
     await this.sendGiveawayAvailable(client)
     await this.markBeatLive(client, actor)
@@ -746,6 +748,17 @@ export class VirviSceneRoom extends Room {
       client.send('raffle_changed', { raffle: row ? publicRaffle(row) : null })
     } catch (err) {
       console.error('[VirviSceneRoom] current raffle failed:', err)
+    }
+  }
+
+  /** Hand every joining visitor/HUD the scene's active or upcoming Open Mic public snapshot (or null). */
+  private async sendCurrentOpenMic(client: Client) {
+    if (!this.sceneId) return
+    try {
+      const openMic = await getActiveSceneOpenMic(this.sceneId)
+      client.send('open_mic_changed', { openMic })
+    } catch (err) {
+      console.error('[VirviSceneRoom] current open mic failed:', err)
     }
   }
 
@@ -971,6 +984,10 @@ export class VirviSceneRoom extends Room {
       }
       if (e.type === 'raffle_draw') {
         this.broadcast('raffle_draw', e.draw)
+        return
+      }
+      if (e.type === 'open_mic_changed') {
+        this.broadcast('open_mic_changed', { openMic: e.openMic })
         return
       }
       if (e.type === 'broadcast_message') {

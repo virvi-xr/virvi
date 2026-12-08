@@ -39,14 +39,22 @@ import type { HUDMediaItem } from './DclHUDRenderer.js'
 import { toLayoutItem, withCopies, clearedMessage, type HUDLayoutItem } from './layout.js'
 import { withFrame } from './frames.js'
 import { startSceneRaffles } from './raffle/connect.js'
+import { startSceneOpenMic } from './open-mic/connect.js'
 import { startSceneBeats } from './beat/connect.js'
 import { startSceneGiveaways } from './giveaway/connect.js'
 import { startDclStreamWatch } from './dcl-stream-connect.js'
 import { startSceneNotices } from './notice/NoticeCard.js'
 import { pickHostRaffle, presentNow, raffleHostError, type HUDRaffle } from './raffle/host.js'
+import {
+  moveSlotInLineup,
+  openMicHostError,
+  pickActiveOpenMicSession,
+  serverClockOffset,
+  type OpenMicSessionSummary,
+} from './open-mic/host.js'
 import { locationKeyFor } from '@virvixr/shared'
 import { hudUpdateNotice } from './hud/update-notice.js'
-import type { EditArea, VirviInitConfig, VirviStorage } from '@virvixr/shared'
+import type { EditArea, OpenMicConsoleSnapshot, VirviInitConfig, VirviStorage } from '@virvixr/shared'
 
 // Setup-status re-checks while Decentraland's directory is unavailable (~2.5 min).
 const OWNER_CHECK_BACKOFF_MS = [10_000, 20_000, 40_000, 80_000]
@@ -203,14 +211,14 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
     await hudInit
   }
 
-  // Stats tab: signs the browser in as this wallet via a single-use hand-off code, created only on the press and never logged.
+  // Stats tab & Open Mic web link: signs the browser in as this wallet via a single-use hand-off code, created only on the press and never logged.
   // Any failure to create it (guest, unverified, rate limit, network) opens the plain dashboard link instead.
   // When the dashboard origin can't be derived from the API URL, no code is minted: it would go to the virvi.io fallback.
-  const openAnalytics = (sceneId: string): void => {
+  const publicBaseUrl = dashboardOriginFor(resolveApiUrl(config ?? {})) ?? 'https://virvi.io'
+  const openDashboardPath = (next: string, fallbackUrl: string): void => {
     const apiUrl = resolveApiUrl(config ?? {})
-    const next = `/analytics/?scene=${encodeURIComponent(sceneId)}`
     const swallow = () => {}
-    const openPlain = () => { void Promise.resolve(adapter.openUrl(analyticsUrlFor(apiUrl, sceneId))).catch(swallow) }
+    const openPlain = () => { void Promise.resolve(adapter.openUrl(fallbackUrl)).catch(swallow) }
     if (!dashboardOriginFor(apiUrl)) return openPlain()
     virvi.httpClient.createHandoff().then(
       ({ code }) => {
@@ -221,15 +229,26 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       openPlain,
     )
   }
+  const openAnalytics = (sceneId: string): void => {
+    const apiUrl = resolveApiUrl(config ?? {})
+    openDashboardPath(`/analytics/?scene=${encodeURIComponent(sceneId)}`, analyticsUrlFor(apiUrl, sceneId))
+  }
 
   // If sceneId is provided, do the full init in one shot
   if (config?.sceneId) {
     ensureRenderer()
     try {
-      // Before connecting: the room sends the running raffle on join; each connect re-reads my entry
+      // Before connecting: the room sends the running raffle & open mic on join; each connect re-reads my entry
       const platformUser = await adapter.getPlatformUser()
       const isGuest = platformUser.isGuest
       startSceneRaffles(virvi, adapter, { guest: isGuest, hud: renderer })
+      startSceneOpenMic(virvi, adapter, {
+        guest: isGuest,
+        defaultStageName: platformUser.displayName,
+        publicBaseUrl,
+        hud: renderer,
+        openUrl: (url) => adapter.openUrl(url),
+      })
       // The BEAT and giveaway cards read the scene's BEAT and giveaway on every connect
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
@@ -286,8 +305,15 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       if (contentStarted) return
       contentStarted = true
       void (async () => {
-        // Before connecting: the room sends the running raffle on join; each connect re-reads my entry
+        // Before connecting: the room sends the running raffle & open mic on join; each connect re-reads my entry
         startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: null })
+        startSceneOpenMic(virvi, adapter, {
+          guest: user.isGuest,
+          defaultStageName: user.displayName,
+          publicBaseUrl,
+          hud: null,
+          openUrl: (url) => adapter.openUrl(url),
+        })
         startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: null, openUrl: (url) => adapter.openUrl(url) })
         startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: null, openUrl: (url) => adapter.openUrl(url) })
         startDclStreamWatch(virvi, adapter, { isStaff: () => false })
@@ -326,6 +352,19 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
     let editAreas: EditArea[] | null = null
     // Live library + missing-model subscriptions of the current connected handler (replaced on reinstall)
     let offLibrary: (() => void)[] = []
+    let openMicTickInstalled = false
+    const ensureOpenMicTick = () => {
+      if (openMicTickInstalled) return
+      openMicTickInstalled = true
+      let elapsed = 0
+      adapter.registerSystem((dt: number) => {
+        elapsed += dt
+        if (elapsed >= 0.5) {
+          elapsed = 0
+          if (renderer?.openMicTabOpen()) renderer.tickOpenMic(Date.now())
+        }
+      })
+    }
     // The scene room is up: false from a drop until a (re)connect finishes. Edits wait for it.
     let roomUp = false
     virvi.onStateChange((state) => {
@@ -383,6 +422,47 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
           toast(raffleHostError(err, { connected: connected() }), 'error')
         }
         renderer?.setRaffle(hostRaffle)
+      }
+
+      // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
+      ensureOpenMicTick()
+      let openMicSessions: OpenMicSessionSummary[] = []
+      let openMicConsole: OpenMicConsoleSnapshot | null = null
+      let selectedOpenMicSessionId: string | null = null
+      const openMicToast = (message: string, type: 'info' | 'error') =>
+        renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: 'Open Mic', message, timestamp: Date.now() })
+      const refreshOpenMic = async (preferredSessionId?: string) => {
+        try {
+          const { sessions } = await virvi.listOpenMic()
+          openMicSessions = (sessions ?? []).map((sess: any) => ({
+            id: String(sess.id),
+            title: String(sess.title ?? 'Open Mic'),
+            status: String(sess.status ?? 'scheduled'),
+            startsAt: String(sess.startsAt ?? ''),
+            endsAt: String(sess.endsAt ?? ''),
+            queuedCount: Number(sess.queuedCount ?? 0),
+            waitlistCount: Number(sess.waitlistCount ?? 0),
+          }))
+          const targetId =
+            (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ??
+            (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ??
+            pickActiveOpenMicSession(openMicSessions)?.id ??
+            null
+          selectedOpenMicSessionId = targetId
+          let offset = 0
+          if (targetId) {
+            openMicConsole = await virvi.getOpenMicConsole(targetId)
+            offset = serverClockOffset(openMicConsole.serverNow, Date.now())
+          } else {
+            openMicConsole = null
+          }
+          renderer?.setOpenMicError(null)
+          renderer?.setOpenMic(openMicSessions, openMicConsole, offset)
+        } catch (err) {
+          const msg = openMicHostError(err, { connected: connected() })
+          renderer?.setOpenMicError(msg)
+          renderer?.setOpenMic(openMicSessions, openMicConsole, 0)
+        }
       }
 
       const refresh = async () => {
@@ -460,6 +540,8 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
         }),
         // Opens, closes and entry counts (debounced by the server) while the Raffle tab is open
         virvi.onRaffleChanged(() => { if (edits() && renderer?.raffleTabOpen()) void refreshRaffle() }),
+        // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
+        virvi.onOpenMicChanged(() => { if (edits() && renderer?.openMicTabOpen()) void refreshOpenMic() }),
         // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
         virvi.onWidgetChange('*', () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
         ((): () => void => { renderer?.setWidgets(widgetRows(virvi.listWidgets())); return () => {} })(),
@@ -604,6 +686,109 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
             renderer?.setRaffleBusy(false)
           }
           await refreshRaffle()
+          return
+        }
+
+        // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
+        if (action.startsWith('open_mic_')) {
+          if (!edits()) return
+          if (action === 'open_mic_refresh') return refreshOpenMic(str(data?.sessionId))
+          if (action === 'open_mic_select_session') {
+            const nextId = str(data?.sessionId)
+            if (nextId) await refreshOpenMic(nextId)
+            return
+          }
+          if (action === 'open_mic_open_web') {
+            const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`
+            openDashboardPath(next, `${publicBaseUrl}${next}`)
+            return
+          }
+          if (busy) return
+          busy = true
+          renderer?.setOpenMicBusy(true)
+          renderer?.setOpenMicError(null)
+          let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? undefined
+          try {
+            if (action === 'open_mic_quick_create') {
+              const title = (str(data?.title) ?? 'Open Mic Night').trim().slice(0, 80) || 'Open Mic Night'
+              const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10))
+              const created = await virvi.createOpenMicSeries({
+                title,
+                frequency: 'once',
+                startsAt: new Date().toISOString(),
+                durationMinutes: 120,
+                maxSetMinutes,
+                minSetMinutes: Math.min(5, maxSetMinutes),
+                defaultSetMinutes: Math.min(10, maxSetMinutes),
+                signupClosesAtStart: false,
+                requireApproval: false,
+                occurrenceCount: 1,
+              })
+              const firstId = created.sessions?.[0]?.id
+              if (firstId) {
+                await virvi.setOpenMicSessionStatus(firstId, 'soundcheck').catch(() => {})
+                refreshTarget = firstId
+              }
+              openMicToast(`Started "${title}"`, 'info')
+            } else {
+              const sid = str(data?.sessionId) ?? selectedOpenMicSessionId
+              if (!sid) return
+              if (action === 'open_mic_session_status') {
+                const status = str(data?.status) as 'scheduled' | 'soundcheck' | 'live' | 'ended' | 'cancelled'
+                if (status) {
+                  await virvi.setOpenMicSessionStatus(sid, status)
+                  openMicToast(`Open Mic -> ${status}`, 'info')
+                }
+              } else if (action === 'open_mic_soundcheck') {
+                const slotId = str(data?.slotId)
+                if (slotId) await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed })
+              } else if (action === 'open_mic_go_live') {
+                const slotId = str(data?.slotId)
+                if (slotId) {
+                  await virvi.openMicGoLive(sid, slotId)
+                  openMicToast('Performer cut live on stage', 'info')
+                }
+              } else if (action === 'open_mic_slot_status') {
+                const slotId = str(data?.slotId)
+                const status = str(data?.status)
+                if (slotId && status) await virvi.openMicSlotStatus(sid, slotId, { status })
+              } else if (action === 'open_mic_reorder') {
+                const slotId = str(data?.slotId)
+                const delta = data?.delta === -1 ? -1 : 1
+                if (slotId && openMicConsole) {
+                  const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta)
+                  if (ordered) await virvi.openMicReorder(sid, ordered)
+                }
+              } else if (action === 'open_mic_timer') {
+                const timerAction = str(data?.action)
+                if (timerAction === 'extend_2m') await virvi.openMicTimer(sid, 'extend', 2)
+                else if (timerAction === 'extend_5m') await virvi.openMicTimer(sid, 'extend', 5)
+                else if (timerAction === 'pause') await virvi.openMicTimer(sid, 'pause')
+                else if (timerAction === 'resume') await virvi.openMicTimer(sid, 'resume')
+                else if (timerAction === 'end_now') await virvi.openMicTimer(sid, 'end_set')
+              } else if (action === 'open_mic_cue') {
+                const cueCode = str(data?.cueCode)
+                if (cueCode) {
+                  await virvi.openMicSendMessage(sid, { kind: 'cue', cueCode, slotId: str(data?.slotId) ?? null })
+                  openMicToast('Cue sent', 'info')
+                }
+              } else if (action === 'open_mic_chat') {
+                const body = (str(data?.body) ?? '').trim()
+                if (body) {
+                  await virvi.openMicSendMessage(sid, { kind: 'chat', body, slotId: str(data?.slotId) ?? null })
+                  renderer?.clearOpenMicChatDraft()
+                }
+              }
+            }
+          } catch (err) {
+            const msg = openMicHostError(err, { connected: connected() })
+            renderer?.setOpenMicError(msg)
+            openMicToast(msg, 'error')
+          } finally {
+            busy = false
+            renderer?.setOpenMicBusy(false)
+          }
+          await refreshOpenMic(refreshTarget)
           return
         }
 
@@ -920,8 +1105,15 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       renderer?.setCurrentScene(sceneId, sceneRef.title || 'Scene')
       // Installed before connecting so the error screen's Retry works even if this first connect fails
       if (renderer) installConnectedHandler(sceneId, role)
-      // Also before connecting: the room sends the running raffle on join
+      // Also before connecting: the room sends the running raffle & open mic on join
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer })
+      startSceneOpenMic(virvi, adapter, {
+        guest: user.isGuest,
+        defaultStageName: user.displayName,
+        publicBaseUrl,
+        hud: renderer,
+        openUrl: (url) => adapter.openUrl(url),
+      })
       startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       // LIV-245: whether Decentraland's stream is on, and (for staff) its key's times

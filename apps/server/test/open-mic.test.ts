@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { openMicSessions, openMicSlots, sceneElements, scenes } from '../src/db/schema.js'
+import { hyperfyPairings, hyperfyWorlds, openMicSessions, openMicSlots, sceneElements, scenes } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, randomWallet, testApp, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue } from '../src/venues/service.js'
@@ -450,5 +450,165 @@ describe('LIV-288: Open Mic for Venues & Scenes', () => {
       payload: { streamKey: key },
     })
     expect(authAfterEnd.statusCode).toBe(403)
+  })
+
+  it('supports in-world Decentraland & Hyperfy HUD scene passes, public active snapshot, and cross-scene isolation', async () => {
+    const host = await createUser({ name: 'HUD Host', wallet: randomWallet() })
+    const performer = await createUser({ name: 'HUD Performer', wallet: randomWallet() })
+    const { scene: sceneA } = await createScene(host, 'Stage A')
+    const { scene: sceneB } = await createScene(host, 'Stage B')
+
+    const dclHostPass = { authorization: `Bearer ${tokenFor(host, { kind: 'scene', sceneId: sceneA.id })}` }
+    const dclOtherScenePass = { authorization: `Bearer ${tokenFor(host, { kind: 'scene', sceneId: sceneB.id })}` }
+    const dclPerformerPass = { authorization: `Bearer ${tokenFor(performer, { kind: 'scene', sceneId: sceneA.id })}` }
+    const studioPass = { authorization: `Bearer ${tokenFor(host, { kind: 'scene', via: 'studio', sceneId: null })}` }
+
+    // Create a live Hyperfy pairing bound to sceneA so a Hyperfy HUD pass is genuinely verified
+    const [world] = await db.insert(hyperfyWorlds).values({
+      sceneId: sceneA.id,
+      ownerId: host.id,
+      name: 'Hyperfy Club',
+      keyHash: 'h_openmic_test_' + crypto.randomUUID(),
+      keyPrefix: 'h_om',
+    }).returning()
+    const [pairing] = await db.insert(hyperfyPairings).values({
+      worldId: world.id,
+      userId: host.id,
+      secretHash: 'test-secret-hash',
+      status: 'claimed',
+      codeExpiresAt: new Date(Date.now() + H),
+      expiresAt: new Date(Date.now() + 24 * H),
+    }).returning()
+    const hyperfyHostPass = {
+      authorization: `Bearer ${tokenFor(host, { kind: 'scene', sceneId: sceneA.id, via: 'hyperfy', pairingId: pairing.id, worldId: world.id })}`,
+    }
+
+    // Before any session exists, public active endpoint returns { openMic: null }
+    const emptyActive = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic/active` })
+    expect(emptyActive.statusCode).toBe(200)
+    expect(emptyActive.json()).toEqual({ openMic: null })
+
+    // Studio passes and API keys are rejected (403)
+    const studioDenied = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic`, headers: studioPass })
+    expect(studioDenied.statusCode).toBe(403)
+    const { rawKey } = await issueApiKey({ userId: host.id, orgId: null, name: 'Open Mic Test Key', access: 'full', sceneIds: [] })
+    const keyDenied = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic`, headers: { authorization: `Bearer ${rawKey}` } })
+    expect(keyDenied.statusCode).toBe(403)
+
+    // Cross-scene pass (bound to sceneB) is rejected on sceneA
+    const crossList = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic`, headers: dclOtherScenePass })
+    expect(crossList.statusCode).toBe(403)
+
+    // Host starts an Open Mic session straight from the Decentraland HUD scene pass
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${sceneA.id}/open-mic/series`,
+      headers: dclHostPass,
+      payload: {
+        title: 'In-World Open Mic',
+        frequency: 'once',
+        startsAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+        durationMinutes: 120,
+        maxSetMinutes: 10,
+        minSetMinutes: 3,
+        defaultSetMinutes: 5,
+        signupClosesAtStart: false,
+        requireApproval: false,
+        occurrenceCount: 1,
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    const sessionId = created.json().sessions[0].id as string
+
+    // Hyperfy HUD pass can list sessions and open soundcheck
+    const hyperfyList = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic`, headers: hyperfyHostPass })
+    expect(hyperfyList.statusCode).toBe(200)
+    expect(hyperfyList.json().sessions).toHaveLength(1)
+
+    const openSc = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/status`,
+      headers: hyperfyHostPass,
+      payload: { status: 'soundcheck' },
+    })
+    expect(openSc.statusCode).toBe(200)
+
+    // Cross-scene pass cannot access session console or status
+    const crossConsole = await app.inject({
+      method: 'GET',
+      url: `/api/open-mic/sessions/${sessionId}/console`,
+      headers: dclOtherScenePass,
+    })
+    expect(crossConsole.statusCode).toBe(403)
+
+    // Performer signs up from the Decentraland in-world Open Mic card (scene pass)
+    const signup = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/signup`,
+      headers: dclPerformerPass,
+      payload: { stageName: 'DJ Orbit', setTitle: 'Synth Jam', requestedMinutes: 5 },
+    })
+    expect(signup.statusCode).toBe(201)
+    const slotId = signup.json().slot.id as string
+
+    // Performer can read their backstage pass and send chat, but CANNOT open crew console (403)
+    const performerConsole = await app.inject({
+      method: 'GET',
+      url: `/api/open-mic/sessions/${sessionId}/console`,
+      headers: dclPerformerPass,
+    })
+    expect(performerConsole.statusCode).toBe(403)
+
+    const backstage = await app.inject({
+      method: 'GET',
+      url: `/api/open-mic/sessions/${sessionId}/backstage`,
+      headers: dclPerformerPass,
+    })
+    expect(backstage.statusCode).toBe(200)
+    expect(backstage.json().mySlot.stageName).toBe('DJ Orbit')
+
+    // Hyperfy HUD crew marks soundcheck passed, sends cue, cuts live, and extends timer
+    const scPass = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/slots/${slotId}/soundcheck`,
+      headers: hyperfyHostPass,
+      payload: { passed: true },
+    })
+    expect(scPass.statusCode).toBe(200)
+
+    const cue = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/messages`,
+      headers: hyperfyHostPass,
+      payload: { slotId, kind: 'cue', cueCode: 'audio_good' },
+    })
+    expect(cue.statusCode).toBe(201)
+
+    const goLive = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/slots/${slotId}/go-live`,
+      headers: dclHostPass,
+    })
+    expect(goLive.statusCode).toBe(200)
+
+    const extend = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/timer`,
+      headers: hyperfyHostPass,
+      payload: { action: 'extend', minutes: 2 },
+    })
+    expect(extend.statusCode).toBe(200)
+
+    // Public active endpoint returns live slot, lineup, and serverNow — never leaking streamKey or walletAddress
+    const active = await app.inject({ method: 'GET', url: `/api/scenes/${sceneA.id}/open-mic/active` })
+    expect(active.statusCode).toBe(200)
+    const snap = active.json().openMic
+    expect(snap).toBeTruthy()
+    expect(snap.session.id).toBe(sessionId)
+    expect(snap.liveSlot?.stageName).toBe('DJ Orbit')
+    expect(snap.liveSlot?.liveEndsAt).toBeTruthy()
+    expect(snap.serverNow).toBeTruthy()
+    expect(JSON.stringify(snap)).not.toContain('om_')
+    expect(JSON.stringify(snap)).not.toContain(performer.wallet!)
   })
 })

@@ -109,4 +109,5 @@ export enum HUDPanelType {
   ROLES = 'roles',
   RAFFLE = 'raffle',
   WIDGETS = 'widgets',
+  OPEN_MIC = 'open_mic',
 }

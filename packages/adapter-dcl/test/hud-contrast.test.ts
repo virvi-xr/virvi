@@ -61,7 +61,7 @@ describe('HUD contrast (LIV-42)', () => {
   })
 
   it('no HUD text smaller than 10', () => {
-    for (const file of ['DclHUDRenderer.tsx', 'hud/EditModeBar.tsx', 'beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'consent/ConsentOverlay.tsx', 'notice/NoticeCard.tsx']) {
+    for (const file of ['DclHUDRenderer.tsx', 'hud/EditModeBar.tsx', 'beat/BeatOverlay.tsx', 'giveaway/GiveawayOverlay.tsx', 'raffle/RaffleOverlay.tsx', 'open-mic/OpenMicOverlay.tsx', 'consent/ConsentOverlay.tsx', 'notice/NoticeCard.tsx']) {
       const small = [...src(file).matchAll(/fontSize=\{(\d+)\}|_FONT = (\d+)/g)].map((m) => Number(m[1] ?? m[2])).filter((n) => n < 10)
       expect(small, file).toEqual([])
     }

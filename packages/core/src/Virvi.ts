@@ -489,6 +489,11 @@ export class Virvi {
       this.events.emit('raffle_changed', (message as { raffle?: PublicRaffle | null } | null)?.raffle ?? null)
     })
 
+    // Open Mic (LIV-288): sent on join and every session/slot/timer/cue change
+    this.colyseus.onMessage('open_mic_changed', (message: unknown) => {
+      this.events.emit('open_mic_changed', (message as { openMic?: import('@virvixr/shared').PublicOpenMicSnapshot | null } | null)?.openMic ?? null)
+    })
+
     // BEATs (LIV-11): sent once on join, so guests (no REST) learn the scene has a BEAT
     this.colyseus.onMessage('beat_available', (message: unknown) => {
       this.events.emit('beat_available', (message as { beat?: AvailableBeat | null } | null)?.beat ?? null)
@@ -686,6 +691,15 @@ export class Virvi {
     return () => this.events.off('raffle_changed', handler)
   }
 
+  /** The scene's active/upcoming Open Mic changed (or ended: null). Also sent on join; returns an unsubscribe. */
+  onOpenMicChanged(listener: (openMic: import('@virvixr/shared').PublicOpenMicSnapshot | null) => void): () => void {
+    const handler = (o: import('@virvixr/shared').PublicOpenMicSnapshot | null) => {
+      try { listener(o) } catch { /* swallow */ }
+    }
+    this.events.on('open_mic_changed', handler)
+    return () => this.events.off('open_mic_changed', handler)
+  }
+
   /** The scene's BEAT (name and test flag) or null, sent once on join when BEATs are on. Returns an unsubscribe. */
   onBeatAvailable(listener: (beat: AvailableBeat | null) => void): () => void {
     const handler = (b: AvailableBeat | null) => {
@@ -854,6 +868,22 @@ export class Virvi {
   giveawayCheckIn(giveawayId: string) { return this.http.giveawayCheckIn(this.requireSceneId(), giveawayId) }
   claimGiveaway(giveawayId: string) { return this.http.claimGiveaway(this.requireSceneId(), giveawayId) }
   stopGiveaway(giveawayId: string) { return this.http.stopGiveaway(this.requireSceneId(), giveawayId) }
+
+  // Open Mic (LIV-288), on the connected scene
+  getActiveOpenMic() { return this.http.getActiveOpenMic(this.requireSceneId()) }
+  listOpenMic() { return this.http.listSceneOpenMic(this.requireSceneId()) }
+  createOpenMicSeries(body: Record<string, unknown>) { return this.http.createOpenMicSeries(this.requireSceneId(), body) }
+  getOpenMicConsole(sessionId: string) { return this.http.getOpenMicConsole(sessionId) }
+  getOpenMicBackstage(sessionId: string) { return this.http.getOpenMicBackstage(sessionId) }
+  signUpOpenMic(sessionId: string, body: { stageName: string; setTitle?: string; requestedMinutes?: number }) { return this.http.signUpOpenMic(sessionId, body) }
+  cancelOpenMicSlot(sessionId: string) { return this.http.cancelOpenMicSlot(sessionId) }
+  setOpenMicSessionStatus(sessionId: string, status: string) { return this.http.setOpenMicSessionStatus(sessionId, status) }
+  openMicSoundcheck(sessionId: string, slotId: string, body: { passed?: boolean; moveOnDeck?: boolean }) { return this.http.openMicSoundcheck(sessionId, slotId, body) }
+  openMicGoLive(sessionId: string, slotId: string) { return this.http.openMicGoLive(sessionId, slotId) }
+  openMicSlotStatus(sessionId: string, slotId: string, body: { status?: string; approved?: boolean }) { return this.http.openMicSlotStatus(sessionId, slotId, body) }
+  openMicReorder(sessionId: string, slotIds: string[]) { return this.http.openMicReorder(sessionId, slotIds) }
+  openMicTimer(sessionId: string, action: 'extend' | 'pause' | 'resume' | 'end_set', minutes?: number) { return this.http.openMicTimer(sessionId, action, minutes) }
+  openMicSendMessage(sessionId: string, body: { slotId?: string | null; kind?: 'chat' | 'cue'; cueCode?: string; body?: string }) { return this.http.openMicSendMessage(sessionId, body) }
 
   private requireSceneId(): string {
     const id = this._sceneId ?? this.binding?.sceneId

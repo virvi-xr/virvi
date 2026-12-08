@@ -559,4 +559,106 @@ export class VirviHttpClient {
       body: JSON.stringify(data),
     })
   }
+
+  // ── Open Mic (LIV-288 HUD integration) ──────────────────────────────────
+
+  /** Active or upcoming public Open Mic snapshot for a scene (no auth required). */
+  async getActiveOpenMic(sceneId: string): Promise<{ openMic: import('@virvixr/shared').PublicOpenMicSnapshot | null }> {
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic/active`)
+  }
+
+  /** Crew list of series, sessions and video screens for a scene. */
+  async listSceneOpenMic(sceneId: string): Promise<{ series: any[]; sessions: any[]; videoScreens: Array<{ id: string; name: string }> }> {
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic`)
+  }
+
+  /** Create a one-off or recurring Open Mic series from the HUD. */
+  async createOpenMicSeries(sceneId: string, body: Record<string, unknown>): Promise<{ series: any; sessions: any[] }> {
+    return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic/series`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Full crew console (all slots, preview URLs, ingest status, messages). */
+  async getOpenMicConsole(sessionId: string): Promise<import('@virvixr/shared').OpenMicConsoleSnapshot> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`)
+  }
+
+  /** Performer backstage pass (own slot, stream key, countdown, scoped messages). */
+  async getOpenMicBackstage(sessionId: string): Promise<import('@virvixr/shared').OpenMicBackstageSnapshot> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/backstage`)
+  }
+
+  /** Self-service performer sign-up for an Open Mic session. */
+  async signUpOpenMic(sessionId: string, body: { stageName: string; setTitle?: string; requestedMinutes?: number }): Promise<{ slot: any }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/signup`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Drop caller's own slot (auto-promotes next waitlist performer). */
+  async cancelOpenMicSlot(sessionId: string): Promise<{ cancelled: boolean; promotedSlotId: string | null }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot`, { method: 'DELETE' })
+  }
+
+  /** Crew: change session phase (scheduled -> soundcheck -> live -> ended). */
+  async setOpenMicSessionStatus(sessionId: string, status: string): Promise<{ session: any }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    })
+  }
+
+  /** Crew: toggle soundcheck passed and/or move performer on deck (mints RTMP key). */
+  async openMicSoundcheck(sessionId: string, slotId: string, body: { passed?: boolean; moveOnDeck?: boolean }): Promise<{ slot: any }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/soundcheck`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Crew: cut performer live to stage & start server-synced countdown. */
+  async openMicGoLive(sessionId: string, slotId: string): Promise<{ slot: any; serverNow: string }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/go-live`, {
+      method: 'POST',
+      body: '{}',
+    })
+  }
+
+  /** Crew: update slot status (skip / completed / queued / waitlist / on_deck) or approval. */
+  async openMicSlotStatus(sessionId: string, slotId: string, body: { status?: string; approved?: boolean }): Promise<{ slot: any }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
+
+  /** Crew: reorder lineup slot positions. */
+  async openMicReorder(sessionId: string, slotIds: string[]): Promise<{ ok: boolean }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({ slotIds }),
+    })
+  }
+
+  /** Crew: control live countdown timer (extend, pause, resume, end_set). */
+  async openMicTimer(sessionId: string, action: 'extend' | 'pause' | 'resume' | 'end_set', minutes?: number): Promise<any> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/timer`, {
+      method: 'POST',
+      body: JSON.stringify(action === 'extend' ? { action, minutes: minutes ?? 2 } : { action }),
+    })
+  }
+
+  /** Crew or performer: send backstage chat or 1-click crew cue. */
+  async openMicSendMessage(
+    sessionId: string,
+    body: { slotId?: string | null; kind?: 'chat' | 'cue'; cueCode?: string; body?: string },
+  ): Promise<{ message: any }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  }
 }

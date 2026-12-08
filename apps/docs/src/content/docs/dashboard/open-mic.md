@@ -31,3 +31,13 @@ Venue crew with the **`sound`**, **`vj`**, **`lighting`**, **`cohost`**, or **`h
 - **Soundcheck & On-Deck** — monitor live ingest status (`offline`, `testing`, `live`), mark performers **Soundcheck Passed ✓**, reorder the lineup, or skip no-shows.
 - **1-Click Stage Cues & Backstage Chat** — send quick visual cues (*Audio looks good*, *Mic is hot / turn down*, *Audio is quiet / turn up*, *You're up next*, *2 minutes left*, *Wrap up*) or direct messages to individual performers or the entire greenroom. Direct messages stay private between crew and that performer.
 - **Cut to Stage & Live Countdown** — clicking **Cut to Stage** starts a server-clock-aligned countdown timer visible in both the Crew Console and the performer's Backstage confidence monitor (turning amber at 2:00 remaining and red at 0:30). Crew can extend (`+2m` / `+5m`), pause/resume for technical hiccups, or end the set cleanly.
+
+## Running Open Mic from the In-World HUDs
+
+You can run the entire Open Mic workflow without leaving your virtual world:
+
+- **Decentraland HUD (`Mic` tab & Visitor/Performer Card):**
+  - Hosts, co-hosts, and editors get a **Mic** tab in the Virvi HUD to quick-start a 2-hour Open Mic session on the spot, switch session phases (**Soundcheck**, **Go Live**, **End Show**), monitor the live countdown with `+2m`/`+5m`/`Pause`/`Resume`/`End Set`, mark performers **SC OK**, **Cut Live**, reorder or skip lineup slots, and send 1-click crew cues or backstage chat.
+  - Visitors and performers in the scene automatically see the collapsible **Open Mic** card on the right side of the screen whenever a session is in soundcheck or live: showing who is on stage with a live countdown, who is up next, an inline **Sign up to perform** form, and a **Backstage & Cues** view to read crew cues, reply to crew, open their private OBS stream key link, or drop their slot.
+- **Hyperfy HUD (`Open Mic` panel):**
+  - Admins and builders linked to Virvi get an **Open Mic** panel in the top bar with quick-start, session phase controls, live countdown & timer actions, lineup approval/soundcheck/cut-live/reorder/skip controls, 1-click crew cues, and backstage chat via `/virvi <message>` in Hyperfy chat while the Open Mic panel is open.

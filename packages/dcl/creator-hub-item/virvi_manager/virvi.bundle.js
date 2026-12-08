@@ -303,6 +303,7 @@ var require_enums = __commonJS({
       HUDPanelType11["ROLES"] = "roles";
       HUDPanelType11["RAFFLE"] = "raffle";
       HUDPanelType11["WIDGETS"] = "widgets";
+      HUDPanelType11["OPEN_MIC"] = "open_mic";
     })(HUDPanelType10 || (exports.HUDPanelType = HUDPanelType10 = {}));
   }
 });
@@ -1776,7 +1777,7 @@ var require_hud_protocol = __commonJS({
     exports.REDEPLOY_REQUIRED = "redeploy_required";
     exports.HUD_VERSION_HEADER = "x-virvi-hud-version";
     exports.DCL_HUD_VERSION = "2.25.1";
-    exports.DCL_HUD_LATEST = "2.25.0";
+    exports.DCL_HUD_LATEST = "2.25.1";
     function parseHudVersion(v) {
       if (typeof v !== "string")
         return null;
@@ -3678,6 +3679,7 @@ var require_open_mic = __commonJS({
     exports.isOpenMicSessionStatus = isOpenMicSessionStatus;
     exports.isOpenMicSlotStatus = isOpenMicSlotStatus;
     exports.findOpenMicCue = findOpenMicCue;
+    exports.formatOpenMicCountdown = formatOpenMicCountdown3;
     exports.OPEN_MIC_FREQUENCIES = ["once", "weekly", "biweekly", "monthly"];
     exports.OPEN_MIC_SESSION_STATUSES = ["scheduled", "soundcheck", "live", "ended", "cancelled"];
     exports.OPEN_MIC_SLOT_STATUSES = [
@@ -3724,6 +3726,62 @@ var require_open_mic = __commonJS({
       if (typeof code !== "string")
         return null;
       return exports.OPEN_MIC_CUES.find((c) => c.code === code) ?? null;
+    }
+    var ISO_UTC_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/;
+    function parseOpenMicIsoMs(iso) {
+      const m = ISO_UTC_RE.exec(iso.trim());
+      if (!m)
+        return NaN;
+      const y = Number(m[1]);
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      const h = Number(m[4]);
+      const mi = Number(m[5]);
+      const sec = Number(m[6]);
+      const ms = m[7] ? Number(m[7].slice(0, 3).padEnd(3, "0")) : 0;
+      if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59)
+        return NaN;
+      const yy = mo <= 2 ? y - 1 : y;
+      const era = Math.floor(yy / 400);
+      const yoe = yy - era * 400;
+      const doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+      const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+      const days = era * 146097 + doe - 719468;
+      let total = days * 864e5 + ((h * 60 + mi) * 60 + sec) * 1e3 + ms;
+      if (m[8]) {
+        const sign = m[8] === "+" ? 1 : -1;
+        total -= sign * (Number(m[9]) * 60 + Number(m[10])) * 6e4;
+      }
+      return total;
+    }
+    function formatOpenMicCountdown3(liveEndsAt, pausedRemainingSeconds, nowMs) {
+      if (typeof pausedRemainingSeconds === "number" && Number.isFinite(pausedRemainingSeconds)) {
+        const secs = Math.max(0, Math.round(pausedRemainingSeconds));
+        const mm2 = String(Math.floor(secs / 60)).padStart(2, "0");
+        const ss2 = String(secs % 60).padStart(2, "0");
+        return {
+          remainingSeconds: secs,
+          label: `${mm2}:${ss2} PAUSED`,
+          paused: true,
+          urgency: secs <= 30 ? "urgent" : secs <= 120 ? "warning" : "normal"
+        };
+      }
+      if (!liveEndsAt)
+        return null;
+      const endMs = parseOpenMicIsoMs(liveEndsAt);
+      if (Number.isNaN(endMs))
+        return null;
+      const raw = Math.ceil((endMs - nowMs) / 1e3);
+      const overtime = raw < 0;
+      const abs = Math.abs(raw);
+      const mm = String(Math.floor(abs / 60)).padStart(2, "0");
+      const ss = String(abs % 60).padStart(2, "0");
+      return {
+        remainingSeconds: raw,
+        label: overtime ? `+${mm}:${ss} OVER` : `${mm}:${ss}`,
+        paused: false,
+        urgency: overtime ? "overtime" : raw <= 30 ? "urgent" : raw <= 120 ? "warning" : "normal"
+      };
     }
   }
 });
@@ -4461,6 +4519,90 @@ var require_http = __commonJS({
         return this._fetch(`/api/instances/${encodeURIComponent(instanceId)}`, {
           method: "PUT",
           body: JSON.stringify(data)
+        });
+      }
+      // ── Open Mic (LIV-288 HUD integration) ──────────────────────────────────
+      /** Active or upcoming public Open Mic snapshot for a scene (no auth required). */
+      async getActiveOpenMic(sceneId) {
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic/active`);
+      }
+      /** Crew list of series, sessions and video screens for a scene. */
+      async listSceneOpenMic(sceneId) {
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic`);
+      }
+      /** Create a one-off or recurring Open Mic series from the HUD. */
+      async createOpenMicSeries(sceneId, body) {
+        return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic/series`, {
+          method: "POST",
+          body: JSON.stringify(body)
+        });
+      }
+      /** Full crew console (all slots, preview URLs, ingest status, messages). */
+      async getOpenMicConsole(sessionId) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`);
+      }
+      /** Performer backstage pass (own slot, stream key, countdown, scoped messages). */
+      async getOpenMicBackstage(sessionId) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/backstage`);
+      }
+      /** Self-service performer sign-up for an Open Mic session. */
+      async signUpOpenMic(sessionId, body) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/signup`, {
+          method: "POST",
+          body: JSON.stringify(body)
+        });
+      }
+      /** Drop caller's own slot (auto-promotes next waitlist performer). */
+      async cancelOpenMicSlot(sessionId) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot`, { method: "DELETE" });
+      }
+      /** Crew: change session phase (scheduled -> soundcheck -> live -> ended). */
+      async setOpenMicSessionStatus(sessionId, status) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, {
+          method: "POST",
+          body: JSON.stringify({ status })
+        });
+      }
+      /** Crew: toggle soundcheck passed and/or move performer on deck (mints RTMP key). */
+      async openMicSoundcheck(sessionId, slotId, body) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/soundcheck`, {
+          method: "POST",
+          body: JSON.stringify(body)
+        });
+      }
+      /** Crew: cut performer live to stage & start server-synced countdown. */
+      async openMicGoLive(sessionId, slotId) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/go-live`, {
+          method: "POST",
+          body: "{}"
+        });
+      }
+      /** Crew: update slot status (skip / completed / queued / waitlist / on_deck) or approval. */
+      async openMicSlotStatus(sessionId, slotId, body) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/slots/${encodeURIComponent(slotId)}/status`, {
+          method: "POST",
+          body: JSON.stringify(body)
+        });
+      }
+      /** Crew: reorder lineup slot positions. */
+      async openMicReorder(sessionId, slotIds) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/reorder`, {
+          method: "POST",
+          body: JSON.stringify({ slotIds })
+        });
+      }
+      /** Crew: control live countdown timer (extend, pause, resume, end_set). */
+      async openMicTimer(sessionId, action, minutes2) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/timer`, {
+          method: "POST",
+          body: JSON.stringify(action === "extend" ? { action, minutes: minutes2 ?? 2 } : { action })
+        });
+      }
+      /** Crew or performer: send backstage chat or 1-click crew cue. */
+      async openMicSendMessage(sessionId, body) {
+        return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/messages`, {
+          method: "POST",
+          body: JSON.stringify(body)
         });
       }
     };
@@ -14091,6 +14233,9 @@ var require_Virvi = __commonJS({
         this.colyseus.onMessage("raffle_changed", (message) => {
           this.events.emit("raffle_changed", message?.raffle ?? null);
         });
+        this.colyseus.onMessage("open_mic_changed", (message) => {
+          this.events.emit("open_mic_changed", message?.openMic ?? null);
+        });
         this.colyseus.onMessage("beat_available", (message) => {
           this.events.emit("beat_available", message?.beat ?? null);
         });
@@ -14285,6 +14430,17 @@ var require_Virvi = __commonJS({
         };
         this.events.on("raffle_changed", handler);
         return () => this.events.off("raffle_changed", handler);
+      }
+      /** The scene's active/upcoming Open Mic changed (or ended: null). Also sent on join; returns an unsubscribe. */
+      onOpenMicChanged(listener) {
+        const handler = (o) => {
+          try {
+            listener(o);
+          } catch {
+          }
+        };
+        this.events.on("open_mic_changed", handler);
+        return () => this.events.off("open_mic_changed", handler);
       }
       /** The scene's BEAT (name and test flag) or null, sent once on join when BEATs are on. Returns an unsubscribe. */
       onBeatAvailable(listener) {
@@ -14499,6 +14655,49 @@ var require_Virvi = __commonJS({
       }
       stopGiveaway(giveawayId) {
         return this.http.stopGiveaway(this.requireSceneId(), giveawayId);
+      }
+      // Open Mic (LIV-288), on the connected scene
+      getActiveOpenMic() {
+        return this.http.getActiveOpenMic(this.requireSceneId());
+      }
+      listOpenMic() {
+        return this.http.listSceneOpenMic(this.requireSceneId());
+      }
+      createOpenMicSeries(body) {
+        return this.http.createOpenMicSeries(this.requireSceneId(), body);
+      }
+      getOpenMicConsole(sessionId) {
+        return this.http.getOpenMicConsole(sessionId);
+      }
+      getOpenMicBackstage(sessionId) {
+        return this.http.getOpenMicBackstage(sessionId);
+      }
+      signUpOpenMic(sessionId, body) {
+        return this.http.signUpOpenMic(sessionId, body);
+      }
+      cancelOpenMicSlot(sessionId) {
+        return this.http.cancelOpenMicSlot(sessionId);
+      }
+      setOpenMicSessionStatus(sessionId, status) {
+        return this.http.setOpenMicSessionStatus(sessionId, status);
+      }
+      openMicSoundcheck(sessionId, slotId, body) {
+        return this.http.openMicSoundcheck(sessionId, slotId, body);
+      }
+      openMicGoLive(sessionId, slotId) {
+        return this.http.openMicGoLive(sessionId, slotId);
+      }
+      openMicSlotStatus(sessionId, slotId, body) {
+        return this.http.openMicSlotStatus(sessionId, slotId, body);
+      }
+      openMicReorder(sessionId, slotIds) {
+        return this.http.openMicReorder(sessionId, slotIds);
+      }
+      openMicTimer(sessionId, action, minutes2) {
+        return this.http.openMicTimer(sessionId, action, minutes2);
+      }
+      openMicSendMessage(sessionId, body) {
+        return this.http.openMicSendMessage(sessionId, body);
       }
       requireSceneId() {
         const id = this._sceneId ?? this.binding?.sceneId;
@@ -17449,7 +17648,7 @@ function clickFromDraft(d) {
 var clickLabel = (c) => `On click: ${(0, import_shared17.describeClick)(c)}`;
 
 // ../adapter-dcl/dist/DclHUDRenderer.js
-var import_shared22 = __toESM(require_dist());
+var import_shared23 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/showings.js
 var DELAY_STEP_MINUTES = 5;
@@ -17568,7 +17767,7 @@ function withFallbacks(properties, ids) {
 }
 
 // ../adapter-dcl/dist/DclHUDRenderer.js
-var import_shared23 = __toESM(require_dist());
+var import_shared24 = __toESM(require_dist());
 import { Color4 as Color45 } from "@dcl/sdk/math";
 import { engine as engine6 } from "@dcl/sdk/ecs";
 
@@ -17895,6 +18094,89 @@ function raffleHostError(err, opts = {}) {
 }
 var STATUS_LABEL = { draft: "Draft", open: "Open", drawn: "Drawn", closed: "Closed", cancelled: "Cancelled" };
 
+// ../adapter-dcl/dist/open-mic/host.js
+var import_shared22 = __toESM(require_dist());
+var SESSION_STATUS_LABEL = {
+  scheduled: "Scheduled",
+  soundcheck: "Soundcheck",
+  live: "Live",
+  ended: "Ended",
+  cancelled: "Cancelled"
+};
+var SLOT_STATUS_LABEL = {
+  queued: "Queued",
+  waitlist: "Waitlist",
+  on_deck: "On Deck",
+  live: "LIVE",
+  completed: "Done",
+  skipped: "Skipped",
+  cancelled: "Cancelled"
+};
+var INGEST_LABEL = {
+  offline: "OFF",
+  testing: "TEST",
+  live: "LIVE"
+};
+var COMPACT_CUE_LABELS = {
+  audio_good: "Audio OK",
+  mic_hot: "Mic Hot",
+  audio_low: "Audio Low",
+  up_next: "Up Next",
+  two_min_left: "2m Left",
+  wrap_up: "Wrap Up"
+};
+var HUD_CUES = import_shared22.OPEN_MIC_CUES.map((c) => ({
+  code: c.code,
+  label: COMPACT_CUE_LABELS[c.code] ?? c.label,
+  severity: c.severity
+}));
+function pickActiveOpenMicSession(sessions) {
+  if (!sessions.length)
+    return null;
+  return sessions.find((s) => s.status === "live") ?? sessions.find((s) => s.status === "soundcheck") ?? sessions.find((s) => s.status === "scheduled") ?? sessions[0] ?? null;
+}
+function moveSlotInLineup(slots, slotId, delta) {
+  const movable = slots.filter((s) => s.status === "queued" || s.status === "on_deck" || s.status === "waitlist");
+  const idx = movable.findIndex((s) => s.id === slotId);
+  if (idx < 0)
+    return null;
+  const next = idx + delta;
+  if (next < 0 || next >= movable.length)
+    return null;
+  const copy = movable.map((s) => s.id);
+  const tmp = copy[idx];
+  copy[idx] = copy[next];
+  copy[next] = tmp;
+  return copy;
+}
+function serverClockOffset(serverNowIso, localNowMs) {
+  if (!serverNowIso)
+    return 0;
+  const parsed = Date.parse(serverNowIso);
+  return Number.isNaN(parsed) ? 0 : parsed - localNowMs;
+}
+function consoleLiveCountdown(consoleData, clockOffsetMs, localNowMs) {
+  if (!consoleData)
+    return null;
+  const live = consoleData.slots.find((s) => s.status === "live");
+  if (!live)
+    return null;
+  const cd = (0, import_shared22.formatOpenMicCountdown)(live.liveEndsAt, live.pausedRemainingSeconds, localNowMs + clockOffsetMs);
+  if (!cd)
+    return null;
+  return { slot: live, countdown: cd };
+}
+function openMicHostError(err, opts) {
+  if (!opts.connected)
+    return "Disconnected from Virvi \u2014 try again once reconnected.";
+  const msg = err?.body?.message ?? err?.message ?? "";
+  if (/403|forbidden|crew_required/i.test(msg))
+    return "Stage crew or host permission is required.";
+  if (/401|unauthorized|expired/i.test(msg))
+    return "Session expired \u2014 re-open the HUD to sign in again.";
+  return msg ? msg.slice(0, 120) : "Open Mic action failed. Try refreshing.";
+}
+
 // ../adapter-dcl/dist/hud/visibility.js
 var visible = true;
 function setHudVisible(v) {
@@ -17999,7 +18281,19 @@ var state2 = {
   showingsNote: null,
   raffle: null,
   raffleLoaded: false,
-  raffleBusy: false
+  raffleBusy: false,
+  openMicSessions: [],
+  openMicConsole: null,
+  openMicLoaded: false,
+  openMicBusy: false,
+  openMicClockOffsetMs: 0,
+  openMicTickMs: Date.now(),
+  openMicCueTargetSlotId: null,
+  openMicChatDraft: "",
+  openMicCreating: false,
+  openMicCreateTitle: "Open Mic Night",
+  openMicCreateMaxMin: 10,
+  openMicError: null
 };
 var overlays = [];
 var onPanelAction = null;
@@ -18363,21 +18657,22 @@ function ConnectedBanner() {
 var ACTION_STATS = "__stats";
 function NavBar() {
   const panels = [
-    { type: import_shared23.HUDPanelType.SCENE_LAYOUT, label: "Layout" },
+    { type: import_shared24.HUDPanelType.SCENE_LAYOUT, label: "Layout" },
     // The Scene Library panel (the scene's models and images): "Scene Library" doesn't fit a tab once there are eight
-    { type: import_shared23.HUDPanelType.ASSET_BROWSER, label: "Library" },
-    { type: import_shared23.HUDPanelType.EVENT_CONTROL, label: "Events" },
-    { type: import_shared23.HUDPanelType.STREAM_CONTROL, label: "Stream" },
-    { type: import_shared23.HUDPanelType.WORLD_STATUS, label: "Worlds" },
-    { type: import_shared23.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
+    { type: import_shared24.HUDPanelType.ASSET_BROWSER, label: "Library" },
+    { type: import_shared24.HUDPanelType.EVENT_CONTROL, label: "Events" },
+    { type: import_shared24.HUDPanelType.STREAM_CONTROL, label: "Stream" },
+    { type: import_shared24.HUDPanelType.WORLD_STATUS, label: "Worlds" },
+    { type: import_shared24.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
   ];
   const hasRoles = state2.sceneRole === "host" || state2.sceneRole === "cohost";
   const tabs = [
     ...panels,
-    ...hasRoles ? [{ type: import_shared23.HUDPanelType.ROLES, label: "Roles" }] : [],
-    ...canEditAll() ? [{ type: import_shared23.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
+    ...hasRoles ? [{ type: import_shared24.HUDPanelType.ROLES, label: "Roles" }] : [],
+    ...canEditAll() ? [{ type: import_shared24.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
+    ...canEditAll() ? [{ type: import_shared24.HUDPanelType.OPEN_MIC, label: "Mic" }] : [],
     // Only in scenes that have widgets: most don't
-    ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared23.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
+    ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared24.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
     // The HUD only renders the NavBar for connected role holders, so every role gets Stats
     { type: ACTION_STATS, label: "Stats" }
   ];
@@ -18404,29 +18699,33 @@ function NavBar() {
         state2.confirmDelete = null;
         state2.confirmClear = null;
         state2.editMessage = null;
-        if (p.type === import_shared23.HUDPanelType.ROLES) {
+        if (p.type === import_shared24.HUDPanelType.ROLES) {
           state2.confirmTransfer = null;
           if (opened)
             onSceneAction?.("roles_refresh");
-        } else if (p.type === import_shared23.HUDPanelType.SCENE_LAYOUT) {
+        } else if (p.type === import_shared24.HUDPanelType.SCENE_LAYOUT) {
           if (opened)
             onSceneAction?.("layout_refresh");
-        } else if (p.type === import_shared23.HUDPanelType.ASSET_BROWSER) {
+        } else if (p.type === import_shared24.HUDPanelType.ASSET_BROWSER) {
           if (opened && canEdit())
             onSceneAction?.("media_refresh");
-        } else if (p.type === import_shared23.HUDPanelType.STREAM_CONTROL) {
+        } else if (p.type === import_shared24.HUDPanelType.STREAM_CONTROL) {
           state2.streamPicking = null;
           state2.showingsFor = null;
           state2.offImagePicking = null;
           if (opened && canEditAll())
             onSceneAction?.("streams_refresh");
-        } else if (p.type === import_shared23.HUDPanelType.WIDGETS) {
+        } else if (p.type === import_shared24.HUDPanelType.WIDGETS) {
           state2.widgetsError = null;
           state2.widgetDrafts = {};
-        } else if (p.type === import_shared23.HUDPanelType.RAFFLE) {
+        } else if (p.type === import_shared24.HUDPanelType.RAFFLE) {
           if (opened)
             onSceneAction?.("raffle_refresh");
-        } else if (p.type === import_shared23.HUDPanelType.EVENT_CONTROL) {
+        } else if (p.type === import_shared24.HUDPanelType.OPEN_MIC) {
+          state2.openMicError = null;
+          if (opened)
+            onSceneAction?.("open_mic_refresh");
+        } else if (p.type === import_shared24.HUDPanelType.EVENT_CONTROL) {
           state2.presetConfirm = null;
           state2.presetDraft = null;
           if (opened && canEditAll())
@@ -18611,13 +18910,13 @@ function FrameEditor() {
     d.enabled && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column" } },
-      ReactEcs4.createElement(Label3, { value: import_shared22.FRAME_STYLE_HINTS[d.style], fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
+      ReactEcs4.createElement(Label3, { value: import_shared23.FRAME_STYLE_HINTS[d.style], fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center", margin: { top: 2, bottom: 4 } } },
         ReactEcs4.createElement(Label3, { value: "Colour", fontSize: 10, color: C2.textDim, uiTransform: { width: 44 } }),
-        import_shared22.FRAME_SWATCHES.map((s) => {
-          const c = (0, import_shared22.frameColorRgb)(s.color);
+        import_shared23.FRAME_SWATCHES.map((s) => {
+          const c = (0, import_shared23.frameColorRgb)(s.color);
           const on = d.color === s.color;
           return ReactEcs4.createElement(
             UiEntity4,
@@ -18626,7 +18925,7 @@ function FrameEditor() {
           );
         })
       ),
-      !import_shared22.FRAME_SWATCHES.some((s) => s.color === d.color) && ReactEcs4.createElement(Label3, { value: `Colour ${d.color} (set on the dashboard)`, fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
+      !import_shared23.FRAME_SWATCHES.some((s) => s.color === d.color) && ReactEcs4.createElement(Label3, { value: `Colour ${d.color} (set on the dashboard)`, fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
@@ -18897,7 +19196,7 @@ function BudgetMeter({ usage, limits }) {
   );
 }
 function EventControlPanel2() {
-  const panelState = state2.panelStates.get(import_shared23.HUDPanelType.EVENT_CONTROL);
+  const panelState = state2.panelStates.get(import_shared24.HUDPanelType.EVENT_CONTROL);
   const events = panelState?.events || [];
   return ReactEcs4.createElement(
     UiEntity4,
@@ -19148,9 +19447,9 @@ function StreamControlPanel2() {
         state2.streamPicking === screen2.id && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
-          ReactEcs4.createElement(Button, { label: DCL_STREAM_LABEL, width: 240, height: 24, fontSize: 10, color: (0, import_shared22.isDclStream)(screen2.liveSrc) ? C2.accent : void 0, onPress: () => {
+          ReactEcs4.createElement(Button, { label: DCL_STREAM_LABEL, width: 240, height: 24, fontSize: 10, color: (0, import_shared23.isDclStream)(screen2.liveSrc) ? C2.accent : void 0, onPress: () => {
             if (!busy)
-              onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: import_shared22.DCL_STREAM_CHOICE });
+              onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: import_shared23.DCL_STREAM_CHOICE });
           } }),
           state2.streams.length === 0 ? ReactEcs4.createElement(Label3, { value: "No Virvi streams yet: set one up on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }) : state2.streams.map((st) => ReactEcs4.createElement(Button, { key: st.id, label: streamOptionLabel(st), width: 240, height: 24, fontSize: 10, color: st.hlsPlaylistUrl === screen2.liveSrc ? C2.accent : void 0, onPress: () => {
             if (!busy)
@@ -19218,11 +19517,11 @@ function setWidget(w, value) {
 function WidgetControl({ w }) {
   const busy = state2.widgetBusy;
   switch (w.type) {
-    case import_shared23.WidgetControlType.TOGGLE:
+    case import_shared24.WidgetControlType.TOGGLE:
       return ReactEcs4.createElement(Button, { label: w.value ? "Turn off" : "Turn on", color: w.value ? C2.danger : C2.success, width: 90, height: 24, fontSize: 10, onPress: () => setWidget(w, !w.value) });
-    case import_shared23.WidgetControlType.TRIGGER:
+    case import_shared24.WidgetControlType.TRIGGER:
       return ReactEcs4.createElement(Button, { label: "Press", color: C2.accent, width: 90, height: 24, fontSize: 10, onPress: () => setWidget(w, Date.now()) });
-    case import_shared23.WidgetControlType.SLIDER: {
+    case import_shared24.WidgetControlType.SLIDER: {
       const v = sliderValue(w.value);
       return ReactEcs4.createElement(UiEntity4, { uiTransform: { flexDirection: "row" } }, [-10, -1, 1, 10].map((d) => ReactEcs4.createElement(Button, { key: d, label: d > 0 ? `+${d}` : String(d), width: 36, height: 24, fontSize: 10, onPress: () => {
         const n = Math.min(100, Math.max(0, v + d));
@@ -19230,9 +19529,9 @@ function WidgetControl({ w }) {
           setWidget(w, n);
       } })));
     }
-    case import_shared23.WidgetControlType.TEXT:
-    case import_shared23.WidgetControlType.DATETIME: {
-      const isDate = w.type === import_shared23.WidgetControlType.DATETIME;
+    case import_shared24.WidgetControlType.TEXT:
+    case import_shared24.WidgetControlType.DATETIME: {
+      const isDate = w.type === import_shared24.WidgetControlType.DATETIME;
       return ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
@@ -19255,7 +19554,7 @@ function WidgetControl({ w }) {
         } })
       );
     }
-    case import_shared23.WidgetControlType.SELECTOR:
+    case import_shared24.WidgetControlType.SELECTOR:
       if (!w.options.length)
         return ReactEcs4.createElement(Label3, { value: "Add its options on the dashboard", fontSize: 10, color: C2.textMuted, uiTransform: { height: 24 } });
       return ReactEcs4.createElement(
@@ -19361,6 +19660,178 @@ function RafflePanel() {
       ),
       state2.raffleBusy && ReactEcs4.createElement(Label3, { value: "One moment\u2026", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } })
     ))
+  );
+}
+function OpenMicPanel() {
+  const c = state2.openMicConsole;
+  const busy = state2.openMicBusy;
+  const act = (action, data) => () => {
+    if (!busy)
+      onSceneAction?.(action, data);
+  };
+  const showCreate = state2.openMicCreating || state2.openMicLoaded && !c;
+  const liveInfo = consoleLiveCountdown(c, state2.openMicClockOffsetMs, state2.openMicTickMs);
+  const lineup = (c?.slots ?? []).filter((s) => s.status === "on_deck" || s.status === "queued" || s.status === "waitlist");
+  const cueTarget = lineup.find((s) => s.id === state2.openMicCueTargetSlotId) ?? (liveInfo?.slot.id === state2.openMicCueTargetSlotId ? liveInfo.slot : null);
+  const messages = (c?.messages ?? []).slice(-6);
+  const sessionIdx = c ? state2.openMicSessions.findIndex((s) => s.id === c.session.id) : -1;
+  return ReactEcs4.createElement(
+    UiEntity4,
+    { uiTransform: { width: "100%", flexDirection: "column" } },
+    ReactEcs4.createElement(PanelHeader, { title: "Open Mic", subtitle: state2.currentSceneName || void 0, onClose: () => {
+      state2.activePanel = null;
+    } }),
+    ReactEcs4.createElement(
+      UiEntity4,
+      { uiTransform: { width: "100%", maxHeight: 428, flexDirection: "column", padding: 8, overflow: "scroll" } },
+      state2.openMicError && ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { width: "100%", padding: 6, margin: { bottom: 6 } }, uiBackground: { color: C2.bgCard } },
+        ReactEcs4.createElement(Label3, { value: state2.openMicError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%" } })
+      ),
+      !state2.openMicLoaded ? ReactEcs4.createElement(Label3, { value: "Loading Open Mic\u2026", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }) : showCreate ? ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { width: "100%", flexDirection: "column", padding: 8 }, uiBackground: { color: C2.bgCard } },
+        ReactEcs4.createElement(Label3, { value: "Start an Open Mic Now", fontSize: 12, color: C2.text, textAlign: "top-left", uiTransform: { width: "100%", height: 20 } }),
+        ReactEcs4.createElement(Label3, { value: "Creates a series & opens a 2-hour session right away.", fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 18, margin: { bottom: 6 } } }),
+        ReactEcs4.createElement(Input2, { value: state2.openMicCreateTitle, placeholder: "Open Mic Night", fontSize: 11, color: C2.text, placeholderColor: C2.textMuted, onChange: (v) => {
+          state2.openMicCreateTitle = v;
+        }, uiTransform: { width: "100%", height: 28, margin: { bottom: 6 } }, uiBackground: { color: C2.bgLight } }),
+        ReactEcs4.createElement(Label3, { value: `Max set length: ${state2.openMicCreateMaxMin} min`, fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 16, margin: { bottom: 4 } } }),
+        ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between", margin: { bottom: 8 } } }, [5, 10, 15, 20].map((m) => ReactEcs4.createElement(Button, { key: m, label: `${m}m`, color: state2.openMicCreateMaxMin === m ? C2.accent : C2.bgHover, width: 72, height: 24, fontSize: 10, onPress: () => {
+          state2.openMicCreateMaxMin = m;
+        } }))),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", height: 28, flexDirection: "row", justifyContent: "space-between" } },
+          ReactEcs4.createElement(Button, { label: busy ? "Starting\u2026" : "Start Open Mic", color: C2.accent, width: c ? 184 : 210, height: 28, fontSize: 11, onPress: act("open_mic_quick_create", { title: state2.openMicCreateTitle, maxSlotMinutes: state2.openMicCreateMaxMin }) }),
+          c ? ReactEcs4.createElement(Button, { label: "Back", width: 116, height: 28, fontSize: 10, onPress: () => {
+            state2.openMicCreating = false;
+          } }) : ReactEcs4.createElement(Button, { label: "Refresh", width: 90, height: 28, fontSize: 10, onPress: act("open_mic_refresh") })
+        )
+      ) : c && ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { width: "100%", flexDirection: "column" } },
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center" } },
+          ReactEcs4.createElement(Label3, { value: plainText(c.session.title), fontSize: 13, color: C2.text, textAlign: "top-left", uiTransform: { width: 210, height: 20 } }),
+          ReactEcs4.createElement(Label3, { value: SESSION_STATUS_LABEL[c.session.status] ?? c.session.status, fontSize: 10, color: c.session.status === "live" ? C2.dangerText : c.session.status === "soundcheck" ? C2.warning : C2.accentText, textAlign: "middle-right", uiTransform: { width: 100, height: 20 } })
+        ),
+        state2.openMicSessions.length > 1 && ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", height: 24, flexDirection: "row", justifyContent: "space-between", alignItems: "center", margin: { top: 2, bottom: 4 } } },
+          ReactEcs4.createElement(Button, { label: "< Prev", width: 68, height: 22, fontSize: 10, onPress: () => {
+            if (busy || state2.openMicSessions.length < 2)
+              return;
+            const nextIdx = sessionIdx <= 0 ? state2.openMicSessions.length - 1 : sessionIdx - 1;
+            onSceneAction?.("open_mic_select_session", { sessionId: state2.openMicSessions[nextIdx].id });
+          } }),
+          ReactEcs4.createElement(Label3, { value: `Session ${sessionIdx >= 0 ? sessionIdx + 1 : 1} of ${state2.openMicSessions.length}`, fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }),
+          ReactEcs4.createElement(Button, { label: "Next >", width: 68, height: 22, fontSize: 10, onPress: () => {
+            if (busy || state2.openMicSessions.length < 2)
+              return;
+            const nextIdx = (sessionIdx + 1) % state2.openMicSessions.length;
+            onSceneAction?.("open_mic_select_session", { sessionId: state2.openMicSessions[nextIdx].id });
+          } })
+        ),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", height: 28, flexDirection: "row", justifyContent: "space-between", margin: { top: 4, bottom: 6 } } },
+          c.session.status === "scheduled" && ReactEcs4.createElement(Button, { label: "Soundcheck", color: C2.warning, textColor: C2.bg, width: 86, height: 26, fontSize: 10, onPress: act("open_mic_session_status", { sessionId: c.session.id, status: "soundcheck" }) }),
+          (c.session.status === "scheduled" || c.session.status === "soundcheck") && ReactEcs4.createElement(Button, { label: "Go Live", color: C2.accent, width: 72, height: 26, fontSize: 10, onPress: act("open_mic_session_status", { sessionId: c.session.id, status: "live" }) }),
+          (c.session.status === "soundcheck" || c.session.status === "live") && ReactEcs4.createElement(Button, { label: "End Show", color: C2.danger, width: 76, height: 26, fontSize: 10, onPress: act("open_mic_session_status", { sessionId: c.session.id, status: "ended" }) }),
+          ReactEcs4.createElement(Button, { label: "Web", width: 48, height: 26, fontSize: 10, onPress: act("open_mic_open_web", { sessionId: c.session.id }) }),
+          ReactEcs4.createElement(Button, { label: "Sync", width: 48, height: 26, fontSize: 10, onPress: act("open_mic_refresh", { sessionId: c.session.id }) }),
+          (c.session.status === "ended" || c.session.status === "cancelled") && ReactEcs4.createElement(Button, { label: "+ New", color: C2.accent, width: 58, height: 26, fontSize: 10, onPress: () => {
+            state2.openMicCreating = true;
+          } })
+        ),
+        liveInfo ? ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", flexDirection: "column", padding: 8, margin: { bottom: 6 } }, uiBackground: { color: C2.bgCard } },
+          ReactEcs4.createElement(
+            UiEntity4,
+            { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center" } },
+            ReactEcs4.createElement(Label3, { value: `LIVE: ${plainText(liveInfo.slot.stageName)}`, fontSize: 12, color: C2.text, textAlign: "top-left", uiTransform: { width: 200, height: 20 } }),
+            ReactEcs4.createElement(Label3, { value: liveInfo.countdown.label, fontSize: 13, color: liveInfo.countdown.urgency === "urgent" || liveInfo.countdown.urgency === "overtime" ? C2.dangerText : liveInfo.countdown.urgency === "warning" ? C2.warning : C2.success, textAlign: "middle-right", uiTransform: { width: 100, height: 20 } })
+          ),
+          liveInfo.slot.setTitle && ReactEcs4.createElement(Label3, { value: plainText(liveInfo.slot.setTitle), fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 16 } }),
+          ReactEcs4.createElement(
+            UiEntity4,
+            { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between", margin: { top: 6 } } },
+            ReactEcs4.createElement(Button, { label: "+2m", width: 54, height: 24, fontSize: 10, onPress: act("open_mic_timer", { sessionId: c.session.id, slotId: liveInfo.slot.id, action: "extend_2m" }) }),
+            ReactEcs4.createElement(Button, { label: "+5m", width: 54, height: 24, fontSize: 10, onPress: act("open_mic_timer", { sessionId: c.session.id, slotId: liveInfo.slot.id, action: "extend_5m" }) }),
+            ReactEcs4.createElement(Button, { label: liveInfo.countdown.paused ? "Resume" : "Pause", color: C2.warning, textColor: C2.bg, width: 72, height: 24, fontSize: 10, onPress: act("open_mic_timer", { sessionId: c.session.id, slotId: liveInfo.slot.id, action: liveInfo.countdown.paused ? "resume" : "pause" }) }),
+            ReactEcs4.createElement(Button, { label: "End Set", color: C2.danger, width: 72, height: 24, fontSize: 10, onPress: act("open_mic_timer", { sessionId: c.session.id, slotId: liveInfo.slot.id, action: "end_now" }) })
+          )
+        ) : ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", padding: 6, margin: { bottom: 6 } }, uiBackground: { color: C2.bgCard } },
+          ReactEcs4.createElement(Label3, { value: "Stage idle \u2014 click Cut Live on any queued performer below.", fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%" } })
+        ),
+        ReactEcs4.createElement(Label3, { value: `Lineup (${lineup.length} waiting)`, fontSize: 11, color: C2.accentText, textAlign: "top-left", uiTransform: { width: "100%", height: 18, margin: { bottom: 2 } } }),
+        lineup.length === 0 ? ReactEcs4.createElement(Label3, { value: "No performers in queue yet. Visitors can sign up via the Open Mic card.", fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 28, margin: { bottom: 6 } } }) : lineup.map((slot, idx) => {
+          const isTarget = state2.openMicCueTargetSlotId === slot.id;
+          const ingest = INGEST_LABEL[slot.ingestStatus] ?? slot.ingestStatus;
+          const statusTxt = SLOT_STATUS_LABEL[slot.status] ?? slot.status;
+          return ReactEcs4.createElement(
+            UiEntity4,
+            { key: slot.id, uiTransform: { width: "100%", flexDirection: "column", padding: 6, margin: { bottom: 4 } }, uiBackground: { color: isTarget ? C2.bgLight : C2.bgCard } },
+            ReactEcs4.createElement(
+              UiEntity4,
+              { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center" } },
+              ReactEcs4.createElement(Label3, { value: `#${slot.position} ${plainText(slot.stageName)} (${slot.requestedMinutes}m)`, fontSize: 11, color: C2.text, textAlign: "top-left", uiTransform: { width: 200, height: 18 } }),
+              ReactEcs4.createElement(Label3, { value: `${statusTxt} \xB7 ${ingest}${slot.soundcheckPassed ? " \xB7 SC OK" : ""}`, fontSize: 10, color: slot.soundcheckPassed ? C2.success : C2.textDim, textAlign: "middle-right", uiTransform: { width: 108, height: 18 } })
+            ),
+            ReactEcs4.createElement(
+              UiEntity4,
+              { uiTransform: { width: "100%", height: 24, flexDirection: "row", justifyContent: "space-between", margin: { top: 4 } } },
+              slot.status === "waitlist" ? ReactEcs4.createElement(Button, { label: "Approve", color: C2.accent, width: 64, height: 22, fontSize: 10, onPress: act("open_mic_slot_status", { sessionId: c.session.id, slotId: slot.id, status: "queued" }) }) : ReactEcs4.createElement(Button, { label: slot.soundcheckPassed ? "SC OK" : "Pass SC", color: slot.soundcheckPassed ? C2.bgHover : C2.warning, textColor: slot.soundcheckPassed ? C2.success : C2.bg, width: 58, height: 22, fontSize: 10, onPress: act("open_mic_soundcheck", { sessionId: c.session.id, slotId: slot.id, passed: !slot.soundcheckPassed }) }),
+              ReactEcs4.createElement(Button, { label: "Cut Live", color: C2.accent, width: 60, height: 22, fontSize: 10, onPress: act("open_mic_go_live", { sessionId: c.session.id, slotId: slot.id }) }),
+              ReactEcs4.createElement(Button, { label: "Up", width: 32, height: 22, fontSize: 10, onPress: () => {
+                if (!busy && idx > 0)
+                  onSceneAction?.("open_mic_reorder", { sessionId: c.session.id, slotId: slot.id, delta: -1 });
+              } }),
+              ReactEcs4.createElement(Button, { label: "Dn", width: 32, height: 22, fontSize: 10, onPress: () => {
+                if (!busy && idx < lineup.length - 1)
+                  onSceneAction?.("open_mic_reorder", { sessionId: c.session.id, slotId: slot.id, delta: 1 });
+              } }),
+              ReactEcs4.createElement(Button, { label: isTarget ? "Target" : "Cue", color: isTarget ? C2.accent : C2.bgHover, width: 46, height: 22, fontSize: 10, onPress: () => {
+                state2.openMicCueTargetSlotId = isTarget ? null : slot.id;
+              } }),
+              ReactEcs4.createElement(Button, { label: "Skip", color: C2.danger, width: 40, height: 22, fontSize: 10, onPress: act("open_mic_slot_status", { sessionId: c.session.id, slotId: slot.id, status: "skipped" }) })
+            )
+          );
+        }),
+        ReactEcs4.createElement(Divider, null),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center", margin: { bottom: 4 } } },
+          ReactEcs4.createElement(Label3, { value: `Cues -> ${cueTarget ? plainText(cueTarget.stageName) : "All Greenroom"}`, fontSize: 11, color: C2.accentText, textAlign: "top-left", uiTransform: { width: 220, height: 18 } }),
+          cueTarget && ReactEcs4.createElement(Button, { label: "All", width: 54, height: 20, fontSize: 10, onPress: () => {
+            state2.openMicCueTargetSlotId = null;
+          } })
+        ),
+        ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", margin: { bottom: 4 } } }, HUD_CUES.slice(0, 3).map((cue) => ReactEcs4.createElement(Button, { key: cue.code, label: cue.label, color: cue.severity === "urgent" ? C2.danger : cue.severity === "warning" ? C2.warning : C2.bgHover, textColor: cue.severity === "warning" ? C2.bg : cue.code === "audio_good" ? C2.success : C2.text, width: 102, height: 24, fontSize: 10, onPress: act("open_mic_cue", { sessionId: c.session.id, cueCode: cue.code, slotId: cueTarget?.id ?? null }) }))),
+        ReactEcs4.createElement(UiEntity4, { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", margin: { bottom: 6 } } }, HUD_CUES.slice(3, 6).map((cue) => ReactEcs4.createElement(Button, { key: cue.code, label: cue.label, color: cue.severity === "urgent" ? C2.danger : cue.severity === "warning" ? C2.warning : C2.bgHover, textColor: cue.severity === "warning" ? C2.bg : C2.text, width: 102, height: 24, fontSize: 10, onPress: act("open_mic_cue", { sessionId: c.session.id, cueCode: cue.code, slotId: cueTarget?.id ?? null }) }))),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", height: 28, flexDirection: "row", justifyContent: "space-between", margin: { bottom: 6 } } },
+          ReactEcs4.createElement(Input2, { value: state2.openMicChatDraft, placeholder: "Backstage message\u2026", fontSize: 10, color: C2.text, placeholderColor: C2.textMuted, onChange: (v) => {
+            state2.openMicChatDraft = v;
+          }, uiTransform: { width: 244, height: 26 }, uiBackground: { color: C2.bgLight } }),
+          ReactEcs4.createElement(Button, { label: "Send", color: C2.accent, width: 66, height: 26, fontSize: 10, onPress: act("open_mic_chat", { sessionId: c.session.id, body: state2.openMicChatDraft, slotId: cueTarget?.id ?? null }) })
+        ),
+        messages.length > 0 && ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { width: "100%", flexDirection: "column", padding: 6 }, uiBackground: { color: C2.bgCard } },
+          ReactEcs4.createElement(Label3, { value: "Backstage Feed", fontSize: 10, color: C2.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 16 } }),
+          messages.map((m) => ReactEcs4.createElement(Label3, { key: m.id, value: `${plainText(m.senderName)}: ${plainText(m.body)}`, fontSize: 10, color: m.kind === "cue" ? C2.warning : C2.text, textAlign: "top-left", uiTransform: { width: "100%", margin: { top: 2 } } }))
+        ),
+        busy && ReactEcs4.createElement(Label3, { value: "Working\u2026", fontSize: 10, color: C2.textDim, uiTransform: { height: 18, margin: { top: 4 } } })
+      )
+    )
   );
 }
 function NotificationsPanel() {
@@ -19472,15 +19943,16 @@ function VirviHUD() {
             ReactEcs4.createElement(NavBar, null),
             ReactEcs4.createElement(UpdateNotice, null),
             ReactEcs4.createElement(SyncNotice, null),
-            state2.activePanel === import_shared23.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
-            state2.activePanel === import_shared23.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
-            state2.activePanel === import_shared23.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
-            state2.activePanel === import_shared23.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
-            state2.activePanel === import_shared23.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
-            state2.activePanel === import_shared23.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
-            state2.activePanel === import_shared23.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
-            state2.activePanel === import_shared23.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
-            state2.activePanel === import_shared23.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
+            state2.activePanel === import_shared24.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
+            state2.activePanel === import_shared24.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
+            state2.activePanel === import_shared24.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
+            state2.activePanel === import_shared24.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
+            state2.activePanel === import_shared24.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
+            state2.activePanel === import_shared24.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
+            state2.activePanel === import_shared24.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
+            state2.activePanel === import_shared24.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
+            state2.activePanel === import_shared24.HUDPanelType.OPEN_MIC && canEditAll() && ReactEcs4.createElement(OpenMicPanel, null),
+            state2.activePanel === import_shared24.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
           );
         }
         return ReactEcs4.createElement(
@@ -19581,11 +20053,11 @@ var DclHUDRenderer = class {
       state2.confirmTransfer = null;
     if (role === "viewer")
       state2.updateNotice = null;
-    if (role !== "host" && role !== "cohost" && state2.activePanel === import_shared23.HUDPanelType.ROLES)
+    if (role !== "host" && role !== "cohost" && state2.activePanel === import_shared24.HUDPanelType.ROLES)
       state2.activePanel = null;
-    if (role === "viewer" && state2.activePanel === import_shared23.HUDPanelType.RAFFLE)
+    if (role === "viewer" && state2.activePanel === import_shared24.HUDPanelType.RAFFLE)
       state2.activePanel = null;
-    if (role === "viewer" && state2.activePanel === import_shared23.HUDPanelType.WIDGETS)
+    if (role === "viewer" && state2.activePanel === import_shared24.HUDPanelType.WIDGETS)
       state2.activePanel = null;
   }
   setUpdateNotice(notice) {
@@ -19648,7 +20120,7 @@ var DclHUDRenderer = class {
   // --- Widgets panel (LIV-158) ---
   setWidgets(widgets) {
     state2.widgets = widgets;
-    if (widgets.length === 0 && state2.activePanel === import_shared23.HUDPanelType.WIDGETS)
+    if (widgets.length === 0 && state2.activePanel === import_shared24.HUDPanelType.WIDGETS)
       state2.activePanel = null;
   }
   setWidgetsError(msg) {
@@ -19806,7 +20278,35 @@ var DclHUDRenderer = class {
     state2.raffleBusy = busy;
   }
   raffleTabOpen() {
-    return state2.activePanel === import_shared23.HUDPanelType.RAFFLE;
+    return state2.activePanel === import_shared24.HUDPanelType.RAFFLE;
+  }
+  // --- Open Mic tab (LIV-288) ---
+  setOpenMic(sessions, consoleData, clockOffsetMs) {
+    state2.openMicSessions = sessions;
+    state2.openMicConsole = consoleData;
+    state2.openMicClockOffsetMs = clockOffsetMs;
+    state2.openMicTickMs = Date.now();
+    state2.openMicLoaded = true;
+    if (consoleData)
+      state2.openMicCreating = false;
+    if (state2.openMicCueTargetSlotId && !consoleData?.slots.some((s) => s.id === state2.openMicCueTargetSlotId)) {
+      state2.openMicCueTargetSlotId = null;
+    }
+  }
+  setOpenMicBusy(busy) {
+    state2.openMicBusy = busy;
+  }
+  setOpenMicError(error) {
+    state2.openMicError = error;
+  }
+  tickOpenMic(nowMs) {
+    state2.openMicTickMs = nowMs;
+  }
+  openMicTabOpen() {
+    return state2.activePanel === import_shared24.HUDPanelType.OPEN_MIC;
+  }
+  clearOpenMicChatDraft() {
+    state2.openMicChatDraft = "";
   }
   /** Draw an overlay (the raffle's, the BEAT card) inside this HUD's tree (one UI root). Adding one twice is a no-op. */
   addOverlay(component) {
@@ -20978,7 +21478,7 @@ import { Color4 as Color410 } from "@dcl/sdk/math";
 import { engine as engine12 } from "@dcl/sdk/ecs";
 
 // ../adapter-dcl/dist/raffle/wheel.js
-var import_shared24 = __toESM(require_dist());
+var import_shared25 = __toESM(require_dist());
 var POINTER_ANGLE = 0;
 var WHEEL_SPIN_MS = 6500;
 var WHEEL_SHOW_MS = 8e3;
@@ -20987,7 +21487,7 @@ var SPIN_TURNS = 5;
 var KEYFRAMES = 32;
 var mod = (a, n) => (a % n + n) % n;
 function wheelSlices(names, more) {
-  const shown = names.slice(0, import_shared24.WHEEL_MAX_NAMES);
+  const shown = names.slice(0, import_shared25.WHEEL_MAX_NAMES);
   const rest = Math.max(0, Math.floor(more)) + (names.length - shown.length);
   const slices = shown.map((label) => ({ label, more: false }));
   return rest > 0 ? [...slices, { label: `+${rest} more`, more: true }] : slices;
@@ -21283,11 +21783,402 @@ function startSceneRaffles(virvi, systems, opts) {
   setRaffleCard(card);
 }
 
-// ../adapter-dcl/dist/beat/connect.js
+// ../adapter-dcl/dist/open-mic/card.js
+function initialOpenMicCard(opts) {
+  return {
+    guest: opts.guest,
+    openMic: null,
+    backstage: null,
+    clockOffsetMs: 0,
+    collapsed: false,
+    view: "summary",
+    busy: false,
+    note: null,
+    noteError: false,
+    stageName: (opts.defaultStageName ?? "").trim().slice(0, 80),
+    setTitle: "",
+    requestedMinutes: 10,
+    replyDraft: "",
+    publicBaseUrl: (opts.publicBaseUrl || "https://virvi.io").replace(/\/+$/, "")
+  };
+}
+function openMicCardVisible(state3) {
+  if (!state3.openMic)
+    return false;
+  const st = state3.openMic.session.status;
+  return st === "live" || st === "soundcheck" || st === "scheduled" && state3.openMic.session.signupOpen;
+}
+function clampMinutes(val, openMic) {
+  const min = openMic?.session.minSetMinutes ?? 3;
+  const max = openMic?.session.maxSetMinutes ?? 15;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+function openMicCardReducer(state3, event) {
+  switch (event.type) {
+    case "snapshot": {
+      const next = event.openMic;
+      const serverMs = next?.serverNow ? Date.parse(next.serverNow) : NaN;
+      const clockOffsetMs = Number.isNaN(serverMs) ? state3.clockOffsetMs : serverMs - event.nowMs;
+      const sessionChanged = next?.session.id !== state3.openMic?.session.id;
+      const requestedMinutes = sessionChanged && next ? clampMinutes(next.session.defaultSetMinutes, next) : clampMinutes(state3.requestedMinutes, next);
+      return {
+        ...state3,
+        openMic: next,
+        clockOffsetMs,
+        requestedMinutes,
+        backstage: sessionChanged ? null : state3.backstage,
+        view: sessionChanged ? "summary" : state3.view,
+        note: sessionChanged ? null : state3.note
+      };
+    }
+    case "backstage": {
+      const serverMs = event.backstage?.serverNow ? Date.parse(event.backstage.serverNow) : NaN;
+      const clockOffsetMs = Number.isNaN(serverMs) ? state3.clockOffsetMs : serverMs - event.nowMs;
+      const hasSlot = Boolean(event.backstage?.mySlot);
+      const nextView = hasSlot && state3.view === "signup" ? "backstage" : !hasSlot && state3.view === "backstage" ? "summary" : state3.view;
+      return {
+        ...state3,
+        backstage: event.backstage,
+        clockOffsetMs,
+        view: nextView
+      };
+    }
+    case "toggle_collapse":
+      return { ...state3, collapsed: !state3.collapsed };
+    case "set_view":
+      return { ...state3, view: event.view, note: null, noteError: false };
+    case "draft_stage_name":
+      return { ...state3, stageName: event.value.slice(0, 80) };
+    case "draft_set_title":
+      return { ...state3, setTitle: event.value.slice(0, 120) };
+    case "step_minutes":
+      return { ...state3, requestedMinutes: clampMinutes(state3.requestedMinutes + event.delta, state3.openMic) };
+    case "draft_reply":
+      return { ...state3, replyDraft: event.value.slice(0, 400) };
+    case "busy":
+      return { ...state3, busy: event.busy };
+    case "note":
+      return { ...state3, note: event.text, noteError: Boolean(event.error) };
+    default:
+      return state3;
+  }
+}
+function openMicPublicPageUrl(state3) {
+  const id = state3.openMic?.session.id;
+  return id ? `${state3.publicBaseUrl}/open-mic/${encodeURIComponent(id)}` : null;
+}
+
+// ../adapter-dcl/dist/open-mic/OpenMicOverlay.js
 var import_shared26 = __toESM(require_dist());
+init_card_column();
+init_press();
+import ReactEcs6, { UiEntity as UiEntity6, Label as Label5, Input as Input3 } from "@dcl/sdk/react-ecs";
+import { Color4 as Color411 } from "@dcl/sdk/math";
+var C4 = {
+  bg: Color411.create(0.08, 0.08, 0.13, 0.94),
+  panel: Color411.create(0.13, 0.13, 0.2, 0.95),
+  btn: Color411.create(0.22, 0.23, 0.34, 1),
+  accent: Color411.create(0.42, 0.34, 0.92, 1),
+  live: Color411.create(0.86, 0.19, 0.28, 1),
+  ok: Color411.create(0.16, 0.62, 0.38, 1),
+  warn: Color411.create(0.82, 0.56, 0.1, 1),
+  danger: Color411.create(0.75, 0.2, 0.22, 1),
+  text: Color411.White(),
+  dim: Color411.create(0.72, 0.75, 0.84, 1),
+  warnText: Color411.create(1, 0.84, 0.4, 1),
+  urgentText: Color411.create(1, 0.52, 0.52, 1),
+  okText: Color411.create(0.45, 0.92, 0.66, 1)
+};
+var cardState = initialOpenMicCard({ guest: true });
+var onAction = null;
+var tickMs = Date.now();
+function setOpenMicCard(next) {
+  cardState = next;
+}
+function setOpenMicCardHandler(handler) {
+  onAction = handler;
+}
+function tickOpenMicOverlay(nowMs) {
+  tickMs = nowMs;
+}
+function fire(action) {
+  markHudPress();
+  onAction?.(action);
+}
+function CardBtn(props) {
+  return ReactEcs6.createElement(
+    UiEntity6,
+    { uiTransform: {
+      width: props.width ?? "auto",
+      height: props.height ?? 26,
+      padding: { left: 8, right: 8 },
+      justifyContent: "center",
+      alignItems: "center"
+    }, uiBackground: { color: props.disabled ? C4.panel : props.color ?? C4.btn }, onMouseDown: () => {
+      if (!props.disabled)
+        props.onPress();
+    } },
+    ReactEcs6.createElement(Label5, { value: props.label, fontSize: 10, color: props.disabled ? C4.dim : C4.text, textWrap: "nowrap" })
+  );
+}
+function countdownColor(urgency) {
+  if (urgency === "urgent" || urgency === "overtime")
+    return C4.urgentText;
+  if (urgency === "warning")
+    return C4.warnText;
+  return C4.okText;
+}
+function OpenMicCard() {
+  if (!openMicCardVisible(cardState) || !cardState.openMic)
+    return null;
+  const { session, liveSlot, upNext, lineup, waitlistCount } = cardState.openMic;
+  const mySlot = cardState.backstage?.mySlot ?? null;
+  const cd = liveSlot ? (0, import_shared26.formatOpenMicCountdown)(liveSlot.liveEndsAt, liveSlot.pausedRemainingSeconds, tickMs + cardState.clockOffsetMs) : null;
+  const statusLabel = SESSION_STATUS_LABEL[session.status] ?? session.status;
+  if (cardState.collapsed) {
+    const pillText = liveSlot ? `OPEN MIC \xB7 ${plainText(liveSlot.stageName).slice(0, 14)}${cd ? ` \xB7 ${cd.label}` : ""}` : `OPEN MIC \xB7 ${statusLabel} (${lineup.length})`;
+    return ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: 256, height: 32, padding: { left: 10, right: 10 }, margin: { top: CARD_GAP }, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, uiBackground: { color: C4.bg }, onMouseDown: () => fire({ type: "toggle_collapse" }) },
+      ReactEcs6.createElement(Label5, { value: pillText, fontSize: 10, color: liveSlot ? C4.okText : C4.text, textAlign: "middle-left", uiTransform: { width: "85%", height: 24 } }),
+      ReactEcs6.createElement(Label5, { value: "+", fontSize: 12, color: C4.dim, uiTransform: { width: "15%", height: 24 } })
+    );
+  }
+  const recentMsgs = (cardState.backstage?.messages ?? []).slice(-3);
+  const latestCue = [...cardState.backstage?.messages ?? []].reverse().find((m) => m.kind === "cue") ?? null;
+  return ReactEcs6.createElement(
+    UiEntity6,
+    { uiTransform: { width: 288, padding: 10, margin: { top: CARD_GAP }, flexDirection: "column" }, uiBackground: { color: C4.bg } },
+    ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", height: 22, flexDirection: "row", alignItems: "center", justifyContent: "space-between" } },
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { flexDirection: "row", alignItems: "center" } },
+        ReactEcs6.createElement(
+          UiEntity6,
+          { uiTransform: { padding: { left: 6, right: 6 }, height: 18, justifyContent: "center", alignItems: "center", margin: { right: 6 } }, uiBackground: { color: session.status === "live" ? C4.live : session.status === "soundcheck" ? C4.warn : C4.accent } },
+          ReactEcs6.createElement(Label5, { value: statusLabel.toUpperCase(), fontSize: 10, color: C4.text, textWrap: "nowrap" })
+        ),
+        ReactEcs6.createElement(Label5, { value: plainText(session.title).slice(0, 22), fontSize: 11, color: C4.text, textAlign: "middle-left", uiTransform: { width: 150, height: 20 } })
+      ),
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: 22, height: 20, justifyContent: "center", alignItems: "center" }, onMouseDown: () => fire({ type: "toggle_collapse" }) },
+        ReactEcs6.createElement(Label5, { value: "\u2014", fontSize: 11, color: C4.dim })
+      )
+    ),
+    liveSlot ? ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", padding: 6, margin: { top: 6 }, flexDirection: "column" }, uiBackground: { color: C4.panel } },
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: "100%", height: 18, flexDirection: "row", justifyContent: "space-between", alignItems: "center" } },
+        ReactEcs6.createElement(Label5, { value: `On stage: ${plainText(liveSlot.stageName).slice(0, 20)}`, fontSize: 11, color: C4.text, textAlign: "middle-left", uiTransform: { width: "65%", height: 18 } }),
+        cd && ReactEcs6.createElement(Label5, { value: cd.label, fontSize: 11, color: countdownColor(cd.urgency), textAlign: "middle-right", uiTransform: { width: "35%", height: 18 } })
+      ),
+      liveSlot.setTitle && ReactEcs6.createElement(Label5, { value: plainText(liveSlot.setTitle).slice(0, 36), fontSize: 10, color: C4.dim, textAlign: "top-left", uiTransform: { width: "100%", height: 16 } })
+    ) : ReactEcs6.createElement(Label5, { value: upNext ? `Up next: ${plainText(upNext.stageName)} (${upNext.requestedMinutes}m)` : `${lineup.length}/${session.maxSlots} slots filled${waitlistCount > 0 ? ` \xB7 ${waitlistCount} waitlist` : ""}`, fontSize: 10, color: C4.dim, textAlign: "top-left", uiTransform: { width: "100%", height: 18, margin: { top: 6 } } }),
+    liveSlot && upNext && upNext.id !== liveSlot.id && ReactEcs6.createElement(Label5, { value: `Up next: ${plainText(upNext.stageName).slice(0, 26)}`, fontSize: 10, color: C4.dim, textAlign: "top-left", uiTransform: { width: "100%", height: 16, margin: { top: 4 } } }),
+    mySlot && ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", padding: 6, margin: { top: 6 }, flexDirection: "column" }, uiBackground: { color: C4.panel } },
+      ReactEcs6.createElement(Label5, { value: `Your slot #${mySlot.position}: ${SLOT_STATUS_LABEL[mySlot.status] ?? mySlot.status}${mySlot.soundcheckPassed ? " \xB7 SC OK" : ""}`, fontSize: 10, color: mySlot.status === "live" ? C4.okText : mySlot.status === "on_deck" ? C4.warnText : C4.text, textAlign: "top-left", uiTransform: { width: "100%", height: 16 } }),
+      latestCue && ReactEcs6.createElement(Label5, { value: `CUE: ${plainText(latestCue.body).slice(0, 44)}`, fontSize: 10, color: C4.warnText, textAlign: "top-left", uiTransform: { width: "100%", height: 16, margin: { top: 2 } } })
+    ),
+    cardState.view === "signup" && !mySlot && ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 6 } } },
+      ReactEcs6.createElement(Input3, { placeholder: "Stage name", value: cardState.stageName, onChange: (v) => fire({ type: "draft_stage_name", value: v }), fontSize: 10, color: C4.text, placeholderColor: C4.dim, uiTransform: { width: "100%", height: 26, margin: { bottom: 4 } }, uiBackground: { color: C4.panel } }),
+      ReactEcs6.createElement(Input3, { placeholder: "Set title (optional)", value: cardState.setTitle, onChange: (v) => fire({ type: "draft_set_title", value: v }), fontSize: 10, color: C4.text, placeholderColor: C4.dim, uiTransform: { width: "100%", height: 26, margin: { bottom: 4 } }, uiBackground: { color: C4.panel } }),
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: "100%", height: 26, flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { bottom: 6 } } },
+        ReactEcs6.createElement(Label5, { value: `Set: ${cardState.requestedMinutes} min (${session.minSetMinutes}\u2013${session.maxSetMinutes}m)`, fontSize: 10, color: C4.dim, textAlign: "middle-left", uiTransform: { width: "60%", height: 24 } }),
+        ReactEcs6.createElement(
+          UiEntity6,
+          { uiTransform: { flexDirection: "row" } },
+          ReactEcs6.createElement(CardBtn, { label: "-", width: 26, height: 24, onPress: () => fire({ type: "step_minutes", delta: -1 }) }),
+          ReactEcs6.createElement(UiEntity6, { uiTransform: { width: 4 } }),
+          ReactEcs6.createElement(CardBtn, { label: "+", width: 26, height: 24, onPress: () => fire({ type: "step_minutes", delta: 1 }) })
+        )
+      ),
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between" } },
+        ReactEcs6.createElement(CardBtn, { label: cardState.busy ? "Joining\u2026" : "Join Lineup", color: C4.accent, width: "58%", disabled: cardState.busy, onPress: () => fire({ type: "submit_signup" }) }),
+        ReactEcs6.createElement(CardBtn, { label: "Cancel", width: "38%", disabled: cardState.busy, onPress: () => fire({ type: "set_view", view: "summary" }) })
+      )
+    ),
+    cardState.view === "backstage" && mySlot && ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 6 } } },
+      recentMsgs.length > 0 && ReactEcs6.createElement(UiEntity6, { uiTransform: { width: "100%", padding: 4, margin: { bottom: 4 }, flexDirection: "column" }, uiBackground: { color: C4.panel } }, recentMsgs.map((m) => ReactEcs6.createElement(Label5, { key: m.id, value: `${m.senderName.slice(0, 10)}: ${plainText(m.body).slice(0, 34)}`, fontSize: 10, color: m.kind === "cue" ? C4.warnText : C4.dim, textAlign: "top-left", uiTransform: { width: "100%", height: 16 } }))),
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between", margin: { bottom: 6 } } },
+        ReactEcs6.createElement(Input3, { placeholder: "Message crew\u2026", value: cardState.replyDraft, onChange: (v) => fire({ type: "draft_reply", value: v }), fontSize: 10, color: C4.text, placeholderColor: C4.dim, uiTransform: { width: "74%", height: 26 }, uiBackground: { color: C4.panel } }),
+        ReactEcs6.createElement(CardBtn, { label: "Send", color: C4.accent, width: "24%", height: 26, disabled: cardState.busy, onPress: () => fire({ type: "send_reply" }) })
+      ),
+      ReactEcs6.createElement(
+        UiEntity6,
+        { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between" } },
+        ReactEcs6.createElement(CardBtn, { label: "OBS Key / Web", color: C4.ok, width: "44%", onPress: () => fire({ type: "open_backstage_url" }) }),
+        mySlot.status !== "live" && ReactEcs6.createElement(CardBtn, { label: "Drop Slot", color: C4.danger, width: "32%", disabled: cardState.busy, onPress: () => fire({ type: "drop_slot" }) }),
+        ReactEcs6.createElement(CardBtn, { label: "Back", width: "20%", onPress: () => fire({ type: "set_view", view: "summary" }) })
+      )
+    ),
+    cardState.view === "summary" && ReactEcs6.createElement(UiEntity6, { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between", margin: { top: 8 } } }, mySlot ? ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between" } },
+      ReactEcs6.createElement(CardBtn, { label: "Backstage & Cues", color: C4.accent, width: "54%", onPress: () => fire({ type: "set_view", view: "backstage" }) }),
+      ReactEcs6.createElement(CardBtn, { label: "OBS Key", color: C4.ok, width: "42%", onPress: () => fire({ type: "open_backstage_url" }) })
+    ) : session.signupOpen ? cardState.guest ? ReactEcs6.createElement(CardBtn, { label: "Sign up on virvi.io", color: C4.accent, width: "100%", onPress: () => fire({ type: "open_backstage_url" }) }) : ReactEcs6.createElement(
+      UiEntity6,
+      { uiTransform: { width: "100%", height: 26, flexDirection: "row", justifyContent: "space-between" } },
+      ReactEcs6.createElement(CardBtn, { label: "Sign up to perform", color: C4.accent, width: "60%", onPress: () => fire({ type: "set_view", view: "signup" }) }),
+      ReactEcs6.createElement(CardBtn, { label: "Lineup Web", width: "36%", onPress: () => fire({ type: "open_backstage_url" }) })
+    ) : ReactEcs6.createElement(CardBtn, { label: "View Lineup on Web", width: "100%", onPress: () => fire({ type: "open_backstage_url" }) })),
+    cardState.note && ReactEcs6.createElement(Label5, { value: plainText(cardState.note).slice(0, 64), fontSize: 10, color: cardState.noteError ? C4.urgentText : C4.okText, textAlign: "top-left", uiTransform: { width: "100%", height: 16, margin: { top: 4 } } })
+  );
+}
+function mountOpenMicOverlay(hud) {
+  addColumnCard(OpenMicCard, 25);
+  mountCardColumn(hud);
+}
+
+// ../adapter-dcl/dist/open-mic/connect.js
+var started2 = /* @__PURE__ */ new WeakSet();
+function startSceneOpenMic(virvi, systems, opts) {
+  if (started2.has(virvi))
+    return;
+  started2.add(virvi);
+  let card = initialOpenMicCard({
+    guest: opts.guest,
+    defaultStageName: opts.defaultStageName,
+    publicBaseUrl: opts.publicBaseUrl
+  });
+  const dispatch = (e) => {
+    card = openMicCardReducer(card, e);
+    setOpenMicCard(card);
+  };
+  let syncingBackstage = false;
+  const syncBackstage = () => {
+    const sid = card.openMic?.session.id;
+    if (opts.guest || !sid || syncingBackstage)
+      return;
+    syncingBackstage = true;
+    virvi.getOpenMicBackstage(sid).then((bs) => dispatch({ type: "backstage", backstage: bs, nowMs: Date.now() })).catch(() => {
+    }).finally(() => {
+      syncingBackstage = false;
+    });
+  };
+  const syncActive = () => {
+    virvi.getActiveOpenMic().then(({ openMic }) => {
+      dispatch({ type: "snapshot", openMic, nowMs: Date.now() });
+      if (openMic)
+        syncBackstage();
+    }).catch(() => {
+    });
+  };
+  virvi.onOpenMicChanged((openMic) => {
+    dispatch({ type: "snapshot", openMic, nowMs: Date.now() });
+    if (openMic)
+      syncBackstage();
+  });
+  virvi.onStateChange((state3) => {
+    if (state3 === "connected")
+      syncActive();
+  });
+  let elapsed = 0;
+  systems.registerSystem((dt) => {
+    elapsed += dt;
+    if (elapsed >= 0.5) {
+      elapsed = 0;
+      if (card.openMic?.liveSlot)
+        tickOpenMicOverlay(Date.now());
+    }
+  });
+  setOpenMicCardHandler((action) => {
+    if (action.type === "toggle_collapse")
+      return dispatch({ type: "toggle_collapse" });
+    if (action.type === "set_view") {
+      dispatch({ type: "set_view", view: action.view });
+      if (action.view === "backstage")
+        syncBackstage();
+      return;
+    }
+    if (action.type === "draft_stage_name")
+      return dispatch({ type: "draft_stage_name", value: action.value });
+    if (action.type === "draft_set_title")
+      return dispatch({ type: "draft_set_title", value: action.value });
+    if (action.type === "step_minutes")
+      return dispatch({ type: "step_minutes", delta: action.delta });
+    if (action.type === "draft_reply")
+      return dispatch({ type: "draft_reply", value: action.value });
+    if (action.type === "open_backstage_url") {
+      const url = openMicPublicPageUrl(card);
+      if (url)
+        opts.openUrl(url);
+      return;
+    }
+    const sid = card.openMic?.session.id;
+    if (!sid || card.busy)
+      return;
+    if (action.type === "submit_signup") {
+      const stageName = card.stageName.trim();
+      if (!stageName)
+        return dispatch({ type: "note", text: "Enter a stage name first.", error: true });
+      dispatch({ type: "busy", busy: true });
+      dispatch({ type: "note", text: null });
+      virvi.signUpOpenMic(sid, {
+        stageName,
+        setTitle: card.setTitle.trim() || void 0,
+        requestedMinutes: card.requestedMinutes
+      }).then(() => {
+        dispatch({ type: "note", text: "Signed up! Open Backstage for cues & OBS key." });
+        syncBackstage();
+        syncActive();
+      }).catch((err) => {
+        const msg = err?.body?.message || err?.message || "Could not sign up.";
+        dispatch({ type: "note", text: msg, error: true });
+      }).finally(() => dispatch({ type: "busy", busy: false }));
+      return;
+    }
+    if (action.type === "drop_slot") {
+      dispatch({ type: "busy", busy: true });
+      virvi.cancelOpenMicSlot(sid).then(() => {
+        dispatch({ type: "backstage", backstage: null, nowMs: Date.now() });
+        dispatch({ type: "set_view", view: "summary" });
+        dispatch({ type: "note", text: "Slot dropped." });
+        syncActive();
+      }).catch((err) => {
+        dispatch({ type: "note", text: err?.body?.message || err?.message || "Could not drop slot.", error: true });
+      }).finally(() => dispatch({ type: "busy", busy: false }));
+      return;
+    }
+    if (action.type === "send_reply") {
+      const text = card.replyDraft.trim();
+      if (!text)
+        return;
+      dispatch({ type: "busy", busy: true });
+      virvi.openMicSendMessage(sid, { kind: "chat", body: text }).then(() => {
+        dispatch({ type: "draft_reply", value: "" });
+        syncBackstage();
+      }).catch((err) => {
+        dispatch({ type: "note", text: err?.body?.message || err?.message || "Could not send message.", error: true });
+      }).finally(() => dispatch({ type: "busy", busy: false }));
+    }
+  });
+  mountOpenMicOverlay(opts.hud);
+  setOpenMicCard(card);
+}
+
+// ../adapter-dcl/dist/beat/connect.js
+var import_shared28 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/beat/card.js
-var import_shared25 = __toESM(require_dist());
+var import_shared27 = __toESM(require_dist());
 var initialBeatUi = (guest) => ({ guest, noticeDone: false, view: "card", busy: false, note: null });
 var GUEST_LINE2 = "Sign in to Decentraland with a wallet to earn this BEAT. Guests can't.";
 var WORKING_LINE = "Working\u2026";
@@ -21383,7 +22274,7 @@ function view(beat, state3, now, base) {
     case "offer":
       return { ...base, line: offerLine(beat, now), actions: [{ id: "track", label: "Track my attendance" }] };
     case "consent":
-      return { ...base, body: (0, import_shared25.beatConsentText)(beat.name, { autoClaim: !!beat.autoClaim }), actions: [{ id: "confirm", label: "I agree" }, { id: "cancel", label: "Cancel" }] };
+      return { ...base, body: (0, import_shared27.beatConsentText)(beat.name, { autoClaim: !!beat.autoClaim }), actions: [{ id: "confirm", label: "I agree" }, { id: "cancel", label: "Cancel" }] };
     case "tracking": {
       const seconds = c?.secondsPresent ?? 0;
       const progress = { fraction: Math.min(1, seconds / Math.max(1, beat.minPresentSeconds)), label: `${Math.floor(seconds / 60)} of ${minutes(minMinutes(beat))}` };
@@ -21481,20 +22372,20 @@ function beatError(err, action = "track") {
 // ../adapter-dcl/dist/beat/BeatOverlay.js
 init_press();
 init_card_column();
-import ReactEcs6, { UiEntity as UiEntity6, Label as Label5 } from "@dcl/sdk/react-ecs";
-import { Color4 as Color411 } from "@dcl/sdk/math";
-var C4 = {
-  bg: Color411.create(0.06, 0.06, 0.1, 0.94),
-  row: Color411.create(0.1, 0.1, 0.16, 1),
-  btn: Color411.create(0.14, 0.14, 0.2, 1),
-  accent: Color411.create(0.35, 0.38, 0.92, 1),
-  text: Color411.create(1, 1, 1, 1),
-  textDim: Color411.create(0.65, 0.65, 0.7, 1),
-  success: Color411.create(0.18, 0.75, 0.38, 1),
+import ReactEcs7, { UiEntity as UiEntity7, Label as Label6 } from "@dcl/sdk/react-ecs";
+import { Color4 as Color412 } from "@dcl/sdk/math";
+var C5 = {
+  bg: Color412.create(0.06, 0.06, 0.1, 0.94),
+  row: Color412.create(0.1, 0.1, 0.16, 1),
+  btn: Color412.create(0.14, 0.14, 0.2, 1),
+  accent: Color412.create(0.35, 0.38, 0.92, 1),
+  text: Color412.create(1, 1, 1, 1),
+  textDim: Color412.create(0.65, 0.65, 0.7, 1),
+  success: Color412.create(0.18, 0.75, 0.38, 1),
   // Red text (notes) on the dark card: passes WCAG AA (LIV-42; test/hud-contrast.test.ts)
-  danger: Color411.create(1, 0.5, 0.5, 1),
-  test: Color411.create(0.95, 0.65, 0.15, 1),
-  virvi: Color411.create(8 / 255, 221 / 255, 235 / 255, 1)
+  danger: Color412.create(1, 0.5, 0.5, 1),
+  test: Color412.create(0.95, 0.65, 0.15, 1),
+  virvi: Color412.create(8 / 255, 221 / 255, 235 / 255, 1)
 };
 var ui3 = {
   beat: null,
@@ -21526,10 +22417,10 @@ var press3 = (a) => () => {
 };
 var PRIMARY2 = ["track", "confirm", "claim"];
 function CardButton3({ label, onPress, primary }) {
-  return ReactEcs6.createElement(
-    UiEntity6,
-    { uiTransform: { height: 30, padding: { left: 12, right: 12 }, margin: { right: 6, top: 6 }, alignItems: "center", justifyContent: "center" }, uiBackground: { color: primary ? C4.accent : C4.btn }, onMouseDown: onPress },
-    ReactEcs6.createElement(Label5, { value: label, fontSize: BODY_FONT2, color: C4.text, textWrap: "nowrap" })
+  return ReactEcs7.createElement(
+    UiEntity7,
+    { uiTransform: { height: 30, padding: { left: 12, right: 12 }, margin: { right: 6, top: 6 }, alignItems: "center", justifyContent: "center" }, uiBackground: { color: primary ? C5.accent : C5.btn }, onMouseDown: onPress },
+    ReactEcs7.createElement(Label6, { value: label, fontSize: BODY_FONT2, color: C5.text, textWrap: "nowrap" })
   );
 }
 function textHeight3(text, fontSize, width) {
@@ -21543,43 +22434,43 @@ function BeatOverlay() {
     return null;
   const bodyWidth = CARD_W3 - 28;
   const good = v.state === "minted" || v.state === "claimable";
-  return ReactEcs6.createElement(
-    UiEntity6,
-    { uiTransform: { width: CARD_W3, flexDirection: "column", padding: 12, margin: { top: CARD_GAP } }, uiBackground: { color: C4.bg }, onMouseDown: markHudPress },
-    ReactEcs6.createElement(
-      UiEntity6,
+  return ReactEcs7.createElement(
+    UiEntity7,
+    { uiTransform: { width: CARD_W3, flexDirection: "column", padding: 12, margin: { top: CARD_GAP } }, uiBackground: { color: C5.bg }, onMouseDown: markHudPress },
+    ReactEcs7.createElement(
+      UiEntity7,
       { uiTransform: { width: "100%", height: 14, flexDirection: "row" } },
-      ReactEcs6.createElement(Label5, { value: "BEAT", fontSize: TAG_FONT2, color: C4.virvi, textAlign: "top-left", uiTransform: { height: 14 } }),
-      v.test && ReactEcs6.createElement(Label5, { value: "Test", fontSize: TAG_FONT2, color: C4.test, textAlign: "top-left", uiTransform: { height: 14, margin: { left: 8 } } })
+      ReactEcs7.createElement(Label6, { value: "BEAT", fontSize: TAG_FONT2, color: C5.virvi, textAlign: "top-left", uiTransform: { height: 14 } }),
+      v.test && ReactEcs7.createElement(Label6, { value: "Test", fontSize: TAG_FONT2, color: C5.test, textAlign: "top-left", uiTransform: { height: 14, margin: { left: 8 } } })
     ),
-    ReactEcs6.createElement(Label5, { value: plainText(v.title), fontSize: 15, color: C4.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.title, 15, bodyWidth) } }),
+    ReactEcs7.createElement(Label6, { value: plainText(v.title), fontSize: 15, color: C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.title, 15, bodyWidth) } }),
     v.body !== null && // The whole consent is shown at once, never in a scroll box: the agree button sits under all of it
-    ReactEcs6.createElement(
-      UiEntity6,
-      { uiTransform: { width: "100%", margin: { top: 6 }, padding: 6, flexDirection: "column" }, uiBackground: { color: C4.row } },
-      ReactEcs6.createElement(Label5, { value: plainText(v.body), fontSize: BODY_FONT2, color: C4.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: bodyWidth - 12, height: textHeight3(v.body, BODY_FONT2, bodyWidth - 12) } })
+    ReactEcs7.createElement(
+      UiEntity7,
+      { uiTransform: { width: "100%", margin: { top: 6 }, padding: 6, flexDirection: "column" }, uiBackground: { color: C5.row } },
+      ReactEcs7.createElement(Label6, { value: plainText(v.body), fontSize: BODY_FONT2, color: C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: bodyWidth - 12, height: textHeight3(v.body, BODY_FONT2, bodyWidth - 12) } })
     ),
-    v.line && ReactEcs6.createElement(Label5, { value: plainText(v.line), fontSize: BODY_FONT2, color: good ? C4.success : C4.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.line, BODY_FONT2, bodyWidth), margin: { top: 4 } } }),
-    v.progress && ReactEcs6.createElement(
-      UiEntity6,
+    v.line && ReactEcs7.createElement(Label6, { value: plainText(v.line), fontSize: BODY_FONT2, color: good ? C5.success : C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.line, BODY_FONT2, bodyWidth), margin: { top: 4 } } }),
+    v.progress && ReactEcs7.createElement(
+      UiEntity7,
       { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 6 } } },
-      ReactEcs6.createElement(
-        UiEntity6,
-        { uiTransform: { width: "100%", height: 8 }, uiBackground: { color: C4.row } },
-        ReactEcs6.createElement(UiEntity6, { uiTransform: { width: `${Math.round(v.progress.fraction * 100)}%`, height: "100%" }, uiBackground: { color: C4.accent } })
+      ReactEcs7.createElement(
+        UiEntity7,
+        { uiTransform: { width: "100%", height: 8 }, uiBackground: { color: C5.row } },
+        ReactEcs7.createElement(UiEntity7, { uiTransform: { width: `${Math.round(v.progress.fraction * 100)}%`, height: "100%" }, uiBackground: { color: C5.accent } })
       ),
-      ReactEcs6.createElement(Label5, { value: v.progress.label, fontSize: NOTE_FONT2, color: C4.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 18, margin: { top: 2 } } })
+      ReactEcs7.createElement(Label6, { value: v.progress.label, fontSize: NOTE_FONT2, color: C5.textDim, textAlign: "top-left", uiTransform: { width: "100%", height: 18, margin: { top: 2 } } })
     ),
-    v.note && ReactEcs6.createElement(Label5, { value: v.note, fontSize: NOTE_FONT2, color: C4.danger, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.note, NOTE_FONT2, bodyWidth) } }),
-    v.actions.length > 0 && ReactEcs6.createElement(UiEntity6, { uiTransform: { width: "100%", flexDirection: "row", flexWrap: "wrap" } }, v.actions.map((a) => ReactEcs6.createElement(CardButton3, { key: a.id, label: a.label, primary: PRIMARY2.includes(a.id), onPress: press3(a.id) })))
+    v.note && ReactEcs7.createElement(Label6, { value: v.note, fontSize: NOTE_FONT2, color: C5.danger, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight3(v.note, NOTE_FONT2, bodyWidth) } }),
+    v.actions.length > 0 && ReactEcs7.createElement(UiEntity7, { uiTransform: { width: "100%", flexDirection: "row", flexWrap: "wrap" } }, v.actions.map((a) => ReactEcs7.createElement(CardButton3, { key: a.id, label: a.label, primary: PRIMARY2.includes(a.id), onPress: press3(a.id) })))
   );
 }
 
 // ../adapter-dcl/dist/beat/connect.js
 var GUEST_NOTICE_MS = 15e3;
-var started2 = /* @__PURE__ */ new WeakMap();
+var started3 = /* @__PURE__ */ new WeakMap();
 function startSceneBeats(virvi, systems, opts) {
-  const existing = started2.get(virvi);
+  const existing = started3.get(virvi);
   if (existing)
     return existing;
   const now = opts.now ?? Date.now;
@@ -21682,7 +22573,7 @@ function startSceneBeats(virvi, systems, opts) {
     if (!connected || guest)
       return;
     elapsedMs += dt * 1e3;
-    if (elapsedMs < import_shared26.CHECKIN_INTERVAL_MS)
+    if (elapsedMs < import_shared28.CHECKIN_INTERVAL_MS)
       return;
     elapsedMs = 0;
     if (inFlight)
@@ -21770,22 +22661,22 @@ function startSceneBeats(virvi, systems, opts) {
     unsubscribeState();
     unsubscribeAvailable();
     systems.unregisterSystem?.(system);
-    started2.delete(virvi);
+    started3.delete(virvi);
     setBeatCardHandler(() => {
     });
     setBeatCard({ beat: null, ui: initialBeatUi(guest) });
   }
-  started2.set(virvi, dispose);
+  started3.set(virvi, dispose);
   mountBeatOverlay(opts.hud);
   publish();
   return dispose;
 }
 
 // ../adapter-dcl/dist/giveaway/connect.js
-var import_shared28 = __toESM(require_dist());
+var import_shared30 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/giveaway/card.js
-var import_shared27 = __toESM(require_dist());
+var import_shared29 = __toESM(require_dist());
 var initialGiveawayUi = (guest, wallet) => ({ guest, noticeDone: false, wallet, busy: false, note: null, seenAt: null, kiosks: false, opened: null });
 var CLOSE_ACTION = { id: "close", label: "Close" };
 var UNAVAILABLE_LINE = "Not open right now.";
@@ -21879,7 +22770,7 @@ function view2(g, state3, ui5, now, base) {
   const c = g.claim;
   switch (state3) {
     case "consent": {
-      const yours = ui5.wallet ? `your wallet ${(0, import_shared27.shortWallet)(ui5.wallet)}` : "your wallet";
+      const yours = ui5.wallet ? `your wallet ${(0, import_shared29.shortWallet)(ui5.wallet)}` : "your wallet";
       return {
         ...base,
         line: `Free: ${g.items.map((i) => i.name).join(", ")}.`,
@@ -21954,19 +22845,19 @@ function giveawayError(err) {
 // ../adapter-dcl/dist/giveaway/GiveawayOverlay.js
 init_press();
 init_card_column();
-import ReactEcs7, { UiEntity as UiEntity7, Label as Label6 } from "@dcl/sdk/react-ecs";
-import { Color4 as Color412 } from "@dcl/sdk/math";
-var C5 = {
-  bg: Color412.create(0.06, 0.06, 0.1, 0.94),
-  row: Color412.create(0.1, 0.1, 0.16, 1),
-  btn: Color412.create(0.14, 0.14, 0.2, 1),
-  accent: Color412.create(0.35, 0.38, 0.92, 1),
-  text: Color412.create(1, 1, 1, 1),
-  success: Color412.create(0.18, 0.75, 0.38, 1),
+import ReactEcs8, { UiEntity as UiEntity8, Label as Label7 } from "@dcl/sdk/react-ecs";
+import { Color4 as Color413 } from "@dcl/sdk/math";
+var C6 = {
+  bg: Color413.create(0.06, 0.06, 0.1, 0.94),
+  row: Color413.create(0.1, 0.1, 0.16, 1),
+  btn: Color413.create(0.14, 0.14, 0.2, 1),
+  accent: Color413.create(0.35, 0.38, 0.92, 1),
+  text: Color413.create(1, 1, 1, 1),
+  success: Color413.create(0.18, 0.75, 0.38, 1),
   // Red text (notes) on the dark card: passes WCAG AA (LIV-42; test/hud-contrast.test.ts)
-  danger: Color412.create(1, 0.5, 0.5, 1),
-  test: Color412.create(0.95, 0.65, 0.15, 1),
-  virvi: Color412.create(8 / 255, 221 / 255, 235 / 255, 1)
+  danger: Color413.create(1, 0.5, 0.5, 1),
+  test: Color413.create(0.95, 0.65, 0.15, 1),
+  virvi: Color413.create(8 / 255, 221 / 255, 235 / 255, 1)
 };
 var ui4 = {
   giveaway: null,
@@ -21998,10 +22889,10 @@ var press4 = (a) => () => {
 };
 var PRIMARY3 = ["agree", "claim"];
 function CardButton4({ label, onPress, primary }) {
-  return ReactEcs7.createElement(
-    UiEntity7,
-    { uiTransform: { height: 30, padding: { left: 12, right: 12 }, margin: { right: 6, top: 6 }, alignItems: "center", justifyContent: "center" }, uiBackground: { color: primary ? C5.accent : C5.btn }, onMouseDown: onPress },
-    ReactEcs7.createElement(Label6, { value: label, fontSize: BODY_FONT3, color: C5.text, textWrap: "nowrap" })
+  return ReactEcs8.createElement(
+    UiEntity8,
+    { uiTransform: { height: 30, padding: { left: 12, right: 12 }, margin: { right: 6, top: 6 }, alignItems: "center", justifyContent: "center" }, uiBackground: { color: primary ? C6.accent : C6.btn }, onMouseDown: onPress },
+    ReactEcs8.createElement(Label7, { value: label, fontSize: BODY_FONT3, color: C6.text, textWrap: "nowrap" })
   );
 }
 function textHeight4(text, fontSize, width) {
@@ -22015,33 +22906,33 @@ function GiveawayOverlay() {
     return null;
   const bodyWidth = CARD_W4 - 28;
   const good = v.state === "sent";
-  return ReactEcs7.createElement(
-    UiEntity7,
-    { uiTransform: { width: CARD_W4, flexDirection: "column", padding: 12, margin: { top: CARD_GAP } }, uiBackground: { color: C5.bg }, onMouseDown: markHudPress },
-    ReactEcs7.createElement(
-      UiEntity7,
+  return ReactEcs8.createElement(
+    UiEntity8,
+    { uiTransform: { width: CARD_W4, flexDirection: "column", padding: 12, margin: { top: CARD_GAP } }, uiBackground: { color: C6.bg }, onMouseDown: markHudPress },
+    ReactEcs8.createElement(
+      UiEntity8,
       { uiTransform: { width: "100%", height: 14, flexDirection: "row" } },
-      ReactEcs7.createElement(Label6, { value: "GIVEAWAY", fontSize: TAG_FONT3, color: C5.virvi, textAlign: "top-left", uiTransform: { height: 14 } }),
-      v.test && ReactEcs7.createElement(Label6, { value: "Test", fontSize: TAG_FONT3, color: C5.test, textAlign: "top-left", uiTransform: { height: 14, margin: { left: 8 } } })
+      ReactEcs8.createElement(Label7, { value: "GIVEAWAY", fontSize: TAG_FONT3, color: C6.virvi, textAlign: "top-left", uiTransform: { height: 14 } }),
+      v.test && ReactEcs8.createElement(Label7, { value: "Test", fontSize: TAG_FONT3, color: C6.test, textAlign: "top-left", uiTransform: { height: 14, margin: { left: 8 } } })
     ),
-    ReactEcs7.createElement(Label6, { value: plainText(v.title), fontSize: 15, color: C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.title, 15, bodyWidth) } }),
-    v.line && ReactEcs7.createElement(Label6, { value: plainText(v.line), fontSize: BODY_FONT3, color: good ? C5.success : C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.line, BODY_FONT3, bodyWidth), margin: { top: 4 } } }),
+    ReactEcs8.createElement(Label7, { value: plainText(v.title), fontSize: 15, color: C6.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.title, 15, bodyWidth) } }),
+    v.line && ReactEcs8.createElement(Label7, { value: plainText(v.line), fontSize: BODY_FONT3, color: good ? C6.success : C6.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.line, BODY_FONT3, bodyWidth), margin: { top: 4 } } }),
     v.notice && // Shown whole, never in a scroll box: the agree button sits under all of it
-    ReactEcs7.createElement(
-      UiEntity7,
-      { uiTransform: { width: "100%", margin: { top: 6 }, padding: 6, flexDirection: "column" }, uiBackground: { color: C5.row } },
-      ReactEcs7.createElement(Label6, { value: v.notice, fontSize: BODY_FONT3, color: C5.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: bodyWidth - 12, height: textHeight4(v.notice, BODY_FONT3, bodyWidth - 12) } })
+    ReactEcs8.createElement(
+      UiEntity8,
+      { uiTransform: { width: "100%", margin: { top: 6 }, padding: 6, flexDirection: "column" }, uiBackground: { color: C6.row } },
+      ReactEcs8.createElement(Label7, { value: v.notice, fontSize: BODY_FONT3, color: C6.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: bodyWidth - 12, height: textHeight4(v.notice, BODY_FONT3, bodyWidth - 12) } })
     ),
-    v.note && ReactEcs7.createElement(Label6, { value: v.note, fontSize: NOTE_FONT3, color: C5.danger, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.note, NOTE_FONT3, bodyWidth) } }),
-    v.actions.length > 0 && ReactEcs7.createElement(UiEntity7, { uiTransform: { width: "100%", flexDirection: "row", flexWrap: "wrap" } }, v.actions.map((a) => ReactEcs7.createElement(CardButton4, { key: a.id, label: a.label, primary: PRIMARY3.includes(a.id), onPress: press4(a.id) })))
+    v.note && ReactEcs8.createElement(Label7, { value: v.note, fontSize: NOTE_FONT3, color: C6.danger, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: "100%", height: textHeight4(v.note, NOTE_FONT3, bodyWidth) } }),
+    v.actions.length > 0 && ReactEcs8.createElement(UiEntity8, { uiTransform: { width: "100%", flexDirection: "row", flexWrap: "wrap" } }, v.actions.map((a) => ReactEcs8.createElement(CardButton4, { key: a.id, label: a.label, primary: PRIMARY3.includes(a.id), onPress: press4(a.id) })))
   );
 }
 
 // ../adapter-dcl/dist/giveaway/connect.js
 var GUEST_NOTICE_MS2 = 15e3;
-var started3 = /* @__PURE__ */ new WeakMap();
+var started4 = /* @__PURE__ */ new WeakMap();
 function startSceneGiveaways(virvi, systems, opts) {
-  const existing = started3.get(virvi);
+  const existing = started4.get(virvi);
   if (existing)
     return existing;
   const now = opts.now ?? Date.now;
@@ -22160,7 +23051,7 @@ function startSceneGiveaways(virvi, systems, opts) {
     if (!connected || guest)
       return;
     elapsedMs += dt * 1e3;
-    if (elapsedMs < import_shared28.CHECKIN_INTERVAL_MS)
+    if (elapsedMs < import_shared30.CHECKIN_INTERVAL_MS)
       return;
     elapsedMs = 0;
     if (inFlight)
@@ -22243,19 +23134,19 @@ function startSceneGiveaways(virvi, systems, opts) {
     unsubscribeKiosks();
     unsubscribeKioskClick();
     systems.unregisterSystem?.(system);
-    started3.delete(virvi);
+    started4.delete(virvi);
     setGiveawayCardHandler(() => {
     });
     setGiveawayCard({ giveaway: null, ui: initialGiveawayUi(guest, wallet) });
   }
-  started3.set(virvi, dispose);
+  started4.set(virvi, dispose);
   mountGiveawayOverlay(opts.hud);
   publish();
   return dispose;
 }
 
 // ../adapter-dcl/dist/dcl-stream-connect.js
-var import_shared29 = __toESM(require_dist());
+var import_shared31 = __toESM(require_dist());
 import { engine as engine13 } from "@dcl/sdk/ecs";
 
 // ../adapter-dcl/dist/dcl-stream-watch.js
@@ -22339,14 +23230,14 @@ var DclStreamWatch = class {
 };
 
 // ../adapter-dcl/dist/dcl-stream-connect.js
-var started4 = /* @__PURE__ */ new WeakMap();
+var started5 = /* @__PURE__ */ new WeakMap();
 function startDclStreamWatch(virvi, adapter, opts) {
-  if (started4.has(virvi))
+  if (started5.has(virvi))
     return;
   const watch = new DclStreamWatch({
     hasDclScreen: () => {
       const configs = virvi.storage?.videos?.configs ?? {};
-      return Object.values(configs).some((c) => c && c.enableLiveStream === true && (0, import_shared29.isDclStream)(c.liveSrc));
+      return Object.values(configs).some((c) => c && c.enableLiveStream === true && (0, import_shared31.isDclStream)(c.liveSrc));
     },
     activeStreams: async () => {
       try {
@@ -22375,15 +23266,15 @@ function startDclStreamWatch(virvi, adapter, opts) {
       return res.status === 200 ? parseKeyTimes(res.body) : null;
     }
   });
-  started4.set(virvi, watch);
+  started5.set(virvi, watch);
   engine13.addSystem((dt) => watch.tick(dt));
 }
 
 // ../adapter-dcl/dist/notice/NoticeCard.js
 init_press();
 init_card_column();
-import ReactEcs8, { UiEntity as UiEntity8, Label as Label7 } from "@dcl/sdk/react-ecs";
-import { Color4 as Color413 } from "@dcl/sdk/math";
+import ReactEcs9, { UiEntity as UiEntity9, Label as Label8 } from "@dcl/sdk/react-ecs";
+import { Color4 as Color414 } from "@dcl/sdk/math";
 
 // ../adapter-dcl/dist/notice/queue.js
 var NOTICE_SHOW_MS = 12e3;
@@ -22420,14 +23311,14 @@ var NoticeQueue = class {
 };
 
 // ../adapter-dcl/dist/notice/NoticeCard.js
-var C6 = {
-  bg: Color413.create(0.06, 0.06, 0.1, 0.94),
-  row: Color413.create(0.1, 0.1, 0.16, 1),
-  btn: Color413.create(0.14, 0.14, 0.2, 1),
-  accent: Color413.create(0.35, 0.38, 0.92, 1),
-  text: Color413.create(1, 1, 1, 1),
-  textDim: Color413.create(0.65, 0.65, 0.7, 1),
-  virvi: Color413.create(8 / 255, 221 / 255, 235 / 255, 1)
+var C7 = {
+  bg: Color414.create(0.06, 0.06, 0.1, 0.94),
+  row: Color414.create(0.1, 0.1, 0.16, 1),
+  btn: Color414.create(0.14, 0.14, 0.2, 1),
+  accent: Color414.create(0.35, 0.38, 0.92, 1),
+  text: Color414.create(1, 1, 1, 1),
+  textDim: Color414.create(0.65, 0.65, 0.7, 1),
+  virvi: Color414.create(8 / 255, 221 / 255, 235 / 255, 1)
 };
 var queue = new NoticeQueue();
 var CARD_W5 = 320;
@@ -22441,44 +23332,44 @@ function NoticeCard() {
   const n = queue.shown(Date.now());
   if (!n)
     return null;
-  return ReactEcs8.createElement(
-    UiEntity8,
-    { uiTransform: { width: CARD_W5, flexDirection: "column", padding: 12, margin: { bottom: CARD_GAP } }, uiBackground: { color: C6.bg }, onMouseDown: markHudPress },
-    ReactEcs8.createElement(
-      UiEntity8,
+  return ReactEcs9.createElement(
+    UiEntity9,
+    { uiTransform: { width: CARD_W5, flexDirection: "column", padding: 12, margin: { bottom: CARD_GAP } }, uiBackground: { color: C7.bg }, onMouseDown: markHudPress },
+    ReactEcs9.createElement(
+      UiEntity9,
       { uiTransform: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 20 } },
-      ReactEcs8.createElement(Label7, { value: "Virvi", fontSize: 11, color: C6.virvi, textAlign: "middle-left" }),
-      ReactEcs8.createElement(
-        UiEntity8,
-        { uiTransform: { width: 56, height: 20, justifyContent: "center", alignItems: "center" }, uiBackground: { color: C6.btn }, onMouseDown: () => {
+      ReactEcs9.createElement(Label8, { value: "Virvi", fontSize: 11, color: C7.virvi, textAlign: "middle-left" }),
+      ReactEcs9.createElement(
+        UiEntity9,
+        { uiTransform: { width: 56, height: 20, justifyContent: "center", alignItems: "center" }, uiBackground: { color: C7.btn }, onMouseDown: () => {
           markHudPress();
           queue.dismiss();
         } },
-        ReactEcs8.createElement(Label7, { value: "Close", fontSize: 11, color: C6.textDim })
+        ReactEcs9.createElement(Label8, { value: "Close", fontSize: 11, color: C7.textDim })
       )
     ),
-    ReactEcs8.createElement(Label7, { value: plainText(n.text), fontSize: BODY_FONT4, color: C6.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: CARD_W5 - 24, height: textHeight5(n.text, BODY_FONT4, CARD_W5 - 24), margin: { top: 6 } } })
+    ReactEcs9.createElement(Label8, { value: plainText(n.text), fontSize: BODY_FONT4, color: C7.text, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: CARD_W5 - 24, height: textHeight5(n.text, BODY_FONT4, CARD_W5 - 24), margin: { top: 6 } } })
   );
 }
-var started5 = /* @__PURE__ */ new WeakSet();
+var started6 = /* @__PURE__ */ new WeakSet();
 function startSceneNotices(virvi, hud) {
-  if (started5.has(virvi))
+  if (started6.has(virvi))
     return;
-  started5.add(virvi);
+  started6.add(virvi);
   addColumnCard(NoticeCard, -1);
   mountCardColumn(hud);
   virvi.onNotice((n) => queue.add(n, Date.now()));
 }
 
 // ../adapter-dcl/dist/index.js
-var import_shared31 = __toESM(require_dist());
+var import_shared33 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/hud/update-notice.js
-var import_shared30 = __toESM(require_dist());
-function hudUpdateNotice(status, current = import_shared30.DCL_HUD_VERSION, distribution = "npm") {
+var import_shared32 = __toESM(require_dist());
+function hudUpdateNotice(status, current = import_shared32.DCL_HUD_VERSION, distribution = "npm") {
   if (status.role === "viewer" || typeof status.hudLatest !== "string")
     return null;
-  if ((0, import_shared30.compareHudVersions)(current, status.hudLatest) >= 0)
+  if ((0, import_shared32.compareHudVersions)(current, status.hudLatest) >= 0)
     return null;
   const lead = `Virvi ${status.hudLatest} is out (this scene runs ${current}).`;
   if (distribution === "item")
@@ -22617,13 +23508,13 @@ async function startVirvi(config) {
     }
     await hudInit;
   };
-  const openAnalytics = (sceneId) => {
+  const publicBaseUrl = (0, import_core3.dashboardOriginFor)((0, import_core3.resolveApiUrl)(config ?? {})) ?? "https://virvi.io";
+  const openDashboardPath = (next, fallbackUrl) => {
     const apiUrl = (0, import_core3.resolveApiUrl)(config ?? {});
-    const next = `/analytics/?scene=${encodeURIComponent(sceneId)}`;
     const swallow = () => {
     };
     const openPlain = () => {
-      void Promise.resolve(adapter.openUrl((0, import_core3.analyticsUrlFor)(apiUrl, sceneId))).catch(swallow);
+      void Promise.resolve(adapter.openUrl(fallbackUrl)).catch(swallow);
     };
     if (!(0, import_core3.dashboardOriginFor)(apiUrl))
       return openPlain();
@@ -22634,12 +23525,23 @@ async function startVirvi(config) {
       void Promise.resolve(adapter.openUrl(url)).catch(swallow);
     }, openPlain);
   };
+  const openAnalytics = (sceneId) => {
+    const apiUrl = (0, import_core3.resolveApiUrl)(config ?? {});
+    openDashboardPath(`/analytics/?scene=${encodeURIComponent(sceneId)}`, (0, import_core3.analyticsUrlFor)(apiUrl, sceneId));
+  };
   if (config?.sceneId) {
     ensureRenderer();
     try {
       const platformUser = await adapter.getPlatformUser();
       const isGuest = platformUser.isGuest;
       startSceneRaffles(virvi, adapter, { guest: isGuest, hud: renderer });
+      startSceneOpenMic(virvi, adapter, {
+        guest: isGuest,
+        defaultStageName: platformUser.displayName,
+        publicBaseUrl,
+        hud: renderer,
+        openUrl: (url) => adapter.openUrl(url)
+      });
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
       startDclStreamWatch(virvi, adapter, { isStaff: () => false });
@@ -22683,6 +23585,13 @@ async function startVirvi(config) {
       contentStarted = true;
       void (async () => {
         startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: null });
+        startSceneOpenMic(virvi, adapter, {
+          guest: user.isGuest,
+          defaultStageName: user.displayName,
+          publicBaseUrl,
+          hud: null,
+          openUrl: (url) => adapter.openUrl(url)
+        });
         startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: null, openUrl: (url) => adapter.openUrl(url) });
         startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: null, openUrl: (url) => adapter.openUrl(url) });
         startDclStreamWatch(virvi, adapter, { isStaff: () => false });
@@ -22694,7 +23603,7 @@ async function startVirvi(config) {
     };
     if (user.isGuest) {
       if (!sceneRef.isPreview) {
-        void probe.getSceneForLocation((0, import_shared31.locationKeyFor)(sceneRef, null)).then((sceneId) => {
+        void probe.getSceneForLocation((0, import_shared33.locationKeyFor)(sceneRef, null)).then((sceneId) => {
           if (sceneId)
             connectContentOnly(sceneId);
         }).catch((err) => console.log("[Virvi] Virvi content unavailable:", String(err)));
@@ -22713,6 +23622,21 @@ async function startVirvi(config) {
     let editMode = null;
     let editAreas = null;
     let offLibrary = [];
+    let openMicTickInstalled = false;
+    const ensureOpenMicTick = () => {
+      if (openMicTickInstalled)
+        return;
+      openMicTickInstalled = true;
+      let elapsed = 0;
+      adapter.registerSystem((dt) => {
+        elapsed += dt;
+        if (elapsed >= 0.5) {
+          elapsed = 0;
+          if (renderer?.openMicTabOpen())
+            renderer.tickOpenMic(Date.now());
+        }
+      });
+    };
     let roomUp = false;
     virvi.onStateChange((state3) => {
       if (state3 === "connected")
@@ -22765,6 +23689,40 @@ async function startVirvi(config) {
           toast(raffleHostError(err, { connected: connected() }), "error");
         }
         renderer?.setRaffle(hostRaffle);
+      };
+      ensureOpenMicTick();
+      let openMicSessions = [];
+      let openMicConsole = null;
+      let selectedOpenMicSessionId = null;
+      const openMicToast = (message, type) => renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: "Open Mic", message, timestamp: Date.now() });
+      const refreshOpenMic = async (preferredSessionId) => {
+        try {
+          const { sessions } = await virvi.listOpenMic();
+          openMicSessions = (sessions ?? []).map((sess) => ({
+            id: String(sess.id),
+            title: String(sess.title ?? "Open Mic"),
+            status: String(sess.status ?? "scheduled"),
+            startsAt: String(sess.startsAt ?? ""),
+            endsAt: String(sess.endsAt ?? ""),
+            queuedCount: Number(sess.queuedCount ?? 0),
+            waitlistCount: Number(sess.waitlistCount ?? 0)
+          }));
+          const targetId = (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ?? (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ?? pickActiveOpenMicSession(openMicSessions)?.id ?? null;
+          selectedOpenMicSessionId = targetId;
+          let offset2 = 0;
+          if (targetId) {
+            openMicConsole = await virvi.getOpenMicConsole(targetId);
+            offset2 = serverClockOffset(openMicConsole.serverNow, Date.now());
+          } else {
+            openMicConsole = null;
+          }
+          renderer?.setOpenMicError(null);
+          renderer?.setOpenMic(openMicSessions, openMicConsole, offset2);
+        } catch (err) {
+          const msg = openMicHostError(err, { connected: connected() });
+          renderer?.setOpenMicError(msg);
+          renderer?.setOpenMic(openMicSessions, openMicConsole, 0);
+        }
       };
       const refresh = async () => {
         try {
@@ -22848,6 +23806,11 @@ async function startVirvi(config) {
         virvi.onRaffleChanged(() => {
           if (edits() && renderer?.raffleTabOpen())
             void refreshRaffle();
+        }),
+        // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
+        virvi.onOpenMicChanged(() => {
+          if (edits() && renderer?.openMicTabOpen())
+            void refreshOpenMic();
         }),
         // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
         virvi.onWidgetChange("*", () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
@@ -23012,6 +23975,121 @@ async function startVirvi(config) {
             renderer?.setRaffleBusy(false);
           }
           await refreshRaffle();
+          return;
+        }
+        if (action.startsWith("open_mic_")) {
+          if (!edits())
+            return;
+          if (action === "open_mic_refresh")
+            return refreshOpenMic(str(data?.sessionId));
+          if (action === "open_mic_select_session") {
+            const nextId = str(data?.sessionId);
+            if (nextId)
+              await refreshOpenMic(nextId);
+            return;
+          }
+          if (action === "open_mic_open_web") {
+            const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`;
+            openDashboardPath(next, `${publicBaseUrl}${next}`);
+            return;
+          }
+          if (busy)
+            return;
+          busy = true;
+          renderer?.setOpenMicBusy(true);
+          renderer?.setOpenMicError(null);
+          let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? void 0;
+          try {
+            if (action === "open_mic_quick_create") {
+              const title = (str(data?.title) ?? "Open Mic Night").trim().slice(0, 80) || "Open Mic Night";
+              const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10));
+              const created = await virvi.createOpenMicSeries({
+                title,
+                frequency: "once",
+                startsAt: (/* @__PURE__ */ new Date()).toISOString(),
+                durationMinutes: 120,
+                maxSetMinutes,
+                minSetMinutes: Math.min(5, maxSetMinutes),
+                defaultSetMinutes: Math.min(10, maxSetMinutes),
+                signupClosesAtStart: false,
+                requireApproval: false,
+                occurrenceCount: 1
+              });
+              const firstId = created.sessions?.[0]?.id;
+              if (firstId) {
+                await virvi.setOpenMicSessionStatus(firstId, "soundcheck").catch(() => {
+                });
+                refreshTarget = firstId;
+              }
+              openMicToast(`Started "${title}"`, "info");
+            } else {
+              const sid = str(data?.sessionId) ?? selectedOpenMicSessionId;
+              if (!sid)
+                return;
+              if (action === "open_mic_session_status") {
+                const status = str(data?.status);
+                if (status) {
+                  await virvi.setOpenMicSessionStatus(sid, status);
+                  openMicToast(`Open Mic -> ${status}`, "info");
+                }
+              } else if (action === "open_mic_soundcheck") {
+                const slotId = str(data?.slotId);
+                if (slotId)
+                  await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed });
+              } else if (action === "open_mic_go_live") {
+                const slotId = str(data?.slotId);
+                if (slotId) {
+                  await virvi.openMicGoLive(sid, slotId);
+                  openMicToast("Performer cut live on stage", "info");
+                }
+              } else if (action === "open_mic_slot_status") {
+                const slotId = str(data?.slotId);
+                const status = str(data?.status);
+                if (slotId && status)
+                  await virvi.openMicSlotStatus(sid, slotId, { status });
+              } else if (action === "open_mic_reorder") {
+                const slotId = str(data?.slotId);
+                const delta = data?.delta === -1 ? -1 : 1;
+                if (slotId && openMicConsole) {
+                  const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta);
+                  if (ordered)
+                    await virvi.openMicReorder(sid, ordered);
+                }
+              } else if (action === "open_mic_timer") {
+                const timerAction = str(data?.action);
+                if (timerAction === "extend_2m")
+                  await virvi.openMicTimer(sid, "extend", 2);
+                else if (timerAction === "extend_5m")
+                  await virvi.openMicTimer(sid, "extend", 5);
+                else if (timerAction === "pause")
+                  await virvi.openMicTimer(sid, "pause");
+                else if (timerAction === "resume")
+                  await virvi.openMicTimer(sid, "resume");
+                else if (timerAction === "end_now")
+                  await virvi.openMicTimer(sid, "end_set");
+              } else if (action === "open_mic_cue") {
+                const cueCode = str(data?.cueCode);
+                if (cueCode) {
+                  await virvi.openMicSendMessage(sid, { kind: "cue", cueCode, slotId: str(data?.slotId) ?? null });
+                  openMicToast("Cue sent", "info");
+                }
+              } else if (action === "open_mic_chat") {
+                const body = (str(data?.body) ?? "").trim();
+                if (body) {
+                  await virvi.openMicSendMessage(sid, { kind: "chat", body, slotId: str(data?.slotId) ?? null });
+                  renderer?.clearOpenMicChatDraft();
+                }
+              }
+            }
+          } catch (err) {
+            const msg = openMicHostError(err, { connected: connected() });
+            renderer?.setOpenMicError(msg);
+            openMicToast(msg, "error");
+          } finally {
+            busy = false;
+            renderer?.setOpenMicBusy(false);
+          }
+          await refreshOpenMic(refreshTarget);
           return;
         }
         if (action.startsWith("roles_")) {
@@ -23352,6 +24430,13 @@ async function startVirvi(config) {
       if (renderer)
         installConnectedHandler(sceneId, role);
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer });
+      startSceneOpenMic(virvi, adapter, {
+        guest: user.isGuest,
+        defaultStageName: user.displayName,
+        publicBaseUrl,
+        hud: renderer,
+        openUrl: (url) => adapter.openUrl(url)
+      });
       startSceneBeats(virvi, adapter, { guest: user.isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
       startSceneGiveaways(virvi, adapter, { guest: user.isGuest, wallet: user.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) });
       startDclStreamWatch(virvi, adapter, { isStaff: () => role !== "viewer" });

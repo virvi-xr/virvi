@@ -70,3 +70,189 @@ export function findOpenMicCue(code: unknown): OpenMicCueDef | null {
   if (typeof code !== 'string') return null
   return OPEN_MIC_CUES.find((c) => c.code === code) ?? null
 }
+
+/** Public lineup slot summary (zero secrets) shared between web, DCL HUD, Hyperfy HUD, and room broadcasts. */
+export interface PublicOpenMicSlot {
+  id: string
+  position: number
+  stageName: string
+  setTitle: string | null
+  requestedMinutes: number
+  status: OpenMicSlotStatus | string
+  soundcheckPassed: boolean
+  liveStartedAt: string | null
+  liveEndsAt: string | null
+  pausedRemainingSeconds: number | null
+}
+
+/** Public Open Mic session snapshot broadcast over `open_mic_changed` and returned by `/open-mic/active`. */
+export interface PublicOpenMicSnapshot {
+  session: {
+    id: string
+    seriesId: string
+    sceneId: string
+    title: string
+    description: string | null
+    status: OpenMicSessionStatus | string
+    startsAt: string
+    endsAt: string
+    timezone: string
+    maxSetMinutes: number
+    minSetMinutes: number
+    defaultSetMinutes: number
+    maxSlots: number
+    requireApproval: boolean
+    signupOpen: boolean
+    signupReason: string | null
+  }
+  liveSlot: PublicOpenMicSlot | null
+  upNext: PublicOpenMicSlot | null
+  lineup: PublicOpenMicSlot[]
+  waitlistCount: number
+  serverNow: string
+}
+
+export interface OpenMicConsoleSlot extends PublicOpenMicSlot {
+  walletAddress: string | null
+  approved: boolean
+  ingestStatus: OpenMicIngestStatus | string
+  hasStreamKey: boolean
+  privatePreviewUrl: string | null
+}
+
+export interface OpenMicMessageView {
+  id: string
+  slotId: string | null
+  senderName: string
+  senderRole: string
+  kind: 'chat' | 'cue' | string
+  cueCode: string | null
+  body: string
+  createdAt: string
+}
+
+/** Crew console snapshot returned by GET /api/open-mic/sessions/:sessionId/console. */
+export interface OpenMicConsoleSnapshot {
+  crewRole: OpenMicCrewRole | string
+  session: {
+    id: string
+    seriesId: string
+    sceneId: string
+    title: string
+    status: OpenMicSessionStatus | string
+    startsAt: string
+    endsAt: string
+    timezone: string
+    maxSetMinutes: number
+    minSetMinutes: number
+    defaultSetMinutes: number
+    maxSlots: number
+    requireApproval: boolean
+  }
+  slots: OpenMicConsoleSlot[]
+  messages: OpenMicMessageView[]
+  activeIngests: number
+  maxIngests: number
+  rtmpIngestUrl: string
+  serverNow: string
+}
+
+/** Performer backstage snapshot returned by GET /api/open-mic/sessions/:sessionId/backstage. */
+export interface OpenMicBackstageSnapshot {
+  session: {
+    id: string
+    title: string
+    status: OpenMicSessionStatus | string
+    startsAt: string
+    endsAt: string
+  }
+  mySlot: {
+    id: string
+    position: number
+    stageName: string
+    setTitle: string | null
+    requestedMinutes: number
+    status: OpenMicSlotStatus | string
+    approved: boolean
+    soundcheckPassed: boolean
+    ingestStatus: OpenMicIngestStatus | string
+    liveStartedAt: string | null
+    liveEndsAt: string | null
+    pausedRemainingSeconds: number | null
+  } | null
+  streamKey: string | null
+  rtmpIngestUrl: string | null
+  privatePreviewUrl: string | null
+  soundcheckOpen: boolean
+  liveSlot: PublicOpenMicSlot | null
+  messages: OpenMicMessageView[]
+  serverNow: string
+}
+
+export interface OpenMicCountdown {
+  remainingSeconds: number
+  label: string
+  paused: boolean
+  urgency: 'normal' | 'warning' | 'urgent' | 'overtime'
+}
+
+const ISO_UTC_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|([+-])(\d{2}):(\d{2}))$/
+
+/** Pure ISO-8601 timestamp parser (no `Date.parse`, safe in Hyperfy's SES sandbox). */
+function parseOpenMicIsoMs(iso: string): number {
+  const m = ISO_UTC_RE.exec(iso.trim())
+  if (!m) return NaN
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const h = Number(m[4])
+  const mi = Number(m[5])
+  const sec = Number(m[6])
+  const ms = m[7] ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return NaN
+  const yy = mo <= 2 ? y - 1 : y
+  const era = Math.floor(yy / 400)
+  const yoe = yy - era * 400
+  const doy = Math.floor((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + d - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  const days = era * 146_097 + doe - 719_468
+  let total = days * 86_400_000 + ((h * 60 + mi) * 60 + sec) * 1000 + ms
+  if (m[8]) {
+    const sign = m[8] === '+' ? 1 : -1
+    total -= sign * (Number(m[9]) * 60 + Number(m[10])) * 60_000
+  }
+  return total
+}
+
+/** Computes a live MM:SS countdown and urgency level from a slot's `liveEndsAt` and `pausedRemainingSeconds`. */
+export function formatOpenMicCountdown(
+  liveEndsAt: string | null | undefined,
+  pausedRemainingSeconds: number | null | undefined,
+  nowMs: number,
+): OpenMicCountdown | null {
+  if (typeof pausedRemainingSeconds === 'number' && Number.isFinite(pausedRemainingSeconds)) {
+    const secs = Math.max(0, Math.round(pausedRemainingSeconds))
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0')
+    const ss = String(secs % 60).padStart(2, '0')
+    return {
+      remainingSeconds: secs,
+      label: `${mm}:${ss} PAUSED`,
+      paused: true,
+      urgency: secs <= 30 ? 'urgent' : secs <= 120 ? 'warning' : 'normal',
+    }
+  }
+  if (!liveEndsAt) return null
+  const endMs = parseOpenMicIsoMs(liveEndsAt)
+  if (Number.isNaN(endMs)) return null
+  const raw = Math.ceil((endMs - nowMs) / 1000)
+  const overtime = raw < 0
+  const abs = Math.abs(raw)
+  const mm = String(Math.floor(abs / 60)).padStart(2, '0')
+  const ss = String(abs % 60).padStart(2, '0')
+  return {
+    remainingSeconds: raw,
+    label: overtime ? `+${mm}:${ss} OVER` : `${mm}:${ss}`,
+    paused: false,
+    urgency: overtime ? 'overtime' : raw <= 30 ? 'urgent' : raw <= 120 ? 'warning' : 'normal',
+  }
+}

@@ -31,3 +31,25 @@ export function parseIsoTime(s: unknown): number {
   if (d < 1 || d > days) return NaN
   return daysFromCivil(y, mo, d) * DAY_MS + ((h * 60 + mi) * 60 + sec) * 1000 + ms
 }
+
+/** Formats epoch ms as 'YYYY-MM-DDTHH:MM:SS.sssZ' without `new Date` (safe in Hyperfy's SES sandbox). */
+export function formatIsoTime(ms: number): string {
+  const total = Math.floor(ms)
+  const z = Math.floor(total / DAY_MS) + 719_468
+  const era = Math.floor((z >= 0 ? z : z - 146_096) / 146_097)
+  const doe = z - era * 146_097
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36_524) - Math.floor(doe / 146_096)) / 365)
+  const y = yoe + era * 400
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1
+  const mo = mp + (mp < 10 ? 3 : -9)
+  const year = y + (mo <= 2 ? 1 : 0)
+  const rem = ((total % DAY_MS) + DAY_MS) % DAY_MS
+  const h = Math.floor(rem / 3_600_000)
+  const mi = Math.floor((rem % 3_600_000) / 60_000)
+  const sec = Math.floor((rem % 60_000) / 1000)
+  const frac = rem % 1000
+  const pad = (n: number, len = 2) => String(n).padStart(len, '0')
+  return `${pad(year, 4)}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}:${pad(sec)}.${pad(frac, 3)}Z`
+}

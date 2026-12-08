@@ -75,6 +75,10 @@ The Stream panel lists the live preset's video screens. For each one, editors ca
 
 The Hyperfy HUD's Streams panel, the Quest's builder Stream tab and the Vision Pro's Stream tab have the same stream, live and off-image controls. The Quest's Stream tab is on personal headsets only.
 
+## Open Mic
+
+Hosts, co-hosts and editors get a **Mic** tab in the Decentraland HUD (and an **Open Mic** panel in the Hyperfy HUD) to start a live Open Mic session, run soundchecks, cut performers live to the stage screen, control the server-synced countdown timer (`+2m`, `+5m`, Pause/Resume, End Set), reorder or skip slots, and send 1-click crew cues or backstage chat (in Hyperfy, type `/virvi <message>` in chat while the Open Mic panel is open). In Decentraland, visitors and performers also get a right-column **Open Mic** card showing who is on stage, the live countdown, inline performer sign-up, and backstage cues/chat. See [Open Mic Nights](/docs/dashboard/open-mic/).
+
 ## Widgets
 
 In a scene with [widgets](/docs/custom-features/widgets/), hosts, co-hosts and editors get a **Widgets** tab. It lists each widget with its current value, and the change reaches everyone in the scene straight away, the same as changing it on the dashboard:

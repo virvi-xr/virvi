@@ -12,7 +12,15 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(27)
+    expect(DCL_RUNTIME_VERSION).toBe(28)
+  })
+
+  it('carries full Open Mic HUD crew console and visitor/performer card (v28, LIV-288)', async () => {
+    const src = Buffer.from((await runtimeFiles(28)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('open_mic_changed')
+    expect(src).toContain('Start Open Mic')
+    expect(src).toContain('Sign up to perform')
+    expect(src).toContain('Backstage & Cues')
   })
 
   it('names Virvi items for analytics (v4)', async () => {

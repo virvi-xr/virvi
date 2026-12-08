@@ -1,10 +1,11 @@
 /**
- * Open Mic for Venues & Scenes HTTP routes (LIV-288).
+ * Open Mic for Venues & Scenes HTTP routes (LIV-288 + HUD integration).
  *
  * Public:
  *   GET  /api/open-mic/sessions/:sessionId/public     — Public lineup, rules, and synced live countdown (no secrets)
+ *   GET  /api/scenes/:sceneId/open-mic/active         — Scene's active/upcoming public Open Mic snapshot (for HUDs/visitor cards)
  *
- * Authenticated account (performer + backstage):
+ * Authenticated account or scene-bound in-world HUD pass (Decentraland & Hyperfy):
  *   POST   /api/open-mic/sessions/:sessionId/signup    — Self-service performer sign-up (with requested set length)
  *   DELETE /api/open-mic/sessions/:sessionId/my-slot   — Drop own slot (auto-promotes next waitlist performer)
  *   GET    /api/open-mic/sessions/:sessionId/backstage — Own stream key, private test URL, countdown & scoped messages
@@ -29,18 +30,20 @@ import { openMicSeries, openMicSessions, openMicSlots, users } from '../db/schem
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
-import { isUuid } from '../auth/scene-from.js'
+import { fromOpenMicSeries, fromOpenMicSession, fromParam, isUuid } from '../auth/scene-from.js'
 import {
   OpenMicError,
   cancelOwnSlot,
   controlLiveTimer,
   createOpenMicSeries,
   cutSlotLive,
+  getActiveSceneOpenMic,
   getCrewConsole,
   getPerformerBackstage,
   getPublicOpenMicSession,
   listSceneOpenMic,
   markSoundcheck,
+  publishOpenMicChanged,
   reorderSessionSlots,
   resolveCrewRole,
   sendBackstageMessage,
@@ -55,18 +58,35 @@ function fail(reply: FastifyReply, err: unknown) {
   throw err
 }
 
-async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
+/**
+ * Allows full Virvi account sessions AND scene-bound in-world HUD passes (Decentraland & Hyperfy),
+ * while still refusing API keys, guest/trial tokens, and studio/AR passes. `authenticate` already
+ * enforces that a scene pass's `sceneId` matches the route's `sceneFrom`.
+ */
+async function requireOpenMicCaller(request: FastifyRequest, reply: FastifyReply) {
   const u = request.user
-  if (!u || u.viaApiKey || u.readOnlyKey || u.guest || u.trial || Boolean(u.via) || u.kind !== 'account') {
+  if (!u || u.viaApiKey || u.readOnlyKey || u.guest || u.trial) {
     return reply.status(403).send({
       error: 'account_session_required',
-      message: 'Open Mic requires a signed-in Virvi account session.',
+      message: 'Open Mic requires a signed-in Virvi account or in-world HUD session.',
+    })
+  }
+  const isAccount = u.kind === 'account' && !u.via
+  const isInWorldHudPass = u.kind === 'scene' && (!u.via || u.via === 'hyperfy')
+  if (!isAccount && !isInWorldHudPass) {
+    return reply.status(403).send({
+      error: 'account_session_required',
+      message: 'Open Mic requires a signed-in Virvi account or in-world HUD session.',
     })
   }
 }
 
+const sceneScope = { config: { scenePass: { sceneFrom: fromParam('sceneId'), hyperfy: true as const } } }
+const seriesScope = { config: { scenePass: { sceneFrom: fromOpenMicSeries, hyperfy: true as const } } }
+const sessionScope = { config: { scenePass: { sceneFrom: fromOpenMicSession, hyperfy: true as const } } }
+
 export default async function openMicRoutes(app: FastifyInstance) {
-  // ── Public shareable lineup & sign-up metadata ──────────────────────────
+  // ── Public shareable lineup & active scene snapshot ─────────────────────
   app.get<{ Params: { sessionId: string } }>(
     '/api/open-mic/sessions/:sessionId/public',
     { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
@@ -78,10 +98,21 @@ export default async function openMicRoutes(app: FastifyInstance) {
     },
   )
 
-  // ── Authenticated routes (performers, organizers, stage crew) ───────────
+  app.get<{ Params: { sceneId: string } }>(
+    '/api/scenes/:sceneId/open-mic/active',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store')
+      if (!isUuid(request.params.sceneId)) return reply.status(404).send({ error: 'scene_not_found', message: 'Scene not found.' })
+      const openMic = await getActiveSceneOpenMic(request.params.sceneId)
+      return reply.send({ openMic })
+    },
+  )
+
+  // ── Authenticated routes (performers, organizers, stage crew, in-world HUDs) ─
   await app.register(async (authed) => {
     authed.addHook('preHandler', authenticate)
-    authed.addHook('preHandler', requireAccountSession)
+    authed.addHook('preHandler', requireOpenMicCaller)
     authed.addHook('onSend', async (_request, reply) => {
       if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
     })
@@ -102,7 +133,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
     }
 
     // ── Organizer: list & create series on a scene ────────────────────────
-    authed.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/open-mic', async (request, reply) => {
+    authed.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/open-mic', sceneScope, async (request, reply) => {
       try {
         const { sceneId } = request.params
         if (!isUuid(sceneId)) return reply.status(404).send({ error: 'scene_not_found' })
@@ -116,7 +147,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sceneId: string }; Body: Record<string, unknown> }>(
       '/api/scenes/:sceneId/open-mic/series',
-      { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+      { config: { rateLimit: { max: 20, timeWindow: '1 minute' }, scenePass: { sceneFrom: fromParam('sceneId'), hyperfy: true } } },
       async (request, reply) => {
         try {
           const { sceneId } = request.params
@@ -146,6 +177,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
             occurrenceCount: b.occurrenceCount,
             createEvents: b.createEvents,
           })
+          void publishOpenMicChanged(sceneId)
           return reply.status(201).send(created)
         } catch (err) {
           return fail(reply, err)
@@ -155,6 +187,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.patch<{ Params: { seriesId: string }; Body: Record<string, unknown> }>(
       '/api/open-mic/series/:seriesId',
+      seriesScope,
       async (request, reply) => {
         try {
           if (!isUuid(request.params.seriesId)) return reply.status(404).send({ error: 'series_not_found' })
@@ -163,6 +196,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
           const access = await getSceneAccess(actorFromClaims(request.user), series.sceneId)
           if (!isFullAccess(access)) return reply.status(403).send({ error: 'forbidden' })
           const updated = await updateOpenMicSeries(series.id, (request.body ?? {}) as Record<string, unknown>)
+          void publishOpenMicChanged(series.sceneId)
           return reply.send({ series: updated })
         } catch (err) {
           return fail(reply, err)
@@ -173,18 +207,20 @@ export default async function openMicRoutes(app: FastifyInstance) {
     // ── Performer: self sign-up, drop slot, backstage view ────────────────
     authed.post<{ Params: { sessionId: string }; Body: Record<string, unknown> }>(
       '/api/open-mic/sessions/:sessionId/signup',
-      { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+      { config: { rateLimit: { max: 20, timeWindow: '1 minute' }, scenePass: { sceneFrom: fromOpenMicSession, hyperfy: true } } },
       async (request, reply) => {
         try {
+          const session = await sessionOf(request.params.sessionId)
           const b = (request.body ?? {}) as Record<string, unknown>
           const slot = await signUpForOpenMic({
-            sessionId: request.params.sessionId,
+            sessionId: session.id,
             userId: request.user.id,
             walletAddress: request.user.wallet ?? null,
             stageName: b.stageName,
             setTitle: b.setTitle,
             requestedMinutes: b.requestedMinutes,
           })
+          void publishOpenMicChanged(session.sceneId)
           return reply.status(201).send({
             slot: {
               id: slot.id,
@@ -202,15 +238,18 @@ export default async function openMicRoutes(app: FastifyInstance) {
       },
     )
 
-    authed.delete<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/my-slot', async (request, reply) => {
+    authed.delete<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/my-slot', sessionScope, async (request, reply) => {
       try {
-        return reply.send(await cancelOwnSlot(request.params.sessionId, request.user.id))
+        const session = await sessionOf(request.params.sessionId)
+        const out = await cancelOwnSlot(session.id, request.user.id)
+        void publishOpenMicChanged(session.sceneId)
+        return reply.send(out)
       } catch (err) {
         return fail(reply, err)
       }
     })
 
-    authed.get<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/backstage', async (request, reply) => {
+    authed.get<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/backstage', sessionScope, async (request, reply) => {
       try {
         return reply.send(await getPerformerBackstage(request.params.sessionId, request.user.id))
       } catch (err) {
@@ -221,7 +260,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
     // ── Backstage chat & 1-click crew cues ────────────────────────────────
     authed.post<{ Params: { sessionId: string }; Body: Record<string, unknown> }>(
       '/api/open-mic/sessions/:sessionId/messages',
-      { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+      { config: { rateLimit: { max: 60, timeWindow: '1 minute' }, scenePass: { sceneFrom: fromOpenMicSession, hyperfy: true } } },
       async (request, reply) => {
         try {
           const session = await sessionOf(request.params.sessionId)
@@ -246,6 +285,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
               cueCode: b.cueCode,
               body: b.body,
             })
+            void publishOpenMicChanged(session.sceneId)
             return reply.status(201).send({ message: msg })
           }
 
@@ -274,6 +314,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
             cueCode: b.cueCode,
             body: b.body,
           })
+          void publishOpenMicChanged(session.sceneId)
           return reply.status(201).send({ message: msg })
         } catch (err) {
           return fail(reply, err)
@@ -282,7 +323,7 @@ export default async function openMicRoutes(app: FastifyInstance) {
     )
 
     // ── Crew Console & Stage Controls ─────────────────────────────────────
-    authed.get<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/console', async (request, reply) => {
+    authed.get<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/console', sessionScope, async (request, reply) => {
       try {
         const { role } = await requireCrew(request, request.params.sessionId)
         const data = await getCrewConsole(request.params.sessionId)
@@ -294,14 +335,16 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string; slotId: string }; Body: Record<string, unknown> }>(
       '/api/open-mic/sessions/:sessionId/slots/:slotId/soundcheck',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
+          const { session } = await requireCrew(request, request.params.sessionId)
           const b = (request.body ?? {}) as Record<string, unknown>
-          const slot = await markSoundcheck(request.params.sessionId, request.params.slotId, {
+          const slot = await markSoundcheck(session.id, request.params.slotId, {
             passed: typeof b.passed === 'boolean' ? b.passed : undefined,
             moveOnDeck: Boolean(b.moveOnDeck),
           })
+          void publishOpenMicChanged(session.sceneId)
           return reply.send({
             slot: {
               id: slot.id,
@@ -318,10 +361,12 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string; slotId: string } }>(
       '/api/open-mic/sessions/:sessionId/slots/:slotId/go-live',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
-          const out = await cutSlotLive(request.params.sessionId, request.params.slotId)
+          const { session } = await requireCrew(request, request.params.sessionId)
+          const out = await cutSlotLive(session.id, request.params.slotId)
+          void publishOpenMicChanged(session.sceneId)
           return reply.send({
             slot: {
               id: out.slot.id,
@@ -340,14 +385,16 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string; slotId: string }; Body: Record<string, unknown> }>(
       '/api/open-mic/sessions/:sessionId/slots/:slotId/status',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
+          const { session } = await requireCrew(request, request.params.sessionId)
           const b = (request.body ?? {}) as Record<string, unknown>
-          const slot = await updateSlotByCrew(request.params.sessionId, request.params.slotId, {
+          const slot = await updateSlotByCrew(session.id, request.params.slotId, {
             status: b.status,
             approved: b.approved,
           })
+          void publishOpenMicChanged(session.sceneId)
           return reply.send({ slot: { id: slot.id, status: slot.status, approved: slot.approved } })
         } catch (err) {
           return fail(reply, err)
@@ -357,10 +404,12 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string }; Body: { slotIds?: unknown } }>(
       '/api/open-mic/sessions/:sessionId/reorder',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
-          await reorderSessionSlots(request.params.sessionId, request.body?.slotIds)
+          const { session } = await requireCrew(request, request.params.sessionId)
+          await reorderSessionSlots(session.id, request.body?.slotIds)
+          void publishOpenMicChanged(session.sceneId)
           return reply.send({ ok: true })
         } catch (err) {
           return fail(reply, err)
@@ -370,15 +419,17 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string }; Body: { action?: unknown; minutes?: unknown } }>(
       '/api/open-mic/sessions/:sessionId/timer',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
+          const { session } = await requireCrew(request, request.params.sessionId)
           const action = request.body?.action
           if (action === 'extend') {
-            const out = await controlLiveTimer(request.params.sessionId, {
+            const out = await controlLiveTimer(session.id, {
               type: 'extend',
               minutes: Number(request.body?.minutes ?? 2),
             })
+            void publishOpenMicChanged(session.sceneId)
             return reply.send({
               liveEndsAt: out.slot.liveEndsAt?.toISOString() ?? null,
               pausedRemainingSeconds: out.slot.pausedRemainingSeconds,
@@ -386,7 +437,8 @@ export default async function openMicRoutes(app: FastifyInstance) {
             })
           }
           if (action === 'pause' || action === 'resume' || action === 'end_set') {
-            const out = await controlLiveTimer(request.params.sessionId, { type: action })
+            const out = await controlLiveTimer(session.id, { type: action })
+            void publishOpenMicChanged(session.sceneId)
             return reply.send({
               status: out.slot.status,
               liveEndsAt: out.slot.liveEndsAt?.toISOString() ?? null,
@@ -403,10 +455,12 @@ export default async function openMicRoutes(app: FastifyInstance) {
 
     authed.post<{ Params: { sessionId: string }; Body: { status?: unknown } }>(
       '/api/open-mic/sessions/:sessionId/status',
+      sessionScope,
       async (request, reply) => {
         try {
-          await requireCrew(request, request.params.sessionId)
-          const session = await setSessionStatus(request.params.sessionId, request.body?.status)
+          const { session: existing } = await requireCrew(request, request.params.sessionId)
+          const session = await setSessionStatus(existing.id, request.body?.status)
+          void publishOpenMicChanged(existing.sceneId)
           return reply.send({ session })
         } catch (err) {
           return fail(reply, err)

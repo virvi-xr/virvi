@@ -1,4 +1,4 @@
-import type { PublicDraw, PublicRaffle } from '@virvixr/shared'
+import type { PublicDraw, PublicOpenMicSnapshot, PublicRaffle } from '@virvixr/shared'
 
 /**
  * Venue events fan out to scene rooms through Colyseus presence pub/sub,
@@ -26,6 +26,8 @@ export type VenueEvent =
   | { type: 'raffle_changed'; sceneId: string; raffle: PublicRaffle | null }
   /** A raffle draw happened (LIV-55): the wheel spins. */
   | { type: 'raffle_draw'; sceneId: string; draw: PublicDraw }
+  /** The scene's active Open Mic session changed (LIV-288 HUD). Visitor-safe: public lineup & timer only. */
+  | { type: 'open_mic_changed'; sceneId: string; openMic: PublicOpenMicSnapshot | null }
   /** A scene state key was set or deleted (LIV-158). */
   | { type: 'state_changed'; sceneId: string; key: string; value: unknown; deleted: boolean }
   /** A live announcement broadcast from the event console (IA-4 / LIV-263). */

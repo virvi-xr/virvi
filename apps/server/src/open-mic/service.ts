@@ -19,6 +19,7 @@ import {
   type OpenMicFrequency,
   type OpenMicSessionStatus,
   type OpenMicSlotStatus,
+  type PublicOpenMicSnapshot,
 } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import {
@@ -34,7 +35,7 @@ import {
   venues,
 } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
-import { publishElementChanged, publishStreamStatus } from '../realtime/bus.js'
+import { publishElementChanged, publishStreamStatus, publishVenueEvent } from '../realtime/bus.js'
 import { isFullAccess, type SceneAccess } from '../auth/permissions.js'
 
 export class OpenMicError extends Error {
@@ -1152,7 +1153,105 @@ export async function handleOpenMicStreamWebhook(streamKey: string, status: 'liv
   if (slot.playbackId && slot.status === 'live') {
     await publishStreamStatus({ playlistUrl: openMicPlaylistUrl(slot.playbackId), live: status === 'live' }).catch(() => {})
   }
+  const [sess] = await db.select({ sceneId: openMicSessions.sceneId }).from(openMicSessions).where(eq(openMicSessions.id, slot.sessionId)).limit(1)
+  if (sess) void publishOpenMicChanged(sess.sceneId)
   return true
+}
+
+/**
+ * Returns the scene's active or soonest upcoming Open Mic session in visitor-safe `PublicOpenMicSnapshot` form
+ * (live → soundcheck → scheduled with open signup or starting within 24h), or null if none. Zero secrets.
+ */
+export async function getActiveSceneOpenMic(sceneId: string, now = new Date()): Promise<PublicOpenMicSnapshot | null> {
+  if (!isUuid(sceneId)) return null
+  const rows = await db
+    .select()
+    .from(openMicSessions)
+    .where(and(eq(openMicSessions.sceneId, sceneId), inArray(openMicSessions.status, ['live', 'soundcheck', 'scheduled'])))
+    .orderBy(asc(openMicSessions.startsAt))
+
+  const live = rows.find((r) => r.status === 'live')
+  const soundcheck = rows.find((r) => r.status === 'soundcheck')
+  const upcoming = rows.find(
+    (r) =>
+      r.status === 'scheduled' &&
+      r.endsAt.getTime() > now.getTime() &&
+      (now.getTime() >= r.signupOpensAt.getTime() || r.startsAt.getTime() - now.getTime() <= 24 * 3_600_000),
+  )
+  const chosen = live ?? soundcheck ?? upcoming ?? null
+  if (!chosen) return null
+
+  const slots = await db
+    .select({
+      id: openMicSlots.id,
+      position: openMicSlots.position,
+      stageName: openMicSlots.stageName,
+      setTitle: openMicSlots.setTitle,
+      requestedMinutes: openMicSlots.requestedMinutes,
+      status: openMicSlots.status,
+      soundcheckPassed: openMicSlots.soundcheckPassed,
+      liveStartedAt: openMicSlots.liveStartedAt,
+      liveEndsAt: openMicSlots.liveEndsAt,
+      pausedRemainingSeconds: openMicSlots.pausedRemainingSeconds,
+    })
+    .from(openMicSlots)
+    .where(and(eq(openMicSlots.sessionId, chosen.id), ne(openMicSlots.status, 'cancelled')))
+    .orderBy(asc(openMicSlots.position))
+
+  const toPublicSlot = (s: (typeof slots)[number]) => ({
+    id: s.id,
+    position: s.position,
+    stageName: s.stageName,
+    setTitle: s.setTitle,
+    requestedMinutes: s.requestedMinutes,
+    status: s.status,
+    soundcheckPassed: s.soundcheckPassed,
+    liveStartedAt: s.liveStartedAt?.toISOString() ?? null,
+    liveEndsAt: s.liveEndsAt?.toISOString() ?? null,
+    pausedRemainingSeconds: s.pausedRemainingSeconds,
+  })
+
+  const lineup = slots.filter((s) => s.status === 'live' || s.status === 'on_deck' || s.status === 'queued').map(toPublicSlot)
+  const liveSlot = lineup.find((s) => s.status === 'live') ?? null
+  const upNext = lineup.find((s) => s.status === 'on_deck') ?? lineup.find((s) => s.status === 'queued') ?? null
+  const waitlistCount = slots.filter((s) => s.status === 'waitlist').length
+  const elig = signupEligibility(chosen, now)
+
+  return {
+    session: {
+      id: chosen.id,
+      seriesId: chosen.seriesId ?? '',
+      sceneId: chosen.sceneId,
+      title: chosen.title,
+      description: chosen.description,
+      status: chosen.status,
+      startsAt: chosen.startsAt.toISOString(),
+      endsAt: chosen.endsAt.toISOString(),
+      timezone: chosen.timezone,
+      maxSetMinutes: chosen.maxSetMinutes,
+      minSetMinutes: chosen.minSetMinutes,
+      defaultSetMinutes: chosen.defaultSetMinutes,
+      maxSlots: chosen.maxSlots,
+      requireApproval: chosen.requireApproval,
+      signupOpen: elig.open,
+      signupReason: elig.reason,
+    },
+    liveSlot,
+    upNext,
+    lineup,
+    waitlistCount,
+    serverNow: now.toISOString(),
+  }
+}
+
+/** Broadcasts the scene's updated public Open Mic snapshot to every connected HUD and visitor card. */
+export async function publishOpenMicChanged(sceneId: string): Promise<void> {
+  try {
+    const openMic = await getActiveSceneOpenMic(sceneId)
+    await publishVenueEvent({ type: 'open_mic_changed', sceneId, openMic })
+  } catch (err) {
+    console.error('[open-mic] open_mic_changed publish failed:', (err as Error)?.message)
+  }
 }
 
 /** Called by GET /api/streaming/live-keys so startup sweep clears stale Open Mic ingest flags after media-server restart. */

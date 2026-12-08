@@ -5,8 +5,13 @@
 import {
   checkClickEvent,
   describeClick,
+  formatOpenMicCountdown,
   formatPairingCode,
+  OPEN_MIC_CUES,
   type ClickEvent,
+  type OpenMicConsoleSlot,
+  type OpenMicConsoleSnapshot,
+  type OpenMicCountdown,
   type SerializedScene,
   type SerializedSceneElement,
   type Vec3,
@@ -50,7 +55,86 @@ export const PAGE_SIZE = 8
 /** VideoSourceType.SCHEDULED (LIV-87). */
 const SCHEDULED = 6
 
-export type Panel = 'layout' | 'streams' | 'assets' | null
+export type Panel = 'layout' | 'streams' | 'assets' | 'open_mic' | null
+
+// ── Open Mic stage crew panel (LIV-288) ─────────────────────────────────
+
+export interface HudOpenMicSession {
+  id: string
+  title: string
+  status: string
+  startsAt: string
+  endsAt: string
+  queuedCount: number
+  waitlistCount: number
+}
+
+const OPEN_MIC_STATUS_LABEL: Record<string, string> = {
+  scheduled: 'Scheduled',
+  soundcheck: 'Soundcheck',
+  live: 'Live',
+  ended: 'Ended',
+  cancelled: 'Cancelled',
+}
+
+const OPEN_MIC_SLOT_LABEL: Record<string, string> = {
+  queued: 'Queued',
+  waitlist: 'Waitlist',
+  on_deck: 'On Deck',
+  live: 'LIVE',
+  completed: 'Done',
+  skipped: 'Skipped',
+  cancelled: 'Cancelled',
+}
+
+const OPEN_MIC_INGEST_LABEL: Record<string, string> = {
+  offline: 'OFF',
+  testing: 'TEST',
+  live: 'LIVE',
+}
+
+const COMPACT_CUE_LABEL: Record<string, string> = {
+  audio_good: 'Audio OK',
+  mic_hot: 'Mic Hot',
+  audio_low: 'Audio Low',
+  up_next: 'Up Next',
+  two_min_left: '2m Left',
+  wrap_up: 'Wrap Up',
+}
+
+export const HUD_OPEN_MIC_CUES = OPEN_MIC_CUES.map((c) => ({
+  code: c.code,
+  label: COMPACT_CUE_LABEL[c.code] ?? c.label,
+  severity: c.severity,
+}))
+
+export const OPEN_MIC_CHAT_HINT = 'In chat, type /virvi <message> to message backstage'
+
+/** Picks the best Open Mic session to display: live -> soundcheck -> scheduled -> first. */
+export function pickOpenMicSession(sessions: readonly HudOpenMicSession[]): HudOpenMicSession | null {
+  if (!sessions.length) return null
+  return (
+    sessions.find((s) => s.status === 'live') ??
+    sessions.find((s) => s.status === 'soundcheck') ??
+    sessions.find((s) => s.status === 'scheduled') ??
+    sessions[0] ??
+    null
+  )
+}
+
+/** Moves a slot one position up (-1) or down (+1) in the active lineup queue. */
+export function moveOpenMicSlot(slots: readonly OpenMicConsoleSlot[], slotId: string, delta: -1 | 1): string[] | null {
+  const movable = slots.filter((s) => s.status === 'on_deck' || s.status === 'queued' || s.status === 'waitlist')
+  const idx = movable.findIndex((s) => s.id === slotId)
+  if (idx < 0) return null
+  const next = idx + delta
+  if (next < 0 || next >= movable.length) return null
+  const ids = movable.map((s) => s.id)
+  const tmp = ids[idx]
+  ids[idx] = ids[next]
+  ids[next] = tmp
+  return ids
+}
 export type AssetTab = 'library' | 'catalog' | 'link'
 export type Axis = 'x' | 'y' | 'z'
 export type TypingTarget = Axis | 'search'
@@ -300,6 +384,12 @@ export interface HudUi {
   linking: boolean
   /** A placement is on its way. */
   placing: boolean
+  /** Open Mic panel state (LIV-288): null until loaded. */
+  openMicSessions: HudOpenMicSession[] | null
+  openMicConsole: OpenMicConsoleSnapshot | null
+  openMicClockOffsetMs: number
+  openMicCueTargetSlotId: string | null
+  openMicBusy: boolean
 }
 
 export const initialUi = (): HudUi => ({
@@ -327,6 +417,11 @@ export const initialUi = (): HudUi => ({
   typing: null,
   linking: false,
   placing: false,
+  openMicSessions: null,
+  openMicConsole: null,
+  openMicClockOffsetMs: 0,
+  openMicCueTargetSlotId: null,
+  openMicBusy: false,
 })
 
 export interface HudState {
@@ -442,6 +537,32 @@ export interface HudViewModel {
     typing: TypingTarget | null
     canPlace: boolean
     placeLabel: string
+  }
+  openMic: {
+    loading: boolean
+    busy: boolean
+    sessionCount: number
+    sessionIndex: number
+    session: { id: string; title: string; status: string; statusLabel: string } | null
+    live: { slotId: string; stageName: string; setTitle: string | null; countdown: OpenMicCountdown } | null
+    lineup: Array<{
+      id: string
+      position: number
+      stageName: string
+      requestedMinutes: number
+      status: string
+      statusLabel: string
+      ingestLabel: string
+      soundcheckPassed: boolean
+      isTarget: boolean
+      canUp: boolean
+      canDown: boolean
+    }>
+    cueTargetSlotId: string | null
+    cueTargetLabel: string
+    cues: Array<{ code: string; label: string; severity: string }>
+    messages: Array<{ id: string; senderName: string; body: string; isCue: boolean }>
+    chatHint: string
   }
   alerts: HudAlert[]
 }
@@ -597,6 +718,18 @@ export function hudModel(state: HudState): HudViewModel {
     .map((a) => ({ ...a, chosen: a.id === ui.chosen }))
   const chosen = ui.tab === 'link' ? isModelUrl(ui.linkUrl) : entries.some((a) => a.chosen)
 
+  const omConsole = ui.openMicConsole
+  const omSessions = ui.openMicSessions
+  const omLiveSlot = omConsole?.slots.find((s) => s.status === 'live') ?? null
+  const omCountdown = omLiveSlot
+    ? formatOpenMicCountdown(omLiveSlot.liveEndsAt, omLiveSlot.pausedRemainingSeconds, (state.now ?? Date.now()) + ui.openMicClockOffsetMs)
+    : null
+  const omMovable = (omConsole?.slots ?? []).filter(
+    (s) => s.status === 'on_deck' || s.status === 'queued' || s.status === 'waitlist',
+  )
+  const omTargetSlot = omConsole?.slots.find((s) => s.id === ui.openMicCueTargetSlotId) ?? null
+  const omSessionIdx = omConsole && omSessions ? omSessions.findIndex((s) => s.id === omConsole.session.id) : -1
+
   return {
     link: linkCard(state.pairing, ui.linking),
     linked,
@@ -643,6 +776,52 @@ export function hudModel(state: HudState): HudViewModel {
       typing: ui.typing && !typingAxis ? ui.typing.target : null,
       canPlace: chosen && !!activePreset && !ui.placing,
       placeLabel: PLACE_LABEL,
+    },
+    openMic: {
+      loading: omSessions === null,
+      busy: ui.openMicBusy,
+      sessionCount: omSessions?.length ?? 0,
+      sessionIndex: omSessionIdx,
+      session: omConsole
+        ? {
+            id: omConsole.session.id,
+            title: omConsole.session.title,
+            status: omConsole.session.status,
+            statusLabel: OPEN_MIC_STATUS_LABEL[omConsole.session.status] ?? omConsole.session.status,
+          }
+        : null,
+      live:
+        omLiveSlot && omCountdown
+          ? {
+              slotId: omLiveSlot.id,
+              stageName: omLiveSlot.stageName,
+              setTitle: omLiveSlot.setTitle,
+              countdown: omCountdown,
+            }
+          : null,
+      lineup: omMovable.map((slot, idx) => ({
+        id: slot.id,
+        position: slot.position,
+        stageName: slot.stageName,
+        requestedMinutes: slot.requestedMinutes,
+        status: slot.status,
+        statusLabel: OPEN_MIC_SLOT_LABEL[slot.status] ?? slot.status,
+        ingestLabel: OPEN_MIC_INGEST_LABEL[slot.ingestStatus] ?? slot.ingestStatus,
+        soundcheckPassed: slot.soundcheckPassed,
+        isTarget: ui.openMicCueTargetSlotId === slot.id,
+        canUp: idx > 0,
+        canDown: idx < omMovable.length - 1,
+      })),
+      cueTargetSlotId: omTargetSlot?.id ?? null,
+      cueTargetLabel: omTargetSlot ? omTargetSlot.stageName : 'All Greenroom',
+      cues: HUD_OPEN_MIC_CUES,
+      messages: (omConsole?.messages ?? []).slice(-4).map((m) => ({
+        id: m.id,
+        senderName: m.senderName,
+        body: m.body,
+        isCue: m.kind === 'cue',
+      })),
+      chatHint: OPEN_MIC_CHAT_HINT,
     },
     alerts: state.alerts.slice(-MAX_ALERTS),
   }

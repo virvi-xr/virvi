@@ -19,6 +19,7 @@ import {
   type ScriptSetTimeout,
 } from '../sandbox.js'
 import { toHyperfyTransform } from '../transform.js'
+import { formatIsoTime, parseIsoTime } from '../iso-time.js'
 import { VirviApi, type ApiResult } from '../virvi-api.js'
 import {
   DELAY_STEP_MINUTES,
@@ -42,6 +43,8 @@ import {
   standingSpot,
   offImageChoices,
   pairingAlert,
+  pickOpenMicSession,
+  moveOpenMicSlot,
   placeAsset,
   typeKey,
   type AssetEntry,
@@ -52,6 +55,9 @@ import { HudView, type UiNode } from './view.js'
 
 /** How often an open showings list redraws, so its "on now" and "next in" times keep counting. */
 const SHOWINGS_REDRAW_MS = 15_000
+/** How often the Open Mic panel redraws live countdowns (1s) and refreshes server console state (5s). */
+const OPEN_MIC_TICK_MS = 1_000
+const OPEN_MIC_REFRESH_TICKS = 5
 
 const LINK_REPLY_MS = 10_000
 const ALERT_MS = 6_000
@@ -161,6 +167,10 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
           setUi({ panel: ui.panel === p ? null : p, typing: null, clearing: null, clickFor: null, clickDraft: null, clickError: null })
           if (ui.panel === 'layout') void loadPresets()
           if (ui.panel === 'assets') void loadTab(ui.tab)
+          if (ui.panel === 'open_mic') {
+            void loadOpenMic()
+            tickOpenMic()
+          }
         },
         toggleEnabled: (id, on) => void request(api.setEnabled(id, on)),
         askClear: (id) => setUi({ clearing: id }),
@@ -205,6 +215,32 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
         choose: (id) => setUi({ chosen: id }),
         typeField: (field) => setUi({ typing: { target: field, text: ui.query } }),
         place: () => void place(),
+        openMicRefresh: () => void loadOpenMic(ui.openMicConsole?.session.id),
+        openMicQuickStart: () => void quickStartOpenMic(),
+        openMicSelectSession: (delta) => void selectOpenMicSession(delta),
+        openMicSessionStatus: (status) => void runOpenMicAction(() => api.setOpenMicSessionStatus(ui.openMicConsole!.session.id, status), `Open Mic -> ${status}`),
+        openMicSoundcheck: (slotId, passed) => void runOpenMicAction(() => api.openMicSoundcheck(ui.openMicConsole!.session.id, slotId, { passed })),
+        openMicGoLive: (slotId) => void runOpenMicAction(() => api.openMicGoLive(ui.openMicConsole!.session.id, slotId), 'Performer cut live on stage'),
+        openMicSlotStatus: (slotId, status) => void runOpenMicAction(() => api.openMicSlotStatus(ui.openMicConsole!.session.id, slotId, { status })),
+        openMicReorder: (slotId, delta) => {
+          const slots = ui.openMicConsole?.slots
+          if (!slots) return
+          const ordered = moveOpenMicSlot(slots, slotId, delta)
+          if (ordered) void runOpenMicAction(() => api.openMicReorder(ui.openMicConsole!.session.id, ordered))
+        },
+        openMicTimer: (action, minutes) => void runOpenMicAction(() => api.openMicTimer(ui.openMicConsole!.session.id, action, minutes)),
+        openMicTargetCue: (slotId) => setUi({ openMicCueTargetSlotId: slotId }),
+        openMicSendCue: (cueCode) =>
+          void runOpenMicAction(
+            () => api.openMicSendMessage(ui.openMicConsole!.session.id, { kind: 'cue', cueCode, slotId: ui.openMicCueTargetSlotId }),
+            'Cue sent',
+          ),
+        openMicOpenWeb: () => {
+          const id = sceneId()
+          if (!id) return
+          const base = feedUrl.replace(/^(https?:\/\/)api\./i, '$1')
+          world.open(`${base}/scenes/${encodeURIComponent(id)}/open-mic/`, true)
+        },
       },
       { iconSrc: typeof props.hudIcon?.url === 'string' ? props.hudIcon.url : null },
     )
@@ -521,6 +557,118 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
     }, SHOWINGS_REDRAW_MS)
   }
 
+  // ── Open Mic stage crew panel (LIV-288) ──────────────────────────────
+
+  let openMicSelectedId: string | null = null
+  let openMicTicking = false
+
+  async function loadOpenMic(preferredSessionId?: string): Promise<void> {
+    const id = sceneId()
+    if (!id) return
+    const listRes = await api.listOpenMic(id)
+    if (!listRes.ok) {
+      setUi({ openMicSessions: ui.openMicSessions ?? [] })
+      pushAlert(loadFailureAlert(listRes.reason))
+      return
+    }
+    const sessions = listRes.value.sessions
+    const chosenId =
+      (preferredSessionId && sessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ??
+      (openMicSelectedId && sessions.some((s) => s.id === openMicSelectedId) ? openMicSelectedId : null) ??
+      pickOpenMicSession(sessions)?.id ??
+      null
+    openMicSelectedId = chosenId
+    if (!chosenId) {
+      setUi({ openMicSessions: sessions, openMicConsole: null, openMicClockOffsetMs: 0, openMicCueTargetSlotId: null })
+      return
+    }
+    const consoleRes = await api.getOpenMicConsole(chosenId)
+    if (!consoleRes.ok) {
+      setUi({ openMicSessions: sessions })
+      pushAlert(loadFailureAlert(consoleRes.reason))
+      return
+    }
+    const parsedServer = parseIsoTime(consoleRes.value.serverNow)
+    const clockOffsetMs = Number.isNaN(parsedServer) ? 0 : parsedServer - Date.now()
+    const targetStillExists = ui.openMicCueTargetSlotId && consoleRes.value.slots.some((s) => s.id === ui.openMicCueTargetSlotId)
+    setUi({
+      openMicSessions: sessions,
+      openMicConsole: consoleRes.value,
+      openMicClockOffsetMs: clockOffsetMs,
+      openMicCueTargetSlotId: targetStillExists ? ui.openMicCueTargetSlotId : null,
+    })
+  }
+
+  function tickOpenMic(): void {
+    if (openMicTicking) return
+    openMicTicking = true
+    let ticks = 0
+    setTimeout(function tick() {
+      if (ui.panel !== 'open_mic' || link.status !== 'linked') {
+        openMicTicking = false
+        return
+      }
+      ticks += 1
+      if (ui.openMicConsole?.slots.some((s) => s.status === 'live')) redraw()
+      if (ticks % OPEN_MIC_REFRESH_TICKS === 0 && !ui.openMicBusy) void loadOpenMic(openMicSelectedId ?? undefined)
+      setTimeout(tick, OPEN_MIC_TICK_MS)
+    }, OPEN_MIC_TICK_MS)
+  }
+
+  async function selectOpenMicSession(delta: -1 | 1): Promise<void> {
+    const sessions = ui.openMicSessions ?? []
+    if (sessions.length < 2 || ui.openMicBusy) return
+    const cur = sessions.findIndex((s) => s.id === (openMicSelectedId ?? ui.openMicConsole?.session.id))
+    const nextIdx = cur < 0 ? 0 : (cur + delta + sessions.length) % sessions.length
+    await loadOpenMic(sessions[nextIdx].id)
+  }
+
+  async function quickStartOpenMic(): Promise<void> {
+    const id = sceneId()
+    if (!id || ui.openMicBusy) return
+    setUi({ openMicBusy: true })
+    try {
+      const r = await api.createOpenMicSeries(id, {
+        title: 'Open Mic Night',
+        frequency: 'once',
+        startsAt: formatIsoTime(Date.now()),
+        durationMinutes: 120,
+        maxSetMinutes: 10,
+        minSetMinutes: 5,
+        defaultSetMinutes: 10,
+        signupClosesAtStart: false,
+        requireApproval: false,
+        occurrenceCount: 1,
+      })
+      if (!r.ok) {
+        pushAlert(r.message ? { kind: 'error', text: r.message } : failureAlert(r.reason))
+        return
+      }
+      const firstId = r.value.sessions?.[0]?.id
+      if (firstId) await api.setOpenMicSessionStatus(firstId, 'soundcheck')
+      pushAlert({ kind: 'info', text: 'Started Open Mic Night' })
+      await loadOpenMic(firstId)
+    } finally {
+      setUi({ openMicBusy: false })
+    }
+  }
+
+  async function runOpenMicAction(call: () => Promise<ApiResult<unknown>>, successText?: string): Promise<void> {
+    if (!ui.openMicConsole || ui.openMicBusy) return
+    setUi({ openMicBusy: true })
+    try {
+      const r = await call()
+      if (r.ok) {
+        if (successText) pushAlert({ kind: 'info', text: successText })
+      } else {
+        pushAlert(r.message ? { kind: 'error', text: r.message } : failureAlert(r.reason))
+      }
+    } finally {
+      setUi({ openMicBusy: false })
+    }
+    await loadOpenMic(ui.openMicConsole?.session.id)
+  }
+
   async function loadPresets(): Promise<void> {
     const id = sceneId()
     if (!id) return
@@ -651,7 +799,17 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
     const me = world.getPlayer()
     if (!visible || link.status !== 'linked' || !me || e.playerId !== me.id) return
     const text = chatCommandText(e)
-    const entry = text === null ? null : chatEntry(text)
+    const trimmed = text?.trim() ?? ''
+    if (!trimmed) return
+    // Open Mic backstage chat from Hyperfy chat: `/virvi <message>` while Open Mic panel is open
+    if (ui.panel === 'open_mic' && ui.openMicConsole) {
+      void runOpenMicAction(
+        () => api.openMicSendMessage(ui.openMicConsole!.session.id, { kind: 'chat', body: trimmed, slotId: ui.openMicCueTargetSlotId }),
+        'Backstage message sent',
+      )
+      return
+    }
+    const entry = chatEntry(trimmed)
     if (!entry) return
     // A link while a click editor is open fills that in (LIV-126)
     if (entry.tab === 'link' && ui.clickFor && ui.clickDraft) {

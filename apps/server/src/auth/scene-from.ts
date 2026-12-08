@@ -1,7 +1,7 @@
 import type { FastifyContextConfig, FastifyRequest } from 'fastify'
 import { asc, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { analyticsScenes, beatScenes, raffles, sceneElementInstances, sceneElements, scenePresets, scenePresetSchedules, screenShowings } from '../db/schema.js'
+import { analyticsScenes, beatScenes, openMicSeries, openMicSessions, raffles, sceneElementInstances, sceneElements, scenePresets, scenePresetSchedules, screenShowings } from '../db/schema.js'
 
 /**
  * Resolves the scene a request targets, so `authenticate` can hold a scene pass to its own scene.
@@ -95,5 +95,17 @@ export const fromBeat: SceneFrom = async (r) => {
   const id = param(r, 'beatId')
   if (!id) return null
   const row = await db.query.beatScenes.findFirst({ where: eq(beatScenes.beatId, id), columns: { sceneId: true }, orderBy: asc(beatScenes.sceneId) })
+  return row?.sceneId ?? null
+}
+export const fromOpenMicSession: SceneFrom = async (r) => {
+  const id = param(r, 'sessionId')
+  if (!id) return null
+  const row = await db.query.openMicSessions.findFirst({ where: eq(openMicSessions.id, id), columns: { sceneId: true } })
+  return row?.sceneId ?? null
+}
+export const fromOpenMicSeries: SceneFrom = async (r) => {
+  const id = param(r, 'seriesId')
+  if (!id) return null
+  const row = await db.query.openMicSeries.findFirst({ where: eq(openMicSeries.id, id), columns: { sceneId: true } })
   return row?.sceneId ?? null
 }
