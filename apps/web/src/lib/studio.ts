@@ -147,8 +147,8 @@ export type StudioProposal = { slots: { category: string; recommended: boolean; 
 
 export type StudioMessage = {
   id: string
-  /** `note`: Virvi support's note to the people on the design; it starts no agent (the agent reads it with the next prompt) */
-  role: 'user' | 'agent' | 'system' | 'note' | 'help'
+  /** `note`: Virvi support's note; `team`: teammates talking to each other (starts no agent; read as context on the next prompt) */
+  role: 'user' | 'agent' | 'system' | 'note' | 'help' | 'team'
   agent: string | null
   text: string
   proposal: StudioProposal | null

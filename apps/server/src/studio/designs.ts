@@ -320,10 +320,10 @@ export async function designDetail(d: Design, now: Date, readerId = d.ownerId, s
       }
     }),
     // `support`: a Virvi admin wrote it (shown as Virvi support); who, is for the audit, not the page. `sender`: who
-    // wrote a person's message or help request (null for the agent's, the system's and support's)
+    // wrote a person's message, team message or help request (null for the agent's, the system's and support's)
     messages: messages.map((m) => ({
       id: m.id, role: m.role, agent: m.agent, text: m.text, proposal: m.proposal, jobId: m.jobId, createdAt: m.createdAt, support: !!m.byAdminId,
-      sender: (m.role === 'user' || m.role === 'help') && !m.byAdminId ? sender(m.userId) : null,
+      sender: (m.role === 'user' || m.role === 'help' || m.role === 'team') && !m.byAdminId ? sender(m.userId) : null,
     })),
     uploads: (await listUploads(d.id)).map(publicUpload),
     // `senderName`: who sent the prompt running now (null for a render, or support's prompt)
@@ -385,21 +385,82 @@ export async function startWorker(designId: string, jobId: string, now: Date): P
  * allowance, gift or credit; past the cost ceiling it is refused), once per revision.
  */
 export const NOTE_MAX = 4000
+export const TEAM_MESSAGE_MAX = 2000
+export const TEAM_CONTEXT_MAX_WORDS = 3000
+
+export type TeamContextMessage = { sender: string; text: string }
+
+/**
+ * Keeps the most recent team chat messages within `maxWords` words, returned in chronological order.
+ * If even the single newest message exceeds `maxWords`, keeps its trailing `maxWords` words.
+ */
+export function trimTeamContext(messages: TeamContextMessage[], maxWords = TEAM_CONTEXT_MAX_WORDS): TeamContextMessage[] {
+  if (maxWords <= 0 || !messages.length) return []
+  const kept: TeamContextMessage[] = []
+  let used = 0
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const trimmed = messages[i].text.trim()
+    if (!trimmed) continue
+    const words = trimmed.split(/\s+/)
+    if (used + words.length > maxWords) {
+      if (kept.length === 0) {
+        kept.push({ sender: messages[i].sender, text: words.slice(-maxWords).join(' ') })
+      }
+      break
+    }
+    kept.push({ sender: messages[i].sender, text: trimmed })
+    used += words.length
+  }
+  return kept.reverse()
+}
+
+/** The newest completed prompt job that actually reached the agent (excludes failed & off_topic). */
+async function lastAgentPromptAt(designId: string, exec: Exec): Promise<Date | null> {
+  const [last] = await exec.select({ createdAt: studioJobs.createdAt }).from(studioJobs)
+    .where(and(eq(studioJobs.designId, designId), eq(studioJobs.type, 'prompt'), eq(studioJobs.status, 'done'),
+      sql`coalesce(${studioJobs.result}->>'outcome', '') <> 'off_topic'`))
+    .orderBy(desc(studioJobs.createdAt)).limit(1)
+  return last?.createdAt ?? null
+}
 
 /**
  * The support notes the agent hasn't had: those since the newest prompt job it ran. A prompt the scope check stopped
  * (off topic) or that failed never reached it, so its notes go again with the next one.
  */
 async function notesForAgent(designId: string, exec: Exec): Promise<string[]> {
-  const [last] = await exec.select({ createdAt: studioJobs.createdAt }).from(studioJobs)
-    .where(and(eq(studioJobs.designId, designId), eq(studioJobs.type, 'prompt'), eq(studioJobs.status, 'done'),
-      sql`coalesce(${studioJobs.result}->>'outcome', '') <> 'off_topic'`))
-    .orderBy(desc(studioJobs.createdAt)).limit(1)
+  const since = await lastAgentPromptAt(designId, exec)
   const rows = await exec.select({ text: studioMessages.text }).from(studioMessages)
     .where(and(eq(studioMessages.designId, designId), eq(studioMessages.role, 'note'),
-      ...(last ? [gt(studioMessages.createdAt, last.createdAt)] : [])))
-    .orderBy(asc(studioMessages.createdAt))
+      ...(since ? [gt(studioMessages.createdAt, since)] : [])))
+    .orderBy(asc(studioMessages.createdAt), asc(studioMessages.id))
   return rows.map((r) => r.text)
+}
+
+/**
+ * Team chat messages the agent hasn't had yet (LIV-159 Phase 3): those since the newest prompt job it ran, capped at
+ * 3,000 words keeping the most recent messages. Sent as a separate `teamContext` field so the scope check never screens
+ * teammates' chatter as the sender's prompt.
+ */
+async function teamContextForAgent(designId: string, exec: Exec): Promise<TeamContextMessage[]> {
+  const since = await lastAgentPromptAt(designId, exec)
+  const rows = await exec.select({ text: studioMessages.text, displayName: users.displayName })
+    .from(studioMessages)
+    .leftJoin(users, eq(users.id, studioMessages.userId))
+    .where(and(eq(studioMessages.designId, designId), eq(studioMessages.role, 'team'),
+      ...(since ? [gt(studioMessages.createdAt, since)] : [])))
+    .orderBy(asc(studioMessages.createdAt), asc(studioMessages.id))
+  return trimTeamContext(rows.map((r) => ({ sender: r.displayName?.trim() || 'Teammate', text: r.text })))
+}
+
+/** A team message between members on a design (LIV-159 Phase 3): live in the room, no prompt used, no agent run, no bell. */
+export async function addTeamMessage(d: Design, userId: string, text: string) {
+  const [m] = await db.insert(studioMessages).values({ designId: d.id, role: 'team', text, userId }).returning()
+  const [u] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, userId))
+  await publishStudio(d.id, { type: 'message' })
+  return {
+    id: m.id, role: m.role, agent: null, text: m.text, proposal: null, jobId: null, createdAt: m.createdAt, support: false,
+    sender: { userId, displayName: u?.displayName ?? null },
+  }
 }
 
 /** A Virvi admin's note to the people on a design: in the conversation, the bell rings, and no agent runs. */
@@ -494,6 +555,7 @@ export async function queuePrompt(
       const named = !support && senderName && await memberCount(d.id, tx) > 0 ? `${senderName}: ` : ''
       const prompt = fix ? clippingInstruction(d.kind, fix) : fixPrompt ?? (!ownWords ? text : support ? `${SUPPORT_PREFIX}${ownerWords(text)}` : `${named}${ownerWords(text)}`)
       const notes = (await notesForAgent(d.id, tx)).map((n) => `${NOTE_PREFIX}${n}\n\n`).join('')
+      const teamContext = await teamContextForAgent(d.id, tx)
       const lessons = await liveLessons(d.kind, tx)
       const [job] = await tx.insert(studioJobs).values({
         designId: d.id,
@@ -511,6 +573,9 @@ export async function queuePrompt(
           // the user's own words; Continue and fixing the checks are the server's (a try-again is the sender's)
           check: counted || !!feedback,
           ...(fix ? { fixClipping: fix } : {}),
+          // Teammates' discussion since the agent's last reply (LIV-159 Phase 3): context only, never scope-checked.
+          // A worker that predates it ignores the field
+          ...(teamContext.length ? { teamContext } : {}),
           // Admin-approved lessons for this kind (LIV-142): the worker adds them to its instructions, never to the
           // conversation. A worker that predates them ignores the field
           ...(lessons.length ? { lessons } : {}),

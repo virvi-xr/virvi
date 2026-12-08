@@ -143,6 +143,11 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
   finalized package (Virvi's `pricingFacts`, from its price settings). The worker adds it to the studio instructions
   with what a package holds, so the agent answers questions about prices and the files instead of declining them.
   Never part of the conversation history. A worker that predates it ignores the field.
+- `teamContext`, on a prompt job: `[{"sender": str, "text": str}]`, teammates' discussion in team chat since the
+  agent's last completed reply (LIV-159, at most 3,000 words, keeping the most recent messages in chronological
+  order). Present only when there are team messages. The worker adds it to the studio instructions as background
+  context only — never as the user's request, never passed to the scope check, and never stored in conversation
+  history. A worker that predates it ignores the field.
 
 - `finalize`, on a finalize job: `{"designName": str, "pieces": [{"category", "name", "revision": n, "files":
   [contract paths]}]}`. `files` are the paid revision's files (its GLBs, `piece.json` and checker report). Virvi may add

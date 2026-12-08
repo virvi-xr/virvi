@@ -937,3 +937,56 @@ def test_prompt_job_does_not_unlink_through_symlinked_out_dir(api, tmp_path):
     os.symlink(outside, design / 'out')
     run(api, design, prompt_job(selectedSlots=None, prompt='hi'), 'claude_stream.jsonl')
     assert victim.exists()
+
+
+def test_team_context_goes_in_instructions_not_scope_check_or_history(api, tmp_path, skills, monkeypatch):
+    """Teammates' chat reaches the agent as background context only, never through scope check or saved history."""
+    seen = {}
+    checked = []
+    real = jobs.run_agent
+
+    def spy(agent, model, prompt, session, *a, **kw):
+        seen.setdefault('prompt', prompt)
+        return real(agent, model, prompt, session, *a, **kw)
+
+    def fake_checker(prompt, kind, messages, uploads):
+        checked.append(prompt)
+        return scope.Verdict('on_topic', None, None, 0.0)
+
+    monkeypatch.setattr(jobs, 'run_agent', spy)
+    ctx = [
+        {'sender': 'Sam', 'text': 'What about a matte gold trim?'},
+        {'sender': 'Mia', 'text': 'Agreed, matte gold with dark navy.'},
+    ]
+    result = jobs.run_job(
+        prompt_job(check=True, prompt='Mia: Update the cap trim', teamContext=ctx),
+        client(api), tmp_path, render_fn=fake_render([]), command=fake_command('claude_builds_hat.jsonl'),
+        as_user=None, checker=fake_checker,
+    )
+    assert result['outcome'] == 'ok', result
+    assert checked == ['Mia: Update the cap trim']  # team chat never goes through scope check
+    instructions = seen['prompt'].split('Studio instructions:')[1]
+    assert 'Team discussion since your last reply' in instructions
+    assert '- Sam: What about a matte gold trim?' in instructions
+    assert '- Mia: Agreed, matte gold with dark navy.' in instructions
+    # The next prompt's conversation history holds the user's prompt only, not the old team chat
+    seen.clear()
+    run(api, tmp_path, prompt_job(jobId='job-2', agent='grok', model='grok-4.7', prompt='make it pink'),
+        'grok_builds_hat.jsonl')
+    assert 'matte gold' not in seen['prompt'].split('Studio instructions:')[0]
+
+
+def test_team_context_text_skips_junk_and_keeps_newest_within_word_cap():
+    from studio_worker.instructions import TEAM_CONTEXT_MAX_WORDS, closing, team_context_text
+    assert team_context_text(None) == '' and team_context_text([]) == ''
+    assert team_context_text([None, 'bad', {'sender': 'Sam', 'text': '   '}]) == ''
+    assert 'Team discussion' not in closing('wearable', None)
+    text = team_context_text([
+        {'sender': 'Old', 'text': ' '.join(['old'] * 2000)},
+        {'sender': 'Mid', 'text': ' '.join(['mid'] * 1500)},
+        {'sender': '', 'text': ' '.join(['new'] * 1000)},
+    ])
+    assert 'Old:' not in text
+    assert '- Mid: ' in text and '- Teammate: ' in text
+    assert text.index('- Mid:') < text.index('- Teammate:')  # chronological order preserved
+    assert len(text.split()) <= TEAM_CONTEXT_MAX_WORDS + 40

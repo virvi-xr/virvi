@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { composerState, PAUSED_NOTE, SUPPORT_NOTE, type StudioDetail, type StudioSupportView, type StudioUsage } from './studio'
 import {
-  SUPPORT_LABEL, adminDesignOwner, runningPrompt, adminDesignsQuery, designControls, messageIsViewers, messageLabel, pieceCountLabel, supportBanner,
+  SUPPORT_LABEL, adminDesignOwner, runningPrompt, adminDesignsQuery, designControls, lastConversational, messageIsViewers, messageLabel, pieceCountLabel, showTeamSwitch, supportBanner,
   supportFinalizeLabel, supportOwnerName,
 } from './studio-support'
 import { VIEWER_NOTE } from './studio-people'
@@ -156,5 +156,47 @@ describe('the admin list of designs', () => {
   })
   it('counts pieces', () => {
     expect([0, 1, 4].map(pieceCountLabel)).toEqual(['No pieces yet', '1 piece', '4 pieces'])
+  })
+})
+
+describe('team chat helpers (LIV-159 Phase 3)', () => {
+  const owner = detail()
+  const admin = detail({ support: support() })
+  const twoMembers = [
+    { userId: 'me', displayName: 'Mia', role: 'owner' as const, joinedAt: NOW.toISOString() },
+    { userId: 'sam', displayName: 'Sam', role: 'collaborator' as const, joinedAt: NOW.toISOString() },
+  ]
+
+  it('labels team messages with sender and · Team, and aligns my own to the right', () => {
+    const mine = { role: 'team' as const, agent: null, support: false, sender: { userId: 'me', displayName: 'Mia' } }
+    const sams = { role: 'team' as const, agent: null, support: false, sender: { userId: 'sam', displayName: 'Sam' } }
+    expect(messageLabel(mine, owner, 'me')).toBe('You · Team')
+    expect(messageLabel(sams, owner, 'me')).toBe('Sam · Team')
+    expect(messageIsViewers(mine, owner, 'me')).toBe(true)
+    expect(messageIsViewers(sams, owner, 'me')).toBe(false)
+    expect(messageLabel(sams, admin, 'admin')).toBe('Sam · Team')
+    expect(messageIsViewers(sams, admin, 'admin')).toBe(false)
+  })
+
+  it('excludes team messages from lastConversational so proposals and first-prompt chips stay intact', () => {
+    expect(lastConversational([{ role: 'team' as const }])).toBeUndefined()
+    expect(lastConversational([
+      { role: 'agent' as const },
+      { role: 'team' as const },
+    ])).toEqual({ role: 'agent' })
+  })
+
+  it('shows the To the team switch only on shared, active designs for owner/collaborator', () => {
+    expect(showTeamSwitch(detail({ role: 'owner', members: [twoMembers[0]] }))).toBe(false)
+    expect(showTeamSwitch(detail({ role: 'owner', members: twoMembers }))).toBe(true)
+    expect(showTeamSwitch(detail({ role: 'collaborator', members: twoMembers }))).toBe(true)
+    expect(showTeamSwitch(detail({ role: 'viewer', members: twoMembers }))).toBe(false)
+    expect(showTeamSwitch(detail({ support: support(), members: twoMembers }))).toBe(false)
+    expect(showTeamSwitch(detail({ role: 'owner', members: twoMembers }), true)).toBe(false)
+    expect(showTeamSwitch(detail({
+      role: 'owner',
+      members: twoMembers,
+      design: { ...detail().design, archivedAt: NOW.toISOString() },
+    }))).toBe(false)
   })
 })

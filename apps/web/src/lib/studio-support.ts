@@ -32,6 +32,10 @@ export function messageLabel(m: Pick<StudioMessage, 'role' | 'agent' | 'support'
     const who = detail.support ? m.sender?.displayName?.trim() || supportOwnerName(detail.support) : senderLabel({ ...m, role: 'user' }, meId) ?? 'Someone'
     return `${who} · asked ${SUPPORT_LABEL} for help`
   }
+  if (m.role === 'team') {
+    const who = detail.support ? m.sender?.displayName?.trim() || supportOwnerName(detail.support) : senderLabel({ ...m, role: 'user' }, meId) ?? 'Someone'
+    return `${who} · Team`
+  }
   if (m.support) return SUPPORT_LABEL
   if (detail.support) return m.sender?.displayName?.trim() || supportOwnerName(detail.support)
   return senderLabel(m, meId)
@@ -43,7 +47,7 @@ export function messageLabel(m: Pick<StudioMessage, 'role' | 'agent' | 'support'
  */
 export function messageIsViewers(m: Pick<StudioMessage, 'role' | 'support' | 'sender'>, detail: Pick<StudioDetail, 'support'>, meId?: string | null): boolean {
   if (m.role === 'note') return !!detail.support
-  if (m.role !== 'user' && m.role !== 'help') return false
+  if (m.role !== 'user' && m.role !== 'help' && m.role !== 'team') return false
   if (detail.support) return !!m.support
   return m.sender && meId ? m.sender.userId === meId : !m.support
 }
@@ -88,9 +92,23 @@ export function supportTargets(s: StudioSupportView): { agent: string; people: s
   return { agent: 'To the agent', people: `To ${supportOwnerName(s)} only` }
 }
 
-/** The conversation's last message, support notes and help requests left out: what the proposal picker and the first-prompt help go by. */
+/** The longest team message (the server's studio/designs.ts TEAM_MESSAGE_MAX). */
+export const TEAM_CHAT_MAX = 2000
+/** Shown under the composer when "To the team" is selected (LIV-159). */
+export const TEAM_CHAT_NOTE = 'The agent reads team messages when it works on the next prompt.'
+
+/**
+ * Whether to show the "To the agent" / "To the team" switch: only on a shared design (more than one member), for an
+ * owner or collaborator, never on an archived or paused design, and never for Virvi support (which has its own switch).
+ */
+export function showTeamSwitch(detail: Pick<StudioDetail, 'support' | 'role' | 'members' | 'design'>, paused = false): boolean {
+  if (detail.support || paused || detail.design.archivedAt) return false
+  return canAct(detail.role ?? 'owner') && (detail.members?.length ?? 0) > 1
+}
+
+/** The conversation's last message, support notes, help requests and team chat left out: what the proposal picker and the first-prompt help go by. */
 export function lastConversational<M extends Pick<StudioMessage, 'role'>>(messages: M[]): M | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== 'note' && messages[i].role !== 'help') return messages[i]
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== 'note' && messages[i].role !== 'help' && messages[i].role !== 'team') return messages[i]
   return undefined
 }
 

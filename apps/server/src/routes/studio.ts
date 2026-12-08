@@ -40,7 +40,7 @@ import { reportManaTx } from '../studio/mana/settle.js'
 import { requestManaRefund } from '../studio/mana/refunds.js'
 import {
   BASE_EMOTES, BODY_SHAPES, EMOTE_ANGLES, OUTFITS, OWN_EMOTE, WEARABLE_CATEGORIES, setViewKey,
-  addSupportNote, designDetail, NOTE_MAX, openDesignCount, ownerWords, totalDesignCount, publicDesign, publicDesigns, queuePrompt, requestOrbit, requestRender, usage, type Design, type FixClipping, type View,
+  addSupportNote, addTeamMessage, designDetail, NOTE_MAX, openDesignCount, ownerWords, TEAM_MESSAGE_MAX, totalDesignCount, publicDesign, publicDesigns, queuePrompt, requestOrbit, requestRender, usage, type Design, type FixClipping, type View,
 } from '../studio/designs.js'
 
 /**
@@ -570,6 +570,20 @@ export default async function studioRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: `text must be 1-${NOTE_MAX} characters` })
     }
     return reply.status(201).send({ message: await addSupportNote(a.d, request.user.id, text.trim()) })
+  })
+
+  // Team chat (LIV-159 Phase 3): owner and collaborators talk in the conversation without starting the agent or using
+  // a prompt, even while a prompt is running. The agent reads recent messages as `teamContext` on the next prompt.
+  const teamChatWork = { ...work, config: { ...work.config, rateLimit: { max: 30, timeWindow: '1 minute' } } }
+  app.post('/api/studio/designs/:id/team-messages', teamChatWork, async (request, reply) => {
+    const a = await designAccess(request, { need: 'work' })
+    if (!a || a === VIEWER) return refused(reply, a)
+    if (a.d.archivedAt) return reply.status(409).send({ error: 'archived', code: 'archived' })
+    const text = (request.body as { text?: unknown } | null)?.text
+    if (typeof text !== 'string' || !text.trim() || text.length > TEAM_MESSAGE_MAX) {
+      return reply.status(400).send({ error: `text must be 1-${TEAM_MESSAGE_MAX} characters` })
+    }
+    return reply.status(201).send({ message: await addTeamMessage(a.d, request.user.id, text.trim()) })
   })
 
   // Help: ask Virvi support to step in (studio/help.ts). Anyone who may work on the design, a trial guest too; free,

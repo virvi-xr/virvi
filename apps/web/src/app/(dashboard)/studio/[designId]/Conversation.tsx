@@ -12,7 +12,7 @@ import {
 } from '@/lib/studio'
 import { canRate, canTryAgain, revisionUnder } from '@/lib/studio-ratings'
 import Rating from './Rating'
-import { HELP_WAITING, designControls, helpState, lastConversational, messageIsViewers, messageLabel, noteCaption, runningPrompt, supportTargets } from '@/lib/studio-support'
+import { HELP_WAITING, TEAM_CHAT_MAX, TEAM_CHAT_NOTE, designControls, helpState, lastConversational, messageIsViewers, messageLabel, noteCaption, runningPrompt, showTeamSwitch, supportTargets } from '@/lib/studio-support'
 import { boxState } from '@/lib/studio-people'
 import { customerReply } from '@/lib/studio-reply'
 import {
@@ -47,6 +47,8 @@ export default function Conversation({ designId, detail, usage, events, onChange
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   // Support writes to the agent (a prompt) or to the people on the design only (a note, which starts nothing)
   const [to, setTo] = useState<'agent' | 'people'>('agent')
+  // On a shared design, members write to the agent or to the team (team chat starts no job and uses no prompt)
+  const [teamTarget, setTeamTarget] = useState<'agent' | 'team'>('agent')
   // Help: asking Virvi support to step in (the form is open while `asking`)
   const [asking, setAsking] = useState(false)
   const helping = helpState(detail)
@@ -81,6 +83,8 @@ export default function Conversation({ designId, detail, usage, events, onChange
 
   const composer = composerState(detail, usage, new Date())
   const controls = designControls(detail)
+  const teamSwitch = showTeamSwitch(detail, composer.mode === 'paused')
+  const sendingToTeam = teamSwitch && teamTarget === 'team'
   // Support's own allowance is no business of this design's
   const nudge = detail.support ? null : trialNudge(usage)
   const active = detail.activeJob?.type === 'prompt' ? detail.activeJob : null
@@ -251,7 +255,19 @@ export default function Conversation({ designId, detail, usage, events, onChange
             ))}
           </div>
         )}
-        {detail.support && to === 'people' ? <NoteForm designId={designId} onChanged={onChanged} /> : (<>
+        {teamSwitch && (
+          <div role="radiogroup" aria-label="Send to" onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
+            {([['agent', 'To the agent'], ['team', 'To the team']] as const).map(([t, label], i) => (
+              <button key={t} type="button" role="radio" aria-checked={teamTarget === t} tabIndex={rovingTabIndex(teamTarget === t, i, true)} onClick={() => setTeamTarget(t)}
+                className={`rounded px-3 py-1 ${teamTarget === t ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {detail.support && to === 'people' ? <NoteForm designId={designId} onChanged={onChanged} />
+          : sendingToTeam ? <TeamChatForm designId={designId} onChanged={onChanged} />
+          : (<>
         {refusal && <RefusalLine refusal={refusal} usage={controls.topup ? usage : null} onFix={() => send({ fixChecks: true })} />}
         {failing.length > 0 && !active && controls.act && (
           <button type="button" disabled={sending} onClick={() => send({ fixChecks: true })}
@@ -325,11 +341,17 @@ function Message({ m, label, viewers, raw, children }: { m: StudioMessage; label
       </div>
     )
   }
-  const words = m.role === 'user' || m.role === 'note' || m.role === 'help'
-  const tone = m.support ? 'bg-emerald-600/15 text-emerald-50 border border-emerald-500/30' : words ? 'bg-blue-600/20 text-blue-50' : 'border border-gray-800 bg-gray-950 text-gray-200'
+  const words = m.role === 'user' || m.role === 'note' || m.role === 'help' || m.role === 'team'
+  const tone = m.support
+    ? 'bg-emerald-600/15 text-emerald-50 border border-emerald-500/30'
+    : m.role === 'team'
+      ? 'border border-gray-700/80 bg-gray-800/60 text-gray-100'
+      : words
+        ? 'bg-blue-600/20 text-blue-50'
+        : 'border border-gray-800 bg-gray-950 text-gray-200'
   return (
     <div className={`max-w-[85%] break-words rounded-lg px-3 py-2 text-sm ${viewers ? 'self-end' : 'self-start'} ${words ? 'whitespace-pre-wrap' : ''} ${tone}`}>
-      {label && <p className={`mb-1 text-xs ${m.support ? 'font-medium text-emerald-300' : 'text-gray-500'}`}>{label}</p>}
+      {label && <p className={`mb-1 text-xs ${m.support ? 'font-medium text-emerald-300' : m.role === 'team' ? 'text-gray-400' : 'text-gray-500'}`}>{label}</p>}
       {words ? m.text : <Markdown text={raw ? m.text : customerReply(m.text)} />}
       {children}
     </div>
@@ -412,6 +434,46 @@ function NoteForm({ designId, onChanged }: { designId: string; onChanged: () => 
         className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-emerald-400" />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-gray-500">They see it and get a notification. The agent reads it with the next prompt.</p>
+        <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</PrimaryButton>
+      </div>
+    </form>
+  )
+}
+
+/**
+ * Team chat on a shared design (LIV-159 Phase 3): live in the conversation, never starts a job or uses a prompt, and
+ * stays open while the agent works. The agent reads messages since its last reply on the next prompt.
+ */
+function TeamChatForm({ designId, onChanged }: { designId: string; onChanged: () => Promise<void> }) {
+  const api = useApi()
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = async () => {
+    const t = text.trim()
+    if (!t || sending) return
+    setSending(true)
+    setError(null)
+    try {
+      await api.sendStudioTeamMessage(designId, t)
+      setText('')
+      await onChanged()
+    } catch (err) {
+      setError(refusalMessage(err as never, new Date()).text)
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); submit() }}>
+      {error && <p className="mb-2 text-sm text-amber-300" role="alert">{error}</p>}
+      <label htmlFor="studio-team" className="sr-only">Message the team</label>
+      <textarea id="studio-team" value={text} rows={3} maxLength={TEAM_CHAT_MAX} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
+        placeholder="Message the people on this design. The agent doesn’t run."
+        className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400" />
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-gray-500">{TEAM_CHAT_NOTE}</p>
         <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</PrimaryButton>
       </div>
     </form>

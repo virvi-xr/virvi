@@ -1608,6 +1608,9 @@ function useRealApi() {
       apiFetch<{ help: { id: string } }>(`/api/studio/designs/${id}/help`, { method: 'POST', userAction: true, body: JSON.stringify({ text }) }),
     sendStudioSupportNote: (id: string, text: string) =>
       apiFetch<{ message: StudioMessage }>(`/api/studio/designs/${id}/support-notes`, { method: 'POST', userAction: true, body: JSON.stringify({ text }) }),
+    /** Team chat on a shared design (LIV-159): starts no agent; read as context on the next prompt. */
+    sendStudioTeamMessage: (id: string, text: string) =>
+      apiFetch<{ message: StudioMessage }>(`/api/studio/designs/${id}/team-messages`, { method: 'POST', userAction: true, body: JSON.stringify({ text }) }),
     requestStudioRender: (id: string, body: ({ category: string } & RenderView) | { category: string; bodyShape: 'male' | 'female'; mode: 'orbit' }
       | { category: string; mode: 'orbit' | 'scale' }) =>
       apiFetch<{ status: 'ready'; frames: number; urls: string[] } | { status: 'queued' }>(`/api/studio/designs/${id}/renders`, { method: 'POST', body: JSON.stringify(body) }),
