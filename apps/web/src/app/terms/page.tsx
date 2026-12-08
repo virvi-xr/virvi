@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { LegalLocaleBanner } from '@/components/LegalLocaleBanner'
 
 export const metadata: Metadata = {
   title: 'Terms of Service',
@@ -14,6 +15,7 @@ export default function TermsPage() {
       <article className="mx-auto max-w-2xl text-gray-300 [&_h2]:mb-3 [&_h2]:mt-10 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-white [&_h3]:mb-2 [&_h3]:mt-6 [&_h3]:font-semibold [&_h3]:text-white [&_li]:mt-2 [&_ol_ul]:mt-1 [&_p]:mt-3 [&_p]:leading-relaxed [&_ul_ul]:mt-1">
         <a href="/" className="text-sm text-gray-400 hover:text-white">← Back to Virvi</a>
         <h1 className="mt-6 text-3xl font-semibold tracking-tight text-white">Terms of Service</h1>
+        <LegalLocaleBanner page="terms" />
         <p>Last updated: 18 November 2026</p>
         <p>These Terms are an agreement between you and Livication LLC, which runs Virvi (&quot;Virvi&quot;, &quot;we&quot;, &quot;us&quot;). They cover the Virvi website, dashboard, Design Studio, Virvi worlds and Cities, events, Drops, AR, the in-world HUD, our APIs and SDKs, and anything else we offer under the Virvi name (together, the &quot;Services&quot;). By using the Services you accept these Terms and our <a href="/privacy/" className={link}>Privacy Policy</a>. If you don&apos;t accept them, don&apos;t use the Services.</p>
         <h2>1. Who can use Virvi</h2>

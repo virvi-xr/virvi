@@ -7,6 +7,7 @@ import { SignUpSheet } from '@/components/SignUpSheet'
 import { BrandingHead } from '@/components/BrandingHead'
 import { ErrorReporting } from '@/components/ErrorReporting'
 import { ErrorPrompts } from '@/components/ErrorPrompts'
+import { CookieConsentBanner } from '@/components/CookieConsentBanner'
 
 const inter = Inter({ subsets: ['latin', 'latin-ext', 'cyrillic'], variable: '--font-inter', display: 'swap' })
 const mono = JetBrains_Mono({ subsets: ['latin', 'latin-ext', 'cyrillic'], variable: '--font-jetbrains-mono', display: 'swap' })
@@ -28,7 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${inter.variable} ${mono.variable}`}>
       <body className="bg-gray-950 font-sans text-white antialiased">
         <BrandingHead />
-        <AuthProvider><I18nProvider><ErrorReporting />{children}<SignUpSheet /><ErrorPrompts /></I18nProvider></AuthProvider>
+        <AuthProvider><I18nProvider><ErrorReporting />{children}<SignUpSheet /><ErrorPrompts /><CookieConsentBanner /></I18nProvider></AuthProvider>
       </body>
     </html>
   )

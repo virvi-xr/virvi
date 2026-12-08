@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { BEAT_AUTO_CLAIM_CONSENT, beatAppConsentText, beatClaimsPerNetworkText, beatCodeConsentText, beatConsentText } from '@virvixr/shared'
+import { LegalLocaleBanner } from '@/components/LegalLocaleBanner'
 
 export const metadata: Metadata = {
   title: 'Privacy',
@@ -13,6 +14,23 @@ export default function PrivacyPage() {
       <article className="mx-auto max-w-2xl text-gray-300 [&_h2]:mb-3 [&_h2]:mt-10 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-white [&_li]:mt-2 [&_p]:leading-relaxed">
         <a href="/" className="text-sm text-gray-400 hover:text-white">← Back to Virvi</a>
         <h1 className="mt-6 text-3xl font-semibold tracking-tight text-white">Privacy and visitor data</h1>
+        <LegalLocaleBanner page="privacy" />
+
+        <h2 id="cookies">Cookies and browser storage</h2>
+        <p>
+          Virvi does not use third-party advertising trackers or cross-site tracking cookies. Your browser stores only strictly necessary
+          session and language settings so sign-in and your preferred interface language work reliably, plus optional browser error
+          diagnostics if you opt in. You can update your choice anytime under Privacy in Settings or by clearing site data in your browser.
+        </p>
+
+        <h2 id="age-policy">Age policy and minors</h2>
+        <p>
+          Virvi accounts, Design Studio, and payment features are intended strictly for adults aged 18 or older (or the age of majority
+          where you live if higher), as stated in our <a href="/terms/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Terms of Service</a>.
+          We do not knowingly collect personal information from anyone under 18. If you believe a minor has submitted personal information
+          to Virvi, contact <a href="mailto:support@virvi.io" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">support@virvi.io</a> and
+          we will promptly delete it.
+        </p>
 
         <h2>What is collected</h2>
         <p>
