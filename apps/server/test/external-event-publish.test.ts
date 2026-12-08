@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { eventExternalLinks, eventSceneLinks, events, externalEvents, notifications, sceneDeployments, scenes, users } from '../src/db/schema.js'
-import { setDclPost, signedHeaders, type DclListing } from '../src/external-events/publish.js'
+import { setDclPatch, setDclPost, signedHeaders, type DclListing } from '../src/external-events/publish.js'
 import { notifyChangedListings } from '../src/external-events/links.js'
 import { DCL_EVENTS_URL, setEventFetch } from '../src/external-events/sources.js'
 import { syncExternalEvents } from '../src/external-events/sync.js'
@@ -17,16 +17,21 @@ describe('publishing to Decentraland', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   let me: TestUser
   const posted: Array<{ body: DclListing; headers: Record<string, string> }> = []
+  const patched: Array<{ externalId: string; body: DclListing; headers: Record<string, string> }> = []
   let answer: { status: number; body: unknown } = { status: 201, body: { ok: true, data: { id: '11111111-2222-3333-4444-555555555555' } } }
+  let patchAnswer: { status: number; body: unknown } = { status: 200, body: { ok: true } }
   beforeEach(async () => {
     await resetDb()
     app = await testApp()
     me = await createUser()
     posted.length = 0
+    patched.length = 0
     answer = { status: 201, body: { ok: true, data: { id: '11111111-2222-3333-4444-555555555555' } } }
+    patchAnswer = { status: 200, body: { ok: true } }
     setDclPost(async (body, headers) => { posted.push({ body, headers }); return answer })
+    setDclPatch(async (externalId, body, headers) => { patched.push({ externalId, body, headers }); return patchAnswer })
   })
-  afterEach(async () => { setDclPost(null); setEventFetch(null); await app.close() })
+  afterEach(async () => { setDclPost(null); setDclPatch(null); setEventFetch(null); await app.close() })
   const as = { authorization: '' }
   async function eventWithScene(target: Record<string, unknown> | null, over: Partial<typeof events.$inferInsert> = {}) {
     const { scene } = await createScene(me)
@@ -132,5 +137,59 @@ describe('publishing to Decentraland', () => {
     const [r1, r2] = await Promise.all([first, second])
     expect([r1.statusCode, r2.statusCode].sort()).toEqual([201, 409])
     expect(postCalls).toBe(1)
+  })
+
+  it('diffs edits on a published Decentraland event and pushes PATCH updates (time-only keeps approval, content re-moderates)', async () => {
+    const ev = await eventWithScene({ parcels: ['52,-20'] })
+    const pushPatch = (id: string, headers: unknown = SIGNED) =>
+      app.inject({ method: 'PATCH', url: `/api/events/${id}/decentraland`, headers: { authorization: `Bearer ${tokenFor(me)}` }, payload: { headers } })
+
+    // Cannot PATCH before publishing
+    const beforePub = await pushPatch(ev.id)
+    expect(beforePub.statusCode).toBe(409)
+    expect(beforePub.json().error).toBe('not_published')
+
+    // Publish and approve on Decentraland
+    expect((await publish(ev.id)).statusCode).toBe(201)
+    await db.update(externalEvents).set({ status: 'active' }).where(eq(externalEvents.externalId, '11111111-2222-3333-4444-555555555555'))
+    expect((await prep(ev.id)).update).toEqual({ changedFields: [], needsModeration: false, problems: [] })
+
+    // 1. Time-only edit keeps active status
+    const laterStart = new Date(Date.now() + 5 * H)
+    const laterEnd = new Date(Date.now() + 7 * H)
+    await db.update(events).set({ startTime: laterStart, endTime: laterEnd }).where(eq(events.id, ev.id))
+    const timePrep = await prep(ev.id)
+    expect(timePrep.update).toEqual({ changedFields: ['time'], needsModeration: false, problems: [] })
+
+    const timeRes = await pushPatch(ev.id, { ...SIGNED, cookie: 'secret' })
+    expect(timeRes.statusCode, timeRes.body).toBe(200)
+    expect(timeRes.json().published).toMatchObject({ externalId: '11111111-2222-3333-4444-555555555555', status: 'active', needsModeration: false })
+    expect(patched).toHaveLength(1)
+    expect(patched[0].externalId).toBe('11111111-2222-3333-4444-555555555555')
+    expect(Object.keys(patched[0].headers).sort()).toEqual(Object.keys(SIGNED).sort())
+    expect((await prep(ev.id)).update?.changedFields).toEqual([])
+    expect(await notifyChangedListings()).toBe(0)
+
+    // 2. Content edit (name + description) returns status to pending
+    await db.update(events).set({ name: 'Late show (updated)', description: 'Live set' }).where(eq(events.id, ev.id))
+    const contentPrep = await prep(ev.id)
+    expect(contentPrep.update).toEqual({ changedFields: ['name', 'description'], needsModeration: true, problems: [] })
+
+    const contentRes = await pushPatch(ev.id)
+    expect(contentRes.statusCode, contentRes.body).toBe(200)
+    expect(contentRes.json().published).toMatchObject({ status: 'pending', needsModeration: true })
+    const [row] = await db.select().from(externalEvents).where(eq(externalEvents.externalId, '11111111-2222-3333-4444-555555555555'))
+    expect(row.status).toBe('pending')
+    expect(row.title).toBe('Late show (updated)')
+    expect(row.description).toBe('Live set')
+
+    // 3. Another user gets 403
+    const other = await createUser()
+    expect((await app.inject({
+      method: 'PATCH',
+      url: `/api/events/${ev.id}/decentraland`,
+      headers: { authorization: `Bearer ${tokenFor(other)}` },
+      payload: { headers: SIGNED },
+    })).statusCode).toBe(403)
   })
 })

@@ -20,7 +20,22 @@ export interface DiscoverEvent {
 
 export interface EventFeed { id: string; name: string; platform: string; public: boolean; mine: boolean; url: string | null; lastSyncedAt: string | null; lastError: string | null }
 
-export const PLATFORM_LABELS: Record<string, string> = { decentraland: 'Decentraland', hyperfy: 'Hyperfy', vrchat: 'VRChat', secondlife: 'Second Life', other: 'Other' }
+export const PLATFORM_LABELS: Record<string, string> = {
+  decentraland: 'Decentraland',
+  hyperfy: 'Hyperfy',
+  vrchat: 'VRChat',
+  secondlife: 'Second Life',
+  'second-life': 'Second Life',
+  spatial: 'Spatial',
+  roblox: 'Roblox',
+  'somnium-space': 'Somnium Space',
+  'the-sandbox': 'The Sandbox',
+  voxels: 'Voxels',
+  resonite: 'Resonite',
+  mona: 'Mona',
+  cluster: 'Cluster',
+  other: 'Other',
+}
 export const platformLabel = (p: string) => PLATFORM_LABELS[p] ?? 'Other'
 
 const PLATFORM_ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'other']

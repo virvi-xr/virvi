@@ -8,7 +8,7 @@ import { isAdminRequest } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { storeFeedEvents } from '../external-events/sync.js'
 import { acknowledgeListing, createEventFromListing, LinkError, linkedListings, linkListing, matchListing, unlinkListing } from '../external-events/links.js'
-import { prepareDclPublish, publishToDcl } from '../external-events/publish.js'
+import { prepareDclPublish, publishToDcl, updateDclEvent } from '../external-events/publish.js'
 import { getListing, setListing } from '../external-events/virvi-listings.js'
 import { events } from '../db/schema.js'
 
@@ -148,7 +148,7 @@ export default async function externalEventRoutes(app: FastifyInstance) {
     if (ev.ownerId !== request.user.id && !(await isAdminRequest(request))) return reply.status(403).send({ error: 'Forbidden' })
     return { links: await linkedListings(ev.id) }
   })
-  app.post<{ Params: { eventId: string }; Body: { externalEventId?: unknown; url?: unknown; relation?: unknown } }>('/api/events/:eventId/external-links', async (request, reply) => {
+  app.post<{ Params: { eventId: string }; Body: { externalEventId?: unknown; url?: unknown; relation?: unknown; platform?: unknown; manual?: unknown } }>('/api/events/:eventId/external-links', async (request, reply) => {
     try { return reply.status(201).send({ link: await linkListing(request.user, request.params.eventId, request.body ?? {}) }) } catch (e) { return fail(reply, e) }
   })
   app.delete<{ Params: { eventId: string; linkId: string } }>('/api/events/:eventId/external-links/:linkId', async (request, reply) => {
@@ -169,6 +169,10 @@ export default async function externalEventRoutes(app: FastifyInstance) {
   app.post<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { preHandler: [requireAccountSession], config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
     try { return reply.status(201).send({ published: await publishToDcl(request.user, request.params.eventId, request.body?.headers) }) } catch (e) { return fail(reply, e) }
+  })
+  app.patch<{ Params: { eventId: string }; Body: { headers?: unknown } }>('/api/events/:eventId/decentraland', { preHandler: [requireAccountSession], config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    if (!isUuid(request.params.eventId)) return reply.status(404).send({ error: 'Event not found' })
+    try { return reply.status(200).send({ published: await updateDclEvent(request.user, request.params.eventId, request.body?.headers) }) } catch (e) { return fail(reply, e) }
   })
 
   // ── Listing a Virvi event on the public What's on board (LIV-244) ──

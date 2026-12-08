@@ -75,14 +75,23 @@ export async function locationOf(eventId: string): Promise<{ x: number; y: numbe
   return explicitDecentralandLocation(eventId)
 }
 
+export type DclChangedField = 'name' | 'description' | 'time' | 'location'
+
+export interface DclUpdatePrep {
+  changedFields: DclChangedField[]
+  needsModeration: boolean
+  problems: string[]
+}
+
 export interface PublishPrep {
   listing: DclListing | null
   where: string | null
   problems: string[]
-  published: { externalId: string; status: string; url: string | null } | null
+  published: { externalId: string; status: 'pending' | 'active' | 'cancelled'; url: string | null } | null
+  update: DclUpdatePrep | null
 }
 
-/** What would be published, why it can't be yet, or where it already is. */
+/** What would be published, why it can't be yet, or where it already is (and what changed since). */
 export async function prepareDclPublish(user: { id: string; role: string }, eventId: string, now = new Date()): Promise<PublishPrep> {
   if (!isUuid(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
   const ev = await db.query.events.findFirst({ where: eq(events.id, eventId) })
@@ -92,17 +101,17 @@ export async function prepareDclPublish(user: { id: string; role: string }, even
     .innerJoin(externalEvents, eq(externalEvents.id, eventExternalLinks.externalEventId))
     .where(and(eq(eventExternalLinks.eventId, eventId), eq(eventExternalLinks.relation, 'published'), eq(externalEvents.platform, 'decentraland')))
   const published = pub ? { externalId: pub.l.externalId, status: pub.l.status, url: pub.l.url } : null
-  const problems: string[] = []
-  if (published) problems.push("It's already on Decentraland's calendar.")
+  const validationProblems: string[] = []
   const loc = await locationOf(eventId)
-  if (!loc) problems.push('Add a Decentraland location (parcel or World), or link a scene deployed to Decentraland.')
-  if (!ev.startTime) problems.push('Give the event a start time.')
+  if (!loc) validationProblems.push('Add a Decentraland location (parcel or World), or link a scene deployed to Decentraland.')
+  if (!ev.startTime) validationProblems.push('Give the event a start time.')
   const start = ev.startTime
   const end = ev.endTime ?? (start ? new Date(start.getTime() + DEFAULT_MS) : null)
   const duration = start && end ? end.getTime() - start.getTime() : 0
-  if (start && end && end.getTime() <= now.getTime()) problems.push('The event has already ended.')
-  if (start && duration <= 0) problems.push('The event must end after it starts.')
-  if (duration > MAX_MS) problems.push("Decentraland lists events of up to 24 hours. Shorten the event, or split it into days.")
+  if (start && end && end.getTime() <= now.getTime()) validationProblems.push('The event has already ended.')
+  if (start && duration <= 0) validationProblems.push('The event must end after it starts.')
+  if (duration > MAX_MS) validationProblems.push("Decentraland lists events of up to 24 hours. Shorten the event, or split it into days.")
+  const problems = published ? ["It's already on Decentraland's calendar.", ...validationProblems] : validationProblems
   const listing = loc && start ? {
     name: ev.name.slice(0, 150),
     description: (ev.description ?? '').slice(0, 5000),
@@ -113,7 +122,23 @@ export async function prepareDclPublish(user: { id: string; role: string }, even
     ...(loc.world ? { world: true as const, server: loc.server } : {}),
     ...(ev.imageUrl ? { image: ev.imageUrl } : {}),
   } : null
-  return { listing, where: loc?.label ?? null, problems, published }
+  let update: DclUpdatePrep | null = null
+  if (pub) {
+    const changedFields: DclChangedField[] = []
+    if (listing && start && end) {
+      if (pub.l.title !== listing.name) changedFields.push('name')
+      if ((pub.l.description ?? '') !== listing.description) changedFields.push('description')
+      if (pub.l.startsAt.getTime() !== start.getTime() || (pub.l.endsAt?.getTime() ?? null) !== end.getTime()) changedFields.push('time')
+      const nextLocation = listing.server ?? `${listing.x},${listing.y}`
+      if ((pub.l.location ?? '') !== nextLocation) changedFields.push('location')
+    }
+    update = {
+      changedFields,
+      needsModeration: changedFields.some((f) => f !== 'time'),
+      problems: validationProblems,
+    }
+  }
+  return { listing, where: loc?.label ?? null, problems, published, update }
 }
 
 /** The signed-fetch headers a browser may hand over: the auth chain, its timestamp and empty metadata. Nothing else. */
@@ -132,9 +157,10 @@ export function signedHeaders(raw: unknown): Record<string, string> {
 }
 
 export type DclPost = (body: DclListing, headers: Record<string, string>) => Promise<{ status: number; body: unknown }>
+export type DclPatch = (externalId: string, body: DclListing, headers: Record<string, string>) => Promise<{ status: number; body: unknown }>
 const MAX_DCL_RESPONSE_BYTES = 128 * 1024
-const realPost: DclPost = async (body, headers) => {
-  const res = await undiciFetch(DCL_EVENTS_POST, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+
+async function readDclResponse(res: Awaited<ReturnType<typeof undiciFetch>>): Promise<{ status: number; body: unknown }> {
   let parsed: unknown = null
   if (res.body) {
     try {
@@ -158,10 +184,32 @@ const realPost: DclPost = async (body, headers) => {
   }
   return { status: res.status, body: parsed }
 }
+
+const realPost: DclPost = async (body, headers) => {
+  const res = await undiciFetch(DCL_EVENTS_POST, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+  return readDclResponse(res)
+}
+
+const realPatch: DclPatch = async (externalId, body, headers) => {
+  const res = await undiciFetch(`${DCL_EVENTS_POST}/${encodeURIComponent(externalId)}`, {
+    method: 'PATCH',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15_000),
+  })
+  return readDclResponse(res)
+}
+
 let post: DclPost = realPost
+let patch: DclPatch = realPatch
 /** Test hook. */
 export function setDclPost(p: DclPost | null): void {
   post = p ?? realPost
+}
+/** Test hook. */
+export function setDclPatch(p: DclPatch | null): void {
+  patch = p ?? realPatch
 }
 
 /** Decentraland's refusals, in words a host can act on. */
@@ -205,6 +253,63 @@ export async function publishToDcl(user: { id: string; role: string }, eventId: 
       return inserted
     })
     return { externalId: id, status: 'pending' as const, url: row.url }
+  } finally {
+    publishingEvents.delete(eventId)
+  }
+}
+
+/**
+ * Pushes edits on a Virvi event to its published Decentraland listing (PATCH /api/events/:id).
+ * Per Decentraland's rules, time-only edits keep existing approval while name/description/location edits return to moderation.
+ */
+export async function updateDclEvent(user: { id: string; role: string }, eventId: string, rawHeaders: unknown, now = new Date()) {
+  if (!isUuid(eventId)) throw new LinkError(404, 'not_found', 'Event not found')
+  if (publishingEvents.has(eventId)) {
+    throw new LinkError(409, 'already_publishing', 'This event is already syncing with Decentraland.')
+  }
+  publishingEvents.add(eventId)
+  try {
+    const prep = await prepareDclPublish(user, eventId, now)
+    if (!prep.published || !prep.update) {
+      throw new LinkError(409, 'not_published', "This event isn't published to Decentraland yet.")
+    }
+    if (prep.update.problems.length || !prep.listing) {
+      throw new LinkError(409, 'not_ready', prep.update.problems[0] ?? 'This event is not ready to update.')
+    }
+    const headers = signedHeaders(rawHeaders)
+    const res = await patch(prep.published.externalId, prep.listing, headers)
+    if (res.status < 200 || res.status >= 300) throw refusal(res.status, res.body)
+    const l = prep.listing
+    const startsAt = new Date(l.start_at)
+    const endsAt = new Date(startsAt.getTime() + l.duration)
+    const nextStatus = prep.update.needsModeration ? 'pending' : prep.published.status
+    const nextLocation = l.server ?? `${l.x},${l.y}`
+    await db.transaction(async (tx) => {
+      const [updated] = await tx.update(externalEvents).set({
+        title: l.name,
+        description: l.description,
+        startsAt,
+        endsAt,
+        location: nextLocation,
+        status: nextStatus,
+        lastSeenAt: now,
+      }).where(and(eq(externalEvents.sourceKey, 'decentraland'), eq(externalEvents.externalId, prep.published!.externalId)))
+        .returning({ id: externalEvents.id })
+      if (updated) {
+        await tx.update(eventExternalLinks).set({
+          seenStartsAt: startsAt,
+          seenEndsAt: endsAt,
+          seenStatus: nextStatus,
+          notifiedFor: null,
+        }).where(and(eq(eventExternalLinks.eventId, eventId), eq(eventExternalLinks.externalEventId, updated.id)))
+      }
+    })
+    return {
+      externalId: prep.published.externalId,
+      status: nextStatus,
+      url: prep.published.url,
+      needsModeration: prep.update.needsModeration,
+    }
   } finally {
     publishingEvents.delete(eventId)
   }

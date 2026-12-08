@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import { BUILT_IN_SOURCES } from './sources.js'
 import { db } from '../db/connection.js'
@@ -81,8 +82,84 @@ export async function createEventFromListing(user: User, externalEventId: string
   })
 }
 
-export async function linkListing(user: User, eventId: string, ref: { externalEventId?: unknown; url?: unknown; relation?: unknown }) {
-  await ownEvent(user, eventId)
+const PLATFORM_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+/** Validates a public https:// listing URL pasted by a host after manually submitting an event on another platform. */
+export function normalizeManualListingUrl(raw: unknown): string {
+  if (typeof raw !== 'string') throw new LinkError(400, 'bad_url', 'Paste the listing URL starting with https://.')
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 2048 || /[\x00-\x1f\x7f\s]/.test(trimmed)) {
+    throw new LinkError(400, 'bad_url', 'Paste a valid listing URL starting with https://.')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new LinkError(400, 'bad_url', 'Paste a valid listing URL starting with https://.')
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new LinkError(400, 'bad_url', 'Listing URLs must start with https:// and contain no credentials.')
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    host === '::1' ||
+    host.startsWith('[')
+  ) {
+    throw new LinkError(400, 'bad_url', 'Paste a public https:// listing URL.')
+  }
+  return parsed.toString()
+}
+
+export async function linkListing(
+  user: User,
+  eventId: string,
+  ref: { externalEventId?: unknown; url?: unknown; relation?: unknown; platform?: unknown; manual?: unknown },
+) {
+  const ev = await ownEvent(user, eventId)
+  if (ref.manual === true) {
+    const url = normalizeManualListingUrl(ref.url)
+    // Prefer an existing visible synced listing if Virvi already knows this URL
+    let l: Listing | null = null
+    try {
+      l = await findListing(user, { url })
+    } catch {
+      l = null
+    }
+    const relation = ref.relation === 'related' ? 'related' : ref.relation === 'mirrors' ? 'mirrors' : 'published'
+    if (!l) {
+      const platformRaw = typeof ref.platform === 'string' ? ref.platform.trim().toLowerCase() : ''
+      const platform = PLATFORM_SLUG.test(platformRaw) ? platformRaw : 'other'
+      const now = new Date()
+      const startsAt = ev.startTime ?? now
+      const sourceKey = `manual:${user.id}`
+      const externalId = createHash('sha256').update(url).digest('hex')
+      const [inserted] = await db.insert(externalEvents).values({
+        sourceKey,
+        platform,
+        externalId,
+        title: ev.name.slice(0, 200),
+        description: ev.description ?? '',
+        startsAt,
+        endsAt: ev.endTime,
+        url,
+        status: 'active',
+        lastSeenAt: now,
+      }).onConflictDoUpdate({
+        target: [externalEvents.sourceKey, externalEvents.externalId],
+        set: { title: ev.name.slice(0, 200), startsAt, endsAt: ev.endTime, platform, status: 'active', lastSeenAt: now },
+      }).returning()
+      l = inserted
+    }
+    const [row] = await db.insert(eventExternalLinks).values({
+      eventId, externalEventId: l.id, relation, seenStartsAt: l.startsAt, seenEndsAt: l.endsAt, seenStatus: l.status,
+    }).onConflictDoNothing().returning()
+    if (!row) throw new LinkError(409, 'already_linked', 'This event is already linked to that listing.')
+    return row
+  }
   const l = await findListing(user, ref)
   const relation = ref.relation === 'related' ? 'related' : 'mirrors'
   const [row] = await db.insert(eventExternalLinks).values({ eventId, externalEventId: l.id, relation, seenStartsAt: l.startsAt, seenEndsAt: l.endsAt, seenStatus: l.status })

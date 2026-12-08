@@ -109,4 +109,73 @@ describe('linking events to listings', () => {
       payload: { externalEventId: l.id },
     })).statusCode).toBe(403)
   })
+
+  it('links a manually submitted external listing URL without leaking it to other users, and rejects unsafe URLs', async () => {
+    const [ev] = await db.insert(events).values({
+      ownerId: me.id,
+      name: 'Rooftop Set',
+      description: 'Live electronic set',
+      startTime: new Date(Date.now() + 2 * H),
+      endTime: new Date(Date.now() + 4 * H),
+    }).returning()
+
+    // Rejects non-https and internal URLs
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(me),
+      payload: { manual: true, url: 'http://secondlife.com/event/1', platform: 'second-life' },
+    })).statusCode).toBe(400)
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(me),
+      payload: { manual: true, url: 'https://127.0.0.1/internal', platform: 'second-life' },
+    })).statusCode).toBe(400)
+
+    // Valid manual listing links cleanly as `published`
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(me),
+      payload: { manual: true, url: 'https://secondlife.com/my/community/events/event.php?id=9988', platform: 'second-life', relation: 'published' },
+    })
+    expect(res.statusCode, res.body).toBe(201)
+
+    // Duplicate manual link returns 409
+    const dup = await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(me),
+      payload: { manual: true, url: 'https://secondlife.com/my/community/events/event.php?id=9988', platform: 'second-life', relation: 'published' },
+    })
+    expect(dup.statusCode).toBe(409)
+
+    // Visible in the event's linked listings
+    const linksRes = await app.inject({ method: 'GET', url: `/api/events/${ev.id}/external-links`, headers: as(me) })
+    expect(linksRes.statusCode).toBe(200)
+    expect(linksRes.json().links).toHaveLength(1)
+    expect(linksRes.json().links[0]).toMatchObject({
+      relation: 'published',
+      listing: {
+        platform: 'second-life',
+        title: 'Rooftop Set',
+        url: 'https://secondlife.com/my/community/events/event.php?id=9988',
+      },
+    })
+
+    // Never leaks into another user's Discover list
+    const other = await createUser()
+    const discoverOther = await app.inject({ method: 'GET', url: '/api/external-events', headers: as(other) })
+    expect(discoverOther.statusCode).toBe(200)
+    expect(discoverOther.json().events).toEqual([])
+
+    // Another user cannot link on someone else's event
+    expect((await app.inject({
+      method: 'POST',
+      url: `/api/events/${ev.id}/external-links`,
+      headers: as(other),
+      payload: { manual: true, url: 'https://vrchat.com/home/group/grp_1', platform: 'vrchat' },
+    })).statusCode).toBe(403)
+  })
 })

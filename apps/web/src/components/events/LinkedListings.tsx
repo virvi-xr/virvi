@@ -7,7 +7,7 @@ import { safeHttpUrl } from '@/lib/safe-url'
 import { Badge } from '@/components/ui'
 import { ArrowUpRightIcon } from '@/components/icons'
 
-export function LinkedListings({ eventId, onEventChanged }: { eventId: string; onEventChanged: () => void }) {
+export function LinkedListings({ eventId, refreshKey = 0, onEventChanged }: { eventId: string; refreshKey?: number; onEventChanged: () => void }) {
   const api = useApi()
   const [links, setLinks] = useState<ListingLink[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -18,7 +18,7 @@ export function LinkedListings({ eventId, onEventChanged }: { eventId: string; o
   const load = useCallback(async () => {
     try { setLinks((await api.getEventListings(eventId)).links) } catch { setLinks([]) }
   }, [api, eventId])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshKey])
   useEffect(() => {
     if (q.trim().length < 2) { setResults([]); return }
     const t = setTimeout(() => { api.getExternalEvents(`?q=${encodeURIComponent(q.trim())}`).then((r) => setResults(r.events.slice(0, 6))).catch(() => setResults([])) }, 300)

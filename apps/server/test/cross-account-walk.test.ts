@@ -685,6 +685,7 @@ const CASES: Case[] = [
   { route: 'PUT /api/events/:eventId/listing', url: (f) => `/api/events/${f.event.id}/listing`, body: () => ({ listed: true }) },
   { route: 'GET /api/events/:eventId/decentraland', url: (f) => `/api/events/${f.event.id}/decentraland` },
   { route: 'POST /api/events/:eventId/decentraland', url: (f) => `/api/events/${f.event.id}/decentraland`, body: () => ({ headers: { 'x-identity-auth-chain-0': '{}', 'x-identity-timestamp': '1', 'x-identity-metadata': '{}' } }) },
+  { route: 'PATCH /api/events/:eventId/decentraland', url: (f) => `/api/events/${f.event.id}/decentraland`, body: () => ({ headers: { 'x-identity-auth-chain-0': '{}', 'x-identity-timestamp': '1', 'x-identity-metadata': '{}' } }) },
   { route: 'GET /api/events/:eventId/external-links', url: (f) => `/api/events/${f.event.id}/external-links` },
   { route: 'POST /api/events/:eventId/external-links', url: (f) => `/api/events/${f.event.id}/external-links`, body: (f) => ({ externalEventId: f.bListingLink.externalEventId }) },
   { route: 'DELETE /api/events/:eventId/external-links/:linkId', url: (f) => `/api/events/${f.event.id}/external-links/${f.bListingLink.id}` },

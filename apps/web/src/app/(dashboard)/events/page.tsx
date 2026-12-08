@@ -18,6 +18,7 @@ import { EventReportView } from '@/components/events/EventReportView'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { LinkedListings } from '@/components/events/LinkedListings'
 import { PublishToDecentraland } from '@/components/events/PublishToDecentraland'
+import { SubmitElsewhere } from '@/components/events/SubmitElsewhere'
 import { ListOnWhatsOn } from '@/components/events/ListOnWhatsOn'
 import { EventCoverCard } from '@/components/events/EventCoverCard'
 import { EventLocationsCard } from '@/components/events/EventLocationsCard'
@@ -409,6 +410,7 @@ function EventDetail({
         timezone: editTz,
       })
       setEvent((prev: any) => ({ ...prev, ...updated }))
+      setPublishRefreshKey((k) => k + 1)
     } catch {
       setError('Failed to save')
     }
@@ -671,9 +673,11 @@ function EventDetail({
         )}
       </div>
 
-      <LinkedListings eventId={eventId} onEventChanged={() => void loadEvent()} />
+      <LinkedListings eventId={eventId} refreshKey={publishRefreshKey} onEventChanged={() => void loadEvent()} />
 
-      <PublishToDecentraland eventId={eventId} refreshKey={publishRefreshKey} onPublished={() => void loadEvent()} />
+      <PublishToDecentraland eventId={eventId} refreshKey={publishRefreshKey} onPublished={() => { setPublishRefreshKey((k) => k + 1); void loadEvent() }} />
+
+      <SubmitElsewhere eventId={eventId} event={event} locationsBundle={locationsBundle} onLinked={() => setPublishRefreshKey((k) => k + 1)} />
 
       <ListOnWhatsOn eventId={eventId} refreshKey={publishRefreshKey} />
 
