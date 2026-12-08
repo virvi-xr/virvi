@@ -43,6 +43,7 @@ import { startSceneOpenMic } from './open-mic/connect.js'
 import { startSceneBeats } from './beat/connect.js'
 import { startSceneGiveaways } from './giveaway/connect.js'
 import { startDclStreamWatch } from './dcl-stream-connect.js'
+import { createDclStreamAccessClient } from './dcl-stream-access.js'
 import { startSceneNotices } from './notice/NoticeCard.js'
 import { pickHostRaffle, presentNow, raffleHostError, type HUDRaffle } from './raffle/host.js'
 import {
@@ -958,6 +959,77 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
           } finally {
             busy = false
             renderer?.setWidgetBusy(false)
+          }
+          return
+        }
+
+        if (action.startsWith('dcl_stream_')) {
+          if (!edits()) return
+          const getRealmBaseUrl = async (): Promise<string | undefined> => {
+            try {
+              const { getRealm } = await import('~system/Runtime' as any)
+              const info = (await getRealm({}))?.realmInfo
+              return info?.baseUrl
+            } catch {
+              return undefined
+            }
+          }
+          const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl)
+          if (action === 'dcl_stream_copy') {
+            const kind = str(data?.kind)
+            const access = renderer?.getDclStreamAccess()
+            const cast = renderer?.getDclStreamCast()
+            const value =
+              kind === 'url' ? access?.streamingUrl :
+              kind === 'key' ? access?.streamingKey :
+              kind === 'cast_stream' ? cast?.streamLink :
+              kind === 'cast_watcher' ? cast?.watcherLink : ''
+            if (!value) return
+            const copied = await adapter.copyToClipboard(value)
+            const label =
+              kind === 'url' ? 'RTMP server URL' :
+              kind === 'key' ? 'Stream key' :
+              kind === 'cast_stream' ? 'Speaker Cast link' : 'Viewer Cast link'
+            renderer?.setDclStreamNotice(
+              copied ? `${label} copied to clipboard.` : 'Clipboard unavailable here — tap Show to read.',
+              !copied,
+            )
+            return
+          }
+          renderer?.setDclStreamBusy(true)
+          renderer?.setDclStreamNotice(null)
+          try {
+            if (action === 'dcl_stream_open') {
+              const current = await dclStream.getAccess()
+              renderer?.setDclStreamAccess(current)
+              if (current) virvi.sendToRoom('dcl_stream_key', { createdAt: current.createdAt, endsAt: current.endsAt })
+            }
+            if (action === 'dcl_stream_generate') {
+              const next = await dclStream.generateAccess()
+              renderer?.setDclStreamAccess(next)
+              virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
+              renderer?.setDclStreamNotice('Stream key ready. Copy URL + key into OBS.')
+            }
+            if (action === 'dcl_stream_reset') {
+              const next = await dclStream.resetAccess()
+              renderer?.setDclStreamAccess(next)
+              virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
+              renderer?.setDclStreamNotice('Stream key reset. Update your key in OBS.')
+            }
+            if (action === 'dcl_stream_revoke') {
+              await dclStream.revokeAccess()
+              renderer?.setDclStreamAccess(null)
+              renderer?.setDclStreamNotice('Stream key revoked.')
+            }
+            if (action === 'dcl_stream_cast') {
+              const links = await dclStream.getCastLinks()
+              renderer?.setDclStreamCast(links)
+              renderer?.setDclStreamNotice('Browser Cast links ready.')
+            }
+          } catch (err) {
+            renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true)
+          } finally {
+            renderer?.setDclStreamBusy(false)
           }
           return
         }

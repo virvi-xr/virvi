@@ -24,10 +24,10 @@ export function inWorldNoticeText(kind: string, d: Record<string, unknown>): str
       return `Your stream in ${scene} stopped at Decentraland's 4-hour limit. Start it again in OBS to carry on.`
     case 'dcl_stream_key_expiring': {
       const hours = typeof d.hoursLeft === 'number' ? d.hoursLeft : 24
-      return `The Decentraland stream key for ${scene} expires in about ${hours} ${hours === 1 ? 'hour' : 'hours'}. Get a new one in Decentraland's admin tools and put it into OBS.`
+      return `The Decentraland stream key for ${scene} expires in about ${hours} ${hours === 1 ? 'hour' : 'hours'}. Open the Virvi HUD's Stream tab to generate a new one for OBS.`
     }
     case 'dcl_stream_key_expired':
-      return `The Decentraland stream key for ${scene} has expired. Get a new one in Decentraland's admin tools and put it into OBS.`
+      return `The Decentraland stream key for ${scene} has expired. Open the Virvi HUD's Stream tab to generate a new one for OBS.`
     case 'beat_minted': {
       const wallet = typeof d.wallet === 'string' && /^0x[0-9a-fA-F]{40}$/.test(d.wallet) ? d.wallet : null
       return `Your BEAT ${str(d.beatName, 'from an event')} is in your wallet${wallet ? ` ${shortWallet(wallet)}` : ''}`

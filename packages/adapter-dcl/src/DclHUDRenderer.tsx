@@ -17,6 +17,7 @@ import { FRAMEABLE, FRAME_CHOICES, frameDraftOf, frameFromDraft, frameLabel, ste
 import { FRAME_STYLE_HINTS, FRAME_SWATCHES, frameColorRgb, type FrameSettings, DCL_STREAM_CHOICE, isDclStream } from '@virvixr/shared'
 import { DELAY_STEP_MINUTES, NO_SHOWINGS, SHOWINGS_LOADING, showingRow, type HUDShowing, type ShowControl } from './showings.js'
 import { DCL_STREAM_LABEL, fallbackLabel, offImageLabel, screenSourceLabel, streamOptionLabel, type HUDCommunityStream, type HUDImage, type HUDScreen, type HUDStream } from './streams.js'
+import { formatKeyExpiry, type DclCastLinks, type DclStreamAccess } from './dcl-stream-access.js'
 import { Color4 } from '@dcl/sdk/math'
 import { engine } from '@dcl/sdk/ecs'
 import type {
@@ -151,6 +152,15 @@ interface HUDState {
   fallbackEditing: string | null
   streamImages: HUDImage[]
   streamBusy: boolean
+  // Decentraland low-latency stream credentials & DCL Cast links (kept strictly in-memory in HUD)
+  dclStreamOpen: boolean
+  dclStreamBusy: boolean
+  dclStreamAccess: DclStreamAccess | null
+  dclStreamRevealKey: boolean
+  dclStreamRevealUntil: number
+  dclStreamCast: DclCastLinks | null
+  dclStreamConfirm: 'reset' | 'revoke' | null
+  dclStreamNotice: { text: string; error?: boolean } | null
   // Widgets panel (LIV-158)
   widgets: HUDWidget[]
   widgetDrafts: Record<string, string>
@@ -266,6 +276,14 @@ const state: HUDState = {
   fallbackEditing: null,
   streamImages: [],
   streamBusy: false,
+  dclStreamOpen: false,
+  dclStreamBusy: false,
+  dclStreamAccess: null,
+  dclStreamRevealKey: false,
+  dclStreamRevealUntil: 0,
+  dclStreamCast: null,
+  dclStreamConfirm: null,
+  dclStreamNotice: null,
   widgets: [],
   widgetDrafts: {},
   widgetsError: null,
@@ -1611,16 +1629,221 @@ function FallbackList({ screen, busy }: { screen: HUDScreen; busy: boolean }) {
   )
 }
 
+const DCL_KEY_REVEAL_MS = 60_000
+
+function DecentralandStreamCard() {
+  if (state.dclStreamRevealKey && Date.now() >= state.dclStreamRevealUntil) {
+    state.dclStreamRevealKey = false
+  }
+  const busy = state.dclStreamBusy
+  const access = state.dclStreamAccess
+  const cast = state.dclStreamCast
+  return (
+    <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 8, margin: { bottom: 6 } }} uiBackground={{ color: C.bgCard }}>
+      <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Label value="Decentraland Stream Key & Cast" fontSize={11} color={C.text} textAlign="middle-left" uiTransform={{ height: 22 }} />
+        <Button
+          label={state.dclStreamOpen ? 'Hide' : 'Manage'}
+          width={68}
+          height={22}
+          fontSize={10}
+          color={state.dclStreamOpen ? C.bgLight : C.accent}
+          onPress={() => {
+            const next = !state.dclStreamOpen
+            state.dclStreamOpen = next
+            state.dclStreamConfirm = null
+            if (!next) {
+              state.dclStreamRevealKey = false
+            } else {
+              onSceneAction?.('dcl_stream_open')
+            }
+          }}
+        />
+      </UiEntity>
+      <Label
+        value="Get your RTMP server URL, stream key, or browser Cast links right here — no separate Admin Tools needed."
+        fontSize={10}
+        color={C.textMuted}
+        textAlign="top-left"
+        uiTransform={{ width: '100%', height: 28, margin: { top: 2 } }}
+      />
+      {state.dclStreamOpen && (
+        <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', margin: { top: 6 } }}>
+          {state.dclStreamNotice && (
+            <Label
+              value={state.dclStreamNotice.text}
+              fontSize={10}
+              color={state.dclStreamNotice.error ? C.dangerText : C.success}
+              textAlign="top-left"
+              uiTransform={{ width: '100%', height: 26, margin: { bottom: 4 } }}
+            />
+          )}
+          {!access ? (
+            <UiEntity uiTransform={{ flexDirection: 'row', margin: { bottom: 4 } }}>
+              <Button
+                label={busy ? 'Working…' : 'Generate Stream Key'}
+                color={C.accent}
+                width={142}
+                height={24}
+                fontSize={10}
+                onPress={() => { if (!busy) onSceneAction?.('dcl_stream_generate') }}
+              />
+              <UiEntity uiTransform={{ width: 6 }} />
+              <Button
+                label={busy ? '…' : 'Get Cast Links'}
+                width={98}
+                height={24}
+                fontSize={10}
+                onPress={() => { if (!busy) onSceneAction?.('dcl_stream_cast') }}
+              />
+            </UiEntity>
+          ) : (
+            <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+              <Label value={`RTMP Server: ${access.streamingUrl}`} fontSize={10} color={C.textDim} textAlign="middle-left" uiTransform={{ width: '100%', height: 20 }} />
+              <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 2, bottom: 4 } }}>
+                <Button
+                  label="Copy RTMP URL"
+                  color={C.accent}
+                  width={118}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => onSceneAction?.('dcl_stream_copy', { kind: 'url' })}
+                />
+                <UiEntity uiTransform={{ width: 6 }} />
+                <Button
+                  label="Copy Stream Key"
+                  color={C.success}
+                  width={122}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => onSceneAction?.('dcl_stream_copy', { kind: 'key' })}
+                />
+              </UiEntity>
+              <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', margin: { bottom: 2 } }}>
+                <Label
+                  value={`Key: ${state.dclStreamRevealKey ? access.streamingKey : '••••••••••••'}`}
+                  fontSize={10}
+                  color={C.text}
+                  textAlign="middle-left"
+                  uiTransform={{ width: 180, height: 20 }}
+                />
+                <Button
+                  label={state.dclStreamRevealKey ? 'Hide' : 'Show'}
+                  width={56}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => {
+                    state.dclStreamRevealKey = !state.dclStreamRevealKey
+                    if (state.dclStreamRevealKey) state.dclStreamRevealUntil = Date.now() + DCL_KEY_REVEAL_MS
+                  }}
+                />
+              </UiEntity>
+              <Label
+                value={`${formatKeyExpiry(access.endsAt)} · Keep key private · 4h max per broadcast`}
+                fontSize={10}
+                color={C.textMuted}
+                textAlign="top-left"
+                uiTransform={{ width: '100%', height: 26, margin: { bottom: 4 } }}
+              />
+              {state.dclStreamConfirm ? (
+                <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { bottom: 4 } }}>
+                  <Button
+                    label={state.dclStreamConfirm === 'reset' ? 'Confirm Reset' : 'Confirm Revoke'}
+                    color={C.danger}
+                    width={118}
+                    height={22}
+                    fontSize={10}
+                    onPress={() => {
+                      if (busy) return
+                      const action = state.dclStreamConfirm === 'reset' ? 'dcl_stream_reset' : 'dcl_stream_revoke'
+                      state.dclStreamConfirm = null
+                      onSceneAction?.(action)
+                    }}
+                  />
+                  <UiEntity uiTransform={{ width: 6 }} />
+                  <Button
+                    label="Cancel"
+                    width={64}
+                    height={22}
+                    fontSize={10}
+                    onPress={() => { state.dclStreamConfirm = null }}
+                  />
+                </UiEntity>
+              ) : (
+                <UiEntity uiTransform={{ flexDirection: 'row', margin: { bottom: 4 } }}>
+                  <Button
+                    label="Reset Key"
+                    width={78}
+                    height={22}
+                    fontSize={10}
+                    onPress={() => { if (!busy) state.dclStreamConfirm = 'reset' }}
+                  />
+                  <UiEntity uiTransform={{ width: 6 }} />
+                  <Button
+                    label="Revoke"
+                    color={C.danger}
+                    width={68}
+                    height={22}
+                    fontSize={10}
+                    onPress={() => { if (!busy) state.dclStreamConfirm = 'revoke' }}
+                  />
+                  <UiEntity uiTransform={{ width: 6 }} />
+                  <Button
+                    label="Cast Links"
+                    width={82}
+                    height={22}
+                    fontSize={10}
+                    onPress={() => { if (!busy) onSceneAction?.('dcl_stream_cast') }}
+                  />
+                </UiEntity>
+              )}
+            </UiEntity>
+          )}
+          {cast && (
+            <UiEntity uiTransform={{ flexDirection: 'row', margin: { top: 4 } }}>
+              {cast.streamLink !== '' && (
+                <Button
+                  label="Copy Speaker Link"
+                  color={C.accent}
+                  width={120}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => onSceneAction?.('dcl_stream_copy', { kind: 'cast_stream' })}
+                />
+              )}
+              {cast.streamLink !== '' && cast.watcherLink !== '' && <UiEntity uiTransform={{ width: 6 }} />}
+              {cast.watcherLink !== '' && (
+                <Button
+                  label="Copy Viewer Link"
+                  width={114}
+                  height={22}
+                  fontSize={10}
+                  onPress={() => onSceneAction?.('dcl_stream_copy', { kind: 'cast_watcher' })}
+                />
+              )}
+            </UiEntity>
+          )}
+        </UiEntity>
+      )}
+    </UiEntity>
+  )
+}
+
 function StreamControlPanel() {
   const busy = state.streamBusy
   return (
     <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
-      <PanelHeader title="Stream" subtitle="Each screen's live stream and off image" onClose={() => { state.activePanel = null }} />
+      <PanelHeader title="Stream" subtitle="Each screen's live stream and off image" onClose={() => {
+        state.activePanel = null
+        state.dclStreamRevealKey = false
+        state.dclStreamConfirm = null
+      }} />
       <UiEntity uiTransform={{ padding: 8, flexDirection: 'column' }}>
         {!canEditAll() ? (
           <Label value="Only the host, co-hosts and editors can change streams" fontSize={11} color={C.textDim} uiTransform={{ height: 24 }} />
         ) : (
           <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+            <DecentralandStreamCard />
             {state.streamsError && (
               <Label value={state.streamsError} fontSize={10} color={C.dangerText} textAlign="top-left" uiTransform={{ width: '100%', height: 28 }} />
             )}
@@ -2593,6 +2816,31 @@ export class DclHUDRenderer implements HUDRenderer {
 
   setStreamBusy(busy: boolean): void {
     state.streamBusy = busy
+  }
+
+  setDclStreamBusy(busy: boolean): void {
+    state.dclStreamBusy = busy
+  }
+
+  setDclStreamAccess(access: DclStreamAccess | null): void {
+    state.dclStreamAccess = access
+    if (!access) state.dclStreamRevealKey = false
+  }
+
+  getDclStreamAccess(): DclStreamAccess | null {
+    return state.dclStreamAccess
+  }
+
+  setDclStreamCast(cast: DclCastLinks | null): void {
+    state.dclStreamCast = cast
+  }
+
+  getDclStreamCast(): DclCastLinks | null {
+    return state.dclStreamCast
+  }
+
+  setDclStreamNotice(text: string | null, error = false): void {
+    state.dclStreamNotice = text ? { text, error } : null
   }
 
   // --- Widgets panel (LIV-158) ---

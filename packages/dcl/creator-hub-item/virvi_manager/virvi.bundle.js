@@ -3652,10 +3652,10 @@ var require_in_world_notices = __commonJS({
           return `Your stream in ${scene} stopped at Decentraland's 4-hour limit. Start it again in OBS to carry on.`;
         case "dcl_stream_key_expiring": {
           const hours = typeof d.hoursLeft === "number" ? d.hoursLeft : 24;
-          return `The Decentraland stream key for ${scene} expires in about ${hours} ${hours === 1 ? "hour" : "hours"}. Get a new one in Decentraland's admin tools and put it into OBS.`;
+          return `The Decentraland stream key for ${scene} expires in about ${hours} ${hours === 1 ? "hour" : "hours"}. Open the Virvi HUD's Stream tab to generate a new one for OBS.`;
         }
         case "dcl_stream_key_expired":
-          return `The Decentraland stream key for ${scene} has expired. Get a new one in Decentraland's admin tools and put it into OBS.`;
+          return `The Decentraland stream key for ${scene} has expired. Open the Virvi HUD's Stream tab to generate a new one for OBS.`;
         case "beat_minted": {
           const wallet = typeof d.wallet === "string" && /^0x[0-9a-fA-F]{40}$/.test(d.wallet) ? d.wallet : null;
           return `Your BEAT ${str2(d.beatName, "from an event")} is in your wallet${wallet ? ` ${shortWallet3(wallet)}` : ""}`;
@@ -3786,6 +3786,100 @@ var require_open_mic = __commonJS({
   }
 });
 
+// ../shared/dist/i18n.js
+var require_i18n = __commonJS({
+  "../shared/dist/i18n.js"(exports) {
+    "use strict";
+    Object.defineProperty(exports, "__esModule", { value: true });
+    exports.LOCALE_LIST = exports.LOCALE_INFO = exports.SUPPORTED_LOCALES = void 0;
+    exports.normalizeLocale = normalizeLocale3;
+    exports.resolveLocale = resolveLocale;
+    exports.localeDir = localeDir;
+    exports.formatLocaleDate = formatLocaleDate;
+    exports.formatLocaleDateTime = formatLocaleDateTime;
+    exports.formatLocaleNumber = formatLocaleNumber;
+    exports.formatLocaleCurrencyCents = formatLocaleCurrencyCents;
+    exports.SUPPORTED_LOCALES = [
+      "en",
+      "ja",
+      "es",
+      "pt-BR",
+      "ko",
+      "zh-CN",
+      "ru",
+      "fr",
+      "de"
+    ];
+    exports.LOCALE_INFO = {
+      en: { code: "en", nativeName: "English", englishName: "English", dir: "ltr" },
+      ja: { code: "ja", nativeName: "\u65E5\u672C\u8A9E", englishName: "Japanese", dir: "ltr" },
+      es: { code: "es", nativeName: "Espa\xF1ol", englishName: "Spanish", dir: "ltr" },
+      "pt-BR": { code: "pt-BR", nativeName: "Portugu\xEAs (Brasil)", englishName: "Portuguese (Brazil)", dir: "ltr" },
+      ko: { code: "ko", nativeName: "\uD55C\uAD6D\uC5B4", englishName: "Korean", dir: "ltr" },
+      "zh-CN": { code: "zh-CN", nativeName: "\u7B80\u4F53\u4E2D\u6587", englishName: "Chinese (Simplified)", dir: "ltr" },
+      ru: { code: "ru", nativeName: "\u0420\u0443\u0441\u0441\u043A\u0438\u0439", englishName: "Russian", dir: "ltr" },
+      fr: { code: "fr", nativeName: "Fran\xE7ais", englishName: "French", dir: "ltr" },
+      de: { code: "de", nativeName: "Deutsch", englishName: "German", dir: "ltr" }
+    };
+    exports.LOCALE_LIST = exports.SUPPORTED_LOCALES.map((code) => exports.LOCALE_INFO[code]);
+    function normalizeLocale3(raw) {
+      if (typeof raw !== "string")
+        return null;
+      const cleaned = raw.trim().replace(/_/g, "-").toLowerCase();
+      if (!cleaned)
+        return null;
+      if (cleaned === "en" || cleaned.startsWith("en-"))
+        return "en";
+      if (cleaned === "ja" || cleaned.startsWith("ja-"))
+        return "ja";
+      if (cleaned === "es" || cleaned.startsWith("es-"))
+        return "es";
+      if (cleaned === "pt" || cleaned.startsWith("pt-"))
+        return "pt-BR";
+      if (cleaned === "ko" || cleaned.startsWith("ko-"))
+        return "ko";
+      if (cleaned === "zh" || cleaned.startsWith("zh-cn") || cleaned.startsWith("zh-hans") || cleaned.startsWith("zh-sg"))
+        return "zh-CN";
+      if (cleaned === "ru" || cleaned.startsWith("ru-"))
+        return "ru";
+      if (cleaned === "fr" || cleaned.startsWith("fr-"))
+        return "fr";
+      if (cleaned === "de" || cleaned.startsWith("de-"))
+        return "de";
+      return null;
+    }
+    function resolveLocale(candidates) {
+      for (const c of candidates) {
+        const match = normalizeLocale3(c);
+        if (match)
+          return match;
+      }
+      return "en";
+    }
+    function localeDir(locale) {
+      return exports.LOCALE_INFO[locale]?.dir ?? "ltr";
+    }
+    function formatLocaleDate(input, locale, options = { dateStyle: "medium" }) {
+      const d = input instanceof Date ? input : new Date(input);
+      if (Number.isNaN(d.getTime()))
+        return "";
+      return new Intl.DateTimeFormat(locale, options).format(d);
+    }
+    function formatLocaleDateTime(input, locale, options = { dateStyle: "medium", timeStyle: "short" }) {
+      const d = input instanceof Date ? input : new Date(input);
+      if (Number.isNaN(d.getTime()))
+        return "";
+      return new Intl.DateTimeFormat(locale, options).format(d);
+    }
+    function formatLocaleNumber(value, locale, options) {
+      return new Intl.NumberFormat(locale, options).format(value);
+    }
+    function formatLocaleCurrencyCents(cents, locale, currency = "USD") {
+      return new Intl.NumberFormat(locale, { style: "currency", currency }).format(cents / 100);
+    }
+  }
+});
+
 // ../shared/dist/index.js
 var require_dist = __commonJS({
   "../shared/dist/index.js"(exports) {
@@ -3858,6 +3952,7 @@ var require_dist = __commonJS({
     __exportStar(require_dcl_stream(), exports);
     __exportStar(require_in_world_notices(), exports);
     __exportStar(require_open_mic(), exports);
+    __exportStar(require_i18n(), exports);
   }
 });
 
@@ -13608,12 +13703,239 @@ var init_NotificationPanel = __esm({
   }
 });
 
+// ../hud/dist/i18n.js
+function tHud(locale, key, vars) {
+  const resolved = (0, import_shared8.normalizeLocale)(locale) ?? "en";
+  const catalog = HUD_MESSAGES[resolved] ?? HUD_EN_MESSAGES;
+  const template = catalog[key] ?? HUD_EN_MESSAGES[key];
+  if (!vars)
+    return template;
+  return template.replace(/\{(\w+)\}/g, (_, k) => k in vars ? String(vars[k]) : `{${k}}`);
+}
+var import_shared8, HUD_EN_MESSAGES, HUD_MESSAGES;
+var init_i18n = __esm({
+  "../hud/dist/i18n.js"() {
+    "use strict";
+    import_shared8 = __toESM(require_dist(), 1);
+    HUD_EN_MESSAGES = {
+      "hud.panel.assetBrowser": "Asset Browser",
+      "hud.panel.sceneLayout": "Scene Layout",
+      "hud.panel.eventControl": "Event Controls",
+      "hud.panel.streamControl": "Stream Controls",
+      "hud.panel.worldStatus": "World Status",
+      "hud.panel.notifications": "Notifications",
+      "hud.panel.openMic": "Open Mic",
+      "hud.status.live": "Live",
+      "hud.status.offline": "Offline",
+      "hud.status.visitors": "{count} visitors",
+      "hud.status.loading": "Loading...",
+      "hud.action.open": "Open",
+      "hud.action.close": "Close",
+      "hud.action.save": "Save",
+      "hud.action.cancel": "Cancel",
+      "hud.action.claimReward": "Claim Reward",
+      "hud.action.joinStage": "Join Stage",
+      "hud.action.leaveStage": "Leave Stage",
+      "hud.action.mute": "Mute",
+      "hud.action.unmute": "Unmute",
+      "hud.action.privacy": "Privacy"
+    };
+    HUD_MESSAGES = {
+      en: HUD_EN_MESSAGES,
+      ja: {
+        "hud.panel.assetBrowser": "\u30A2\u30BB\u30C3\u30C8\u30D6\u30E9\u30A6\u30B6",
+        "hud.panel.sceneLayout": "\u30B7\u30FC\u30F3\u30EC\u30A4\u30A2\u30A6\u30C8",
+        "hud.panel.eventControl": "\u30A4\u30D9\u30F3\u30C8\u7BA1\u7406",
+        "hud.panel.streamControl": "\u914D\u4FE1\u30B3\u30F3\u30C8\u30ED\u30FC\u30EB",
+        "hud.panel.worldStatus": "\u30EF\u30FC\u30EB\u30C9\u72B6\u614B",
+        "hud.panel.notifications": "\u901A\u77E5",
+        "hud.panel.openMic": "\u30AA\u30FC\u30D7\u30F3\u30DE\u30A4\u30AF",
+        "hud.status.live": "\u30E9\u30A4\u30D6\u4E2D",
+        "hud.status.offline": "\u30AA\u30D5\u30E9\u30A4\u30F3",
+        "hud.status.visitors": "\u8A2A\u554F\u8005 {count}\u4EBA",
+        "hud.status.loading": "\u8AAD\u307F\u8FBC\u307F\u4E2D...",
+        "hud.action.open": "\u958B\u304F",
+        "hud.action.close": "\u9589\u3058\u308B",
+        "hud.action.save": "\u4FDD\u5B58",
+        "hud.action.cancel": "\u30AD\u30E3\u30F3\u30BB\u30EB",
+        "hud.action.claimReward": "\u30EA\u30EF\u30FC\u30C9\u3092\u53D7\u3051\u53D6\u308B",
+        "hud.action.joinStage": "\u30B9\u30C6\u30FC\u30B8\u306B\u53C2\u52A0",
+        "hud.action.leaveStage": "\u30B9\u30C6\u30FC\u30B8\u3092\u9000\u51FA",
+        "hud.action.mute": "\u30DF\u30E5\u30FC\u30C8",
+        "hud.action.unmute": "\u30DF\u30E5\u30FC\u30C8\u89E3\u9664",
+        "hud.action.privacy": "\u30D7\u30E9\u30A4\u30D0\u30B7\u30FC"
+      },
+      es: {
+        "hud.panel.assetBrowser": "Explorador de recursos",
+        "hud.panel.sceneLayout": "Dise\xF1o de escena",
+        "hud.panel.eventControl": "Controles de evento",
+        "hud.panel.streamControl": "Controles de transmisi\xF3n",
+        "hud.panel.worldStatus": "Estado del mundo",
+        "hud.panel.notifications": "Notificaciones",
+        "hud.panel.openMic": "Micr\xF3fono abierto",
+        "hud.status.live": "En vivo",
+        "hud.status.offline": "Desconectado",
+        "hud.status.visitors": "{count} visitantes",
+        "hud.status.loading": "Cargando...",
+        "hud.action.open": "Abrir",
+        "hud.action.close": "Cerrar",
+        "hud.action.save": "Guardar",
+        "hud.action.cancel": "Cancelar",
+        "hud.action.claimReward": "Reclamar recompensa",
+        "hud.action.joinStage": "Subir al escenario",
+        "hud.action.leaveStage": "Salir del escenario",
+        "hud.action.mute": "Silenciar",
+        "hud.action.unmute": "Activar audio",
+        "hud.action.privacy": "Privacidad"
+      },
+      "pt-BR": {
+        "hud.panel.assetBrowser": "Navegador de recursos",
+        "hud.panel.sceneLayout": "Layout da cena",
+        "hud.panel.eventControl": "Controles do evento",
+        "hud.panel.streamControl": "Controles de transmiss\xE3o",
+        "hud.panel.worldStatus": "Status do mundo",
+        "hud.panel.notifications": "Notifica\xE7\xF5es",
+        "hud.panel.openMic": "Microfone aberto",
+        "hud.status.live": "Ao vivo",
+        "hud.status.offline": "Offline",
+        "hud.status.visitors": "{count} visitantes",
+        "hud.status.loading": "Carregando...",
+        "hud.action.open": "Abrir",
+        "hud.action.close": "Fechar",
+        "hud.action.save": "Salvar",
+        "hud.action.cancel": "Cancelar",
+        "hud.action.claimReward": "Resgatar recompensa",
+        "hud.action.joinStage": "Entrar no palco",
+        "hud.action.leaveStage": "Sair do palco",
+        "hud.action.mute": "Silenciar",
+        "hud.action.unmute": "Ativar som",
+        "hud.action.privacy": "Privacidade"
+      },
+      ko: {
+        "hud.panel.assetBrowser": "\uC5D0\uC14B \uBE0C\uB77C\uC6B0\uC800",
+        "hud.panel.sceneLayout": "\uC52C \uB808\uC774\uC544\uC6C3",
+        "hud.panel.eventControl": "\uC774\uBCA4\uD2B8 \uC81C\uC5B4",
+        "hud.panel.streamControl": "\uC2A4\uD2B8\uB9BC \uC81C\uC5B4",
+        "hud.panel.worldStatus": "\uC6D4\uB4DC \uC0C1\uD0DC",
+        "hud.panel.notifications": "\uC54C\uB9BC",
+        "hud.panel.openMic": "\uC624\uD508 \uB9C8\uC774\uD06C",
+        "hud.status.live": "\uB77C\uC774\uBE0C",
+        "hud.status.offline": "\uC624\uD504\uB77C\uC778",
+        "hud.status.visitors": "\uBC29\uBB38\uC790 {count}\uBA85",
+        "hud.status.loading": "\uBD88\uB7EC\uC624\uB294 \uC911...",
+        "hud.action.open": "\uC5F4\uAE30",
+        "hud.action.close": "\uB2EB\uAE30",
+        "hud.action.save": "\uC800\uC7A5",
+        "hud.action.cancel": "\uCDE8\uC18C",
+        "hud.action.claimReward": "\uB9AC\uC6CC\uB4DC \uBC1B\uAE30",
+        "hud.action.joinStage": "\uBB34\uB300 \uCC38\uC5EC",
+        "hud.action.leaveStage": "\uBB34\uB300 \uB098\uAC00\uAE30",
+        "hud.action.mute": "\uC74C\uC18C\uAC70",
+        "hud.action.unmute": "\uC74C\uC18C\uAC70 \uD574\uC81C",
+        "hud.action.privacy": "\uAC1C\uC778\uC815\uBCF4"
+      },
+      "zh-CN": {
+        "hud.panel.assetBrowser": "\u7D20\u6750\u6D4F\u89C8\u5668",
+        "hud.panel.sceneLayout": "\u573A\u666F\u5E03\u5C40",
+        "hud.panel.eventControl": "\u6D3B\u52A8\u63A7\u5236",
+        "hud.panel.streamControl": "\u63A8\u6D41\u63A7\u5236",
+        "hud.panel.worldStatus": "\u4E16\u754C\u72B6\u6001",
+        "hud.panel.notifications": "\u901A\u77E5",
+        "hud.panel.openMic": "\u5F00\u653E\u9EA6",
+        "hud.status.live": "\u76F4\u64AD\u4E2D",
+        "hud.status.offline": "\u79BB\u7EBF",
+        "hud.status.visitors": "{count} \u4F4D\u8BBF\u5BA2",
+        "hud.status.loading": "\u52A0\u8F7D\u4E2D...",
+        "hud.action.open": "\u6253\u5F00",
+        "hud.action.close": "\u5173\u95ED",
+        "hud.action.save": "\u4FDD\u5B58",
+        "hud.action.cancel": "\u53D6\u6D88",
+        "hud.action.claimReward": "\u9886\u53D6\u5956\u52B1",
+        "hud.action.joinStage": "\u4E0A\u53F0",
+        "hud.action.leaveStage": "\u4E0B\u53F0",
+        "hud.action.mute": "\u9759\u97F3",
+        "hud.action.unmute": "\u53D6\u6D88\u9759\u97F3",
+        "hud.action.privacy": "\u9690\u79C1"
+      },
+      ru: {
+        "hud.panel.assetBrowser": "\u041A\u0430\u0442\u0430\u043B\u043E\u0433 \u0430\u0441\u0441\u0435\u0442\u043E\u0432",
+        "hud.panel.sceneLayout": "\u041A\u043E\u043C\u043F\u043E\u043D\u043E\u0432\u043A\u0430 \u0441\u0446\u0435\u043D\u044B",
+        "hud.panel.eventControl": "\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u0441\u043E\u0431\u044B\u0442\u0438\u0435\u043C",
+        "hud.panel.streamControl": "\u0423\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u0438\u0435 \u0441\u0442\u0440\u0438\u043C\u043E\u043C",
+        "hud.panel.worldStatus": "\u0421\u0442\u0430\u0442\u0443\u0441 \u043C\u0438\u0440\u0430",
+        "hud.panel.notifications": "\u0423\u0432\u0435\u0434\u043E\u043C\u043B\u0435\u043D\u0438\u044F",
+        "hud.panel.openMic": "\u041E\u0442\u043A\u0440\u044B\u0442\u044B\u0439 \u043C\u0438\u043A\u0440\u043E\u0444\u043E\u043D",
+        "hud.status.live": "\u0412 \u044D\u0444\u0438\u0440\u0435",
+        "hud.status.offline": "\u041E\u0444\u043B\u0430\u0439\u043D",
+        "hud.status.visitors": "\u041F\u043E\u0441\u0435\u0442\u0438\u0442\u0435\u043B\u0435\u0439: {count}",
+        "hud.status.loading": "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430...",
+        "hud.action.open": "\u041E\u0442\u043A\u0440\u044B\u0442\u044C",
+        "hud.action.close": "\u0417\u0430\u043A\u0440\u044B\u0442\u044C",
+        "hud.action.save": "\u0421\u043E\u0445\u0440\u0430\u043D\u0438\u0442\u044C",
+        "hud.action.cancel": "\u041E\u0442\u043C\u0435\u043D\u0430",
+        "hud.action.claimReward": "\u041F\u043E\u043B\u0443\u0447\u0438\u0442\u044C \u043D\u0430\u0433\u0440\u0430\u0434\u0443",
+        "hud.action.joinStage": "\u0412\u044B\u0439\u0442\u0438 \u043D\u0430 \u0441\u0446\u0435\u043D\u0443",
+        "hud.action.leaveStage": "\u041F\u043E\u043A\u0438\u043D\u0443\u0442\u044C \u0441\u0446\u0435\u043D\u0443",
+        "hud.action.mute": "\u0412\u044B\u043A\u043B. \u0437\u0432\u0443\u043A",
+        "hud.action.unmute": "\u0412\u043A\u043B. \u0437\u0432\u0443\u043A",
+        "hud.action.privacy": "\u041F\u0440\u0438\u0432\u0430\u0442\u043D\u043E\u0441\u0442\u044C"
+      },
+      fr: {
+        "hud.panel.assetBrowser": "Explorateur de ressources",
+        "hud.panel.sceneLayout": "Mise en sc\xE8ne",
+        "hud.panel.eventControl": "Contr\xF4les d\u2019\xE9v\xE9nement",
+        "hud.panel.streamControl": "Contr\xF4les de diffusion",
+        "hud.panel.worldStatus": "\xC9tat du monde",
+        "hud.panel.notifications": "Notifications",
+        "hud.panel.openMic": "Micro ouvert",
+        "hud.status.live": "En direct",
+        "hud.status.offline": "Hors ligne",
+        "hud.status.visitors": "{count} visiteurs",
+        "hud.status.loading": "Chargement...",
+        "hud.action.open": "Ouvrir",
+        "hud.action.close": "Fermer",
+        "hud.action.save": "Enregistrer",
+        "hud.action.cancel": "Annuler",
+        "hud.action.claimReward": "R\xE9clamer la r\xE9compense",
+        "hud.action.joinStage": "Monter sur sc\xE8ne",
+        "hud.action.leaveStage": "Quitter la sc\xE8ne",
+        "hud.action.mute": "Couper le son",
+        "hud.action.unmute": "R\xE9activer le son",
+        "hud.action.privacy": "Confidentialit\xE9"
+      },
+      de: {
+        "hud.panel.assetBrowser": "Asset-Browser",
+        "hud.panel.sceneLayout": "Szenen-Layout",
+        "hud.panel.eventControl": "Event-Steuerung",
+        "hud.panel.streamControl": "Stream-Steuerung",
+        "hud.panel.worldStatus": "Weltstatus",
+        "hud.panel.notifications": "Benachrichtigungen",
+        "hud.panel.openMic": "Open Mic",
+        "hud.status.live": "Live",
+        "hud.status.offline": "Offline",
+        "hud.status.visitors": "{count} Besucher",
+        "hud.status.loading": "Wird geladen...",
+        "hud.action.open": "\xD6ffnen",
+        "hud.action.close": "Schlie\xDFen",
+        "hud.action.save": "Speichern",
+        "hud.action.cancel": "Abbrechen",
+        "hud.action.claimReward": "Pr\xE4mie einl\xF6sen",
+        "hud.action.joinStage": "B\xFChne betreten",
+        "hud.action.leaveStage": "B\xFChne verlassen",
+        "hud.action.mute": "Stummschalten",
+        "hud.action.unmute": "Ton aktivieren",
+        "hud.action.privacy": "Datenschutz"
+      }
+    };
+  }
+});
+
 // ../hud/dist/HUDManager.js
-var import_shared8, HUDManager;
+var import_shared9, HUDManager;
 var init_HUDManager = __esm({
   "../hud/dist/HUDManager.js"() {
     "use strict";
-    import_shared8 = __toESM(require_dist(), 1);
+    import_shared9 = __toESM(require_dist(), 1);
     init_PanelRegistry();
     init_AssetBrowserPanel();
     init_SceneLayoutPanel();
@@ -13621,10 +13943,12 @@ var init_HUDManager = __esm({
     init_StreamControlPanel();
     init_WorldStatusPanel();
     init_NotificationPanel();
+    init_i18n();
     HUDManager = class {
       renderer;
       registry;
       colyseus;
+      locale;
       // Panel controllers
       assetBrowser;
       sceneLayout;
@@ -13637,6 +13961,7 @@ var init_HUDManager = __esm({
         this.renderer = options.renderer;
         this.colyseus = options.colyseus;
         this.registry = new PanelRegistry();
+        this.locale = (0, import_shared9.normalizeLocale)(options.locale) ?? "en";
         this.assetBrowser = new AssetBrowserPanel(options.renderer, options.http, options.budgetLimits);
         this.sceneLayout = new SceneLayoutPanel(options.renderer, options.storage, options.colyseus);
         this.eventControl = new EventControlPanel(options.renderer, options.colyseus);
@@ -13651,7 +13976,7 @@ var init_HUDManager = __esm({
         if (this.initialized)
           return;
         this.initialized = true;
-        const validPanels = new Set(Object.values(import_shared8.HUDPanelType));
+        const validPanels = new Set(Object.values(import_shared9.HUDPanelType));
         const asRecord = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : null;
         this.colyseus.onMessage("command_center_status", (message) => {
           const msg = asRecord(message);
@@ -13719,13 +14044,13 @@ var init_HUDManager = __esm({
         if (nowVisible) {
           this.renderer.showPanel(panel, state3);
           switch (panel) {
-            case import_shared8.HUDPanelType.ASSET_BROWSER:
+            case import_shared9.HUDPanelType.ASSET_BROWSER:
               this.assetBrowser.open();
               break;
-            case import_shared8.HUDPanelType.SCENE_LAYOUT:
+            case import_shared9.HUDPanelType.SCENE_LAYOUT:
               this.sceneLayout.open();
               break;
-            case import_shared8.HUDPanelType.NOTIFICATIONS:
+            case import_shared9.HUDPanelType.NOTIFICATIONS:
               this.notifications.open();
               break;
           }
@@ -13738,7 +14063,7 @@ var init_HUDManager = __esm({
       /** Close all panels. */
       closeAll() {
         this.registry.hideAll();
-        for (const panel of Object.values(import_shared8.HUDPanelType)) {
+        for (const panel of Object.values(import_shared9.HUDPanelType)) {
           this.renderer.hidePanel(panel);
         }
         this.sceneLayout.deselectEntity();
@@ -13751,6 +14076,19 @@ var init_HUDManager = __esm({
       showUpgrade(feature, tier) {
         this.renderer.showUpgradePrompt(feature, tier);
       }
+      /** Active in-world HUD locale (one of the 9 supported metaverse languages). */
+      getLocale() {
+        return this.locale;
+      }
+      /** Switch the active HUD locale; unsupported values fall back to 'en'. */
+      setLocale(locale) {
+        this.locale = (0, import_shared9.normalizeLocale)(locale) ?? "en";
+        return this.locale;
+      }
+      /** Translate a HUD UI string in the active locale. */
+      t(key, vars) {
+        return tHud(this.locale, key, vars);
+      }
       /** Tear down — clean up resources. */
       destroy() {
         this.closeAll();
@@ -13761,7 +14099,7 @@ var init_HUDManager = __esm({
        * Sync the renderer with the registry — hide panels the registry closed.
        */
       syncRendererWithRegistry() {
-        for (const panel of Object.values(import_shared8.HUDPanelType)) {
+        for (const panel of Object.values(import_shared9.HUDPanelType)) {
           const p = panel;
           if (!this.registry.isVisible(p)) {
             this.renderer.hidePanel(p);
@@ -13778,11 +14116,14 @@ __export(dist_exports, {
   AssetBrowserPanel: () => AssetBrowserPanel,
   EventControlPanel: () => EventControlPanel,
   HUDManager: () => HUDManager,
+  HUD_EN_MESSAGES: () => HUD_EN_MESSAGES,
+  HUD_MESSAGES: () => HUD_MESSAGES,
   NotificationPanel: () => NotificationPanel,
   PanelRegistry: () => PanelRegistry,
   SceneLayoutPanel: () => SceneLayoutPanel,
   StreamControlPanel: () => StreamControlPanel,
-  WorldStatusPanel: () => WorldStatusPanel
+  WorldStatusPanel: () => WorldStatusPanel,
+  tHud: () => tHud
 });
 var init_dist = __esm({
   "../hud/dist/index.js"() {
@@ -13795,6 +14136,7 @@ var init_dist = __esm({
     init_StreamControlPanel();
     init_WorldStatusPanel();
     init_NotificationPanel();
+    init_i18n();
   }
 });
 
@@ -15922,10 +16264,10 @@ async function placeDeployedModels(read = readDeployedFile, timeoutSeconds = PLA
   let settled = false;
   const reading = (async () => {
     try {
-      const bytes = await read(import_shared9.PLACEMENTS_FILE);
+      const bytes = await read(import_shared10.PLACEMENTS_FILE);
       if (!bytes || !bytes.length)
         return 0;
-      return placeModels((0, import_shared9.decodePlacements)(utf8(bytes)));
+      return placeModels((0, import_shared10.decodePlacements)(utf8(bytes)));
     } catch {
       return 0;
     } finally {
@@ -15949,12 +16291,12 @@ function releasePlaced() {
     engine.removeEntity(e);
   placed.clear();
 }
-var import_shared9, state, PLACED_COLLISION_MASK, readDeployedFile, PLACEMENTS_READ_TIMEOUT_S;
+var import_shared10, state, PLACED_COLLISION_MASK, readDeployedFile, PLACEMENTS_READ_TIMEOUT_S;
 var init_placements = __esm({
   "../adapter-dcl/dist/placements.js"() {
     "use strict";
     init_scene_runtime();
-    import_shared9 = __toESM(require_dist());
+    import_shared10 = __toESM(require_dist());
     state = () => sceneRuntime();
     PLACED_COLLISION_MASK = 2;
     readDeployedFile = async (fileName) => {
@@ -16108,7 +16450,7 @@ function consentCardView(c) {
     chip: false,
     card: {
       title: "Privacy",
-      body: import_shared10.ANALYTICS_CONSENT_TEXT,
+      body: import_shared11.ANALYTICS_CONSENT_TEXT,
       current,
       link: LINK,
       actions: [
@@ -16128,14 +16470,14 @@ function consentAction(a, consent, openUrl) {
   else if (a === "close")
     consent.close();
   else
-    openUrl(import_shared10.VISITOR_PRIVACY_URL);
+    openUrl(import_shared11.VISITOR_PRIVACY_URL);
 }
-var import_shared10, LINK;
+var import_shared11, LINK;
 var init_card = __esm({
   "../adapter-dcl/dist/consent/card.js"() {
     "use strict";
-    import_shared10 = __toESM(require_dist());
-    LINK = `Privacy: ${import_shared10.VISITOR_PRIVACY_URL.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
+    import_shared11 = __toESM(require_dist());
+    LINK = `Privacy: ${import_shared11.VISITOR_PRIVACY_URL.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
   }
 });
 
@@ -16196,8 +16538,8 @@ function ConsentCardView() {
 function PrivacyEntry() {
   if (!consentCardView(ui.consent).chip)
     return null;
-  const cfg = ui.consent?.privacyButton ?? import_shared11.DEFAULT_PRIVACY_BUTTON;
-  const placement = (0, import_shared11.privacyButtonPlacement)(cfg);
+  const cfg = ui.consent?.privacyButton ?? import_shared12.DEFAULT_PRIVACY_BUTTON;
+  const placement = (0, import_shared12.privacyButtonPlacement)(cfg);
   if (placement.mode !== "column")
     return null;
   return ReactEcs2.createElement(
@@ -16216,8 +16558,8 @@ function PrivacyEntry() {
 function FloatingPrivacyEntry() {
   if (!consentCardView(ui.consent).chip)
     return null;
-  const cfg = ui.consent?.privacyButton ?? import_shared11.DEFAULT_PRIVACY_BUTTON;
-  const placement = (0, import_shared11.privacyButtonPlacement)(cfg);
+  const cfg = ui.consent?.privacyButton ?? import_shared12.DEFAULT_PRIVACY_BUTTON;
+  const placement = (0, import_shared12.privacyButtonPlacement)(cfg);
   if (placement.mode !== "floating" || !placement.position)
     return null;
   return ReactEcs2.createElement(
@@ -16233,11 +16575,11 @@ function FloatingPrivacyEntry() {
     ReactEcs2.createElement(Label, { value: "Privacy", fontSize: TAG_FONT, color: C.textDim, textWrap: "nowrap" })
   );
 }
-var import_shared11, C, ui, mounted2, CARD_W, BODY_FONT, NOTE_FONT, TAG_FONT, PRIMARY, press;
+var import_shared12, C, ui, mounted2, CARD_W, BODY_FONT, NOTE_FONT, TAG_FONT, PRIMARY, press;
 var init_ConsentOverlay = __esm({
   "../adapter-dcl/dist/consent/ConsentOverlay.js"() {
     "use strict";
-    import_shared11 = __toESM(require_dist());
+    import_shared12 = __toESM(require_dist());
     init_press();
     init_card_column();
     init_card();
@@ -16397,18 +16739,18 @@ async function start(opts) {
     return null;
   }
 }
-var import_core, import_shared12, SDK_VERSION, DclAnalyticsProbe, shared;
+var import_core, import_shared13, SDK_VERSION, DclAnalyticsProbe, shared;
 var init_analytics = __esm({
   "../adapter-dcl/dist/analytics.js"() {
     "use strict";
     import_core = __toESM(require_dist3());
-    import_shared12 = __toESM(require_dist());
+    import_shared13 = __toESM(require_dist());
     init_DclAdapter();
     init_target_label();
     init_sound_events();
     init_ConsentOverlay();
     init_request();
-    SDK_VERSION = import_shared12.DCL_HUD_VERSION;
+    SDK_VERSION = import_shared13.DCL_HUD_VERSION;
     DclAnalyticsProbe = class {
       base;
       parcels;
@@ -16420,7 +16762,7 @@ var init_analytics = __esm({
       lastSoundScan = 0;
       lastEmoteTs = -1;
       constructor(scene) {
-        const [bx, by] = (scene.baseParcel && import_shared12.PARCEL_RE.test(scene.baseParcel) ? scene.baseParcel : "0,0").split(",").map(Number);
+        const [bx, by] = (scene.baseParcel && import_shared13.PARCEL_RE.test(scene.baseParcel) ? scene.baseParcel : "0,0").split(",").map(Number);
         this.base = [bx, by];
         this.parcels = new Set(scene.parcels && scene.parcels.length ? scene.parcels : [`${bx},${by}`]);
       }
@@ -16573,25 +16915,25 @@ function isSafeExternalUrl(url) {
 function maxEntitiesFor(metadataJson) {
   try {
     const parcels = JSON.parse(metadataJson ?? "")?.scene?.parcels;
-    return Array.isArray(parcels) && parcels.length > 0 ? parcels.length * import_shared13.DCL_ENTITIES_PER_PARCEL : void 0;
+    return Array.isArray(parcels) && parcels.length > 0 ? parcels.length * import_shared14.DCL_ENTITIES_PER_PARCEL : void 0;
   } catch {
     return void 0;
   }
 }
-var import_shared13, import_shared14, SAFE_EXTERNAL_URL_RE, isFiniteVec3, DclAdapter, sameVec;
+var import_shared14, import_shared15, SAFE_EXTERNAL_URL_RE, isFiniteVec3, DclAdapter, sameVec;
 var init_DclAdapter = __esm({
   "../adapter-dcl/dist/DclAdapter.js"() {
     "use strict";
-    import_shared13 = __toESM(require_dist());
     import_shared14 = __toESM(require_dist());
+    import_shared15 = __toESM(require_dist());
     init_placements();
     init_mannequin();
     SAFE_EXTERNAL_URL_RE = /^https?:\/\/([^\s/?#:@\\\x00-\x1f\x7f]+)(?::(\d{1,5}))?(?:[/?#][^\s\x00-\x1f\x7f]*)?$/i;
     isFiniteVec3 = (v) => !!v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
     DclAdapter = class {
       /** Sent with every request, so the server can tell an old HUD to redeploy (426 redeploy_required). */
-      hudProtocol = import_shared14.DCL_HUD_PROTOCOL;
-      hudVersion = import_shared14.DCL_HUD_VERSION;
+      hudProtocol = import_shared15.DCL_HUD_PROTOCOL;
+      hudVersion = import_shared15.DCL_HUD_VERSION;
       /** Models with collisions on: the GltfContainer visible-mesh mask to (re)apply whenever their model is set. */
       meshCollisionMasks = /* @__PURE__ */ new Map();
       // Video player entities -- DCL uses a separate entity for the VideoPlayer component
@@ -16691,18 +17033,16 @@ var init_DclAdapter = __esm({
        * the request comes from the player's Ethereum wallet. A GET or HEAD goes with no body.
        */
       async signedRequest(url, init) {
-        const bodyless = /^(GET|HEAD)$/i.test(init.method);
+        const hasBody = !/^(GET|HEAD)$/i.test(init.method) && init.body.length > 0;
+        const headers = hasBody ? { "Content-Type": "application/json", ...init.headers } : { ...init.headers };
         try {
           const { signedFetch } = await import("~system/SignedFetch");
           const response = await signedFetch({
             url,
             init: {
               method: init.method,
-              headers: {
-                "Content-Type": "application/json",
-                ...init.headers
-              },
-              ...bodyless ? {} : { body: init.body }
+              headers,
+              ...hasBody ? { body: init.body } : {}
             }
           });
           return {
@@ -16712,17 +17052,26 @@ var init_DclAdapter = __esm({
         } catch (err) {
           const response = await fetch(url, {
             method: init.method,
-            headers: {
-              "Content-Type": "application/json",
-              ...init.headers
-            },
-            ...bodyless ? {} : { body: init.body }
+            headers,
+            ...hasBody ? { body: init.body } : {}
           });
           return {
             status: response.status,
             body: await response.text()
           };
         }
+      }
+      /** Copy text to the player's clipboard via Decentraland's RestrictedActions (if supported). */
+      async copyToClipboard(text) {
+        try {
+          const { copyToClipboard } = await import("~system/RestrictedActions");
+          if (typeof copyToClipboard === "function") {
+            await copyToClipboard({ text });
+            return true;
+          }
+        } catch {
+        }
+        return false;
       }
       /**
        * A signed request with no unsigned fallback: throws when signedFetch isn't there or fails, so a caller that must
@@ -16890,7 +17239,7 @@ var init_DclAdapter = __esm({
        * Non-URL srcs (scene-relative paths) are passed through unchanged.
        */
       resolveModelSrc(src) {
-        const local = (0, import_shared14.localModelFile)(src);
+        const local = (0, import_shared15.localModelFile)(src);
         if (local === null)
           return /^https?:\/\//i.test(src.trim()) ? null : src;
         return this.sceneFiles.get(local.toLowerCase()) ?? null;
@@ -17213,11 +17562,11 @@ var init_DclAdapter = __esm({
         if (!res.ok)
           throw new Error(`HTTP ${res.status}`);
         const declared = Number(res.headers?.get?.("content-length"));
-        if (Number.isFinite(declared) && declared > import_shared14.CAPTION_MAX_BYTES) {
+        if (Number.isFinite(declared) && declared > import_shared15.CAPTION_MAX_BYTES) {
           throw new Error("Response too large");
         }
         const text = await res.text();
-        if (text.length > import_shared14.CAPTION_MAX_BYTES) {
+        if (text.length > import_shared15.CAPTION_MAX_BYTES) {
           throw new Error("Response too large");
         }
         return text;
@@ -17305,9 +17654,9 @@ init_analytics();
 import { engine as engine14, Transform as Transform9 } from "@dcl/sdk/ecs";
 
 // ../adapter-dcl/dist/widgets.js
-var import_shared15 = __toESM(require_dist());
+var import_shared16 = __toESM(require_dist());
 function widgetRows(list) {
-  return list.filter((w) => w.type !== import_shared15.WidgetControlType.NONE && w.enabled !== false).map((w) => ({ id: w.id, name: w.name || "Widget", type: w.type, value: w.value, options: w.options ?? [] })).sort((a, b) => a.name.localeCompare(b.name));
+  return list.filter((w) => w.type !== import_shared16.WidgetControlType.NONE && w.enabled !== false).map((w) => ({ id: w.id, name: w.name || "Widget", type: w.type, value: w.value, options: w.options ?? [] })).sort((a, b) => a.name.localeCompare(b.name));
 }
 var sliderValue = (v) => {
   const n = Number(v ?? 50);
@@ -17327,18 +17676,18 @@ function parseDatetime(text) {
 }
 function widgetValueLabel(w) {
   switch (w.type) {
-    case import_shared15.WidgetControlType.TOGGLE:
+    case import_shared16.WidgetControlType.TOGGLE:
       return w.value ? "On" : "Off";
-    case import_shared15.WidgetControlType.SLIDER:
+    case import_shared16.WidgetControlType.SLIDER:
       return String(sliderValue(w.value));
-    case import_shared15.WidgetControlType.TEXT:
+    case import_shared16.WidgetControlType.TEXT:
       return typeof w.value === "string" && w.value ? w.value : "(empty)";
-    case import_shared15.WidgetControlType.DATETIME:
+    case import_shared16.WidgetControlType.DATETIME:
       return typeof w.value === "string" && w.value ? w.value.replace("T", " ") : "Not set";
-    case import_shared15.WidgetControlType.TRIGGER:
+    case import_shared16.WidgetControlType.TRIGGER:
       return typeof w.value === "number" ? "Pressed before" : "Not pressed yet";
-    case import_shared15.WidgetControlType.SELECTOR: {
-      const options = (0, import_shared15.selectorOptions)({ options: w.options, value: w.value });
+    case import_shared16.WidgetControlType.SELECTOR: {
+      const options = (0, import_shared16.selectorOptions)({ options: w.options, value: w.value });
       if (!options.length)
         return "No options yet: add them on the dashboard";
       return typeof w.value === "string" && options.includes(w.value) ? `Chosen: ${w.value}` : "Nothing chosen";
@@ -17348,18 +17697,18 @@ function widgetValueLabel(w) {
   }
 }
 var TYPE_LABEL = {
-  [import_shared15.WidgetControlType.NONE]: "None",
-  [import_shared15.WidgetControlType.TOGGLE]: "Toggle",
-  [import_shared15.WidgetControlType.TEXT]: "Text",
-  [import_shared15.WidgetControlType.SELECTOR]: "Selector",
-  [import_shared15.WidgetControlType.DATETIME]: "Date and time",
-  [import_shared15.WidgetControlType.TRIGGER]: "Trigger",
-  [import_shared15.WidgetControlType.SLIDER]: "Slider"
+  [import_shared16.WidgetControlType.NONE]: "None",
+  [import_shared16.WidgetControlType.TOGGLE]: "Toggle",
+  [import_shared16.WidgetControlType.TEXT]: "Text",
+  [import_shared16.WidgetControlType.SELECTOR]: "Selector",
+  [import_shared16.WidgetControlType.DATETIME]: "Date and time",
+  [import_shared16.WidgetControlType.TRIGGER]: "Trigger",
+  [import_shared16.WidgetControlType.SLIDER]: "Slider"
 };
 function withWidgetValue(properties, value) {
   const p = properties ?? {};
-  if (Number(p.controlType) === import_shared15.WidgetControlType.SELECTOR)
-    return { ...p, options: (0, import_shared15.selectorOptions)(p), value };
+  if (Number(p.controlType) === import_shared16.WidgetControlType.SELECTOR)
+    return { ...p, options: (0, import_shared16.selectorOptions)(p), value };
   return { ...p, value };
 }
 var HUD_SELECTOR_BUTTONS = 8;
@@ -17550,39 +17899,39 @@ function nextSwitchText(next, presets, nowMs) {
 }
 
 // ../adapter-dcl/dist/frames.js
-var import_shared16 = __toESM(require_dist());
-var FRAMEABLE = import_shared16.FRAMEABLE_TYPES;
+var import_shared17 = __toESM(require_dist());
+var FRAMEABLE = import_shared17.FRAMEABLE_TYPES;
 var FRAME_CHOICES = [
   ["off", "Off"],
-  ["thin", import_shared16.FRAME_STYLE_LABELS.thin],
-  ["classic", import_shared16.FRAME_STYLE_LABELS.classic],
-  ["gallery", import_shared16.FRAME_STYLE_LABELS.gallery]
+  ["thin", import_shared17.FRAME_STYLE_LABELS.thin],
+  ["classic", import_shared17.FRAME_STYLE_LABELS.classic],
+  ["gallery", import_shared17.FRAME_STYLE_LABELS.gallery]
 ];
 function frameDraftOf(frame) {
-  return frame ? { ...frame } : { ...(0, import_shared16.defaultFrame)(), enabled: false };
+  return frame ? { ...frame } : { ...(0, import_shared17.defaultFrame)(), enabled: false };
 }
 function withDraftStyle(draft, choice) {
   if (choice === "off")
     return { ...draft, enabled: false };
-  return { ...(0, import_shared16.withFrameStyle)(draft, choice), enabled: true };
+  return { ...(0, import_shared17.withFrameStyle)(draft, choice), enabled: true };
 }
 function stepThickness(draft, delta) {
-  const t = Math.round(draft.thickness + delta * import_shared16.FRAME_THICKNESS.step);
-  return { ...draft, thickness: Math.min(import_shared16.FRAME_THICKNESS.max, Math.max(import_shared16.FRAME_THICKNESS.min, t)) };
+  const t = Math.round(draft.thickness + delta * import_shared17.FRAME_THICKNESS.step);
+  return { ...draft, thickness: Math.min(import_shared17.FRAME_THICKNESS.max, Math.max(import_shared17.FRAME_THICKNESS.min, t)) };
 }
 function frameFromDraft(draft) {
-  return (0, import_shared16.checkFrame)(draft);
+  return (0, import_shared17.checkFrame)(draft);
 }
 function frameLabel(frame) {
   if (!frame?.enabled)
     return "No frame";
-  return `${import_shared16.FRAME_STYLE_LABELS[frame.style]} frame, ${frame.thickness}%`;
+  return `${import_shared17.FRAME_STYLE_LABELS[frame.style]} frame, ${frame.thickness}%`;
 }
 function withFrame(properties, frame) {
   return { ...properties ?? {}, frame };
 }
 function storedFrame(raw) {
-  return (0, import_shared16.readFrame)(raw);
+  return (0, import_shared17.readFrame)(raw);
 }
 
 // ../adapter-dcl/dist/layout.js
@@ -17608,7 +17957,7 @@ function clearedMessage(name, deleted) {
 }
 
 // ../adapter-dcl/dist/clicks.js
-var import_shared17 = __toESM(require_dist());
+var import_shared18 = __toESM(require_dist());
 var CLICKABLE_TYPES = /* @__PURE__ */ new Set(["image", "model", "video"]);
 var CLICK_KIND_LABELS = [
   ["none", "Nothing"],
@@ -17635,7 +17984,7 @@ function clickFromDraft(d) {
   if (d.kind === "none")
     return { ok: true, value: null };
   const [x, y, z] = d.move.map((s) => s.trim() === "" ? NaN : Number(s));
-  return (0, import_shared17.checkClickEvent)({
+  return (0, import_shared18.checkClickEvent)({
     type: TYPE[d.kind],
     hoverText: d.hoverText,
     showFeedback: d.showFeedback,
@@ -17645,10 +17994,10 @@ function clickFromDraft(d) {
     ...d.kind === "teleport" ? { teleportTo: d.teleport } : {}
   });
 }
-var clickLabel = (c) => `On click: ${(0, import_shared17.describeClick)(c)}`;
+var clickLabel = (c) => `On click: ${(0, import_shared18.describeClick)(c)}`;
 
 // ../adapter-dcl/dist/DclHUDRenderer.js
-var import_shared23 = __toESM(require_dist());
+var import_shared24 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/showings.js
 var DELAY_STEP_MINUTES = 5;
@@ -17701,7 +18050,7 @@ function showControlError(err, opts = {}) {
 }
 
 // ../adapter-dcl/dist/streams.js
-var import_shared18 = __toESM(require_dist());
+var import_shared19 = __toESM(require_dist());
 function screensFromPreset(preset) {
   return (preset?.elements ?? []).filter((el) => el?.type === "video").map((el) => ({
     id: String(el.id),
@@ -17717,15 +18066,15 @@ var streamOptionLabel = (s) => `${s.name} (${s.live ? "live" : "offline"}${s.min
 function screenSourceLabel(screen2, streams) {
   if (!screen2.liveSrc)
     return "No stream";
-  if ((0, import_shared18.isDclStream)(screen2.liveSrc))
+  if ((0, import_shared19.isDclStream)(screen2.liveSrc))
     return DCL_STREAM_LABEL;
   const s = streams.find((x) => x.hlsPlaylistUrl === screen2.liveSrc);
   return s ? streamOptionLabel(s) : "Custom link";
 }
 var DCL_STREAM_LABEL = "Decentraland stream (low latency)";
 function sourceForChoice(choice, streams) {
-  if (choice === import_shared18.DCL_STREAM_CHOICE)
-    return import_shared18.DCL_STREAM_SRC;
+  if (choice === import_shared19.DCL_STREAM_CHOICE)
+    return import_shared19.DCL_STREAM_SRC;
   return streams.find((s) => s.id === choice)?.hlsPlaylistUrl ?? null;
 }
 function withLiveSource(properties, url) {
@@ -17766,15 +18115,211 @@ function withFallbacks(properties, ids) {
   return { ...properties ?? {}, fallbackStreams: ids };
 }
 
+// ../adapter-dcl/dist/dcl-stream-watch.js
+var STREAM_CHECK_S = 20;
+var STREAM_HEARTBEAT_S = 120;
+var KEY_CHECK_S = 30 * 60;
+function streamerLive(streams) {
+  return !!streams?.some((s) => typeof s?.identity === "string" && s.identity.endsWith("-streamer"));
+}
+var ZONE_REALM_HOST = /^https?:\/\/(?:[^/?#:@\s]+\.)?decentraland\.zone(?::\d{1,5})?(?:[/?#]|$)/i;
+function gatekeeperUrl(realmBaseUrl) {
+  const zone = typeof realmBaseUrl === "string" && ZONE_REALM_HOST.test(realmBaseUrl.trim());
+  return `https://comms-gatekeeper.decentraland.${zone ? "zone" : "org"}/scene-stream-access`;
+}
+function parseKeyTimes(body) {
+  try {
+    const b = JSON.parse(body);
+    const createdAt = Number(b?.created_at ?? b?.createdAt);
+    const endsAt = Number(b?.ends_at ?? b?.endsAt);
+    if (!Number.isFinite(createdAt) || !Number.isFinite(endsAt) || endsAt <= createdAt)
+      return null;
+    return { createdAt, endsAt };
+  } catch {
+    return null;
+  }
+}
+var DclStreamWatch = class {
+  deps;
+  sinceCheck = STREAM_CHECK_S;
+  sinceSent = 0;
+  sinceKey = KEY_CHECK_S;
+  last = null;
+  checking = false;
+  keyChecking = false;
+  constructor(deps2) {
+    this.deps = deps2;
+  }
+  /** Call every frame with seconds passed. */
+  tick(dt) {
+    this.sinceCheck += dt;
+    this.sinceSent += dt;
+    this.sinceKey += dt;
+    if (this.sinceCheck >= STREAM_CHECK_S && !this.checking) {
+      this.sinceCheck = 0;
+      if (this.deps.hasDclScreen())
+        void this.check();
+    }
+    if (this.sinceKey >= KEY_CHECK_S && !this.keyChecking && this.deps.isStaff() && this.deps.hasDclScreen()) {
+      this.sinceKey = 0;
+      void this.checkKey();
+    }
+  }
+  async check() {
+    this.checking = true;
+    try {
+      const streams = await this.deps.activeStreams();
+      if (streams === null)
+        return;
+      const live = streamerLive(streams);
+      const due = live && this.sinceSent >= STREAM_HEARTBEAT_S;
+      if ((live !== this.last || due) && this.deps.send("dcl_stream", { live })) {
+        this.last = live;
+        this.sinceSent = 0;
+      }
+    } catch {
+    } finally {
+      this.checking = false;
+    }
+  }
+  async checkKey() {
+    this.keyChecking = true;
+    try {
+      const times = await this.deps.fetchKeyTimes();
+      if (times)
+        this.deps.send("dcl_stream_key", times);
+    } catch {
+    } finally {
+      this.keyChecking = false;
+    }
+  }
+};
+
+// ../adapter-dcl/dist/dcl-stream-access.js
+function castLinkUrl(realmBaseUrl) {
+  return gatekeeperUrl(realmBaseUrl).replace(/\/scene-stream-access$/, "/cast/generate-stream-link");
+}
+function parseStreamAccess(body) {
+  try {
+    const b = JSON.parse(body);
+    const streamingUrl = typeof b?.streaming_url === "string" ? b.streaming_url : typeof b?.streamingUrl === "string" ? b.streamingUrl : "";
+    const streamingKey = typeof b?.streaming_key === "string" ? b.streaming_key : typeof b?.streamingKey === "string" ? b.streamingKey : "";
+    const createdAt = Number(b?.created_at ?? b?.createdAt);
+    const endsAt = Number(b?.ends_at ?? b?.endsAt);
+    if (!streamingUrl || !streamingKey || !Number.isFinite(createdAt) || !Number.isFinite(endsAt) || endsAt <= createdAt) {
+      return null;
+    }
+    return { streamingUrl, streamingKey, createdAt, endsAt };
+  } catch {
+    return null;
+  }
+}
+function parseCastLinks(body) {
+  try {
+    const b = JSON.parse(body);
+    const streamLink = typeof b?.stream_link === "string" ? b.stream_link : typeof b?.streamLink === "string" ? b.streamLink : "";
+    const watcherLink = typeof b?.watcher_link === "string" ? b.watcher_link : typeof b?.watcherLink === "string" ? b.watcherLink : "";
+    if (!streamLink && !watcherLink)
+      return null;
+    return { streamLink, watcherLink };
+  } catch {
+    return null;
+  }
+}
+function formatKeyExpiry(endsAt, now = Date.now()) {
+  const remainingMs = endsAt - now;
+  if (remainingMs <= 0)
+    return "Expired";
+  const totalMinutes = Math.floor(remainingMs / 6e4);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor(totalMinutes % (60 * 24) / 60);
+  const minutes2 = totalMinutes % 60;
+  if (days > 0)
+    return `Expires in ${days}d ${hours}h`;
+  if (hours > 0)
+    return `Expires in ${hours}h ${minutes2}m`;
+  return `Expires in ${Math.max(1, minutes2)}m`;
+}
+function streamAccessError(status, body) {
+  if (status === 401 || status === 403) {
+    return "Only this Decentraland scene owner or admin can view or create its stream key.";
+  }
+  if (status === 409) {
+    return "A broadcast is currently live \u2014 stop OBS before generating a replacement key.";
+  }
+  if (status === 404) {
+    return "No active stream key yet.";
+  }
+  try {
+    const parsed = body ? JSON.parse(body) : null;
+    if (typeof parsed?.error === "string" && parsed.error.trim())
+      return parsed.error.trim().slice(0, 140);
+    if (typeof parsed?.message === "string" && parsed.message.trim())
+      return parsed.message.trim().slice(0, 140);
+  } catch {
+  }
+  return `Decentraland streaming service returned HTTP ${status}.`;
+}
+function createDclStreamAccessClient(requester, getRealmBaseUrl) {
+  const urlFor = async () => gatekeeperUrl(await getRealmBaseUrl());
+  return {
+    async getAccess() {
+      const res = await requester.signedRequest(await urlFor(), { method: "GET", body: "" });
+      if (res.status === 404)
+        return null;
+      if (res.status < 200 || res.status >= 300)
+        throw new Error(streamAccessError(res.status, res.body));
+      const parsed = parseStreamAccess(res.body);
+      if (!parsed)
+        throw new Error("Unexpected response from Decentraland streaming service.");
+      return parsed;
+    },
+    async generateAccess() {
+      const res = await requester.signedRequest(await urlFor(), { method: "POST", body: "" });
+      if (res.status < 200 || res.status >= 300)
+        throw new Error(streamAccessError(res.status, res.body));
+      const parsed = parseStreamAccess(res.body);
+      if (!parsed)
+        throw new Error("Unexpected response from Decentraland streaming service.");
+      return parsed;
+    },
+    async resetAccess() {
+      const res = await requester.signedRequest(await urlFor(), { method: "PUT", body: "" });
+      if (res.status < 200 || res.status >= 300)
+        throw new Error(streamAccessError(res.status, res.body));
+      const parsed = parseStreamAccess(res.body);
+      if (!parsed)
+        throw new Error("Unexpected response from Decentraland streaming service.");
+      return parsed;
+    },
+    async revokeAccess() {
+      const res = await requester.signedRequest(await urlFor(), { method: "DELETE", body: "" });
+      if (res.status === 404)
+        return;
+      if (res.status < 200 || res.status >= 300)
+        throw new Error(streamAccessError(res.status, res.body));
+    },
+    async getCastLinks() {
+      const res = await requester.signedRequest(castLinkUrl(await getRealmBaseUrl()), { method: "GET", body: "" });
+      if (res.status < 200 || res.status >= 300)
+        throw new Error(streamAccessError(res.status, res.body));
+      const parsed = parseCastLinks(res.body);
+      if (!parsed)
+        throw new Error("Unexpected Cast response from Decentraland streaming service.");
+      return parsed;
+    }
+  };
+}
+
 // ../adapter-dcl/dist/DclHUDRenderer.js
-var import_shared24 = __toESM(require_dist());
+var import_shared25 = __toESM(require_dist());
 import { Color4 as Color45 } from "@dcl/sdk/math";
 import { engine as engine6 } from "@dcl/sdk/ecs";
 
 // ../adapter-dcl/dist/tenant-area.js
-var import_shared19 = __toESM(require_dist());
+var import_shared20 = __toESM(require_dist());
 function tenantAreaLine(areas) {
-  return `You can edit inside ${areas.map(import_shared19.describeEditArea).join("; ")}. Items with a copy elsewhere stay with the host.`;
+  return `You can edit inside ${areas.map(import_shared20.describeEditArea).join("; ")}. Items with a copy elsewhere stay with the host.`;
 }
 
 // ../adapter-dcl/dist/players.js
@@ -17930,10 +18475,10 @@ function EditModeBar({ s, act }) {
 }
 
 // ../adapter-dcl/dist/raffle/host.js
-var import_shared21 = __toESM(require_dist());
+var import_shared22 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/raffle/card.js
-var import_shared20 = __toESM(require_dist());
+var import_shared21 = __toESM(require_dist());
 var initialCard = (guest) => ({ raffle: null, guest, entered: false, won: false, view: "card", busy: false, note: null, entryBlocked: null });
 var ENTRY_UNAVAILABLE = "Raffle entry isn't available in this scene right now.";
 var GUEST_LINE = "Sign in with a wallet to enter";
@@ -17994,7 +18539,7 @@ function cardView(s) {
   if (!r || !running(r))
     return { ...base, visible: false, line: null, body: null, actions: [] };
   if (s.view === "consent") {
-    return { ...base, visible: true, line: null, body: (0, import_shared20.raffleConsentText)(), actions: s.busy ? [] : [{ id: "confirm", label: "Confirm" }, { id: "cancel", label: "Cancel" }] };
+    return { ...base, visible: true, line: null, body: (0, import_shared21.raffleConsentText)(), actions: s.busy ? [] : [{ id: "confirm", label: "Confirm" }, { id: "cancel", label: "Cancel" }] };
   }
   if (s.view === "rules")
     return { ...base, visible: true, line: null, body: r.rules ?? "", actions: [{ id: "close", label: "Close" }] };
@@ -18029,7 +18574,7 @@ var CheckInClock = class {
       return false;
     }
     this.elapsedMs += dtSeconds * 1e3;
-    if (this.elapsedMs < import_shared20.CHECKIN_INTERVAL_MS)
+    if (this.elapsedMs < import_shared21.CHECKIN_INTERVAL_MS)
       return false;
     this.elapsedMs = 0;
     return true;
@@ -18075,7 +18620,7 @@ function pickHostRaffle(list) {
   return list.find((r) => r.status === "open" || r.status === "drawn") ?? list.find((r) => r.status === "draft") ?? null;
 }
 function presentNow(entries, now) {
-  return entries.filter((e) => e.lastSeenAt && now - Date.parse(e.lastSeenAt) <= import_shared21.PRESENT_WINDOW_MS).length;
+  return entries.filter((e) => e.lastSeenAt && now - Date.parse(e.lastSeenAt) <= import_shared22.PRESENT_WINDOW_MS).length;
 }
 var HOST_ERRORS = {
   empty_pool: "Nobody qualifies yet: take a snapshot while entrants are in the scene.",
@@ -18095,7 +18640,7 @@ function raffleHostError(err, opts = {}) {
 var STATUS_LABEL = { draft: "Draft", open: "Open", drawn: "Drawn", closed: "Closed", cancelled: "Cancelled" };
 
 // ../adapter-dcl/dist/open-mic/host.js
-var import_shared22 = __toESM(require_dist());
+var import_shared23 = __toESM(require_dist());
 var SESSION_STATUS_LABEL = {
   scheduled: "Scheduled",
   soundcheck: "Soundcheck",
@@ -18125,7 +18670,7 @@ var COMPACT_CUE_LABELS = {
   two_min_left: "2m Left",
   wrap_up: "Wrap Up"
 };
-var HUD_CUES = import_shared22.OPEN_MIC_CUES.map((c) => ({
+var HUD_CUES = import_shared23.OPEN_MIC_CUES.map((c) => ({
   code: c.code,
   label: COMPACT_CUE_LABELS[c.code] ?? c.label,
   severity: c.severity
@@ -18161,7 +18706,7 @@ function consoleLiveCountdown(consoleData, clockOffsetMs, localNowMs) {
   const live = consoleData.slots.find((s) => s.status === "live");
   if (!live)
     return null;
-  const cd = (0, import_shared22.formatOpenMicCountdown)(live.liveEndsAt, live.pausedRemainingSeconds, localNowMs + clockOffsetMs);
+  const cd = (0, import_shared23.formatOpenMicCountdown)(live.liveEndsAt, live.pausedRemainingSeconds, localNowMs + clockOffsetMs);
   if (!cd)
     return null;
   return { slot: live, countdown: cd };
@@ -18272,6 +18817,14 @@ var state2 = {
   fallbackEditing: null,
   streamImages: [],
   streamBusy: false,
+  dclStreamOpen: false,
+  dclStreamBusy: false,
+  dclStreamAccess: null,
+  dclStreamRevealKey: false,
+  dclStreamRevealUntil: 0,
+  dclStreamCast: null,
+  dclStreamConfirm: null,
+  dclStreamNotice: null,
   widgets: [],
   widgetDrafts: {},
   widgetsError: null,
@@ -18657,22 +19210,22 @@ function ConnectedBanner() {
 var ACTION_STATS = "__stats";
 function NavBar() {
   const panels = [
-    { type: import_shared24.HUDPanelType.SCENE_LAYOUT, label: "Layout" },
+    { type: import_shared25.HUDPanelType.SCENE_LAYOUT, label: "Layout" },
     // The Scene Library panel (the scene's models and images): "Scene Library" doesn't fit a tab once there are eight
-    { type: import_shared24.HUDPanelType.ASSET_BROWSER, label: "Library" },
-    { type: import_shared24.HUDPanelType.EVENT_CONTROL, label: "Events" },
-    { type: import_shared24.HUDPanelType.STREAM_CONTROL, label: "Stream" },
-    { type: import_shared24.HUDPanelType.WORLD_STATUS, label: "Worlds" },
-    { type: import_shared24.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
+    { type: import_shared25.HUDPanelType.ASSET_BROWSER, label: "Library" },
+    { type: import_shared25.HUDPanelType.EVENT_CONTROL, label: "Events" },
+    { type: import_shared25.HUDPanelType.STREAM_CONTROL, label: "Stream" },
+    { type: import_shared25.HUDPanelType.WORLD_STATUS, label: "Worlds" },
+    { type: import_shared25.HUDPanelType.NOTIFICATIONS, label: "Alerts" }
   ];
   const hasRoles = state2.sceneRole === "host" || state2.sceneRole === "cohost";
   const tabs = [
     ...panels,
-    ...hasRoles ? [{ type: import_shared24.HUDPanelType.ROLES, label: "Roles" }] : [],
-    ...canEditAll() ? [{ type: import_shared24.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
-    ...canEditAll() ? [{ type: import_shared24.HUDPanelType.OPEN_MIC, label: "Mic" }] : [],
+    ...hasRoles ? [{ type: import_shared25.HUDPanelType.ROLES, label: "Roles" }] : [],
+    ...canEditAll() ? [{ type: import_shared25.HUDPanelType.RAFFLE, label: "Raffle" }] : [],
+    ...canEditAll() ? [{ type: import_shared25.HUDPanelType.OPEN_MIC, label: "Mic" }] : [],
     // Only in scenes that have widgets: most don't
-    ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared24.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
+    ...canEditAll() && state2.widgets.length > 0 ? [{ type: import_shared25.HUDPanelType.WIDGETS, label: "Widgets" }] : [],
     // The HUD only renders the NavBar for connected role holders, so every role gets Stats
     { type: ACTION_STATS, label: "Stats" }
   ];
@@ -18699,33 +19252,33 @@ function NavBar() {
         state2.confirmDelete = null;
         state2.confirmClear = null;
         state2.editMessage = null;
-        if (p.type === import_shared24.HUDPanelType.ROLES) {
+        if (p.type === import_shared25.HUDPanelType.ROLES) {
           state2.confirmTransfer = null;
           if (opened)
             onSceneAction?.("roles_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.SCENE_LAYOUT) {
+        } else if (p.type === import_shared25.HUDPanelType.SCENE_LAYOUT) {
           if (opened)
             onSceneAction?.("layout_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.ASSET_BROWSER) {
+        } else if (p.type === import_shared25.HUDPanelType.ASSET_BROWSER) {
           if (opened && canEdit())
             onSceneAction?.("media_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.STREAM_CONTROL) {
+        } else if (p.type === import_shared25.HUDPanelType.STREAM_CONTROL) {
           state2.streamPicking = null;
           state2.showingsFor = null;
           state2.offImagePicking = null;
           if (opened && canEditAll())
             onSceneAction?.("streams_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.WIDGETS) {
+        } else if (p.type === import_shared25.HUDPanelType.WIDGETS) {
           state2.widgetsError = null;
           state2.widgetDrafts = {};
-        } else if (p.type === import_shared24.HUDPanelType.RAFFLE) {
+        } else if (p.type === import_shared25.HUDPanelType.RAFFLE) {
           if (opened)
             onSceneAction?.("raffle_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.OPEN_MIC) {
+        } else if (p.type === import_shared25.HUDPanelType.OPEN_MIC) {
           state2.openMicError = null;
           if (opened)
             onSceneAction?.("open_mic_refresh");
-        } else if (p.type === import_shared24.HUDPanelType.EVENT_CONTROL) {
+        } else if (p.type === import_shared25.HUDPanelType.EVENT_CONTROL) {
           state2.presetConfirm = null;
           state2.presetDraft = null;
           if (opened && canEditAll())
@@ -18910,13 +19463,13 @@ function FrameEditor() {
     d.enabled && ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column" } },
-      ReactEcs4.createElement(Label3, { value: import_shared23.FRAME_STYLE_HINTS[d.style], fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
+      ReactEcs4.createElement(Label3, { value: import_shared24.FRAME_STYLE_HINTS[d.style], fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center", margin: { top: 2, bottom: 4 } } },
         ReactEcs4.createElement(Label3, { value: "Colour", fontSize: 10, color: C2.textDim, uiTransform: { width: 44 } }),
-        import_shared23.FRAME_SWATCHES.map((s) => {
-          const c = (0, import_shared23.frameColorRgb)(s.color);
+        import_shared24.FRAME_SWATCHES.map((s) => {
+          const c = (0, import_shared24.frameColorRgb)(s.color);
           const on = d.color === s.color;
           return ReactEcs4.createElement(
             UiEntity4,
@@ -18925,7 +19478,7 @@ function FrameEditor() {
           );
         })
       ),
-      !import_shared23.FRAME_SWATCHES.some((s) => s.color === d.color) && ReactEcs4.createElement(Label3, { value: `Colour ${d.color} (set on the dashboard)`, fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
+      !import_shared24.FRAME_SWATCHES.some((s) => s.color === d.color) && ReactEcs4.createElement(Label3, { value: `Colour ${d.color} (set on the dashboard)`, fontSize: 10, color: C2.textMuted, textAlign: "middle-left", uiTransform: { height: 16 } }),
       ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
@@ -19196,7 +19749,7 @@ function BudgetMeter({ usage, limits }) {
   );
 }
 function EventControlPanel2() {
-  const panelState = state2.panelStates.get(import_shared24.HUDPanelType.EVENT_CONTROL);
+  const panelState = state2.panelStates.get(import_shared25.HUDPanelType.EVENT_CONTROL);
   const events = panelState?.events || [];
   return ReactEcs4.createElement(
     UiEntity4,
@@ -19407,6 +19960,114 @@ function FallbackList({ screen: screen2, busy }) {
     state2.communityStreams.length === 0 && ReactEcs4.createElement(Label3, { value: "No community streams this scene can show: browse them on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, textAlign: "top-left", textWrap: "wrap", uiTransform: { width: 240, height: 30 } })
   );
 }
+var DCL_KEY_REVEAL_MS = 6e4;
+function DecentralandStreamCard() {
+  if (state2.dclStreamRevealKey && Date.now() >= state2.dclStreamRevealUntil) {
+    state2.dclStreamRevealKey = false;
+  }
+  const busy = state2.dclStreamBusy;
+  const access = state2.dclStreamAccess;
+  const cast = state2.dclStreamCast;
+  return ReactEcs4.createElement(
+    UiEntity4,
+    { uiTransform: { width: "100%", flexDirection: "column", padding: 8, margin: { bottom: 6 } }, uiBackground: { color: C2.bgCard } },
+    ReactEcs4.createElement(
+      UiEntity4,
+      { uiTransform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" } },
+      ReactEcs4.createElement(Label3, { value: "Decentraland Stream Key & Cast", fontSize: 11, color: C2.text, textAlign: "middle-left", uiTransform: { height: 22 } }),
+      ReactEcs4.createElement(Button, { label: state2.dclStreamOpen ? "Hide" : "Manage", width: 68, height: 22, fontSize: 10, color: state2.dclStreamOpen ? C2.bgLight : C2.accent, onPress: () => {
+        const next = !state2.dclStreamOpen;
+        state2.dclStreamOpen = next;
+        state2.dclStreamConfirm = null;
+        if (!next) {
+          state2.dclStreamRevealKey = false;
+        } else {
+          onSceneAction?.("dcl_stream_open");
+        }
+      } })
+    ),
+    ReactEcs4.createElement(Label3, { value: "Get your RTMP server URL, stream key, or browser Cast links right here \u2014 no separate Admin Tools needed.", fontSize: 10, color: C2.textMuted, textAlign: "top-left", uiTransform: { width: "100%", height: 28, margin: { top: 2 } } }),
+    state2.dclStreamOpen && ReactEcs4.createElement(
+      UiEntity4,
+      { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 6 } } },
+      state2.dclStreamNotice && ReactEcs4.createElement(Label3, { value: state2.dclStreamNotice.text, fontSize: 10, color: state2.dclStreamNotice.error ? C2.dangerText : C2.success, textAlign: "top-left", uiTransform: { width: "100%", height: 26, margin: { bottom: 4 } } }),
+      !access ? ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { flexDirection: "row", margin: { bottom: 4 } } },
+        ReactEcs4.createElement(Button, { label: busy ? "Working\u2026" : "Generate Stream Key", color: C2.accent, width: 142, height: 24, fontSize: 10, onPress: () => {
+          if (!busy)
+            onSceneAction?.("dcl_stream_generate");
+        } }),
+        ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+        ReactEcs4.createElement(Button, { label: busy ? "\u2026" : "Get Cast Links", width: 98, height: 24, fontSize: 10, onPress: () => {
+          if (!busy)
+            onSceneAction?.("dcl_stream_cast");
+        } })
+      ) : ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { width: "100%", flexDirection: "column" } },
+        ReactEcs4.createElement(Label3, { value: `RTMP Server: ${access.streamingUrl}`, fontSize: 10, color: C2.textDim, textAlign: "middle-left", uiTransform: { width: "100%", height: 20 } }),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { flexDirection: "row", margin: { top: 2, bottom: 4 } } },
+          ReactEcs4.createElement(Button, { label: "Copy RTMP URL", color: C2.accent, width: 118, height: 22, fontSize: 10, onPress: () => onSceneAction?.("dcl_stream_copy", { kind: "url" }) }),
+          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+          ReactEcs4.createElement(Button, { label: "Copy Stream Key", color: C2.success, width: 122, height: 22, fontSize: 10, onPress: () => onSceneAction?.("dcl_stream_copy", { kind: "key" }) })
+        ),
+        ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", margin: { bottom: 2 } } },
+          ReactEcs4.createElement(Label3, { value: `Key: ${state2.dclStreamRevealKey ? access.streamingKey : "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"}`, fontSize: 10, color: C2.text, textAlign: "middle-left", uiTransform: { width: 180, height: 20 } }),
+          ReactEcs4.createElement(Button, { label: state2.dclStreamRevealKey ? "Hide" : "Show", width: 56, height: 22, fontSize: 10, onPress: () => {
+            state2.dclStreamRevealKey = !state2.dclStreamRevealKey;
+            if (state2.dclStreamRevealKey)
+              state2.dclStreamRevealUntil = Date.now() + DCL_KEY_REVEAL_MS;
+          } })
+        ),
+        ReactEcs4.createElement(Label3, { value: `${formatKeyExpiry(access.endsAt)} \xB7 Keep key private \xB7 4h max per broadcast`, fontSize: 10, color: C2.textMuted, textAlign: "top-left", uiTransform: { width: "100%", height: 26, margin: { bottom: 4 } } }),
+        state2.dclStreamConfirm ? ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { flexDirection: "row", alignItems: "center", margin: { bottom: 4 } } },
+          ReactEcs4.createElement(Button, { label: state2.dclStreamConfirm === "reset" ? "Confirm Reset" : "Confirm Revoke", color: C2.danger, width: 118, height: 22, fontSize: 10, onPress: () => {
+            if (busy)
+              return;
+            const action = state2.dclStreamConfirm === "reset" ? "dcl_stream_reset" : "dcl_stream_revoke";
+            state2.dclStreamConfirm = null;
+            onSceneAction?.(action);
+          } }),
+          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+          ReactEcs4.createElement(Button, { label: "Cancel", width: 64, height: 22, fontSize: 10, onPress: () => {
+            state2.dclStreamConfirm = null;
+          } })
+        ) : ReactEcs4.createElement(
+          UiEntity4,
+          { uiTransform: { flexDirection: "row", margin: { bottom: 4 } } },
+          ReactEcs4.createElement(Button, { label: "Reset Key", width: 78, height: 22, fontSize: 10, onPress: () => {
+            if (!busy)
+              state2.dclStreamConfirm = "reset";
+          } }),
+          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+          ReactEcs4.createElement(Button, { label: "Revoke", color: C2.danger, width: 68, height: 22, fontSize: 10, onPress: () => {
+            if (!busy)
+              state2.dclStreamConfirm = "revoke";
+          } }),
+          ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+          ReactEcs4.createElement(Button, { label: "Cast Links", width: 82, height: 22, fontSize: 10, onPress: () => {
+            if (!busy)
+              onSceneAction?.("dcl_stream_cast");
+          } })
+        )
+      ),
+      cast && ReactEcs4.createElement(
+        UiEntity4,
+        { uiTransform: { flexDirection: "row", margin: { top: 4 } } },
+        cast.streamLink !== "" && ReactEcs4.createElement(Button, { label: "Copy Speaker Link", color: C2.accent, width: 120, height: 22, fontSize: 10, onPress: () => onSceneAction?.("dcl_stream_copy", { kind: "cast_stream" }) }),
+        cast.streamLink !== "" && cast.watcherLink !== "" && ReactEcs4.createElement(UiEntity4, { uiTransform: { width: 6 } }),
+        cast.watcherLink !== "" && ReactEcs4.createElement(Button, { label: "Copy Viewer Link", width: 114, height: 22, fontSize: 10, onPress: () => onSceneAction?.("dcl_stream_copy", { kind: "cast_watcher" }) })
+      )
+    )
+  );
+}
 function StreamControlPanel2() {
   const busy = state2.streamBusy;
   return ReactEcs4.createElement(
@@ -19414,10 +20075,13 @@ function StreamControlPanel2() {
     { uiTransform: { width: "100%", flexDirection: "column" } },
     ReactEcs4.createElement(PanelHeader, { title: "Stream", subtitle: "Each screen's live stream and off image", onClose: () => {
       state2.activePanel = null;
+      state2.dclStreamRevealKey = false;
+      state2.dclStreamConfirm = null;
     } }),
     ReactEcs4.createElement(UiEntity4, { uiTransform: { padding: 8, flexDirection: "column" } }, !canEditAll() ? ReactEcs4.createElement(Label3, { value: "Only the host, co-hosts and editors can change streams", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }) : ReactEcs4.createElement(
       UiEntity4,
       { uiTransform: { width: "100%", flexDirection: "column" } },
+      ReactEcs4.createElement(DecentralandStreamCard, null),
       state2.streamsError && ReactEcs4.createElement(Label3, { value: state2.streamsError, fontSize: 10, color: C2.dangerText, textAlign: "top-left", uiTransform: { width: "100%", height: 28 } }),
       !state2.streamsLoaded && !state2.streamsError && ReactEcs4.createElement(Label3, { value: "Loading\u2026", fontSize: 10, color: C2.textMuted, uiTransform: { height: 20 } }),
       state2.streamsLoaded && state2.streamScreens.length === 0 && ReactEcs4.createElement(Label3, { value: "No video screens in this scene", fontSize: 11, color: C2.textDim, uiTransform: { height: 24 } }),
@@ -19447,9 +20111,9 @@ function StreamControlPanel2() {
         state2.streamPicking === screen2.id && ReactEcs4.createElement(
           UiEntity4,
           { uiTransform: { width: "100%", flexDirection: "column", margin: { top: 4 } } },
-          ReactEcs4.createElement(Button, { label: DCL_STREAM_LABEL, width: 240, height: 24, fontSize: 10, color: (0, import_shared23.isDclStream)(screen2.liveSrc) ? C2.accent : void 0, onPress: () => {
+          ReactEcs4.createElement(Button, { label: DCL_STREAM_LABEL, width: 240, height: 24, fontSize: 10, color: (0, import_shared24.isDclStream)(screen2.liveSrc) ? C2.accent : void 0, onPress: () => {
             if (!busy)
-              onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: import_shared23.DCL_STREAM_CHOICE });
+              onSceneAction?.("streams_choose", { elementId: screen2.id, streamId: import_shared24.DCL_STREAM_CHOICE });
           } }),
           state2.streams.length === 0 ? ReactEcs4.createElement(Label3, { value: "No Virvi streams yet: set one up on the Streaming page at virvi.io", fontSize: 10, color: C2.textDim, uiTransform: { height: 20 } }) : state2.streams.map((st) => ReactEcs4.createElement(Button, { key: st.id, label: streamOptionLabel(st), width: 240, height: 24, fontSize: 10, color: st.hlsPlaylistUrl === screen2.liveSrc ? C2.accent : void 0, onPress: () => {
             if (!busy)
@@ -19517,11 +20181,11 @@ function setWidget(w, value) {
 function WidgetControl({ w }) {
   const busy = state2.widgetBusy;
   switch (w.type) {
-    case import_shared24.WidgetControlType.TOGGLE:
+    case import_shared25.WidgetControlType.TOGGLE:
       return ReactEcs4.createElement(Button, { label: w.value ? "Turn off" : "Turn on", color: w.value ? C2.danger : C2.success, width: 90, height: 24, fontSize: 10, onPress: () => setWidget(w, !w.value) });
-    case import_shared24.WidgetControlType.TRIGGER:
+    case import_shared25.WidgetControlType.TRIGGER:
       return ReactEcs4.createElement(Button, { label: "Press", color: C2.accent, width: 90, height: 24, fontSize: 10, onPress: () => setWidget(w, Date.now()) });
-    case import_shared24.WidgetControlType.SLIDER: {
+    case import_shared25.WidgetControlType.SLIDER: {
       const v = sliderValue(w.value);
       return ReactEcs4.createElement(UiEntity4, { uiTransform: { flexDirection: "row" } }, [-10, -1, 1, 10].map((d) => ReactEcs4.createElement(Button, { key: d, label: d > 0 ? `+${d}` : String(d), width: 36, height: 24, fontSize: 10, onPress: () => {
         const n = Math.min(100, Math.max(0, v + d));
@@ -19529,9 +20193,9 @@ function WidgetControl({ w }) {
           setWidget(w, n);
       } })));
     }
-    case import_shared24.WidgetControlType.TEXT:
-    case import_shared24.WidgetControlType.DATETIME: {
-      const isDate = w.type === import_shared24.WidgetControlType.DATETIME;
+    case import_shared25.WidgetControlType.TEXT:
+    case import_shared25.WidgetControlType.DATETIME: {
+      const isDate = w.type === import_shared25.WidgetControlType.DATETIME;
       return ReactEcs4.createElement(
         UiEntity4,
         { uiTransform: { flexDirection: "row", alignItems: "center" } },
@@ -19554,7 +20218,7 @@ function WidgetControl({ w }) {
         } })
       );
     }
-    case import_shared24.WidgetControlType.SELECTOR:
+    case import_shared25.WidgetControlType.SELECTOR:
       if (!w.options.length)
         return ReactEcs4.createElement(Label3, { value: "Add its options on the dashboard", fontSize: 10, color: C2.textMuted, uiTransform: { height: 24 } });
       return ReactEcs4.createElement(
@@ -19943,16 +20607,16 @@ function VirviHUD() {
             ReactEcs4.createElement(NavBar, null),
             ReactEcs4.createElement(UpdateNotice, null),
             ReactEcs4.createElement(SyncNotice, null),
-            state2.activePanel === import_shared24.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
-            state2.activePanel === import_shared24.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
-            state2.activePanel === import_shared24.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
-            state2.activePanel === import_shared24.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
-            state2.activePanel === import_shared24.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
-            state2.activePanel === import_shared24.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
-            state2.activePanel === import_shared24.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
-            state2.activePanel === import_shared24.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
-            state2.activePanel === import_shared24.HUDPanelType.OPEN_MIC && canEditAll() && ReactEcs4.createElement(OpenMicPanel, null),
-            state2.activePanel === import_shared24.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
+            state2.activePanel === import_shared25.HUDPanelType.SCENE_LAYOUT && ReactEcs4.createElement(SceneLayoutPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.ASSET_BROWSER && ReactEcs4.createElement(AssetBrowserPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.EVENT_CONTROL && ReactEcs4.createElement(EventControlPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.STREAM_CONTROL && ReactEcs4.createElement(StreamControlPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.WORLD_STATUS && ReactEcs4.createElement(WorldStatusPanel2, null),
+            state2.activePanel === import_shared25.HUDPanelType.NOTIFICATIONS && ReactEcs4.createElement(NotificationsPanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.ROLES && ReactEcs4.createElement(RolesPanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.RAFFLE && canEditAll() && ReactEcs4.createElement(RafflePanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.OPEN_MIC && canEditAll() && ReactEcs4.createElement(OpenMicPanel, null),
+            state2.activePanel === import_shared25.HUDPanelType.WIDGETS && canEditAll() && ReactEcs4.createElement(WidgetsPanel, null)
           );
         }
         return ReactEcs4.createElement(
@@ -20053,11 +20717,11 @@ var DclHUDRenderer = class {
       state2.confirmTransfer = null;
     if (role === "viewer")
       state2.updateNotice = null;
-    if (role !== "host" && role !== "cohost" && state2.activePanel === import_shared24.HUDPanelType.ROLES)
+    if (role !== "host" && role !== "cohost" && state2.activePanel === import_shared25.HUDPanelType.ROLES)
       state2.activePanel = null;
-    if (role === "viewer" && state2.activePanel === import_shared24.HUDPanelType.RAFFLE)
+    if (role === "viewer" && state2.activePanel === import_shared25.HUDPanelType.RAFFLE)
       state2.activePanel = null;
-    if (role === "viewer" && state2.activePanel === import_shared24.HUDPanelType.WIDGETS)
+    if (role === "viewer" && state2.activePanel === import_shared25.HUDPanelType.WIDGETS)
       state2.activePanel = null;
   }
   setUpdateNotice(notice) {
@@ -20117,10 +20781,30 @@ var DclHUDRenderer = class {
   setStreamBusy(busy) {
     state2.streamBusy = busy;
   }
+  setDclStreamBusy(busy) {
+    state2.dclStreamBusy = busy;
+  }
+  setDclStreamAccess(access) {
+    state2.dclStreamAccess = access;
+    if (!access)
+      state2.dclStreamRevealKey = false;
+  }
+  getDclStreamAccess() {
+    return state2.dclStreamAccess;
+  }
+  setDclStreamCast(cast) {
+    state2.dclStreamCast = cast;
+  }
+  getDclStreamCast() {
+    return state2.dclStreamCast;
+  }
+  setDclStreamNotice(text, error = false) {
+    state2.dclStreamNotice = text ? { text, error } : null;
+  }
   // --- Widgets panel (LIV-158) ---
   setWidgets(widgets) {
     state2.widgets = widgets;
-    if (widgets.length === 0 && state2.activePanel === import_shared24.HUDPanelType.WIDGETS)
+    if (widgets.length === 0 && state2.activePanel === import_shared25.HUDPanelType.WIDGETS)
       state2.activePanel = null;
   }
   setWidgetsError(msg) {
@@ -20278,7 +20962,7 @@ var DclHUDRenderer = class {
     state2.raffleBusy = busy;
   }
   raffleTabOpen() {
-    return state2.activePanel === import_shared24.HUDPanelType.RAFFLE;
+    return state2.activePanel === import_shared25.HUDPanelType.RAFFLE;
   }
   // --- Open Mic tab (LIV-288) ---
   setOpenMic(sessions, consoleData, clockOffsetMs) {
@@ -20303,7 +20987,7 @@ var DclHUDRenderer = class {
     state2.openMicTickMs = nowMs;
   }
   openMicTabOpen() {
-    return state2.activePanel === import_shared24.HUDPanelType.OPEN_MIC;
+    return state2.activePanel === import_shared25.HUDPanelType.OPEN_MIC;
   }
   clearOpenMicChatDraft() {
     state2.openMicChatDraft = "";
@@ -21478,7 +22162,7 @@ import { Color4 as Color410 } from "@dcl/sdk/math";
 import { engine as engine12 } from "@dcl/sdk/ecs";
 
 // ../adapter-dcl/dist/raffle/wheel.js
-var import_shared25 = __toESM(require_dist());
+var import_shared26 = __toESM(require_dist());
 var POINTER_ANGLE = 0;
 var WHEEL_SPIN_MS = 6500;
 var WHEEL_SHOW_MS = 8e3;
@@ -21487,7 +22171,7 @@ var SPIN_TURNS = 5;
 var KEYFRAMES = 32;
 var mod = (a, n) => (a % n + n) % n;
 function wheelSlices(names, more) {
-  const shown = names.slice(0, import_shared25.WHEEL_MAX_NAMES);
+  const shown = names.slice(0, import_shared26.WHEEL_MAX_NAMES);
   const rest = Math.max(0, Math.floor(more)) + (names.length - shown.length);
   const slices = shown.map((label) => ({ label, more: false }));
   return rest > 0 ? [...slices, { label: `+${rest} more`, more: true }] : slices;
@@ -21869,7 +22553,7 @@ function openMicPublicPageUrl(state3) {
 }
 
 // ../adapter-dcl/dist/open-mic/OpenMicOverlay.js
-var import_shared26 = __toESM(require_dist());
+var import_shared27 = __toESM(require_dist());
 init_card_column();
 init_press();
 import ReactEcs6, { UiEntity as UiEntity6, Label as Label5, Input as Input3 } from "@dcl/sdk/react-ecs";
@@ -21933,7 +22617,7 @@ function OpenMicCard() {
     return null;
   const { session, liveSlot, upNext, lineup, waitlistCount } = cardState.openMic;
   const mySlot = cardState.backstage?.mySlot ?? null;
-  const cd = liveSlot ? (0, import_shared26.formatOpenMicCountdown)(liveSlot.liveEndsAt, liveSlot.pausedRemainingSeconds, tickMs + cardState.clockOffsetMs) : null;
+  const cd = liveSlot ? (0, import_shared27.formatOpenMicCountdown)(liveSlot.liveEndsAt, liveSlot.pausedRemainingSeconds, tickMs + cardState.clockOffsetMs) : null;
   const statusLabel = SESSION_STATUS_LABEL[session.status] ?? session.status;
   if (cardState.collapsed) {
     const pillText = liveSlot ? `OPEN MIC \xB7 ${plainText(liveSlot.stageName).slice(0, 14)}${cd ? ` \xB7 ${cd.label}` : ""}` : `OPEN MIC \xB7 ${statusLabel} (${lineup.length})`;
@@ -22175,10 +22859,10 @@ function startSceneOpenMic(virvi, systems, opts) {
 }
 
 // ../adapter-dcl/dist/beat/connect.js
-var import_shared28 = __toESM(require_dist());
+var import_shared29 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/beat/card.js
-var import_shared27 = __toESM(require_dist());
+var import_shared28 = __toESM(require_dist());
 var initialBeatUi = (guest) => ({ guest, noticeDone: false, view: "card", busy: false, note: null });
 var GUEST_LINE2 = "Sign in to Decentraland with a wallet to earn this BEAT. Guests can't.";
 var WORKING_LINE = "Working\u2026";
@@ -22274,7 +22958,7 @@ function view(beat, state3, now, base) {
     case "offer":
       return { ...base, line: offerLine(beat, now), actions: [{ id: "track", label: "Track my attendance" }] };
     case "consent":
-      return { ...base, body: (0, import_shared27.beatConsentText)(beat.name, { autoClaim: !!beat.autoClaim }), actions: [{ id: "confirm", label: "I agree" }, { id: "cancel", label: "Cancel" }] };
+      return { ...base, body: (0, import_shared28.beatConsentText)(beat.name, { autoClaim: !!beat.autoClaim }), actions: [{ id: "confirm", label: "I agree" }, { id: "cancel", label: "Cancel" }] };
     case "tracking": {
       const seconds = c?.secondsPresent ?? 0;
       const progress = { fraction: Math.min(1, seconds / Math.max(1, beat.minPresentSeconds)), label: `${Math.floor(seconds / 60)} of ${minutes(minMinutes(beat))}` };
@@ -22573,7 +23257,7 @@ function startSceneBeats(virvi, systems, opts) {
     if (!connected || guest)
       return;
     elapsedMs += dt * 1e3;
-    if (elapsedMs < import_shared28.CHECKIN_INTERVAL_MS)
+    if (elapsedMs < import_shared29.CHECKIN_INTERVAL_MS)
       return;
     elapsedMs = 0;
     if (inFlight)
@@ -22673,10 +23357,10 @@ function startSceneBeats(virvi, systems, opts) {
 }
 
 // ../adapter-dcl/dist/giveaway/connect.js
-var import_shared30 = __toESM(require_dist());
+var import_shared31 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/giveaway/card.js
-var import_shared29 = __toESM(require_dist());
+var import_shared30 = __toESM(require_dist());
 var initialGiveawayUi = (guest, wallet) => ({ guest, noticeDone: false, wallet, busy: false, note: null, seenAt: null, kiosks: false, opened: null });
 var CLOSE_ACTION = { id: "close", label: "Close" };
 var UNAVAILABLE_LINE = "Not open right now.";
@@ -22770,7 +23454,7 @@ function view2(g, state3, ui5, now, base) {
   const c = g.claim;
   switch (state3) {
     case "consent": {
-      const yours = ui5.wallet ? `your wallet ${(0, import_shared29.shortWallet)(ui5.wallet)}` : "your wallet";
+      const yours = ui5.wallet ? `your wallet ${(0, import_shared30.shortWallet)(ui5.wallet)}` : "your wallet";
       return {
         ...base,
         line: `Free: ${g.items.map((i) => i.name).join(", ")}.`,
@@ -23051,7 +23735,7 @@ function startSceneGiveaways(virvi, systems, opts) {
     if (!connected || guest)
       return;
     elapsedMs += dt * 1e3;
-    if (elapsedMs < import_shared30.CHECKIN_INTERVAL_MS)
+    if (elapsedMs < import_shared31.CHECKIN_INTERVAL_MS)
       return;
     elapsedMs = 0;
     if (inFlight)
@@ -23146,90 +23830,8 @@ function startSceneGiveaways(virvi, systems, opts) {
 }
 
 // ../adapter-dcl/dist/dcl-stream-connect.js
-var import_shared31 = __toESM(require_dist());
+var import_shared32 = __toESM(require_dist());
 import { engine as engine13 } from "@dcl/sdk/ecs";
-
-// ../adapter-dcl/dist/dcl-stream-watch.js
-var STREAM_CHECK_S = 20;
-var STREAM_HEARTBEAT_S = 120;
-var KEY_CHECK_S = 30 * 60;
-function streamerLive(streams) {
-  return !!streams?.some((s) => typeof s?.identity === "string" && s.identity.endsWith("-streamer"));
-}
-var ZONE_REALM_HOST = /^https?:\/\/(?:[^/?#:@\s]+\.)?decentraland\.zone(?::\d{1,5})?(?:[/?#]|$)/i;
-function gatekeeperUrl(realmBaseUrl) {
-  const zone = typeof realmBaseUrl === "string" && ZONE_REALM_HOST.test(realmBaseUrl.trim());
-  return `https://comms-gatekeeper.decentraland.${zone ? "zone" : "org"}/scene-stream-access`;
-}
-function parseKeyTimes(body) {
-  try {
-    const b = JSON.parse(body);
-    const createdAt = Number(b?.created_at ?? b?.createdAt);
-    const endsAt = Number(b?.ends_at ?? b?.endsAt);
-    if (!Number.isFinite(createdAt) || !Number.isFinite(endsAt) || endsAt <= createdAt)
-      return null;
-    return { createdAt, endsAt };
-  } catch {
-    return null;
-  }
-}
-var DclStreamWatch = class {
-  deps;
-  sinceCheck = STREAM_CHECK_S;
-  sinceSent = 0;
-  sinceKey = KEY_CHECK_S;
-  last = null;
-  checking = false;
-  keyChecking = false;
-  constructor(deps2) {
-    this.deps = deps2;
-  }
-  /** Call every frame with seconds passed. */
-  tick(dt) {
-    this.sinceCheck += dt;
-    this.sinceSent += dt;
-    this.sinceKey += dt;
-    if (this.sinceCheck >= STREAM_CHECK_S && !this.checking) {
-      this.sinceCheck = 0;
-      if (this.deps.hasDclScreen())
-        void this.check();
-    }
-    if (this.sinceKey >= KEY_CHECK_S && !this.keyChecking && this.deps.isStaff() && this.deps.hasDclScreen()) {
-      this.sinceKey = 0;
-      void this.checkKey();
-    }
-  }
-  async check() {
-    this.checking = true;
-    try {
-      const streams = await this.deps.activeStreams();
-      if (streams === null)
-        return;
-      const live = streamerLive(streams);
-      const due = live && this.sinceSent >= STREAM_HEARTBEAT_S;
-      if ((live !== this.last || due) && this.deps.send("dcl_stream", { live })) {
-        this.last = live;
-        this.sinceSent = 0;
-      }
-    } catch {
-    } finally {
-      this.checking = false;
-    }
-  }
-  async checkKey() {
-    this.keyChecking = true;
-    try {
-      const times = await this.deps.fetchKeyTimes();
-      if (times)
-        this.deps.send("dcl_stream_key", times);
-    } catch {
-    } finally {
-      this.keyChecking = false;
-    }
-  }
-};
-
-// ../adapter-dcl/dist/dcl-stream-connect.js
 var started5 = /* @__PURE__ */ new WeakMap();
 function startDclStreamWatch(virvi, adapter, opts) {
   if (started5.has(virvi))
@@ -23237,7 +23839,7 @@ function startDclStreamWatch(virvi, adapter, opts) {
   const watch = new DclStreamWatch({
     hasDclScreen: () => {
       const configs = virvi.storage?.videos?.configs ?? {};
-      return Object.values(configs).some((c) => c && c.enableLiveStream === true && (0, import_shared31.isDclStream)(c.liveSrc));
+      return Object.values(configs).some((c) => c && c.enableLiveStream === true && (0, import_shared32.isDclStream)(c.liveSrc));
     },
     activeStreams: async () => {
       try {
@@ -23362,14 +23964,14 @@ function startSceneNotices(virvi, hud) {
 }
 
 // ../adapter-dcl/dist/index.js
-var import_shared33 = __toESM(require_dist());
+var import_shared34 = __toESM(require_dist());
 
 // ../adapter-dcl/dist/hud/update-notice.js
-var import_shared32 = __toESM(require_dist());
-function hudUpdateNotice(status, current = import_shared32.DCL_HUD_VERSION, distribution = "npm") {
+var import_shared33 = __toESM(require_dist());
+function hudUpdateNotice(status, current = import_shared33.DCL_HUD_VERSION, distribution = "npm") {
   if (status.role === "viewer" || typeof status.hudLatest !== "string")
     return null;
-  if ((0, import_shared32.compareHudVersions)(current, status.hudLatest) >= 0)
+  if ((0, import_shared33.compareHudVersions)(current, status.hudLatest) >= 0)
     return null;
   const lead = `Virvi ${status.hudLatest} is out (this scene runs ${current}).`;
   if (distribution === "item")
@@ -23603,7 +24205,7 @@ async function startVirvi(config) {
     };
     if (user.isGuest) {
       if (!sceneRef.isPreview) {
-        void probe.getSceneForLocation((0, import_shared33.locationKeyFor)(sceneRef, null)).then((sceneId) => {
+        void probe.getSceneForLocation((0, import_shared34.locationKeyFor)(sceneRef, null)).then((sceneId) => {
           if (sceneId)
             connectContentOnly(sceneId);
         }).catch((err) => console.log("[Virvi] Virvi content unavailable:", String(err)));
@@ -24274,6 +24876,69 @@ async function startVirvi(config) {
           } finally {
             busy = false;
             renderer?.setWidgetBusy(false);
+          }
+          return;
+        }
+        if (action.startsWith("dcl_stream_")) {
+          if (!edits())
+            return;
+          const getRealmBaseUrl = async () => {
+            try {
+              const { getRealm } = await import("~system/Runtime");
+              const info = (await getRealm({}))?.realmInfo;
+              return info?.baseUrl;
+            } catch {
+              return void 0;
+            }
+          };
+          const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl);
+          if (action === "dcl_stream_copy") {
+            const kind = str(data?.kind);
+            const access = renderer?.getDclStreamAccess();
+            const cast = renderer?.getDclStreamCast();
+            const value = kind === "url" ? access?.streamingUrl : kind === "key" ? access?.streamingKey : kind === "cast_stream" ? cast?.streamLink : kind === "cast_watcher" ? cast?.watcherLink : "";
+            if (!value)
+              return;
+            const copied = await adapter.copyToClipboard(value);
+            const label = kind === "url" ? "RTMP server URL" : kind === "key" ? "Stream key" : kind === "cast_stream" ? "Speaker Cast link" : "Viewer Cast link";
+            renderer?.setDclStreamNotice(copied ? `${label} copied to clipboard.` : "Clipboard unavailable here \u2014 tap Show to read.", !copied);
+            return;
+          }
+          renderer?.setDclStreamBusy(true);
+          renderer?.setDclStreamNotice(null);
+          try {
+            if (action === "dcl_stream_open") {
+              const current = await dclStream.getAccess();
+              renderer?.setDclStreamAccess(current);
+              if (current)
+                virvi.sendToRoom("dcl_stream_key", { createdAt: current.createdAt, endsAt: current.endsAt });
+            }
+            if (action === "dcl_stream_generate") {
+              const next = await dclStream.generateAccess();
+              renderer?.setDclStreamAccess(next);
+              virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
+              renderer?.setDclStreamNotice("Stream key ready. Copy URL + key into OBS.");
+            }
+            if (action === "dcl_stream_reset") {
+              const next = await dclStream.resetAccess();
+              renderer?.setDclStreamAccess(next);
+              virvi.sendToRoom("dcl_stream_key", { createdAt: next.createdAt, endsAt: next.endsAt });
+              renderer?.setDclStreamNotice("Stream key reset. Update your key in OBS.");
+            }
+            if (action === "dcl_stream_revoke") {
+              await dclStream.revokeAccess();
+              renderer?.setDclStreamAccess(null);
+              renderer?.setDclStreamNotice("Stream key revoked.");
+            }
+            if (action === "dcl_stream_cast") {
+              const links = await dclStream.getCastLinks();
+              renderer?.setDclStreamCast(links);
+              renderer?.setDclStreamNotice("Browser Cast links ready.");
+            }
+          } catch (err) {
+            renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true);
+          } finally {
+            renderer?.setDclStreamBusy(false);
           }
           return;
         }

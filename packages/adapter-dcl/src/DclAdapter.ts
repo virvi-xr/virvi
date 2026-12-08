@@ -197,18 +197,18 @@ export class DclAdapter implements VirviPlatformAdapter {
    * the request comes from the player's Ethereum wallet. A GET or HEAD goes with no body.
    */
   async signedRequest(url: string, init: { method: string; body: string; headers?: Record<string, string> }): Promise<{ status: number; body: string }> {
-    const bodyless = /^(GET|HEAD)$/i.test(init.method)
+    const hasBody = !/^(GET|HEAD)$/i.test(init.method) && init.body.length > 0
+    const headers: Record<string, string> = hasBody
+      ? { 'Content-Type': 'application/json', ...init.headers }
+      : { ...init.headers }
     try {
       const { signedFetch } = await import('~system/SignedFetch' as any)
       const response = await signedFetch({
         url,
         init: {
           method: init.method,
-          headers: {
-            'Content-Type': 'application/json',
-            ...init.headers,
-          },
-          ...(bodyless ? {} : { body: init.body }),
+          headers,
+          ...(hasBody ? { body: init.body } : {}),
         },
       })
       return {
@@ -219,17 +219,26 @@ export class DclAdapter implements VirviPlatformAdapter {
       // signedFetch not available (outside DCL runtime) — fall back to regular fetch
       const response = await fetch(url, {
         method: init.method,
-        headers: {
-          'Content-Type': 'application/json',
-          ...init.headers,
-        },
-        ...(bodyless ? {} : { body: init.body }),
+        headers,
+        ...(hasBody ? { body: init.body } : {}),
       })
       return {
         status: response.status,
         body: await response.text(),
       }
     }
+  }
+
+  /** Copy text to the player's clipboard via Decentraland's RestrictedActions (if supported). */
+  async copyToClipboard(text: string): Promise<boolean> {
+    try {
+      const { copyToClipboard } = await import('~system/RestrictedActions' as any)
+      if (typeof copyToClipboard === 'function') {
+        await copyToClipboard({ text })
+        return true
+      }
+    } catch {}
+    return false
   }
 
   /**

@@ -683,7 +683,7 @@ function LiveStreamField({ value, onChange, api, sceneId }: {
       {isDclStream(value) && <DclStreamStatus api={api} sceneId={sceneId} />}
       {isDclStream(value) && (
         <p className="text-xs text-gray-400">
-          Stream to it with the key from Decentraland's admin tools (in Creator Hub, or in-world as the scene's owner or an admin). It plays a couple of seconds behind, in Decentraland only: on Hyperfy this screen shows its off content or fallback list. Decentraland stops a broadcast after 4 hours, and keys expire after 4 days.{' '}
+          Open the Virvi in-world HUD&apos;s <strong>Stream</strong> tab (as the Decentraland scene owner or admin) to generate and copy your RTMP server URL, stream key, or browser Cast links — no separate Decentraland Admin Tools needed. It plays a couple of seconds behind, in Decentraland only: on Hyperfy this screen shows its off content or fallback list. Decentraland stops a broadcast after 4 hours, and keys expire after 4 days.{' '}
           <a href="/docs/dashboard/decentraland-stream/" className="text-blue-400 hover:text-blue-300">How it works</a>
         </p>
       )}

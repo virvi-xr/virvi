@@ -12,7 +12,15 @@ describe('dcl runtime', () => {
     // The HUD registers with a virtual canvas (scales on high-DPI screens) and textures its launcher from the icon
     expect(src).toContain('virtualWidth')
     expect(src).toContain('images/virvi/hud-v.png')
-    expect(DCL_RUNTIME_VERSION).toBe(28)
+    expect(DCL_RUNTIME_VERSION).toBe(29)
+  })
+
+  it('carries built-in Decentraland Stream Key & Cast controls in the Stream tab (v29)', async () => {
+    const src = Buffer.from((await runtimeFiles(29)).get('bin/index.js')!).toString('utf8')
+    expect(src).toContain('Decentraland Stream Key & Cast')
+    expect(src).toContain('Generate Stream Key')
+    expect(src).toContain('Copy RTMP URL')
+    expect(src).toContain('cast/generate-stream-link')
   })
 
   it('carries full Open Mic HUD crew console and visitor/performer card (v28, LIV-288)', async () => {

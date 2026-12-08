@@ -26,6 +26,6 @@ export function dclStreamLine(s: DclStreamState | null, now = Date.now(), locale
 export function dclKeyLine(s: DclStreamState | null, now = Date.now(), locale?: string, timeZone?: string): string | null {
   if (!s?.keyEndsAt) return null
   const ends = Date.parse(s.keyEndsAt)
-  if (ends <= now) return "The stream key has expired: get a new one in Decentraland's admin tools and put it into OBS."
+  if (ends <= now) return "The stream key has expired: open the Virvi HUD's Stream tab in-world to generate a new one for OBS."
   return `Stream key expires ${new Date(ends).toLocaleString(locale, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone })}.`
 }
