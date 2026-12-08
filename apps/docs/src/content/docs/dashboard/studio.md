@@ -1,29 +1,43 @@
 ---
-title: Studio
-description: Your scenes and your Design Studio designs, in one place, by tab.
+title: Design Studio
+description: Create AI wearables, emotes, buildings and decor, collaborate with your team, and redeem gift codes.
 ---
 
-**Studio** in the dashboard's sidebar holds your scenes and the things the Design Studio makes for you. It opens on the **Scenes** tab.
+**Design Studio** in the dashboard's sidebar lets you design Decentraland wearables, emotes, buildings, and decor with Virvi's AI design agents, iterate on 3D previews in your browser, and export finished assets directly to your library or Decentraland.
 
-## Tabs
+## Asset types & tabs
 
-- **Scenes:** your scenes. Start a new one or import one from here.
-- **Wearables:** your wearable designs.
-- **Emotes:** your emote designs.
-- **Buildings:** your building designs.
-- **Decor:** your decor designs: furnishings and other pieces to place in a scene.
-- **All designs:** every design, whatever it is.
+- **Wearables:** avatar wearables (hats, helmets, masks, hair, upper/lower body, footwear, accessories, and full skins) rigged and weight-painted for Decentraland's male and female avatars.
+- **Emotes:** looped or one-shot avatar animations (with optional props, sound, and particle effects) exported as Decentraland-ready GLBs.
+- **Buildings:** multi-piece architectural structures sized for Decentraland parcels and Hyperfy worlds.
+- **Decor:** standalone furniture, props, lighting, and stage pieces to place in a scene.
+- **All designs:** every design across all categories.
 
-The design tabs show only where the Design Studio is available, and in a guest trial. On a self-hosted install, Studio has the **Scenes** tab alone.
+The Design Studio tabs appear where Design Studio is enabled and during a free guest trial. On a self-hosted install without a Design Studio worker, Studio shows your scenes only (see [Self-Hosting: Design Studio](/docs/self-hosting/design-studio/)).
 
-**New design** on a design tab starts that kind of design. You can pick another kind before you create it: Wearable, Emote, Building or Decor.
+**New design** starts a design in the active category; you can switch between Wearable, Emote, Building, or Decor before creating it. A building or decor design is classified automatically once its first 3D pieces are generated: designs with a building appear under **Buildings**, while prop-only designs appear under **Decor**.
 
-A design you're invited to shows in its tab under **Shared with me**.
+## Iterating & finalizing
 
-## Building or decor
+1. Describe what you want in plain language (and optionally attach reference images).
+2. Review the generated 3D preview right in the browser, inspect triangle counts and platform budgets, and ask for revisions in follow-up prompts.
+3. Finalize the design to unlock the full-resolution GLB download, thumbnail, and direct export to **3D Models** (so you can place buildings and decor straight into your scenes).
 
-A building or decor design is told apart by what its agent makes. Once it has pieces, a design with a building in it is under **Buildings**, and one with only decor pieces is under **Decor**. Before it has any pieces, it stays where you created it.
+## Collaborating on a design
 
-## Linking to a tab
+Design owners can invite teammates by email address or Decentraland wallet from the design's **People** drawer. Designs shared with you appear under **Shared with me**.
 
-`/scenes` opens the **Scenes** tab, `/studio` opens **All designs**, and `/studio?kind=wearable`, `emote`, `building` or `decor` opens that tab.
+- **Shared Prompt Pool:** collaborators share the design's prompt allowance. Any collaborator with permission can contribute additional prompts to the design's pool so a team can keep iterating without blocking on one person's account.
+- **Team Chat:** discuss direction, review renders, and coordinate revisions in a real-time team chat alongside the design. Recent team chat context is shared with the design agent so agreed changes are picked up on the next prompt.
+
+## Gift codes
+
+Virvi supports Design Studio **gift codes** for promos, events, and partner grants:
+
+- Enter a gift code on the **Design Studio Checkout** page (`/studio/checkout`) or when prompted before starting a paid generation or finalize step.
+- Valid codes apply their discount or credit immediately to your account or design before any card is charged.
+- Each code shows its remaining uses and expiration rules; expired or already-redeemed codes are rejected with a clear message before checkout proceeds.
+
+## Direct links
+
+`/scenes` opens your **Spaces**, `/studio` opens **All designs**, and `/studio?kind=wearable`, `emote`, `building`, or `decor` opens that category directly.

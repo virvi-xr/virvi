@@ -15,6 +15,9 @@ export default defineConfig({
       social: {
         github: 'https://github.com/virvi-xr/virvi',
       },
+      editLink: {
+        baseUrl: 'https://github.com/virvi-xr/virvi/edit/main/apps/docs/',
+      },
       sidebar: [
         {
           label: 'Getting Started',

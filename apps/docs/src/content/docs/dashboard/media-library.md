@@ -32,6 +32,21 @@ Captions follow the video, not the screen: every screen that plays it, in its pl
 - **In Hyperfy** (Virvi app 1.5.0 or later; 1.7.0 for scheduled showings): a **CC** button sits under the screen's bottom-right corner. Each press goes from **CC off** to each language, then back to off, for every screen in the world. The line shows along the screen's bottom edge.
 - **In Decentraland** (`@virvixr/dcl` 2.24.0 or later): the same **CC** button under the screen and the line along its bottom edge.
 
+### Video playlists
+
+Any video screen in a scene can play a **playlist** of uploaded MP4/WebM files from **Images & Video** (or direct HTTPS video URLs):
+
+1. Open a scene, select a **Video Screen**, and open its **Playlist** list.
+2. Choose **Add from Images & Video** to pick uploaded videos by name, or paste an external video URL.
+3. Reorder or remove entries at any time; changes reach live scenes in Decentraland, Hyperfy, Quest, and Vision Pro without redeploying.
+
+How playlists interact with live streams and schedules:
+
+- **Live stream priority:** when **Live Stream** is turned on for a screen, the live HLS stream takes over. Turning the live stream off returns the screen to its playlist (or its **Off Image** if the playlist is empty).
+- **Looping:** screens in standard playlist mode cycle continuously through the playlist in order.
+- **Scheduled showings:** if you want videos to start at exact showtimes with countdowns and synchronized playback for every visitor, switch the screen to **Schedule** mode — see [Scheduled Showings](/docs/dashboard/scheduled-showings/).
+- **Captions:** subtitles uploaded to a video in **Images & Video** appear automatically whenever that video plays in a playlist.
+
 ## 3D Models
 
 The **3D Models** page has three views:
