@@ -337,4 +337,14 @@ describe('LIV-289: Event cover pictures, extensible world registry & multi-locat
     expect(hide.statusCode).toBe(200)
     expect(hide.json().derived.find((d: any) => d.sourceKey === streamKey).hidden).toBe(true)
   })
+
+  it('serves verified platforms publicly on GET /api/public/platforms for signed-out event submission (LIV-292)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/public/platforms' })
+    expect(res.statusCode).toBe(200)
+    const platforms = res.json().platforms as Array<{ slug: string; verified: boolean }>
+    expect(platforms.length).toBeGreaterThanOrEqual(40)
+    expect(platforms.every((p) => p.verified)).toBe(true)
+    expect(platforms.some((p) => p.slug === 'decentraland')).toBe(true)
+    expect(platforms.some((p) => p.slug === 'resonite')).toBe(true)
+  })
 })

@@ -5,7 +5,7 @@ import { eventFeeds, externalEvents, whatsOnHidden } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
 import { publicVirviEvents } from '../external-events/virvi-listings.js'
-import { BUILT_IN_PLATFORMS } from '../events/platforms.js'
+import { BUILT_IN_PLATFORMS, listPlatforms } from '../events/platforms.js'
 import type { PublicEventLocation } from '../events/locations.js'
 
 /**
@@ -124,6 +124,13 @@ export default async function publicEventRoutes(app: FastifyInstance) {
     if (!e) return reply.status(404).send({ error: 'not_found', message: "That event isn't listed, or has gone." })
     reply.header('cache-control', 'public, max-age=60')
     return { event: e }
+  })
+
+  // Public verified World / Metaverse registry for /whats-on/submit (LIV-292)
+  app.get('/api/public/platforms', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (_request, reply) => {
+    const platforms = await listPlatforms({ includeUnverified: false })
+    reply.header('cache-control', 'public, max-age=300')
+    return { platforms }
   })
 }
 

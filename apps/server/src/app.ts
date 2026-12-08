@@ -577,6 +577,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       const id = (request.params as { id?: string }).id
       if (!id || id === 'index.html') return reply.sendFile('whats-on/index.html')
       if (id === 'index.txt') return reply.sendFile('whats-on/index.txt')
+      if (id === 'submit') return reply.sendFile('whats-on/submit/index.html')
       if (id.length > 128) return reply.sendFile('whats-on/_/index.html')
       const file = resolve(dashboardPath, 'whats-on/_/index.html')
       const event = existsSync(file) ? await publicEvent(id).catch(() => null) : null

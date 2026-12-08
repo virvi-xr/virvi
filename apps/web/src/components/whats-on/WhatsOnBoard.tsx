@@ -57,14 +57,22 @@ export function WhatsOnBoard() {
   }, [counts])
   const filtered = !!(q || platform)
   const heading = (
-    <>
-      <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">What's on in the metaverse</h1>
-      <p className="mt-3 flex items-center gap-2.5 text-gray-300">
-        {events === null ? 'Checking the worlds…'
-          : onNow.length ? <><span className="wo-live" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} live now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, with more coming up.</>
-            : 'Events across Decentraland, Second Life and more, in your time.'}
-      </p>
-    </>
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">What's on in the metaverse</h1>
+        <p className="mt-3 flex items-center gap-2.5 text-gray-300">
+          {events === null ? 'Checking the worlds…'
+            : onNow.length ? <><span className="wo-live" aria-hidden="true" />{onNow.length} {onNow.length === 1 ? 'event is' : 'events are'} live now in {worlds === 1 ? 'one world' : `${worlds} worlds`}, with more coming up.</>
+              : 'Events across Decentraland, Second Life and more, in your time.'}
+        </p>
+      </div>
+      <a
+        href="/whats-on/submit/"
+        className="clip-corner shrink-0 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
+      >
+        + Submit an event
+      </a>
+    </div>
   )
 
   return (

@@ -22,6 +22,7 @@ import { SubmitElsewhere } from '@/components/events/SubmitElsewhere'
 import { ListOnWhatsOn } from '@/components/events/ListOnWhatsOn'
 import { EventCoverCard } from '@/components/events/EventCoverCard'
 import { EventLocationsCard } from '@/components/events/EventLocationsCard'
+import { CreateEventForm } from '@/components/events/CreateEventForm'
 import type { EventLocationsBundle } from '@/lib/event-locations'
 import {
   eventLiveHref,
@@ -45,7 +46,6 @@ export default function EventsPage() {
 
 /** An event's page; `prefix` is `/demo` inside the demo. */
 const eventHref = (id: string, prefix = '') => `${prefix}/events?id=${id}`
-const inputClass = 'w-full rounded-md border border-gray-800 bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400'
 
 // ── Main Content ─────────────────────────────────────────────────────────────
 
@@ -65,12 +65,9 @@ function EventsContent() {
   const [sort, setSort] = useState<EventSort>('start')
   const [error, setError] = useState<string | null>(null)
 
-  // create form
-  const [newName, setNewName] = useState('')
-  const [newDesc, setNewDesc] = useState('')
-  const [newStart, setNewStart] = useState('')
-  const [newEnd, setNewEnd] = useState('')
-  const [newTz, setNewTz] = useState('UTC')
+  // create form prefill
+  const [prefillName, setPrefillName] = useState('')
+  const [prefillDesc, setPrefillDesc] = useState('')
   const appliedPrefill = useRef(false)
 
   useEffect(() => {
@@ -79,8 +76,8 @@ function EventsContent() {
     if (!prefill) return
     appliedPrefill.current = true
     setShowCreate(true)
-    if (prefill.name) setNewName(prefill.name)
-    if (prefill.description) setNewDesc(prefill.description)
+    if (prefill.name) setPrefillName(prefill.name)
+    if (prefill.description) setPrefillDesc(prefill.description)
   }, [searchParams])
 
   useEffect(() => {
@@ -94,23 +91,12 @@ function EventsContent() {
       .catch(() => setLoading(false))
   }, [token])
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!newName.trim()) return
-    const { event } = await api.createEvent({
-      name: newName.trim(),
-      description: newDesc.trim() || undefined,
-      startTime: newStart || undefined,
-      endTime: newEnd || undefined,
-      timezone: newTz || 'UTC',
-    })
+  const handleCreated = (event: any) => {
     setEvents((prev) => [event, ...prev])
-    setNewName('')
-    setNewDesc('')
-    setNewStart('')
-    setNewEnd('')
-    setNewTz('UTC')
+    setPrefillName('')
+    setPrefillDesc('')
     setShowCreate(false)
+    router.push(eventHref(event.id, prefix))
   }
 
   const saveDescription = async (id: string, description: string) => {
@@ -182,31 +168,15 @@ function EventsContent() {
       />
 
       {showCreate && (
-        <form onSubmit={handleCreate} className="mb-6 space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <input aria-label="Event name" type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Event name" autoFocus className={inputClass} />
-          <input aria-label="Description (optional)" type="text" value={newDesc} onChange={(e) => setNewDesc(e.target.value)} placeholder="Description (optional)" className={inputClass} />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Start time</span>
-              <input type="datetime-local" value={newStart} onChange={(e) => setNewStart(e.target.value)} className={inputClass} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">End time</span>
-              <input type="datetime-local" value={newEnd} onChange={(e) => setNewEnd(e.target.value)} className={inputClass} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Timezone</span>
-              <input type="text" value={newTz} onChange={(e) => setNewTz(e.target.value)} placeholder="UTC" className={inputClass} />
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-2">
-              <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">Create</button>
-              <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
-            </div>
-            <p className="text-xs text-gray-400">Once created, you can attach a Drop, link a space, and list it on What&apos;s On.</p>
-          </div>
-        </form>
+        <div className="mb-6">
+          <CreateEventForm
+            mode="dashboard"
+            initialName={prefillName}
+            initialDescription={prefillDesc}
+            onCreated={handleCreated}
+            onCancel={() => setShowCreate(false)}
+          />
+        </div>
       )}
 
       {!loading && events.length > 0 && (
