@@ -34,6 +34,7 @@ import sceneLibraryRoutes from './routes/scene-library.js'
 import { runStartupBackfill } from './library/scene-library.js'
 import { moveMediaModels } from './library/move-media-models.js'
 import eventRoutes from './routes/events.js'
+import platformRoutes from './routes/platforms.js'
 import sceneEventRoutes from './routes/scene-events.js'
 import giveawayRoutes from './giveaways/routes.js'
 import mediaRoutes from './routes/media.js'
@@ -335,6 +336,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(setupRoutes)
   await app.register(analyticsReadRoutes)
   await app.register(eventRoutes)
+  await app.register(platformRoutes)
   await app.register(sceneEventRoutes)
   await app.register(giveawayRoutes)
   await app.register(mediaRoutes)

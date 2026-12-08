@@ -592,6 +592,44 @@ export const externalEvents = pgTable('external_events', {
   startIdx: index('external_events_starts_idx').on(t.startsAt),
 }))
 
+export type MetaversePlatformCategory =
+  | 'virvi'
+  | 'web3'
+  | 'webxr'
+  | 'vr'
+  | 'gaming'
+  | 'spatial'
+  | 'stream'
+  | 'physical'
+  | 'custom'
+
+export interface EventLocationMetadata {
+  kind?: 'parcels' | 'world' | 'slurl' | 'url' | 'physical'
+  x?: number
+  y?: number
+  worldName?: string
+  address?: string
+  city?: string
+}
+
+export const metaversePlatforms = pgTable('metaverse_platforms', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  slug: text('slug').notNull().unique(),
+  name: text('name').notNull(),
+  category: text('category').$type<MetaversePlatformCategory>().notNull().default('custom'),
+  homepageUrl: text('homepage_url'),
+  iconUrl: text('icon_url'),
+  accentColor: text('accent_color'),
+  joinUrlTemplate: text('join_url_template'),
+  joinHint: text('join_hint'),
+  verified: boolean('verified').notNull().default(false),
+  createdByUserId: uuid('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  verifiedIdx: index('metaverse_platforms_verified_idx').on(t.verified),
+  creatorIdx: index('metaverse_platforms_creator_idx').on(t.createdByUserId),
+}))
+
 export const events = pgTable('events', {
   id: uuid('id').primaryKey().defaultRandom(),
   orgId: uuid('org_id').references(() => organizations.id, { onDelete: 'cascade' }),
@@ -605,9 +643,45 @@ export const events = pgTable('events', {
   listedPublic: boolean('listed_public').notNull().default(false),
   /** Where visitors go, when Virvi can't tell from the event's scenes (a self-run Hyperfy world, a stream page). https only. */
   goUrl: text('go_url'),
+  /** Event cover image (LIV-289): 2:1 landscape (1340x670 recommended, Decentraland-compatible). */
+  imageUrl: text('image_url'),
+  imageKey: text('image_key'),
+  imageWidth: integer('image_width'),
+  imageHeight: integer('image_height'),
+  /** Optional vertical/portrait cover image variant for mobile cards. */
+  imageVerticalUrl: text('image_vertical_url'),
+  /** Auto-derived scene location keys hidden by the organizer (e.g. "dcl:<id>", "hyperfy:<id>", "ar:<id>"). */
+  hiddenDerivedLocations: text('hidden_derived_locations').array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+export const eventLocations = pgTable('event_locations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  eventId: uuid('event_id').notNull().references(() => events.id, { onDelete: 'cascade' }),
+  platformId: uuid('platform_id').references(() => metaversePlatforms.id, { onDelete: 'set null' }),
+  platformSlug: text('platform_slug').notNull(),
+  customPlatformName: text('custom_platform_name'),
+  label: text('label'),
+  joinUrl: text('join_url'),
+  metadata: jsonb('metadata').$type<EventLocationMetadata>(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isPrimary: boolean('is_primary').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  eventIdx: index('event_locations_event_idx').on(t.eventId),
+}))
+
+export const eventLocationsRelations = relations(eventLocations, ({ one }) => ({
+  event: one(events, {
+    fields: [eventLocations.eventId],
+    references: [events.id],
+  }),
+  platform: one(metaversePlatforms, {
+    fields: [eventLocations.platformId],
+    references: [metaversePlatforms.id],
+  }),
+}))
 
 /**
  * LIV-90: a Virvi event linked to a listing elsewhere (`mirrors`: the same event; `related`; `published`: Virvi made it).
@@ -635,6 +709,7 @@ export const eventsRelations = relations(events, ({ one, many }) => ({
   }),
   sceneLinks: many(eventSceneLinks),
   giveawayLinks: many(eventGiveawayLinks),
+  locations: many(eventLocations),
 }))
 
 export const eventSceneLinks = pgTable('event_scene_links', {

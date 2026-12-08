@@ -5,6 +5,8 @@ import { eventFeeds, externalEvents, whatsOnHidden } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { BUILT_IN_LABELS, BUILT_IN_SOURCES } from '../external-events/sources.js'
 import { publicVirviEvents } from '../external-events/virvi-listings.js'
+import { BUILT_IN_PLATFORMS } from '../events/platforms.js'
+import type { PublicEventLocation } from '../events/locations.js'
 
 /**
  * What's on (LIV-244): the public, signed-out side of Discover. Only public sources: the built-in ones (Decentraland,
@@ -13,18 +15,21 @@ import { publicVirviEvents } from '../external-events/virvi-listings.js'
  */
 const CACHE_MS = 60_000
 const AHEAD_DAYS = 14
-const PLATFORMS = ['decentraland', 'hyperfy', 'vrchat', 'secondlife', 'other']
+const PLATFORM_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 
 export interface PublicEvent {
   id: string
   platform: string
+  platformName?: string | null
   title: string
   description: string
   startsAt: string
   endsAt: string | null
   imageUrl: string | null
+  imageVerticalUrl?: string | null
   location: string | null
   url: string | null
+  locations?: PublicEventLocation[]
   organiser: string | null
   categories: string[]
   attendees: number | null
@@ -85,14 +90,32 @@ export default async function publicEventRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { platform?: string } }>('/api/public/events', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const now = new Date()
     const all = await publicEvents(now)
-    const platform = request.query.platform && PLATFORMS.includes(request.query.platform) ? request.query.platform : null
+    const rawPlatform = request.query.platform?.trim().toLowerCase()
+    const platform = rawPlatform && PLATFORM_SLUG_RE.test(rawPlatform) ? rawPlatform : null
     const platforms: Record<string, number> = {}
-    for (const e of all) platforms[e.platform] = (platforms[e.platform] ?? 0) + 1
+    const platformNames: Record<string, string> = {}
+    for (const e of all) {
+      const seen = new Set<string>([e.platform])
+      if (e.platformName) platformNames[e.platform] = e.platformName
+      else if (PLATFORM_NAMES[e.platform]) platformNames[e.platform] = PLATFORM_NAMES[e.platform]
+      if (e.locations?.length) {
+        for (const loc of e.locations) {
+          seen.add(loc.platform)
+          if (loc.platformName) platformNames[loc.platform] = loc.platformName
+        }
+      }
+      for (const slug of seen) {
+        platforms[slug] = (platforms[slug] ?? 0) + 1
+      }
+    }
     reply.header('cache-control', 'public, max-age=60')
     return {
       now: now.toISOString(),
       platforms,
-      events: platform ? all.filter((e) => e.platform === platform) : all,
+      platformNames,
+      events: platform
+        ? all.filter((e) => e.platform === platform || !!e.locations?.some((l) => l.platform === platform))
+        : all,
     }
   })
 
@@ -104,15 +127,19 @@ export default async function publicEventRoutes(app: FastifyInstance) {
   })
 }
 
-const PLATFORM_NAMES: Record<string, string> = { decentraland: 'Decentraland', hyperfy: 'Hyperfy', secondlife: 'Second Life', vrchat: 'VRChat', other: 'another world' }
+const PLATFORM_NAMES: Record<string, string> = {
+  ...Object.fromEntries(BUILT_IN_PLATFORMS.map((p) => [p.slug, p.name])),
+  other: 'another world',
+}
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** A one-line summary for link previews: "Sat, Dec 5, 20:00 UTC in Decentraland, at Mega City." */
-export function eventPreviewLine(e: Pick<PublicEvent, 'platform' | 'startsAt' | 'location' | 'description'>): string {
+export function eventPreviewLine(e: Pick<PublicEvent, 'platform' | 'platformName' | 'startsAt' | 'location' | 'description'>): string {
   const when = new Date(e.startsAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' })
   const where = e.location ? `, at ${e.location}` : ''
   const more = e.description ? ` ${e.description.replace(/\s+/g, ' ').slice(0, 140)}` : ''
-  return `${when} UTC in ${PLATFORM_NAMES[e.platform] ?? 'another world'}${where}.${more}`.slice(0, 300)
+  const worldName = e.platformName || PLATFORM_NAMES[e.platform] || 'another world'
+  return `${when} UTC in ${worldName}${where}.${more}`.slice(0, 300)
 }
 
 /**

@@ -12,7 +12,7 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
   const [pickedId, setPickedId] = useState<string | null>(null)
   const lead = events.find((e) => e.id === pickedId) ?? events[0]
   if (!lead) return null
-  const p = woPlatform(lead.platform)
+  const p = woPlatform(lead.platform, lead.platformName)
   const meta = eventMeta(lead)
   const others = events.filter((e) => e.id !== lead.id)
   const progress = progressOf(lead, now)
@@ -29,7 +29,7 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
         {heading}
         <div key={lead.id} className={`wo-swap grid ${heading ? 'mt-8 sm:mt-10' : ''} items-center gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-10`}>
           <a href={`/whats-on/${lead.id}/`} className="group relative block overflow-hidden rounded-xl border border-white/10 bg-gray-900 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)]">
-            <Poster e={lead} eager className="aspect-[16/9] w-full transition-transform duration-500 group-hover:scale-[1.02]" />
+            <Poster e={lead} eager className="aspect-[2/1] w-full transition-transform duration-500 group-hover:scale-[1.02]" />
             {live && (
               <span className="absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-gray-950/80 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
                 <span className="wo-live" aria-hidden="true" />Live now
@@ -37,7 +37,7 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
             )}
           </a>
           <div className="min-w-0">
-            <WorldTag platform={lead.platform} />
+            <WorldTag platform={lead.platform} platformName={lead.platformName} locations={lead.locations} />
             <h2 id="spotlight-title" className="mt-3 break-words text-3xl font-semibold leading-[1.05] tracking-tight text-white sm:text-5xl">
               <a href={`/whats-on/${lead.id}/`} className="hover:underline hover:decoration-2 hover:underline-offset-4">{lead.title}</a>
             </h2>
@@ -68,10 +68,10 @@ export function Spotlight({ live, events, now, heading }: { live: boolean; event
                 <li key={e.id} className="w-56 shrink-0 snap-start">
                   <button type="button" onClick={() => setPickedId(e.id)} aria-label={`Spotlight ${e.title}`}
                     className="group block w-full overflow-hidden rounded-lg border border-gray-800 bg-gray-900/80 text-left hover:border-gray-600">
-                    <Poster e={e} className="aspect-[16/9] w-full" />
+                    <Poster e={e} className="aspect-[2/1] w-full" />
                     <div className="h-0.5 bg-white/10"><div className="h-full bg-accent" style={{ width: `${progressOf(e, now) * 100}%` }} /></div>
                     <span className="block px-3 pb-3 pt-2">
-                      <WorldTag platform={e.platform} />
+                      <WorldTag platform={e.platform} platformName={e.platformName} locations={e.locations} />
                       <span className="mt-1 line-clamp-2 block text-sm font-medium leading-snug text-gray-100 group-hover:text-white">{e.title}</span>
                       <span className="mt-1 block text-xs text-gray-400">{spotlightTime(e, now)}</span>
                     </span>

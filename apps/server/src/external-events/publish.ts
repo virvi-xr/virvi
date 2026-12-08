@@ -1,9 +1,10 @@
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { fetch as undiciFetch } from 'undici'
 import { db } from '../db/connection.js'
-import { eventExternalLinks, eventSceneLinks, events, externalEvents, sceneDeployments, scenes } from '../db/schema.js'
+import { dclWorldDestinations, eventExternalLinks, eventSceneLinks, events, externalEvents, sceneDeployments, scenes } from '../db/schema.js'
 import { isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
+import { explicitDecentralandLocation } from '../events/locations.js'
 import { LinkError } from './links.js'
 
 /**
@@ -27,9 +28,13 @@ export interface DclListing {
   y: number
   world?: true
   server?: string
+  image?: string
 }
 
-/** Where the event is in Decentraland: its first linked scene's latest live deployment (a parcel, or a World). */
+/**
+ * Where the event is in Decentraland: its linked scene's Decentraland destination or latest live deployment,
+ * or an explicit Decentraland location added to the event (LIV-289).
+ */
 export async function locationOf(eventId: string): Promise<{ x: number; y: number; world?: true; server?: string; label: string } | null> {
   if (!isUuid(eventId)) return null
   const links = await db
@@ -37,17 +42,37 @@ export async function locationOf(eventId: string): Promise<{ x: number; y: numbe
     .from(eventSceneLinks)
     .innerJoin(scenes, eq(scenes.id, eventSceneLinks.sceneId))
     .where(and(eq(eventSceneLinks.eventId, eventId), isNull(scenes.deletedAt)))
-  if (!links.length) return null
-  const [d] = await db.select({ type: sceneDeployments.deploymentType, target: sceneDeployments.target }).from(sceneDeployments)
-    .where(and(inArray(sceneDeployments.sceneId, links.map((l) => l.sceneId)), eq(sceneDeployments.platform, 'decentraland'), eq(sceneDeployments.status, 'deployed')))
-    .orderBy(desc(sceneDeployments.createdAt)).limit(1)
-  if (!d) return null
-  const t = d.target as { world?: unknown; parcels?: unknown }
-  if (typeof t.world === 'string' && t.world) return { x: 0, y: 0, world: true, server: t.world, label: t.world }
-  const first = Array.isArray(t.parcels) ? t.parcels.find((p): p is string => typeof p === 'string' && /^-?\d+,-?\d+$/.test(p)) : undefined
-  if (!first) return null
-  const [x, y] = first.split(',').map(Number)
-  return { x, y, label: first }
+  if (links.length) {
+    const sceneIds = links.map((l) => l.sceneId)
+    const [d] = await db.select({ type: sceneDeployments.deploymentType, target: sceneDeployments.target }).from(sceneDeployments)
+      .where(and(inArray(sceneDeployments.sceneId, sceneIds), eq(sceneDeployments.platform, 'decentraland'), eq(sceneDeployments.status, 'deployed')))
+      .orderBy(desc(sceneDeployments.createdAt)).limit(1)
+    if (d) {
+      const t = d.target as { world?: unknown; parcels?: unknown }
+      if (typeof t.world === 'string' && t.world) return { x: 0, y: 0, world: true, server: t.world, label: t.world }
+      const first = Array.isArray(t.parcels) ? t.parcels.find((p): p is string => typeof p === 'string' && /^-?\d+,-?\d+$/.test(p)) : undefined
+      if (first) {
+        const [x, y] = first.split(',').map(Number)
+        return { x, y, label: first }
+      }
+    }
+    const [dest] = await db
+      .select({ kind: dclWorldDestinations.kind, worldName: dclWorldDestinations.worldName, base: dclWorldDestinations.base })
+      .from(dclWorldDestinations)
+      .where(inArray(dclWorldDestinations.sceneId, sceneIds))
+      .orderBy(desc(dclWorldDestinations.updatedAt))
+      .limit(1)
+    if (dest) {
+      if (dest.kind === 'world' && dest.worldName) {
+        return { x: 0, y: 0, world: true, server: dest.worldName, label: dest.worldName }
+      }
+      if (dest.base && /^-?\d+,-?\d+$/.test(dest.base)) {
+        const [x, y] = dest.base.split(',').map(Number)
+        return { x, y, label: dest.base }
+      }
+    }
+  }
+  return explicitDecentralandLocation(eventId)
 }
 
 export interface PublishPrep {
@@ -70,7 +95,7 @@ export async function prepareDclPublish(user: { id: string; role: string }, even
   const problems: string[] = []
   if (published) problems.push("It's already on Decentraland's calendar.")
   const loc = await locationOf(eventId)
-  if (!loc) problems.push('Link a scene that is deployed to Decentraland: the listing points visitors to it.')
+  if (!loc) problems.push('Add a Decentraland location (parcel or World), or link a scene deployed to Decentraland.')
   if (!ev.startTime) problems.push('Give the event a start time.')
   const start = ev.startTime
   const end = ev.endTime ?? (start ? new Date(start.getTime() + DEFAULT_MS) : null)
@@ -86,6 +111,7 @@ export async function prepareDclPublish(user: { id: string; role: string }, even
     x: loc.x,
     y: loc.y,
     ...(loc.world ? { world: true as const, server: loc.server } : {}),
+    ...(ev.imageUrl ? { image: ev.imageUrl } : {}),
   } : null
   return { listing, where: loc?.label ?? null, problems, published }
 }

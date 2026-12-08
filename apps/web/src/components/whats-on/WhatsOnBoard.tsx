@@ -2,16 +2,17 @@
 // virvi.io/whats-on (LIV-244): what's happening across metaverse worlds now and in the next two weeks, for anyone.
 import { useEffect, useMemo, useState } from 'react'
 import { API_URL } from '@/lib/config'
-import { boardSections, filterEvents, isOn, spotlightOf, WO_PLATFORMS, type PublicEvent } from '@/lib/whats-on'
+import { boardSections, filterEvents, isOn, spotlightOf, woPlatform, type PublicEvent } from '@/lib/whats-on'
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
 import { Spotlight } from './Spotlight'
 
-const ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'other']
+const PREFERRED_ORDER = ['decentraland', 'hyperfy', 'secondlife', 'vrchat', 'virvi-ar']
 
 export function WhatsOnBoard() {
   const [events, setEvents] = useState<PublicEvent[] | null>(null)
   const [counts, setCounts] = useState<Record<string, number>>({})
+  const [platformNames, setPlatformNames] = useState<Record<string, string>>({})
   const [failed, setFailed] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const [q, setQ] = useState('')
@@ -27,6 +28,7 @@ export function WhatsOnBoard() {
         if (!alive) return
         setEvents(body.events)
         setCounts(body.platforms ?? {})
+        setPlatformNames(body.platformNames ?? {})
         setFailed(false)
       } catch {
         if (alive) { setFailed(true); setEvents((e) => e ?? []) }
@@ -43,8 +45,16 @@ export function WhatsOnBoard() {
   // The spotlight shows everything live, so the timetable starts with what's next
   const sections = useMemo(() => boardSections(shown, now).filter((s) => s.id !== 'on-now'), [shown, now])
   const onNow = (events ?? []).filter((e) => isOn(e, now))
-  const worlds = new Set(onNow.map((e) => e.platform)).size
-  const platforms = ORDER.filter((p) => (counts[p] ?? 0) > 0)
+  const worlds = new Set(onNow.flatMap((e) => (e.locations?.length ? e.locations.map((l) => l.platform) : [e.platform]))).size
+  const platforms = useMemo(() => {
+    const active = Object.keys(counts).filter((p) => (counts[p] ?? 0) > 0)
+    const preferred = PREFERRED_ORDER.filter((p) => active.includes(p))
+    const rest = active
+      .filter((p) => !PREFERRED_ORDER.includes(p) && p !== 'other')
+      .sort((a, b) => (counts[b] ?? 0) - (counts[a] ?? 0) || a.localeCompare(b))
+    const other = active.includes('other') ? ['other'] : []
+    return [...preferred, ...rest, ...other]
+  }, [counts])
   const filtered = !!(q || platform)
   const heading = (
     <>
@@ -68,7 +78,7 @@ export function WhatsOnBoard() {
           <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
             {['', ...platforms].map((p) => {
               const chosen = platform === p
-              const name = p ? WO_PLATFORMS[p]?.name ?? p : 'Every world'
+              const name = p ? woPlatform(p, platformNames[p]).name : 'Every world'
               return (
                 <button key={p || 'all'} type="button" aria-pressed={chosen} onClick={() => setPlatform(p)}
                   className={`shrink-0 rounded-lg border px-3.5 py-1.5 text-sm font-medium ${chosen ? 'border-accent bg-accent text-accent-ink' : 'border-gray-700 text-gray-200 hover:border-gray-500 hover:text-white'}`}>

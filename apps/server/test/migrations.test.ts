@@ -114,10 +114,12 @@ describe('versioned Drizzle migrations (LIV-258)', () => {
       await setup.end({ timeout: 5 })
     }
 
+    const baseJournal = JSON.parse(readFileSync(join(DEFAULT_MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'))
+    const expectedTotal = baseJournal.entries.length
     const adopted = await runMigrations({ databaseUrl: url, quiet: true })
     expect(adopted.adoptedBaseline).toBe(true)
-    expect(adopted.appliedCount).toBe(0)
-    expect(adopted.totalMigrations).toBe(1)
+    expect(adopted.appliedCount).toBe(expectedTotal - 1)
+    expect(adopted.totalMigrations).toBe(expectedTotal)
 
     // Verify existing data survived untouched
     const verify = postgres(url, { max: 1, onnotice: () => {} })
@@ -128,30 +130,32 @@ describe('versioned Drizzle migrations (LIV-258)', () => {
       await verify.end({ timeout: 5 })
     }
 
-    // Now add a synthetic follow-up migration 0001 in a temporary copy of drizzle/ and verify ONLY 0001 runs
+    // Now add a synthetic follow-up migration in a temporary copy of drizzle/ and verify ONLY the new migration runs
     const copyDir = mkdtempSync(join(tmpdir(), 'virvi-drizzle-'))
     tempDirs.push(copyDir)
     cpSync(DEFAULT_MIGRATIONS_FOLDER, copyDir, { recursive: true })
     const journalPath = join(copyDir, 'meta', '_journal.json')
     const journal = JSON.parse(readFileSync(journalPath, 'utf8'))
+    const nextIdx = journal.entries.length
+    const nextTag = `${String(nextIdx).padStart(4, '0')}_test_followup`
     const nextWhen = Number(journal.entries[journal.entries.length - 1].when) + 1000
     journal.entries.push({
-      idx: journal.entries.length,
+      idx: nextIdx,
       version: '7',
       when: nextWhen,
-      tag: '0001_test_followup',
+      tag: nextTag,
       breakpoints: true,
     })
     writeFileSync(journalPath, JSON.stringify(journal, null, 2))
     writeFileSync(
-      join(copyDir, '0001_test_followup.sql'),
+      join(copyDir, `${nextTag}.sql`),
       'CREATE TABLE IF NOT EXISTS "migration_smoke_check" ("id" serial PRIMARY KEY NOT NULL);\n',
     )
 
     const followup = await runMigrations({ databaseUrl: url, migrationsFolder: copyDir, quiet: true })
     expect(followup.adoptedBaseline).toBe(false)
     expect(followup.appliedCount).toBe(1)
-    expect(followup.totalMigrations).toBe(2)
+    expect(followup.totalMigrations).toBe(expectedTotal + 1)
 
     const verify2 = postgres(url, { max: 1, onnotice: () => {} })
     try {

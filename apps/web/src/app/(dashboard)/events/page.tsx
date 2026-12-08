@@ -19,6 +19,9 @@ import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { LinkedListings } from '@/components/events/LinkedListings'
 import { PublishToDecentraland } from '@/components/events/PublishToDecentraland'
 import { ListOnWhatsOn } from '@/components/events/ListOnWhatsOn'
+import { EventCoverCard } from '@/components/events/EventCoverCard'
+import { EventLocationsCard } from '@/components/events/EventLocationsCard'
+import type { EventLocationsBundle } from '@/lib/event-locations'
 import {
   eventLiveHref,
   eventOverviewHref,
@@ -281,8 +284,12 @@ function EventRow({ event, first, onDescribe, onOpen, onDelete }: { event: any; 
     <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-4 md:grid-cols-[minmax(0,1fr)_11rem_11rem_6rem] md:px-6 ${first ? '' : 'border-t border-gray-800'}`}>
       <div className="flex min-w-0 items-start gap-4">
         <Link href={eventHref(event.id, prefix)} tabIndex={-1} aria-hidden="true"
-          className="hidden h-14 w-14 shrink-0 items-center justify-center rounded-md border border-gray-800 bg-gray-950/40 text-gray-400 sm:flex">
-          <CalendarIcon size={22} />
+          className="hidden h-14 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gray-800 bg-gray-950/40 text-gray-400 sm:flex">
+          {event.imageUrl ? (
+            <img src={event.imageUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <CalendarIcon size={22} />
+          )}
         </Link>
         <div className="min-w-0">
           <Link href={eventHref(event.id, prefix)} className="block truncate text-lg font-semibold hover:text-blue-300">{event.name}</Link>
@@ -333,6 +340,8 @@ function EventDetail({
   const [event, setEvent] = useState<any>(null)
 
   const [eventPresets, setEventPresets] = useState<{ eventId: string; schedules: EventPresetSchedule[]; presets: ScenePresetOption[]; showings: EventShowing[] }>({ eventId, schedules: [], presets: [], showings: [] })
+  const [locationsBundle, setLocationsBundle] = useState<EventLocationsBundle | null>(null)
+  const [publishRefreshKey, setPublishRefreshKey] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -367,9 +376,10 @@ function EventDetail({
   async function loadEvent() {
     setLoading(true)
     try {
-      const { event: ev, presetSchedules, scenePresets, showings } = await api.getEvent(eventId)
+      const { event: ev, presetSchedules, scenePresets, showings, locations } = await api.getEvent(eventId)
       setEvent(ev)
       setEventPresets({ eventId, schedules: presetSchedules ?? [], presets: scenePresets ?? [], showings: showings ?? [] })
+      setLocationsBundle(locations ?? null)
       setEditName(ev.name)
       setEditDesc(ev.description || '')
       setEditStart(ev.startTime ? toLocalInput(ev.startTime) : '')
@@ -532,6 +542,30 @@ function EventDetail({
           {/* Assistant Shows prep checklist surfaced at the top of Event Overview */}
           <EventShowChecklist eventId={eventId} />
 
+          {/* Cover picture (LIV-289: 2:1, 1340 x 670 Decentraland-compatible) */}
+          <EventCoverCard
+            eventId={eventId}
+            imageUrl={event.imageUrl ?? null}
+            imageWidth={event.imageWidth ?? null}
+            imageHeight={event.imageHeight ?? null}
+            imageVerticalUrl={event.imageVerticalUrl ?? null}
+            api={api}
+            onUpdated={(updated) => {
+              setEvent((prev: any) => ({ ...prev, ...updated }))
+              setPublishRefreshKey((k) => k + 1)
+            }}
+          />
+
+          {/* Where it takes place (LIV-289: extensible worlds + multi-location + derived from linked scenes) */}
+          <EventLocationsCard
+            eventId={eventId}
+            initialBundle={locationsBundle}
+            api={api}
+            onChanged={() => {
+              setPublishRefreshKey((k) => k + 1)
+            }}
+          />
+
           {/* Edit form */}
       <form onSubmit={handleUpdate} className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
         <h2 className="text-lg font-semibold">Edit Event</h2>
@@ -639,9 +673,9 @@ function EventDetail({
 
       <LinkedListings eventId={eventId} onEventChanged={() => void loadEvent()} />
 
-      <PublishToDecentraland eventId={eventId} onPublished={() => void loadEvent()} />
+      <PublishToDecentraland eventId={eventId} refreshKey={publishRefreshKey} onPublished={() => void loadEvent()} />
 
-      <ListOnWhatsOn eventId={eventId} />
+      <ListOnWhatsOn eventId={eventId} refreshKey={publishRefreshKey} />
 
       {/* Linked drops */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">

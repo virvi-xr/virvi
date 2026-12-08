@@ -1545,13 +1545,29 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify({ status }),
       }),
-    getEvent: (id: string) => apiFetch<{ event: any; presetSchedules?: import('./event-presets').EventPresetSchedule[]; scenePresets?: import('./event-presets').ScenePresetOption[]; showings?: import('./event-presets').EventShowing[] }>(`/api/events/${id}`),
-    createEvent: (data: { name: string; description?: string; startTime?: string; endTime?: string; timezone?: string }) =>
-      apiFetch<{ event: any }>('/api/events', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
+    getEvent: (id: string) => apiFetch<{ event: any; presetSchedules?: import('./event-presets').EventPresetSchedule[]; scenePresets?: import('./event-presets').ScenePresetOption[]; showings?: import('./event-presets').EventShowing[]; locations?: import('./event-locations').EventLocationsBundle }>(`/api/events/${id}`),
+    createEvent: (data: { name: string; description?: string; startTime?: string; endTime?: string; timezone?: string; locations?: Array<Record<string, unknown>> }) =>
+      apiFetch<{ event: any; locations?: import('./event-locations').EventLocationsBundle }>('/api/events', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     updateEvent: (id: string, data: { name?: string; description?: string; startTime?: string; endTime?: string; timezone?: string }) =>
       apiFetch<{ event: any }>(`/api/events/${id}`, { method: 'PUT', userAction: true, body: JSON.stringify(data) }),
     deleteEvent: (id: string) =>
       apiFetch(`/api/events/${id}`, { method: 'DELETE' }),
+    uploadEventImage: (eventId: string, body: { data?: string; mediaAssetId?: string; variant?: 'primary' | 'vertical' }) =>
+      apiFetch<{ event: any }>(`/api/events/${eventId}/image`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    deleteEventImage: (eventId: string, variant: 'primary' | 'vertical' | 'all' = 'primary') =>
+      apiFetch<{ event: any }>(`/api/events/${eventId}/image?variant=${variant}`, { method: 'DELETE', userAction: true }),
+    getEventLocations: (eventId: string) =>
+      apiFetch<import('./event-locations').EventLocationsBundle>(`/api/events/${eventId}/locations`),
+    saveEventLocations: (eventId: string, body: { locations?: Array<Record<string, unknown>>; hiddenDerived?: string[] }) =>
+      apiFetch<import('./event-locations').EventLocationsBundle>(`/api/events/${eventId}/locations`, { method: 'PUT', userAction: true, body: JSON.stringify(body) }),
+    getPlatforms: (includeUnverified = false) =>
+      apiFetch<{ platforms: import('./event-locations').MetaversePlatform[] }>(`/api/platforms${includeUnverified ? '?includeUnverified=1' : ''}`),
+    createPlatform: (body: { name: string; homepageUrl: string; category?: string; accentColor?: string; joinHint?: string }) =>
+      apiFetch<{ platform: import('./event-locations').MetaversePlatform }>('/api/platforms', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    updatePlatform: (id: string, body: { name?: string; category?: string; homepageUrl?: string | null; accentColor?: string; joinHint?: string; verified?: boolean }) =>
+      apiFetch<{ platform: import('./event-locations').MetaversePlatform }>(`/api/platforms/${id}`, { method: 'PATCH', userAction: true, body: JSON.stringify(body) }),
+    deletePlatform: (id: string) =>
+      apiFetch<void>(`/api/platforms/${id}`, { method: 'DELETE', userAction: true }),
     linkSceneToEvent: (eventId: string, sceneId: string) =>
       apiFetch<{ link: any }>(`/api/events/${eventId}/link-scene`, { method: 'POST', body: JSON.stringify({ sceneId }) }),
     unlinkSceneFromEvent: (eventId: string, sceneId: string) =>

@@ -122,11 +122,29 @@ export async function runMigrations(opts: MigrationRunOptions = {}): Promise<Mig
         SELECT to_regclass('public.users') IS NOT NULL AS "hasUsers"
       `
       if (hasUsers) {
+        const baseline = journal.entries[0]
+        const snapshotPath = `${migrationsFolder}/meta/${String(baseline.idx).padStart(4, '0')}_snapshot.json`
+        let requiredCols: string[]
+        if (existsSync(snapshotPath)) {
+          const snap = JSON.parse(readFileSync(snapshotPath, 'utf8')) as {
+            tables?: Record<string, { name?: string; schema?: string; columns?: Record<string, { name?: string }> }>
+          }
+          requiredCols = []
+          for (const tbl of Object.values(snap.tables ?? {})) {
+            if (tbl.schema && tbl.schema !== 'public') continue
+            if (!tbl.name) continue
+            for (const col of Object.values(tbl.columns ?? {})) {
+              if (col.name) requiredCols.push(`${tbl.name}.${col.name}`)
+            }
+          }
+        } else {
+          requiredCols = declaredPublicColumns()
+        }
         const existingRows = await client<Array<{ table_name: string; column_name: string }>>`
           SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'
         `
         const have = new Set(existingRows.map((r) => `${r.table_name}.${r.column_name}`))
-        const missing = declaredPublicColumns().filter((c) => !have.has(c))
+        const missing = requiredCols.filter((c) => !have.has(c))
         if (missing.length > 0) {
           const sample = missing.slice(0, 10).join(', ')
           const more = missing.length > 10 ? ` and ${missing.length - 10} more` : ''
@@ -135,7 +153,6 @@ export async function runMigrations(opts: MigrationRunOptions = {}): Promise<Mig
               `Run one-time legacy sync (node apps/server/scripts/pre-push-upgrade.mjs && npx drizzle-kit push) before adopting versioned migrations.`,
           )
         }
-        const baseline = journal.entries[0]
         const baselineSql = readFileSync(`${migrationsFolder}/${baseline.tag}.sql`, 'utf8')
         const baselineHash = createHash('sha256').update(baselineSql).digest('hex')
         await client.unsafe(

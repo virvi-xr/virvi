@@ -8,7 +8,7 @@ import { wizardErrorMessage } from '@/lib/wizard/run'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { ArrowUpRightIcon } from '@/components/icons'
 
-export function PublishToDecentraland({ eventId, onPublished }: { eventId: string; onPublished: () => void }) {
+export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: { eventId: string; refreshKey?: number; onPublished: () => void }) {
   const api = useApi()
   const [prep, setPrep] = useState<DclPublishPrep | null>(null)
   const [busy, setBusy] = useState(false)
@@ -16,7 +16,7 @@ export function PublishToDecentraland({ eventId, onPublished }: { eventId: strin
   const load = useCallback(async () => {
     try { setPrep(await api.getDclPublish(eventId)) } catch { setPrep(null) }
   }, [api, eventId])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshKey])
 
   const publish = async () => {
     setError(null)

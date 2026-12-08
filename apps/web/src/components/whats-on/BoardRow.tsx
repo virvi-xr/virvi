@@ -8,18 +8,18 @@ import { Poster, WorldTag } from './Poster'
 export function BoardRow({ e, now }: { e: PublicEvent; now: number }) {
   const t = boardTime(e, now)
   const on = isOn(e, now)
-  const p = woPlatform(e.platform)
+  const p = woPlatform(e.platform, e.platformName)
   const meta = eventMeta(e)
   const eventHref = safeHttpUrl(e.url)
   return (
-    <li className="group relative grid grid-cols-[4.25rem_6.5rem_1fr] items-center gap-3 border-b border-gray-800/80 py-3 sm:grid-cols-[5rem_10rem_1fr_auto] sm:gap-5 sm:py-4">
+    <li className="group relative grid grid-cols-[4.25rem_6.5rem_1fr] items-center gap-3 border-b border-gray-800/80 py-3 sm:grid-cols-[5rem_11rem_1fr_auto] sm:gap-5 sm:py-4">
       <div className="tabular-nums">
         <span className={`block text-xl font-semibold leading-none sm:text-2xl ${on ? 'text-accent' : 'text-white'}`}>{t.big}</span>
         {t.small && <span className="mt-1 block text-xs leading-tight text-gray-400">{t.small}</span>}
       </div>
-      <Poster e={e} className="aspect-[16/10] w-full rounded-md border border-white/5" />
+      <Poster e={e} className="aspect-[2/1] w-full rounded-md border border-white/5" />
       <div className="min-w-0">
-        <WorldTag platform={e.platform} />
+        <WorldTag platform={e.platform} platformName={e.platformName} locations={e.locations} />
         {/* The whole row opens the event; Go there stays its own link above it */}
         <a href={`/whats-on/${e.id}/`} className="mt-0.5 block break-words font-semibold leading-snug text-gray-100 after:absolute after:inset-0 group-hover:text-white sm:text-lg">
           {e.title}

@@ -1,14 +1,27 @@
-/** What's on (LIV-244): the public events board. Pure helpers, so the board's wording and grouping are tested. */
+/** What's on (LIV-244 + LIV-289): the public events board. Pure helpers, so the board's wording and grouping are tested. */
+export interface PublicEventLocation {
+  platform: string
+  platformName: string
+  accentColor?: string | null
+  label: string | null
+  url: string | null
+  source?: 'scene' | 'manual'
+  sceneName?: string | null
+}
+
 export interface PublicEvent {
   id: string
   platform: string
+  platformName?: string | null
   title: string
   description: string
   startsAt: string
   endsAt: string | null
   imageUrl: string | null
+  imageVerticalUrl?: string | null
   location: string | null
   url: string | null
+  locations?: PublicEventLocation[]
   organiser: string | null
   categories: string[]
   attendees: number | null
@@ -20,19 +33,68 @@ export const WO_PLATFORMS: Record<string, { name: string; tone: string }> = {
   secondlife: { name: 'Second Life', tone: 'var(--wo-sl)' },
   hyperfy: { name: 'Hyperfy', tone: 'var(--wo-hf)' },
   vrchat: { name: 'VRChat', tone: 'var(--wo-vrc)' },
+  'virvi-ar': { name: 'Virvi AR / In-Person', tone: '#34d399' },
+  spatial: { name: 'Spatial', tone: '#818cf8' },
+  voxels: { name: 'Voxels', tone: '#f59e0b' },
+  resonite: { name: 'Resonite', tone: '#c084fc' },
+  roblox: { name: 'Roblox', tone: '#e2e8f0' },
+  twitch: { name: 'Twitch', tone: '#a855f7' },
+  'youtube-live': { name: 'YouTube Live', tone: '#ef4444' },
+  gather: { name: 'Gather', tone: '#818cf8' },
   other: { name: 'Other worlds', tone: 'var(--wo-other)' },
 }
-export const woPlatform = (p: string) => WO_PLATFORMS[p] ?? WO_PLATFORMS.other
+
+export const woPlatform = (p: string, customName?: string | null, accentColor?: string | null): { name: string; tone: string } => {
+  const known = WO_PLATFORMS[p]
+  if (known) return { name: customName || known.name, tone: accentColor || known.tone }
+  if (customName) return { name: customName, tone: accentColor || WO_PLATFORMS.other.tone }
+  if (p && p !== 'other') {
+    const label = p.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    return { name: label, tone: accentColor || WO_PLATFORMS.other.tone }
+  }
+  return WO_PLATFORMS.other
+}
+
+/** Unique platform badges for an event (supports multi-location / simulcast events). */
+export function eventWorldBadges(e: Pick<PublicEvent, 'platform' | 'platformName' | 'locations'>): Array<{ slug: string; name: string; tone: string }> {
+  if (e.locations && e.locations.length > 0) {
+    const seen = new Set<string>()
+    const out: Array<{ slug: string; name: string; tone: string }> = []
+    for (const loc of e.locations) {
+      if (seen.has(loc.platform)) continue
+      seen.add(loc.platform)
+      const info = woPlatform(loc.platform, loc.platformName, loc.accentColor)
+      out.push({ slug: loc.platform, name: info.name, tone: info.tone })
+    }
+    return out
+  }
+  const info = woPlatform(e.platform, e.platformName)
+  return [{ slug: e.platform, name: info.name, tone: info.tone }]
+}
 
 const DEFAULT_MS = 2 * 3_600_000
 export const endOf = (e: Pick<PublicEvent, 'startsAt' | 'endsAt'>) => (e.endsAt ? new Date(e.endsAt).getTime() : new Date(e.startsAt).getTime() + DEFAULT_MS)
 export const isOn = (e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: number) => new Date(e.startsAt).getTime() <= now && endOf(e) > now
 
-/** Events matching the search (title, organiser, place) and platform. */
+/** Events matching the search (title, organiser, place, worlds) and platform. */
 export function filterEvents(events: PublicEvent[], f: { q: string; platform: string }): PublicEvent[] {
   const q = f.q.trim().toLowerCase()
-  return events.filter((e) => (!f.platform || e.platform === f.platform)
-    && (!q || [e.title, e.organiser, e.location].some((s) => s?.toLowerCase().includes(q))))
+  return events.filter((e) => {
+    const platformMatch =
+      !f.platform ||
+      e.platform === f.platform ||
+      !!e.locations?.some((l) => l.platform === f.platform)
+    if (!platformMatch) return false
+    if (!q) return true
+    const fields = [
+      e.title,
+      e.organiser,
+      e.location,
+      e.platformName,
+      ...(e.locations ?? []).flatMap((l) => [l.platformName, l.label]),
+    ]
+    return fields.some((s) => s?.toLowerCase().includes(q))
+  })
 }
 
 const dayKey = (d: Date, timeZone?: string) => d.toLocaleDateString('en-CA', { timeZone })
@@ -106,16 +168,17 @@ export function eventIdFromPath(path: string): string | null {
 export interface EventListing {
   listed: boolean
   goUrl: string | null
-  place: { platform: string; location: string | null; url: string | null }
+  place: { platform: string; platformName?: string | null; location: string | null; url: string | null; locations?: PublicEventLocation[] }
   problems: string[]
   publicUrl: string | null
 }
 
 /** "Listed as Hyperfy, at Club World. Go there opens https://club.virvi.world/." */
 export function listingWhere(place: EventListing['place']): string {
-  const world = place.platform === 'other' ? 'somewhere else' : woPlatform(place.platform).name
+  const world = place.platform === 'other' ? 'somewhere else' : woPlatform(place.platform, place.platformName).name
   const at = place.location ? `, at ${place.location}` : ''
-  return `Listed as ${world}${at}. ${place.url ? `Go there opens ${place.url}.` : 'There is no Go there link yet.'}`
+  const extraCount = (place.locations?.length ?? 0) > 1 ? ` (+${place.locations!.length - 1} more ${place.locations!.length - 1 === 1 ? 'place' : 'places'})` : ''
+  return `Listed as ${world}${at}${extraCount}. ${place.url ? `Go there opens ${place.url}.` : 'There is no Go there link yet.'}`
 }
 
 /** How far through an event is, 0 to 1 (0 before it starts, 1 once it's over). */

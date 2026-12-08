@@ -15,6 +15,7 @@ import Moderation from './Moderation'
 import OnboardingFunnel from './OnboardingFunnel'
 import { adminPrivacyLabel, adminTermsLabel } from '@/lib/privacy'
 import CommunityStreamsReview from './CommunityStreamsReview'
+import PlatformsReview from './PlatformsReview'
 
 type Tab = 'users' | 'orgs'
 
@@ -264,6 +265,7 @@ export default function AdminPage() {
       <ListingReports />
       <Moderation />
       <CommunityStreamsReview />
+      <PlatformsReview />
       <OnboardingFunnel />
 
       {/* Tabs */}

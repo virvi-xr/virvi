@@ -51,14 +51,23 @@ export function WhatsOnEvent() {
   }
 
   const e = event
-  const p = woPlatform(e.platform)
+  const p = woPlatform(e.platform, e.platformName)
   const on = isOn(e, now)
   const ended = !on && new Date(e.startsAt).getTime() < now
   const pageUrl = typeof window === 'undefined' ? '' : `${window.location.origin}/whats-on/${e.id}/`
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const joinableLocations = (e.locations ?? []).filter((loc) => !!safeHttpUrl(loc.url))
+  const whereSummary =
+    e.locations && e.locations.length > 1
+      ? e.locations.map((l) => (l.label ? `${l.platformName} (${l.label})` : l.platformName)).join(' · ')
+      : e.location ?? p.name
+  const worldsSummary =
+    e.locations && e.locations.length > 1
+      ? [...new Set(e.locations.map((l) => l.platformName))].join(' · ')
+      : p.name
   const facts: Array<[string, string]> = [
-    ['Where', e.location ?? p.name],
-    ['World', p.name],
+    ['Where', whereSummary],
+    [e.locations && e.locations.length > 1 ? 'Worlds' : 'World', worldsSummary],
     ...(e.organiser ? [['Host', e.organiser] as [string, string]] : []),
     ...(e.attendees ? [['Going', String(e.attendees)] as [string, string]] : []),
     ['Listed by', e.source],
@@ -88,7 +97,7 @@ export function WhatsOnEvent() {
           <a href="/whats-on/" className="text-sm text-gray-400 hover:text-white">← Everything on</a>
           <div className="mt-6 grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-12">
             <div className="min-w-0">
-              <WorldTag platform={e.platform} className="text-sm" />
+              <WorldTag platform={e.platform} platformName={e.platformName} locations={e.locations} className="text-sm" />
               <h1 className="mt-3 break-words text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-6xl">{e.title}</h1>
               <div className="mt-6">
                 {on && <p className="flex items-center gap-2.5 text-sm font-semibold text-white"><span className="wo-live" aria-hidden="true" />Live now</p>}
@@ -100,11 +109,34 @@ export function WhatsOnEvent() {
                 )}
               </div>
               <div className="mt-8 flex flex-wrap gap-3">
-                {safeHttpUrl(e.url) && !ended && (
+                {!ended && joinableLocations.length > 1 ? (
+                  joinableLocations.map((loc, idx) => {
+                    const href = safeHttpUrl(loc.url)!
+                    const label = `Join in ${loc.platformName}`
+                    return (
+                      <a
+                        key={`${loc.platform}-${idx}`}
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={
+                          idx === 0
+                            ? 'clip-corner inline-flex items-center gap-2 bg-accent px-6 py-3 font-semibold text-accent-ink hover:bg-accent-hover'
+                            : 'inline-flex items-center gap-2 rounded-lg border border-blue-500/60 px-5 py-3 text-sm font-semibold text-blue-200 hover:bg-blue-950 hover:text-white'
+                        }
+                      >
+                        {label} <ArrowUpRightIcon size={15} />
+                      </a>
+                    )
+                  })
+                ) : safeHttpUrl(e.url) && !ended ? (
                   <a href={safeHttpUrl(e.url)!} target="_blank" rel="noreferrer" className="clip-corner inline-flex items-center gap-2 bg-accent px-7 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
-                    {on ? 'Go there now' : 'Go there'} <ArrowUpRightIcon size={15} />
+                    {joinableLocations.length === 1
+                      ? `Join in ${joinableLocations[0].platformName}`
+                      : on ? 'Go there now' : 'Go there'}{' '}
+                    <ArrowUpRightIcon size={15} />
                   </a>
-                )}
+                ) : null}
                 {!ended && <button type="button" onClick={addToCalendar} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Add to calendar</button>}
                 <button type="button" onClick={share} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Share</button>
                 <span role="status" className="self-center text-sm text-gray-400">{shared}</span>
@@ -119,7 +151,7 @@ export function WhatsOnEvent() {
             </div>
             <div className="order-first self-start md:order-none">
               <div className="relative corner-notch overflow-hidden rounded-xl border border-white/10 bg-gray-900 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.8)]">
-                <Poster e={e} eager className="aspect-[16/10] w-full" />
+                <Poster e={e} eager className="aspect-[2/1] w-full" />
               </div>
             </div>
           </div>

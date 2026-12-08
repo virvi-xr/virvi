@@ -8,7 +8,7 @@ import { ArrowUpRightIcon } from '@/components/icons'
 
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
-export function ListOnWhatsOn({ eventId }: { eventId: string }) {
+export function ListOnWhatsOn({ eventId, refreshKey = 0 }: { eventId: string; refreshKey?: number }) {
   const api = useApi()
   const [state, setState] = useState<EventListing | null>(null)
   const [goUrl, setGoUrl] = useState('')
@@ -21,7 +21,7 @@ export function ListOnWhatsOn({ eventId }: { eventId: string }) {
       setGoUrl(s.goUrl ?? '')
     } catch { setState(null) }
   }, [api, eventId])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load() }, [load, refreshKey])
 
   const save = async (body: { listed?: boolean; goUrl?: string }) => {
     setBusy(true)

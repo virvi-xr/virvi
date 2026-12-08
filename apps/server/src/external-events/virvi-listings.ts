@@ -3,6 +3,7 @@ import { db } from '../db/connection.js'
 import { eventExternalLinks, eventSceneLinks, events, externalEvents, hyperfyWorlds, scenes, users } from '../db/schema.js'
 import { isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
+import { activePublicLocations, type PublicEventLocation } from '../events/locations.js'
 import { LinkError } from './links.js'
 import { locationOf } from './publish.js'
 
@@ -15,10 +16,37 @@ const DEFAULT_MS = 2 * 3_600_000
 const AHEAD_MS = 14 * 86_400_000
 const GO_URL_MAX = 1000
 
-export interface VirviPlace { platform: string; location: string | null; url: string | null }
+export interface VirviPlace {
+  platform: string
+  platformName?: string | null
+  location: string | null
+  url: string | null
+  locations?: PublicEventLocation[]
+}
 
-/** Where an event happens, from its scenes; the owner's link wins for Go there. */
+/**
+ * Where an event happens: combines explicit locations (LIV-289) and auto-derived locations from linked scenes.
+ * Preserves backwards compatibility with legacy `goUrl` overrides.
+ */
 export async function placeOfEvent(ev: { id: string; goUrl: string | null }): Promise<VirviPlace> {
+  const locs = await activePublicLocations(ev.id)
+  if (locs.length > 0) {
+    const primary = locs[0]
+    // For manual locations, prefer the explicit primary location's joinUrl; for scene-derived locations,
+    // allow a legacy goUrl override to win (preserving LIV-244 behavior).
+    const derivedOnly = locs.every((l) => l.source === 'scene')
+    const url = derivedOnly
+      ? (ev.goUrl ?? primary.url ?? locs.find((l) => l.url)?.url ?? null)
+      : (primary.url ?? locs.find((l) => l.url)?.url ?? ev.goUrl)
+    return {
+      platform: primary.platform,
+      platformName: primary.platformName,
+      location: primary.label,
+      url,
+      locations: locs,
+    }
+  }
+
   const dcl = await locationOf(ev.id)
   if (dcl) {
     const jump = dcl.world ? `https://decentraland.org/jump/?realm=${encodeURIComponent(dcl.server!)}` : `https://decentraland.org/jump/?position=${encodeURIComponent(`${dcl.x},${dcl.y}`)}`
@@ -61,10 +89,11 @@ function problemsOf(ev: { startTime: Date | null; endTime: Date | null }, place:
   const out: string[] = []
   if (!ev.startTime) out.push('Give the event a start time.')
   else if ((ev.endTime ?? new Date(ev.startTime.getTime() + DEFAULT_MS)).getTime() < now.getTime()) out.push('The event is over.')
-  if (!place.url) {
+  const hasPhysicalLocation = !!place.locations?.some((l) => l.platform === 'virvi-ar' && !!l.label)
+  if (!place.url && !hasPhysicalLocation) {
     out.push(place.platform === 'hyperfy'
       ? "Add your Hyperfy world's address below: Virvi only knows it for worlds it hosts."
-      : 'Link a scene that is in Decentraland or a hosted Hyperfy world, or add the address where people go.')
+      : 'Link a scene that is in Decentraland or a hosted Hyperfy world, add a location, or add the address where people go.')
   }
   return out
 }
@@ -101,8 +130,22 @@ export async function setListing(user: { id: string; role: string }, eventId: st
 }
 
 export interface VirviPublicRow {
-  id: string; platform: string; title: string; description: string; startsAt: string; endsAt: string | null
-  imageUrl: null; location: string | null; url: string | null; organiser: string | null; categories: string[]; attendees: null; source: string
+  id: string
+  platform: string
+  platformName?: string | null
+  title: string
+  description: string
+  startsAt: string
+  endsAt: string | null
+  imageUrl: string | null
+  imageVerticalUrl?: string | null
+  location: string | null
+  url: string | null
+  locations?: PublicEventLocation[]
+  organiser: string | null
+  categories: string[]
+  attendees: null
+  source: string
 }
 
 /** Listed Virvi events for What's on: ready (a start, somewhere to go), on now or in the next two weeks. */
@@ -128,11 +171,25 @@ export async function publicVirviEvents(now = new Date(), onlyId?: string): Prom
   for (const { ev, host } of rows) {
     if (skip.has(ev.id) || !ev.startTime) continue
     const place = await placeOfEvent(ev)
-    if (!place.url) continue
+    const hasPhysicalLocation = !!place.locations?.some((l) => l.platform === 'virvi-ar' && !!l.label)
+    if (!place.url && !hasPhysicalLocation) continue
     out.push({
-      id: ev.id, platform: place.platform, title: ev.name, description: (ev.description ?? '').slice(0, 4000),
-      startsAt: ev.startTime.toISOString(), endsAt: ev.endTime?.toISOString() ?? null, imageUrl: null,
-      location: place.location, url: place.url, organiser: host ?? null, categories: [], attendees: null, source: 'Virvi',
+      id: ev.id,
+      platform: place.platform,
+      platformName: place.platformName ?? null,
+      title: ev.name,
+      description: (ev.description ?? '').slice(0, 4000),
+      startsAt: ev.startTime.toISOString(),
+      endsAt: ev.endTime?.toISOString() ?? null,
+      imageUrl: ev.imageUrl ?? null,
+      imageVerticalUrl: ev.imageVerticalUrl ?? null,
+      location: place.location,
+      url: place.url,
+      locations: place.locations && place.locations.length > 0 ? place.locations : undefined,
+      organiser: host ?? null,
+      categories: [],
+      attendees: null,
+      source: 'Virvi',
     })
   }
   return out

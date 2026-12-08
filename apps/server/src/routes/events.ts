@@ -27,6 +27,22 @@ import { isAdminRequest } from '../auth/admin.js'
 import { getSceneAccess, hasScope, isFullAccess } from '../auth/permissions.js'
 import { actorFromClaims, type Actor } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
+import {
+  deleteEventCover,
+  EVENT_COVER_BODY_LIMIT,
+  EVENT_COVER_MAX_BYTES,
+  EventCoverError,
+  setEventCoverFromLibrary,
+  uploadEventCover,
+} from '../events/cover.js'
+import {
+  getEventLocations,
+  LocationError,
+  saveEventLocations,
+  type EventLocationsBundle,
+  type ExplicitLocationInput,
+} from '../events/locations.js'
+import { clearPublicEventsCache } from './public-events.js'
 
 interface CreateEventBody {
   name: string
@@ -162,7 +178,22 @@ export default async function eventRoutes(app: FastifyInstance) {
       })
       .returning()
 
-    return reply.status(201).send({ event })
+    let locationsBundle: EventLocationsBundle | null = null
+    if (Array.isArray(body.locations) && body.locations.length > 0) {
+      try {
+        locationsBundle = await saveEventLocations(event.id, request.user.id, {
+          locations: body.locations as ExplicitLocationInput[],
+        })
+      } catch (err) {
+        await db.delete(events).where(eq(events.id, event.id)).catch(() => {})
+        if (err instanceof LocationError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+    }
+
+    return reply.status(201).send({ event, ...(locationsBundle ? { locations: locationsBundle } : {}) })
   })
 
   // ── GET /api/events/:eventId — get event with linked scenes & giveaways ──
@@ -198,7 +229,12 @@ export default async function eventRoutes(app: FastifyInstance) {
       const scenePresetRows = sceneIds.length
         ? await db.select({ id: scenePresets.id, sceneId: scenePresets.sceneId, name: scenePresets.name }).from(scenePresets).where(inArray(scenePresets.sceneId, sceneIds))
         : []
-      return reply.send({ event, presetSchedules: await eventPresetSchedules(eventId), scenePresets: scenePresetRows, showings: await eventShowings(eventId) })
+      const [presetSchedules, showings, locations] = await Promise.all([
+        eventPresetSchedules(eventId),
+        eventShowings(eventId),
+        getEventLocations(eventId),
+      ])
+      return reply.send({ event, presetSchedules, scenePresets: scenePresetRows, showings, locations })
     },
   )
 
@@ -447,6 +483,7 @@ export default async function eventRoutes(app: FastifyInstance) {
         await syncEventSchedules(eventId)
         await syncEventShowings(eventId)
       }
+      clearPublicEventsCache()
       return reply.send({ event: updated })
     },
   )
@@ -598,6 +635,135 @@ export default async function eventRoutes(app: FastifyInstance) {
       }
 
       return reply.status(204).send()
+    },
+  )
+
+  // ── POST /api/events/:eventId/image — upload or pick 2:1 event cover (LIV-289) ──
+
+  app.post<{
+    Params: { eventId: string }
+    Body: { data?: unknown; mediaAssetId?: unknown; variant?: unknown }
+  }>(
+    '/api/events/:eventId/image',
+    {
+      bodyLimit: EVENT_COVER_BODY_LIMIT,
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+    },
+    async (request, reply) => {
+      const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+
+      const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
+      if (!event) return reply.status(404).send({ error: 'Event not found' })
+      if (!mayUseEvent(event, request.user)) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
+
+      const body = request.body ?? {}
+      const variant = body.variant === 'vertical' ? 'vertical' : 'primary'
+
+      try {
+        let updated
+        if (typeof body.mediaAssetId === 'string' && body.mediaAssetId.trim()) {
+          const isAdmin = await isAdminRequest(request)
+          updated = await setEventCoverFromLibrary(
+            eventId,
+            { id: request.user.id, isAdmin },
+            body.mediaAssetId.trim(),
+            variant,
+          )
+        } else if (typeof body.data === 'string' && body.data.trim()) {
+          const rawBase64 = body.data.trim().replace(/^data:image\/[a-z0-9+.-]+;base64,/i, '')
+          if (rawBase64.length > Math.ceil((EVENT_COVER_MAX_BYTES * 4) / 3) + 16) {
+            return reply.status(413).send({ error: 'too_large', message: 'The cover image is over 10 MB. Use a smaller file.' })
+          }
+          const buf = Buffer.from(rawBase64, 'base64')
+          updated = await uploadEventCover(eventId, event.ownerId, buf, variant)
+        } else {
+          return reply.status(400).send({ error: 'bad_request', message: 'Provide a base64 image or a mediaAssetId from My Library.' })
+        }
+        clearPublicEventsCache()
+        return reply.send({ event: updated })
+      } catch (err) {
+        if (err instanceof EventCoverError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+    },
+  )
+
+  // ── DELETE /api/events/:eventId/image — remove event cover (LIV-289) ──────
+
+  app.delete<{ Params: { eventId: string }; Querystring: { variant?: string } }>(
+    '/api/events/:eventId/image',
+    async (request, reply) => {
+      const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+
+      const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
+      if (!event) return reply.status(404).send({ error: 'Event not found' })
+      if (!mayUseEvent(event, request.user)) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
+
+      const variant =
+        request.query.variant === 'vertical'
+          ? 'vertical'
+          : request.query.variant === 'all'
+            ? 'all'
+            : 'primary'
+      const updated = await deleteEventCover(eventId, variant)
+      clearPublicEventsCache()
+      return reply.send({ event: updated })
+    },
+  )
+
+  // ── GET /api/events/:eventId/locations — derived + explicit locations (LIV-289) ──
+
+  app.get<{ Params: { eventId: string } }>(
+    '/api/events/:eventId/locations',
+    async (request, reply) => {
+      const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+
+      const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
+      if (!event) return reply.status(404).send({ error: 'Event not found' })
+      if (!mayUseEvent(event, request.user)) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
+
+      return reply.send(await getEventLocations(eventId))
+    },
+  )
+
+  // ── PUT /api/events/:eventId/locations — update explicit locations & hidden derived ──
+
+  app.put<{
+    Params: { eventId: string }
+    Body: { locations?: ExplicitLocationInput[]; hiddenDerived?: unknown }
+  }>(
+    '/api/events/:eventId/locations',
+    async (request, reply) => {
+      const { eventId } = request.params
+      if (!isUuid(eventId)) return reply.status(404).send({ error: 'Event not found' })
+
+      const event = await db.query.events.findFirst({ where: eq(events.id, eventId) })
+      if (!event) return reply.status(404).send({ error: 'Event not found' })
+      if (!mayUseEvent(event, request.user)) {
+        return reply.status(403).send({ error: 'Forbidden' })
+      }
+
+      try {
+        const bundle = await saveEventLocations(eventId, request.user.id, request.body ?? {})
+        clearPublicEventsCache()
+        return reply.send(bundle)
+      } catch (err) {
+        if (err instanceof LocationError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
     },
   )
 }
