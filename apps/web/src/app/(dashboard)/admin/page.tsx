@@ -12,6 +12,7 @@ import AssetReports from './AssetReports'
 import { UserModeration } from './UserModeration'
 import ListingReports from './ListingReports'
 import Moderation from './Moderation'
+import DmcaQueue from './DmcaQueue'
 import OnboardingFunnel from './OnboardingFunnel'
 import { adminPrivacyLabel, adminTermsLabel } from '@/lib/privacy'
 import CommunityStreamsReview from './CommunityStreamsReview'
@@ -264,6 +265,7 @@ export default function AdminPage() {
       <AssetReports />
       <ListingReports />
       <Moderation />
+      <DmcaQueue />
       <CommunityStreamsReview />
       <PlatformsReview />
       <OnboardingFunnel />

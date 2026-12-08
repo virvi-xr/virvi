@@ -115,6 +115,8 @@ export const PUBLIC_EXACT = [
   'GET /api/status', // public status page (LIV-40): component states, uptime and incidents, nothing personal
   'GET /api/transparency', // what this server says it runs (LIV-165): public by design
   'GET /.well-known/security.txt', // security contact (LIV-165)
+  'GET /api/dmca/policy', // public DMCA / IP policy and designated copyright agent (LIV-35)
+  'POST /api/dmca/notices', // public statutory DMCA takedown request submission (LIV-35)
   'GET /api/instance', // public: install mode and version (no secrets)
   'GET /metrics', // Prometheus scrape
   'GET /', // static dashboard

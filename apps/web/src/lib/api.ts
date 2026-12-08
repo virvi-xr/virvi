@@ -1406,6 +1406,19 @@ function useRealApi() {
     getAdminModeration: () => apiFetch<AdminModeration>('/api/admin/moderation'),
     decideAppeal: (id: string, decision: 'restore' | 'reject', response: string) =>
       apiFetch<{ appeal: { id: string; status: string } }>(`/api/admin/appeals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({ response }) }),
+    // IP & DMCA Takedown Process (LIV-35)
+    getDmcaPolicy: () => apiFetch<{ policy: import('./dmca').DmcaPolicyInfo }>('/api/dmca/policy'),
+    submitDmcaNotice: (body: Record<string, unknown>) =>
+      apiFetch<{ notice: { id: string; caseNumber: string; status: string; createdAt: string } }>('/api/dmca/notices', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    getMyDmcaNotices: () =>
+      apiFetch<{ activeStrikes: number; strikeThreshold: number; notices: import('./dmca').MyDmcaNotice[] }>('/api/me/dmca-notices'),
+    submitDmcaCounterNotice: (body: Record<string, unknown>) =>
+      apiFetch<{ counterNotice: { id: string; noticeId: string; caseNumber: string; status: string } }>('/api/dmca/counter-notices', { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    getAdminDmca: () => apiFetch<import('./dmca').AdminDmcaQueue>('/api/admin/dmca'),
+    decideAdminDmcaNotice: (id: string, decision: 'uphold' | 'dismiss', body: Record<string, unknown> = {}) =>
+      apiFetch<{ notice: { id: string; caseNumber: string; status: string; strikeActive: boolean }; activeStrikes: number; autoSuspended: boolean }>(`/api/admin/dmca/notices/${id}/${decision}`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    decideAdminDmcaCounterNotice: (id: string, decision: 'forward' | 'restore' | 'reject', adminNotes?: string) =>
+      apiFetch<{ counterNotice: { id: string; status: string }; notice: { id: string; status: string; strikeActive: boolean; restoreEligibleAt: string | null } }>(`/api/admin/dmca/counter-notices/${id}/${decision}`, { method: 'POST', userAction: true, body: JSON.stringify({ adminNotes }) }),
     takeDownAsset: (id: string, reason: string) =>
       apiFetch<{ takenDown: boolean }>(`/api/admin/assets/${id}/takedown`, { method: 'POST', body: JSON.stringify({ reason }) }),
     updateAsset: (id: string, data: Record<string, any>) =>

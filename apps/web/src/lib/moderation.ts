@@ -15,11 +15,20 @@ const ACTION: Record<string, string> = {
   community_stream_approve: 'Approved', community_stream_reject: 'Turned down', community_stream_changes: 'Asked for changes to',
   community_stream_suspend: 'Suspended', community_stream_approve_edit: 'Approved an edit to', community_stream_reject_edit: 'Turned down an edit to',
   community_stream_changes_edit: 'Sent back an edit to',
+  // LIV-35: DMCA takedown & counter-notice decisions
+  dmca_upheld: 'Upheld DMCA notice',
+  dmca_dismissed: 'Dismissed DMCA notice',
+  dmca_counter_forwarded: 'Forwarded DMCA counter-notice',
+  dmca_counter_restored: 'Restored content after DMCA counter-notice',
+  dmca_counter_rejected: 'Rejected DMCA counter-notice',
+  account_suspended: 'Suspended account',
 }
 /** One line of the admin Moderation log. */
 export function logLine(l: { action: string; targetType: string; owner: string | null }): string {
   const what = ACTION[l.action] ?? l.action
   if (l.targetType === 'ar_report') return what
   if (l.targetType === 'community_stream') return `${what} ${l.owner ? `${l.owner}'s community stream` : 'a community stream'}`
+  if (l.targetType === 'dmca_notice' || l.targetType === 'dmca_counter_notice') return l.owner ? `${what} (${l.owner})` : what
+  if (l.targetType === 'user') return l.owner ? `${what} (${l.owner})` : what
   return `${what} ${l.owner ? `${l.owner}'s model` : 'a model'}`
 }

@@ -1109,6 +1109,73 @@ export const moderationAppeals = pgTable('moderation_appeals', {
   statusIdx: index('moderation_appeals_status_idx').on(t.status, t.createdAt),
 }))
 
+/**
+ * DMCA / IP takedown notices (LIV-35, 17 U.S.C. § 512(c)(3)). Reviewed in the admin moderation queue;
+ * upheld notices linked to an account count as active strikes toward Virvi's repeat-infringer policy.
+ */
+export const dmcaNotices = pgTable('dmca_notices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  caseNumber: text('case_number').notNull().unique(),
+  /** open | upheld | dismissed | counter_noticed | restored */
+  status: text('status').notNull().default('open'),
+  claimantName: text('claimant_name').notNull(),
+  claimantOrganization: text('claimant_organization'),
+  claimantEmail: text('claimant_email').notNull(),
+  claimantPhone: text('claimant_phone'),
+  claimantAddress: text('claimant_address').notNull(),
+  workDescription: text('work_description').notNull(),
+  workUrl: text('work_url'),
+  infringingUrls: jsonb('infringing_urls').$type<string[]>().notNull(),
+  goodFaithConfirmed: boolean('good_faith_confirmed').notNull(),
+  perjuryConfirmed: boolean('perjury_confirmed').notNull(),
+  signature: text('signature').notNull(),
+  /** asset | event | scene | media | other */
+  targetType: text('target_type'),
+  targetId: text('target_id'),
+  targetUserId: uuid('target_user_id').references(() => users.id, { onDelete: 'set null' }),
+  /** Counts toward the repeat-infringer strike threshold while true (cleared on restore/dismiss). */
+  strikeActive: boolean('strike_active').notNull().default(false),
+  adminNotes: text('admin_notes'),
+  reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  /** Statutory 10–14 business day restoration date once a counter-notice is forwarded to the claimant. */
+  restoreEligibleAt: timestamp('restore_eligible_at', { withTimezone: true }),
+  reporterHash: text('reporter_hash'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  statusIdx: index('dmca_notices_status_idx').on(t.status, t.createdAt),
+  targetStrikeIdx: index('dmca_notices_target_strike_idx').on(t.targetUserId, t.strikeActive),
+}))
+
+/**
+ * DMCA counter-notices (LIV-35, 17 U.S.C. § 512(g)(3)) submitted by users whose content was removed.
+ */
+export const dmcaCounterNotices = pgTable('dmca_counter_notices', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  noticeId: uuid('notice_id').notNull().references(() => dmcaNotices.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  respondentName: text('respondent_name').notNull(),
+  respondentEmail: text('respondent_email').notNull(),
+  respondentPhone: text('respondent_phone'),
+  respondentAddress: text('respondent_address').notNull(),
+  removedMaterialDescription: text('removed_material_description').notNull(),
+  goodFaithStatement: text('good_faith_statement').notNull(),
+  perjuryConfirmed: boolean('perjury_confirmed').notNull(),
+  jurisdictionConsent: boolean('jurisdiction_consent').notNull(),
+  signature: text('signature').notNull(),
+  /** pending | forwarded | restored | rejected */
+  status: text('status').notNull().default('pending'),
+  adminNotes: text('admin_notes'),
+  reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+  forwardedAt: timestamp('forwarded_at', { withTimezone: true }),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  noticeIdx: index('dmca_counter_notices_notice_idx').on(t.noticeId),
+  statusIdx: index('dmca_counter_notices_status_idx').on(t.status, t.createdAt),
+}))
+
 export const assetLibraryItemsRelations = relations(assetLibraryItems, ({ one }) => ({
   uploader: one(users, {
     fields: [assetLibraryItems.uploadedBy],

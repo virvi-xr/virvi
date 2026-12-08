@@ -22,6 +22,13 @@
       "when": 1796755515831,
       "tag": "0002_outgoing_wolverine",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796759611146,
+      "tag": "0003_harsh_smiling_tiger",
+      "breakpoints": true
     }
   ]
 }

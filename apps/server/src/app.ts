@@ -48,6 +48,7 @@ import streamingRoutes from './routes/streaming.js'
 import communityStreamRoutes from './routes/community-streams.js'
 import externalEventRoutes from './routes/external-events.js'
 import publicEventRoutes, { publicEvent, withEventMeta } from './routes/public-events.js'
+import dmcaRoutes from './routes/dmca.js'
 import { buildProofProfileCacheVersion, loadProofOgCardInput, withProofProfileMeta } from './proof/og-card.js'
 import sceneCodeRoutes from './routes/scene-code.js'
 import sceneCodeBuildRoutes from './routes/scene-code-build.js'
@@ -350,6 +351,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(communityStreamRoutes)
   await app.register(externalEventRoutes)
   await app.register(publicEventRoutes)
+  await app.register(dmcaRoutes)
   await app.register(sceneCodeRoutes)
   await app.register(sceneCodeBuildRoutes)
   // Stripe signs the exact raw body, so billing keeps request.rawBody too

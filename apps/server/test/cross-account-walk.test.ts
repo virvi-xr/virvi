@@ -897,6 +897,12 @@ const CASES: Case[] = [
   // Admin cost ledger entries: admin-only
   { route: 'PATCH /api/admin/costs/entries/:id', url: () => `/api/admin/costs/entries/${AD_ID}`, body: () => ({ amountCents: 1 }) },
   { route: 'DELETE /api/admin/costs/entries/:id', url: () => `/api/admin/costs/entries/${AD_ID}` },
+  // Admin DMCA moderation queue (LIV-35): admin-only
+  { route: 'POST /api/admin/dmca/notices/:id/uphold', url: () => `/api/admin/dmca/notices/${AD_ID}/uphold`, body: () => ({}) },
+  { route: 'POST /api/admin/dmca/notices/:id/dismiss', url: () => `/api/admin/dmca/notices/${AD_ID}/dismiss`, body: () => ({}) },
+  { route: 'POST /api/admin/dmca/counter-notices/:id/forward', url: () => `/api/admin/dmca/counter-notices/${AD_ID}/forward`, body: () => ({}) },
+  { route: 'POST /api/admin/dmca/counter-notices/:id/restore', url: () => `/api/admin/dmca/counter-notices/${AD_ID}/restore`, body: () => ({}) },
+  { route: 'POST /api/admin/dmca/counter-notices/:id/reject', url: () => `/api/admin/dmca/counter-notices/${AD_ID}/reject`, body: () => ({}) },
   // Scene venue lookup: manager-only
   { route: 'GET /api/scenes/:sceneId/venue', url: (f) => `/api/scenes/${f.scene.id}/venue` },
   // Open Mic (LIV-288): A cannot read or control B's Open Mic series, crew console, slots, timer, or messages
