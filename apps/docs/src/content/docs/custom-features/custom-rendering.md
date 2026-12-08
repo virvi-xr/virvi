@@ -11,7 +11,7 @@ Virvi draws every image, video screen, model and sound in the live preset for yo
 - **One placed copy:** set the instance's `customRendering` to `true` with `PUT /api/instances/:instanceId`. Virvi still draws the element's other copies.
 - **Everything:** `createVirvi({ customRendering: true })`. Virvi draws no images, screens, models or sounds at all.
 
-Only those four types are handed over. Widgets, ad spaces and giveaway kiosks behave as before.
+Only those four types are handed over. Widgets, ad spaces and reward kiosks behave as before.
 
 Turning `customRendering` off again gives the element back to Virvi: your code gets a delete, and Virvi draws it.
 

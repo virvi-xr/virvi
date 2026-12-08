@@ -287,7 +287,7 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
   return (
     <section className={card}>
       <h2 className="mb-1 text-lg font-semibold">Spaces</h2>
-      <p className="mb-3 text-sm text-gray-400">Visitors in these spaces see the drop (or claim it from a Drop Kiosk).</p>
+      <p className="mb-3 text-sm text-gray-400">Visitors in these spaces see the drop (or claim it from a Reward Kiosk).</p>
       {!scenes ? <Skeleton rows={1} className="h-10" /> : scenes.length === 0 ? (
         <p className="text-sm text-gray-500">You have no spaces yet.</p>
       ) : (

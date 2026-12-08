@@ -91,11 +91,11 @@ Virvi-built scenes get the card the next time they are redeployed. A scene you b
 
 When a visitor's item is sent, they also get a notice in the dashboard's bell if they use virvi.io with the same account. They can turn these off in **Settings → Notifications**, and **Delete my data** removes them.
 
-## Placing a giveaway kiosk
+## Placing a reward kiosk
 
-A **giveaway kiosk** is something visitors walk up to and click to open the giveaway card, like a booth at an event. In a scene with a kiosk, the card no longer appears by itself: it opens when a visitor clicks a kiosk, and they can close it again.
+A **reward kiosk** is something visitors walk up to and click to open the giveaway card, like a booth at an event. In a scene with a kiosk, the card no longer appears by itself: it opens when a visitor clicks a kiosk, and they can close it again.
 
-1. In the dashboard, open the scene, go to the **Kiosks** tab and choose **+ Add Giveaway kiosk**.
+1. In the dashboard, open the scene, go to the **Kiosks** tab and choose **+ Add Reward kiosk**.
 2. Under **Giveaway**, pick one of your giveaways. Picking it adds this scene to the giveaway's scenes, so you don't have to add it on the Drops page too.
 3. Choose how the item shows under **Show the item as**:
    - **Marketplace image:** the giveaway's first item, as the Decentraland Marketplace shows it.

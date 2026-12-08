@@ -99,7 +99,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-gray-400">
-            Wearable &amp; emote drops with dedicated minter wallets, presence timers, and in-world Drop Kiosks.
+            Wearable &amp; emote drops with dedicated minter wallets, presence timers, and in-world Reward Kiosks.
           </p>
           <PrimaryButton onClick={() => setShowCreate(!showCreate)}>
             <PlusIcon size={16} /> Create Drop
@@ -129,7 +129,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
       {!drops ? (
         error ? null : <Skeleton />
       ) : drops.length === 0 ? (
-        <EmptyState icon={<GiftIcon size={40} />} title="No drops yet" body="Create a drop, pick your wearables, and attach it to a Space, Drop Kiosk, or Event." />
+        <EmptyState icon={<GiftIcon size={40} />} title="No drops yet" body="Create a drop, pick your wearables, and attach it to a Space, Reward Kiosk, or Event." />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {drops.map((g) => {

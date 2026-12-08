@@ -119,7 +119,7 @@ export function studioNextSteps(input: {
         id: 'wearable-drop',
         eyebrow: 'Reward visitors',
         title: 'Run a Wearable Drop',
-        body: 'Distribute your wearable through an in-world claim kiosk, timed Drop, or event raffle with automatic claim tracking.',
+        body: 'Distribute your wearable through an in-world Reward kiosk, timed Drop, or event raffle with automatic claim tracking.',
         ctaLabel: 'Set up a Drop',
         ctaHref: '/drops',
       },

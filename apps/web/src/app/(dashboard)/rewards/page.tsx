@@ -200,7 +200,7 @@ function AllRewardsOverview({
               </div>
               {drops && <Badge tone="neutral">{drops.length}</Badge>}
             </div>
-            <p className="text-xs text-gray-400">Direct claim or in-world Drop Kiosk minting for wearables and emotes.</p>
+            <p className="text-xs text-gray-400">Direct claim or in-world Reward Kiosk minting for wearables and emotes.</p>
             {!drops ? (
               <Skeleton rows={2} className="h-10" />
             ) : drops.length === 0 ? (

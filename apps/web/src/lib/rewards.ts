@@ -30,7 +30,7 @@ export const REWARD_TYPES: readonly RewardTypeOption[] = [
     kind: 'drop',
     brand: 'Drop',
     title: 'Wearable Drop (Direct / Kiosk)',
-    description: 'Mint Decentraland wearables or emotes automatically from a dedicated drop wallet — direct claim or in-world Drop Kiosk.',
+    description: 'Mint Decentraland wearables or emotes automatically from a dedicated drop wallet — direct claim or in-world Reward Kiosk.',
     eligibility: ['Wallet required', 'Optional presence timer & claim cap', 'Attach to Spaces & Events'],
     ctaLabel: 'Create Drop',
   },

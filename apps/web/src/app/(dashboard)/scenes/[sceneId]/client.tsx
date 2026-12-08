@@ -170,7 +170,7 @@ const AD_SPACE_FORMATS: { value: AdFormats; label: string }[] = [
 ]
 
 const ELEMENT_TYPE_LABELS: Record<ElementType, string> = {
-  video: 'Video', image: 'Image', model: 'Model', sound: 'Sound', widget: 'Widget', ad_space: 'Ad space', claim_point: 'Drop kiosk',
+  video: 'Video', image: 'Image', model: 'Model', sound: 'Sound', widget: 'Widget', ad_space: 'Ad space', claim_point: 'Reward kiosk',
 }
 
 // ---------------------------------------------------------------------------
