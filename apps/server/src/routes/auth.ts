@@ -62,6 +62,8 @@ interface RegisterBody {
   fromAction?: string
   /** The Terms version the sign-up form showed, when its box was ticked */
   acceptTerms?: unknown
+  /** Optional preferred UI/email language (LIV-28) */
+  locale?: unknown
 }
 
 interface LoginBody {
@@ -231,6 +233,10 @@ export default async function authRoutes(app: FastifyInstance) {
       return reply.status(409).send({ error: 'Email already registered' })
     }
 
+    const initialLocale =
+      normalizeLocale(request.body?.locale) ??
+      normalizeLocale(typeof request.headers['accept-language'] === 'string' ? request.headers['accept-language'].split(',')[0]?.split(';')[0] : null)
+
     const passwordHash = await bcrypt.hash(password, 12)
 
     // A trial visitor's sign-up turns the same row into the account (it keeps everything); otherwise a new user
@@ -240,6 +246,9 @@ export default async function authRoutes(app: FastifyInstance) {
       // A concurrent sign-up may have converted the trial first: then this one is a sign-up without a trial
       user = await db.transaction(async (tx) => {
         const converted = await convertTrial(trialId, { email: cleanEmail, displayName: cleanName }, tx)
+        if (initialLocale) {
+          await tx.update(users).set({ locale: initialLocale }).where(eq(users.id, trialId))
+        }
         await tx.insert(userAuthMethods).values({ userId: trialId, type: 'email', identifier: cleanEmail, credentialHash: passwordHash })
         return converted
       }).catch((e) => {
@@ -258,7 +267,7 @@ export default async function authRoutes(app: FastifyInstance) {
       const role = await initialRoleForNewUser()
       try {
         user = await db.transaction(async (tx) => {
-          const [created] = await tx.insert(users).values({ displayName: cleanName, email: cleanEmail, role }).returning()
+          const [created] = await tx.insert(users).values({ displayName: cleanName, email: cleanEmail, role, locale: initialLocale }).returning()
           await tx.insert(userAuthMethods).values({
             userId: created.id,
             type: 'email',
@@ -1215,7 +1224,7 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.send({ message: 'If an account with that email exists, a reset link has been sent.' })
       }
 
-      const [owner] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, authMethod.userId)).limit(1)
+      const [owner] = await db.select({ suspendedAt: users.suspendedAt, locale: users.locale }).from(users).where(eq(users.id, authMethod.userId)).limit(1)
       if (!owner || owner.suspendedAt) {
         return reply.send({ message: 'If an account with that email exists, a reset link has been sent.' })
       }
@@ -1230,7 +1239,7 @@ export default async function authRoutes(app: FastifyInstance) {
         expiresAt,
       })
 
-      await sendPasswordResetEmail(cleanEmail, token)
+      await sendPasswordResetEmail(cleanEmail, token, owner.locale)
 
       return reply.send({
         message: 'If an account with that email exists, a reset link has been sent.',

@@ -245,10 +245,11 @@ export default async function organizationRoutes(app: FastifyInstance) {
         expiresAt,
       }).returning()
 
-      // Send invite email
+      // Send invite email (prefer invitee's saved locale if they already have an account, else inviter's)
       const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId))
-      const [inviter] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, request.user.id))
-      await sendOrgInviteEmail(rawEmail, org?.name || 'an organization', inviter?.displayName || 'Someone', token)
+      const [inviter] = await db.select({ displayName: users.displayName, locale: users.locale }).from(users).where(eq(users.id, request.user.id))
+      const [invitee] = await db.select({ locale: users.locale }).from(users).where(eq(users.email, rawEmail)).limit(1)
+      await sendOrgInviteEmail(rawEmail, org?.name || 'an organization', inviter?.displayName || 'Someone', token, invitee?.locale ?? inviter?.locale)
 
       return reply
         .header('Cache-Control', 'no-store')

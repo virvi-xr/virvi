@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer'
 import { config } from '../config.js'
+import { EMAIL_MESSAGES, interpolate, resolveEmailLocale, wrapEmailHtml } from './email-i18n.js'
 
 let transporter: ReturnType<typeof nodemailer.createTransport> | null = null
 
@@ -39,45 +40,84 @@ export async function sendEmail(to: string, subject: string, html: string) {
   return true
 }
 
-/** An invite to a Design Studio design (LIV-159); the link opens the invite page, which offers sign-up first. */
-export async function sendDesignInviteEmail(to: string, designName: string, inviterName: string, link: string) {
+export function buildDesignInviteEmail(designName: string, inviterName: string, link: string, locale?: string | null) {
   const safeLink = assertHttpLink(link)
-  return sendEmail(to, `${inviterName} invited you to ${designName} on Virvi`, `
-    <h2>You've been invited to a design</h2>
-    <p>${escapeHtml(inviterName)} invited you to join ${escapeHtml(designName)} in the Virvi Design Studio.</p>
-    <p><a href="${escapeHtml(safeLink)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Open the invite</a></p>
-    <p style="color:#666;font-size:12px">The invite expires in 14 days. If you don't have a Virvi account, you can make one first.</p>
+  const loc = resolveEmailLocale(locale)
+  const m = EMAIL_MESSAGES[loc]
+  const subject = interpolate(m.designInviteSubject, { inviterName, designName })
+  const body = interpolate(m.designInviteBody, {
+    inviterName: escapeHtml(inviterName),
+    designName: escapeHtml(designName),
+  })
+  const html = wrapEmailHtml(loc, `
+    <h2>${escapeHtml(m.designInviteHeading)}</h2>
+    <p>${body}</p>
+    <p><a href="${escapeHtml(safeLink)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(m.designInviteCta)}</a></p>
+    <p style="color:#666;font-size:12px">${escapeHtml(m.designInviteFooter)}</p>
   `)
+  return { locale: loc, subject, html }
 }
 
-export async function sendPasswordResetEmail(to: string, token: string) {
+/** An invite to a Design Studio design (LIV-159); the link opens the invite page, which offers sign-up first. */
+export async function sendDesignInviteEmail(to: string, designName: string, inviterName: string, link: string, locale?: string | null) {
+  const { subject, html } = buildDesignInviteEmail(designName, inviterName, link, locale)
+  return sendEmail(to, subject, html)
+}
+
+export function buildPasswordResetEmail(token: string, locale?: string | null) {
   const resetUrl = `${config.publicUrl}/auth/reset-password?token=${encodeURIComponent(token)}`
-  return sendEmail(to, 'Reset your Virvi password', `
-    <h2>Reset your password</h2>
-    <p>Click the link below to reset your password. This link expires in 1 hour.</p>
-    <p><a href="${escapeHtml(resetUrl)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Reset Password</a></p>
-    <p style="color:#666;font-size:12px">If you didn't request this, you can ignore this email.</p>
+  const loc = resolveEmailLocale(locale)
+  const m = EMAIL_MESSAGES[loc]
+  const html = wrapEmailHtml(loc, `
+    <h2>${escapeHtml(m.resetHeading)}</h2>
+    <p>${escapeHtml(m.resetBody)}</p>
+    <p><a href="${escapeHtml(resetUrl)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(m.resetCta)}</a></p>
+    <p style="color:#666;font-size:12px">${escapeHtml(m.resetFooter)}</p>
   `)
+  return { locale: loc, subject: m.resetSubject, html }
 }
 
-export async function sendOrgInviteEmail(to: string, orgName: string, inviterName: string, token: string) {
+export async function sendPasswordResetEmail(to: string, token: string, locale?: string | null) {
+  const { subject, html } = buildPasswordResetEmail(token, locale)
+  return sendEmail(to, subject, html)
+}
+
+export function buildOrgInviteEmail(orgName: string, inviterName: string, token: string, locale?: string | null) {
   const inviteUrl = `${config.publicUrl}/auth/invite?token=${encodeURIComponent(token)}`
-  return sendEmail(to, `You've been invited to ${orgName} on Virvi`, `
-    <h2>You've been invited to ${escapeHtml(orgName)}</h2>
-    <p>${escapeHtml(inviterName)} invited you to join their organization on Virvi.</p>
-    <p><a href="${escapeHtml(inviteUrl)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Accept Invite</a></p>
-    <p style="color:#666;font-size:12px">If you don't have a Virvi account, you'll be able to create one.</p>
+  const loc = resolveEmailLocale(locale)
+  const m = EMAIL_MESSAGES[loc]
+  const subject = interpolate(m.orgInviteSubject, { orgName })
+  const heading = interpolate(m.orgInviteHeading, { orgName: escapeHtml(orgName) })
+  const body = interpolate(m.orgInviteBody, { inviterName: escapeHtml(inviterName) })
+  const html = wrapEmailHtml(loc, `
+    <h2>${heading}</h2>
+    <p>${body}</p>
+    <p><a href="${escapeHtml(inviteUrl)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(m.orgInviteCta)}</a></p>
+    <p style="color:#666;font-size:12px">${escapeHtml(m.orgInviteFooter)}</p>
   `)
+  return { locale: loc, subject, html }
 }
 
+export async function sendOrgInviteEmail(to: string, orgName: string, inviterName: string, token: string, locale?: string | null) {
+  const { subject, html } = buildOrgInviteEmail(orgName, inviterName, token, locale)
+  return sendEmail(to, subject, html)
+}
+
+export function buildVerifyEmail(link: string, locale?: string | null) {
+  const safeLink = assertHttpLink(link)
+  const loc = resolveEmailLocale(locale)
+  const m = EMAIL_MESSAGES[loc]
+  const html = wrapEmailHtml(loc, `
+    <h2>${escapeHtml(m.verifyHeading)}</h2>
+    <p>${escapeHtml(m.verifyBody)}</p>
+    <p><a href="${escapeHtml(safeLink)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(m.verifyCta)}</a></p>
+    <p style="color:#666;font-size:12px">${escapeHtml(m.verifyFooter)}</p>
+  `)
+  return { locale: loc, subject: m.verifySubject, html }
+}
 
 /** Confirms an account's email address (LIV-161). */
-export async function sendVerifyEmail(to: string, link: string) {
-  const safeLink = assertHttpLink(link)
-  return sendEmail(to, 'Confirm your email for Virvi', `
-    <h2>Confirm your email</h2>
-    <p>Open the link below to confirm this is your email address for your Virvi account. The link works once and expires in 24 hours.</p>
-    <p><a href="${escapeHtml(safeLink)}" style="background:#3b82f6;color:white;padding:10px 20px;border-radius:8px;text-decoration:none;display:inline-block">Confirm my email</a></p>
-    <p style="color:#666;font-size:12px">If you didn't make a Virvi account, you can ignore this email.</p>
-  `)
+export async function sendVerifyEmail(to: string, link: string, locale?: string | null) {
+  const { subject, html } = buildVerifyEmail(link, locale)
+  return sendEmail(to, subject, html)
 }

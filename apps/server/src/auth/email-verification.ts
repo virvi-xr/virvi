@@ -33,9 +33,9 @@ async function createLink(userId: string, email: string, now: Date): Promise<str
   return token
 }
 
-async function mailLink(email: string, token: string): Promise<void> {
+async function mailLink(email: string, token: string, locale?: string | null): Promise<void> {
   try {
-    await sendVerifyEmail(norm(email), verifyLink(token))
+    await sendVerifyEmail(norm(email), verifyLink(token), locale)
   } catch (err) {
     console.error('[virvi-auth] verification email failed:', err instanceof Error ? err.message : err)
   }
@@ -43,7 +43,8 @@ async function mailLink(email: string, token: string): Promise<void> {
 
 /** Makes a link for the account's email and mails it (sign-up); a send failure is logged, never thrown. */
 export async function sendVerification(userId: string, email: string, now = new Date()): Promise<void> {
-  await mailLink(email, await createLink(userId, email, now))
+  const [u] = await db.select({ locale: users.locale }).from(users).where(eq(users.id, userId))
+  await mailLink(email, await createLink(userId, email, now), u?.locale)
 }
 
 export interface EmailStatus {
@@ -75,7 +76,7 @@ export async function emailStatus(userId: string, now = new Date()): Promise<Ema
 
 /** "Resend the link": at most once a minute and 5 a day (counting the sign-up email). */
 export async function resendVerification(userId: string, now = new Date()): Promise<EmailStatus> {
-  const [u] = await db.select({ email: users.email, at: users.emailVerifiedAt, isTrial: users.isTrial }).from(users).where(eq(users.id, userId))
+  const [u] = await db.select({ email: users.email, at: users.emailVerifiedAt, isTrial: users.isTrial, locale: users.locale }).from(users).where(eq(users.id, userId))
   if (!u?.email || u.isTrial) throw new EmailVerifyError(400, 'no_email', 'This account has no email address to confirm.')
   if (u.at) throw new EmailVerifyError(409, 'already_verified', 'Your email is already confirmed.')
   // One request at a time per account, so two quick clicks can't both pass the limits
@@ -90,7 +91,7 @@ export async function resendVerification(userId: string, now = new Date()): Prom
     }
     return createLink(userId, u.email!, now)
   }).then(async (token) => {
-    await mailLink(u.email!, token)
+    await mailLink(u.email!, token, u.locale)
     return emailStatus(userId, now)
   })
 }

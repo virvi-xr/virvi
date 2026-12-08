@@ -184,7 +184,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const register = async (email: string, password: string, displayName: string, fromAction?: string, acceptedTerms?: string) => {
-    const { res, carried } = await post('/api/auth/register', { email, password, displayName, ...(fromAction ? { fromAction } : {}), ...(acceptedTerms ? { acceptTerms: acceptedTerms } : {}) })
+    let locale: string | null = null
+    try { locale = localStorage.getItem('virvi.locale') } catch {}
+    const { res, carried } = await post('/api/auth/register', {
+      email,
+      password,
+      displayName,
+      ...(fromAction ? { fromAction } : {}),
+      ...(acceptedTerms ? { acceptTerms: acceptedTerms } : {}),
+      ...(locale ? { locale } : {}),
+    })
     if (!res.ok) throw new Error(await errorMessage(res, 'Registration failed'))
     return adopt(await res.json(), carried)
   }

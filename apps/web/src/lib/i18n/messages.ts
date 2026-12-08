@@ -105,6 +105,18 @@ export const EN_MESSAGES = {
   'signin.noAccount': 'No account?',
   'signin.register': 'Register',
   'signin.haveAccount': 'Have an account?',
+
+  // Public landing nav & footer
+  'landing.advertise': 'Advertise',
+  'landing.tryNow': 'Try now',
+  'landing.getStarted': 'Get started',
+  'landing.downloads': 'Downloads',
+  'landing.privacy': 'Privacy',
+  'landing.terms': 'Terms',
+  'landing.continuity': 'Continuity',
+  'landing.transparency': 'Transparency',
+  'landing.status': 'Status',
+  'landing.about': 'About',
 } as const
 
 export type MessageKey = keyof typeof EN_MESSAGES
@@ -203,6 +215,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': 'アカウントをお持ちでないですか？',
     'signin.register': '登録',
     'signin.haveAccount': 'すでにアカウントをお持ちですか？',
+
+    'landing.advertise': '広告を出す',
+    'landing.tryNow': '今すぐ試す',
+    'landing.getStarted': '始める',
+    'landing.downloads': 'ダウンロード',
+    'landing.privacy': 'プライバシー',
+    'landing.terms': '利用規約',
+    'landing.continuity': '継続性',
+    'landing.transparency': '透明性',
+    'landing.status': 'ステータス',
+    'landing.about': '概要',
   },
 
   es: {
@@ -295,6 +318,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': '¿No tienes cuenta?',
     'signin.register': 'Regístrate',
     'signin.haveAccount': '¿Ya tienes cuenta?',
+
+    'landing.advertise': 'Anunciarse',
+    'landing.tryNow': 'Probar ahora',
+    'landing.getStarted': 'Empezar',
+    'landing.downloads': 'Descargas',
+    'landing.privacy': 'Privacidad',
+    'landing.terms': 'Términos',
+    'landing.continuity': 'Continuidad',
+    'landing.transparency': 'Transparencia',
+    'landing.status': 'Estado',
+    'landing.about': 'Acerca de',
   },
 
   'pt-BR': {
@@ -387,6 +421,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': 'Sem conta?',
     'signin.register': 'Cadastre-se',
     'signin.haveAccount': 'Já tem conta?',
+
+    'landing.advertise': 'Anunciar',
+    'landing.tryNow': 'Testar agora',
+    'landing.getStarted': 'Começar',
+    'landing.downloads': 'Downloads',
+    'landing.privacy': 'Privacidade',
+    'landing.terms': 'Termos',
+    'landing.continuity': 'Continuidade',
+    'landing.transparency': 'Transparência',
+    'landing.status': 'Status',
+    'landing.about': 'Sobre',
   },
 
   ko: {
@@ -479,6 +524,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': '계정이 없으신가요?',
     'signin.register': '가입하기',
     'signin.haveAccount': '이미 계정이 있으신가요?',
+
+    'landing.advertise': '광고 문의',
+    'landing.tryNow': '지금 체험',
+    'landing.getStarted': '시작하기',
+    'landing.downloads': '다운로드',
+    'landing.privacy': '개인정보',
+    'landing.terms': '이용약관',
+    'landing.continuity': '연속성',
+    'landing.transparency': '투명성',
+    'landing.status': '상태',
+    'landing.about': '소개',
   },
 
   'zh-CN': {
@@ -571,6 +627,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': '还没有账号？',
     'signin.register': '立即注册',
     'signin.haveAccount': '已有账号？',
+
+    'landing.advertise': '投放广告',
+    'landing.tryNow': '立即试用',
+    'landing.getStarted': '开始使用',
+    'landing.downloads': '下载',
+    'landing.privacy': '隐私',
+    'landing.terms': '条款',
+    'landing.continuity': '连续性',
+    'landing.transparency': '透明度',
+    'landing.status': '状态',
+    'landing.about': '关于',
   },
 
   ru: {
@@ -663,6 +730,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': 'Нет аккаунта?',
     'signin.register': 'Регистрация',
     'signin.haveAccount': 'Уже есть аккаунт?',
+
+    'landing.advertise': 'Реклама',
+    'landing.tryNow': 'Попробовать',
+    'landing.getStarted': 'Начать',
+    'landing.downloads': 'Загрузки',
+    'landing.privacy': 'Приватность',
+    'landing.terms': 'Условия',
+    'landing.continuity': 'Непрерывность',
+    'landing.transparency': 'Прозрачность',
+    'landing.status': 'Статус',
+    'landing.about': 'О нас',
   },
 
   fr: {
@@ -755,6 +833,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': 'Pas encore de compte ?',
     'signin.register': 'S’inscrire',
     'signin.haveAccount': 'Déjà un compte ?',
+
+    'landing.advertise': 'Publicité',
+    'landing.tryNow': 'Essayer',
+    'landing.getStarted': 'Commencer',
+    'landing.downloads': 'Téléchargements',
+    'landing.privacy': 'Confidentialité',
+    'landing.terms': 'Conditions',
+    'landing.continuity': 'Continuité',
+    'landing.transparency': 'Transparence',
+    'landing.status': 'Statut',
+    'landing.about': 'À propos',
   },
 
   de: {
@@ -847,6 +936,17 @@ export const MESSAGES: Record<VirviLocale, MessageCatalog> = {
     'signin.noAccount': 'Noch kein Konto?',
     'signin.register': 'Registrieren',
     'signin.haveAccount': 'Schon ein Konto?',
+
+    'landing.advertise': 'Werben',
+    'landing.tryNow': 'Jetzt testen',
+    'landing.getStarted': 'Loslegen',
+    'landing.downloads': 'Downloads',
+    'landing.privacy': 'Datenschutz',
+    'landing.terms': 'AGB',
+    'landing.continuity': 'Kontinuität',
+    'landing.transparency': 'Transparenz',
+    'landing.status': 'Status',
+    'landing.about': 'Über uns',
   },
 }
 

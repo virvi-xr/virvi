@@ -86,7 +86,9 @@ async function nameOf(userId: string): Promise<string> {
 async function mailInvite(i: Invite, designName: string) {
   if (!i.email) return
   try {
-    await sendDesignInviteEmail(i.email, designName, await nameOf(i.invitedBy), inviteLink(i.token))
+    const [inviter] = await db.select({ displayName: users.displayName, locale: users.locale }).from(users).where(eq(users.id, i.invitedBy))
+    const [invitee] = await db.select({ locale: users.locale }).from(users).where(eq(users.email, i.email.trim().toLowerCase())).limit(1)
+    await sendDesignInviteEmail(i.email, designName, inviter?.displayName || 'Someone', inviteLink(i.token), invitee?.locale ?? inviter?.locale)
   } catch (err) {
     console.error('[virvi-studio] invite email failed:', err)
   }
