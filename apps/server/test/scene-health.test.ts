@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
-import { assetLibraryItems, dclWorldDestinations, sceneRoles } from '../src/db/schema.js'
-import { budgetFor, suggestionsFor } from '../src/scenes/health.js'
+import { assetLibraryItems, dclWorldDestinations, hyperfyWorlds, sceneRoles } from '../src/db/schema.js'
+import { budgetFor, platformBudgetFor, suggestionsFor } from '../src/scenes/health.js'
 import { measurementsSettled, setModelFetcher } from '../src/scenes/model-stats.js'
 import type { ModelNeed } from '../src/services/dcl/assemble.js'
 import { resetDb } from './helpers/db.js'
@@ -51,6 +51,27 @@ describe('scene budget', () => {
     expect(tips[0]).toMatch(/^Make "Castle" smaller \(60\.0 MB\)/)
     expect(tips[1]).toMatch(/over Decentraland's 50 MB limit for one file/)
   })
+
+  it('evaluates separate tighter budgets for Quest, Vision Pro, and Hyperfy (including texture memory)', () => {
+    const heavy: ModelNeed = {
+      ...need('Arena', 120_000, 35 * 1024 * 1024, 1),
+      textures: { count: 12, bytes: 80 * 1024 * 1024, maxPx: 2048 },
+    }
+    const quest = platformBudgetFor('quest', [heavy], 0, true)
+    const avp = platformBudgetFor('vision_pro', [heavy], 0, false)
+    const hyperfy = platformBudgetFor('hyperfy', [heavy], 0, false)
+
+    // Quest is over on triangles (120k > 100k), file size (35MB > 30MB), and texture memory (80MB > 64MB)
+    expect(quest.state).toBe('over')
+    expect(quest.connected).toBe(true)
+    expect(quest.metrics.find((m) => m.key === 'triangles')?.state).toBe('over')
+    expect(quest.metrics.find((m) => m.key === 'textureMemory')?.state).toBe('over')
+    expect(quest.suggestions.some((s) => s.includes('Meta Quest') && s.includes('texture memory'))).toBe(true)
+
+    // Vision Pro (200k tris, 50MB size, 128MB tex mem) and Hyperfy (250k tris) are still within budget
+    expect(avp.state).toBe('within')
+    expect(hyperfy.state).toBe('within')
+  })
 })
 
 describe('GET /api/scenes/:sceneId/health', () => {
@@ -89,11 +110,16 @@ describe('GET /api/scenes/:sceneId/health', () => {
     expect(body.suggestions[0]).toMatch(/lower-detail version of "Statue" \(4,000 triangles × 3 copies\)/)
 
     await db.insert(dclWorldDestinations).values({ sceneId: scene.id, ownerUserId: host.id, ownerWallet: '0xa', worldName: 'big.dcl.eth', base: '0,0', parcels: ['0,0', '0,1'], mode: 'virvi' } as never)
+    await db.insert(hyperfyWorlds).values({ sceneId: scene.id, ownerId: host.id, name: 'Club', kind: 'hosted', slug: 'club-health-test', keyHash: 'h', keyPrefix: 'vk_' } as never)
     body = (await get(host)).json()
     // 12,000 of 2 parcels' 20,000 triangles: within
     expect(body.targets).toEqual([expect.objectContaining({ name: 'big.dcl.eth', kind: 'world', parcels: 2, state: 'within' })])
     expect(body.state).toBe('within')
     expect(body.suggestions).toEqual([])
+    expect(body.platforms.map((p: any) => p.platform)).toEqual(['decentraland', 'hyperfy', 'quest', 'vision_pro'])
+    expect(body.platforms.find((p: any) => p.platform === 'decentraland')?.connected).toBe(true)
+    expect(body.platforms.find((p: any) => p.platform === 'hyperfy')?.connected).toBe(true)
+    expect(body.platforms.find((p: any) => p.platform === 'quest')?.connected).toBe(false)
 
     const editor = await createUser({ wallet: randomWallet() })
     const viewer = await createUser({ wallet: randomWallet() })

@@ -11,12 +11,16 @@ A **scene** is the top-level container for a virtual space. It represents one de
 
 ### Performance
 
-The scene's **Performance** tab compares the live preset with Decentraland's limits for each place the scene deploys to. If it isn't set up to deploy yet, it uses one parcel's limits. It shows:
+The scene's **Performance** tab compares the live preset against each platform's limits before you deploy — **Decentraland** (per deployment destination, or one parcel when none is connected), **Hyperfy (Web)**, **Meta Quest**, and **Apple Vision Pro**:
 
-- **Triangles:** 10,000 per parcel, counted for every placed copy. A scene over this still deploys, but may run slowly for visitors.
-- **Entities:** 200 per parcel, less 20 that Virvi's runtime needs. Every placed model copy counts, and so do picture frames (4 to 8 per framed copy). Decentraland refuses a deploy over this.
-- **File size:** 15 MB per parcel in Genesis City. A World's storage belongs to its owner's wallet, so there's no fixed figure; it's checked when you deploy.
-- **Textures:** 10 for one parcel, growing with the parcels (log₂(parcels + 1) × 10). Each texture counts once, however many copies use it. Decentraland warns over this but still takes the deploy.
+- **Decentraland** (parcel-scaled):
+  - **Triangles:** 10,000 per parcel, counted for every placed copy. A scene over this still deploys, but may run slowly for visitors.
+  - **Entities:** 200 per parcel, less 20 that Virvi's runtime needs. Every placed model copy counts, and so do picture frames (4 to 8 per framed copy). Decentraland refuses a deploy over this.
+  - **File size:** 15 MB per parcel in Genesis City. A World's storage belongs to its owner's wallet, so there's no fixed figure; it's checked when you deploy.
+  - **Textures:** 10 for one parcel, growing with the parcels (log₂(parcels + 1) × 10). Each texture counts once, however many copies use it. Decentraland warns over this but still takes the deploy.
+- **Meta Quest (standalone VR):** tighter mobile GPU and VRAM limits — 100,000 triangles, 150 entities, 30 MB total file size, 64 MB GPU texture memory, and 24 textures (recommended 1024 px max).
+- **Apple Vision Pro (spatial):** 200,000 triangles, 250 entities, 50 MB total file size, 128 MB GPU texture memory, and 36 textures.
+- **Hyperfy (Web):** 250,000 triangles, 400 entities, 50 MB total file size, 128 MB GPU texture memory, and 40 textures.
 
 Each one reads within budget, close (80% or more), or over. The tab lists the models with the most triangles and the largest files, and suggests what to change, such as a lower-detail model or smaller textures. It also shows roughly how much graphics memory the textures take, and which models use the most. A texture over 1024 px gets a suggestion to resize it, since Decentraland recommends 1024 px or smaller.
 
