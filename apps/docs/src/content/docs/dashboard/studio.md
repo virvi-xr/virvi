@@ -40,4 +40,13 @@ Virvi supports Design Studio **gift codes** for promos, events, and partner gran
 
 ## Direct links
 
-`/scenes` opens your **Spaces**, `/studio` opens **All designs**, and `/studio?kind=wearable`, `emote`, `building`, or `decor` opens that category directly.
+`/scenes` opens your **Spaces**, `/studio` opens **All designs**, `/studio?kind=wearable`, `emote`, `building`, or `decor` opens that category directly, and `/studio/creator` opens **Studio Creator**.
+
+## Studio Creator
+
+The **Creator** tab (`/studio/creator`) generates event flyers, Decentraland event posters, What's on share cards, scene thumbnails, BEAT artwork, stream slates, and billboards from presets that automatically pull details from your Virvi events and scenes:
+
+- **Auto-filled details:** Pick any Virvi event or scene to populate the title, timezone-formatted date/time, location, and host without retyping.
+- **Typeset & editable copy:** Virvi typesets all headlines, dates, and credits cleanly on top of your chosen style (`Neon club`, `Gallery`, `Festival`, `Minimal`, `Pixel`, or `Match my scene`) or optional Media Library background artwork so typography, colors, and wording stay editable.
+- **Right size, right place:** Save all 3 flyer sizes (Square 1080×1080, Portrait 1080×1350, Story 1080×1920), export Decentraland event posters automatically compressed under 500 KB, apply a 16:9 thumbnail to your scene in one click, or assign a "Starting soon" slate directly as a video screen's off-image.
+- **Provenance & accessibility:** Every saved asset lands in your Media Library tagged with AI/Studio Creator provenance metadata, prompt details, dimensions, and accessible alt text carrying the event details.

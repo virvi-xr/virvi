@@ -32,15 +32,16 @@ export const designChoice = (d: Pick<StudioDesign, 'kind' | 'sceneShape'>): Desi
 /** What a design is called on its card: Wearable, Emote, Building or Decor. */
 export const designKindLabel = (d: Pick<StudioDesign, 'kind' | 'sceneShape'>) => choiceLabel(designChoice(d))
 
-/** Design Studio's tabs (LIV-200, LIV-260): All designs and one per design choice. */
+/** Design Studio's tabs (LIV-200, LIV-260, LIV-255): All designs, each design choice, and Creator graphics presets. */
 export type DesignTab = DesignChoice | 'all'
-export type StudioTab = DesignTab
+export type StudioTab = DesignTab | 'creator'
 export const STUDIO_TABS: { tab: StudioTab; label: string; href: string }[] = [
   { tab: 'all', label: 'All designs', href: '/studio' },
   { tab: 'wearable', label: 'Wearables', href: '/studio?kind=wearable' },
   { tab: 'emote', label: 'Emotes', href: '/studio?kind=emote' },
   { tab: 'building', label: 'Buildings', href: '/studio?kind=building' },
   { tab: 'decor', label: 'Decor', href: '/studio?kind=decor' },
+  { tab: 'creator', label: 'Creator', href: '/studio/creator' },
 ]
 /** The tabs to show: Design Studio's tabs where the Design Studio is on. */
 export const visibleStudioTabs = (designs: boolean) => (designs ? STUDIO_TABS : [])

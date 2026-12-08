@@ -664,8 +664,12 @@ function useRealApi() {
 
     // Media
     getMedia: () => apiFetch<{ assets: any[] }>('/api/media'),
-    uploadMedia: (filename: string, contentType: string, data: string) =>
-      apiFetch<{ asset: any }>('/api/media/upload', { method: 'POST', userAction: true, body: JSON.stringify({ filename, contentType, data }) }),
+    uploadMedia: (filename: string, contentType: string, data: string, metadata?: Record<string, unknown>) =>
+      apiFetch<{ asset: any }>('/api/media/upload', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(metadata ? { filename, contentType, data, metadata } : { filename, contentType, data }),
+      }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
     /** Discover (LIV-90): events on other platforms, and the calendars behind them. */

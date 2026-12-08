@@ -15,6 +15,34 @@ export { USE_ASSET_LIBRARY }
 const storage = createStorage()
 const MAX_UPLOAD_BASE64_LEN = Math.ceil((VIDEO_MAX_BYTES * 4) / 3) + 16
 
+/** Whitelist optional client provenance & accessibility metadata (LIV-255 Studio Creator). */
+function sanitizeUploadMetadata(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const src = raw as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  const strField = (k: string, max: number) => {
+    const v = src[k]
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim().slice(0, max)
+  }
+  const intField = (k: string, min: number, max: number) => {
+    const v = Number(src[k])
+    if (Number.isInteger(v) && v >= min && v <= max) out[k] = v
+  }
+  strField('source', 60)
+  strField('preset', 60)
+  strField('sizeId', 60)
+  strField('style', 60)
+  strField('prompt', 500)
+  strField('model', 120)
+  strField('altText', 400)
+  if (typeof src.aiGenerated === 'boolean') out.aiGenerated = src.aiGenerated
+  intField('width', 1, 8192)
+  intField('height', 1, 8192)
+  if (typeof src.eventId === 'string' && isUuid(src.eventId)) out.eventId = src.eventId
+  if (typeof src.sceneId === 'string' && isUuid(src.sceneId)) out.sceneId = src.sceneId
+  return Object.keys(out).length ? out : undefined
+}
+
 export default async function mediaRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('onSend', async (_request, reply, payload) => {
@@ -25,11 +53,11 @@ export default async function mediaRoutes(app: FastifyInstance) {
   // POST /api/media/upload — Upload a file
   // Accepts multipart/form-data with a 'file' field
   // For simplicity in MVP, accept base64-encoded file in JSON body
-  app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown } }>(
+  app.post<{ Body: { filename?: unknown; contentType?: unknown; data?: unknown; metadata?: unknown } }>(
     '/api/media/upload',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const { filename, contentType, data } = request.body ?? {}
+      const { filename, contentType, data, metadata } = request.body ?? {}
       if (typeof filename !== 'string' || !filename || typeof contentType !== 'string' || !contentType || typeof data !== 'string' || !data) {
         return reply.status(400).send({ error: 'filename, contentType, and data (base64) are required' })
       }
@@ -41,7 +69,12 @@ export default async function mediaRoutes(app: FastifyInstance) {
       }
 
       try {
-        const asset = await storeMedia(request.user.id, { filename, contentType, data: Buffer.from(data, 'base64') })
+        const asset = await storeMedia(request.user.id, {
+          filename,
+          contentType,
+          data: Buffer.from(data, 'base64'),
+          metadata: sanitizeUploadMetadata(metadata),
+        })
         return reply.status(201).send({ asset })
       } catch (e) {
         if (e instanceof StoreMediaError) return reply.status(e.status).send(e.body)

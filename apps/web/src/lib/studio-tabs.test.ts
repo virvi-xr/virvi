@@ -40,11 +40,11 @@ describe('the Studio tabs', () => {
     expect(designTabNoun('building')).toBe('buildings')
     expect(designTabNoun('all')).toBe('designs')
   })
-  it('lists All designs first followed by each design choice; empty where the Design Studio is off', () => {
-    expect(STUDIO_TABS.map((t) => t.label)).toEqual(['All designs', 'Wearables', 'Emotes', 'Buildings', 'Decor'])
-    expect(STUDIO_TABS.map((t) => t.href)).toEqual(['/studio', '/studio?kind=wearable', '/studio?kind=emote', '/studio?kind=building', '/studio?kind=decor'])
+  it('lists All designs first followed by each design choice and Creator; empty where the Design Studio is off', () => {
+    expect(STUDIO_TABS.map((t) => t.label)).toEqual(['All designs', 'Wearables', 'Emotes', 'Buildings', 'Decor', 'Creator'])
+    expect(STUDIO_TABS.map((t) => t.href)).toEqual(['/studio', '/studio?kind=wearable', '/studio?kind=emote', '/studio?kind=building', '/studio?kind=decor', '/studio/creator'])
     expect(visibleStudioTabs(false)).toEqual([])
-    expect(visibleStudioTabs(true)).toHaveLength(5)
+    expect(visibleStudioTabs(true)).toHaveLength(6)
   })
 })
 

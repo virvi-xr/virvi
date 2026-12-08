@@ -99,10 +99,14 @@ async function withDuration(metadata: unknown, buffer: Buffer): Promise<Record<s
 /** Classify, quota-check (against ownerId), upload and record a media file. Throws StoreMediaError for refusals. */
 export async function storeMedia(
   ownerId: string,
-  file: { filename: string; contentType: string; data: Buffer },
+  file: { filename: string; contentType: string; data: Buffer; metadata?: Record<string, unknown> },
   opts: { quotaMessage?: string; quotaStatus?: number } = {},
 ): Promise<MediaRow> {
-  const reserved = await reserveMedia(ownerId, { filename: file.filename, contentType: file.contentType, sizeBytes: file.data.length }, opts)
+  const reserved = await reserveMedia(
+    ownerId,
+    { filename: file.filename, contentType: file.contentType, sizeBytes: file.data.length, metadata: file.metadata },
+    opts,
+  )
   try {
     return await fillMedia(reserved.id, file.data)
   } catch (err) {
