@@ -98,10 +98,19 @@ Each ad space's panel on the scene page shows **What this space delivered**: per
 
 ## House ads and partner ads
 
-- **Partner ads** run only on the spaces an admin places them on.
-- **House ads** are Virvi's own. They fill any space with no partner ad.
+- **Partner ads** run on the spaces they are placed on and always take priority over house ads.
+- **House ads** are Virvi's own promotions. They fill opted-in spaces whenever no paid partner campaign is running.
 
-House ads pay owners nothing. For now, owners are paid for partner ads manually, using the per-space numbers in the report.
+### House-ad earnings and opt-in
+
+Scene owners earn a **reduced house rate** on verified level-2 (**on screen**) house-ad views counted by the same measurement pipeline as paid campaigns:
+
+- **Rate:** A configured share (default 35%) of the trailing network average paid owner rate, or an interim floor rate before enough paid campaign data exists. The house rate is always strictly lower than the paid owner rate, and past daily accruals are never retroactively recalculated when rates change.
+- **Caps & budget:** Earnings are subject to a per-scene monthly cap and a network-wide monthly house-ad budget. If Virvi's monthly house budget is reached, house ads continue keeping opted-in spaces filled and resume accruing earnings at the start of the next month.
+- **Quality & abuse protection:** Spaces must be visible and enabled, and scenes must reach a minimum daily distinct verified wallet count to earn. Unusual wallet-hopping patterns across many scenes in a single day are automatically held for admin review.
+- **Opt-in control:** Every ad space includes a **Show Virvi house ads when no paid ad is available** checkbox under **Who can advertise here**. Uncheck it to leave the space blank (or on its fallback image) when no paid campaign is running.
+
+You can see your current house-ad rate, accrued unpaid balance, monthly cap, and budget status right inside **What this space delivered** on each ad space.
 
 ## Who can advertise here
 

@@ -52,11 +52,26 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
       <div className="flex flex-col gap-1">
         <span className="text-xs text-gray-500">Who can advertise here</span>
         <select aria-label="Who can advertise here" value={space?.content ?? 'family'} disabled={!space || busy}
-          onChange={(e) => run(() => api.setAdSpaceContent(elementId, e.target.value as AdContent))}
+          onChange={(e) => run(() => api.setAdSpaceContent(elementId, e.target.value as AdContent, space?.allowHouseAds))}
           className="w-full max-w-md rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800 disabled:opacity-50">
           {CONTENT_OPTIONS.map((c) => <option key={c} value={c}>{contentLabel(c)}</option>)}
         </select>
       </div>
+      <label className="flex items-start gap-2.5 text-xs text-gray-300">
+        <input
+          type="checkbox"
+          checked={space?.allowHouseAds ?? true}
+          disabled={!space || busy}
+          onChange={(e) => space && run(() => api.setAdSpaceContent(elementId, space.content, e.target.checked))}
+          className="mt-0.5 rounded border-gray-700 bg-gray-900 accent-blue-500 disabled:opacity-50"
+        />
+        <span>
+          <span className="font-medium text-gray-200">Show Virvi house ads when no paid ad is available</span>
+          <span className="mt-0.5 block text-gray-500">
+            Paid campaigns always take priority. When none are running, Virvi house ads fill this space and earn a reduced rate per 1,000 verified on-screen views. Uncheck to opt out.
+          </span>
+        </span>
+      </label>
       <p className="text-xs text-gray-500">Every ad is reviewed by Virvi before it can show anywhere.</p>
       {error && <p className="text-xs text-red-400">{error}</p>}
       {space?.content === 'approve' && (

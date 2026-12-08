@@ -10,6 +10,7 @@ import { adReport } from '../ads/report.js'
 import { recordReview, resetReview } from '../ads/review.js'
 import { spaceContentFor } from '../ads/content.js'
 import { computeAdPricingOverview, recordAdPricingSnapshot, saveAdPricingConfig } from '../ads/pricing.js'
+import { getAdminHouseEarnings, reviewFlaggedHouseEarning, settleHouseEarningsForDay } from '../ads/house-earnings.js'
 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -104,6 +105,33 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
     const pricing = await computeAdPricingOverview()
     const snapshot = await recordAdPricingSnapshot(pricing, request.user.id, reason)
     return reply.status(201).send({ snapshot, pricing: { ...pricing, snapshots: [snapshot, ...pricing.snapshots.slice(0, 9)] } })
+  })
+
+  // House-ad spend, budget tracking, settlement trigger, and flagged-earnings review (LIV-62)
+  app.get('/api/admin/ads/house-earnings', async (_request, reply) => {
+    return reply.send({ house: await getAdminHouseEarnings() })
+  })
+
+  app.post<{ Body: { day?: unknown } }>('/api/admin/ads/house-earnings/settle', async (request, reply) => {
+    const rawDay = request.body?.day
+    const day =
+      typeof rawDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawDay)
+        ? rawDay
+        : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const settlement = await settleHouseEarningsForDay(day)
+    return reply.send({ settlement, house: await getAdminHouseEarnings() })
+  })
+
+  app.post<{ Params: { id: string }; Body: { decision?: unknown } }>('/api/admin/ads/house-earnings/:id/review', async (request, reply) => {
+    const id = Number(request.params.id)
+    if (!Number.isInteger(id) || id <= 0) return reply.status(404).send({ error: 'Earning row not found' })
+    const decision = request.body?.decision
+    if (decision !== 'approve' && decision !== 'reject') {
+      return reply.status(400).send({ error: 'decision_must_be_approve_or_reject' })
+    }
+    const row = await reviewFlaggedHouseEarning(id, decision, request.user.id)
+    if (!row) return reply.status(404).send({ error: 'Earning row not found' })
+    return reply.send({ row })
   })
 
   // Registered before the :id routes; the static segment wins either way

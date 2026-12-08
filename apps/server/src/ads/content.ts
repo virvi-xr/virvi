@@ -34,3 +34,22 @@ export async function spaceContentFor(elementIds: string[]): Promise<Map<string,
   }
   return out
 }
+
+/** Whether each element allows house-ad fallback when no paid campaign is eligible (default true; LIV-62). */
+export async function spaceHouseAllowedFor(elementIds: string[]): Promise<Map<string, boolean>> {
+  const out = new Map<string, boolean>()
+  if (!elementIds.length) return out
+  const els = await db
+    .select({ id: sceneElements.id, clonedFromId: sceneElements.clonedFromId })
+    .from(sceneElements)
+    .where(inArray(sceneElements.id, elementIds))
+  const lookup = new Set<string>(elementIds)
+  for (const el of els) if (el.clonedFromId) lookup.add(el.clonedFromId)
+  const rows = await db.select().from(adSpaceSettings).where(inArray(adSpaceSettings.elementId, [...lookup]))
+  const settings = new Map(rows.map((r) => [r.elementId, r.allowHouseAds]))
+  for (const id of elementIds) {
+    const clonedFrom = els.find((e) => e.id === id)?.clonedFromId
+    out.set(id, settings.get(id) ?? (clonedFrom ? settings.get(clonedFrom) : undefined) ?? true)
+  }
+  return out
+}

@@ -4,7 +4,7 @@ import { ads, adCreatives, adPlacements, adSpaceApprovals, sceneElements } from 
 import { VideoSourceType, AD_SHAPES, AD_CONTENT_DEFAULT } from '@virvixr/shared'
 import type { AdItem, AdServeResponse, AdShape, AdFormats } from '@virvixr/shared'
 import { isUnderActiveBooking } from './booking.js'
-import { adAllowed, spaceContentFor } from './content.js'
+import { adAllowed, spaceContentFor, spaceHouseAllowedFor } from './content.js'
 
 export type Space = { shape: AdShape; formats: AdFormats }
 
@@ -46,7 +46,10 @@ export async function selectAdsForElements(
     if (el.clonedFromId) lookupIds.add(el.clonedFromId)
   }
   const placements = await db.select().from(adPlacements).where(inArray(adPlacements.elementId, [...lookupIds]))
-  const contentByElement = await spaceContentFor([...spaces.keys()])
+  const [contentByElement, houseAllowedByElement] = await Promise.all([
+    spaceContentFor([...spaces.keys()]),
+    spaceHouseAllowedFor([...spaces.keys()]),
+  ])
   const approvals = await db.select().from(adSpaceApprovals).where(inArray(adSpaceApprovals.elementId, [...lookupIds]))
   const decisionFor = (elementId: string, adId: string) =>
     approvals.find((a) => a.elementId === elementId && a.adId === adId)?.decision ?? null
@@ -93,7 +96,8 @@ export async function selectAdsForElements(
       placements.filter((p) => p.elementId === el.id || p.elementId === el.clonedFromId).map((p) => p.adId),
     )
     const partner = fits.filter((r) => r.adKind === 'partner' && placed.has(r.adId))
-    const chosen = partner.length ? partner : fits.filter((r) => r.adKind === 'house')
+    const allowHouse = houseAllowedByElement.get(id) !== false
+    const chosen = partner.length ? partner : allowHouse ? fits.filter((r) => r.adKind === 'house') : []
     const items: AdItem[] = chosen.map((r) => ({
       adId: r.adId,
       creativeId: r.creativeId,

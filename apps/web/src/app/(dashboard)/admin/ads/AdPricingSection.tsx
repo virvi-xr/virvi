@@ -211,6 +211,79 @@ export function AdPricingSection() {
           </label>
         </div>
 
+        {/* House-ad rate, budget caps, and abuse thresholds (LIV-62) */}
+        <div className="border-t border-gray-800 pt-3">
+          <p className="mb-2 text-xs font-medium text-gray-300">House-ad payout rate, budget caps &amp; anti-abuse limits</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <label className="block text-xs text-gray-400">
+              House Share (% of paid)
+              <input
+                type="number"
+                min="5"
+                max="75"
+                value={draft.houseSharePct}
+                onChange={(e) => setDraft({ ...draft, houseSharePct: Number(e.target.value) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs text-gray-400">
+              Interim House CPM ($)
+              <input
+                type="number"
+                step="0.25"
+                min="0.25"
+                value={(draft.houseInterimFloorCpmCents / 100).toFixed(2)}
+                onChange={(e) => setDraft({ ...draft, houseInterimFloorCpmCents: Math.max(25, Math.round(Number(e.target.value) * 100)) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs text-gray-400">
+              Monthly Budget ($)
+              <input
+                type="number"
+                step="50"
+                min="0"
+                value={(draft.houseMonthlyNetworkBudgetCents / 100).toFixed(0)}
+                onChange={(e) => setDraft({ ...draft, houseMonthlyNetworkBudgetCents: Math.max(0, Math.round(Number(e.target.value) * 100)) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs text-gray-400">
+              Per-Scene Cap ($/mo)
+              <input
+                type="number"
+                step="10"
+                min="0"
+                value={(draft.houseMonthlySceneCapCents / 100).toFixed(0)}
+                onChange={(e) => setDraft({ ...draft, houseMonthlySceneCapCents: Math.max(0, Math.round(Number(e.target.value) * 100)) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs text-gray-400">
+              Min Wallets / Day
+              <input
+                type="number"
+                min="1"
+                max="500"
+                value={draft.houseMinDistinctWalletsPerDay}
+                onChange={(e) => setDraft({ ...draft, houseMinDistinctWalletsPerDay: Number(e.target.value) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+            <label className="block text-xs text-gray-400">
+              Hop Flag (scenes/day)
+              <input
+                type="number"
+                min="2"
+                max="100"
+                value={draft.houseMaxScenesPerWalletPerDay}
+                onChange={(e) => setDraft({ ...draft, houseMaxScenesPerWalletPerDay: Number(e.target.value) })}
+                className="mt-1 w-full rounded border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-sm text-white"
+              />
+            </label>
+          </div>
+        </div>
+
         {/* Venue Network Rates + Optional Overrides */}
         <div>
           <p className="mb-2 text-xs font-medium text-gray-300">Network CPM by venue type (optional manual override)</p>

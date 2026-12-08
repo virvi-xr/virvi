@@ -195,5 +195,7 @@ export interface OwnerAdCandidate {
 export interface OwnerAdSpace {
   elementId: string
   content: AdContent
+  /** Whether this space shows Virvi house ads when no paid campaign is eligible (default true; LIV-62). */
+  allowHouseAds: boolean
   ads: OwnerAdCandidate[]
 }

@@ -59,6 +59,18 @@ export interface AdPricingConfig {
   payoutMinCents: number
   /** Holding period after campaign delivery before owner earnings settle (days). */
   payoutHoldDays: number
+  /** Share of the network average paid owner rate paid for house ads (%, strictly < 100; LIV-62). */
+  houseSharePct: number
+  /** Admin-set interim house-ad owner rate (USD cents / 1,000 verified on-screen views) before network avg exists (LIV-62). */
+  houseInterimFloorCpmCents: number
+  /** Network-wide monthly house-ad budget cap (USD cents; LIV-62). */
+  houseMonthlyNetworkBudgetCents: number
+  /** Per-scene monthly house-ad earnings cap (USD cents; LIV-62). */
+  houseMonthlySceneCapCents: number
+  /** Minimum distinct verified wallets per scene per UTC day before house views accrue earnings (LIV-62). */
+  houseMinDistinctWalletsPerDay: number
+  /** Wallets appearing in at least this many scenes in one UTC day flag house views for manual review (LIV-62). */
+  houseMaxScenesPerWalletPerDay: number
   /** Per-venue-type network CPM multipliers in basis points (10000 = 1.00x). */
   venueMultipliersBps: Record<AdVenueType, number>
   /** Optional admin manual network CPM override per venue type (USD cents). */
@@ -79,6 +91,12 @@ export const DEFAULT_AD_PRICING_CONFIG: AdPricingConfig = {
   networkAvgMinCampaigns: 3,
   payoutMinCents: 2500, // $25.00 payout minimum
   payoutHoldDays: 14, // 14-day settlement hold
+  houseSharePct: 35, // 35% of network average paid owner rate
+  houseInterimFloorCpmCents: 250, // $2.50 / 1,000 verified on-screen views until network avg is calculable
+  houseMonthlyNetworkBudgetCents: 50_000, // $500/mo launch network budget cap
+  houseMonthlySceneCapCents: 5_000, // $50/mo per-scene cap
+  houseMinDistinctWalletsPerDay: 5, // >= 5 distinct verified wallets/scene/day
+  houseMaxScenesPerWalletPerDay: 15, // flag hopping wallets across >= 15 scenes/day
   venueMultipliersBps: {
     nightclub: 12000,
     festival: 13000,
@@ -187,4 +205,59 @@ export interface PublicAdPricingSummary {
   payoutMinCents: number
   payoutHoldDays: number
   venueRates: VenueNetworkRate[]
+}
+
+export type HouseEarningStatus = 'accrued' | 'held_review' | 'budget_exhausted' | 'paid'
+export type HouseRateSource = 'network_average' | 'interim_floor'
+
+export interface HouseAdRateInfo {
+  rateCpmCents: number
+  source: HouseRateSource
+  houseSharePct: number
+  networkOwnerRateCpmCents: number
+  networkBudgetCents: number
+  networkSpentThisMonthCents: number
+  networkBudgetExhausted: boolean
+  sceneMonthlyCapCents: number
+  month: string
+}
+
+export interface HouseEarningRow {
+  id: number
+  day: string
+  sceneId: string
+  sceneName: string
+  elementId: string
+  elementName: string
+  verifiedOnScreenViews: number
+  distinctWallets: number
+  rateCpmCents: number
+  rateSource: HouseRateSource
+  earnedCents: number
+  status: HouseEarningStatus
+  flagReason: string | null
+}
+
+export interface OwnerHouseEarningsSummary {
+  rate: HouseAdRateInfo
+  accruedUnpaidCents: number
+  heldForReviewCents: number
+  paidCents: number
+  monthEarnedCents: number
+  totalHouseViews: number
+  rows: HouseEarningRow[]
+}
+
+export interface AdminHouseEarningsOverview {
+  rate: HouseAdRateInfo
+  byScene: Array<{
+    sceneId: string
+    sceneName: string
+    monthViews: number
+    monthEarnedCents: number
+    heldCents: number
+    capCents: number
+  }>
+  flagged: HouseEarningRow[]
+  recent: HouseEarningRow[]
 }

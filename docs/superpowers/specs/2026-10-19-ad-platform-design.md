@@ -190,7 +190,7 @@ The owner approved this path from the mockup.
 
 These come from the risk review. The owner agreed they belong in the design.
 
-- **House ads.** VLM's own promotions and partners' events fill any rotation with no paid campaign, so a new space is never empty. House ads pay owners nothing.
+- **House ads (updated in LIV-62).** Virvi's own promotions fill opted-in spaces (`ad_space_settings.allow_house_ads = true`, default on) whenever no paid campaign is available; paid campaigns always win fill order. House ads earn owners a reduced rate strictly below the paid owner rate (`houseSharePct`% of the LIV-63 network average paid owner rate, or `houseInterimFloorCpmCents` before minimum paid data exists), counted via the exact same verified level-2 (`on_screen`) counting code as partner ads. Earnings accrue into immutable daily ledger rows (`ad_house_earnings`) bounded by a per-scene monthly cap, a network-wide monthly house budget (when exhausted, house ads still show in opted-in spaces without accruing until the next month), a minimum daily distinct-wallet threshold, and wallet-hopping abuse review (`held_review`).
 - **Counting views honestly:**
   - Only **verified-wallet** players count toward paid numbers.
   - Each wallet counts **once per ad per day** at each level.

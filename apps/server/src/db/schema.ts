@@ -2409,13 +2409,43 @@ export const adReviews = pgTable(
   }),
 )
 
-/** Owner content setting per ad space ('family' | 'all' | 'approve'); no row means the default. */
+/** Owner content setting per ad space ('family' | 'all' | 'approve') & house-ad opt-in; no row means defaults. */
 export const adSpaceSettings = pgTable('ad_space_settings', {
   elementId: uuid('element_id').primaryKey().references(() => sceneElements.id, { onDelete: 'cascade' }),
   content: text('content').$type<'family' | 'all' | 'approve'>().notNull(),
+  allowHouseAds: boolean('allow_house_ads').notNull().default(true),
   updatedBy: uuid('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/** Per-owner, per-space daily accrued house-ad earnings ledger (LIV-62). */
+export const adHouseEarnings = pgTable(
+  'ad_house_earnings',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    day: date('day', { mode: 'string' }).notNull(),
+    sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+    elementId: uuid('element_id').notNull(),
+    ownerUserId: uuid('owner_user_id').references(() => users.id, { onDelete: 'set null' }),
+    organizationId: uuid('organization_id').references(() => organizations.id, { onDelete: 'set null' }),
+    verifiedOnScreenViews: integer('verified_on_screen_views').notNull().default(0),
+    distinctWallets: integer('distinct_wallets').notNull().default(0),
+    /** Rate snapshot in effect on `day` (USD cents per 1,000 verified on-screen views); never recalculated retroactively. */
+    rateCpmCents: integer('rate_cpm_cents').notNull(),
+    rateSource: text('rate_source').$type<'network_average' | 'interim_floor'>().notNull(),
+    earnedCents: integer('earned_cents').notNull().default(0),
+    status: text('status').$type<'accrued' | 'held_review' | 'budget_exhausted' | 'paid'>().notNull().default('accrued'),
+    flagReason: text('flag_reason'),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    onePerDaySpace: uniqueIndex('ad_house_earnings_day_element_idx').on(t.day, t.elementId),
+    byOwnerDay: index('ad_house_earnings_owner_day_idx').on(t.ownerUserId, t.day),
+    bySceneDay: index('ad_house_earnings_scene_day_idx').on(t.sceneId, t.day),
+  }),
+)
 
 /** Singleton ad pricing configuration & admin overrides (LIV-63). */
 export const adPricingSettings = pgTable('ad_pricing_settings', {

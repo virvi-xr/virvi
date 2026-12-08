@@ -9,6 +9,7 @@ import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { spaceFor } from '../ads/select.js'
 import { adSpaceReport } from '../ads/report.js'
+import { getOwnerHouseEarnings } from '../ads/house-earnings.js'
 import type { Space } from '../ads/select.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -86,11 +87,21 @@ export default async function adSpacesRoutes(app: FastifyInstance) {
       }
       c.creatives.push({ id: r.creativeId, kind: r.kind, url: r.url })
     }
-    return { elementId: originalId, content: setting?.content ?? AD_CONTENT_DEFAULT, ads: [...byAd.values()] }
+    return {
+      elementId: originalId,
+      content: setting?.content ?? AD_CONTENT_DEFAULT,
+      allowHouseAds: setting?.allowHouseAds ?? true,
+      ads: [...byAd.values()],
+    }
   }
 
   const fail = (reply: { status: (n: number) => { send: (b: unknown) => unknown } }, r: { status: number; error: string }) =>
     reply.status(r.status).send(r.status === 403 ? { error: 'Forbidden', message: 'Full access to this scene is required' } : { error: r.error })
+
+  // Owner accrued house-ad earnings & current network budget status (LIV-62; registered before :elementId)
+  app.get('/api/ad-spaces/house-earnings', async (request) => {
+    return { earnings: await getOwnerHouseEarnings(request.user.id) }
+  })
 
   app.get<{ Params: { elementId: string } }>('/api/ad-spaces/:elementId', async (request, reply) => {
     const r = await resolve(request, request.params.elementId)
@@ -110,18 +121,31 @@ export default async function adSpacesRoutes(app: FastifyInstance) {
     return { report: await adSpaceReport(ids, from, days) }
   })
 
-  app.put<{ Params: { elementId: string }; Body: { content?: unknown } }>('/api/ad-spaces/:elementId/content', async (request, reply) => {
+  app.put<{ Params: { elementId: string }; Body: { content?: unknown; allowHouseAds?: unknown } }>('/api/ad-spaces/:elementId/content', async (request, reply) => {
     const r = await resolve(request, request.params.elementId)
     if ('error' in r) return fail(reply, r)
     const content = request.body?.content
-    if (typeof content !== 'string' || !CONTENTS.includes(content)) {
+    const allowHouseAds = request.body?.allowHouseAds
+    if (content !== undefined && (typeof content !== 'string' || !CONTENTS.includes(content))) {
       return reply.status(400).send({ error: 'content_must_be_family_all_or_approve' })
     }
+    if (allowHouseAds !== undefined && typeof allowHouseAds !== 'boolean') {
+      return reply.status(400).send({ error: 'allow_house_ads_must_be_boolean' })
+    }
+    if (content === undefined && allowHouseAds === undefined) {
+      return reply.status(400).send({ error: 'content_must_be_family_all_or_approve' })
+    }
+    const [existing] = await db.select().from(adSpaceSettings).where(eq(adSpaceSettings.elementId, r.originalId))
+    const nextContent = (content as AdContent | undefined) ?? existing?.content ?? AD_CONTENT_DEFAULT
+    const nextAllowHouse = typeof allowHouseAds === 'boolean' ? allowHouseAds : (existing?.allowHouseAds ?? true)
     const now = new Date()
     await db
       .insert(adSpaceSettings)
-      .values({ elementId: r.originalId, content: content as AdContent, updatedBy: request.user.id, updatedAt: now })
-      .onConflictDoUpdate({ target: adSpaceSettings.elementId, set: { content: content as AdContent, updatedBy: request.user.id, updatedAt: now } })
+      .values({ elementId: r.originalId, content: nextContent, allowHouseAds: nextAllowHouse, updatedBy: request.user.id, updatedAt: now })
+      .onConflictDoUpdate({
+        target: adSpaceSettings.elementId,
+        set: { content: nextContent, allowHouseAds: nextAllowHouse, updatedBy: request.user.id, updatedAt: now },
+      })
     return { space: await build(r.originalId, r.space) }
   })
 

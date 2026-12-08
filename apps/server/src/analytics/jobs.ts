@@ -23,6 +23,7 @@ import { expireStaleUploads } from '../library/scene-library.js'
 import { scrubEndedRaffles } from '../raffles/sweeps.js'
 import { scrubBeats } from '../beats/retention.js'
 import { purgeOldAdViews, summarizeAdDays } from '../ads/summaries.js'
+import { settleHouseEarningsForDay } from '../ads/house-earnings.js'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -380,6 +381,10 @@ registerDailyJob('stale-upload-expire', (now) => expireStaleUploads(now))
 registerDailyJob('raffle-retention', (now) => scrubEndedRaffles(now))
 registerDailyJob('beat-retention', (now) => scrubBeats(now))
 registerDailyJob('ad-summaries', (now) => summarizeAdDays(now))
+registerDailyJob('ad-house-earnings', (now) => {
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  return settleHouseEarningsForDay(yesterday, now)
+})
 registerDailyJob('ad-retention', (now) => purgeOldAdViews(now))
 
 export function startAnalyticsJobs(): () => void {

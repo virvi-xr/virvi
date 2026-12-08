@@ -1356,8 +1356,13 @@ function useRealApi() {
     getAdSpace: (elementId: string) => apiFetch<{ space: OwnerAdSpace }>(`/api/ad-spaces/${encodeURIComponent(elementId)}`),
     getAdSpaceReport: (elementId: string, days: 7 | 30 | 90) =>
       apiFetch<{ report: OwnerAdSpaceReport }>(`/api/ad-spaces/${encodeURIComponent(elementId)}/report?days=${days}`),
-    setAdSpaceContent: (elementId: string, content: AdContent) =>
-      apiFetch<{ space: OwnerAdSpace }>(`/api/ad-spaces/${encodeURIComponent(elementId)}/content`, { method: 'PUT', body: JSON.stringify({ content }) }),
+    setAdSpaceContent: (elementId: string, content: AdContent, allowHouseAds?: boolean) =>
+      apiFetch<{ space: OwnerAdSpace }>(`/api/ad-spaces/${encodeURIComponent(elementId)}/content`, {
+        method: 'PUT',
+        body: JSON.stringify(allowHouseAds !== undefined ? { content, allowHouseAds } : { content }),
+      }),
+    getOwnerHouseEarnings: () =>
+      apiFetch<{ earnings: import('@virvixr/shared').OwnerHouseEarningsSummary }>('/api/ad-spaces/house-earnings'),
     decideAdSpaceAd: (elementId: string, adId: string, decision: 'approved' | 'declined') =>
       apiFetch<{ space: OwnerAdSpace }>(`/api/ad-spaces/${encodeURIComponent(elementId)}/approvals/${encodeURIComponent(adId)}`, { method: 'PUT', body: JSON.stringify({ decision }) }),
     createAdminAd: (data: { name: string; kind: 'house' | 'partner'; clickUrl: string; startsAt?: string | null; endsAt?: string | null }) =>
@@ -1383,6 +1388,23 @@ function useRealApi() {
         '/api/admin/ads/pricing/snapshot',
         { method: 'POST', userAction: true, body: JSON.stringify(reason ? { reason } : {}) },
       ),
+    getAdminHouseEarnings: () =>
+      apiFetch<{ house: import('@virvixr/shared').AdminHouseEarningsOverview }>('/api/admin/ads/house-earnings'),
+    settleAdminHouseEarnings: (day?: string) =>
+      apiFetch<{
+        settlement: { day: string; rateCpmCents: number; rateSource: string; settledRows: number; accruedCents: number; heldCents: number; budgetExhaustedRows: number }
+        house: import('@virvixr/shared').AdminHouseEarningsOverview
+      }>('/api/admin/ads/house-earnings/settle', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(day ? { day } : {}),
+      }),
+    reviewAdminHouseEarning: (id: number, decision: 'approve' | 'reject') =>
+      apiFetch<{ row: import('@virvixr/shared').HouseEarningRow }>(`/api/admin/ads/house-earnings/${id}/review`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ decision }),
+      }),
     getAdminArReports: (status: 'open' | 'resolved' | 'all' = 'open') =>
       apiFetch<{ reports: AdminArReport[] }>(`/api/admin/ar-reports?status=${status}`),
     setAdminArReportStatus: (id: string, status: 'open' | 'resolved') =>
