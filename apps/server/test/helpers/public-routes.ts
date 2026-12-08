@@ -39,6 +39,9 @@ export const PUBLIC_EXACT = [
   'GET /api/public/events', // public: What's on, public sources only (LIV-244)
   'GET /api/public/events/:id', // public: one event from a public source (LIV-244)
   'POST /api/public/events/:id/report', // public: anyone may report a What's on listing; rate-limited per network (LIV-34)
+  'GET /api/platforms', // public: extensible world/metaverse registry (verified worlds; optional bearer adds caller's own) (LIV-289)
+  'GET /api/open-mic/sessions/:sessionId/public', // public: live Open Mic stage/lineup board (LIV-288)
+  'GET /api/scenes/:sceneId/open-mic/active', // public: active Open Mic summary for in-world HUDs & visitors (LIV-288)
   'POST /api/ar/spaces/:id/analytics', // public for a published space (visits from a headset)
   'POST /api/ar/spaces/:id/report', // public for a published space (a visitor reports it from the headset menu)
   'POST /api/ar/pair', // public: a headset starts a pairing with the hash of its secret

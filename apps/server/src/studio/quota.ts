@@ -3,16 +3,21 @@ import { db } from '../db/connection.js'
 import { studioPromptCredits, studioUsageDays, studioTrialSpendDays, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { getSubscription } from '../integrations/stripe.js'
+import { giveBackToDesignPool, spendFromDesignPool } from './pool.js'
 
 /**
  * The Design Studio's daily prompt allowance and the hidden daily cost ceiling, per user and UTC day. A prompt counts
  * when it is accepted and is given back when its job ends in `error` or is lost. The allowance applies even when
- * config.allFeaturesUnlocked: prompts run on Virvi's paid agent keys. Gifted prompts (from gift codes) come next, never
- * expire, and skip the cost ceiling: the code's prompt count is their cap. Bought prompts (credits) are used after
- * those, never expire, and are still stopped by the cost ceiling; a given-back prompt returns to where it came from.
+ * config.allFeaturesUnlocked: prompts run on Virvi's paid agent keys.
+ *
+ * Spending order (LIV-159 phase 2):
+ * 1. Sender's own daily allowance
+ * 2. Design's shared prompt pool (oldest open contribution first; bought pool prompts still obey the sender's cost ceiling)
+ * 3. Sender's own gifted prompts (skip cost ceiling)
+ * 4. Sender's own bought prompts (obey cost ceiling)
  */
 
-export type PromptSource = 'allowance' | 'gift' | 'credit'
+export type PromptSource = 'allowance' | 'pool_gift' | 'pool_credit' | 'gift' | 'credit'
 
 /** A database handle or an open transaction. */
 export type Exec = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -138,9 +143,12 @@ export async function promptStatus(userId: string, now: Date) {
 export async function reservePrompt(
   userId: string,
   now: Date,
-  opts: { counted: boolean; gifts?: boolean },
+  opts: { counted: boolean; gifts?: boolean; designId?: string },
   exec: Exec = db,
-): Promise<{ ok: true; day: string; from: PromptSource | null } | { ok: false; reason: 'allowance' | 'cost_ceiling' | 'month_ceiling' | 'trial_busy' }> {
+): Promise<
+  | { ok: true; day: string; from: PromptSource | null; poolContributionId?: string; poolLedgerId?: string }
+  | { ok: false; reason: 'allowance' | 'cost_ceiling' | 'month_ceiling' | 'trial_busy' }
+> {
   const { trial, allowance, ceiling, monthCeiling } = await limitsFor(userId, exec)
   const day = trial ? TRIAL_DAY : utcDay(now)
   if (trial) {
@@ -148,7 +156,7 @@ export async function reservePrompt(
     const [spend] = await exec.select().from(studioTrialSpendDays).where(eq(studioTrialSpendDays.day, utcDay(now)))
     if ((spend?.costUsd ?? 0) >= config.trialDailyBudgetUsd) return { ok: false, reason: 'trial_busy' }
   }
-  // Past the monthly ceiling the plan's included use stops: no allowance and no free runs, only gifted and bought prompts
+  // Past the monthly ceiling the plan's included use stops: no allowance and no free runs, only pool/gifted/bought prompts
   const monthSpent = await overMonth(userId, now, trial, monthCeiling, exec)
   const inc = opts.counted ? 1 : 0
   const rows = monthSpent ? [] : await exec.execute(sql`
@@ -161,6 +169,25 @@ export async function reservePrompt(
   if ((rows as unknown as unknown[]).length) return { ok: true, day, from: opts.counted ? 'allowance' : null }
   const { costUsd } = await usage(userId, day, exec)
   if (trial) return { ok: false, reason: costUsd >= ceiling ? 'cost_ceiling' : 'allowance' }
+
+  // 2. Design's shared prompt pool (LIV-159 phase 2): oldest open contribution first.
+  // Pooled bought prompts remain subject to the sender's daily cost ceiling; pooled gifted prompts skip it.
+  if (opts.designId) {
+    const allowGift = opts.counted || ((costUsd >= ceiling || monthSpent) && opts.gifts !== false)
+    const allowCredit = opts.counted && costUsd < ceiling
+    const hit = await spendFromDesignPool(exec, opts.designId, userId, { allowGift, allowCredit }, now)
+    if (hit) {
+      return {
+        ok: true,
+        day,
+        from: hit.kind === 'gift' ? 'pool_gift' : 'pool_credit',
+        poolContributionId: hit.contributionId,
+        poolLedgerId: hit.ledgerId,
+      }
+    }
+  }
+
+  // 3. Sender's own gifted prompts
   if (opts.counted || ((costUsd >= ceiling || monthSpent) && opts.gifts !== false)) {
     const gift = await exec.execute(sql`
       UPDATE studio_prompt_credits SET gifted = gifted - 1, updated_at = now()
@@ -171,6 +198,8 @@ export async function reservePrompt(
   if (costUsd >= ceiling) return { ok: false, reason: 'cost_ceiling' }
   // A run that is free under the plan (uncounted) never takes a bought prompt
   if (monthSpent && !opts.counted) return { ok: false, reason: 'month_ceiling' }
+
+  // 4. Sender's own bought prompts
   const credit = await exec.execute(sql`
     UPDATE studio_prompt_credits SET balance = balance - 1, updated_at = now()
     WHERE user_id = ${userId} AND balance > 0
@@ -180,12 +209,31 @@ export async function reservePrompt(
 }
 
 /**
- * Gives a counted prompt back: to the day's allowance, to the gifted balance, or as a credit when a credit paid for it.
- * Pass the job's counted day, not `jobDay`: a trial prompt whose owner has since become an account was dropped with
- * the trial's allowance at conversion, so there is nothing to give back (giving it to today would be a free prompt).
+ * Gives a counted prompt back: to the day's allowance, to the originating design pool contribution, to the gifted
+ * balance, or as a credit when a credit paid for it. Pass the job's counted day, not `jobDay`: a trial prompt whose
+ * owner has since become an account was dropped with the trial's allowance at conversion, so there is nothing to give
+ * back (giving it to today would be a free prompt).
  */
-export async function refundPrompt(userId: string, day: string, from: PromptSource | null, exec: Exec = db): Promise<void> {
+export async function refundPrompt(
+  userId: string,
+  day: string,
+  from: PromptSource | null,
+  exec: Exec = db,
+  opts: { poolContributionId?: string | null; jobId?: string | null; reason?: string; now?: Date } = {},
+): Promise<void> {
   if (day === TRIAL_DAY && from === 'allowance' && !(await isTrialUser(userId, exec))) return
+  if (from === 'pool_gift' || from === 'pool_credit') {
+    await giveBackToDesignPool(
+      exec,
+      opts.poolContributionId,
+      from === 'pool_gift' ? 'gift' : 'credit',
+      userId,
+      opts.jobId,
+      opts.reason ?? 'job_error',
+      opts.now ?? new Date(),
+    )
+    return
+  }
   if (from === 'credit') {
     await exec.insert(studioPromptCredits).values({ userId, balance: 1 })
       .onConflictDoUpdate({ target: studioPromptCredits.userId, set: { balance: sql`${studioPromptCredits.balance} + 1`, updatedAt: new Date() } })

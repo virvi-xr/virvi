@@ -258,9 +258,16 @@ export async function applyResult(jobId: string, result: ContractResult, now: Da
       if (result.pieces.some((p) => p.files?.length)) await cancelSupersededRenders(job.designId, superseded, tx, now)
       // Support's prompt (a Virvi admin's) is Virvi's spend: it goes on nobody's day, the trials' budget included
       if (payer && !job.byAdminId) await recordCost(payer, costDay, result.costUsd ?? 0, tx)
-      const refunded = (job.counted || job.countedFrom === 'gift') && !!payer && (result.outcome === 'error'
+      const refunded = (job.counted || job.countedFrom === 'gift' || job.countedFrom === 'pool_gift') && !!payer && (result.outcome === 'error'
         || (result.outcome === 'off_topic' && await offTopicIsFree(tx, payer, now)))
-      if (refunded) await refundPrompt(payer!, day, job.countedFrom as PromptSource | null, tx)
+      if (refunded) {
+        await refundPrompt(payer!, day, job.countedFrom as PromptSource | null, tx, {
+          poolContributionId: job.countedPoolContributionId,
+          jobId: job.id,
+          reason: result.outcome === 'off_topic' ? 'off_topic' : 'job_error',
+          now,
+        })
+      }
       const note = systemNote(result, refunded)
       if (note) await tx.insert(studioMessages).values({ designId: job.designId, role: 'system', text: note, jobId: job.id })
       if (result.switchKind && design) {
@@ -394,8 +401,15 @@ export async function failJobs(
       if (!job) return null
       const [design] = await tx.select().from(studioDesigns).where(eq(studioDesigns.id, job.designId))
       if (job.type === 'prompt') {
-        const payer = design && (job.counted || job.countedFrom === 'gift') ? await jobPayer(job, design, tx) : null
-        if (payer) await refundPrompt(payer, job.countedDay ?? utcDay(now), job.countedFrom as PromptSource | null, tx)
+        const payer = design && (job.counted || job.countedFrom === 'gift' || job.countedFrom === 'pool_gift') ? await jobPayer(job, design, tx) : null
+        if (payer) {
+          await refundPrompt(payer, job.countedDay ?? utcDay(now), job.countedFrom as PromptSource | null, tx, {
+            poolContributionId: job.countedPoolContributionId,
+            jobId: job.id,
+            reason: 'job_lost',
+            now,
+          })
+        }
         await tx.insert(studioMessages).values({
           designId: job.designId, role: 'system', jobId: job.id,
           text: `${error}${job.counted ? ' Your prompt was not counted.' : ''}`,

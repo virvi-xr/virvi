@@ -5,6 +5,7 @@ import { studioDesignInvites, studioDesignMembers, studioDesigns, userAuthMethod
 import { config } from '../config.js'
 import { sendDesignInviteEmail } from '../services/email.js'
 import { designRole, memberCount } from './members.js'
+import { returnMemberPool } from './pool.js'
 import { type Exec } from './quota.js'
 import { markDesignInvitesRead, markInvitesRead, notifyInvite } from '../notifications/notifications.js'
 
@@ -258,18 +259,26 @@ export async function designInvites(designId: string): Promise<ReturnType<typeof
   return rows.map(publicInvite)
 }
 
-/** Sets a member's role; false when they aren't an open member. */
-export async function setMemberRole(designId: string, userId: string, role: InviteRole): Promise<boolean> {
-  const rows = await db.update(studioDesignMembers).set({ role })
-    .where(and(eq(studioDesignMembers.designId, designId), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt))).returning({ id: studioDesignMembers.id })
-  return rows.length > 0
+/** Sets a member's role; null when they aren't an open member. Demoting to viewer returns their unspent pool prompts. */
+export async function setMemberRole(designId: string, userId: string, role: InviteRole, now = new Date()): Promise<{ poolReturned: number } | null> {
+  return db.transaction(async (tx) => {
+    const rows = await tx.update(studioDesignMembers).set({ role })
+      .where(and(eq(studioDesignMembers.designId, designId), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt))).returning({ id: studioDesignMembers.id })
+    if (!rows.length) return null
+    const poolReturned = role === 'viewer' ? await returnMemberPool(tx, designId, userId, 'demote', now) : 0
+    return { poolReturned }
+  })
 }
 
-/** Ends a member's open membership; false when there was none. */
-export async function endMembership(designId: string, userId: string, now: Date): Promise<boolean> {
-  const rows = await db.update(studioDesignMembers).set({ leftAt: now })
-    .where(and(eq(studioDesignMembers.designId, designId), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt))).returning({ id: studioDesignMembers.id })
-  return rows.length > 0
+/** Ends a member's open membership and returns their unspent pool prompts; null when there was none. */
+export async function endMembership(designId: string, userId: string, now: Date, reason: 'leave' | 'remove' = 'remove'): Promise<{ poolReturned: number } | null> {
+  return db.transaction(async (tx) => {
+    const rows = await tx.update(studioDesignMembers).set({ leftAt: now })
+      .where(and(eq(studioDesignMembers.designId, designId), eq(studioDesignMembers.userId, userId), isNull(studioDesignMembers.leftAt))).returning({ id: studioDesignMembers.id })
+    if (!rows.length) return null
+    const poolReturned = await returnMemberPool(tx, designId, userId, reason, now)
+    return { poolReturned }
+  })
 }
 
 /**

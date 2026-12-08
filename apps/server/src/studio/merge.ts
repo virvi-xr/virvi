@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import {
-  notifications, studioCreditLedger, studioDesignInvites, studioDesignMembers, studioJobs, studioMessages, studioCredits, studioDesigns, studioEntitlements, studioFinalizeCredits, studioFlags, studioGiftRedemptions, studioIdeaUses,
+  notifications, studioCreditLedger, studioDesignInvites, studioDesignMembers, studioDesignPoolContributions, studioDesignPoolLedger, studioJobs, studioMessages, studioCredits, studioDesigns, studioEntitlements, studioFinalizeCredits, studioFlags, studioGiftRedemptions, studioIdeaUses,
   studioManaRefunds, studioMistakeReports, studioPauses, studioPayments, studioPromptCredits, studioScopeEvents, studioUsageDays,
 } from '../db/schema.js'
 import { addCredit, takeCredit } from './credit.js'
@@ -62,9 +62,11 @@ export async function moveStudioData(tx: Exec, fromUserId: string, toUserId: str
       OR EXISTS (SELECT 1 FROM studio_design_members WHERE design_id = ${studioDesignInvites.designId} AND user_id = ${toUserId} AND left_at IS NULL))`,
   )).returning({ id: studioDesignInvites.id })
   await markInvitesRead(stale.map((i) => i.id), now, tx)
-  // Who sent a prompt or message
+  // Who sent a prompt or message, and shared prompt pool contributions/ledger
   await tx.update(studioJobs).set({ userId: toUserId }).where(eq(studioJobs.userId, fromUserId))
   await tx.update(studioMessages).set({ userId: toUserId }).where(eq(studioMessages.userId, fromUserId))
+  await tx.update(studioDesignPoolContributions).set({ userId: toUserId }).where(eq(studioDesignPoolContributions.userId, fromUserId))
+  await tx.update(studioDesignPoolLedger).set({ userId: toUserId }).where(eq(studioDesignPoolLedger.userId, fromUserId))
   // One unread notification per group: where the target has one, the source's is read
   await tx.execute(sql`
     update ${notifications} f set read_at = ${now.toISOString()}::timestamptz

@@ -10,6 +10,8 @@ export type StudioEvent =
   | { type: 'member_removed'; userId: string }
   /** A message that started no job (a Virvi support note): re-read the design. */
   | { type: 'message' }
+  /** Shared prompt pool changed (add, take-back, return): re-read the pool. */
+  | { type: 'pool_updated' }
 
 export const studioTopic = (designId: string) => `studio:${designId}`
 

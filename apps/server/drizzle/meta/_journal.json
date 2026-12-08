@@ -15,6 +15,13 @@
       "when": 1796752837331,
       "tag": "0001_gifted_justice",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796755515831,
+      "tag": "0002_outgoing_wolverine",
+      "breakpoints": true
     }
   ]
 }

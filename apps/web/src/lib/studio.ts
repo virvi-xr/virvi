@@ -193,6 +193,8 @@ export type StudioDetail = {
   uploads: StudioUpload[]
   /** Present when a Virvi admin is viewing someone else's design (Virvi support). */
   support?: StudioSupportView
+  /** Remaining unspent prompts in this design's shared pool (LIV-159 phase 2). */
+  poolRemaining?: number
   /** Each agent reply that changed pieces, with the owner's 👍 / 👎 (LIV-142). */
   revisions?: StudioRevision[]
   /** The usual seconds from sending a prompt to the agent's first progress line; absent until the server knows. */
@@ -282,6 +284,8 @@ export type StudioEvent =
   | { type: 'member_removed'; userId: string }
   /** A message that started no job (a Virvi support note) */
   | { type: 'message' }
+  /** Shared prompt pool changed (add, take-back, return) */
+  | { type: 'pool_updated' }
 
 export type RenderView = { bodyShape: 'male' | 'female'; outfit: 'default' | 'outfit-2' | 'outfit-3'; emote: string | null }
 

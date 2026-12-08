@@ -1701,6 +1701,11 @@ function useRealApi() {
     // Sharing a design (LIV-159): its people and invites, my invites, and packages kept from designs I've left
     /** `invites` (with their links) for the owner alone. */
     getStudioPeople: (id: string) => apiFetch<{ members: StudioMember[]; invites?: StudioInvite[] }>(`/api/studio/designs/${id}/people`),
+    getStudioPool: (id: string) => apiFetch<import('./studio-pool').StudioPoolState>(`/api/studio/designs/${id}/pool`),
+    addStudioPool: (id: string, kind: import('./studio-pool').PoolKind, amount: number) =>
+      apiFetch<import('./studio-pool').StudioPoolState>(`/api/studio/designs/${id}/pool/add`, { method: 'POST', userAction: true, body: JSON.stringify({ kind, amount }) }),
+    takeBackStudioPool: (id: string, body: { contributionId?: string; amount?: number } = {}) =>
+      apiFetch<import('./studio-pool').StudioPoolState & { returned: number }>(`/api/studio/designs/${id}/pool/take-back`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     inviteToStudioDesign: (id: string, to: InviteTarget, role: InviteRole) =>
       apiFetch<{ invite: StudioInvite }>(`/api/studio/designs/${id}/invites`, { method: 'POST', body: JSON.stringify({ ...to, role }) }),
     cancelStudioInvite: (id: string, inviteId: string) => apiFetch<void>(`/api/studio/designs/${id}/invites/${inviteId}/cancel`, { method: 'POST' }),

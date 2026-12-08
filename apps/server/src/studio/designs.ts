@@ -4,6 +4,7 @@ import { db } from '../db/connection.js'
 import { studioDesigns, studioFinalizeCredits, studioJobs, studioPayments, studioMessages, studioPieces, studioRenders, studioRevisions, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { reservePrompt, promptStatus, TRIAL_DAY } from './quota.js'
+import { attachPoolLedgerJob } from './pool.js'
 import { recordTrialEvent, recordTrialBlocked } from '../auth/trial-events.js'
 import { ensureWorker } from './machines.js'
 import { failJobs } from './results.js'
@@ -466,8 +467,8 @@ export async function queuePrompt(
       const support = input.byAdminId ?? null
       const feedback = input.feedbackFor ?? null
       const counted = !support && !feedback && !input.continue && !input.fixChecks && !input.fixClipping
-      const r = support ? { ok: true as const, day: null, from: null }
-        : await reservePrompt(senderId, now, { counted, ...(feedback ? { gifts: false } : {}) }, tx)
+      const r = support ? { ok: true as const, day: null, from: null, poolContributionId: undefined, poolLedgerId: undefined }
+        : await reservePrompt(senderId, now, { counted, designId: d.id, ...(feedback ? { gifts: false } : {}) }, tx)
       if (!r.ok) {
         const s = await promptStatus(senderId, now)
         if (s.trial && (r.reason === 'allowance' || r.reason === 'cost_ceiling')) throw new Refused({ status: 403, body: { error: 'account_required', action: 'more_prompts' } })
@@ -520,10 +521,12 @@ export async function queuePrompt(
         counted,
         countedDay: r.day,
         countedFrom: r.from,
+        countedPoolContributionId: r.poolContributionId ?? null,
         userId: senderId,
         byAdminId: support,
         feedbackFor: feedback,
       }).returning({ id: studioJobs.id })
+      if (r.poolLedgerId) await attachPoolLedgerJob(tx, r.poolLedgerId, job.id)
       await tx.update(studioDesigns).set({ status: 'building', lastJobAt: now }).where(eq(studioDesigns.id, d.id))
       if (first) await retireIdea(tx, input.ideaId!, senderId, d.id, now)
       return job.id

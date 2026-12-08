@@ -18,6 +18,7 @@ import Finalize, { EmoteChecklist } from './Finalize'
 import type { EmoteTarget } from './EmotesStep'
 import PaidRevisions from './PaidRevisions'
 import People from './People'
+import Pool from './Pool'
 
 /** The events kept for progress lines: enough for any one job's latest note. */
 const MAX_EVENTS = 200
@@ -53,6 +54,8 @@ export default function StudioDesignPage() {
   const [finalizeWith, setFinalizeWith] = useState<{ categories: string[]; n: number } | null>(null)
   const [wornSet, setWornSet] = useState<{ key: string; set: StudioSet } | null>(null)
   const [showPeople, setShowPeople] = useState(false)
+  const [showPool, setShowPool] = useState(false)
+  const [poolRefreshKey, setPoolRefreshKey] = useState(0)
   const chosen = quote && selected ? selectionCategories(selected, quote) : null
   const wornKey = chosen?.join(',') ?? ''
 
@@ -104,6 +107,7 @@ export default function StudioDesignPage() {
   const onEvent = useCallback((e: StudioEvent) => {
     // Someone left or was removed: the People change, and if it was me the design is gone (the re-read says so)
     if (e.type === 'member_removed') { reload(); return }
+    if (e.type === 'pool_updated') { setPoolRefreshKey((k) => k + 1); reload(); return }
     setEvents((prev) => [...prev.slice(-(MAX_EVENTS - 1)), e])
     if (reloadsOn(e)) reload()
   }, [reload])
@@ -182,10 +186,16 @@ export default function StudioDesignPage() {
         actions={(controls.people || controls.designMenu) ? (
           <div className="flex items-center gap-2">
             {controls.people && (
-              <button type="button" onClick={() => setShowPeople((v) => !v)} aria-expanded={showPeople}
-                className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">
-                People{detail.members && detail.members.length > 1 ? ` · ${detail.members.length}` : ''}
-              </button>
+              <>
+                <button type="button" onClick={() => setShowPool((v) => !v)} aria-expanded={showPool}
+                  className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">
+                  Pool{detail.poolRemaining ? ` · ${detail.poolRemaining}` : ''}
+                </button>
+                <button type="button" onClick={() => setShowPeople((v) => !v)} aria-expanded={showPeople}
+                  className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">
+                  People{detail.members && detail.members.length > 1 ? ` · ${detail.members.length}` : ''}
+                </button>
+              </>
             )}
             {controls.designMenu && <RowMenu label="Design actions" items={[d.archivedAt
               ? { label: 'Unarchive', onSelect: () => setArchived(false) }
@@ -193,6 +203,7 @@ export default function StudioDesignPage() {
           </div>
         ) : undefined}
       />
+      {showPool && <Pool designId={designId} detail={detail} meId={meId} refreshKey={poolRefreshKey} onChanged={reload} onClose={() => setShowPool(false)} />}
       {showPeople && <People designId={designId} detail={detail} meId={meId} onChanged={reload} onClose={() => setShowPeople(false)} />}
       {detail.support && (
         <p className="mb-4 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100" role="status">

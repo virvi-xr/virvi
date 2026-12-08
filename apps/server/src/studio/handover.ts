@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { studioDesignInvites, studioDesignMembers, studioDesigns, studioJobs, studioMessages, studioPayments } from '../db/schema.js'
 import { notify } from '../notifications/notifications.js'
+import { dropUserPoolOnAccountDelete } from './pool.js'
 import type { Exec } from './quota.js'
 
 /**
@@ -39,5 +40,7 @@ export async function handOverDesigns(tx: Exec, userId: string, now: Date): Prom
       .catch((err) => console.error('[notifications] owner failed:', err instanceof Error ? err.message : err))
     handed++
   }
+  // The old owner's unspent pool contributions are dropped (returned to nobody, as the account is gone).
+  await dropUserPoolOnAccountDelete(tx, userId, now)
   return handed
 }

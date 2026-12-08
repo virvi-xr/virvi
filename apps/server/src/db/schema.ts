@@ -2531,7 +2531,9 @@ export const studioJobs = pgTable('studio_jobs', {
   // Whether the prompt used the owner's allowance, and on which UTC day (refunds and cost go to that day)
   counted: boolean('counted').notNull().default(false),
   countedDay: date('counted_day', { mode: 'string' }),
-  countedFrom: text('counted_from'), // allowance | gift | credit: where a counted prompt is given back to
+  countedFrom: text('counted_from'), // allowance | pool_gift | pool_credit | gift | credit: where a counted prompt is given back to
+  // When countedFrom is pool_gift or pool_credit: which pool contribution paid for this prompt (LIV-159 phase 2)
+  countedPoolContributionId: uuid('counted_pool_contribution_id').references((): AnyPgColumn => studioDesignPoolContributions.id, { onDelete: 'set null' }),
   // A prompt a Virvi admin sent on the owner's design (Virvi support): never counted, its cost on nobody's allowance
   byAdminId: uuid('by_admin_id'),
   // Who sent a prompt job; null means the owner (every row from before collaboration)
@@ -2678,6 +2680,39 @@ export const studioDesignMembers = pgTable('studio_design_members', {
 }, (t) => ({
   openUq: uniqueIndex('studio_design_members_open_uq').on(t.designId, t.userId).where(sql`${t.leftAt} IS NULL`),
   userIdx: index('studio_design_members_user_idx').on(t.userId),
+}))
+
+// Shared prompt pool contributions for a design (LIV-159 phase 2).
+// Gifted prompts skip the sender's daily cost ceiling; bought prompts (credit) remain subject to it.
+// Oldest open contribution is spent first; unspent prompts return to their giver on take-back, leave, remove, archive, or delete.
+export const studioDesignPoolContributions = pgTable('studio_design_pool_contributions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  designId: uuid('design_id').notNull().references(() => studioDesigns.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  kind: text('kind').$type<'gift' | 'credit'>().notNull(),
+  amount: integer('amount').notNull(),
+  remaining: integer('remaining').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+}, (t) => ({
+  designOrderIdx: index('studio_design_pool_contrib_design_idx').on(t.designId, t.createdAt),
+  designUserIdx: index('studio_design_pool_contrib_user_idx').on(t.designId, t.userId),
+}))
+
+// Append-only ledger of every pool movement (add, spend, give_back, take_back, return) so pool counts are always explainable.
+export const studioDesignPoolLedger = pgTable('studio_design_pool_ledger', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  designId: uuid('design_id').notNull().references(() => studioDesigns.id, { onDelete: 'cascade' }),
+  contributionId: uuid('contribution_id').references(() => studioDesignPoolContributions.id, { onDelete: 'set null' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  kind: text('kind').$type<'gift' | 'credit'>().notNull(),
+  action: text('action').$type<'add' | 'spend' | 'give_back' | 'take_back' | 'return'>().notNull(),
+  delta: integer('delta').notNull(),
+  reason: text('reason'),
+  jobId: uuid('job_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  designIdx: index('studio_design_pool_ledger_design_idx').on(t.designId, t.createdAt),
 }))
 
 // An invite to a design by email. The token is stored plainly, like orgInvites.token. userId is the account the email

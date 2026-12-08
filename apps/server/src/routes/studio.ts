@@ -19,6 +19,9 @@ import { GiftCodeError, redeemGiftCode } from '../studio/gift-codes.js'
 import { isPaused } from '../studio/scope.js'
 import { designMembers, designRole, type DesignRole } from '../studio/members.js'
 import {
+  addToDesignPool, designPoolRemaining, getDesignPool, PoolError, returnDesignPool, takeBackFromDesignPool, type PoolKind,
+} from '../studio/pool.js'
+import {
   INVITE_ROLES, InviteError, acceptInvite, cancelDesignInvites, cancelInvite, createInvite, declineInvite, designInvites, endMembership,
   findDesignInvite, findInviteByToken, findMyInvite, linkView, myInvites, normalEmail, normalWallet, publicInvite, resendInvite, setMemberRole, type InviteRole, type InviteTarget,
 } from '../studio/invites.js'
@@ -284,7 +287,12 @@ export default async function studioRoutes(app: FastifyInstance) {
     if (!a || a === VIEWER) return refused(reply, a)
     // `role`: the reader's (null for support); `members`: everyone on it, the owner first. The ratings shown are the
     // reader's own; support sees the owner's.
-    const detail = { ...await designDetail(a.d, new Date(), a.support ? a.d.ownerId : request.user.id, a.support), role: a.role, members: await designMembers(a.d.id) }
+    const detail = {
+      ...await designDetail(a.d, new Date(), a.support ? a.d.ownerId : request.user.id, a.support),
+      role: a.role,
+      members: await designMembers(a.d.id),
+      poolRemaining: await designPoolRemaining(a.d.id),
+    }
     return a.support ? { ...detail, support: await supportView(a.d) } : detail
   })
 
@@ -310,14 +318,19 @@ export default async function studioRoutes(app: FastifyInstance) {
       set.archivedAt = b.archived ? (d.archivedAt ?? new Date()) : null
     }
     const archiving = !!set.archivedAt && !d.archivedAt
+    let archivedPoolReturned = 0
     const [updated] = Object.keys(set).length
       ? await db.transaction(async (tx) => {
         const rows = await tx.update(studioDesigns).set(set).where(eq(studioDesigns.id, d.id)).returning()
-        // Archiving cancels the design's invites (its members stay)
-        if (archiving) await cancelDesignInvites(d.id, set.archivedAt!, tx)
+        // Archiving cancels the design's invites and returns unspent shared pool prompts to their contributors
+        if (archiving) {
+          await cancelDesignInvites(d.id, set.archivedAt!, tx)
+          archivedPoolReturned = await returnDesignPool(tx, d.id, 'archive', set.archivedAt!)
+        }
         return rows
       })
       : [d]
+    if (archivedPoolReturned > 0) await publishStudio(d.id, { type: 'pool_updated' })
     return (await publicDesigns([updated]))[0]
   })
 
@@ -444,21 +457,71 @@ export default async function studioRoutes(app: FastifyInstance) {
     const role = inviteRole((request.body as { role?: unknown } | undefined)?.role)
     if (!role) return reply.status(400).send({ error: 'role must be collaborator or viewer' })
     if (userId === d.ownerId) return reply.status(400).send({ error: 'owner', code: 'owner' })
-    if (!UUID.test(userId) || !(await setMemberRole(d.id, userId, role))) return reply.status(404).send({ error: 'member_not_found' })
+    const changed = UUID.test(userId) ? await setMemberRole(d.id, userId, role) : null
+    if (!changed) return reply.status(404).send({ error: 'member_not_found' })
+    if (changed.poolReturned > 0) await publishStudio(d.id, { type: 'pool_updated' })
     return { userId, role }
   })
 
   // The owner removes anyone; a member removes only themselves (leaving). The owner can't be removed or leave. The
-  // live room disconnects them (member_removed).
+  // live room disconnects them (member_removed). Unspent pool prompts return automatically.
   app.delete('/api/studio/designs/:id/members/:userId', auth, async (request, reply) => {
     const a = await designAccess(request, { need: 'view' })
     if (!a || a === VIEWER) return refused(reply, a)
     const { userId } = request.params as { userId: string }
     if (a.role !== 'owner' && userId !== request.user.id) return reply.status(404).send({ error: 'member_not_found' })
     if (userId === a.d.ownerId) return reply.status(400).send({ error: 'owner', code: 'owner' })
-    if (!UUID.test(userId) || !(await endMembership(a.d.id, userId, new Date()))) return reply.status(404).send({ error: 'member_not_found' })
+    const reason = userId === request.user.id ? 'leave' : 'remove'
+    const ended = UUID.test(userId) ? await endMembership(a.d.id, userId, new Date(), reason) : null
+    if (!ended) return reply.status(404).send({ error: 'member_not_found' })
     await publishStudio(a.d.id, { type: 'member_removed', userId })
+    if (ended.poolReturned > 0) await publishStudio(a.d.id, { type: 'pool_updated' })
     return reply.status(204).send()
+  })
+
+  // ── Shared prompt pool (LIV-159 phase 2). Account-only (no trials). ──
+
+  const poolRefusal = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof PoolError) return reply.status(err.status).send({ error: err.code, code: err.code, message: err.message })
+    throw err
+  }
+
+  app.get('/api/studio/designs/:id/pool', auth, async (request, reply) => {
+    const a = await designAccess(request, { need: 'view', ...SUPPORT })
+    if (!a || a === VIEWER) return refused(reply, a)
+    return getDesignPool(a.d.id, request.user.id)
+  })
+
+  app.post('/api/studio/designs/:id/pool/add', work, async (request, reply) => {
+    const a = await designAccess(request, { need: 'work' })
+    if (!a || a === VIEWER) return refused(reply, a)
+    const b = (request.body ?? {}) as { kind?: unknown; amount?: unknown }
+    const kind: PoolKind | null = b.kind === 'gift' || b.kind === 'credit' ? b.kind : null
+    if (!kind) return reply.status(400).send({ error: 'kind_invalid', message: 'kind must be gift or credit' })
+    const amount = typeof b.amount === 'number' ? b.amount : Number(b.amount)
+    try {
+      await addToDesignPool(a.d.id, request.user.id, kind, amount, new Date())
+      await publishStudio(a.d.id, { type: 'pool_updated' })
+      return reply.status(201).send(await getDesignPool(a.d.id, request.user.id))
+    } catch (err) {
+      return poolRefusal(reply, err)
+    }
+  })
+
+  // Taking back your own unspent prompts stays allowed even if paused (only adding/prompting is blocked by a pause)
+  app.post('/api/studio/designs/:id/pool/take-back', auth, async (request, reply) => {
+    const a = await designAccess(request, { need: 'work' })
+    if (!a || a === VIEWER) return refused(reply, a)
+    const b = (request.body ?? {}) as { contributionId?: unknown; amount?: unknown }
+    const contributionId = typeof b.contributionId === 'string' && b.contributionId ? b.contributionId : undefined
+    const amount = b.amount !== undefined && b.amount !== null ? Number(b.amount) : undefined
+    try {
+      const { returned } = await takeBackFromDesignPool(a.d.id, request.user.id, { contributionId, amount }, new Date())
+      await publishStudio(a.d.id, { type: 'pool_updated' })
+      return { returned, ...(await getDesignPool(a.d.id, request.user.id)) }
+    } catch (err) {
+      return poolRefusal(reply, err)
+    }
   })
 
   app.post('/api/studio/designs/:id/prompts', trialWork, async (request, reply) => {
