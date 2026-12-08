@@ -14,7 +14,7 @@ import {
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts } from '../src/db/schema.js'
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots } from '../src/db/schema.js'
 import { PUSH_SPLIT_FACTORY_V2_2 } from '../src/contracts/chains.js'
 import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
 import { setVaultChainClientForTest } from '../src/contracts/vaults.js'
@@ -357,10 +357,32 @@ async function fixtures() {
     capabilities: { standard: 'erc1155', hasSoulbound: true, hasBatchMint: true, hasMetadataUri: true, hasEventTraits: true },
     delegationVerified: true,
   }).returning()
+  const [bOpenMicSeries] = await db.insert(openMicSeries).values({
+    sceneId: scene.id,
+    venueId: venue.id,
+    ownerId: b.id,
+    title: 'B Open Mic Fridays',
+  }).returning()
+  const [bOpenMicSession] = await db.insert(openMicSessions).values({
+    seriesId: bOpenMicSeries.id,
+    sceneId: scene.id,
+    venueId: venue.id,
+    title: 'B Open Mic #1',
+    startsAt: new Date(Date.now() + 2 * H),
+    endsAt: new Date(Date.now() + 4 * H),
+    signupOpensAt: new Date(Date.now() - H),
+    createdByUserId: b.id,
+  }).returning()
+  const [bOpenMicSlot] = await db.insert(openMicSlots).values({
+    sessionId: bOpenMicSession.id,
+    userId: b.id,
+    stageName: 'B Performer',
+    position: 0,
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -871,6 +893,25 @@ const CASES: Case[] = [
   { route: 'GET /api/beats/contracts/:id/metadata-export', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}/metadata-export` },
   { route: 'PATCH /api/beats/contracts/:id', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}`, body: () => ({ name: 'Pwned Contract' }) },
   { route: 'DELETE /api/beats/contracts/:id', url: (f) => `/api/beats/contracts/${f.bBeatContract.id}` },
+  { route: 'POST /api/beats/:beatId/reconcile-independent', url: (f) => `/api/beats/${f.beat.id}/reconcile-independent`, body: () => ({}) },
+  // Admin cost ledger entries: admin-only
+  { route: 'PATCH /api/admin/costs/entries/:id', url: () => `/api/admin/costs/entries/${AD_ID}`, body: () => ({ amountCents: 1 }) },
+  { route: 'DELETE /api/admin/costs/entries/:id', url: () => `/api/admin/costs/entries/${AD_ID}` },
+  // Scene venue lookup: manager-only
+  { route: 'GET /api/scenes/:sceneId/venue', url: (f) => `/api/scenes/${f.scene.id}/venue` },
+  // Open Mic (LIV-288): A cannot read or control B's Open Mic series, crew console, slots, timer, or messages
+  { route: 'GET /api/scenes/:sceneId/open-mic', url: (f) => `/api/scenes/${f.scene.id}/open-mic` },
+  { route: 'POST /api/scenes/:sceneId/open-mic/series', url: (f) => `/api/scenes/${f.scene.id}/open-mic/series`, body: () => ({ title: 'Pwned Series', startsAt: new Date(Date.now() + 2 * H).toISOString() }) },
+  { route: 'PATCH /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}`, body: () => ({ title: 'Pwned' }) },
+  { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
+  { route: 'POST /api/open-mic/sessions/:sessionId/messages', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/messages`, body: () => ({ body: 'pwned' }) },
+  { route: 'GET /api/open-mic/sessions/:sessionId/console', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/console` },
+  { route: 'POST /api/open-mic/sessions/:sessionId/slots/:slotId/soundcheck', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/slots/${f.bOpenMicSlot.id}/soundcheck`, body: () => ({ passed: true }) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/slots/:slotId/go-live', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/slots/${f.bOpenMicSlot.id}/go-live`, body: () => ({}) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/slots/:slotId/status', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/slots/${f.bOpenMicSlot.id}/status`, body: () => ({ status: 'skipped' }) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/reorder', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/reorder`, body: (f) => ({ slotIds: [f.bOpenMicSlot.id] }) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/timer', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/timer`, body: () => ({ action: 'pause' }) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/status', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/status`, body: () => ({ status: 'ended' }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -935,6 +976,10 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/contracts/vaults/by-event/:eventId': 'public by design: returns only deployed prize_pool vaults attached to a Virvi Event so attendees can verify on-chain prize pool funding',
   'GET /api/wallets/:address/beats': 'public by design: the BEATs a wallet holds, as anyone can read on chain (LIV-185), for virvi.io/w/<wallet>',
   'GET /api/scenes/:sceneId/raffle/current': "any signed-in caller may read a scene's running raffle: the visitor-safe PublicRaffle (no names or wallets) and only the caller's own entry (raffles-visitor.test.ts)",
+  'GET /api/open-mic/sessions/:sessionId/public': 'public by design: shareable Open Mic lineup, rules and synced timer with no stream keys or private secrets (LIV-288)',
+  'GET /api/scenes/:sceneId/open-mic/active': 'public by design: active/upcoming public Open Mic snapshot for scene visitors and HUDs with no secrets (LIV-288)',
+  'POST /api/open-mic/sessions/:sessionId/signup': 'self-service performer sign-up: any signed-in account may claim a performer slot in an open session (open-mic.test.ts)',
+  'GET /api/open-mic/sessions/:sessionId/backstage': "returns public lineup plus only the caller's own performer slot, stream key and scoped messages (open-mic.test.ts)",
 }
 
 // Every table holding B's fixtures; a refused request must leave all of them as they were.
@@ -950,7 +995,7 @@ const TABLES = [
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts,
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))
