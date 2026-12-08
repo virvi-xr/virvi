@@ -927,6 +927,11 @@ const CASES: Case[] = [
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'POST /api/scenes/:id/report': 'reporting a scene is intentionally open to any signed-in user or visitor (LIV-34)',
   'POST /api/ads/:id/report': 'reporting an ad is intentionally open to any signed-in user or visitor (LIV-34)',
+  'GET /api/sl/pair/:code': 'pairing code itself is the bearer capability; approval still checks scene edit access (LIV-199)',
+  'POST /api/sl/pair/:code/approve': 'pairing code is approved only if the signed-in caller has edit access to the target scene (LIV-199)',
+  'POST /api/sl/pair/:code/claim': 'requires matching per-HUD secretHash created by the LSL script (LIV-199)',
+  'POST /api/sl/pairings/:id/renew': 'requires matching per-HUD secretHash created by the LSL script (LIV-199)',
+  'DELETE /api/sl/pairings/:id': 'scoped strictly to eq(secondLifePairings.userId, request.user.id) (LIV-199)',
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/og.png': 'public by design: 1200x630 Open Graph PNG social card for Virvi Proof profiles',

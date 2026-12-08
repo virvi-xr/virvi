@@ -5116,3 +5116,25 @@ export const contentReports = pgTable('content_reports', {
     .on(t.targetType, t.targetId, t.reporterKey)
     .where(sql`${t.status} = 'open'`),
 }))
+
+/** Second Life HUD pairings: LSL HUD pairs via code approved on virvi.io/pair/sl/<code>, then claims & renews a scene pass (LIV-199). */
+export const secondLifePairings = pgTable('second_life_pairings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  avatarKey: text('avatar_key').notNull(),
+  avatarName: text('avatar_name').notNull(),
+  codeHash: text('code_hash').notNull(),
+  secretHash: text('secret_hash').notNull(),
+  role: text('role').$type<'host' | 'cohost' | 'editor'>(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  codeHashUq: uniqueIndex('second_life_pairings_code_hash_uq').on(t.codeHash),
+  userIdx: index('second_life_pairings_user_idx').on(t.userId, t.revokedAt),
+  sceneIdx: index('second_life_pairings_scene_idx').on(t.sceneId),
+}))

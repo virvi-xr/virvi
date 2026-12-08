@@ -15,11 +15,13 @@ export interface SessionClaims {
   kind?: TokenKind
   sceneId?: string | null
   locationId?: string | null
-  /** Set on a Hyperfy HUD pass (the pairing that minted it) or an AR pass (the headset), checked on every request; 'studio' on the studio scene's pass. */
-  via?: 'hyperfy' | 'ar' | 'studio'
+  /** Set on a Hyperfy HUD pass, Second Life HUD pass, AR pass, or Studio pass; checked on every request. */
+  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'
   pairingId?: string
   worldId?: string
   deviceId?: string
+  avatarKey?: string
+  avatarName?: string
   /** On a Decentraland scene pass: the name the visitor signed in with (raffle entries copy it, LIV-55). */
   displayName?: string
   /** How an account session signed in (LIV-11 reissue provenance); absent on older tokens. */

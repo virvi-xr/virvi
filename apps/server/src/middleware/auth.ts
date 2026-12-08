@@ -45,10 +45,12 @@ export interface AuthUser {
   trial?: boolean
   sceneId?: string | null
   locationId?: string | null
-  via?: 'hyperfy' | 'ar' | 'studio'
+  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'
   pairingId?: string
   worldId?: string
   deviceId?: string
+  avatarKey?: string
+  avatarName?: string
   /** On a Decentraland scene pass: the name the visitor signed in with. */
   displayName?: string
   /** How an account session signed in (LIV-11): wallet, email (password) or oauth; absent on older tokens. */
@@ -63,7 +65,7 @@ declare module 'fastify' {
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
-    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio'; pairingId?: string; worldId?: string; deviceId?: string; am?: 'wallet' | 'email' | 'oauth' | 'unknown' }
+    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'; pairingId?: string; worldId?: string; deviceId?: string; avatarKey?: string; avatarName?: string; am?: 'wallet' | 'email' | 'oauth' | 'unknown' }
     user: AuthUser
   }
 }
@@ -240,6 +242,10 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     // Default deny for Hyperfy passes too: only routes that opt in (the HUD's) take one.
     if (decoded.via === 'hyperfy' && !request.routeOptions.config?.scenePass?.hyperfy) {
       return reply.status(403).send({ error: 'hyperfy_pass_not_allowed' })
+    }
+    // Second Life HUD passes are only accepted on /api/sl/hud/* (which verifies live pairing state directly).
+    if (decoded.via === 'second_life') {
+      return reply.status(403).send({ error: 'sl_pass_not_allowed' })
     }
     // An AR pass lives only as long as its headset, and works only on the routes the headset uses (`ar: true`).
     if (decoded.via === 'ar' && !(decoded.deviceId && (await deviceLive(decoded.deviceId)))) {

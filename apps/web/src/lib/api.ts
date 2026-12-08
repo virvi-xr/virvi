@@ -1461,6 +1461,41 @@ function useRealApi() {
     getAdminModeration: () => apiFetch<AdminModeration>('/api/admin/moderation'),
     decideAppeal: (id: string, decision: 'restore' | 'reject', response: string) =>
       apiFetch<{ appeal: { id: string; status: string } }>(`/api/admin/appeals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({ response }) }),
+    // Second Life HUD Pairing (LIV-199)
+    getSlPairingForCode: (code: string) =>
+      apiFetch<{
+        pairing: {
+          sceneId: string
+          sceneName: string
+          avatarKey: string
+          avatarName: string
+          approved: boolean
+          canApprove: boolean
+          role: 'host' | 'cohost' | 'editor' | null
+          expiresAt: string
+        }
+      }>(`/api/sl/pair/${encodeURIComponent(code)}`),
+    approveSlPairing: (code: string) =>
+      apiFetch<{ approved: boolean; role: string; avatarName: string }>(`/api/sl/pair/${encodeURIComponent(code)}/approve`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    getSlPairings: () =>
+      apiFetch<{
+        pairings: Array<{
+          id: string
+          sceneId: string
+          sceneName: string
+          avatarKey: string
+          avatarName: string
+          role: string | null
+          approvedAt: string | null
+          lastSeenAt: string | null
+        }>
+      }>('/api/sl/pairings'),
+    revokeSlPairing: (id: string) =>
+      apiFetch<{ revoked: boolean }>(`/api/sl/pairings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     // Unified Content Reports (LIV-34: scenes, ads, automated upload flags)
     reportScene: (sceneId: string, body: { reason: string; details?: string }) =>
       apiFetch<{ reported: boolean; duplicate?: boolean }>(`/api/scenes/${encodeURIComponent(sceneId)}/report`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),

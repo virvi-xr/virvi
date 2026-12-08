@@ -114,6 +114,7 @@ import accountExportRoutes from './routes/account-export.js'
 import accountBackupRoutes from './routes/account-backups.js'
 import listingReportRoutes from './routes/listing-reports.js'
 import contentReportRoutes from './routes/content-reports.js'
+import secondLifeRoutes from './routes/second-life.js'
 import adminBeatRoutes from './routes/admin-beats.js'
 import { recordServerResponse } from './errors/record.js'
 import { errorUserHash } from './errors/user-hash.js'
@@ -413,6 +414,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(accountBackupRoutes)
   await app.register(listingReportRoutes)
   await app.register(contentReportRoutes)
+  await app.register(secondLifeRoutes)
   await app.register(adminBeatRoutes)
 
   // GET /api/instance (mode, version, branding) and the admin branding routes
@@ -641,6 +643,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     app.get('/proof/v/:code', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
     app.get('/proof/v/:code/', (_request, reply) => reply.sendFile('proof/v/_/index.html'))
 
+    // Second Life HUD pairing approval links (/pair/sl/<code>): own page at pair/sl/_/
+    app.get('/pair/sl/:code', (_request, reply) => reply.sendFile('pair/sl/_/index.html'))
+    app.get('/pair/sl/:code/', (_request, reply) => reply.sendFile('pair/sl/_/index.html'))
     // Hyperfy pairing approval links (/pair/<code>): same single page, at pair/_/ (the API lives under /api/hyperfy/pair)
     app.get('/pair/:code', (_request, reply) => reply.sendFile('pair/_/index.html'))
     app.get('/pair/:code/', (_request, reply) => reply.sendFile('pair/_/index.html'))
