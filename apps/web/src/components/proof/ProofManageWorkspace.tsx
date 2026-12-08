@@ -98,6 +98,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   const [pqWrapMode, setPqWrapMode] = useState<Record<string, 'prf' | 'passphrase'>>({})
   const [pqPassphrase, setPqPassphrase] = useState<Record<string, string>>({})
   const [pqStoreOnServer, setPqStoreOnServer] = useState<Record<string, boolean>>({})
+  const [pqAdvancedOpen, setPqAdvancedOpen] = useState<Record<string, boolean>>({})
 
   // External bindings state (LIV-271)
   const [bindKind, setBindKind] = useState<Record<string, BindingKind>>({})
@@ -313,7 +314,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   async function handleEnrollPqKey(identityId: string) {
     if (!token) return
     const algorithm = pqAlg[identityId] ?? 'ML-DSA-65'
-    const label = (pqLabel[identityId] ?? '').trim() || `Post-Quantum Key (${algorithm})`
+    const label = (pqLabel[identityId] ?? '').trim() || `Quantum-Safe Key (${algorithm})`
     const wrapMode = pqWrapMode[identityId] ?? 'prf'
     const passphrase = pqPassphrase[identityId] ?? ''
     const storeVaultOnServer = pqStoreOnServer[identityId] ?? true
@@ -330,16 +331,24 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       })
       setPqLabel((prev) => ({ ...prev, [identityId]: '' }))
       setPqPassphrase((prev) => ({ ...prev, [identityId]: '' }))
-      const kdfLabel =
+      const unlockMethod =
         res.usedKdf === 'webauthn-prf-hkdf-sha384'
-          ? 'WebAuthn PRF (1-tap biometric unwrap)'
-          : 'PBKDF2-SHA-384 passphrase vault'
+          ? 'your passkey (1-tap unlock)'
+          : 'your passphrase'
       setNotice(
-        `Enrolled ${algorithm} post-quantum key "${label}" (${kdfLabel}). Public Key Manifest upgraded to v2 — your seed never left your browser in plaintext.`,
+        `Quantum-safe protection is on! "${label}" is locked with ${unlockMethod} — Virvi can never read your private key, and future proofs will automatically be quantum-safe.`,
       )
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to enroll post-quantum key')
+      const msg = err instanceof Error ? err.message : 'Unable to turn on quantum-safe protection'
+      if (wrapMode === 'prf' && /PRF/i.test(msg)) {
+        setPqWrapMode((prev) => ({ ...prev, [identityId]: 'passphrase' }))
+        setError(
+          "Your browser or passkey doesn't support 1-tap unlock for quantum-safe keys yet. Choose a passphrase below instead, then click the button again.",
+        )
+      } else {
+        setError(msg)
+      }
     } finally {
       setBusyId(null)
     }
@@ -844,12 +853,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           <div className="rounded-lg border border-purple-800/70 bg-purple-950/30 p-3 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label htmlFor={`qp-mode-${ident.id}`} className="text-xs font-semibold text-purple-200">
-                                Cryptographic Format ({primaryPq.algorithm} active)
+                                Signature Protection
                               </label>
                               <span className="rounded-full border border-purple-700 bg-purple-900/50 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
                                 {primaryPq.vaultKdf === 'webauthn-prf-hkdf-sha384'
-                                  ? '1-Tap Passkey PRF Ready'
-                                  : 'Passphrase Vault'}
+                                  ? '1-Tap Quantum-Safe Ready'
+                                  : 'Passphrase-Locked'}
                               </span>
                             </div>
                             <select
@@ -859,28 +868,28 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               className="w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
                             >
                               <option value="v2_hybrid">
-                                Virvi Proof v2 · Hybrid Post-Quantum (WebAuthn + {primaryPq.algorithm}) — Recommended
+                                Quantum-Safe + Passkey — Recommended (v2 · {primaryPq.algorithm})
                               </option>
                               {primaryPq.vaultKdf !== 'webauthn-prf-hkdf-sha384' && (
                                 <option value="v2_pq">
-                                  Virvi Proof v2 · Standalone Post-Quantum ({primaryPq.algorithm} only)
+                                  Quantum-Safe Key Only (v2 · {primaryPq.algorithm})
                                 </option>
                               )}
                               {!policyRequiresPq && (
-                                <option value="v1">Virvi Proof v1 · Classical WebAuthn only (Legacy)</option>
+                                <option value="v1">Standard Passkey Only (Older v1 format)</option>
                               )}
                             </select>
                             {needsPqPassphrase && (
                               <div>
                                 <label htmlFor={`qp-pq-pass-${ident.id}`} className="block text-[11px] text-purple-200">
-                                  Post-Quantum Vault Passphrase (unlocks {primaryPq.label} locally in browser)
+                                  Quantum-Safe Passphrase (unlocks &ldquo;{primaryPq.label}&rdquo; on this device)
                                 </label>
                                 <input
                                   id={`qp-pq-pass-${ident.id}`}
                                   type="password"
                                   value={quickPqPassphrase}
                                   onChange={(e) => setQuickPqPassphrase(e.target.value)}
-                                  placeholder="Enter passphrase for your ML-DSA seed vault"
+                                  placeholder="Enter your quantum-safe passphrase"
                                   className="mt-1 w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
                                 />
                               </div>
@@ -1029,15 +1038,15 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         >
                           {isBusy
                             ? effectiveQuickMode === 'v2_hybrid'
-                              ? 'Signing Hybrid WebAuthn + ML-DSA Proof…'
+                              ? 'Confirm on your device to sign…'
                               : effectiveQuickMode === 'v2_pq'
-                                ? 'Signing Post-Quantum ML-DSA Proof…'
-                                : 'Sign with passkey / security key…'
+                                ? 'Signing Quantum-Safe Proof…'
+                                : 'Confirm on your device to sign…'
                             : effectiveQuickMode === 'v2_hybrid'
-                              ? 'Sign Hybrid Post-Quantum Proof (v2)'
+                              ? 'Sign Quantum-Safe Proof'
                               : effectiveQuickMode === 'v2_pq'
-                                ? 'Sign Post-Quantum Proof (v2)'
-                                : 'Sign Quick Proof with Key (v1)'}
+                                ? 'Sign Quantum-Safe Proof'
+                                : 'Sign Quick Proof'}
                         </button>
                       </form>
                       )
@@ -1047,12 +1056,9 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       <div className="mt-4 space-y-3 rounded-xl border border-emerald-800/80 bg-emerald-950/20 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-emerald-300">
-                            Signed Virvi Proof v{quickOutput.proof.version}
-                            {quickOutput.securityLevel === 'hybrid_pq'
-                              ? ' · Hybrid Post-Quantum'
-                              : quickOutput.securityLevel === 'pq_only'
-                                ? ' · Post-Quantum'
-                                : ''}{' '}
+                            {quickOutput.securityLevel === 'hybrid_pq' || quickOutput.securityLevel === 'pq_only'
+                              ? 'Quantum-Safe Virvi Proof'
+                              : 'Virvi Proof'}{' '}
                             Ready (expires{' '}
                             {new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString()})
                           </span>
@@ -1271,15 +1277,18 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 )}
                                 {isPq ? (
                                   <>
-                                    <span className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
-                                      Post-Quantum (FIPS 204)
+                                    <span
+                                      title="Protected with NIST FIPS 204 ML-DSA post-quantum cryptography"
+                                      className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[10px] font-semibold text-purple-200"
+                                    >
+                                      Quantum-Safe
                                     </span>
                                     <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
                                       {c.vaultKdf === 'webauthn-prf-hkdf-sha384'
-                                        ? 'PRF-Wrapped Vault'
+                                        ? 'Passkey-Locked'
                                         : c.vaultKdf === 'pbkdf2-sha384'
-                                          ? 'Passphrase Vault'
-                                          : 'Local Browser Vault'}
+                                          ? 'Passphrase-Locked'
+                                          : 'This Browser Only'}
                                     </span>
                                   </>
                                 ) : (
@@ -1292,7 +1301,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 </span>
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
-                                {c.shortKeyFingerprint} · {isPq ? 'Client-Side ML-DSA Co-Signer' : attestationLabel(c.attestationType)}
+                                {c.shortKeyFingerprint} · {isPq ? 'Quantum-safe key (stored encrypted)' : attestationLabel(c.attestationType)}
                               </p>
                             </div>
                             <button
@@ -1484,123 +1493,168 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           onClick={() => handleEnrollKey(ident.id)}
                           className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                         >
-                          {isBusy ? 'Follow authenticator prompt…' : 'Step-Up & Enroll Key'}
+                          {isBusy ? 'Confirm on your device…' : 'Add Key'}
                         </button>
                       </div>
                       <p className="mt-1.5 text-[11px] text-gray-500">
                         Tip: Selecting <strong>Hardware Security Key</strong> tells your browser to target plugged-in
                         USB/NFC keys (like YubiKey) directly instead of password manager extensions, and Virvi assigns a
-                        separate credential slot so existing passkeys are never overwritten.
+                        separate slot so existing passkeys are never overwritten.
                       </p>
 
-                      {/* Enroll Post-Quantum Key (FIPS 204 ML-DSA · Virvi Proof v2) */}
-                      <div className="mt-5 rounded-xl border border-purple-900/70 bg-purple-950/20 p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h5 className="text-xs font-semibold uppercase tracking-wider text-purple-200">
-                            Post-Quantum Key (NIST FIPS 204 ML-DSA · Virvi Proof v2)
-                          </h5>
-                          <span className="rounded-full border border-purple-800 bg-purple-950/80 px-2.5 py-0.5 text-[10px] font-semibold text-purple-200">
-                            Zero Server Plaintext Access
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-gray-300">
-                          Pair your hardware passkey with a real <strong>ML-DSA-65</strong> (NIST Level 3) or{' '}
-                          <strong>ML-DSA-87</strong> (CNSA 2.0 Level 5) post-quantum key to issue hybrid v2 proofs. Your
-                          32-byte ML-DSA seed is generated and wrapped client-side via WebAuthn PRF or PBKDF2-SHA-384 +
-                          AES-256-GCM and zeroized immediately after signing — Virvi only ever sees your public key and
-                          optional opaque ciphertext.
-                        </p>
+                      {/* Quantum-Safe Protection (Optional Upgrade — FIPS 204 ML-DSA · Virvi Proof v2) */}
+                      {(() => {
+                        const hasActivePq = activeCreds.some((c) => c.kind === 'pq_mldsa')
+                        const wrapMode = pqWrapMode[ident.id] ?? 'prf'
+                        const advOpen = !!pqAdvancedOpen[ident.id]
+                        return (
+                          <div className="mt-5 rounded-xl border border-purple-900/70 bg-purple-950/20 p-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h5 className="text-sm font-semibold text-white">
+                                  Quantum-Safe Protection
+                                </h5>
+                                <span className="rounded-full border border-purple-800 bg-purple-950/80 px-2 py-0.5 text-[10px] font-medium text-purple-200">
+                                  {hasActivePq ? 'Active' : 'Optional · Recommended'}
+                                </span>
+                              </div>
+                              <span className="rounded-full border border-purple-800/80 bg-purple-950/60 px-2.5 py-0.5 text-[10px] font-medium text-purple-200">
+                                Private · Only You Can Unlock
+                              </span>
+                            </div>
 
-                        <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
-                          <div>
-                            <label htmlFor={`pq-alg-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                              Algorithm
-                            </label>
-                            <select
-                              id={`pq-alg-${ident.id}`}
-                              value={pqAlg[ident.id] ?? 'ML-DSA-65'}
-                              onChange={(e) =>
-                                setPqAlg((prev) => ({ ...prev, [ident.id]: e.target.value as AllowedPqAlgorithm }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
-                            >
-                              <option value="ML-DSA-65">ML-DSA-65 (NIST Level 3 · Recommended)</option>
-                              <option value="ML-DSA-87">ML-DSA-87 (NIST Level 5 · CNSA 2.0)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label htmlFor={`pq-wrap-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                              Seed Protection
-                            </label>
-                            <select
-                              id={`pq-wrap-${ident.id}`}
-                              value={pqWrapMode[ident.id] ?? 'prf'}
-                              onChange={(e) =>
-                                setPqWrapMode((prev) => ({
-                                  ...prev,
-                                  [ident.id]: e.target.value as 'prf' | 'passphrase',
-                                }))
-                              }
-                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
-                            >
-                              <option value="prf">Passkey PRF (1-tap biometric unwrap)</option>
-                              <option value="passphrase">Passphrase (PBKDF2-SHA-384 + AES-GCM)</option>
-                            </select>
-                          </div>
-                          <div>
-                            <label htmlFor={`pq-label-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                              Key Label
-                            </label>
-                            <input
-                              id={`pq-label-${ident.id}`}
-                              type="text"
-                              maxLength={80}
-                              value={pqLabel[ident.id] ?? ''}
-                              onChange={(e) => setPqLabel((prev) => ({ ...prev, [ident.id]: e.target.value }))}
-                              placeholder="e.g. Primary ML-DSA-65 Key"
-                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white placeholder-gray-500"
-                            />
-                          </div>
-                        </div>
+                            <p className="mt-1.5 text-xs leading-relaxed text-gray-300">
+                              {hasActivePq
+                                ? 'Your identity is already protected with a quantum-safe key. Every proof you sign is automatically future-proof against quantum computers. You can add an extra backup key below if you want.'
+                                : 'Add future-proof protection so nobody — even with a future quantum computer — can forge your Virvi Proof. You only set this up once.'}
+                            </p>
 
-                        {(pqWrapMode[ident.id] ?? 'prf') === 'passphrase' && (
-                          <div className="mt-2.5">
-                            <label htmlFor={`pq-pass-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                              Seed Vault Passphrase (min 8 chars — never sent to Virvi)
-                            </label>
-                            <input
-                              id={`pq-pass-${ident.id}`}
-                              type="password"
-                              value={pqPassphrase[ident.id] ?? ''}
-                              onChange={(e) => setPqPassphrase((prev) => ({ ...prev, [ident.id]: e.target.value }))}
-                              placeholder="Choose a strong passphrase to encrypt your ML-DSA seed"
-                              className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
-                            />
-                          </div>
-                        )}
+                            {!hasActivePq && (
+                              <ol className="mt-2.5 space-y-1 text-xs text-gray-300 list-decimal list-inside">
+                                <li>Click the button below and confirm with Face ID, Touch ID, or your security key.</li>
+                                <li>Your browser creates a private quantum-safe key and locks it so Virvi can never read it.</li>
+                                <li>From then on, signing any proof is automatically quantum-safe — still just one tap.</li>
+                              </ol>
+                            )}
 
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                          <label className="flex items-center gap-2 text-xs text-gray-300">
-                            <input
-                              type="checkbox"
-                              checked={pqStoreOnServer[ident.id] ?? true}
-                              onChange={(e) =>
-                                setPqStoreOnServer((prev) => ({ ...prev, [ident.id]: e.target.checked }))
-                              }
-                              className="rounded border-gray-600"
-                            />
-                            Sync opaque AES-256-GCM encrypted vault on Virvi (uncheck for this browser only)
-                          </label>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleEnrollPqKey(ident.id)}
-                            className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
-                          >
-                            {isBusy ? 'Generating & verifying ML-DSA key…' : 'Step-Up & Enroll Post-Quantum Key'}
-                          </button>
-                        </div>
-                      </div>
+                            {wrapMode === 'passphrase' && (
+                              <div className="mt-3">
+                                <label htmlFor={`pq-pass-${ident.id}`} className="block text-xs font-medium text-purple-200">
+                                  Choose a passphrase to lock your quantum-safe key (min 8 characters — never sent to Virvi)
+                                </label>
+                                <input
+                                  id={`pq-pass-${ident.id}`}
+                                  type="password"
+                                  value={pqPassphrase[ident.id] ?? ''}
+                                  onChange={(e) => setPqPassphrase((prev) => ({ ...prev, [ident.id]: e.target.value }))}
+                                  placeholder="Enter a strong passphrase you'll remember"
+                                  className="mt-1 w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
+                                />
+                              </div>
+                            )}
+
+                            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleEnrollPqKey(ident.id)}
+                                className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
+                              >
+                                {isBusy
+                                  ? 'Confirm on your device…'
+                                  : hasActivePq
+                                    ? 'Add Another Quantum-Safe Key'
+                                    : 'Turn On Quantum-Safe Protection'}
+                              </button>
+                              <button
+                                type="button"
+                                aria-expanded={advOpen}
+                                onClick={() =>
+                                  setPqAdvancedOpen((prev) => ({ ...prev, [ident.id]: !prev[ident.id] }))
+                                }
+                                className="text-xs font-medium text-purple-300 hover:text-purple-200 underline-offset-2 hover:underline"
+                              >
+                                {advOpen ? 'Hide advanced options' : 'Advanced options & technical details'}
+                              </button>
+                            </div>
+
+                            {advOpen && (
+                              <div className="mt-3.5 space-y-3 border-t border-purple-900/60 pt-3">
+                                <div className="grid gap-2.5 sm:grid-cols-3">
+                                  <div>
+                                    <label htmlFor={`pq-wrap-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                                      How to unlock it
+                                    </label>
+                                    <select
+                                      id={`pq-wrap-${ident.id}`}
+                                      value={wrapMode}
+                                      onChange={(e) =>
+                                        setPqWrapMode((prev) => ({
+                                          ...prev,
+                                          [ident.id]: e.target.value as 'prf' | 'passphrase',
+                                        }))
+                                      }
+                                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
+                                    >
+                                      <option value="prf">With my passkey (1-tap · Recommended)</option>
+                                      <option value="passphrase">With a passphrase (for older browsers)</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label htmlFor={`pq-alg-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                                      Protection strength
+                                    </label>
+                                    <select
+                                      id={`pq-alg-${ident.id}`}
+                                      value={pqAlg[ident.id] ?? 'ML-DSA-65'}
+                                      onChange={(e) =>
+                                        setPqAlg((prev) => ({ ...prev, [ident.id]: e.target.value as AllowedPqAlgorithm }))
+                                      }
+                                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
+                                    >
+                                      <option value="ML-DSA-65">Standard · ML-DSA-65 (Recommended)</option>
+                                      <option value="ML-DSA-87">Maximum · ML-DSA-87 (CNSA 2.0)</option>
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label htmlFor={`pq-label-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
+                                      Key name (optional)
+                                    </label>
+                                    <input
+                                      id={`pq-label-${ident.id}`}
+                                      type="text"
+                                      maxLength={80}
+                                      value={pqLabel[ident.id] ?? ''}
+                                      onChange={(e) => setPqLabel((prev) => ({ ...prev, [ident.id]: e.target.value }))}
+                                      placeholder="e.g. My Laptop Quantum Key"
+                                      className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white placeholder-gray-500"
+                                    />
+                                  </div>
+                                </div>
+
+                                <label className="flex items-center gap-2 text-xs text-gray-300">
+                                  <input
+                                    type="checkbox"
+                                    checked={pqStoreOnServer[ident.id] ?? true}
+                                    onChange={(e) =>
+                                      setPqStoreOnServer((prev) => ({ ...prev, [ident.id]: e.target.checked }))
+                                    }
+                                    className="rounded border-gray-600"
+                                  />
+                                  Save an encrypted backup on Virvi so you can sign from other devices (uncheck to keep on this browser only)
+                                </label>
+
+                                <p className="text-[11px] leading-relaxed text-gray-400">
+                                  <strong>Technical details:</strong> Virvi Proof v2 pairs your passkey with a NIST FIPS 204
+                                  ML-DSA-65 (Level 3) or ML-DSA-87 (CNSA 2.0 Level 5) key. Your 32-byte seed is generated and
+                                  encrypted locally via WebAuthn PRF or PBKDF2-SHA-384 + AES-256-GCM and wiped from memory
+                                  immediately after signing — Virvi only ever sees your public key and optional encrypted backup.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </div>
 
                     {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}

@@ -376,7 +376,7 @@ export default function ProofVerifyPage() {
                 onChange={(e) => setRequirePostQuantum(e.target.checked)}
                 className="rounded border-purple-600"
               />
-              Require Post-Quantum (Virvi Proof v2 ML-DSA — rejects classical-only v1 proofs)
+              Require Quantum-Safe proof (Virvi Proof v2 — rejects older v1 proofs)
             </label>
             <label className="flex items-center gap-2 text-xs font-medium text-gray-200">
               <input

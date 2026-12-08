@@ -350,20 +350,20 @@ export default function LiveChallengeClient() {
                 {willSignV2Hybrid && activePqCred && (
                   <div className="mt-4 rounded-xl border border-purple-800/80 bg-purple-950/40 p-3 text-xs text-purple-100">
                     <p className="font-semibold">
-                      Hybrid Post-Quantum Signing Active (WebAuthn + {activePqCred.algorithm})
+                      Quantum-Safe Signing Active ({activePqCred.algorithm})
                     </p>
                     <p className="mt-1 text-[11px] text-purple-200/80">
                       {needsPqPassphrase
-                        ? `Enter your passphrase to unwrap "${activePqCred.label}" locally in your browser.`
-                        : `Your passkey PRF will unwrap "${activePqCred.label}" automatically during the single biometric/security-key tap.`}
+                        ? `Enter your passphrase to unlock "${activePqCred.label}" on this device.`
+                        : `Your passkey will unlock "${activePqCred.label}" automatically in one tap — nothing extra to type.`}
                     </p>
                     {needsPqPassphrase && (
                       <input
                         type="password"
-                        aria-label="Post-quantum vault passphrase"
+                        aria-label="Quantum-safe passphrase"
                         value={pqPassphrase}
                         onChange={(e) => setPqPassphrase(e.target.value)}
-                        placeholder="Post-quantum vault passphrase"
+                        placeholder="Enter your quantum-safe passphrase"
                         className="mt-2 w-full rounded-lg border border-purple-700 bg-gray-950 px-3 py-1.5 text-xs text-white"
                       />
                     )}
@@ -377,10 +377,10 @@ export default function LiveChallengeClient() {
                   className="mt-4 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {signing
-                    ? 'Follow authenticator prompt…'
+                    ? 'Confirm on your device…'
                     : willSignV2Hybrid
-                      ? 'Sign Hybrid Post-Quantum Live Proof (v2)'
-                      : 'Sign Live Proof with Passkey / Security Key'}
+                      ? 'Sign Quantum-Safe Live Proof'
+                      : 'Sign Live Proof with Passkey'}
                 </button>
               </section>
             )}

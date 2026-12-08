@@ -308,8 +308,11 @@ export default function ProofProfileClient() {
                       </span>
                     )}
                     {profile.continuity.postQuantumReady && (
-                      <span className="rounded-full border border-purple-700 bg-purple-950/70 px-2.5 py-0.5 text-xs font-semibold text-purple-200">
-                        Post-Quantum Ready (FIPS 204 ML-DSA)
+                      <span
+                        title="Protected with NIST FIPS 204 ML-DSA post-quantum signatures"
+                        className="rounded-full border border-purple-700 bg-purple-950/70 px-2.5 py-0.5 text-xs font-semibold text-purple-200"
+                      >
+                        Quantum-Safe
                       </span>
                     )}
                     {profile.continuity.hasOfflineRecoveryKit && (
@@ -524,7 +527,7 @@ export default function ProofProfileClient() {
                         onChange={(e) => setChallengeRequirePq(e.target.checked)}
                         className="rounded border-purple-600"
                       />
-                      Require Post-Quantum Virvi Proof v2 (WebAuthn + FIPS 204 ML-DSA)
+                      Require Quantum-Safe proof (Virvi Proof v2)
                     </label>
                   )}
                   <button
