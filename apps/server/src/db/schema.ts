@@ -5138,3 +5138,19 @@ export const secondLifePairings = pgTable('second_life_pairings', {
   userIdx: index('second_life_pairings_user_idx').on(t.userId, t.revokedAt),
   sceneIdx: index('second_life_pairings_scene_idx').on(t.sceneId),
 }))
+
+/** Connected Resonite worlds: ProtoFlux objects poll scene state and rotating BEAT claim codes with a world key (LIV-210). */
+export const resoniteWorlds = pgTable('resonite_worlds', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  keyHash: text('key_hash').notNull().unique(),
+  keyPrefix: text('key_prefix').notNull(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  appVersion: text('app_version'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sceneIdx: index('resonite_worlds_scene_idx').on(t.sceneId),
+}))

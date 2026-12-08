@@ -115,6 +115,7 @@ import accountBackupRoutes from './routes/account-backups.js'
 import listingReportRoutes from './routes/listing-reports.js'
 import contentReportRoutes from './routes/content-reports.js'
 import secondLifeRoutes from './routes/second-life.js'
+import resoniteRoutes from './routes/resonite.js'
 import adminBeatRoutes from './routes/admin-beats.js'
 import { recordServerResponse } from './errors/record.js'
 import { errorUserHash } from './errors/user-hash.js'
@@ -415,6 +416,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(listingReportRoutes)
   await app.register(contentReportRoutes)
   await app.register(secondLifeRoutes)
+  await app.register(resoniteRoutes)
   await app.register(adminBeatRoutes)
 
   // GET /api/instance (mode, version, branding) and the admin branding routes

@@ -32,13 +32,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CANONICAL_UINT = /^(0|[1-9]\d*)$/
 
 /**
- * Which claim way a code is for: 'code' (shown at the door) or 'hyperfy' (shown in a Hyperfy world running the Virvi
- * app, LIV-193). A Hyperfy code ends in `.h` and is signed under its own label, so the BEAT's allowed list decides each.
+ * Which claim way a code is for: 'code' (shown at the door), 'hyperfy' (shown in a Hyperfy world running the Virvi
+ * app, LIV-193), or 'resonite' (shown in a Resonite world running the Virvi connector, LIV-210).
+ * Hyperfy codes end in `.h` and Resonite codes end in `.r`, each signed under its own label so allowedClaims decides each.
  */
-export type CodeWay = 'code' | 'hyperfy'
-const label = (way: CodeWay) => (way === 'hyperfy' ? 'hyperfy' : 'code')
-const suffix = (way: CodeWay) => (way === 'hyperfy' ? '.h' : '')
-const wayOf = (rest: string[]): CodeWay | null => (rest.length === 0 ? 'code' : rest.length === 1 && rest[0] === 'h' ? 'hyperfy' : null)
+export type CodeWay = 'code' | 'hyperfy' | 'resonite'
+const label = (way: CodeWay) => (way === 'hyperfy' ? 'hyperfy' : way === 'resonite' ? 'resonite' : 'code')
+const suffix = (way: CodeWay) => (way === 'hyperfy' ? '.h' : way === 'resonite' ? '.r' : '')
+const wayOf = (rest: string[]): CodeWay | null =>
+  rest.length === 0 ? 'code' : rest.length === 1 && rest[0] === 'h' ? 'hyperfy' : rest.length === 1 && rest[0] === 'r' ? 'resonite' : null
 
 export function codeFor(beatId: string, now = Date.now(), way: CodeWay = 'code'): string {
   const slot = Math.floor(now / CODE_SLOT_MS)
@@ -66,7 +68,8 @@ export function readCode(code: unknown, now = Date.now()): string | null {
 
 export function ticketFor(beatId: string, now = Date.now(), way: CodeWay = 'code'): string {
   const until = now + TICKET_MS
-  return `${beatId}.${until}.${sign(`ticket:${way === 'hyperfy' ? 'hyperfy:' : ''}${beatId}:${until}`)}${suffix(way)}`
+  const tag = way === 'code' ? '' : `${way}:`
+  return `${beatId}.${until}.${sign(`ticket:${tag}${beatId}:${until}`)}${suffix(way)}`
 }
 
 export function readTicketWay(ticket: unknown, now = Date.now()): { beatId: string; way: CodeWay } | null {
@@ -76,7 +79,8 @@ export function readTicketWay(ticket: unknown, now = Date.now()): { beatId: stri
   if (!way || !UUID.test(beatId ?? '') || !untilText || !CANONICAL_UINT.test(untilText) || !sig) return null
   const until = Number(untilText)
   if (!Number.isSafeInteger(until) || now > until) return null
-  return same(sig, sign(`ticket:${way === 'hyperfy' ? 'hyperfy:' : ''}${beatId}:${until}`)) ? { beatId, way } : null
+  const tag = way === 'code' ? '' : `${way}:`
+  return same(sig, sign(`ticket:${tag}${beatId}:${until}`)) ? { beatId, way } : null
 }
 
 export function readTicket(ticket: unknown, now = Date.now()): string | null {

@@ -17,7 +17,8 @@ export type BeatClaimStatus = 'present' | 'claimed' | 'minting' | 'minted' | 'fa
 /** Where a claim was started: the Decentraland scene, or the Virvi app (in an AR space, or at an event's ARC). */
 /** `scan`: the host's staff scanned the attendee's wallet at an in-person event (LIV-181). */
 /** `hyperfy`: with the code a Hyperfy world running the Virvi app shows its visitors (LIV-193). */
-export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event' | 'scan' | 'code' | 'hyperfy'
+/** `resonite`: with the code a Resonite world running the Virvi connector shows its visitors (LIV-210). */
+export type BeatClaimSource = 'decentraland' | 'app_space' | 'app_event' | 'scan' | 'code' | 'hyperfy' | 'resonite'
 /** How an event BEAT's ARC is shown: printed on paper, or rotating on a screen. */
 export type BeatArcKind = 'printed' | 'rotating'
 
@@ -37,11 +38,12 @@ export const BEAT_APP_CONSENT_VERSION = 1
  * Where a BEAT can be claimed (LIV-181): in a Decentraland scene, in the Virvi app (AR spaces and a printed ARC),
  * scanned at the door, or with the door's code. None chosen (null or empty) means anywhere.
  */
-export type BeatClaimWay = 'decentraland' | 'hyperfy' | 'app' | 'scan' | 'code'
-export const BEAT_CLAIM_WAYS: readonly BeatClaimWay[] = ['decentraland', 'hyperfy', 'app', 'scan', 'code']
+export type BeatClaimWay = 'decentraland' | 'hyperfy' | 'resonite' | 'app' | 'scan' | 'code'
+export const BEAT_CLAIM_WAYS: readonly BeatClaimWay[] = ['decentraland', 'hyperfy', 'resonite', 'app', 'scan', 'code']
 export const BEAT_CLAIM_WAY_LABELS: Record<BeatClaimWay, string> = {
   decentraland: 'In its Decentraland scenes',
   hyperfy: 'In Hyperfy worlds showing its scenes',
+  resonite: 'In Resonite worlds showing its scenes',
   app: 'In the Virvi app (AR spaces and a printed ARC)',
   scan: 'Scanned at the door',
   code: 'With a code shown at the door',

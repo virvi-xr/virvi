@@ -16,6 +16,7 @@ import { AddDclDestinationPanel } from '@/components/dcl/AddDclDestinationPanel'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { canDisconnectScene } from '@/lib/world-disconnect'
 import { appMissingNote, HYPERFY_CHANGELOG_URL } from '@/lib/hyperfy-changelog'
+import { ResoniteWorldsCard } from '@/components/resonite/ResoniteWorldsCard'
 
 export default function DeployPage() {
   return (
@@ -555,7 +556,7 @@ function DeployContent() {
       {!selectedSceneId && (
         <div className="text-center py-12">
           <p className="text-gray-500 mb-2">Select a scene to see where it&apos;s deployed.</p>
-          <p className="text-sm text-gray-500">Scenes go live in a Decentraland World, or in a Hyperfy world.</p>
+          <p className="text-sm text-gray-500">Scenes go live in a Decentraland World, a Hyperfy world, or a Resonite world.</p>
         </div>
       )}
 
@@ -639,6 +640,7 @@ function DeployContent() {
       )}
 
       {selectedSceneId && <HyperfyWorlds sceneId={selectedSceneId} />}
+      {selectedSceneId && <ResoniteWorldsCard sceneId={selectedSceneId} />}
 
     </div>
   )

@@ -95,11 +95,12 @@ describe('BEAT host API (LIV-11)', () => {
     it('where it can be claimed: a list, saved sorted; everything or nothing means anywhere; nonsense refused (LIV-181)', async () => {
       const r = await create({ sceneIds: [sceneA], allowedClaims: ['scan', 'code', 'scan'] })
       expect(r.json(), r.body).toMatchObject({ allowedClaims: ['code', 'scan'] })
-      const all = await create({ sceneIds: [sceneB], allowedClaims: ['decentraland', 'hyperfy', 'app', 'scan', 'code'], startsAt: new Date(Date.now() + 40 * 86_400_000).toISOString(), endsAt: new Date(Date.now() + 41 * 86_400_000).toISOString() })
+      const all = await create({ sceneIds: [sceneB], allowedClaims: ['decentraland', 'hyperfy', 'resonite', 'app', 'scan', 'code'], startsAt: new Date(Date.now() + 40 * 86_400_000).toISOString(), endsAt: new Date(Date.now() + 41 * 86_400_000).toISOString() })
       expect(all.json().allowedClaims).toBeNull()
-      expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: ['resonite'] })).json().error).toBe('bad_allowed_claims')
-      // Hyperfy is a way of its own (LIV-193)
+      expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: ['mars_vr'] })).json().error).toBe('bad_allowed_claims')
+      // Hyperfy and Resonite are ways of their own (LIV-193, LIV-210)
       expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: ['hyperfy'] })).json().allowedClaims).toEqual(['hyperfy'])
+      expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: ['resonite'] })).json().allowedClaims).toEqual(['resonite'])
       expect((await call('PATCH', `/api/beats/${r.json().id}`, host, { allowedClaims: [] })).json().allowedClaims).toBeNull()
     })
 

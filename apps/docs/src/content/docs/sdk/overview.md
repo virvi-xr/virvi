@@ -12,6 +12,7 @@ description: Which Virvi package to install, how the SDK packages fit together, 
 | Meta Quest (AR / VR) | Virvi Quest app | Downloaded from [virvi.io/downloads](https://virvi.io/downloads/). See [Meta Quest HUD & AR Setup](/docs/sdk/quest/install/). |
 | Apple Vision Pro (visionOS) | Virvi visionOS app | Downloaded from [virvi.io/downloads](https://virvi.io/downloads/). See [Apple Vision Pro HUD & AR Setup](/docs/sdk/vision-pro/install/). |
 | Second Life | Virvi LSL scripts (`packages/second-life/`) | Drop-in v2 Video/Image/Controller scripts + pairable in-world HUD. See [Second Life HUD & Display Setup](/docs/sdk/second-life/install/). |
+| Resonite | Virvi Resonite ProtoFlux connector | Connect a Resonite world for BEATs (rotating QR/claim links) and live scene screens/media. See [Resonite Setup](/docs/sdk/resonite/install/). |
 | A script, bot or backend | `@virvixr/sdk` (0.1.0) from npm, or nothing | The [typed client](/docs/api/sdk/) for the [REST API](/docs/api/rest-reference/), or call the API directly with an [API key](/docs/api/authentication/#api-keys). |
 | A platform that can only make HTTP calls | Nothing | Use the [platform hooks](/docs/api/rest-reference/#platform-hooks) (`/hook/*`). |
 | Support for a new platform | The monorepo | See [Building an Adapter](/docs/sdk/building-an-adapter/). |

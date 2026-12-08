@@ -2057,5 +2057,32 @@ function useRealApi() {
       apiFetch<{ entry: AdminCostEntryView }>(`/api/admin/costs/entries/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
     deleteAdminCostEntry: (id: string) =>
       apiFetch<void>(`/api/admin/costs/entries/${id}`, { method: 'DELETE' }),
+    // Resonite worlds & ProtoFlux connector (LIV-210)
+    getResoniteWorlds: (sceneId: string) =>
+      apiFetch<{ worlds: import('@virvixr/shared').ResoniteWorldSummary[]; latestConnectorVersion: string }>(
+        `/api/resonite/worlds?sceneId=${encodeURIComponent(sceneId)}`,
+      ),
+    createResoniteWorld: (body: { sceneId: string; name: string }) =>
+      apiFetch<{ world: import('@virvixr/shared').ResoniteWorldSummary; key: string }>('/api/resonite/worlds', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    updateResoniteWorld: (id: string, body: { name: string }) =>
+      apiFetch<{ world: import('@virvixr/shared').ResoniteWorldSummary }>(`/api/resonite/worlds/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    rotateResoniteWorldKey: (id: string) =>
+      apiFetch<{ world: import('@virvixr/shared').ResoniteWorldSummary; key: string }>(`/api/resonite/worlds/${encodeURIComponent(id)}/rotate-key`, {
+        method: 'POST',
+        userAction: true,
+      }),
+    deleteResoniteWorld: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/api/resonite/worlds/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        userAction: true,
+      }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }
