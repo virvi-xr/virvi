@@ -35,7 +35,7 @@ The commands use `docker-compose.single.yml`. For scalable mode, use `docker-com
    docker compose -f docker-compose.single.yml logs --tail 100 virvi
    ```
 
-The database schema updates itself when the container starts (`drizzle-kit push`). There are no migrations to run by hand.
+The database schema updates itself when the container starts using versioned Drizzle SQL migrations (`apps/server/drizzle/`), serialized under a Postgres advisory lock. Existing pre-migration databases automatically adopt `0000_baseline` on first boot; new schema changes run once in order. When developing locally, run `pnpm --filter @virvixr/server db:generate` after editing `schema.ts` and `pnpm --filter @virvixr/server db:migrate` to apply pending migrations.
 
 The uploads and database volumes survive rebuilds. `docker compose down -v` deletes them.
 
@@ -81,11 +81,11 @@ docker compose -f docker-compose.single.yml logs -f postgres   # follow the data
 Lines from the server start with `[virvi-server]`. A healthy start includes, in order:
 
 ```text
-[virvi-server] Running drizzle-kit push to sync schema...
-[virvi-server] Ensuring critical schema columns exist...
-[virvi-server] Starting in "single" mode
+[virvi-server] Running versioned database migrations...
 [virvi-server] Database connection verified
+[virvi-server] Schema up to date (1 migration(s) recorded)
 [virvi-server] Venue constraints ensured
+[virvi-server] Starting in "single" mode
 [virvi-server] Docs served at /docs from /app/apps/docs/dist
 [virvi-server] Serving dashboard from /app/dashboard
 [virvi-server] HTTP listening on port 3010

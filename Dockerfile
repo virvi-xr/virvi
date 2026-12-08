@@ -61,16 +61,16 @@ RUN node scripts/release-manifest.mjs apps/web/out > apps/web/out/release-manife
     && if [ -n "$VIRVI_COMMIT" ]; then printf '%s\n' "$VIRVI_COMMIT" | cut -c1-12 > RELEASE; fi
 # ^ a CI build names its release after the commit, as stamp-release.sh does for `railway up` (otherwise it's 'dev')
 
-# Copy the Next.js static export into the dashboard directory
+# Copy the Next.js static export into the dashboard directory and verify versioned migrations exist
 RUN cp -r apps/web/out dashboard \
-    && echo "--- Dashboard build verification ---" \
+    && echo "--- Dashboard & migrations verification ---" \
     && ls -la dashboard/ \
     && test -f dashboard/index.html \
-    && echo "--- Dashboard OK ---"
+    && test -f apps/server/drizzle/meta/_journal.json \
+    && echo "--- Dashboard & migrations OK ---"
 
-# Remove source files to reduce image size (keep dist + node_modules)
-# Keep apps/server/src/db/schema.ts — drizzle-kit push needs it at runtime
-RUN find apps/server/src -name '*.ts' -not -path '*/db/schema.ts' -delete 2>/dev/null; \
+# Remove source files to reduce image size (keep dist, drizzle migrations, and node_modules)
+RUN find apps/server/src -name '*.ts' -delete 2>/dev/null; \
     find packages -name '*.ts' -not -path '*/node_modules/*' -not -path '*/creator-hub-item/*' -delete 2>/dev/null; \
     rm -rf apps/web/src apps/docs/src apps/streaming/src test-scenes .git; \
     true

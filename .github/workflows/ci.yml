@@ -51,6 +51,7 @@ jobs:
       - run: node --test scripts/*.test.mjs
       - run: pnpm --filter @virvixr/web typecheck
       - run: pnpm --filter @virvixr/server typecheck
+      - run: pnpm --filter @virvixr/server db:check
       - run: pnpm --filter @virvixr/web test
       - run: pnpm --filter @virvixr/docs build
 

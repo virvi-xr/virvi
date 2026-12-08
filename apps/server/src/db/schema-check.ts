@@ -4,9 +4,9 @@ import { db } from './connection.js'
 import * as schema from './schema.js'
 
 /**
- * Whether the database has every table and column schema.ts declares. Boot runs drizzle-kit push and a raw-SQL
- * fallback (entrypoint.sh), and push doesn't reliably add new tables or columns; production logs drop lines, so a
- * missing one used to go unnoticed until a route failed. /api/health reports this, read once a minute at most.
+ * Whether the database has every table and column schema.ts declares. Boot applies versioned Drizzle SQL
+ * migrations (`apps/server/drizzle/`) via `dist/db/migrate.js`; `/api/health` double-checks live schema
+ * completeness once a minute at most so missing columns never go unnoticed.
  * The schema is in the public repo, so naming what's missing gives nothing away.
  */
 export function declaredColumns(): Array<{ table: string; column: string }> {
