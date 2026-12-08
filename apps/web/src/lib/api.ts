@@ -1461,6 +1461,34 @@ function useRealApi() {
     getAdminModeration: () => apiFetch<AdminModeration>('/api/admin/moderation'),
     decideAppeal: (id: string, decision: 'restore' | 'reject', response: string) =>
       apiFetch<{ appeal: { id: string; status: string } }>(`/api/admin/appeals/${id}/${decision}`, { method: 'POST', body: JSON.stringify({ response }) }),
+    // Unified Content Reports (LIV-34: scenes, ads, automated upload flags)
+    reportScene: (sceneId: string, body: { reason: string; details?: string }) =>
+      apiFetch<{ reported: boolean; duplicate?: boolean }>(`/api/scenes/${encodeURIComponent(sceneId)}/report`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    reportAd: (adId: string, body: { reason: string; details?: string }) =>
+      apiFetch<{ reported: boolean; duplicate?: boolean }>(`/api/ads/${encodeURIComponent(adId)}/report`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    getAdminContentReports: () =>
+      apiFetch<{
+        reports: Array<{
+          id: string
+          targetType: 'scene' | 'ad' | 'media'
+          targetId: string
+          targetName: string
+          ownerId: string | null
+          ownerName: string | null
+          reporterName: string
+          source: 'user' | 'automated'
+          reason: string
+          details: string | null
+          status: string
+          createdAt: string
+        }>
+      }>('/api/admin/content-reports'),
+    resolveAdminContentReport: (id: string, body: { decision: 'dismiss' | 'hide' | 'remove' | 'warn'; note?: string }) =>
+      apiFetch<{ report: { id: string; status: string } }>(`/api/admin/content-reports/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
     // IP & DMCA Takedown Process (LIV-35)
     getDmcaPolicy: () => apiFetch<{ policy: import('./dmca').DmcaPolicyInfo }>('/api/dmca/policy'),
     submitDmcaNotice: (body: Record<string, unknown>) =>

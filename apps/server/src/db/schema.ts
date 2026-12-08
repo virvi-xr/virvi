@@ -5092,3 +5092,27 @@ export const openMicMessages = pgTable('open_mic_messages', {
   sessionCreatedIdx: index('open_mic_messages_session_created_idx').on(t.sessionId, t.createdAt),
   slotCreatedIdx: index('open_mic_messages_slot_created_idx').on(t.slotId, t.createdAt),
 }))
+
+/** Unified user & automated content moderation reports for scenes, ads, and flagged media uploads (LIV-34). */
+export const contentReports = pgTable('content_reports', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  targetType: text('target_type').$type<'scene' | 'ad' | 'media'>().notNull(),
+  targetId: text('target_id').notNull(),
+  targetName: text('target_name').notNull().default(''),
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  reporterId: uuid('reporter_id').references(() => users.id, { onDelete: 'set null' }),
+  reporterKey: text('reporter_key').notNull(),
+  source: text('source').$type<'user' | 'automated'>().notNull().default('user'),
+  reason: text('reason').notNull(),
+  details: text('details'),
+  status: text('status').$type<'open' | 'dismissed' | 'hidden' | 'removed' | 'warned'>().notNull().default('open'),
+  resolutionNote: text('resolution_note'),
+  resolvedBy: uuid('resolved_by').references(() => users.id, { onDelete: 'set null' }),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  openTargetIdx: index('content_reports_status_created_idx').on(t.status, t.createdAt.desc()),
+  openUniqueReporterUq: uniqueIndex('content_reports_open_target_reporter_uq')
+    .on(t.targetType, t.targetId, t.reporterKey)
+    .where(sql`${t.status} = 'open'`),
+}))

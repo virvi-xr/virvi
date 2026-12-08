@@ -919,10 +919,14 @@ const CASES: Case[] = [
   { route: 'POST /api/open-mic/sessions/:sessionId/reorder', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/reorder`, body: (f) => ({ slotIds: [f.bOpenMicSlot.id] }) },
   { route: 'POST /api/open-mic/sessions/:sessionId/timer', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/timer`, body: () => ({ action: 'pause' }) },
   { route: 'POST /api/open-mic/sessions/:sessionId/status', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/status`, body: () => ({ status: 'ended' }) },
+  // Unified content moderation reports (LIV-34): admin-only resolution
+  { route: 'POST /api/admin/content-reports/:id/resolve', url: () => `/api/admin/content-reports/${AD_ID}/resolve`, body: () => ({ decision: 'dismiss' }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
 const NOT_CROSS_ACCOUNT: Record<string, string> = {
+  'POST /api/scenes/:id/report': 'reporting a scene is intentionally open to any signed-in user or visitor (LIV-34)',
+  'POST /api/ads/:id/report': 'reporting an ad is intentionally open to any signed-in user or visitor (LIV-34)',
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/manifest.json': 'public by design: downloadable Virvi Proof public key manifest JSON (LIV-268)',
   'GET /api/proof/profiles/:handleOrUrn/og.png': 'public by design: 1200x630 Open Graph PNG social card for Virvi Proof profiles',

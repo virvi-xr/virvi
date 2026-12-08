@@ -22,12 +22,21 @@ const ACTION: Record<string, string> = {
   dmca_counter_restored: 'Restored content after DMCA counter-notice',
   dmca_counter_rejected: 'Rejected DMCA counter-notice',
   account_suspended: 'Suspended account',
+  // LIV-34: unified content reports (scenes, ads, auto-flagged media)
+  report_dismiss: 'Dismissed report on',
+  hide: 'Hid',
+  remove: 'Removed',
+  warn: 'Warned owner of',
 }
 /** One line of the admin Moderation log. */
 export function logLine(l: { action: string; targetType: string; owner: string | null }): string {
   const what = ACTION[l.action] ?? l.action
   if (l.targetType === 'ar_report') return what
   if (l.targetType === 'community_stream') return `${what} ${l.owner ? `${l.owner}'s community stream` : 'a community stream'}`
+  if (l.targetType === 'scene' || l.targetType === 'ad' || l.targetType === 'media') {
+    const noun = l.targetType === 'media' ? 'media upload' : l.targetType
+    return `${what} ${l.owner ? `${l.owner}'s ${noun}` : `a ${noun}`}`
+  }
   if (l.targetType === 'dmca_notice' || l.targetType === 'dmca_counter_notice') return l.owner ? `${what} (${l.owner})` : what
   if (l.targetType === 'user') return l.owner ? `${what} (${l.owner})` : what
   return `${what} ${l.owner ? `${l.owner}'s model` : 'a model'}`

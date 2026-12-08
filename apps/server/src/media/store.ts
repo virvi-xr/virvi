@@ -6,6 +6,7 @@ import { assertStorageQuota } from './quota.js'
 import { createStorage } from '../storage/index.js'
 import { classifyUpload, extensionFor, isModelFile } from '../storage/upload-policy.js'
 import { isVideo, probeDuration } from './probe.js'
+import { screenAndFlagMediaUpload } from '../moderation/content-reports.js'
 
 const storage = createStorage()
 
@@ -70,6 +71,8 @@ export async function fillMedia(assetId: string, buffer: Buffer): Promise<MediaR
       .set({ status: 'ready', error: null, storageKey: key, publicUrl, sizeBytes: buffer.length, metadata })
       .where(eq(mediaAssets.id, assetId))
       .returning()
+    // Automated upload safety screening (LIV-34): flags suspicious uploads for admin review without blocking valid uploads
+    await screenAndFlagMediaUpload(stored)
     return stored
   } catch (err) {
     const reason = err instanceof StoreMediaError ? err.message : 'Upload failed'

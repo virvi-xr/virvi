@@ -14,6 +14,7 @@ import {
 } from '@/lib/virvi-city'
 import { ArrowUpRightIcon, CalendarIcon, CheckIcon } from '@/components/icons'
 import { Badge, Skeleton } from '@/components/ui'
+import { ReportContentButton } from '@/components/ReportContentButton'
 
 const INPUT = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
@@ -261,26 +262,29 @@ export function RentableVenuesShowcase({
                 </div>
 
                 <div className="border-t border-gray-800 px-4 py-3">
-                  {mode === 'public' ? (
-                    <Link
-                      href={`/virvi-cities?venue=${encodeURIComponent(v.id)}`}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
-                    >
-                      <CalendarIcon size={14} /> Book this space
-                    </Link>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => openBooking(v)}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors ${
-                        isSelected
-                          ? 'bg-accent text-accent-ink'
-                          : 'bg-gray-800 text-white hover:bg-gray-700'
-                      }`}
-                    >
-                      <CalendarIcon size={14} /> {isSelected ? 'Booking selected' : 'Book this space'}
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {mode === 'public' ? (
+                      <Link
+                        href={`/virvi-cities?venue=${encodeURIComponent(v.id)}`}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
+                      >
+                        <CalendarIcon size={14} /> Book this space
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openBooking(v)}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors ${
+                          isSelected
+                            ? 'bg-accent text-accent-ink'
+                            : 'bg-gray-800 text-white hover:bg-gray-700'
+                        }`}
+                      >
+                        <CalendarIcon size={14} /> {isSelected ? 'Booking selected' : 'Book this space'}
+                      </button>
+                    )}
+                    <ReportContentButton targetType="scene" targetId={v.sceneId} label="Report space" />
+                  </div>
                 </div>
               </article>
             )
