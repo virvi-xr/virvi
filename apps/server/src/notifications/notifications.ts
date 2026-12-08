@@ -1,11 +1,25 @@
 import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
-import { inWorldNoticeText, isInWorldNotice, notificationGroupOf, isNotificationGroup, NOTIFICATION_GROUPS, type NotificationGroupId } from '@virvixr/shared'
+import {
+  DEFAULT_NOTIFICATION_CHANNELS,
+  inWorldNoticeText,
+  isInWorldNotice,
+  isNotificationEmailMode,
+  isNotificationGroup,
+  NOTIFICATION_GROUPS,
+  notificationGroupOf,
+  resolveGroupChannels,
+  type NotificationChannelPrefs,
+  type NotificationEmailMode,
+  type NotificationGroupChannels,
+  type NotificationGroupId,
+} from '@virvixr/shared'
 import { isUuid } from '../auth/scene-from.js'
 import { publishOnBus } from '../realtime/bus.js'
 import { db } from '../db/connection.js'
 import { beatClaims, beats, giveawayClaims, giveaways, notificationSettings, notifications, studioDesignInvites, studioDesignMembers, studioDesigns, users } from '../db/schema.js'
 import { memberIds } from '../studio/members.js'
 import type { Exec } from '../studio/quota.js'
+import { deliverInstantNotificationEmail } from './email.js'
 
 /**
  * In-app notifications (LIV-159). A row carries names and design titles only, never prompt or chat text. With a
@@ -49,44 +63,73 @@ const TRIES = 10
 export const userNoticeTopic = (userId: string) => `notice:${userId}`
 export interface InWorldNoticeEvent { type: 'notice'; kind: string; text: string }
 
-/** A notice that's shown in-world goes to the person's scene rooms too. Only after a write outside a transaction. */
+/** A notice that's shown in-world goes to the person's scene rooms too (localized via LIV-28). Only after a write outside a transaction. */
 async function pushInWorld(userId: string, kind: string, data: Data, exec: Exec): Promise<void> {
   if (exec !== db || !isInWorldNotice(kind)) return
-  const text = inWorldNoticeText(kind, data as Record<string, unknown>)
+  const [u] = await db.select({ locale: users.locale }).from(users).where(eq(users.id, userId)).limit(1)
+  const text = inWorldNoticeText(kind, data as Record<string, unknown>, u?.locale)
   if (text) await publishOnBus(userNoticeTopic(userId), { type: 'notice', kind, text } satisfies InWorldNoticeEvent)
 }
 
 /**
- * Adds a notification, or merges into the user's unread one with the same groupKey. The merge is a compare-and-set on
- * the row's data, and the insert leans on the partial unique index, so two at once end as one unread row.
+ * Adds a notification, or merges into the user's unread one with the same groupKey. Respects per-channel
+ * preferences (`inApp`, `inWorld`, `email`: `'off' | 'instant' | 'daily'`) while keeping critical ungrouped
+ * notices (invitations, moderation takedowns/appeals, backups, security alerts) always delivered.
  */
 export async function notify(
   userId: string, kind: NotificationKind, data: Data,
   opts: { groupKey?: string; merge?: (old: Data, next: Data) => Data } = {}, exec: Exec = db,
 ): Promise<void> {
   const { groupKey, merge } = opts
-  // A group the person turned off in Settings is skipped (LIV-30); invitations and moderation notices have no group
-  if (await mutedFor(userId, kind, exec)) return
-  if (!groupKey) {
-    await exec.insert(notifications).values({ userId, kind, data })
-    await pushInWorld(userId, kind, data, exec)
-    return
-  }
-  for (let i = 0; i < TRIES; i++) {
-    const [row] = await exec.select({ id: notifications.id, data: notifications.data }).from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.groupKey, groupKey), isNull(notifications.readAt)))
-    if (!row) {
-      const made = await exec.insert(notifications).values({ userId, kind, data, groupKey }).onConflictDoNothing().returning({ id: notifications.id })
-      if (made.length) return pushInWorld(userId, kind, data, exec)
-      continue // another one landed first: merge into it
+  const ch = await channelsForKind(userId, kind, exec)
+  if (!ch.inApp && !ch.inWorld && ch.email === 'off') return
+
+  let notifId: string | null = null
+  let deliveredData: Data = data
+
+  if (ch.inApp) {
+    if (!groupKey) {
+      const [inserted] = await exec.insert(notifications).values({ userId, kind, data }).returning({ id: notifications.id })
+      notifId = inserted?.id ?? null
+    } else {
+      let wrote = false
+      for (let i = 0; i < TRIES; i++) {
+        const [row] = await exec.select({ id: notifications.id, data: notifications.data }).from(notifications)
+          .where(and(eq(notifications.userId, userId), eq(notifications.groupKey, groupKey), isNull(notifications.readAt)))
+        if (!row) {
+          const made = await exec.insert(notifications).values({ userId, kind, data, groupKey }).onConflictDoNothing().returning({ id: notifications.id })
+          if (made.length) {
+            notifId = made[0].id
+            deliveredData = data
+            wrote = true
+            break
+          }
+          continue // another one landed first: merge into it
+        }
+        const merged = merge ? merge(row.data as Data, data) : data
+        const done = await exec.update(notifications).set({ data: merged, updatedAt: sql`now()` })
+          .where(and(eq(notifications.id, row.id), isNull(notifications.readAt), sql`${notifications.data} = ${JSON.stringify(row.data)}::jsonb`))
+          .returning({ id: notifications.id })
+        if (done.length) {
+          notifId = done[0].id
+          deliveredData = merged
+          wrote = true
+          break
+        }
+      }
+      if (!wrote) throw new Error('notification kept changing under us')
     }
-    const merged = merge ? merge(row.data as Data, data) : data
-    const done = await exec.update(notifications).set({ data: merged, updatedAt: sql`now()` })
-      .where(and(eq(notifications.id, row.id), isNull(notifications.readAt), sql`${notifications.data} = ${JSON.stringify(row.data)}::jsonb`))
-      .returning({ id: notifications.id })
-    if (done.length) return pushInWorld(userId, kind, merged, exec)
   }
-  throw new Error('notification kept changing under us')
+
+  if (ch.inWorld) {
+    await pushInWorld(userId, kind, deliveredData, exec)
+  }
+
+  if (exec === db && ch.email === 'instant') {
+    inBackground(quietly('instant email', async () => {
+      await deliverInstantNotificationEmail(userId, notifId, kind, deliveredData)
+    }))
+  }
 }
 
 /** The notifications of invites that were answered (accepted, declined, cancelled) are read. */
@@ -348,29 +391,113 @@ export async function deleteAttendanceNotices(userId: string): Promise<number> {
 
 // ── settings (LIV-30) ───────────────────────────────────────────────────────
 
-async function mutedGroups(userId: string, exec: Exec = db): Promise<NotificationGroupId[]> {
-  const [row] = await exec.select({ muted: notificationSettings.muted }).from(notificationSettings).where(eq(notificationSettings.userId, userId))
-  return (row?.muted ?? []).filter(isNotificationGroup)
+async function rawSettingsRow(userId: string, exec: Exec = db) {
+  const [row] = await exec
+    .select({
+      muted: notificationSettings.muted,
+      channels: notificationSettings.channels,
+      emailDigestEnabled: notificationSettings.emailDigestEnabled,
+    })
+    .from(notificationSettings)
+    .where(eq(notificationSettings.userId, userId))
+  return {
+    muted: (row?.muted ?? []).filter(isNotificationGroup),
+    channels: (row?.channels ?? {}) as NotificationChannelPrefs,
+    emailDigestEnabled: row?.emailDigestEnabled ?? true,
+  }
 }
 
-async function mutedFor(userId: string, kind: NotificationKind, exec: Exec): Promise<boolean> {
+async function channelsForKind(userId: string, kind: NotificationKind, exec: Exec): Promise<NotificationGroupChannels> {
   const group = notificationGroupOf(kind)
-  return !!group && (await mutedGroups(userId, exec)).includes(group)
+  // Ungrouped notices (invitations, moderation takedowns/appeals, backups, Virvi Proof security alerts) are always delivered.
+  // `studio_invite` already sends its own dedicated invite email with the tokenized accept link, so avoid double-emailing.
+  if (!group) return { inApp: true, inWorld: true, email: kind === 'studio_invite' ? 'off' : 'instant' }
+  const { muted, channels } = await rawSettingsRow(userId, exec)
+  return resolveGroupChannels(group, muted, channels)
 }
 
-/** Each group with whether its notices reach the bell. */
+/** Each group with its effective in-app, in-world, and email preferences (plus backwards-compatible `on`). */
 export async function notificationSettingsOf(userId: string) {
-  const muted = await mutedGroups(userId)
-  return { groups: NOTIFICATION_GROUPS.map((g) => ({ id: g.id, label: g.label, description: g.description, on: !muted.includes(g.id) })) }
+  const { muted, channels, emailDigestEnabled } = await rawSettingsRow(userId)
+  return {
+    emailDigestEnabled,
+    groups: NOTIFICATION_GROUPS.map((g) => {
+      const ch = resolveGroupChannels(g.id, muted, channels)
+      return {
+        id: g.id,
+        label: g.label,
+        description: g.description,
+        on: ch.inApp,
+        inApp: ch.inApp,
+        inWorld: ch.inWorld,
+        supportsInWorld: g.supportsInWorld,
+        email: ch.email,
+      }
+    }),
+  }
 }
 
-/** Turns one group on or off. */
+/** Legacy master toggle: turns all channels for one group on or off together. */
 export async function setNotificationGroup(userId: string, group: NotificationGroupId, on: boolean) {
-  const muted = new Set(await mutedGroups(userId))
+  const current = await rawSettingsRow(userId)
+  const muted = new Set(current.muted)
   if (on) muted.delete(group)
   else muted.add(group)
-  const value = [...muted]
-  await db.insert(notificationSettings).values({ userId, muted: value }).onConflictDoUpdate({ target: notificationSettings.userId, set: { muted: value, updatedAt: sql`now()` } })
+  const nextChannels: NotificationChannelPrefs = {
+    ...current.channels,
+    [group]: {
+      inApp: on,
+      inWorld: on,
+      email: on ? DEFAULT_NOTIFICATION_CHANNELS.email : 'off',
+    },
+  }
+  const mutedValue = [...muted]
+  await db
+    .insert(notificationSettings)
+    .values({ userId, muted: mutedValue, channels: nextChannels })
+    .onConflictDoUpdate({
+      target: notificationSettings.userId,
+      set: { muted: mutedValue, channels: nextChannels, updatedAt: sql`now()` },
+    })
+  return notificationSettingsOf(userId)
+}
+
+/** Fine-grained per-channel update for a group and/or account-level email digest toggle (LIV-30). */
+export async function setNotificationChannels(
+  userId: string,
+  patch: {
+    group?: NotificationGroupId
+    inApp?: boolean
+    inWorld?: boolean
+    email?: NotificationEmailMode
+    emailDigestEnabled?: boolean
+  },
+) {
+  const current = await rawSettingsRow(userId)
+  const muted = new Set(current.muted)
+  const nextChannels: NotificationChannelPrefs = { ...current.channels }
+  const nextDigest = typeof patch.emailDigestEnabled === 'boolean' ? patch.emailDigestEnabled : current.emailDigestEnabled
+
+  if (patch.group) {
+    const resolved = resolveGroupChannels(patch.group, current.muted, current.channels)
+    const updated: NotificationGroupChannels = {
+      inApp: typeof patch.inApp === 'boolean' ? patch.inApp : resolved.inApp,
+      inWorld: typeof patch.inWorld === 'boolean' ? patch.inWorld : resolved.inWorld,
+      email: isNotificationEmailMode(patch.email) ? patch.email : resolved.email,
+    }
+    nextChannels[patch.group] = updated
+    if (updated.inApp) muted.delete(patch.group)
+    else muted.add(patch.group)
+  }
+
+  const mutedValue = [...muted]
+  await db
+    .insert(notificationSettings)
+    .values({ userId, muted: mutedValue, channels: nextChannels, emailDigestEnabled: nextDigest })
+    .onConflictDoUpdate({
+      target: notificationSettings.userId,
+      set: { muted: mutedValue, channels: nextChannels, emailDigestEnabled: nextDigest, updatedAt: sql`now()` },
+    })
   return notificationSettingsOf(userId)
 }
 

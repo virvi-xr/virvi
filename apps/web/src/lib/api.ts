@@ -78,7 +78,21 @@ export interface WebhookDelivery { id: string; event: string; status: 'pending' 
 
 export interface OnboardingFunnel { days: number; accounts: number; dismissed: number; steps: Array<{ id: string; accounts: number }> }
 
-export interface NotificationGroupSetting { id: string; label: string; description: string; on: boolean }
+export type NotificationEmailMode = 'off' | 'instant' | 'daily'
+export interface NotificationGroupSetting {
+  id: string
+  label: string
+  description: string
+  on: boolean
+  inApp: boolean
+  inWorld: boolean
+  supportsInWorld: boolean
+  email: NotificationEmailMode
+}
+export interface NotificationSettingsResponse {
+  emailDigestEnabled: boolean
+  groups: NotificationGroupSetting[]
+}
 
 export interface WizardAsset {
   id: string
@@ -1776,9 +1790,11 @@ function useRealApi() {
     markNotificationRead: (id: string) => apiFetch<void>(`/api/notifications/${id}/read`, { method: 'POST' }),
     markAllNotificationsRead: () => apiFetch<void>('/api/notifications/read-all', { method: 'POST' }),
     /** LIV-30: which notice groups reach the bell. */
-    getNotificationSettings: () => apiFetch<{ groups: NotificationGroupSetting[] }>('/api/notifications/settings'),
+    getNotificationSettings: () => apiFetch<NotificationSettingsResponse>('/api/notifications/settings'),
     setNotificationGroup: (group: string, on: boolean) =>
-      apiFetch<{ groups: NotificationGroupSetting[] }>('/api/notifications/settings', { method: 'PUT', body: JSON.stringify({ group, on }) }),
+      apiFetch<NotificationSettingsResponse>('/api/notifications/settings', { method: 'PUT', body: JSON.stringify({ group, on }) }),
+    setNotificationChannels: (patch: { group?: string; inApp?: boolean; inWorld?: boolean; email?: NotificationEmailMode; emailDigestEnabled?: boolean }) =>
+      apiFetch<NotificationSettingsResponse>('/api/notifications/settings', { method: 'PUT', body: JSON.stringify(patch) }),
     getMyStudioInvites: () => apiFetch<MyInvite[]>('/api/studio/invites'),
     acceptStudioInvite: (inviteId: string) =>
       apiFetch<{ designId: string; role: InviteRole }>(`/api/studio/invites/${inviteId}/accept`, { method: 'POST' }),

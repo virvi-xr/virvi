@@ -2884,16 +2884,23 @@ export const notifications = pgTable('notifications', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   readAt: timestamp('read_at', { withTimezone: true }),
+  /** Timestamp when this notification was delivered via instant email or daily digest (LIV-30). */
+  emailedAt: timestamp('emailed_at', { withTimezone: true }),
 }, (t) => ({
   userCreatedIdx: index('notifications_user_created_idx').on(t.userId, t.createdAt.desc()),
   unreadGroupUq: uniqueIndex('notifications_unread_group_uq').on(t.userId, t.groupKey)
     .where(sql`${t.readAt} IS NULL AND ${t.groupKey} IS NOT NULL`),
 }))
 
-// The bell's notice groups a person turned off (LIV-30; NOTIFICATION_GROUPS in @virvixr/shared). No row: everything on.
+// Per-user notification preferences across in-app, in-world, and email channels (LIV-30).
+// Legacy `muted` is kept in sync with `channels[group].inApp === false` for full backwards compatibility.
 export const notificationSettings = pgTable('notification_settings', {
   userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
   muted: text('muted').array().notNull().default(sql`'{}'::text[]`),
+  channels: jsonb('channels').$type<Record<string, { inApp?: boolean; inWorld?: boolean; email?: 'off' | 'instant' | 'daily' }>>().notNull().default({}),
+  emailDigestEnabled: boolean('email_digest_enabled').notNull().default(true),
+  lastEmailSentAt: timestamp('last_email_sent_at', { withTimezone: true }),
+  lastDigestSentAt: timestamp('last_digest_sent_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

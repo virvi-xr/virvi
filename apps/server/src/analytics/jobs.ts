@@ -24,6 +24,7 @@ import { scrubEndedRaffles } from '../raffles/sweeps.js'
 import { scrubBeats } from '../beats/retention.js'
 import { purgeOldAdViews, summarizeAdDays } from '../ads/summaries.js'
 import { settleHouseEarningsForDay } from '../ads/house-earnings.js'
+import { sendNotificationDigests } from '../notifications/email.js'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -386,6 +387,7 @@ registerDailyJob('ad-house-earnings', (now) => {
   return settleHouseEarningsForDay(yesterday, now)
 })
 registerDailyJob('ad-retention', (now) => purgeOldAdViews(now))
+registerDailyJob('notification-email-digest', (now) => sendNotificationDigests(now))
 
 export function startAnalyticsJobs(): () => void {
   if (!config.analyticsJobsEnabled) return () => {}
