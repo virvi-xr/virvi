@@ -1767,7 +1767,7 @@ function useRealApi() {
     warmStudioDesign: (id: string) => apiFetch<void>(`/api/studio/designs/${id}/warm`, { method: 'POST' }),
     /** `query`: ideaParams (studio-ideas.ts). */
     studioPromptIdeas: (id: string, query: string) => apiFetch<PromptIdeas>(`/api/studio/designs/${id}/prompt-ideas?${query}`),
-    sendStudioPrompt: (id: string, body: { text?: string; selectedSlots?: string[]; continue?: boolean; fixChecks?: boolean; ideaId?: string }) =>
+    sendStudioPrompt: (id: string, body: { text?: string; selectedSlots?: string[]; continue?: boolean; fixChecks?: boolean; ideaId?: string; selection?: import('@virvixr/shared').StudioVertexSelection }) =>
       apiFetch<{ jobId: string }>(`/api/studio/designs/${id}/prompts`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     /** Virvi support's note to the people on a design: starts no agent (support only). */
     askStudioHelp: (id: string, text: string) =>

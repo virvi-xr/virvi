@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Link from 'next/link'
+import type { StudioVertexSelection } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { useAuth } from '@/lib/auth'
@@ -40,10 +41,13 @@ type Props = {
   quote?: Quote | null; onFinalize?: (categories: string[]) => void
   /** Appends a starter line into the prompt box (e.g. after attaching an annotated frame). */
   promptAppend?: { note: string; n: number } | null
+  /** Optional 3D clay vertex selection to attach to the next prompt (LIV-179 Phase 1). */
+  vertexSelection?: StudioVertexSelection | null
+  onClearVertexSelection?: () => void
 }
 
 /** The left column: the agent picker, the conversation, and the message box. */
-export default function Conversation({ designId, detail, usage, events, onChanged, quote = null, onFinalize, promptAppend = null }: Props) {
+export default function Conversation({ designId, detail, usage, events, onChanged, quote = null, onFinalize, promptAppend = null, vertexSelection = null, onClearVertexSelection }: Props) {
   const { t } = useI18n()
   const api = useApi()
   const meId = useAuth().user?.id ?? null
@@ -136,6 +140,7 @@ export default function Conversation({ designId, detail, usage, events, onChange
         setText('')
         dispatchIdea({ type: 'replaced' })
       }
+      if (body.selection) onClearVertexSelection?.()
       await onChanged()
     } catch (err) {
       setRefusal(refusalMessage(err as never, new Date()))
@@ -160,7 +165,8 @@ export default function Conversation({ designId, detail, usage, events, onChange
     }
     dispatchHelp({ type: 'dismiss' })
     const ideaId = ideaIdToSend(idea, firstPrompt)
-    send(ideaId ? { ...body, ideaId } : body)
+    const selection = kind === 'wearable' && vertexSelection ? vertexSelection : undefined
+    send({ ...body, ...(ideaId ? { ideaId } : {}), ...(selection ? { selection } : {}) })
   }
 
   /** With no body: the draft as it would be sent. A question's option re-asks with the suggestion as edited. */
@@ -315,6 +321,25 @@ export default function Conversation({ designId, detail, usage, events, onChange
                 onAnswer={(id, option) => { if (help.status === 'ready') askHelp(reaskBody(help, id, option, outgoing(text.trim()).selectedSlots)) }}
                 onUse={(prompt) => { setText(prompt.slice(0, MAX_PROMPT)); dispatchIdea({ type: 'replaced' }); setChipsInWords(firstPrompt); dispatchHelp({ type: 'dismiss' }); document.getElementById('studio-prompt')?.focus() }}
                 onDismiss={() => dispatchHelp({ type: 'dismiss' })} />
+            )}
+            {kind === 'wearable' && vertexSelection && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs text-cyan-100">
+                <span>
+                  {t('studioWs.vertexAttachedChip', {
+                    count: vertexSelection.blenderIndices.length,
+                    piece: categoryLabel(vertexSelection.category),
+                    shape: vertexSelection.bodyShape === 'male' ? t('studioWs.shapeMale') : t('studioWs.shapeFemale'),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onClearVertexSelection?.()}
+                  aria-label={t('studioWs.vertexRemoveChip')}
+                  className="rounded px-1.5 py-0.5 text-cyan-200 hover:bg-cyan-500/20 hover:text-white"
+                >
+                  ×
+                </button>
+              </div>
             )}
             <label htmlFor="studio-prompt" className="sr-only">{t('studioTools.messageAgentSr')}</label>
             <textarea id="studio-prompt" value={text} rows={3} maxLength={MAX_PROMPT}

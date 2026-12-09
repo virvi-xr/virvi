@@ -121,6 +121,30 @@ export const DASHBOARD_STUDIO_WORKSPACE_EN_MESSAGES = {
   'studioWs.openingCheckout': 'Opening checkout…',
   'studioWs.continueToPay': 'Continue to pay {amount}',
   'studioWs.continue': 'Continue',
+
+  // VertexSelectorStage.tsx & prompt selection handoff (LIV-179)
+  'studioWs.selectVertices3d': 'Select vertices (3D)',
+  'studioWs.exitVertexSelect': 'Back to renders',
+  'studioWs.vertexSelectAria': '3D clay vertex selector',
+  'studioWs.vertexToolOrbit': 'Orbit',
+  'studioWs.vertexToolClick': 'Click',
+  'studioWs.vertexToolBrush': 'Brush',
+  'studioWs.vertexToolBox': 'Box',
+  'studioWs.vertexModeAdd': 'Add',
+  'studioWs.vertexModeRemove': 'Remove',
+  'studioWs.vertexWireframe': 'Wireframe',
+  'studioWs.vertexBrushRadius': 'Brush radius',
+  'studioWs.vertexClear': 'Clear',
+  'studioWs.vertexAttach': 'Use in prompt',
+  'studioWs.vertexCount': '{count} vertices selected',
+  'studioWs.vertexNoneSelected': 'Select vertices on the 3D clay mesh to target an exact region.',
+  'studioWs.vertexLockedBusy': 'Locked while the agent is working on this design.',
+  'studioWs.vertexLoadingMesh': 'Loading untextured 3D clay mesh…',
+  'studioWs.vertexLoadFailed': 'Could not load the 3D preview mesh.',
+  'studioWs.vertexRefreshMesh': 'Refresh mesh',
+  'studioWs.vertexClayNotice': 'Untextured clay view · textures stay private until finalized.',
+  'studioWs.vertexAttachedChip': '{count} vertices selected · {piece} ({shape})',
+  'studioWs.vertexRemoveChip': 'Remove vertex selection',
 } as const
 
 export type DashboardStudioWorkspaceMessageKey = keyof typeof DASHBOARD_STUDIO_WORKSPACE_EN_MESSAGES

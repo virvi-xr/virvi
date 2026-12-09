@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
+import type { StudioVertexSelection } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useStudioRoom } from '@/lib/colyseus'
@@ -59,6 +60,17 @@ export default function StudioDesignPage() {
   const onAnnotated = useCallback((note: string) => {
     setPromptAppend((prev) => ({ note, n: (prev?.n ?? 0) + 1 }))
   }, [])
+  // A 3D clay vertex selection attached to the next prompt (LIV-179 Phase 1, wearables only)
+  const [vertexSelection, setVertexSelection] = useState<StudioVertexSelection | null>(null)
+  const onVertexSelection = useCallback((selection: StudioVertexSelection) => {
+    setVertexSelection(selection)
+    const box = document.getElementById('studio-prompt') as HTMLTextAreaElement | null
+    if (box) {
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box.focus({ preventScroll: true })
+    }
+  }, [])
+  const clearVertexSelection = useCallback(() => setVertexSelection(null), [])
   const [wornSet, setWornSet] = useState<{ key: string; set: StudioSet } | null>(null)
   const [showPeople, setShowPeople] = useState(false)
   const [showPool, setShowPool] = useState(false)
@@ -230,10 +242,10 @@ export default function StudioDesignPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Conversation designId={designId} detail={detail} usage={usage} events={events} onChanged={reload}
           quote={quote} onFinalize={(categories) => setFinalizeWith((prev) => ({ categories, n: (prev?.n ?? 0) + 1 }))}
-          promptAppend={promptAppend} />
+          promptAppend={promptAppend} vertexSelection={vertexSelection} onClearVertexSelection={clearVertexSelection} />
         <Preview designId={designId} detail={detail} category={category} onSelect={setCategory} onChanged={reload}
           step={step} onStep={setStep} emoteTarget={emoteTarget} worn={worn} viewOnly={!controls.act}
-          onAnnotated={onAnnotated}
+          onAnnotated={onAnnotated} vertexSelection={vertexSelection} onVertexSelection={onVertexSelection}
           finalizeStep={detail.design.kind === 'scene'
             ? <p className="p-4 text-sm text-gray-300">{detail.support
               ? t('studioWs.sceneFinalizeSupport')

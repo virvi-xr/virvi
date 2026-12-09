@@ -141,6 +141,8 @@ export type StudioPiece = {
   /** `sound`: an emote's sound, a signed link, when it has one. */
   revision: { number: number; changeKind: string; checker: Checker; createdAt: string; sound?: string | null } | null
   renders: Record<string, StudioView>
+  /** Short-lived signed untextured clay preview GLBs for browser vertex selection (LIV-179, wearables only). */
+  previewMeshes?: { male?: string; female?: string }
   finalized: FinalizedRevision[]
 }
 

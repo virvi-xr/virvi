@@ -1,9 +1,13 @@
 'use client'
+import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { StudioVertexSelection } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { PencilIcon } from '@/components/icons'
 import { Badge, type Tone } from '@/components/ui'
 import { AnnotateCanvas, AnnotateToolbar, useAnnotateSession } from '@/components/studio/AnnotateOverlay'
+
+const VertexSelectorStage = dynamic(() => import('@/components/studio/VertexSelectorStage'), { ssr: false })
 import {
   ORBIT_FRAMES, categoryLabel, inspectNote, orbitKeyFor, pieceLabel, pieceTabStatus, refusalMessage, relativeTime, showsEmoteCheck, shownStep, stageFor, stageState, stepsFor,
   triangleWarning, viewButtonRendering, viewKey, wornDetail,
@@ -51,6 +55,10 @@ type Props = {
   viewOnly?: boolean
   /** Called with a prompt starter after an annotated screenshot is attached (LIV-179 Phase 0). */
   onAnnotated?: (note: string) => void
+  /** Active vertex selection attached to the next prompt (LIV-179 Phase 1, wearables only). */
+  vertexSelection?: StudioVertexSelection | null
+  /** Called when the user attaches a 3D clay vertex selection to their prompt. */
+  onVertexSelection?: (selection: StudioVertexSelection) => void
   children?: React.ReactNode
 }
 
@@ -59,7 +67,7 @@ type Props = {
  * buttons; Inspect turns one piece alone any way; Emotes plays every piece worn. The finalize strip and paid revisions
  * sit under it.
  */
-export default function Preview({ designId, detail, category, onSelect, onChanged, step: picked, onStep, emoteTarget, finalizeStep, worn = null, viewOnly = false, onAnnotated, children }: Props) {
+export default function Preview({ designId, detail, category, onSelect, onChanged, step: picked, onStep, emoteTarget, finalizeStep, worn = null, viewOnly = false, onAnnotated, vertexSelection = null, onVertexSelection, children }: Props) {
   const { t } = useI18n()
   const api = useApi()
   const kind = detail.design.kind
@@ -79,13 +87,15 @@ export default function Preview({ designId, detail, category, onSelect, onChange
   const [inspectAsked, setInspectAsked] = useState<string | null>(null)
   const inspect = piece?.renders[orbitKeyFor(kind, inspectShape)]
   const [annotating, setAnnotating] = useState(false)
+  const [selectingVertices, setSelectingVertices] = useState(false)
   const [spinFrame, setSpinFrame] = useState<SpinFrameInfo | null>(null)
   const [inspectFrame, setInspectFrame] = useState<InspectFrameInfo | null>(null)
   const closeAnnotate = useCallback(() => setAnnotating(false), [])
 
-  // Close annotation mode whenever the active stage, piece, or render variant changes
+  // Close annotation and vertex selection modes whenever the active stage, piece, or render variant changes
   useEffect(() => {
     setAnnotating(false)
+    setSelectingVertices(false)
   }, [step, stage, piece?.category, view.bodyShape, view.outfit, view.emote, inspectShape])
 
   // Inspect asks for the rest of the sphere when it isn't there, once per piece revision and body shape
@@ -202,6 +212,22 @@ export default function Preview({ designId, detail, category, onSelect, onChange
         ) : step === 'finalize' ? (
           finalizeStep
         ) : stage === 'inspect' ? (
+          selectingVertices && kind === 'wearable' && piece?.previewMeshes?.[inspectShape] ? (
+            <VertexSelectorStage
+              meshUrl={piece.previewMeshes[inspectShape]!}
+              category={piece.category}
+              bodyShape={inspectShape}
+              revision={piece.revision?.number}
+              disabled={detail.activeJob?.type === 'prompt'}
+              initialSelection={vertexSelection}
+              onAttachSelection={(sel) => {
+                onVertexSelection?.(sel)
+                setSelectingVertices(false)
+              }}
+              onRefreshMesh={onChanged}
+              onClose={() => setSelectingVertices(false)}
+            />
+          ) : (
           <>
             <div className="relative mx-auto aspect-square w-full max-w-[560px] bg-gray-950">
               {!piece ? (
@@ -233,16 +259,25 @@ export default function Preview({ designId, detail, category, onSelect, onChange
                       className={`rounded px-2.5 py-1 text-sm ${inspectShape === s ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}>{t(labelKey)}</button>
                   ))}
                 </div> : <span />}
-                {!viewOnly && annotateFrameUrl && !annotating && (
-                  <button type="button" onClick={() => setAnnotating(true)}
-                    className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
-                    <PencilIcon size={14} /> {t('studioWs.annotateFrame')}
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {!viewOnly && kind === 'wearable' && piece?.previewMeshes?.[inspectShape] && !annotating && (
+                    <button type="button" onClick={() => setSelectingVertices(true)}
+                      className="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20">
+                      {t('studioWs.selectVertices3d')}
+                    </button>
+                  )}
+                  {!viewOnly && annotateFrameUrl && !annotating && (
+                    <button type="button" onClick={() => setAnnotating(true)}
+                      className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
+                      <PencilIcon size={14} /> {t('studioWs.annotateFrame')}
+                    </button>
+                  )}
+                </div>
               </div>
               {error && <p className="text-sm text-amber-300" role="alert">{error}</p>}
             </div>
           </>
+          )
         ) : (<>
         <div className="relative mx-auto aspect-square w-full max-w-[560px] bg-gray-950">
           {spin.kind === 'frames' ? (
