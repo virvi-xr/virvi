@@ -1496,11 +1496,13 @@ export async function getPublicSharedContract(
   if (!SHARE_TOKEN_RE.test(token)) {
     throw new ContractsError(404, 'share_link_not_found', 'This contract share link is invalid or has been revoked.')
   }
-  const [contract] = await db
-    .select()
+  const [row] = await db
+    .select({ contract: splitContracts })
     .from(splitContracts)
-    .where(eq(splitContracts.shareToken, token))
+    .innerJoin(users, eq(users.id, splitContracts.ownerId))
+    .where(and(eq(splitContracts.shareToken, token), isNull(users.suspendedAt)))
     .limit(1)
+  const contract = row?.contract
   if (!contract) {
     throw new ContractsError(404, 'share_link_not_found', 'This contract share link is invalid or has been revoked.')
   }

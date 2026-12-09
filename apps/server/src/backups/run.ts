@@ -4,10 +4,10 @@
  * the owner's own storage rules remove them. Due once a day; after a failure, again every 3 hours. The first failure in
  * a row puts a notice in the owner's bell; Settings always shows the last good backup and the last error.
  */
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { zipSync } from 'fflate'
 import { db } from '../db/connection.js'
-import { accountBackups } from '../db/schema.js'
+import { accountBackups, users } from '../db/schema.js'
 import { buildAccountExport } from '../services/export/account.js'
 import { notify } from '../notifications/notifications.js'
 import { BackupError, openSecret, plainS3Error, writeBackupObject, type BackupTarget } from './store.js'
@@ -52,13 +52,15 @@ export async function runBackup(userId: string, now = new Date()): Promise<Row |
   }
 }
 
-/** Claims due backups (one server each) and runs them. Returns how many ran. */
+/** Claims due backups for active (non-suspended) accounts (one server each) and runs them. Returns how many ran. */
 export async function sweepBackups(now = new Date()): Promise<number> {
   const dayAgo = new Date(now.getTime() - BACKUP_EVERY_MS)
   const retryAgo = new Date(now.getTime() - RETRY_AFTER_FAILURE_MS)
+  const activeUsers = db.select({ id: users.id }).from(users).where(isNull(users.suspendedAt))
   const due = await db.update(accountBackups).set({ lastAttemptAt: now })
     .where(and(
       eq(accountBackups.enabled, true),
+      inArray(accountBackups.userId, activeUsers),
       or(
         isNull(accountBackups.lastAttemptAt),
         and(eq(accountBackups.failures, 0), lt(accountBackups.lastAttemptAt, dayAgo)),

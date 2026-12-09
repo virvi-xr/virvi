@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
-import { accountBackups, notifications } from '../src/db/schema.js'
+import { accountBackups, notifications, users } from '../src/db/schema.js'
 import { BackupError, checkTarget, openSecret, setBackupWriter, type BackupTarget } from '../src/backups/store.js'
 import { backupKey, sweepBackups } from '../src/backups/run.js'
 import { readExport } from '../src/services/export/import.js'
@@ -137,5 +137,20 @@ describe('account backups', () => {
     expect(await db.select().from(accountBackups)).toHaveLength(0)
     expect((await app.inject({ method: 'POST', url: '/api/me/backup/run', headers: as(u) })).statusCode).toBe(404)
     expect(backupKey('p/', new Date('2026-12-05T01:02:03.456Z'))).toBe('p/virvi-export-2026-12-05T01-02-03Z.zip')
+  })
+
+  it('skips suspended accounts during scheduled backup sweeps', async () => {
+    const u = await createUser()
+    await put(u, SETTINGS)
+    bucket.clear()
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, u.id))
+    const T = new Date('2026-12-06T00:00:00Z')
+    expect(await sweepBackups(T)).toBe(0)
+    expect(bucket.size).toBe(0)
+
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, u.id))
+    expect(await sweepBackups(T)).toBe(1)
+    expect(bucket.size).toBe(1)
   })
 })

@@ -1,5 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { ZeroAddress } from 'ethers'
+import { db } from '../src/db/connection.js'
+import { users } from '../src/db/schema.js'
 import {
   setContractsChainClientForTest,
   type ContractsChainClient,
@@ -227,6 +230,15 @@ describe('Contracts Wave 1: Multi-Tranche Waterfalls, Mutable Studio Splits & Re
     expect(newPub.json().shareRole).toBe('distributor')
     expect(newPub.json().chainState.balances[0].distributeCalldata.startsWith('0x')).toBe(true)
     expect(newPub.json().chainState.waterfall.distributeCalldata.startsWith('0x')).toBe(true)
+
+    // Suspending the owner hides the public share link immediately (404), and unsuspending restores it
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, admin.id))
+    const suspendedPub = await app.inject({ method: 'GET', url: `/api/contracts/public/share/${token2}` })
+    expect(suspendedPub.statusCode).toBe(404)
+    expect(suspendedPub.json().error).toBe('share_link_not_found')
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, admin.id))
+    const restoredPub = await app.inject({ method: 'GET', url: `/api/contracts/public/share/${token2}` })
+    expect(restoredPub.statusCode).toBe(200)
 
     // Revoke share link -> returns 404
     const revRes = await app.inject({
