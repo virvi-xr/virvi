@@ -11,7 +11,7 @@
  */
 
 import { FastifyInstance } from 'fastify'
-import { eq, and, or, isNull, inArray, count } from 'drizzle-orm'
+import { eq, and, or, isNull, inArray, count, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import {
   platformCallbacks,
@@ -26,6 +26,7 @@ import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { assertPublicHttpUrl, UnsafeUrlError } from '../net/public-url.js'
 import { config } from '../config.js'
 
@@ -218,53 +219,59 @@ export default async function hookRoutes(app: FastifyInstance) {
       throw err
     }
 
-    // Upsert: match on scene + element + type + platform
-    // Check for existing callback
-    const existing = await db
-      .select()
-      .from(platformCallbacks)
-      .where(
-        and(
-          eq(platformCallbacks.sceneId, body.sceneId),
-          eq(platformCallbacks.platform, body.platform),
-          eq(platformCallbacks.callbackUrl, body.callbackUrl),
-        ),
-      )
-      .limit(1)
+    // Upsert & enforce MAX_CALLBACKS_PER_SCENE atomically per scene to prevent concurrent cap bypass
+    const registered = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`platform_callbacks:${body.sceneId}`}))`)
+      const existing = await tx
+        .select()
+        .from(platformCallbacks)
+        .where(
+          and(
+            eq(platformCallbacks.sceneId, body.sceneId as string),
+            eq(platformCallbacks.platform, body.platform as string),
+            eq(platformCallbacks.callbackUrl, body.callbackUrl as string),
+          ),
+        )
+        .limit(1)
 
-    if (existing.length > 0) {
-      // Re-register: update timestamp, reset failure count
-      await db
-        .update(platformCallbacks)
-        .set({
-          lastRegistered: new Date(),
-          failureCount: 0,
-          elementId: elementId || null,
-          elementType: elementType || null,
-          mode,
-          region: region || null,
-          metadata,
-        })
-        .where(eq(platformCallbacks.id, existing[0].id))
-    } else {
-      // New registration — cap distinct callbacks per scene
-      const [{ total }] = await db
+      if (existing.length > 0) {
+        await tx
+          .update(platformCallbacks)
+          .set({
+            lastRegistered: new Date(),
+            failureCount: 0,
+            elementId: elementId || null,
+            elementType: elementType || null,
+            mode,
+            region: region || null,
+            metadata,
+          })
+          .where(eq(platformCallbacks.id, existing[0].id))
+        return true
+      }
+
+      const [{ total }] = await tx
         .select({ total: count() })
         .from(platformCallbacks)
-        .where(eq(platformCallbacks.sceneId, body.sceneId))
+        .where(eq(platformCallbacks.sceneId, body.sceneId as string))
       if (total >= MAX_CALLBACKS_PER_SCENE) {
-        return reply.status(429).send({ error: 'too_many_callbacks' })
+        return false
       }
-      await db.insert(platformCallbacks).values({
-        sceneId: body.sceneId,
+      await tx.insert(platformCallbacks).values({
+        sceneId: body.sceneId as string,
         elementId: elementId || null,
         elementType: elementType || null,
-        platform: body.platform,
+        platform: body.platform as string,
         mode,
-        callbackUrl: body.callbackUrl,
+        callbackUrl: body.callbackUrl as string,
         region: region || null,
         metadata,
       })
+      return true
+    })
+
+    if (!registered) {
+      return reply.status(429).send({ error: 'too_many_callbacks' })
     }
 
     // Return current config so the script can initialize immediately
@@ -331,8 +338,9 @@ async function getElementConfig(
     where: eq(scenes.id, sceneId),
   })
 
-  // A deleted scene (LIV-83) answers like a missing one
-  if (!scene?.activePresetId || scene.deletedAt) {
+  // A deleted or suspended owner's scene answers like a missing one
+  await freshSuspensions()
+  if (!scene?.activePresetId || scene.deletedAt || isSuspended(scene.ownerId)) {
     return reply.status(404).send({ error: 'Scene not found or no active preset' })
   }
 
@@ -370,8 +378,9 @@ async function getSceneConfig(sceneId: string, reply: any) {
     where: eq(scenes.id, sceneId),
   })
 
-  // A deleted scene (LIV-83) answers like a missing one
-  if (!scene?.activePresetId || scene.deletedAt) {
+  // A deleted or suspended owner's scene answers like a missing one
+  await freshSuspensions()
+  if (!scene?.activePresetId || scene.deletedAt || isSuspended(scene.ownerId)) {
     return reply.status(404).send({ error: 'Scene not found or no active preset' })
   }
 

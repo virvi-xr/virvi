@@ -24,7 +24,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { randomInt } from 'node:crypto'
-import { and, asc, desc, eq, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull } from 'drizzle-orm'
 import { HYPERFY_PAIRING, normalizePairingCode } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
@@ -245,33 +245,52 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
   })
 
   // ── 3. Approve pairing (signed-in Virvi user with edit access) ─────────
-  app.post('/api/sl/pair/:code/approve', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
-    const code = normalizePairingCode(String((request.params as { code?: string }).code ?? ''))
-    if (!code) return reply.status(404).send({ error: 'not_found' })
+  app.post(
+    '/api/sl/pair/:code/approve',
+    { preHandler: [authenticate, requireAccountSession], config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const code = normalizePairingCode(String((request.params as { code?: string }).code ?? ''))
+      if (!code) return reply.status(404).send({ error: 'not_found' })
 
-    const [row] = await db
-      .select()
-      .from(secondLifePairings)
-      .where(and(eq(secondLifePairings.codeHash, sha256(code)), isNull(secondLifePairings.revokedAt)))
-      .limit(1)
-    if (!row || row.expiresAt.getTime() <= Date.now()) {
-      return reply.status(404).send({ error: 'not_found' })
-    }
+      const now = new Date()
+      const [row] = await db
+        .select()
+        .from(secondLifePairings)
+        .where(and(eq(secondLifePairings.codeHash, sha256(code)), isNull(secondLifePairings.revokedAt)))
+        .limit(1)
+      if (!row || row.expiresAt.getTime() <= now.getTime()) {
+        return reply.status(404).send({ error: 'not_found' })
+      }
+      if (row.approvedAt) {
+        return reply.status(409).send({ error: 'already_approved', message: 'This pairing code has already been approved.' })
+      }
 
-    const access = await getSceneAccess(actorFromClaims(request.user), row.sceneId)
-    const role = roleForAccess(access)
-    if (!role) {
-      return reply.status(403).send({ error: 'no_edit_access', message: 'You need editor, co-host, or host access to pair a Second Life HUD to this scene.' })
-    }
+      const access = await getSceneAccess(actorFromClaims(request.user), row.sceneId)
+      const role = roleForAccess(access)
+      if (!role) {
+        return reply.status(403).send({ error: 'no_edit_access', message: 'You need editor, co-host, or host access to pair a Second Life HUD to this scene.' })
+      }
 
-    const now = new Date()
-    await db
-      .update(secondLifePairings)
-      .set({ userId: request.user.id, role, approvedAt: now })
-      .where(eq(secondLifePairings.id, row.id))
+      // Single-approval atomic transition: a second approver cannot overwrite userId/role on a live pairing.
+      const [approved] = await db
+        .update(secondLifePairings)
+        .set({ userId: request.user.id, role, approvedAt: now })
+        .where(
+          and(
+            eq(secondLifePairings.id, row.id),
+            isNull(secondLifePairings.approvedAt),
+            isNull(secondLifePairings.revokedAt),
+            gt(secondLifePairings.expiresAt, now),
+          ),
+        )
+        .returning({ id: secondLifePairings.id })
+      if (!approved) {
+        return reply.status(409).send({ error: 'already_approved', message: 'This pairing code has already been approved.' })
+      }
 
-    return reply.send({ approved: true, role, avatarName: row.avatarName })
-  })
+      return reply.send({ approved: true, role, avatarName: row.avatarName })
+    },
+  )
 
   // ── 4. Claim approved pairing from LSL HUD ─────────────────────────────
   app.post('/api/sl/pair/:code/claim', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
@@ -279,6 +298,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
     const secret = cleanStr((request.body as { secret?: unknown } | undefined)?.secret, 256)
     if (!code || !secret) return reply.status(400).send({ error: 'code_and_secret_required' })
 
+    const now = new Date()
     const [row] = await db
       .select()
       .from(secondLifePairings)
@@ -287,7 +307,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
     if (!row || !sameHash(row.secretHash, sha256(secret))) {
       return reply.status(401).send({ error: 'invalid_credentials' })
     }
-    if (row.expiresAt.getTime() <= Date.now() && !row.approvedAt) {
+    if (row.claimedAt || row.expiresAt.getTime() <= now.getTime()) {
       return reply.send({ status: 'expired' })
     }
     if (!row.approvedAt || !row.userId) {
@@ -306,21 +326,35 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
       return reply.status(403).send({ error: 'scene_access_revoked' })
     }
 
-    const now = new Date()
-    await db
+    // Single-use claim: once claimed, subsequent renewals must use POST /api/sl/pairings/:id/renew.
+    const [claimed] = await db
       .update(secondLifePairings)
-      .set({ claimedAt: row.claimedAt ?? now, lastSeenAt: now, role: liveRole })
-      .where(eq(secondLifePairings.id, row.id))
+      .set({ claimedAt: now, lastSeenAt: now, role: liveRole })
+      .where(
+        and(
+          eq(secondLifePairings.id, row.id),
+          isNull(secondLifePairings.claimedAt),
+          isNull(secondLifePairings.revokedAt),
+          gt(secondLifePairings.expiresAt, now),
+        ),
+      )
+      .returning({ id: secondLifePairings.id })
+    if (!claimed) {
+      return reply.send({ status: 'expired' })
+    }
 
     const [scene] = await db.select({ name: scenes.name }).from(scenes).where(eq(scenes.id, row.sceneId)).limit(1)
-    return reply.send({
-      status: 'approved',
-      pairingId: row.id,
-      sceneId: row.sceneId,
-      sceneName: scene?.name ?? 'Scene',
-      role: liveRole,
-      token: mintSlToken({ ...row, role: liveRole }),
-    })
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Pragma', 'no-cache')
+      .send({
+        status: 'approved',
+        pairingId: row.id,
+        sceneId: row.sceneId,
+        sceneName: scene?.name ?? 'Scene',
+        role: liveRole,
+        token: mintSlToken({ ...row, role: liveRole }),
+      })
   })
 
   // ── 5. Renew pass from LSL HUD ─────────────────────────────────────────
@@ -352,7 +386,10 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
         return reply.status(403).send({ error: 'scene_access_revoked' })
       }
       await db.update(secondLifePairings).set({ lastSeenAt: new Date(), role: liveRole }).where(eq(secondLifePairings.id, row.id))
-      return reply.send({ token: mintSlToken({ ...row, role: liveRole }), role: liveRole })
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .send({ token: mintSlToken({ ...row, role: liveRole }), role: liveRole })
     },
   )
 
@@ -468,7 +505,8 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
     const [preset] = await db
       .select({ id: scenePresets.id, name: scenePresets.name })
       .from(scenePresets)
-      .where(and(eq(scenePresets.id, presetId), eq(scenePresets.sceneId, pass.sceneId)))
+      .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
+      .where(and(eq(scenePresets.id, presetId), eq(scenePresets.sceneId, pass.sceneId), isNull(scenes.deletedAt)))
       .limit(1)
     if (!preset) return reply.status(404).send({ error: 'preset_not_found' })
 
@@ -503,7 +541,8 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
         })
         .from(sceneElements)
         .innerJoin(scenePresets, eq(scenePresets.id, sceneElements.presetId))
-        .where(and(eq(sceneElements.id, elementId), eq(scenePresets.sceneId, pass.sceneId), eq(sceneElements.type, 'video')))
+        .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
+        .where(and(eq(sceneElements.id, elementId), eq(scenePresets.sceneId, pass.sceneId), eq(sceneElements.type, 'video'), isNull(scenes.deletedAt)))
         .limit(1)
       if (!el) return reply.status(404).send({ error: 'video_not_found' })
 
@@ -565,7 +604,8 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
         })
         .from(sceneElements)
         .innerJoin(scenePresets, eq(scenePresets.id, sceneElements.presetId))
-        .where(and(eq(sceneElements.id, elementId), eq(scenePresets.sceneId, pass.sceneId), eq(sceneElements.type, 'image')))
+        .innerJoin(scenes, eq(scenes.id, scenePresets.sceneId))
+        .where(and(eq(sceneElements.id, elementId), eq(scenePresets.sceneId, pass.sceneId), eq(sceneElements.type, 'image'), isNull(scenes.deletedAt)))
         .limit(1)
       if (!el) return reply.status(404).send({ error: 'image_not_found' })
 

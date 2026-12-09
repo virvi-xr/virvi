@@ -266,4 +266,46 @@ describe('LIV-199: Second Life HUD pairing, compact state, and in-world scene ed
     expect([200, 201]).toContain(reportRes.statusCode)
     expect(reportRes.headers['cache-control']).toBe('private, no-store')
   })
+
+  it('enforces single-use approve/claim codes and blocks SL HUD mutations on soft-deleted scenes', async () => {
+    const { scene, preset } = await createScene(owner, 'Trash Guard Venue')
+    const [preset2] = await db.insert(scenePresets).values({ sceneId: scene.id, name: 'Second Preset' }).returning()
+    const video = await createElement(preset.id, { type: 'video', name: 'Screen', properties: { isLive: false, liveSrc: '' } })
+    const secret = 'sl-single-use-secret'
+
+    const start = await app.inject({
+      method: 'POST',
+      url: '/api/sl/pair',
+      payload: {
+        sceneId: scene.id,
+        avatarKey: '22222222-2222-3333-4444-555555555555',
+        avatarName: 'SingleUse.Resident',
+        secretHash: sha256Hex(secret),
+      },
+    })
+    expect(start.statusCode).toBe(201)
+    const { code } = start.json() as { code: string }
+
+    // First approve succeeds; second approve cannot overwrite the pairing (409)
+    expect((await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/approve`, headers: as(owner) })).statusCode).toBe(200)
+    const dupApprove = await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/approve`, headers: as(owner) })
+    expect(dupApprove.statusCode).toBe(409)
+    expect(dupApprove.json().error).toBe('already_approved')
+
+    // First claim succeeds with no-store; second claim with same code returns expired
+    const firstClaim = await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/claim`, payload: { secret } })
+    expect(firstClaim.statusCode).toBe(200)
+    expect(firstClaim.headers['cache-control']).toBe('no-store')
+    expect(firstClaim.json().status).toBe('approved')
+    const slAuth = { authorization: `Bearer ${firstClaim.json().token}` }
+
+    const secondClaim = await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/claim`, payload: { secret } })
+    expect(secondClaim.statusCode).toBe(200)
+    expect(secondClaim.json().status).toBe('expired')
+
+    // Soft-deleting the scene blocks SL HUD preset & video mutations
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    expect((await app.inject({ method: 'POST', url: '/api/sl/hud/preset', headers: slAuth, payload: { presetId: preset2.id } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: '/api/sl/hud/video', headers: slAuth, payload: { elementId: video.id, enabled: false } })).statusCode).toBe(403)
+  })
 })

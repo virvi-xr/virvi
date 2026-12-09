@@ -9,7 +9,8 @@ import { db } from '../src/db/connection.js'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { eq } from 'drizzle-orm'
-import { scenePresets, platformCallbacks, sceneRoles, streamingServers } from '../src/db/schema.js'
+import { scenePresets, platformCallbacks, sceneRoles, streamingServers, users } from '../src/db/schema.js'
+import { noteSuspension } from '../src/auth/suspensions.js'
 import { dispatchPlatformCallbacks } from '../src/integrations/platform-hooks.js'
 import { MAX_CALLBACKS_PER_SCENE } from '../src/routes/hooks.js'
 import { resetDb } from './helpers/db.js'
@@ -226,5 +227,19 @@ describe('platform hook callback safety', () => {
     expect((await app.inject({ method: 'GET', url: '/hook/scene?sceneId=not-a-uuid' })).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: '/hook/config?sceneId=not-a-uuid&elementId=x&elementType=video' })).statusCode).toBe(404)
     expect((await app.inject({ method: 'GET', url: `/hook/config?sceneId=${scene.id}&elementId=x&elementType=bogus_enum` })).statusCode).toBe(404)
+  })
+
+  it('hides hook polling endpoints when the scene owner is suspended', async () => {
+    const host = await createUser()
+    const { scene } = await createScene(host)
+    expect((await app.inject({ method: 'GET', url: `/hook/scene?sceneId=${scene.id}` })).statusCode).toBe(200)
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, host.id))
+    noteSuspension(host.id, true)
+    try {
+      expect((await app.inject({ method: 'GET', url: `/hook/scene?sceneId=${scene.id}` })).statusCode).toBe(404)
+    } finally {
+      noteSuspension(host.id, false)
+    }
   })
 })
