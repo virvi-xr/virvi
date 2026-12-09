@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { notifications, streamHourCredits, streamingServers, streamingSessions, subscriptions } from '../src/db/schema.js'
+import { notifications, streamHourCredits, streamingServers, streamingSessions, subscriptions, users } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import {
   LIVE_STREAM_GRACE_MINUTES,
@@ -13,6 +13,7 @@ import {
 } from '../src/streaming/quota.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
+import { noteSuspension, resetSuspensions } from '../src/auth/suspensions.js'
 
 const WEBHOOK_KEY = 'test-streaming-quota-secret'
 
@@ -36,6 +37,7 @@ describe('streaming hours & concurrency enforcement (LIV-176)', () => {
 
   beforeEach(async () => {
     await resetDb()
+    resetSuspensions()
     ;(config as any).allFeaturesUnlocked = false
     process.env.STREAMING_WEBHOOK_KEY = WEBHOOK_KEY
     process.env.STREAMING_MAX_CONCURRENT = '2'
@@ -302,5 +304,65 @@ describe('streaming hours & concurrency enforcement (LIV-176)', () => {
     const exhausted = after100.filter((n) => n.kind === 'streaming_meter_exhausted')
     expect(exhausted).toHaveLength(1)
     expect((exhausted[0].data as Record<string, unknown>).liveGraceMinutes).toBe(LIVE_STREAM_GRACE_MINUTES)
+  })
+
+  it('refuses suspended stream owners on authorize and prevents concurrent duplicate offline webhooks from double-settling credits', async () => {
+    const creator = await createUser()
+    await db.insert(subscriptions).values({
+      userId: creator.id,
+      tier: 'creator',
+      status: 'active',
+      stripeSubscriptionId: 'sub_stream_sec_1',
+      currentPeriodStart: new Date(Date.now() - 86_400_000),
+    })
+    const server = await makeStream(creator.id, 'sec_k1', 'live')
+    // Already used 1000 min + bought 100 pack min
+    await db.insert(streamingSessions).values([
+      {
+        serverId: server.id,
+        startedAt: new Date(Date.now() - 20 * 3600_000),
+        endedAt: new Date(Date.now() - 3 * 3600_000),
+        durationSeconds: 1000 * 60,
+      },
+      {
+        serverId: server.id,
+        startedAt: new Date(Date.now() - 30 * 60_000), // 30-min live session
+        endedAt: null,
+        durationSeconds: null,
+      },
+    ])
+    await grantStreamPackMinutes(creator.id, 100)
+
+    // Two simultaneous offline webhooks must only deduct 30 min ONCE (leaving 70, NOT 40)
+    const [w1, w2] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/api/streaming/webhook',
+        headers: { 'x-webhook-key': WEBHOOK_KEY },
+        payload: { streamKey: 'sec_k1', status: 'offline' },
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/api/streaming/webhook',
+        headers: { 'x-webhook-key': WEBHOOK_KEY },
+        payload: { streamKey: 'sec_k1', status: 'offline' },
+      }),
+    ])
+    expect(w1.statusCode).toBe(200)
+    expect(w2.statusCode).toBe(200)
+    const [bal] = await db.select().from(streamHourCredits).where(eq(streamHourCredits.userId, creator.id))
+    expect(bal.balanceMinutes).toBe(70)
+
+    // Suspended owner is immediately refused on /api/streaming/authorize
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, creator.id))
+    noteSuspension(creator.id, true)
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'sec_k1' },
+    })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json().error).toBe('account_suspended')
   })
 })

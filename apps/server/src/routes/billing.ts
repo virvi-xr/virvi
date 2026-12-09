@@ -97,9 +97,9 @@ function parseModularItems(raw: unknown): {
 const settingsUrl = () => `${config.webAppUrl.replace(/\/$/, '')}/settings`
 
 export default async function billingRoutes(app: FastifyInstance) {
-  const requireInteractiveAccount = async (request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean } }, reply: any) => {
+  const requireInteractiveAccount = async (request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean; readOnlyKey?: boolean } }, reply: any) => {
     const u = request.user
-    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey) {
+    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
       return reply.status(403).send({ error: 'account_required', message: 'Sign in with a Virvi account session to manage billing.' })
     }
   }

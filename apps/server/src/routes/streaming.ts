@@ -11,7 +11,7 @@
 
 import { FastifyInstance } from 'fastify'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { eq, desc } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import {
   streamingServers,
@@ -19,6 +19,7 @@ import {
 } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { requireFeature } from '../middleware/feature-gate.js'
 import { config } from '../config.js'
 import { publishStreamStatus } from '../realtime/bus.js'
@@ -269,6 +270,10 @@ export default async function streamingRoutes(app: FastifyInstance) {
       if (!openMicPlaybackId) return reply.status(403).send({ error: 'unknown_key' })
       return reply.send({ ok: true, playbackId: openMicPlaybackId })
     }
+    await freshSuspensions()
+    if (isSuspended(row.ownerId)) {
+      return reply.status(403).send({ error: 'account_suspended' })
+    }
     const decision = await canAuthorizeStream(row.ownerId, row.id)
     if (!decision.ok) {
       return reply.status(403).send({ error: decision.reason, ...decision })
@@ -366,14 +371,18 @@ export default async function streamingRoutes(app: FastifyInstance) {
         .limit(1)
 
       if (session && !session.endedAt) {
-        const duration = Math.floor(
+        const duration = Math.max(0, Math.floor(
           (Date.now() - session.startedAt.getTime()) / 1000,
-        )
-        await db
+        ))
+        // Atomic conditional close so duplicate concurrent offline webhooks never double-settle stream credits
+        const [closed] = await db
           .update(streamingSessions)
           .set({ endedAt: new Date(), durationSeconds: duration })
-          .where(eq(streamingSessions.id, session.id))
-        await settleEndedStreamSession(server.ownerId, duration).catch(() => {})
+          .where(and(eq(streamingSessions.id, session.id), isNull(streamingSessions.endedAt)))
+          .returning({ id: streamingSessions.id })
+        if (closed) {
+          await settleEndedStreamSession(server.ownerId, duration).catch(() => {})
+        }
       }
 
       // Notify scene that stream is offline
