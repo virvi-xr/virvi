@@ -4,13 +4,15 @@ import Link from 'next/link'
 import { plotParcels } from '@virvixr/shared'
 import { fetchDclNames, useApi, type ConnectedScene, type DclDeployment, type DclWorld, type WizardOptions } from '@/lib/api'
 import { getBrowserWallet, useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { API_URL } from '@/lib/config'
 import { connectExtras, jumpInUrl, progressLines, runWizard, wizardErrorMessage, type Phase, type RunMemory, type RunPlan, type RunUpdate } from '@/lib/wizard/run'
 import { effectivePlot, type WizardAction, type WizardState } from '@/lib/wizard/state'
 import { connectForDeploy, connectOutcome, DEPLOY_LINE, deployGate, noWorldMessage, WALLET_PROMPT, type WalletNames } from '@/lib/wizard/trial-deploy'
 import { shortAddress } from '@/lib/wizard/helpers'
 import { Badge, PrimaryButton } from '@/components/ui'
-import { CONTRACT_WALLET_MESSAGE, type NamesState } from './WhereStep'
+import type { NamesState } from './WhereStep'
 import { ProgressLines, useShownPhase } from '../ProgressLines'
 import { WorldInUseNotice } from '../WorldInUseNotice'
 import { afterDisconnect, worldInUseView } from '@/lib/world-disconnect'
@@ -19,24 +21,27 @@ import { ROOM_LAYOUT_NOTICE } from '@/lib/room-set'
 /** The server keeps a storefront sign to this many characters. */
 const SIGN_TEXT_MAX = 80
 
-const MODE_COPY = {
+const MODE_COPY_KEYS: Record<'virvi' | 'sign', { title: MessageKey; line: MessageKey }> = {
   virvi: {
-    title: 'Let Virvi deploy for me (recommended)',
-    line: "You sign one free request that lets Virvi deploy to this scene's parcels in your World. Virvi deploys now, and again on its own when you add a model in-world. You can remove the permission anytime.",
+    title: 'wizard.modeVirviTitle',
+    line: 'wizard.modeVirviLine',
   },
   sign: {
-    title: "I'll sign each deploy",
-    line: "Like the Creator Hub: your wallet signs every deploy. Virvi never holds anything that can deploy for you later; new models wait as ready to publish until you sign.",
+    title: 'wizard.modeSignTitle',
+    line: 'wizard.modeSignLine',
   },
-} as const
+}
 
 /** The Hyperfy app's setup, in Virvi's name (the deploy page's older copy says Virvi). The file is still virvi.hyp. */
-function hyperfySetupSteps(feedUrl: string): string[] {
+function hyperfySetupSteps(
+  feedUrl: string,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): string[] {
   return [
-    'Download the Virvi app and drag virvi.hyp into your Hyperfy world.',
-    "Open the app's settings and paste your world key into its world key field.",
-    `Leave the feed URL as ${feedUrl} unless Virvi support tells you otherwise.`,
-    'Your scene appears within a few seconds and follows your edits.',
+    t('wizard.hyperfyStep1'),
+    t('wizard.hyperfyStep2'),
+    t('wizard.hyperfyStep3', { feedUrl }),
+    t('wizard.hyperfyStep4'),
   ]
 }
 
@@ -69,6 +74,7 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
   /** The account's Worlds (the page's lookup), for an account that carried a trial's "Decentraland World" here. */
   names: NamesState
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const { user, loginWithWallet } = useAuth()
   const trial = !!user?.trial
@@ -148,7 +154,7 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
         ...v,
         status: 'failed',
         wallet: null,
-        error: e.partial ? null : e.message ?? 'Something went wrong. Try again in a moment.',
+        error: e.partial ? null : e.message ?? t('wizard.somethingWrongRetry'),
         partial: e.partial ? e.message ?? null : v.partial,
         worldInUse: e.worldInUse ?? null,
       }))
@@ -264,57 +270,58 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
     <div className="space-y-4 text-sm">
       {nameEditable && (
           <label className="block space-y-1">
-            <span className="text-gray-300">Scene name</span>
+            <span className="text-gray-300">{t('wizard.sceneNameLabel')}</span>
             <input value={state.name} onChange={(e) => dispatch({ type: 'setName', name: e.target.value })} maxLength={120}
-              placeholder="Name your scene" required
+              placeholder={t('wizard.sceneNamePlaceholder')} required
               className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400" />
           </label>
       )}
 
       {modeEditable && dcl && (
             <fieldset className="space-y-2">
-              <legend className="mb-1 text-gray-300">How should Virvi deploy to {dcl.world}?</legend>
+              <legend className="mb-1 text-gray-300">{t('wizard.howDeployLegend', { world: dcl.world })}</legend>
               {(virviOk ? (['virvi', 'sign'] as const) : (['sign'] as const)).map((mode) => (
                 <label key={mode} className={`flex cursor-pointer gap-3 rounded-md border px-3 py-2.5 ${state.mode === mode ? 'border-blue-400 bg-blue-400/10' : 'border-gray-800 bg-gray-950 hover:border-gray-700'}`}>
                   <input type="radio" name="deploy-mode" className="mt-1" checked={state.mode === mode} onChange={() => dispatch({ type: 'setMode', mode })} />
                   <span>
-                    <span className="block font-medium text-white">{MODE_COPY[mode].title}</span>
-                    <span className="block text-gray-400">{MODE_COPY[mode].line}</span>
+                    <span className="block font-medium text-white">{t(MODE_COPY_KEYS[mode].title)}</span>
+                    <span className="block text-gray-400">{t(MODE_COPY_KEYS[mode].line)}</span>
                   </span>
                 </label>
               ))}
               {options && !virviOk && (
-                <p className="text-gray-500">Virvi can&apos;t deploy on your behalf right now, so you&apos;ll sign each deploy yourself.</p>
+                <p className="text-gray-500">{t('wizard.virviCantDeploy')}</p>
               )}
               {state.mode === 'virvi' && coversMore && (
-                <p className="text-yellow-200">Your World&apos;s current scene covers {oldParcels} parcels, so Virvi needs permission on those to replace it.</p>
+                <p className="text-yellow-200">{t('wizard.coversMoreParcels', { count: oldParcels })}</p>
               )}
             </fieldset>
       )}
 
       {atLimit && (
             <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-yellow-100">
-              Your plan allows {options!.scenes.limit} scenes and you have {options!.scenes.used}.{' '}
-              <Link href="/settings" className="text-blue-300 hover:text-blue-200">Upgrade</Link> or remove a scene to make this one.
+              {t('wizard.planLimitBefore', { limit: options!.scenes.limit ?? 0, used: options!.scenes.used })}
+              <Link href="/settings" className="text-blue-300 hover:text-blue-200">{t('wizard.upgradeLink')}</Link>
+              {t('wizard.planLimitAfter')}
             </p>
       )}
 
       {view.partial && (
         <div className="rounded-md border-2 border-red-500 bg-red-950/50 px-4 py-3 text-red-100" role="alert">
-          <p className="font-semibold">Check your World&apos;s permissions</p>
+          <p className="font-semibold">{t('wizard.checkPermissions')}</p>
           <p className="mt-1">{view.partial}</p>
-          <Link href="/sync" className="mt-2 inline-block text-red-200 underline hover:text-white">Open Sync</Link>
+          <Link href="/sync" className="mt-2 inline-block text-red-200 underline hover:text-white">{t('wizard.openSync')}</Link>
         </div>
       )}
 
       {started && dcl && <ProgressLines lines={lines} />}
-      {started && !dcl && running && <p className="text-gray-300">Creating your scene…</p>}
+      {started && !dcl && running && <p className="text-gray-300">{t('wizard.creatingScene')}</p>}
 
       {view.wallet && (
         <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
           {view.wallet === 'grant'
-            ? 'Check your wallet: sign once to let Virvi deploy to this World.'
-            : 'Check your wallet: sign once to authorise this deploy.'}
+            ? t('wizard.signGrantWorld')
+            : t('wizard.signAuthDeploy')}
         </p>
       )}
 
@@ -332,7 +339,7 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
         <div className="space-y-2">
           <p className="text-gray-300">{DEPLOY_LINE}</p>
           <PrimaryButton type="button" onClick={connect} disabled={connecting || running || !state.name.trim()}>
-            {connecting ? 'Check your wallet…' : 'Connect your wallet'}
+            {connecting ? t('dcl.checkWalletBtn') : t('wizard.connectWalletBtn')}
           </PrimaryButton>
         </div>
       )}
@@ -341,17 +348,17 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
 
       {gate === 'world' && !done && (
         <section className="space-y-2">
-          <p className="text-gray-300">Pick the Decentraland World for this scene.</p>
+          <p className="text-gray-300">{t('wizard.pickDclWorld')}</p>
           {noWorld ? (
             <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-yellow-100" role="status">{noWorld}</p>
           ) : pickList === null ? (
             names.status === 'error'
               ? <p className="text-red-300" role="alert">{names.message}</p>
-              : <p className="text-gray-500">Looking up your names…</p>
+              : <p className="text-gray-500">{t('wizard.lookingUpNames')}</p>
           ) : listed.length === 0 ? (
-            <p className="text-gray-400">Your linked wallets don&apos;t own a Decentraland NAME. Connect the wallet that owns your World on Where, or skip Decentraland.</p>
+            <p className="text-gray-400">{t('wizard.noDclNamesDeploy')}</p>
           ) : (
-            <ul className="space-y-2" aria-label="Your Worlds">
+            <ul className="space-y-2" aria-label={t('wizard.yourWorldsAria')}>
               {listed.map((n) => (
                 <li key={n.world}>
                   <button type="button" disabled={checking !== null || connecting} onClick={() => { pick(n, n.wallet) }}
@@ -360,16 +367,16 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
                       <span className="block truncate font-medium text-white">{n.world}</span>
                       <span className="block font-mono text-xs text-gray-500">{shortAddress(n.wallet)}</span>
                     </span>
-                    {checking === n.world ? <span className="text-xs text-gray-500">Checking…</span> : n.hasScene && <Badge tone="warning">has a scene</Badge>}
+                    {checking === n.world ? <span className="text-xs text-gray-500">{t('sceneDel.checking')}</span> : n.hasScene && <Badge tone="warning">{t('wizard.hasSceneBadge')}</Badge>}
                   </button>
                 </li>
               ))}
             </ul>
           )}
-          {contractBlocked && <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-yellow-200" role="alert">{CONTRACT_WALLET_MESSAGE}</p>}
+          {contractBlocked && <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-yellow-200" role="alert">{t('wizard.contractWalletMsg')}</p>}
           <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => dispatch({ type: 'goTo', step: 'where' })} className="text-blue-400 hover:text-blue-300">Back to Where</button>
-            <button type="button" onClick={() => dispatch({ type: 'setDclLater', on: false })} className="text-gray-400 hover:text-white">Skip Decentraland</button>
+            <button type="button" onClick={() => dispatch({ type: 'goTo', step: 'where' })} className="text-blue-400 hover:text-blue-300">{t('wizard.backToWhere')}</button>
+            <button type="button" onClick={() => dispatch({ type: 'setDclLater', on: false })} className="text-gray-400 hover:text-white">{t('wizard.skipDcl')}</button>
           </div>
         </section>
       )}
@@ -379,14 +386,18 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
           <p className="text-white">
             {dcl.world} <span className="font-mono text-xs text-gray-500">{shortAddress(dcl.wallet)}</span>
             <button type="button" onClick={() => { setPickedHere(false); dispatch({ type: 'setDclLater', on: true }) }}
-              className="ml-3 text-xs text-gray-400 hover:text-white">Change</button>
+              className="ml-3 text-xs text-gray-400 hover:text-white">{t('wizard.changeBtn')}</button>
           </p>
           {dcl.hasScene && !heldAtPick && (
             <div className="space-y-2 text-yellow-100">
-              <p>This World already has a scene on {dcl.footprint?.parcels.length ?? 1} {(dcl.footprint?.parcels.length ?? 1) === 1 ? 'parcel' : 'parcels'}. Deploying will replace it.</p>
+              <p>
+                {(dcl.footprint?.parcels.length ?? 1) === 1
+                  ? t('wizard.thisWorldHasSceneOne', { count: 1 })
+                  : t('wizard.thisWorldHasSceneMany', { count: dcl.footprint?.parcels.length ?? 1 })}
+              </p>
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={replaceOk} onChange={(e) => setReplaceOk(e.target.checked)} />
-                Replace the scene that&apos;s there now
+                {t('wizard.replaceCurrentScene')}
               </label>
             </div>
           )}
@@ -395,28 +406,32 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
 
       {!done && gate === 'deploy' && (
         <PrimaryButton type="button" onClick={start} disabled={running || atLimit || !state.name.trim() || confirmPending || heldAtPick}>
-          {running ? 'Working…' : view.status === 'failed' ? 'Try again' : 'Create and deploy'}
+          {running ? t('dcl.working') : view.status === 'failed' ? t('wizard.tryAgain') : t('wizard.createAndDeploy')}
         </PrimaryButton>
       )}
 
       {live && memory.sceneId && (
         <div className="space-y-3 rounded-md border border-green-700/50 bg-green-950/20 p-3">
-          <p className="font-medium text-green-200">{dcl ? `${state.name.trim()} is live in ${dcl.world}.` : `${state.name.trim()} is ready.`}</p>
+          <p className="font-medium text-green-200">
+            {dcl
+              ? t('wizard.liveInWorld', { name: state.name.trim(), world: dcl.world })
+              : t('wizard.sceneReady', { name: state.name.trim() })}
+          </p>
           {dcl && (
             <p className="text-gray-400">
               {state.mode === 'virvi'
-                ? 'Move things in-world with the Virvi editor. When you add a model there, Virvi redeploys on its own.'
-                : 'Move things in-world with the Virvi editor. New models wait as ready to publish until you sign.'}
+                ? t('wizard.afterDeployVirvi')
+                : t('wizard.afterDeploySign')}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-3">
             {dcl && (
               <a href={jumpInUrl(dcl.world)} target="_blank" rel="noreferrer"
                 className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover">
-                Jump in
+                {t('wizard.jumpIn')}
               </a>
             )}
-            <Link href={`/scenes?id=${memory.sceneId}`} className="text-blue-400 hover:text-blue-300">Open the scene&apos;s dashboard</Link>
+            <Link href={`/scenes?id=${memory.sceneId}`} className="text-blue-400 hover:text-blue-300">{t('wizard.openSceneDash')}</Link>
           </div>
         </div>
       )}
@@ -424,22 +439,22 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
       {(done || view.status === 'failed') && hyperfy && (
         memory.hyperfy?.kind === 'self' ? (
           <div className="space-y-2 rounded-md border border-blue-500/40 bg-gray-950 p-3">
-            <p className="font-medium text-blue-300">World key for {memory.hyperfy.worldName}</p>
+            <p className="font-medium text-blue-300">{t('syncHyperfy.worldKeyFor', { name: memory.hyperfy.worldName })}</p>
             <div className="flex items-center gap-2">
               <code className="min-w-0 flex-1 break-all rounded bg-gray-800 px-2 py-1.5 text-white">{memory.hyperfy.key}</code>
-              <button type="button" onClick={() => copy((memory.hyperfy as { key: string }).key)} className="rounded bg-gray-800 px-3 py-1.5 text-blue-400 hover:bg-gray-700">{copied ? 'Copied' : 'Copy'}</button>
+              <button type="button" onClick={() => copy((memory.hyperfy as { key: string }).key)} className="rounded bg-gray-800 px-3 py-1.5 text-blue-400 hover:bg-gray-700">{copied ? t('syncHyperfy.copied') : t('syncHyperfy.copy')}</button>
             </div>
-            <p className="text-yellow-400">You won&apos;t see this key again.</p>
-            <a href={`${API_URL}/api/hyperfy/app.hyp`} className="inline-block rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">Download the Virvi app (.hyp)</a>
+            <p className="text-yellow-400">{t('syncHyperfy.wontSeeAgain')}</p>
+            <a href={`${API_URL}/api/hyperfy/app.hyp`} className="inline-block rounded bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700">{t('wizard.downloadVirviApp')}</a>
             <ol className="list-decimal space-y-1 pl-5 text-gray-300">
-              {hyperfySetupSteps(API_URL).map((s) => <li key={s}>{s}</li>)}
+              {hyperfySetupSteps(API_URL, t).map((s) => <li key={s}>{s}</li>)}
             </ol>
           </div>
         ) : memory.hyperfy?.kind === 'hosted' ? (
           <div className="space-y-1 rounded-md border border-blue-500/40 bg-gray-950 p-3">
-            <p className="font-medium text-blue-300">{memory.hyperfy.worldName} is being set up</p>
-            <p className="text-gray-300">Type <code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {memory.hyperfy.adminCode}</code> in the world&apos;s chat to build. Setup takes 2 to 3 minutes.</p>
-            {memory.hyperfy.address && <p className="text-gray-400">Address: {memory.hyperfy.address}</p>}
+            <p className="font-medium text-blue-300">{t('syncHyperfy.settingUp', { name: memory.hyperfy.worldName })}</p>
+            <p className="text-gray-300">{t('syncHyperfy.adminChatBefore')}<code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {memory.hyperfy.adminCode}</code>{t('wizard.hostedChatSetup')}</p>
+            {memory.hyperfy.address && <p className="text-gray-400">{t('syncHyperfy.addressLabel')} {memory.hyperfy.address}</p>}
           </div>
         ) : view.hyperfyError ? (
           <p className="text-red-300">Hyperfy: {view.hyperfyError}</p>
@@ -447,14 +462,14 @@ export function DeployStep({ state, dispatch, options, memory, onRunning, names 
       )}
       {(done || view.status === 'failed') && ar && (
         memory.ar ? (
-          <p className="text-gray-300">Virvi AR space &ldquo;{memory.ar.name}&rdquo; is ready. Print and align its ARCs in the scene&apos;s AR tab.</p>
+          <p className="text-gray-300">{t('wizard.arSpaceReady', { name: memory.ar.name })}</p>
         ) : view.arError ? (
           <p className="text-red-300">Virvi AR: {view.arError}</p>
         ) : null
       )}
       {extrasFailed && (
         <button type="button" onClick={retryExtras} disabled={retrying} className="rounded-md bg-gray-800 px-3 py-2 hover:bg-gray-700 disabled:opacity-50">
-          {retrying ? 'Trying again…' : 'Try again'}
+          {retrying ? t('wizard.tryingAgain') : t('wizard.tryAgain')}
         </button>
       )}
     </div>

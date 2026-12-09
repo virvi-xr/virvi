@@ -3,6 +3,7 @@ import { useEffect, useState, type Dispatch } from 'react'
 import Link from 'next/link'
 import { useApi, type DclWorld, type RoomScanSummary, type WizardOptions } from '@/lib/api'
 import { getBrowserWallet, signWalletChallenge, useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { openSignUp } from '@/lib/trial'
 import { headsetPairHref } from '@/lib/pairing'
 import { wizardErrorMessage } from '@/lib/wizard/run'
@@ -36,6 +37,7 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
   contractBlocked: boolean
   setContractBlocked: (v: boolean) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   // A trial looks up no names and links no wallet: it picks "Decentraland World" and connects the wallet at Deploy
   const trial = !!useAuth().user?.trial
@@ -114,7 +116,7 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
     try {
       const found = await api.getDclWorld(world)
       if (!found.owner) {
-        setTypedError(`${world} isn't owned by a wallet linked to your account. Connect the wallet that owns it, then try again.`)
+        setTypedError(t('wizard.worldNotOwned', { world }))
       } else {
         // The lookup doesn't say which linked wallet owns it; with one wallet it's that one.
         await pick(found, wallets.length === 1 ? wallets[0].address : '')
@@ -132,9 +134,9 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
   return (
     <div className="space-y-5">
       <label className="block space-y-1">
-        <span className="text-sm font-medium text-gray-200">Scene name</span>
+        <span className="text-sm font-medium text-gray-200">{t('wizard.sceneNameLabel')}</span>
         <input value={state.name} onChange={(e) => dispatch({ type: 'setName', name: e.target.value })}
-          placeholder="Name your scene" aria-label="Scene name" required maxLength={120} autoFocus className={inputClass} />
+          placeholder={t('wizard.sceneNamePlaceholder')} aria-label={t('wizard.sceneNameLabel')} required maxLength={120} autoFocus className={inputClass} />
       </label>
 
       <RoomScanPicker scans={scans} chosen={state.roomSet?.scanId ?? null} dispatch={dispatch} trial={trial} />
@@ -144,40 +146,40 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
           <h3 className="text-sm font-medium text-gray-200">Decentraland</h3>
           <label className="flex items-start gap-2 text-sm text-gray-200">
             <input type="checkbox" className="mt-0.5" checked={state.dclLater} onChange={(e) => dispatch({ type: 'setDclLater', on: e.target.checked })} />
-            <span>{DCL_LATER_LABEL}</span>
+            <span>{t('wizard.dclLaterLabel')}</span>
           </label>
         </section>
       ) : (
       <section className="space-y-3 border-t border-gray-800 pt-4">
-        <h3 className="text-sm font-medium text-gray-200">Your Decentraland World</h3>
+        <h3 className="text-sm font-medium text-gray-200">{t('wizard.yourDclWorld')}</h3>
         {state.dclLater && (
           <p className="rounded-md border border-blue-400/40 bg-blue-400/10 px-3 py-2 text-sm text-blue-100">
-            You chose Decentraland while trying Virvi: pick the World for this scene below.
-            <button type="button" onClick={() => dispatch({ type: 'setDclLater', on: false })} className="ml-2 text-xs text-gray-400 hover:text-white">Skip Decentraland</button>
+            {t('wizard.dclTrialCarry')}
+            <button type="button" onClick={() => dispatch({ type: 'setDclLater', on: false })} className="ml-2 text-xs text-gray-400 hover:text-white">{t('wizard.skipDcl')}</button>
           </p>
         )}
-        {names.status === 'loading' && <p className="text-sm text-gray-500">Looking up your names…</p>}
+        {names.status === 'loading' && <p className="text-sm text-gray-500">{t('wizard.lookingUpNames')}</p>}
         {names.status === 'error' && (
           <div className="space-y-2">
             <p className="text-sm text-red-300" role="alert">{names.message}</p>
-            <button type="button" onClick={reloadNames} className="text-sm text-blue-400 hover:text-blue-300">Try again</button>
+            <button type="button" onClick={reloadNames} className="text-sm text-blue-400 hover:text-blue-300">{t('wizard.tryAgain')}</button>
           </div>
         )}
         {names.status === 'ready' && wallets.length === 0 && (
           <div className="space-y-2 rounded-md border border-gray-800 bg-gray-950 p-3">
-            <p className="text-sm text-gray-300">Connect the wallet that owns your Decentraland NAME. You sign a message to prove it&apos;s yours; nothing is sent on-chain.</p>
+            <p className="text-sm text-gray-300">{t('wizard.connectWalletDesc')}</p>
             <button type="button" onClick={connect} disabled={linking}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-              {linking ? 'Check your wallet…' : 'Connect your wallet'}
+              {linking ? t('dcl.checkWalletBtn') : t('wizard.connectWalletBtn')}
             </button>
             {linkError && <p className="text-sm text-red-300" role="alert">{linkError}</p>}
           </div>
         )}
         {names.status === 'ready' && wallets.length > 0 && listed.length === 0 && (
-          <p className="text-sm text-gray-400">Your linked wallets don&apos;t own a Decentraland NAME yet. Use an ENS name or another World below, or skip Decentraland and pick Hyperfy or Virvi AR.</p>
+          <p className="text-sm text-gray-400">{t('wizard.noDclNames')}</p>
         )}
         {listed.length > 0 && (
-          <ul className="space-y-2" aria-label="Your Worlds">
+          <ul className="space-y-2" aria-label={t('wizard.yourWorldsAria')}>
             {listed.map((n) => {
               const chosen = dcl?.world === n.world
               return (
@@ -188,7 +190,7 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
                       <span className="block truncate font-medium text-white">{n.world}</span>
                       <span className="block font-mono text-xs text-gray-500">{shortAddress(n.wallet)}</span>
                     </span>
-                    {checking === n.world ? <span className="text-xs text-gray-500">Checking…</span> : n.hasScene && <Badge tone="warning">has a scene</Badge>}
+                    {checking === n.world ? <span className="text-xs text-gray-500">{t('sceneDel.checking')}</span> : n.hasScene && <Badge tone="warning">{t('wizard.hasSceneBadge')}</Badge>}
                   </button>
                 </li>
               )
@@ -197,30 +199,34 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
         )}
         {typedPick && (
           <p className="rounded-md border border-blue-400 bg-blue-400/10 px-3 py-2.5 text-sm text-white">
-            {typedPick.world} {typedPick.hasScene && <Badge tone="warning" className="ml-2">has a scene</Badge>}
-            <button type="button" onClick={() => dispatch({ type: 'setDcl', dcl: null })} className="ml-3 text-xs text-gray-400 hover:text-white">Remove</button>
+            {typedPick.world} {typedPick.hasScene && <Badge tone="warning" className="ml-2">{t('wizard.hasSceneBadge')}</Badge>}
+            <button type="button" onClick={() => dispatch({ type: 'setDcl', dcl: null })} className="ml-3 text-xs text-gray-400 hover:text-white">{t('syncHyperfy.remove')}</button>
           </p>
         )}
         {names.status === 'ready' && wallets.length > 0 && (
           <details className="text-sm" open={!!typedError}>
-            <summary className="cursor-pointer text-gray-400 hover:text-gray-200">Use an ENS name or another World</summary>
+            <summary className="cursor-pointer text-gray-400 hover:text-gray-200">{t('wizard.useEnsOrOther')}</summary>
             <form onSubmit={checkTyped} className="mt-2 flex gap-2">
-              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="name.dcl.eth or name.eth" aria-label="World name" className={inputClass} />
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="name.dcl.eth or name.eth" aria-label={t('wizard.worldNameAria')} className={inputClass} />
               <button type="submit" disabled={typedBusy || !typed.trim()} className="shrink-0 rounded-md bg-gray-800 px-3 py-2 text-sm hover:bg-gray-700 disabled:opacity-50">
-                {typedBusy ? 'Checking…' : 'Use it'}
+                {typedBusy ? t('sceneDel.checking') : t('dcl.useItConfirm')}
               </button>
             </form>
             {typedError && <p className="mt-2 text-sm text-red-300" role="alert">{typedError}</p>}
           </details>
         )}
-        {contractBlocked && <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-sm text-yellow-200" role="alert">{CONTRACT_WALLET_MESSAGE}</p>}
+        {contractBlocked && <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-sm text-yellow-200" role="alert">{t('wizard.contractWalletMsg')}</p>}
         {dcl?.connectedScene && <WorldInUseNotice world={dcl.world} connected={dcl.connectedScene} onDisconnected={disconnected} />}
         {dcl?.hasScene && !dcl.connectedScene && (
           <div className="space-y-2 rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2.5 text-sm text-yellow-100">
-            <p>Your World already has a scene on {dcl.footprint?.parcels.length ?? 1} {(dcl.footprint?.parcels.length ?? 1) === 1 ? 'parcel' : 'parcels'}. Deploying will replace it.</p>
+            <p>
+              {(dcl.footprint?.parcels.length ?? 1) === 1
+                ? t('wizard.worldHasSceneOne', { count: 1 })
+                : t('wizard.worldHasSceneMany', { count: dcl.footprint?.parcels.length ?? 1 })}
+            </p>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={replaceOk} onChange={(e) => setReplaceOk(e.target.checked)} />
-              Replace the scene that&apos;s there now
+              {t('wizard.replaceCurrentScene')}
             </label>
           </div>
         )}
@@ -228,14 +234,14 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
       )}
 
       <section className="space-y-3 border-t border-gray-800 pt-4">
-        <h3 className="text-sm font-medium text-gray-200">Also put it in</h3>
+        <h3 className="text-sm font-medium text-gray-200">{t('wizard.alsoPutIn')}</h3>
         <div className="space-y-2">
           <label className={`flex items-center gap-2 text-sm ${hyperfyAllowed ? 'text-gray-200' : 'text-gray-500'}`}>
             <input type="checkbox" disabled={!hyperfyAllowed} checked={!!hyperfy}
               onChange={(e) => dispatch({ type: 'setHyperfy', hyperfy: e.target.checked ? { kind: 'self', name: '' } : null })} />
-            A Hyperfy world
+            {t('wizard.hyperfyWorldCheck')}
             {!hyperfyAllowed && options && (
-              <Link href="/settings" className="ml-1 text-blue-400 hover:text-blue-300">Upgrade to Creator</Link>
+              <Link href="/settings" className="ml-1 text-blue-400 hover:text-blue-300">{t('wizard.upgradeCreator')}</Link>
             )}
           </label>
           {hyperfy && (
@@ -243,29 +249,29 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
               <div className="flex flex-wrap gap-3 text-sm text-gray-300">
                 <label className="flex items-center gap-1.5">
                   <input type="radio" name="hyperfy-kind" checked={hyperfy.kind === 'self'} onChange={() => dispatch({ type: 'setHyperfy', hyperfy: { ...hyperfy, kind: 'self' } })} />
-                  One I run myself
+                  {t('wizard.selfRunWorld')}
                 </label>
                 {hosting === 'needs_account' ? (
                   <button type="button" onClick={() => { openSignUp({ action: 'hyperfy_hosting', ctx: {} }).catch(() => {}) }}
                     className="flex items-center gap-1.5 text-gray-500 hover:text-gray-300">
                     <LockIcon size={14} />
-                    Hosted by Virvi
-                    <span className="text-xs">(needs a free account)</span>
+                    {t('wizard.hostedByVirvi')}
+                    <span className="text-xs">{t('wizard.needsFreeAccount')}</span>
                   </button>
                 ) : (
                   <label className={`flex items-center gap-1.5 ${canHost ? '' : 'text-gray-500'}`}>
                     <input type="radio" name="hyperfy-kind" disabled={!canHost} checked={hyperfy.kind === 'hosted'} onChange={() => dispatch({ type: 'setHyperfy', hyperfy: { ...hyperfy, kind: 'hosted' } })} />
-                    Hosted by Virvi
+                    {t('wizard.hostedByVirvi')}
                   </label>
                 )}
               </div>
               {(hosting === 'used_up' || hosting === 'unavailable') && (
                 <p className="text-xs text-gray-500">
-                  {hosting === 'used_up' ? "You've used all your hosted worlds." : "Hosted worlds aren't available right now."}
+                  {hosting === 'used_up' ? t('wizard.hostedUsedUp') : t('wizard.hostedUnavailable')}
                 </p>
               )}
               <input value={hyperfy.name} onChange={(e) => dispatch({ type: 'setHyperfyName', name: e.target.value })}
-                placeholder="Name for the Hyperfy world" aria-label="Hyperfy world name" maxLength={100} className={inputClass} />
+                placeholder={t('wizard.hyperfyNamePlaceholder')} aria-label={t('wizard.hyperfyNameAria')} maxLength={100} className={inputClass} />
             </div>
           )}
         </div>
@@ -277,8 +283,8 @@ export function WhereStep({ state, dispatch, names, reloadNames, options, replac
           {ar && (
             <div className="ml-6 space-y-1">
               <input value={ar.name} onChange={(e) => dispatch({ type: 'setArName', name: e.target.value })}
-                placeholder="Name for the AR space" aria-label="AR space name" maxLength={100} className={inputClass} />
-              <p className="text-xs text-gray-500">Printing and aligning its ARCs happens later, in the scene&apos;s AR tab.</p>
+                placeholder={t('wizard.arNamePlaceholder')} aria-label={t('wizard.arNameAria')} maxLength={100} className={inputClass} />
+              <p className="text-xs text-gray-500">{t('wizard.arLaterHint')}</p>
             </div>
           )}
         </div>
@@ -291,21 +297,24 @@ const metres = (v: number) => `${v.toFixed(1)} m`
 
 /** "Start from a room scan": one of the person's scans fixes the plot and becomes the scene's room. */
 function RoomScanPicker({ scans, chosen, dispatch, trial }: { scans: RoomScanSummary[] | null | 'error'; chosen: string | null; dispatch: Dispatch<WizardAction>; trial: boolean }) {
+  const { t } = useI18n()
   if (scans === null) return null
   return (
     <section className="space-y-3 border-t border-gray-800 pt-4">
-      <h3 className="text-sm font-medium text-gray-200">Start from a room scan</h3>
-      {scans === 'error' && <p className="text-sm text-gray-500">Your room scans couldn&apos;t be loaded just now.</p>}
+      <h3 className="text-sm font-medium text-gray-200">{t('wizard.startFromScan')}</h3>
+      {scans === 'error' && <p className="text-sm text-gray-500">{t('wizard.scansLoadErr')}</p>}
       {scans !== 'error' && scans.length === 0 && (trial ? <PairQuest /> : (
-        <p className="text-sm text-gray-400">Scanning a room needs the Virvi AR app on a personal Quest.</p>
+        <p className="text-sm text-gray-400">{t('wizard.scansNeedQuest')}</p>
       ))}
       {scans !== 'error' && scans.length > 0 && (
-        <ul className="space-y-2" aria-label="Your room scans">
+        <ul className="space-y-2" aria-label={t('wizard.yourScansAria')}>
           {scans.map((scan) => {
             const on = chosen === scan.id
             const plot = scan.plot
             const size = `${metres(scan.footprint.maxX - scan.footprint.minX)} × ${metres(scan.footprint.maxZ - scan.footprint.minZ)}`
-            const rooms = `${scan.roomCount} ${scan.roomCount === 1 ? 'room' : 'rooms'}`
+            const rooms = scan.roomCount === 1
+              ? t('wizard.roomOne', { count: scan.roomCount })
+              : t('wizard.roomMany', { count: scan.roomCount })
             return (
               <li key={scan.id}>
                 <button type="button" aria-pressed={on} disabled={!plot}
@@ -315,7 +324,7 @@ function RoomScanPicker({ scans, chosen, dispatch, trial }: { scans: RoomScanSum
                     <span className="block truncate font-medium text-white">{scan.name}</span>
                     <span className="block text-xs text-gray-500">{rooms} · {size}</span>
                   </span>
-                  <span className="shrink-0 text-xs text-gray-400">{plot ? plotLabel(plot) : 'Too big for a plot'}</span>
+                  <span className="shrink-0 text-xs text-gray-400">{plot ? plotLabel(plot) : t('wizard.tooBigForPlot')}</span>
                 </button>
               </li>
             )
@@ -328,15 +337,16 @@ function RoomScanPicker({ scans, chosen, dispatch, trial }: { scans: RoomScanSum
 
 /** A trial with no scans: the headset's pairing code opens the pairing page (a full load: it is one static page). */
 function PairQuest() {
+  const { t } = useI18n()
   const [code, setCode] = useState('')
   const href = headsetPairHref(code)
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (href) window.location.assign(href) }} className="space-y-2">
-      <p className="text-sm text-gray-400">Pair your Quest to scan a room: open Virvi AR on the headset, then enter its code</p>
+      <p className="text-sm text-gray-400">{t('wizard.pairQuestPrompt')}</p>
       <div className="flex gap-2">
-        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Headset code" aria-label="Headset code"
+        <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t('wizard.headsetCodePlaceholder')} aria-label={t('wizard.headsetCodePlaceholder')}
           autoCapitalize="characters" autoComplete="off" spellCheck={false} className={inputClass} />
-        <button type="submit" disabled={!href} className="shrink-0 rounded-md bg-gray-800 px-3 py-2 text-sm hover:bg-gray-700 disabled:opacity-50">Pair</button>
+        <button type="submit" disabled={!href} className="shrink-0 rounded-md bg-gray-800 px-3 py-2 text-sm hover:bg-gray-700 disabled:opacity-50">{t('wizard.pairBtn')}</button>
       </div>
     </form>
   )
