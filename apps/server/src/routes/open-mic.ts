@@ -6,10 +6,12 @@
  *   GET  /api/scenes/:sceneId/open-mic/active         — Scene's active/upcoming public Open Mic snapshot (for HUDs/visitor cards)
  *
  * Authenticated account or scene-bound in-world HUD pass (Decentraland & Hyperfy):
- *   POST   /api/open-mic/sessions/:sessionId/signup    — Self-service performer sign-up (with requested set length)
- *   DELETE /api/open-mic/sessions/:sessionId/my-slot   — Drop own slot (auto-promotes next waitlist performer)
- *   GET    /api/open-mic/sessions/:sessionId/backstage — Own stream key, private test URL, countdown & scoped messages
- *   POST   /api/open-mic/sessions/:sessionId/messages  — Send backstage chat (performer/crew) or 1-click stage cue (crew)
+ *   POST   /api/open-mic/sessions/:sessionId/signup        — Self-service performer sign-up (with requested set length)
+ *   DELETE /api/open-mic/sessions/:sessionId/my-slot       — Drop own slot (auto-promotes next waitlist performer)
+ *   POST   /api/open-mic/sessions/:sessionId/my-slot/start — Self-service mode: start own set when up next (LIV-305)
+ *   POST   /api/open-mic/sessions/:sessionId/my-slot/end   — Self-service mode: end own live set & advance queue (LIV-305)
+ *   GET    /api/open-mic/sessions/:sessionId/backstage     — Own stream key, private test URL, countdown & scoped messages
+ *   POST   /api/open-mic/sessions/:sessionId/messages      — Send backstage chat (performer/crew) or 1-click stage cue (crew)
  *
  * Organizer & Stage Crew (host / cohost / sound / vj / lighting):
  *   GET    /api/scenes/:sceneId/open-mic                      — List series & upcoming sessions for scene
@@ -39,6 +41,7 @@ import {
   createOpenMicSeries,
   cutSlotLive,
   deleteOpenMicSeries,
+  endOwnOpenMicSlot,
   getActiveSceneOpenMic,
   getCrewConsole,
   getPerformerBackstage,
@@ -51,6 +54,7 @@ import {
   sendBackstageMessage,
   setSessionStatus,
   signUpForOpenMic,
+  startOwnOpenMicSlot,
   updateOpenMicSeries,
   updateSlotByCrew,
 } from '../open-mic/service.js'
@@ -175,6 +179,8 @@ export default async function openMicRoutes(app: FastifyInstance) {
             bufferMinutes: b.bufferMinutes,
             maxSlots: b.maxSlots,
             requireApproval: b.requireApproval,
+            controlMode: b.controlMode,
+            autoAdvanceGraceSeconds: b.autoAdvanceGraceSeconds,
             targetElementId: b.targetElementId,
             occurrenceCount: b.occurrenceCount,
             createEvents: b.createEvents,
@@ -274,6 +280,53 @@ export default async function openMicRoutes(app: FastifyInstance) {
         return fail(reply, err)
       }
     })
+
+    // Self-service performer start / end own slot (LIV-305)
+    authed.post<{ Params: { sessionId: string } }>(
+      '/api/open-mic/sessions/:sessionId/my-slot/start',
+      { config: { rateLimit: { max: 20, timeWindow: '1 minute' }, scenePass: { sceneFrom: fromOpenMicSession, hyperfy: true } } },
+      async (request, reply) => {
+        try {
+          const session = await sessionOf(request.params.sessionId)
+          const out = await startOwnOpenMicSlot(session.id, request.user.id)
+          void publishOpenMicChanged(session.sceneId)
+          return reply.send({
+            slot: {
+              id: out.slot.id,
+              status: out.slot.status,
+              liveStartedAt: out.slot.liveStartedAt?.toISOString() ?? null,
+              liveEndsAt: out.slot.liveEndsAt?.toISOString() ?? null,
+            },
+            serverNow: out.serverNow,
+          })
+        } catch (err) {
+          return fail(reply, err)
+        }
+      },
+    )
+
+    authed.post<{ Params: { sessionId: string } }>(
+      '/api/open-mic/sessions/:sessionId/my-slot/end',
+      { config: { rateLimit: { max: 20, timeWindow: '1 minute' }, scenePass: { sceneFrom: fromOpenMicSession, hyperfy: true } } },
+      async (request, reply) => {
+        try {
+          const session = await sessionOf(request.params.sessionId)
+          const out = await endOwnOpenMicSlot(session.id, request.user.id)
+          void publishOpenMicChanged(session.sceneId)
+          return reply.send({
+            slot: {
+              id: out.slot.id,
+              status: out.slot.status,
+              liveEndedAt: out.slot.liveEndedAt?.toISOString() ?? null,
+            },
+            nextUpSlotId: out.nextUpSlotId,
+            serverNow: out.serverNow,
+          })
+        } catch (err) {
+          return fail(reply, err)
+        }
+      },
+    )
 
     authed.get<{ Params: { sessionId: string } }>('/api/open-mic/sessions/:sessionId/backstage', sessionScope, async (request, reply) => {
       try {

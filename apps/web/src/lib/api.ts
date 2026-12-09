@@ -1692,6 +1692,12 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify(data),
       }),
+    updateOpenMicSeries: (seriesId: string, data: Record<string, unknown>) =>
+      apiFetch<{ series: any }>(`/api/open-mic/series/${encodeURIComponent(seriesId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
     deleteOpenMicSeries: (seriesId: string) =>
       apiFetch<{ deleted: boolean; seriesId: string; deletedSessions: number; deletedEvents: number }>(
         `/api/open-mic/series/${encodeURIComponent(seriesId)}`,
@@ -1700,6 +1706,18 @@ function useRealApi() {
           userAction: true,
         },
       ),
+    startOwnOpenMicSlot: (sessionId: string) =>
+      apiFetch<{ slot: any; serverNow: string }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot/start`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    endOwnOpenMicSlot: (sessionId: string) =>
+      apiFetch<{ slot: any; nextUpSlotId: string | null; serverNow: string }>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot/end`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
     getOpenMicConsole: (sessionId: string) =>
       apiFetch<any>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`),
     getOpenMicBackstage: (sessionId: string) =>

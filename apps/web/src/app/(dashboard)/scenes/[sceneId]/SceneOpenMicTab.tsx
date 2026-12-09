@@ -4,6 +4,7 @@ import Link from 'next/link'
 import {
   DEFAULT_OPEN_MIC_CONFIG,
   OPEN_MIC_CUES,
+  type OpenMicControlMode,
   type OpenMicFrequency,
 } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
@@ -66,11 +67,14 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [deletingSeriesId, setDeletingSeriesId] = useState<string | null>(null)
+  const [updatingSeriesId, setUpdatingSeriesId] = useState<string | null>(null)
 
   // Create form state
   const [title, setTitle] = useState(`${sceneName} Open Mic`)
   const [description, setDescription] = useState('')
   const [frequency, setFrequency] = useState<OpenMicFrequency>('weekly')
+  const [controlMode, setControlMode] = useState<OpenMicControlMode>(DEFAULT_OPEN_MIC_CONFIG.controlMode)
+  const [autoAdvanceGraceSeconds, setAutoAdvanceGraceSeconds] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.autoAdvanceGraceSeconds)
   const [startsAt, setStartsAt] = useState(defaultStartLocal)
   const [timezone, setTimezone] = useState(browserTimeZone)
   const [durationMinutes, setDurationMinutes] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.durationMinutes)
@@ -163,6 +167,8 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
         defaultSetMinutes: Math.min(maxSetMinutes, Math.max(minSetMinutes, 10)),
         bufferMinutes,
         maxSlots,
+        controlMode,
+        autoAdvanceGraceSeconds,
         targetElementId: targetElementId || undefined,
         createEvents,
       })
@@ -173,6 +179,22 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
       setCreateError(err?.body?.message || err?.message || t('sceneEd.omErrCreate'))
     } finally {
       setCreating(false)
+    }
+  }
+
+  const handleToggleSeriesMode = async (ser: any) => {
+    if (updatingSeriesId) return
+    const nextMode: OpenMicControlMode = ser.controlMode === 'self_service' ? 'host_marshalled' : 'self_service'
+    setUpdatingSeriesId(ser.id)
+    setError(null)
+    try {
+      await api.updateOpenMicSeries(ser.id, { controlMode: nextMode })
+      await loadList()
+      if (activeSessionId) await loadConsole(activeSessionId)
+    } catch (err: any) {
+      setError(err?.body?.message || err?.message || t('sceneEd.omErrUpdateSeries'))
+    } finally {
+      setUpdatingSeriesId(null)
     }
   }
 
@@ -342,6 +364,26 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
               </label>
             </div>
             <label className="block sm:col-span-2">
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.omControlModeLabel')}</span>
+              <select value={controlMode} onChange={(e) => setControlMode(e.target.value as OpenMicControlMode)} className={INPUT}>
+                <option value="host_marshalled">{t('sceneEd.omModeHost')}</option>
+                <option value="self_service">{t('sceneEd.omModeSelf')}</option>
+              </select>
+            </label>
+            {controlMode === 'self_service' && (
+              <label className="block sm:col-span-2">
+                <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.omGraceLabel')}</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  value={autoAdvanceGraceSeconds}
+                  onChange={(e) => setAutoAdvanceGraceSeconds(Number(e.target.value))}
+                  className={INPUT}
+                />
+              </label>
+            )}
+            <label className="block sm:col-span-2">
               <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.omDescOpt')}</span>
               <input type="text" maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('sceneEd.omDescPlaceholder')} className={INPUT} />
             </label>
@@ -381,19 +423,34 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
               return (
                 <div key={ser.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">{ser.title}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate text-sm font-medium text-white">{ser.title}</p>
+                      <Badge tone={ser.controlMode === 'self_service' ? 'info' : 'neutral'}>
+                        {ser.controlMode === 'self_service' ? t('sceneEd.omModeBadgeSelf') : t('sceneEd.omModeBadgeHost')}
+                      </Badge>
+                    </div>
                     <p className="text-xs text-gray-400">
                       {freqLabel} · {t('sceneEd.omSeriesSessionsCount', { count: serSessionCount })}
                     </p>
                   </div>
-                  <ConfirmAction
-                    prompt={t('sceneEd.omDeleteSeriesPrompt', { title: ser.title, count: serSessionCount })}
-                    confirmLabel={t('sceneEd.omDeleteSeries')}
-                    disabled={deletingSeriesId === ser.id}
-                    onConfirm={() => void handleDeleteSeries(ser.id)}
-                  >
-                    {t('sceneEd.omDeleteSeries')}
-                  </ConfirmAction>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={updatingSeriesId === ser.id}
+                      onClick={() => void handleToggleSeriesMode(ser)}
+                      className="rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-200 hover:border-gray-500 disabled:opacity-40"
+                    >
+                      {ser.controlMode === 'self_service' ? t('sceneEd.omSwitchToHost') : t('sceneEd.omSwitchToSelf')}
+                    </button>
+                    <ConfirmAction
+                      prompt={t('sceneEd.omDeleteSeriesPrompt', { title: ser.title, count: serSessionCount })}
+                      confirmLabel={t('sceneEd.omDeleteSeries')}
+                      disabled={deletingSeriesId === ser.id}
+                      onConfirm={() => void handleDeleteSeries(ser.id)}
+                    >
+                      {t('sceneEd.omDeleteSeries')}
+                    </ConfirmAction>
+                  </div>
                 </div>
               )
             })}

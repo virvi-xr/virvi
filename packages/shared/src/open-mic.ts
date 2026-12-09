@@ -5,6 +5,9 @@
 export const OPEN_MIC_FREQUENCIES = ['once', 'weekly', 'biweekly', 'monthly'] as const
 export type OpenMicFrequency = (typeof OPEN_MIC_FREQUENCIES)[number]
 
+export const OPEN_MIC_CONTROL_MODES = ['host_marshalled', 'self_service'] as const
+export type OpenMicControlMode = (typeof OPEN_MIC_CONTROL_MODES)[number]
+
 export const OPEN_MIC_SESSION_STATUSES = ['scheduled', 'soundcheck', 'live', 'ended', 'cancelled'] as const
 export type OpenMicSessionStatus = (typeof OPEN_MIC_SESSION_STATUSES)[number]
 
@@ -52,10 +55,16 @@ export const DEFAULT_OPEN_MIC_CONFIG = {
   maxSlots: 20,
   requireApproval: false,
   maxConcurrentSoundchecks: 3,
+  controlMode: 'host_marshalled' as OpenMicControlMode,
+  autoAdvanceGraceSeconds: 60,
 } as const
 
 export function isOpenMicFrequency(v: unknown): v is OpenMicFrequency {
   return typeof v === 'string' && (OPEN_MIC_FREQUENCIES as readonly string[]).includes(v)
+}
+
+export function isOpenMicControlMode(v: unknown): v is OpenMicControlMode {
+  return typeof v === 'string' && (OPEN_MIC_CONTROL_MODES as readonly string[]).includes(v)
 }
 
 export function isOpenMicSessionStatus(v: unknown): v is OpenMicSessionStatus {
@@ -102,6 +111,8 @@ export interface PublicOpenMicSnapshot {
     defaultSetMinutes: number
     maxSlots: number
     requireApproval: boolean
+    controlMode: OpenMicControlMode
+    autoAdvanceGraceSeconds: number
     signupOpen: boolean
     signupReason: string | null
   }

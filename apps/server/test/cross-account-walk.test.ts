@@ -917,6 +917,8 @@ const CASES: Case[] = [
   // AI Media Studio (LIV-187): A cannot save B's generated media preview candidates
   { route: 'POST /api/media/generate/:generationId/save', url: () => `/api/media/generate/${AD_ID}/save`, body: () => ({}) },
   { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
+  { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/start', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/start`, body: () => ({}) },
+  { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/end', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/end`, body: () => ({}) },
   { route: 'POST /api/open-mic/sessions/:sessionId/messages', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/messages`, body: () => ({ body: 'pwned' }) },
   { route: 'GET /api/open-mic/sessions/:sessionId/console', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/console` },
   { route: 'POST /api/open-mic/sessions/:sessionId/slots/:slotId/soundcheck', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/slots/${f.bOpenMicSlot.id}/soundcheck`, body: () => ({ passed: true }) },

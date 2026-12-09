@@ -12,9 +12,11 @@ import {
   DEFAULT_OPEN_MIC_CONFIG,
   OPEN_MIC_CREW_ROLES,
   findOpenMicCue,
+  isOpenMicControlMode,
   isOpenMicFrequency,
   isOpenMicSessionStatus,
   isOpenMicSlotStatus,
+  type OpenMicControlMode,
   type OpenMicCrewRole,
   type OpenMicFrequency,
   type OpenMicSessionStatus,
@@ -130,6 +132,8 @@ export interface CreateSeriesInput {
   bufferMinutes?: unknown
   maxSlots?: unknown
   requireApproval?: unknown
+  controlMode?: unknown
+  autoAdvanceGraceSeconds?: unknown
   targetElementId?: unknown
   occurrenceCount?: unknown
   createEvents?: unknown
@@ -178,6 +182,21 @@ export async function createOpenMicSeries(input: CreateSeriesInput, now = new Da
   const bufferMinutes = cleanInt(input.bufferMinutes, 'bufferMinutes', 0, 30, DEFAULT_OPEN_MIC_CONFIG.bufferMinutes)
   const maxSlots = cleanInt(input.maxSlots, 'maxSlots', 1, 100, DEFAULT_OPEN_MIC_CONFIG.maxSlots)
   const requireApproval = Boolean(input.requireApproval)
+  const controlMode: OpenMicControlMode =
+    input.controlMode === undefined || input.controlMode === null || input.controlMode === ''
+      ? DEFAULT_OPEN_MIC_CONFIG.controlMode
+      : isOpenMicControlMode(input.controlMode)
+        ? input.controlMode
+        : (() => {
+            throw new OpenMicError(400, 'invalid_control_mode', 'controlMode must be host_marshalled or self_service')
+          })()
+  const autoAdvanceGraceSeconds = cleanInt(
+    input.autoAdvanceGraceSeconds,
+    'autoAdvanceGraceSeconds',
+    0,
+    600,
+    DEFAULT_OPEN_MIC_CONFIG.autoAdvanceGraceSeconds,
+  )
   const occurrenceCount = cleanInt(input.occurrenceCount, 'occurrenceCount', 1, 8, frequency === 'once' ? 1 : 4)
 
   let targetElementId: string | null = null
@@ -227,6 +246,8 @@ export async function createOpenMicSeries(input: CreateSeriesInput, now = new Da
       bufferMinutes,
       maxSlots,
       requireApproval,
+      controlMode,
+      autoAdvanceGraceSeconds,
       targetElementId,
       active: true,
       createdAt: now,
@@ -281,6 +302,8 @@ export async function createOpenMicSeries(input: CreateSeriesInput, now = new Da
         bufferMinutes,
         maxSlots,
         requireApproval,
+        controlMode,
+        autoAdvanceGraceSeconds,
         targetElementId,
         status: 'scheduled',
         createdByUserId: input.ownerId,
@@ -338,7 +361,17 @@ export async function listSceneOpenMic(sceneId: string) {
 
 export async function updateOpenMicSeries(
   seriesId: string,
-  patch: Partial<{ title: unknown; description: unknown; active: unknown; maxSetMinutes: unknown; minSetMinutes: unknown; signupOpensHoursBefore: unknown; maxSlots: unknown }>,
+  patch: Partial<{
+    title: unknown
+    description: unknown
+    active: unknown
+    maxSetMinutes: unknown
+    minSetMinutes: unknown
+    signupOpensHoursBefore: unknown
+    maxSlots: unknown
+    controlMode: unknown
+    autoAdvanceGraceSeconds: unknown
+  }>,
 ) {
   if (!isUuid(seriesId)) throw new OpenMicError(404, 'series_not_found', 'Open Mic series not found')
   const [existing] = await db.select().from(openMicSeries).where(eq(openMicSeries.id, seriesId)).limit(1)
@@ -348,6 +381,19 @@ export async function updateOpenMicSeries(
   const nextMax = patch.maxSetMinutes !== undefined ? cleanInt(patch.maxSetMinutes, 'maxSetMinutes', 3, 60, existing.maxSetMinutes) : existing.maxSetMinutes
   if (nextMin > nextMax) throw new OpenMicError(400, 'invalid_set_length', 'minSetMinutes must not exceed maxSetMinutes')
 
+  let nextControlMode: OpenMicControlMode | undefined
+  if (patch.controlMode !== undefined) {
+    if (!isOpenMicControlMode(patch.controlMode)) {
+      throw new OpenMicError(400, 'invalid_control_mode', 'controlMode must be host_marshalled or self_service')
+    }
+    nextControlMode = patch.controlMode
+  }
+  const nextGrace =
+    patch.autoAdvanceGraceSeconds !== undefined
+      ? cleanInt(patch.autoAdvanceGraceSeconds, 'autoAdvanceGraceSeconds', 0, 600, existing.autoAdvanceGraceSeconds)
+      : undefined
+
+  const now = new Date()
   const [updated] = await db
     .update(openMicSeries)
     .set({
@@ -358,12 +404,32 @@ export async function updateOpenMicSeries(
         signupOpensHoursBefore: cleanInt(patch.signupOpensHoursBefore, 'signupOpensHoursBefore', 0, 720, existing.signupOpensHoursBefore),
       }),
       ...(patch.maxSlots !== undefined && { maxSlots: cleanInt(patch.maxSlots, 'maxSlots', 1, 100, existing.maxSlots) }),
+      ...(nextControlMode !== undefined && { controlMode: nextControlMode }),
+      ...(nextGrace !== undefined && { autoAdvanceGraceSeconds: nextGrace }),
       minSetMinutes: nextMin,
       maxSetMinutes: nextMax,
-      updatedAt: new Date(),
+      updatedAt: now,
     })
     .where(eq(openMicSeries.id, seriesId))
     .returning()
+
+  // Propagate controlMode / autoAdvanceGraceSeconds to non-closed sessions in this series
+  if (nextControlMode !== undefined || nextGrace !== undefined) {
+    await db
+      .update(openMicSessions)
+      .set({
+        ...(nextControlMode !== undefined && { controlMode: nextControlMode }),
+        ...(nextGrace !== undefined && { autoAdvanceGraceSeconds: nextGrace }),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(openMicSessions.seriesId, seriesId),
+          inArray(openMicSessions.status, ['scheduled', 'soundcheck', 'live']),
+        ),
+      )
+  }
+
   return updated
 }
 
@@ -470,9 +536,67 @@ async function activeOpenMicScene(sceneId: string): Promise<{ id: string; name: 
   return row ?? null
 }
 
+/** Promotes the next approved queued slot to `on_deck` if none is already on deck, returning its ID. */
+async function promoteNextOnDeck(sessionId: string, now: Date): Promise<string | null> {
+  const active = await db
+    .select({ id: openMicSlots.id, status: openMicSlots.status, approved: openMicSlots.approved })
+    .from(openMicSlots)
+    .where(and(eq(openMicSlots.sessionId, sessionId), inArray(openMicSlots.status, ['on_deck', 'queued'])))
+    .orderBy(asc(openMicSlots.position))
+
+  const existingOnDeck = active.find((s) => s.status === 'on_deck' && s.approved)
+  if (existingOnDeck) return existingOnDeck.id
+  const nextQueued = active.find((s) => s.status === 'queued' && s.approved)
+  if (!nextQueued) return null
+
+  await db
+    .update(openMicSlots)
+    .set({ status: 'on_deck', updatedAt: now })
+    .where(eq(openMicSlots.id, nextQueued.id))
+  return nextQueued.id
+}
+
+/**
+ * In `self_service` mode (LIV-305), auto-completes an unpaused live slot that has exceeded its set timer
+ * plus `autoAdvanceGraceSeconds`, revoking its stream key and advancing the next approved performer to `on_deck`.
+ * Prevents a stalled or AFK performer from blocking an unhosted show.
+ */
+export async function reconcileSelfServiceOverrun(sessionId: string, now = new Date()): Promise<boolean> {
+  const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId)).limit(1)
+  if (!session || session.controlMode !== 'self_service' || session.autoAdvanceGraceSeconds <= 0 || !session.activeSlotId) {
+    return false
+  }
+  const [liveSlot] = await db
+    .select()
+    .from(openMicSlots)
+    .where(and(eq(openMicSlots.id, session.activeSlotId), eq(openMicSlots.status, 'live')))
+    .limit(1)
+  if (!liveSlot || liveSlot.pausedRemainingSeconds !== null || !liveSlot.liveEndsAt) return false
+
+  const cutoffMs = liveSlot.liveEndsAt.getTime() + session.autoAdvanceGraceSeconds * 1000
+  if (now.getTime() < cutoffMs) return false
+
+  await db
+    .update(openMicSlots)
+    .set({
+      status: 'completed',
+      liveEndedAt: now,
+      pausedRemainingSeconds: null,
+      streamKey: null,
+      ingestStatus: 'offline',
+      updatedAt: now,
+    })
+    .where(eq(openMicSlots.id, liveSlot.id))
+  await db.update(openMicSessions).set({ activeSlotId: null, updatedAt: now }).where(eq(openMicSessions.id, session.id))
+  await promoteNextOnDeck(session.id, now)
+  await ensureOnDeckStreamKeys(session.id, now)
+  return true
+}
+
 /** Publicly shareable view of an Open Mic session & lineup (NEVER exposes stream keys, playback IDs, or private messages). */
 export async function getPublicOpenMicSession(sessionId: string, now = new Date()) {
   if (!isUuid(sessionId)) return null
+  await reconcileSelfServiceOverrun(sessionId, now)
   const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId)).limit(1)
   if (!session) return null
   const scene = await activeOpenMicScene(session.sceneId)
@@ -518,6 +642,8 @@ export async function getPublicOpenMicSession(sessionId: string, now = new Date(
       bufferMinutes: session.bufferMinutes,
       maxSlots: session.maxSlots,
       requireApproval: session.requireApproval,
+      controlMode: session.controlMode,
+      autoAdvanceGraceSeconds: session.autoAdvanceGraceSeconds,
       status: session.status,
       activeSlotId: session.activeSlotId,
       signupOpen,
@@ -702,6 +828,41 @@ export async function getPerformerBackstage(sessionId: string, userId: string, n
       ['queued', 'on_deck', 'live'].includes(mySlot.status),
   )
 
+  // Compute self-service performer control eligibility (LIV-305)
+  let canSelfStart = false
+  let canSelfEnd = false
+  let selfStartBlockedReason: string | null = null
+  if (mySlot && pub.session.controlMode === 'self_service') {
+    const windowOpen = isSoundcheckWindowOpen(
+      {
+        status: pub.session.status,
+        startsAt: new Date(pub.session.startsAt),
+        endsAt: new Date(pub.session.endsAt),
+      },
+      now,
+    )
+    if (mySlot.status === 'live' && pub.session.activeSlotId === mySlot.id) {
+      canSelfEnd = true
+    } else if (mySlot.status === 'queued' || mySlot.status === 'on_deck') {
+      if (!windowOpen) {
+        selfStartBlockedReason = 'show_not_open'
+      } else if (!mySlot.approved) {
+        selfStartBlockedReason = 'pending_approval'
+      } else if (pub.activeSlot) {
+        selfStartBlockedReason = 'stage_occupied'
+      } else {
+        const eligibleStarter =
+          pub.lineup.find((s) => s.status === 'on_deck' && s.approved) ??
+          pub.lineup.find((s) => s.status === 'queued' && s.approved)
+        if (eligibleStarter && eligibleStarter.id === mySlot.id) {
+          canSelfStart = true
+        } else {
+          selfStartBlockedReason = 'not_your_turn'
+        }
+      }
+    }
+  }
+
   return {
     ...pub,
     mySlot: mySlot
@@ -718,6 +879,9 @@ export async function getPerformerBackstage(sessionId: string, userId: string, n
           liveStartedAt: mySlot.liveStartedAt?.toISOString() ?? null,
           liveEndsAt: mySlot.liveEndsAt?.toISOString() ?? null,
           pausedRemainingSeconds: mySlot.pausedRemainingSeconds,
+          canSelfStart,
+          canSelfEnd,
+          selfStartBlockedReason,
           streaming: canStream
             ? {
                 rtmpServerUrl: rtmpIngestBase(),
@@ -908,6 +1072,97 @@ export async function cutSlotLive(sessionId: string, slotId: string, now = new D
 
   await ensureOnDeckStreamKeys(session.id, now)
   return { slot: liveSlot, serverNow: now.toISOString() }
+}
+
+/**
+ * Self-service performer start (LIV-305): in `self_service` mode, lets the next eligible approved performer
+ * start their own set (auto-switching the stage video screen & starting the synced countdown), without allowing
+ * line-jumping or hijacking another live performer's slot.
+ */
+export async function startOwnOpenMicSlot(sessionId: string, userId: string, now = new Date()) {
+  if (!isUuid(sessionId)) throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId)).limit(1)
+  if (!session || !(await activeOpenMicScene(session.sceneId))) {
+    throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  }
+  if (session.controlMode !== 'self_service') {
+    throw new OpenMicError(403, 'host_controlled', 'This Open Mic is host-marshalled; the host or stage crew will cut you live.')
+  }
+  if (session.status === 'ended' || session.status === 'cancelled') {
+    throw new OpenMicError(409, 'session_closed', `Cannot start set: session is ${session.status}.`)
+  }
+  if (!isSoundcheckWindowOpen(session, now)) {
+    throw new OpenMicError(409, 'show_not_open', 'The stage is not open yet. Wait until the show window begins.')
+  }
+
+  await reconcileSelfServiceOverrun(session.id, now)
+
+  const eligibleSlotId = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`open-mic-stage:${session.id}`}))`)
+
+    const slots = await tx
+      .select()
+      .from(openMicSlots)
+      .where(and(eq(openMicSlots.sessionId, session.id), ne(openMicSlots.status, 'cancelled')))
+      .orderBy(asc(openMicSlots.position))
+
+    const mySlot = slots.find((s) => s.userId === userId && ['queued', 'on_deck', 'live'].includes(s.status))
+    if (!mySlot) {
+      throw new OpenMicError(403, 'slot_not_eligible', 'You do not have an active lineup slot in this Open Mic.')
+    }
+    if (mySlot.status === 'live') {
+      throw new OpenMicError(409, 'already_live', 'Your set is already live on stage.')
+    }
+    if (!mySlot.approved) {
+      throw new OpenMicError(403, 'slot_pending_approval', 'Your slot is awaiting host approval before going live.')
+    }
+    const currentLive = slots.find((s) => s.status === 'live')
+    if (currentLive) {
+      throw new OpenMicError(409, 'stage_occupied', `${currentLive.stageName} is currently live on stage.`)
+    }
+
+    const nextStarter =
+      slots.find((s) => s.status === 'on_deck' && s.approved) ??
+      slots.find((s) => s.status === 'queued' && s.approved)
+    if (!nextStarter || nextStarter.id !== mySlot.id) {
+      throw new OpenMicError(409, 'not_your_turn', 'Another performer is ahead of you in the lineup.')
+    }
+    return mySlot.id
+  })
+
+  return cutSlotLive(session.id, eligibleSlotId, now)
+}
+
+/**
+ * Self-service performer stop (LIV-305): in `self_service` mode, lets the currently live performer end their
+ * own set, revoking their stream key, releasing the stage, and automatically advancing the next performer to `on_deck`.
+ */
+export async function endOwnOpenMicSlot(sessionId: string, userId: string, now = new Date()) {
+  if (!isUuid(sessionId)) throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId)).limit(1)
+  if (!session || !(await activeOpenMicScene(session.sceneId))) {
+    throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  }
+  if (session.controlMode !== 'self_service') {
+    throw new OpenMicError(403, 'host_controlled', 'This Open Mic is host-marshalled; the host or stage crew manages set transitions.')
+  }
+  if (!session.activeSlotId) {
+    throw new OpenMicError(409, 'not_live_performer', 'You are not currently live on stage.')
+  }
+
+  const [myLive] = await db
+    .select()
+    .from(openMicSlots)
+    .where(and(eq(openMicSlots.id, session.activeSlotId), eq(openMicSlots.userId, userId), eq(openMicSlots.status, 'live')))
+    .limit(1)
+  if (!myLive) {
+    throw new OpenMicError(403, 'not_live_performer', 'Only the performer currently live on stage can end their own set.')
+  }
+
+  const ended = await controlLiveTimer(session.id, { type: 'end_set' }, now)
+  const nextUpSlotId = await promoteNextOnDeck(session.id, now)
+  await ensureOnDeckStreamKeys(session.id, now)
+  return { ...ended, nextUpSlotId }
 }
 
 export async function controlLiveTimer(
@@ -1238,6 +1493,8 @@ export async function getActiveSceneOpenMic(sceneId: string, now = new Date()): 
   const chosen = live ?? soundcheck ?? upcoming ?? null
   if (!chosen) return null
 
+  await reconcileSelfServiceOverrun(chosen.id, now)
+
   const slots = await db
     .select({
       id: openMicSlots.id,
@@ -1290,6 +1547,8 @@ export async function getActiveSceneOpenMic(sceneId: string, now = new Date()): 
       defaultSetMinutes: chosen.defaultSetMinutes,
       maxSlots: chosen.maxSlots,
       requireApproval: chosen.requireApproval,
+      controlMode: chosen.controlMode,
+      autoAdvanceGraceSeconds: chosen.autoAdvanceGraceSeconds,
       signupOpen: elig.open,
       signupReason: elig.reason,
     },

@@ -43,6 +43,8 @@ export default function OpenMicBackstageClient() {
       case 'queued': return t('openMic.status.queued')
       case 'waitlist': return t('openMic.status.waitlist')
       case 'on_deck': return t('openMic.status.on_deck')
+      case 'completed': return t('openMic.status.completed')
+      case 'skipped': return t('openMic.status.skipped')
       case 'done': return t('openMic.status.done')
       case 'cancelled': return t('openMic.status.cancelled')
       default: return s
@@ -75,6 +77,9 @@ export default function OpenMicBackstageClient() {
   const [copiedField, setCopiedField] = useState<string | null>(null)
   const [replyText, setReplyText] = useState('')
   const [sendingMsg, setSendingMsg] = useState(false)
+  const [selfBusy, setSelfBusy] = useState<'start' | 'end' | null>(null)
+  const [confirmEndSet, setConfirmEndSet] = useState(false)
+  const [selfError, setSelfError] = useState<string | null>(null)
 
   const signedInAccount = Boolean(user && !user.trial)
 
@@ -167,6 +172,35 @@ export default function OpenMicBackstageClient() {
     }
   }
 
+  const handleSelfStart = async () => {
+    if (!sessionId || selfBusy) return
+    setSelfError(null)
+    setSelfBusy('start')
+    try {
+      await api.startOwnOpenMicSlot(sessionId)
+      await load()
+    } catch (err: any) {
+      setSelfError(err?.body?.message || err?.message || t('openMic.selfActionError'))
+    } finally {
+      setSelfBusy(null)
+    }
+  }
+
+  const handleSelfEnd = async () => {
+    if (!sessionId || selfBusy) return
+    setSelfError(null)
+    setConfirmEndSet(false)
+    setSelfBusy('end')
+    try {
+      await api.endOwnOpenMicSlot(sessionId)
+      await load()
+    } catch (err: any) {
+      setSelfError(err?.body?.message || err?.message || t('openMic.selfActionError'))
+    } finally {
+      setSelfBusy(null)
+    }
+  }
+
   if (error) {
     return (
       <main className="mx-auto flex min-h-screen max-w-2xl items-center justify-center px-4 py-12">
@@ -203,9 +237,14 @@ export default function OpenMicBackstageClient() {
       <header className="space-y-2 rounded-xl border border-gray-800 bg-gray-900 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-accent">{session.sceneName} · {t('openMic.title')}</p>
-          <Badge tone={session.status === 'live' ? 'warning' : session.status === 'soundcheck' ? 'info' : 'neutral'}>
-            {statusLabel(session.status)}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={session.controlMode === 'self_service' ? 'info' : 'neutral'}>
+              {session.controlMode === 'self_service' ? t('openMic.modeSelfBadge') : t('openMic.modeHostBadge')}
+            </Badge>
+            <Badge tone={session.status === 'live' ? 'warning' : session.status === 'soundcheck' ? 'info' : 'neutral'}>
+              {statusLabel(session.status)}
+            </Badge>
+          </div>
         </div>
         <h1 className="text-2xl font-bold text-white">{session.title}</h1>
         {session.description && <p className="text-sm text-gray-300">{session.description}</p>}
@@ -279,6 +318,73 @@ export default function OpenMicBackstageClient() {
               )}
             </div>
           </div>
+
+          {/* Self-service performer stage start / stop controls (LIV-305) */}
+          {session.controlMode === 'self_service' && ['queued', 'on_deck', 'live'].includes(mySlot.status) && (
+            <div className="space-y-2.5 rounded-lg border border-blue-500/30 bg-blue-950/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">{t('openMic.selfControlsTitle')}</p>
+                  <p className="text-xs text-gray-300">
+                    {mySlot.canSelfEnd
+                      ? t('openMic.youAreLive')
+                      : mySlot.canSelfStart
+                        ? t('openMic.selfReadyHint')
+                        : mySlot.selfStartBlockedReason === 'stage_occupied'
+                          ? t('openMic.selfWaitOccupied')
+                          : mySlot.selfStartBlockedReason === 'show_not_open'
+                            ? t('openMic.selfWaitWindow')
+                            : mySlot.selfStartBlockedReason === 'pending_approval'
+                              ? t('openMic.selfWaitApproval')
+                              : t('openMic.selfWaitTurn')}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {mySlot.canSelfStart && (
+                    <button
+                      type="button"
+                      disabled={selfBusy !== null}
+                      onClick={() => void handleSelfStart()}
+                      className="rounded-md bg-emerald-500 px-4 py-2 text-xs font-semibold text-gray-950 hover:bg-emerald-400 disabled:opacity-50"
+                    >
+                      {selfBusy === 'start' ? t('openMic.selfStarting') : t('openMic.selfStartBtn')}
+                    </button>
+                  )}
+                  {mySlot.canSelfEnd && (
+                    confirmEndSet ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={selfBusy !== null}
+                          onClick={() => void handleSelfEnd()}
+                          className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                        >
+                          {selfBusy === 'end' ? t('openMic.selfEnding') : t('openMic.selfConfirmEnd')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmEndSet(false)}
+                          className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
+                        >
+                          {t('openMic.selfKeepPlaying')}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={selfBusy !== null}
+                        onClick={() => setConfirmEndSet(true)}
+                        className="rounded-md bg-red-600/90 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
+                      >
+                        {t('openMic.selfEndBtn')}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+              {selfError && <p role="alert" className="text-xs text-amber-300">{selfError}</p>}
+            </div>
+          )}
 
           {mySlot.streaming ? (
             <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-950/70 p-4 text-xs">

@@ -5041,6 +5041,10 @@ export const openMicSeries = pgTable('open_mic_series', {
   bufferMinutes: integer('buffer_minutes').notNull().default(2),
   maxSlots: integer('max_slots').notNull().default(20),
   requireApproval: boolean('require_approval').notNull().default(false),
+  /** host_marshalled | self_service (LIV-305) */
+  controlMode: text('control_mode').$type<'host_marshalled' | 'self_service'>().notNull().default('host_marshalled'),
+  /** Seconds past liveEndsAt before an overrun live slot auto-completes in self_service mode (0 = disabled). */
+  autoAdvanceGraceSeconds: integer('auto_advance_grace_seconds').notNull().default(60),
   targetElementId: uuid('target_element_id'),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -5071,6 +5075,10 @@ export const openMicSessions = pgTable('open_mic_sessions', {
   bufferMinutes: integer('buffer_minutes').notNull().default(2),
   maxSlots: integer('max_slots').notNull().default(20),
   requireApproval: boolean('require_approval').notNull().default(false),
+  /** host_marshalled | self_service (LIV-305) */
+  controlMode: text('control_mode').$type<'host_marshalled' | 'self_service'>().notNull().default('host_marshalled'),
+  /** Seconds past liveEndsAt before an overrun live slot auto-completes in self_service mode (0 = disabled). */
+  autoAdvanceGraceSeconds: integer('auto_advance_grace_seconds').notNull().default(60),
   targetElementId: uuid('target_element_id'),
   /** scheduled | soundcheck | live | ended | cancelled */
   status: text('status').notNull().default('scheduled'),

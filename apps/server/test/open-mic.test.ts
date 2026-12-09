@@ -754,4 +754,157 @@ describe('LIV-288: Open Mic for Venues & Scenes', () => {
     expect(eventsAfterCancel).toHaveLength(3)
     expect(eventsAfterCancel.some((e) => e.id === keepSessions[0].eventId)).toBe(false)
   })
+
+  it('LIV-305: supports host-marshalled vs self-service Open Mic nights with turn enforcement, auto-advance, overrun recovery, and host override', async () => {
+    const owner = await createUser({ name: 'Venue Host' })
+    const p1 = await createUser({ name: 'Artist One' })
+    const p2 = await createUser({ name: 'Artist Two' })
+    const p3 = await createUser({ name: 'Artist Three' })
+    const { scene, preset } = await createScene(owner, 'Indie Stage')
+    const screen = await createElement(preset.id, { type: 'video', name: 'Main Stage' })
+
+    // 1. Default series is host_marshalled -> performers cannot self-start or self-end
+    const hostedRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/open-mic/series`,
+      headers: as(owner),
+      payload: {
+        title: 'Hosted Open Mic',
+        frequency: 'once',
+        startsAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+        durationMinutes: 120,
+        targetElementId: screen.id,
+      },
+    })
+    expect(hostedRes.statusCode).toBe(201)
+    expect(hostedRes.json().series.controlMode).toBe('host_marshalled')
+    const seriesId = hostedRes.json().series.id as string
+    const sessionId = hostedRes.json().sessions[0].id as string
+
+    // Sign up 3 performers
+    for (const [u, name] of [[p1, 'Artist One'], [p2, 'Artist Two'], [p3, 'Artist Three']] as const) {
+      const s = await app.inject({
+        method: 'POST',
+        url: `/api/open-mic/sessions/${sessionId}/signup`,
+        headers: as(u),
+        payload: { stageName: name, requestedMinutes: 10 },
+      })
+      expect(s.statusCode).toBe(201)
+    }
+
+    // In host_marshalled mode, self-start is refused
+    const blockedHost = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p1),
+    })
+    expect(blockedHost.statusCode).toBe(403)
+    expect(blockedHost.json().error).toBe('host_controlled')
+
+    // 2. Owner switches series to self_service with 30s overrun grace -> propagates to active session
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/open-mic/series/${seriesId}`,
+      headers: as(owner),
+      payload: { controlMode: 'self_service', autoAdvanceGraceSeconds: 30 },
+    })
+    expect(patchRes.statusCode).toBe(200)
+    expect(patchRes.json().series.controlMode).toBe('self_service')
+
+    // Backstage flags accurately report eligibility
+    const p1Back = await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/backstage`, headers: as(p1) })
+    expect(p1Back.statusCode).toBe(200)
+    expect(p1Back.json().session.controlMode).toBe('self_service')
+    expect(p1Back.json().mySlot.canSelfStart).toBe(true)
+    expect(p1Back.json().mySlot.canSelfEnd).toBe(false)
+
+    const p2Back = await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/backstage`, headers: as(p2) })
+    expect(p2Back.json().mySlot.canSelfStart).toBe(false)
+    expect(p2Back.json().mySlot.selfStartBlockedReason).toBe('not_your_turn')
+
+    // Performer 2 cannot jump the line ahead of Performer 1
+    const jumpRes = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p2),
+    })
+    expect(jumpRes.statusCode).toBe(409)
+    expect(jumpRes.json().error).toBe('not_your_turn')
+
+    // 3. Performer 1 starts their own set -> switches stage screen & starts countdown
+    const start1 = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p1),
+    })
+    expect(start1.statusCode).toBe(200)
+    expect(start1.json().slot.status).toBe('live')
+    const [stageAfter1] = await db.select().from(sceneElements).where(eq(sceneElements.id, screen.id))
+    expect(String((stageAfter1.properties as any).liveSrc)).toContain('/playlist.m3u8')
+
+    // Performer 2 cannot hijack or end Performer 1's live set
+    const hijack = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p2),
+    })
+    expect(hijack.statusCode).toBe(409)
+    expect(hijack.json().error).toBe('stage_occupied')
+
+    const endOther = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/end`,
+      headers: as(p2),
+    })
+    expect(endOther.statusCode).toBe(403)
+    expect(endOther.json().error).toBe('not_live_performer')
+
+    // 4. Performer 1 ends their own set -> completes slot, revokes key, promotes Performer 2 to on_deck
+    const end1 = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/end`,
+      headers: as(p1),
+    })
+    expect(end1.statusCode).toBe(200)
+    expect(end1.json().slot.status).toBe('completed')
+    expect(end1.json().nextUpSlotId).toBeTruthy()
+
+    // Performer 2 now sees canSelfStart=true and goes live
+    const start2 = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p2),
+    })
+    expect(start2.statusCode).toBe(200)
+    expect(start2.json().slot.status).toBe('live')
+    const p2SlotId = start2.json().slot.id as string
+
+    // 5. Overrun recovery: simulate Performer 2 going past liveEndsAt + 30s grace -> Performer 3 can take stage seamlessly
+    await db
+      .update(openMicSlots)
+      .set({ liveEndsAt: new Date(Date.now() - 60_000) })
+      .where(eq(openMicSlots.id, p2SlotId))
+
+    const start3 = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/my-slot/start`,
+      headers: as(p3),
+    })
+    expect(start3.statusCode).toBe(200)
+    expect(start3.json().slot.status).toBe('live')
+
+    const [p2Done] = await db.select().from(openMicSlots).where(eq(openMicSlots.id, p2SlotId))
+    expect(p2Done.status).toBe('completed')
+    expect(p2Done.streamKey).toBeNull()
+
+    // 6. Host override still works in self_service mode (host ends Performer 3's set)
+    const hostEnd = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${sessionId}/timer`,
+      headers: as(owner),
+      payload: { action: 'end_set' },
+    })
+    expect(hostEnd.statusCode).toBe(200)
+    expect(hostEnd.json().status).toBe('completed')
+  })
 })
