@@ -85,6 +85,13 @@
       "when": 1796774370623,
       "tag": "0011_acoustic_lizard",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796780628915,
+      "tag": "0012_colorful_tusk",
+      "breakpoints": true
     }
   ]
 }

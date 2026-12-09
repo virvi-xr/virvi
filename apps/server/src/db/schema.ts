@@ -1496,10 +1496,36 @@ export const subscriptions = pgTable('subscriptions', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
-export const subscriptionsRelations = relations(subscriptions, ({ one }) => ({
+export const subscriptionsRelations = relations(subscriptions, ({ one, many }) => ({
   user: one(users, {
     fields: [subscriptions.userId],
     references: [users.id],
+  }),
+  items: many(subscriptionItems),
+}))
+
+/** Individual modular line items on a Stripe subscription (base plan + add-ons, LIV-175). */
+export const subscriptionItems = pgTable(
+  'subscription_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    subscriptionId: uuid('subscription_id')
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: 'cascade' }),
+    stripeItemId: text('stripe_item_id'),
+    stripePriceId: text('stripe_price_id').notNull(),
+    catalogueKey: text('catalogue_key').notNull(),
+    quantity: integer('quantity').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('subscription_items_subscription_id_idx').on(t.subscriptionId)],
+)
+
+export const subscriptionItemsRelations = relations(subscriptionItems, ({ one }) => ({
+  subscription: one(subscriptions, {
+    fields: [subscriptionItems.subscriptionId],
+    references: [subscriptions.id],
   }),
 }))
 

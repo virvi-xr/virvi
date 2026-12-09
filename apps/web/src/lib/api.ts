@@ -927,9 +927,30 @@ function useRealApi() {
 
     // Billing
     getBillingUsage: () => apiFetch<{ tier: string; limits: any; usage: any }>('/api/billing/usage'),
-    getBillingSubscription: () => apiFetch<{ tier: string; status: string; billingEnabled?: boolean; limits: any }>('/api/billing/subscription'),
+    getBillingSubscription: () => apiFetch<{ tier: string; status: string; billingEnabled?: boolean; limits: any; items?: Array<{ key: string; quantity: number }>; stripeSubscriptionId?: string | null }>('/api/billing/subscription'),
     getBillingPlans: () => apiFetch<{ billingEnabled: boolean; plans: Plan[] }>('/api/billing/plans'),
+    getBillingCatalogue: () => apiFetch<{
+      billingEnabled: boolean
+      modularEnabled: boolean
+      base: { key: string; label: string; limits: any; features: Record<string, boolean>; price: { amountCents: number; currency: string; interval: string | null } | null; available: boolean } | null
+      addons: Array<{ key: string; label: string; limits: any; features: Record<string, boolean>; price: { amountCents: number; currency: string; interval: string | null } | null; available: boolean }>
+      bundles: Array<{ key: string; label: string; items: Array<{ key: string; quantity: number }>; limits: any; features: Record<string, boolean>; price: { amountCents: number; currency: string; interval: string | null } | null; available: boolean }>
+    }>('/api/billing/catalogue'),
     createCheckout: (tier: 'creator' | 'pro' | 'studio') => apiFetch<{ url: string }>('/api/billing/checkout', { method: 'POST', userAction: true, body: JSON.stringify({ tier }) }),
+    createModularCheckout: (payload: { bundle?: string; items?: Array<{ key: string; quantity: number }> }) =>
+      apiFetch<{ url: string }>('/api/billing/checkout', { method: 'POST', userAction: true, body: JSON.stringify(payload) }),
+    previewSubscriptionItems: (items: Array<{ key: string; quantity: number }>) =>
+      apiFetch<{
+        preview: { amountDueCents: number; subtotalCents: number; currency: string; prorationDate: number; lines: Array<{ description: string; amountCents: number; proration: boolean }> }
+        resultingLimits: any
+        resultingFeatures: Record<string, boolean>
+      }>('/api/billing/subscription/preview', { method: 'POST', userAction: true, body: JSON.stringify({ items }) }),
+    updateSubscriptionItems: (items: Array<{ key: string; quantity: number }>, prorationDate?: number) =>
+      apiFetch<{ tier: string; status: string; limits: any; items?: Array<{ key: string; quantity: number }> }>('/api/billing/subscription/items', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ items, ...(prorationDate !== undefined ? { prorationDate } : {}) }),
+      }),
     getPortalUrl: () => apiFetch<{ url: string }>('/api/billing/portal', { method: 'POST', body: JSON.stringify({}) }),
 
     // New Scene Wizard

@@ -10,7 +10,7 @@
 
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { subscriptions } from '../db/schema.js'
+import { subscriptionItems, subscriptions } from '../db/schema.js'
 import {
   ALL_GATED_FEATURES,
   FREE_FEATURES,
@@ -160,7 +160,8 @@ export function featuresForTier(tier: string | null | undefined): FeatureFlags {
 
 /**
  * Resolve a user's active entitlements from the database.
- * Handles missing subscriptions and expired complimentary grants identically to `getSubscription`.
+ * Reads `subscription_items` when present (modular plans, LIV-175), falling back to the legacy
+ * `tier` column otherwise. Handles missing subscriptions and expired complimentary grants.
  */
 export async function entitlements(userId: string): Promise<UserEntitlements> {
   const sub = await db.query.subscriptions.findFirst({
@@ -176,5 +177,18 @@ export async function entitlements(userId: string): Promise<UserEntitlements> {
     return computeEntitlements({ tier: 'free', status: 'canceled' })
   }
 
-  return computeEntitlements({ tier: sub.tier, status: sub.status })
+  if (sub.status === 'canceled') {
+    return computeEntitlements({ tier: 'free', status: 'canceled' })
+  }
+
+  const rows = await db
+    .select({ key: subscriptionItems.catalogueKey, quantity: subscriptionItems.quantity })
+    .from(subscriptionItems)
+    .where(eq(subscriptionItems.subscriptionId, sub.id))
+
+  return computeEntitlements({
+    tier: sub.tier,
+    status: sub.status,
+    items: rows.length > 0 ? rows : undefined,
+  })
 }

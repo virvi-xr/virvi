@@ -6,6 +6,7 @@ import { Badge, PrimaryButton, Skeleton, type Tone } from '@/components/ui'
 import { instanceLabel, useInstance } from '@/lib/instance'
 import { formatBytes } from '@/lib/format'
 import { checkoutReturnNote, planFeatures, priceLabel, tierName, upgradesFrom, type Plan, type PlanLimits } from '@/lib/billing'
+import { ModularPlanCustomizer, type BillingCatalogue } from '@/components/billing/ModularPlanCustomizer'
 
 const TIER_TONE: Record<string, Tone> = { free: 'neutral', creator: 'info', pro: 'violet', studio: 'warning', enterprise: 'success' }
 
@@ -42,17 +43,33 @@ export function BillingSection() {
   const [usage, setUsage] = useState<Usage | null>(null)
   const [usageError, setUsageError] = useState(false)
   const [plans, setPlans] = useState<Plan[] | null>(null)
+  const [catalogue, setCatalogue] = useState<BillingCatalogue | null>(null)
+  const [subItems, setSubItems] = useState<Array<{ key: string; quantity: number }>>([])
+  const [hasStripeSub, setHasStripeSub] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  const refresh = async () => {
     const a = apiRef.current
-    Promise.allSettled([a.getBillingSubscription(), a.getBillingUsage(), a.getBillingPlans()]).then(([sub, u, p]) => {
-      if (sub.status === 'fulfilled' && sub.value.billingEnabled === false) setEnabled(false)
-      if (u.status === 'fulfilled') setUsage(u.value as Usage); else setUsageError(true)
-      if (p.status === 'fulfilled') setPlans(p.value.plans)
-      setLoading(false)
-    })
+    const [sub, u, p, cat] = await Promise.allSettled([
+      a.getBillingSubscription(),
+      a.getBillingUsage(),
+      a.getBillingPlans(),
+      a.getBillingCatalogue(),
+    ])
+    if (sub.status === 'fulfilled') {
+      if (sub.value.billingEnabled === false) setEnabled(false)
+      setSubItems(sub.value.items ?? [])
+      setHasStripeSub(Boolean(sub.value.stripeSubscriptionId && sub.value.status !== 'canceled'))
+    }
+    if (u.status === 'fulfilled') { setUsage(u.value as Usage); setUsageError(false) } else setUsageError(true)
+    if (p.status === 'fulfilled') setPlans(p.value.plans)
+    if (cat.status === 'fulfilled') setCatalogue(cat.value)
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    refresh()
   }, [])
 
   const tier = usage?.tier ?? null
@@ -103,7 +120,14 @@ export function BillingSection() {
             )}
           </div>
 
-          {tier && plans && upgradesFrom(tier, plans).length > 0 && (
+          {catalogue?.modularEnabled ? (
+            <ModularPlanCustomizer
+              catalogue={catalogue}
+              hasActiveSubscription={hasStripeSub}
+              currentItems={subItems}
+              onUpdated={refresh}
+            />
+          ) : tier && plans && upgradesFrom(tier, plans).length > 0 && (
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 sm:p-6">
               <h3 className="mb-3 text-sm font-medium text-gray-300">Upgrade your plan</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

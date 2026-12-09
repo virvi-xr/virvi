@@ -431,6 +431,39 @@ export function cataloguePriceId(key: string): string | null {
   return process.env[entry.priceEnvVar]?.trim() || null
 }
 
+/** Reverse-lookup a Stripe price id to its catalogue key (covers both legacy `tier:*` and modular entries). */
+export function catalogueKeyForPriceId(priceId: string | null | undefined): string | null {
+  if (!priceId) return null
+  for (const entry of Object.values(CATALOGUE)) {
+    if (!entry.priceEnvVar) continue
+    const configured = process.env[entry.priceEnvVar]?.trim()
+    if (configured && configured === priceId) return entry.key
+  }
+  return null
+}
+
+/** Resolve a named bundle preset (`creator`, `streamer`, `designer`) into its catalogue items, or null if unknown. */
+export function resolveBundleItems(bundleKey: string): Array<{ key: string; quantity: number }> | null {
+  if (!Object.hasOwn(BUNDLES, bundleKey)) return null
+  return BUNDLES[bundleKey].items.map((i) => ({ key: i.key, quantity: i.quantity }))
+}
+
+/**
+ * Derive a display/analytics `SubscriptionTier` label from a set of catalogue items.
+ * Never used to gate features (gates check entitlement flags directly).
+ */
+export function inferTierFromCatalogueItems(items: ReadonlyArray<{ key: string; quantity: number }>): SubscriptionTier {
+  const keys = new Set(items.filter((i) => i.quantity > 0).map((i) => i.key))
+  if (keys.has('tier:enterprise')) return 'enterprise'
+  if (keys.has('tier:studio')) return 'studio'
+  if (keys.has('tier:pro')) return 'pro'
+  if (keys.has('tier:creator')) return 'creator'
+  if (keys.has('addon_cross_world_broadcast')) return 'studio'
+  if (keys.has('addon_pro_features')) return 'pro'
+  if (keys.size > 0 && !keys.has('tier:free')) return 'creator'
+  return 'free'
+}
+
 export function normalizeTier(tier: string | null | undefined): SubscriptionTier {
   if (!tier) return 'free'
   return Object.hasOwn(LEGACY_TIER_CATALOGUE, tier) ? (tier as SubscriptionTier) : 'free'
