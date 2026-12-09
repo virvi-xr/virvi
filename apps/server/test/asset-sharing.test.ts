@@ -6,6 +6,7 @@ import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 import { listSceneLibrary } from '../src/library/scene-library.js'
 import { deleteUserWithModels } from '../src/library/user-models.js'
+import { noteSuspension } from '../src/auth/suspensions.js'
 import { shareLicense, SHARE_LICENSES } from '@virvixr/shared'
 
 /** Sharing a model with other Virvi users (LIV-20): licenses, the Community view, unsharing, reports and takedowns. */
@@ -178,5 +179,36 @@ describe('sharing a model (LIV-20)', () => {
     expect((await row(m.id)).isPublic).toBe(true)
     expect((await db.select().from(assetReports))[0].status).toBe('dismissed')
     void sceneLibrary
+  })
+
+  it('hides community-shared models from suspended uploaders in catalog browse, detail, and new scene links while keeping existing scene links intact', async () => {
+    const owner = await createUser({ name: 'SuspendedCreator' })
+    const other = await createUser()
+    const admin = await createUser({ role: 'admin' })
+    const m = await model(owner, { name: 'Community Arch' })
+    await share(owner, m.id)
+
+    const { scene: earlyScene } = await createScene(other, 'Early Scene')
+    const { scene: lateScene } = await createScene(other, 'Late Scene')
+    expect((await app.inject({ method: 'POST', url: `/api/scenes/${earlyScene.id}/library`, headers: as(other), payload: { assetItemId: m.id } })).statusCode).toBe(201)
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, owner.id))
+    noteSuspension(owner.id, true)
+    try {
+      const browse = await app.inject({ method: 'GET', url: '/api/assets?scope=community' })
+      expect(browse.statusCode).toBe(200)
+      expect(browse.json().assets).toHaveLength(0)
+
+      // Detail hidden from anonymous & other users, still visible to admins for moderation
+      expect((await app.inject({ method: 'GET', url: `/api/assets/${m.id}` })).statusCode).toBe(404)
+      expect((await app.inject({ method: 'GET', url: `/api/assets/${m.id}`, headers: as(other) })).statusCode).toBe(404)
+      expect((await app.inject({ method: 'GET', url: `/api/assets/${m.id}`, headers: as(admin) })).statusCode).toBe(200)
+
+      // Cannot link to new scenes, but existing scene keeps it
+      expect((await app.inject({ method: 'POST', url: `/api/scenes/${lateScene.id}/library`, headers: as(other), payload: { assetItemId: m.id } })).statusCode).toBe(403)
+      expect((await listSceneLibrary(earlyScene.id)).map((i) => i.name)).toEqual(['Community Arch'])
+    } finally {
+      noteSuspension(owner.id, false)
+    }
   })
 })

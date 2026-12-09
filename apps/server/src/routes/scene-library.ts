@@ -13,6 +13,7 @@ import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
 import { dclStreamState } from '../streaming/dcl-stream.js'
 import { PackDisabledError } from '../catalog/visibility.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 
 const MAX_NAME_URLS = 500
 const MAX_UPLOAD_BASE64_LEN = Math.ceil((VIDEO_MAX_BYTES * 4) / 3) + 16
@@ -95,6 +96,10 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
           ),
         })
     if (!owns) return reply.status(403).send({ error: 'forbidden' })
+    if (assetItemId && 'uploadedBy' in owns && owns.uploadedBy) {
+      await freshSuspensions()
+      if (isSuspended(owns.uploadedBy)) return reply.status(403).send({ error: 'forbidden' })
+    }
     try {
       return reply.status(201).send({ id: await linkToScene(sceneId, { mediaAssetId, assetItemId }, request.user.id) })
     } catch (err) {

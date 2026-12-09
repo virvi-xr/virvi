@@ -264,11 +264,18 @@ export default async function assetRoutes(app: FastifyInstance) {
       where: eq(assetLibraryItems.id, id),
     })
 
-    // Private assets are visible to their uploader and admins only
+    // Private assets are visible to their uploader and admins only; a suspended uploader's public
+    // models are also hidden from non-admins until suspension is lifted.
     const caller = await optionalAccount(request.headers.authorization)
-    // An admin claim is checked against the database, so a demoted admin's old token sees only what anyone sees
-    const visible = asset && (asset.isPublic || (caller && (asset.uploadedBy === caller.id
-      || (caller.role === 'admin' && await isVirviAdmin(caller.id)))))
+    await freshSuspensions()
+    const isAdmin = Boolean(caller && caller.role === 'admin' && await isVirviAdmin(caller.id))
+    const uploaderSuspended = Boolean(asset?.uploadedBy && isSuspended(asset.uploadedBy))
+    const visible = Boolean(
+      asset && (
+        isAdmin
+        || (!uploaderSuspended && (asset.isPublic || (caller && asset.uploadedBy === caller.id)))
+      ),
+    )
     if (!asset || !visible) {
       return reply.status(404).send({ error: 'Asset not found' })
     }

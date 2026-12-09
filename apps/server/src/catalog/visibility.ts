@@ -2,10 +2,10 @@
 // Already-linked models are never filtered by this (switching a pack off only stops new picks).
 import { and, eq, sql, type SQL } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { assetLibraryItems, catalogPacks } from '../db/schema.js'
+import { assetLibraryItems, catalogPacks, users } from '../db/schema.js'
 
 export function browsableAsset(): SQL {
-  return sql`(${assetLibraryItems.packId} IS NULL OR EXISTS (SELECT 1 FROM ${catalogPacks} WHERE ${catalogPacks.id} = ${assetLibraryItems.packId} AND ${catalogPacks.enabled}))`
+  return sql`(${assetLibraryItems.packId} IS NULL OR EXISTS (SELECT 1 FROM ${catalogPacks} WHERE ${catalogPacks.id} = ${assetLibraryItems.packId} AND ${catalogPacks.enabled})) AND (${assetLibraryItems.uploadedBy} IS NULL OR EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${assetLibraryItems.uploadedBy} AND ${users.suspendedAt} IS NULL))`
 }
 
 export class PackDisabledError extends Error {
