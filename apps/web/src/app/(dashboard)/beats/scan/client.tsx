@@ -5,6 +5,7 @@ import jsQR from 'jsqr'
 import type { PublicBeat } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { scanOutcome, SAME_CODE_MS, type ScanTone } from '@/lib/beat-scan'
 import { Breadcrumbs } from '@/components/ui'
 
@@ -16,6 +17,7 @@ const TONE: Record<ScanTone, string> = {
 
 /** Scan attendees (LIV-181): staff at the door scan each attendee's wallet QR code, and each scan claims their BEAT. */
 export default function ScanAttendees() {
+  const { t } = useI18n()
   const beatId = useSearchParams().get('beat') ?? ''
   const api = useApi()
   const { token } = useAuth()
@@ -35,7 +37,7 @@ export default function ScanAttendees() {
 
   useEffect(() => {
     if (!beatId) return
-    api.getBeat(beatId).then(setBeat).catch((e: any) => setLoadError(e?.message ?? 'Could not load the BEAT'))
+    api.getBeat(beatId).then(setBeat).catch((e: any) => setLoadError(e?.message ?? t('beats.couldNotLoadBeat')))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [beatId, token])
 
@@ -101,43 +103,43 @@ export default function ScanAttendees() {
 
   useEffect(() => () => { stream.current?.getTracks().forEach((t) => t.stop()) }, [])
 
-  if (!beatId) return <p className="text-sm text-gray-400">Open this page from a BEAT&apos;s page.</p>
+  if (!beatId) return <p className="text-sm text-gray-400">{t('beats.openFromBeatPage')}</p>
   return (
     <div className="mx-auto max-w-md space-y-4">
       <div>
-        <Breadcrumbs crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: beat ? beat.name : 'BEAT', href: `/beats/_/?id=${encodeURIComponent(beatId)}` }, 'Scan']} />
-        <h1 className="text-xl font-semibold text-white">Scan attendees</h1>
-        <p className="text-sm text-gray-400">{beat ? beat.name : loadError ?? 'Loading…'}</p>
+        <Breadcrumbs crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: '/rewards' }, { label: beat ? beat.name : 'BEAT', href: `/beats/_/?id=${encodeURIComponent(beatId)}` }, t('beats.crumbScan')]} />
+        <h1 className="text-xl font-semibold text-white">{t('beats.scanAttendeesTitle')}</h1>
+        <p className="text-sm text-gray-400">{beat ? beat.name : loadError ?? t('studioWs.loading')}</p>
       </div>
-      <p className="text-sm text-gray-300">Ask each attendee to show their wallet address as a QR code (in their wallet app, under Receive), or, without a wallet, their BEAT pass from virvi.io. Each scan claims their BEAT, and it&apos;s sent like any other.</p>
+      <p className="text-sm text-gray-300">{t('beats.scanAttendeesDesc')}</p>
 
       {result && (
         <div role="status" aria-live="assertive" className={`rounded-xl border-2 p-5 ${TONE[result.tone]}`}>
           <p className="text-2xl font-bold">{result.title}</p>
           <p className="mt-1 text-sm">{result.detail}</p>
-          {pending && <button type="button" disabled={busy} onClick={() => send(pending)} className="mt-3 rounded-md bg-white px-4 py-2 text-sm font-medium text-gray-900 disabled:opacity-50">Retry</button>}
+          {pending && <button type="button" disabled={busy} onClick={() => send(pending)} className="mt-3 rounded-md bg-white px-4 py-2 text-sm font-medium text-gray-900 disabled:opacity-50">{t('beats.retryBtn')}</button>}
         </div>
       )}
 
       <div className="overflow-hidden rounded-xl border border-gray-800 bg-black">
-        <video ref={video} playsInline muted aria-label="Camera" className={`w-full ${camera === 'on' ? '' : 'hidden'}`} />
+        <video ref={video} playsInline muted aria-label={t('beats.cameraAria')} className={`w-full ${camera === 'on' ? '' : 'hidden'}`} />
         <canvas ref={canvas} className="hidden" />
         {camera !== 'on' && (
           <div className="flex flex-col items-center gap-3 p-6 text-center">
-            {camera === 'denied' && <p className="text-sm text-red-300">The camera is blocked. Allow it in your browser&apos;s site settings, or type the address below.</p>}
-            {camera === 'none' && <p className="text-sm text-gray-400">This browser can&apos;t use the camera here. Type the address below.</p>}
-            <button type="button" onClick={start} className="rounded-md bg-blue-600 px-5 py-3 text-base font-medium text-white hover:bg-blue-500">Start the camera</button>
+            {camera === 'denied' && <p className="text-sm text-red-300">{t('beats.cameraBlocked')}</p>}
+            {camera === 'none' && <p className="text-sm text-gray-400">{t('beats.cameraNone')}</p>}
+            <button type="button" onClick={start} className="rounded-md bg-blue-600 px-5 py-3 text-base font-medium text-white hover:bg-blue-500">{t('beats.startCamera')}</button>
           </div>
         )}
       </div>
 
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { void send(typed.trim()); setTyped('') } }}>
-        <label htmlFor="scan-typed" className="sr-only">Wallet address</label>
-        <input id="scan-typed" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Or type a wallet address (0x…) or .eth name"
+        <label htmlFor="scan-typed" className="sr-only">{t('beats.walletAddressLabel')}</label>
+        <input id="scan-typed" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={t('beats.walletOrEnsPlaceholder')}
           className="min-w-0 flex-1 rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400" />
-        <button type="submit" disabled={busy || !typed.trim()} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50">Claim</button>
+        <button type="submit" disabled={busy || !typed.trim()} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50">{t('beats.claimBtn')}</button>
       </form>
-      <p className="text-xs text-gray-400">{count} claimed from this page. The BEAT&apos;s claim window and supply still apply, and each wallet can claim once.</p>
+      <p className="text-xs text-gray-400">{t('beats.claimedFromPage', { count })}</p>
     </div>
   )
 }

@@ -2,6 +2,7 @@
 // The BEAT review step (LIV-11): the quote's lines and total, the no-refund sentence, and the ways to pay.
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { PAY_BUSY, beatFieldError, payBody, reviewModel, topupKey, type BeatQuote, type ReviewMethod } from '@/lib/beats'
 
@@ -18,6 +19,7 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
   onPaid: () => void
   onBack: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [quote, setQuote] = useState<BeatQuote | null>(null)
   const [creditCents, setCreditCents] = useState(0)
@@ -71,18 +73,18 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
   // Under the card minimum only credit can pay
   const r = model && cardMin ? { ...model, buttons: model.buttons.filter((x) => x.method !== 'card') } : model
   return (
-    <section aria-label="Review" className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">{raiseTo === undefined ? 'Review' : `Raise the cap to ${raiseTo}`}</h2>
+    <section aria-label={t('beats.reviewBtn')} className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-6">
+      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">{raiseTo === undefined ? t('beats.reviewBtn') : t('beats.raiseCapTo', { cap: raiseTo })}</h2>
       {summary && <p className="text-sm text-gray-200">{summary}</p>}
       {error && <div role="alert" className="rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300">{error}</div>}
-      {!r ? (!error && <p className="text-sm text-gray-400">Getting the price…</p>) : (
+      {!r ? (!error && <p className="text-sm text-gray-400">{t('beats.gettingPrice')}</p>) : (
         <>
           <table className="w-full max-w-md text-sm">
             <tbody>
               {r.lines.map((l, i) => (
                 <tr key={i}><td className="py-1 text-gray-300">{l.label}</td><td className="py-1 text-right font-mono text-gray-200">{l.amount}</td></tr>
               ))}
-              <tr className="border-t border-gray-800"><td className="py-2 font-medium text-white">Total</td><td className="py-2 text-right font-mono font-medium text-white">{r.total}</td></tr>
+              <tr className="border-t border-gray-800"><td className="py-2 font-medium text-white">{t('studio.total')}</td><td className="py-2 text-right font-mono font-medium text-white">{r.total}</td></tr>
             </tbody>
           </table>
           <p className="text-sm text-gray-400">{r.note}</p>
@@ -95,11 +97,11 @@ export function BeatReview({ beatId, test, raiseTo, summary, onPaid, onBack }: {
                 {busy === b.method ? PAY_BUSY[b.method] : b.label}
               </button>
             ))}
-            <button type="button" onClick={onBack} disabled={busy !== null} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">Back</button>
+            <button type="button" onClick={onBack} disabled={busy !== null} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">{t('beats.back')}</button>
           </div>
         </>
       )}
-      {!r && error && <button type="button" onClick={onBack} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700">Back</button>}
+      {!r && error && <button type="button" onClick={onBack} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700">{t('beats.back')}</button>}
     </section>
   )
 }

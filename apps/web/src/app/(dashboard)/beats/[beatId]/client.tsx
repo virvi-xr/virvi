@@ -7,6 +7,7 @@ import { useParams, useSearchParams } from 'next/navigation'
 import { BEAT_RETIRED_NOTE, BEAT_SUPPLY_CAP_MAX } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import {
   ACTION_LABELS, ART_FAILED, ART_PENDING, CLAIM_STATUS_LABELS, COUNT_LABELS, COUNTS_NOTE, PAYMENT_POLL_MS, PAYMENT_SLOW_MS, STATUS_HELP,
   beatActions, beatsPayable, beatCounts, beatEditBody, beatFieldError, beatLocked, beatToInput, beatWindow, arcDownloadError, cancelledNote, claimRemovedNote, claimUntil, confirmBeatAction,
@@ -43,6 +44,7 @@ function readTopup(beatId: string): number | null {
 }
 
 function BeatDetail({ availability }: { availability: BeatAvailability }) {
+  const { t } = useI18n()
   const params = useParams()
   const searchParams = useSearchParams()
   const beatId = (searchParams.get('id') || params.beatId) as string
@@ -133,8 +135,8 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
   if (missing) {
     return (
       <div className="space-y-3">
-        <p className="text-sm text-gray-400">BEAT not found.</p>
-        <Link href="/beats" className="text-sm text-blue-300 underline underline-offset-2">Back to your BEATs</Link>
+        <p className="text-sm text-gray-400">{t('beats.notFound')}</p>
+        <Link href="/beats" className="text-sm text-blue-300 underline underline-offset-2">{t('beats.backToBeats')}</Link>
       </div>
     )
   }
@@ -158,7 +160,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       } else if (a === 'send') {
         const n = beat.heldClaims
         setBeat(await api.releaseBeatMints(beat.id))
-        setNotice(`${n === 1 ? '1 BEAT is' : `${n} BEATs are`} on the way to the visitors' wallets.`)
+        setNotice(n === 1 ? t('beats.onTheWayOne') : t('beats.onTheWayMany', { count: n }))
         await loadClaimants()
       } else {
         setBeat(await api.endBeatEarly(beat.id))
@@ -204,7 +206,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <PageHeader crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: 'BEATs', href: '/rewards?tab=beats' }, beat.name]} title={<span ref={titleRef} tabIndex={-1} className="outline-none">{beat.name}</span>}
+      <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: '/rewards' }, { label: t('rewards.tabBeats'), href: '/rewards?tab=beats' }, beat.name]} title={<span ref={titleRef} tabIndex={-1} className="outline-none">{beat.name}</span>}
         subtitle={<BeatBadges status={beat.status} test={beat.test} />}
         actions={mode.kind === 'view' && actions.length > 0 ? (
           <div className="flex flex-wrap gap-2">
@@ -220,9 +222,9 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       <p className="-mt-3 text-sm text-gray-400">{STATUS_HELP[beat.status]}</p>
       {(beat.status === 'paid' || beat.status === 'live') && mode.kind === 'view' && (claimAllowed(beat.allowedClaims, 'scan') || claimAllowed(beat.allowedClaims, 'code')) && (
         <p className="text-sm text-gray-300">
-          At an in-person event?{' '}
-          {claimAllowed(beat.allowedClaims, 'scan') && <><Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">Scan attendees at the door</Link>{' '}(you scan their wallet){claimAllowed(beat.allowedClaims, 'code') ? ', or ' : '.'}</>}
-          {claimAllowed(beat.allowedClaims, 'code') && <><Link href={`/beats/code/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">show a claim code</Link>{' '}(they scan yours).</>}
+          {t('beats.atInPersonEvent')}{' '}
+          {claimAllowed(beat.allowedClaims, 'scan') && <><Link href={`/beats/scan/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">{t('beats.scanDoorLink')}</Link>{' '}{t('beats.scanDoorParen')}{claimAllowed(beat.allowedClaims, 'code') ? t('beats.orConnector') : '.'}</>}
+          {claimAllowed(beat.allowedClaims, 'code') && <><Link href={`/beats/code/?beat=${encodeURIComponent(beat.id)}`} className="text-blue-300 underline underline-offset-2">{t('beats.showClaimCodeLink')}</Link>{' '}{t('beats.showClaimCodeParen')}</>}
         </p>
       )}
       {note && <div role="status" className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2 text-sm text-gray-200">{note.text}</div>}
@@ -230,7 +232,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       {error && (
         <div role="alert" className={`${ALERT} flex flex-wrap items-center gap-3`}>
           <span>{error.message}</span>
-          {error.reload && <button type="button" className={BTN} onClick={() => window.location.reload()}>Reload</button>}
+          {error.reload && <button type="button" className={BTN} onClick={() => window.location.reload()}>{t('beats.reload')}</button>}
         </div>
       )}
       {beat.artStatus === 'failed' && beat.status !== 'draft' && beat.status !== 'cancelled' && <p role="alert" className={ALERT}>{ART_FAILED}</p>}
@@ -239,9 +241,9 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       <FrozenNote locked={beatLocked(beat)} />
       <ConfirmDialog
         open={!!pendingAction}
-        title="Confirm BEAT action"
+        title={t('beats.confirmActionTitle')}
         message={pendingAction?.question ?? ''}
-        confirmLabel={pendingAction ? ACTION_LABELS[pendingAction.action] : 'Confirm'}
+        confirmLabel={pendingAction ? ACTION_LABELS[pendingAction.action] : t('beats.confirmFallback')}
         danger={pendingAction?.action === 'cancel' || pendingAction?.action === 'end_early'}
         busy={busy}
         onClose={() => setPendingAction(null)}
@@ -250,8 +252,8 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
 
       {mode.kind === 'edit' && (
         <>
-          <h2 ref={editHeading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">Edit BEAT</h2>
-          <BeatForm initial={beatToInput(beat)} editing={beat} error={formError} busy={busy} submitLabel="Save changes" busyLabel="Saving…" onSubmit={saveEdit} onCancel={back} />
+          <h2 ref={editHeading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">{t('beats.editBeatTitle')}</h2>
+          <BeatForm initial={beatToInput(beat)} editing={beat} error={formError} busy={busy} submitLabel={t('beats.saveChanges')} busyLabel={t('rewards.savingEllipsis')} onSubmit={saveEdit} onCancel={back} />
         </>
       )}
       {mode.kind === 'image' && <ChangeImage beat={beat} onSaved={(b) => { setBeat(b); setMode({ kind: 'view' }) }} onBack={back} />}
@@ -263,39 +265,39 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
       {mode.kind === 'view' && (
         <>
           <section className="grid gap-6 rounded-lg border border-gray-800 bg-gray-900 p-6 md:grid-cols-[8rem_1fr]">
-            {beat.imageUrl ? <img src={beat.imageUrl} alt={`${beat.name} artwork`} className="h-32 w-32 rounded-md border border-gray-800 object-cover" /> : <div className="h-32 w-32 rounded-md border border-dashed border-gray-700" />}
+            {beat.imageUrl ? <img src={beat.imageUrl} alt={t('beats.artworkAlt', { name: beat.name })} className="h-32 w-32 rounded-md border border-gray-800 object-cover" /> : <div className="h-32 w-32 rounded-md border border-dashed border-gray-700" />}
             <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
-              {beat.description && <><dt className="text-gray-400">Description</dt><dd className="whitespace-pre-wrap text-gray-200">{beat.description}</dd></>}
-              <dt className="text-gray-400">When</dt><dd className="text-gray-200">{beatWindow(beat)}</dd>
-              {beat.scheduledEndsAt && <><dt className="text-gray-400">Scheduled end</dt><dd className="text-gray-200">{formatWhen(beat.scheduledEndsAt, true)} (ended early)</dd></>}
+              {beat.description && <><dt className="text-gray-400">{t('beats.fieldDescription')}</dt><dd className="whitespace-pre-wrap text-gray-200">{beat.description}</dd></>}
+              <dt className="text-gray-400">{t('beats.fieldWhen')}</dt><dd className="text-gray-200">{beatWindow(beat)}</dd>
+              {beat.scheduledEndsAt && <><dt className="text-gray-400">{t('beats.fieldScheduledEnd')}</dt><dd className="text-gray-200">{t('beats.endedEarlyParen', { when: formatWhen(beat.scheduledEndsAt, true) })}</dd></>}
               {beat.status !== 'draft' && beat.status !== 'cancelled' && (
-                <><dt className="text-gray-400">Claiming</dt><dd className="text-gray-200">Visitors can claim until {formatWhen(claimUntil(beat), true)}</dd></>
+                <><dt className="text-gray-400">{t('beats.fieldClaiming')}</dt><dd className="text-gray-200">{t('beats.claimUntilLine', { when: formatWhen(claimUntil(beat), true) })}</dd></>
               )}
-              <dt className="text-gray-400">Minimum time in scene</dt><dd className="text-gray-200">{Math.round(beat.minPresentSeconds / 60)} min</dd>
-              <dt className="text-gray-400">Where</dt>
+              <dt className="text-gray-400">{t('beats.fieldMinTime')}</dt><dd className="text-gray-200">{t('beats.minSuffix', { minutes: Math.round(beat.minPresentSeconds / 60) })}</dd>
+              <dt className="text-gray-400">{t('beats.fieldWhere')}</dt>
               <dd className="text-gray-200">
                 {locationLine(beat.location)}
                 {(() => {
                   const eventHref = safeHttpUrl(beat.location.url)
-                  return eventHref ? <> · <a href={eventHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Event link</a></> : null
+                  return eventHref ? <> · <a href={eventHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">{t('beats.eventLink')}</a></> : null
                 })()}
                 {(() => {
                   const mapHref = safeHttpUrl(beat.location.mapUrl)
-                  return mapHref ? <> · <a href={mapHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Map</a></> : null
+                  return mapHref ? <> · <a href={mapHref} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">{t('beats.mapLink')}</a></> : null
                 })()}
               </dd>
-              <dt className="text-gray-400">Scenes</dt>
+              <dt className="text-gray-400">{t('beats.fieldScenes')}</dt>
               <dd className="flex flex-wrap gap-x-3 text-gray-200">
-                {beat.sceneIds.map((id) => <Link key={id} href={`/scenes?id=${encodeURIComponent(id)}`} className="text-blue-300 underline underline-offset-2">{sceneNames[id] ?? 'A scene'}</Link>)}
+                {beat.sceneIds.map((id) => <Link key={id} href={`/scenes?id=${encodeURIComponent(id)}`} className="text-blue-300 underline underline-offset-2">{sceneNames[id] ?? t('beats.aScene')}</Link>)}
               </dd>
-              <dt className="text-gray-400">Tradeable</dt><dd className="text-gray-200">{beat.tradeable ? 'Yes' : 'No'}</dd>
-              <dt className="text-gray-400">Wallet required to claim</dt><dd className="text-gray-200">{beat.walletRequired ? 'Yes' : 'No'}</dd>
-              <dt className="text-gray-400">Where it can be claimed</dt><dd className="text-gray-200">{allowedClaimsLabel(beat.allowedClaims)}</dd>
-              <dt className="text-gray-400">Check claims first</dt><dd className="text-gray-200">{beat.holdMints ? 'Yes' : 'No'}</dd>
-              <dt className="text-gray-400">Claim automatically</dt><dd className="text-gray-200">{beat.autoClaim ? 'Yes' : 'No'}</dd>
+              <dt className="text-gray-400">{t('beats.fieldTradeable')}</dt><dd className="text-gray-200">{beat.tradeable ? t('beats.yes') : t('beats.no')}</dd>
+              <dt className="text-gray-400">{t('beats.fieldWalletRequired')}</dt><dd className="text-gray-200">{beat.walletRequired ? t('beats.yes') : t('beats.no')}</dd>
+              <dt className="text-gray-400">{t('beats.fieldWhereClaimed')}</dt><dd className="text-gray-200">{allowedClaimsLabel(beat.allowedClaims)}</dd>
+              <dt className="text-gray-400">{t('beats.fieldCheckClaims')}</dt><dd className="text-gray-200">{beat.holdMints ? t('beats.yes') : t('beats.no')}</dd>
+              <dt className="text-gray-400">{t('beats.fieldAutoClaim')}</dt><dd className="text-gray-200">{beat.autoClaim ? t('beats.yes') : t('beats.no')}</dd>
               {beat.customContract && (
                 <>
-                  <dt className="text-gray-400">Token contract</dt>
+                  <dt className="text-gray-400">{t('beats.fieldTokenContract')}</dt>
                   <dd className="flex flex-wrap items-center gap-2 text-gray-200">
                     {(() => {
                       const explorerHref = safeHttpUrl(beat.customContract.explorerUrl)
@@ -318,17 +320,17 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
                       {beat.customContract.standard} · {beat.customContract.chain}
                     </span>
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px]">
-                      {beat.customContract.distributionMode === 'vault_transfer' ? 'Vault Transfer' : 'Delegated Mint'}
+                      {beat.customContract.distributionMode === 'vault_transfer' ? t('beats.distVaultTransfer') : t('beats.distDelegatedMint')}
                     </span>
                     {beat.externalTokenId && (
-                      <span className="font-mono text-xs text-gray-400">Token #{beat.externalTokenId}</span>
+                      <span className="font-mono text-xs text-gray-400">{t('beats.tokenNumber', { id: beat.externalTokenId })}</span>
                     )}
                     {!beat.customContract.delegationVerified && (
                       <Link
                         href="/rewards?tab=beats&beatsView=contracts"
                         className="rounded-full border border-amber-700 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200 underline"
                       >
-                        Pending permission — verify
+                        {t('beats.pendingPermVerify')}
                       </Link>
                     )}
                   </dd>
@@ -339,12 +341,12 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
 
           {beat.mintsHeldUntil && (
             <p role="status" className="rounded-md border border-blue-800 bg-blue-950/40 px-4 py-2 text-sm text-blue-100">
-              {beat.heldClaims === 0 ? 'No claims are waiting for your Send.' : `${beat.heldClaims} ${beat.heldClaims === 1 ? 'claim is' : 'claims are'} waiting for your Send.`}
-              {' '}Remove any you don&apos;t recognise below, then press Send claimed BEATs. Claims you haven&apos;t sent go out anyway on {formatWhen(beat.mintsHeldUntil, true)}.
+              {beat.heldClaims === 0 ? t('beats.heldNone') : beat.heldClaims === 1 ? t('beats.heldOne') : t('beats.heldMany', { count: beat.heldClaims })}
+              {' '}{t('beats.heldTail', { when: formatWhen(beat.mintsHeldUntil, true) })}
             </p>
           )}
 
-          <section aria-label="Counts" className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <section aria-label={t('beats.countsAria')} className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {([['claimed', counts.claimed], ['minting', counts.minting], ['minted', counts.minted], ['failed', counts.failed], ['cap', counts.cap]] as const).map(([k, n]) => (
               <div key={k} className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
                 <div className="font-mono text-xs uppercase tracking-wider text-gray-400">{COUNT_LABELS[k]}</div>
@@ -352,7 +354,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
               </div>
             ))}
           </section>
-          <p className="-mt-3 text-xs text-gray-400">{counts.used} of {counts.cap} used. {COUNTS_NOTE}</p>
+          <p className="-mt-3 text-xs text-gray-400">{t('beats.usedOfCap', { used: counts.used, cap: counts.cap })} {COUNTS_NOTE}</p>
           {(beat.waitingCount > 0 || beat.location.type === 'in_person') && (
             <div className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 sm:w-max sm:min-w-[12rem]">
               <div className="font-mono text-xs uppercase tracking-wider text-gray-400">{CLAIM_STATUS_LABELS.waiting}</div>
@@ -360,7 +362,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
             </div>
           )}
 
-          {arcAvailable(beat) && <ArcDownload beatId={beat.id} venue={beat.location.venue ?? 'the venue'} />}
+          {arcAvailable(beat) && <ArcDownload beatId={beat.id} venue={beat.location.venue ?? t('beats.theVenue')} />}
 
           {(() => {
             // LIV-252: when no Virvi server was watching attendance; never left out, so tracking isn't claimed complete
@@ -370,9 +372,8 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
                 <p className="font-medium">{n.title}</p>
                 <ul className="mt-1 list-disc pl-5 text-amber-200/90">{n.lines.map((l) => <li key={l}>{l}</li>)}</ul>
                 <p className="mt-2 text-amber-200/80">
-                  Virvi couldn&apos;t count attendance then, so some attendees may have less time than they spent. Anyone here just
-                  before and just after had the time carried across, shown by their name.{' '}
-                  <a href="/docs/dashboard/beats/#if-virvi-goes-down-during-your-event" target="_blank" rel="noopener" className="underline underline-offset-2">What this means</a>
+                  {t('beats.trackingGapBody')}{' '}
+                  <a href="/docs/dashboard/beats/#if-virvi-goes-down-during-your-event" target="_blank" rel="noopener" className="underline underline-offset-2">{t('beats.whatThisMeans')}</a>
                 </p>
               </div>
             )
@@ -391,6 +392,7 @@ function BeatDetail({ availability }: { availability: BeatAvailability }) {
 
 /** The in-person BEAT's printable ARC: the PDF in the chosen colours. */
 function ArcDownload({ beatId, venue }: { beatId: string; venue: string }) {
+  const { t } = useI18n()
   const api = useApi()
   const [style, setStyle] = useState<ArcStyle>('normal')
   const [busy, setBusy] = useState(false)
@@ -405,19 +407,19 @@ function ArcDownload({ beatId, venue }: { beatId: string; venue: string }) {
   }
   return (
     <section aria-labelledby="beat-arc-heading" className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h2 id="beat-arc-heading" className="text-sm font-medium text-gray-300">Event ARC</h2>
+      <h2 id="beat-arc-heading" className="text-sm font-medium text-gray-300">{t('beats.eventArcHeading')}</h2>
       <p className="text-sm text-gray-400">{ARC_PRINT_COPY(venue)}</p>
       {error && <p role="alert" className={ALERT}>{error}</p>}
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <label htmlFor="beat-arc-style" className="block text-xs text-gray-400">Style</label>
+          <label htmlFor="beat-arc-style" className="block text-xs text-gray-400">{t('beats.styleLabel')}</label>
           <select id="beat-arc-style" value={style} onChange={(e) => setStyle(e.target.value as ArcStyle)}
             className="mt-1 rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400">
             {ARC_STYLES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
         <button type="button" disabled={busy} onClick={download} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-          {busy ? 'Preparing…' : 'Download ARC'}
+          {busy ? t('beats.preparing') : t('beats.downloadArc')}
         </button>
       </div>
     </section>
@@ -426,6 +428,7 @@ function ArcDownload({ beatId, venue }: { beatId: string; venue: string }) {
 
 /** After the start, while the art couldn't be made: pick another image (the only change allowed then). */
 function ChangeImage({ beat, onSaved, onBack }: { beat: PublicBeat; onSaved: (b: PublicBeat) => void; onBack: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const heading = useRef<HTMLHeadingElement>(null)
   const [picked, setPicked] = useState<{ id: string; url: string } | null>(null)
@@ -441,14 +444,14 @@ function ChangeImage({ beat, onSaved, onBack }: { beat: PublicBeat; onSaved: (b:
   }
   return (
     <section className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">Change image</h2>
-      <p className="text-sm text-gray-400">Only the image can change now. Pick a square image of at least 512 × 512.</p>
+      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">{t('beats.changeImageHeading')}</h2>
+      <p className="text-sm text-gray-400">{t('beats.changeImageHint')}</p>
       {error && <p role="alert" className={ALERT}>{error}</p>}
-      {picked && <img src={picked.url} alt="Selected artwork" className="h-24 w-24 rounded-md border border-gray-800 object-cover" />}
+      {picked && <img src={picked.url} alt={t('beats.selectedArtworkAlt')} className="h-24 w-24 rounded-md border border-gray-800 object-cover" />}
       <div className="flex gap-2">
-        <button type="button" className={BTN} onClick={() => setPicking(true)}>{picked ? 'Pick another' : 'Pick image'}</button>
-        <button type="button" disabled={!picked || busy} onClick={save} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">{busy ? 'Saving…' : 'Save image'}</button>
-        <button type="button" className={BTN} onClick={onBack}>Back</button>
+        <button type="button" className={BTN} onClick={() => setPicking(true)}>{picked ? t('beats.pickAnother') : t('beats.pickImage')}</button>
+        <button type="button" disabled={!picked || busy} onClick={save} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">{busy ? t('rewards.savingEllipsis') : t('beats.saveImage')}</button>
+        <button type="button" className={BTN} onClick={onBack}>{t('beats.back')}</button>
       </div>
       {picking && <MediaPicker api={api} accept="image/png,image/jpeg,image/webp" onClose={() => setPicking(false)} onSelect={(url, asset) => { setPicked({ id: asset.id, url }); setPicking(false) }} />}
     </section>
@@ -456,6 +459,7 @@ function ChangeImage({ beat, onSaved, onBack }: { beat: PublicBeat; onSaved: (b:
 }
 
 function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReconciled: () => Promise<void> }) {
+  const { t } = useI18n()
   const api = useApi()
   const [open, setOpen] = useState(false)
   const [txInput, setTxInput] = useState('')
@@ -472,13 +476,13 @@ function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReco
     try {
       const parsed = JSON.parse(await file.text())
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        setError('That file is not a valid virvi-mint receipt JSON.')
+        setError(t('beats.reconcileBadJson'))
         return
       }
       setReceiptJson(parsed as Record<string, unknown>)
       setReceiptFileName(file.name)
     } catch {
-      setError('Could not read that JSON file.')
+      setError(t('beats.reconcileReadErr'))
     }
   }
 
@@ -505,13 +509,13 @@ function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReco
     <section aria-labelledby="beat-reconcile-heading" className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 id="beat-reconcile-heading" className="text-sm font-medium text-gray-300">Independent issuance recovery</h2>
+          <h2 id="beat-reconcile-heading" className="text-sm font-medium text-gray-300">{t('beats.reconcileTitle')}</h2>
           <p className="text-xs text-gray-400">
-            Minted tokens directly from your own contract during a Virvi outage? Verify those transactions on-chain and update attendee statuses so nothing is sent twice.
+            {t('beats.reconcileDesc')}
           </p>
         </div>
         <button type="button" className={BTN} onClick={() => setOpen((v) => !v)}>
-          {open ? 'Hide' : 'Reconcile mints'}
+          {open ? t('beats.hide') : t('beats.reconcileMintsBtn')}
         </button>
       </div>
       {open && (
@@ -519,22 +523,26 @@ function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReco
           {error && <p role="alert" className={ALERT}>{error}</p>}
           {result && (
             <div role="status" className="rounded-md border border-green-800/70 bg-green-950/40 px-4 py-2 text-sm text-green-100">
-              Reconciled {result.reconciled} claim{result.reconciled === 1 ? '' : 's'} on-chain ({result.alreadyMinted} already delivered, {result.stillPending} still pending).
+              {result.reconciled === 1
+                ? t('beats.reconcileResultOne', { alreadyMinted: result.alreadyMinted, stillPending: result.stillPending })
+                : t('beats.reconcileResultMany', { reconciled: result.reconciled, alreadyMinted: result.alreadyMinted, stillPending: result.stillPending })}
               {result.unmatchedTxHashes.length > 0 && (
                 <span className="block text-xs text-amber-200">
-                  {result.unmatchedTxHashes.length} transaction hash{result.unmatchedTxHashes.length === 1 ? '' : 'es'} had no matching confirmed events on this contract.
+                  {result.unmatchedTxHashes.length === 1
+                    ? t('beats.reconcileUnmatchedOne')
+                    : t('beats.reconcileUnmatchedMany', { count: result.unmatchedTxHashes.length })}
                 </span>
               )}
             </div>
           )}
           <div>
-            <label htmlFor="beat-reconcile-file" className="block text-xs text-gray-400">Upload virvi-mint receipt JSON (optional)</label>
+            <label htmlFor="beat-reconcile-file" className="block text-xs text-gray-400">{t('beats.reconcileFileLabel')}</label>
             <input id="beat-reconcile-file" type="file" accept="application/json,.json" onChange={onFile}
               className="mt-1 block text-xs text-gray-300 file:mr-3 file:rounded-md file:border-0 file:bg-gray-800 file:px-3 file:py-1.5 file:text-xs file:text-gray-200 hover:file:bg-gray-700" />
-            {receiptFileName && <p className="mt-1 text-xs text-gray-400">Loaded: {receiptFileName}</p>}
+            {receiptFileName && <p className="mt-1 text-xs text-gray-400">{t('beats.reconcileLoaded', { name: receiptFileName })}</p>}
           </div>
           <div>
-            <label htmlFor="beat-reconcile-txs" className="block text-xs text-gray-400">Or paste transaction hashes (one per line)</label>
+            <label htmlFor="beat-reconcile-txs" className="block text-xs text-gray-400">{t('beats.reconcileTxsLabel')}</label>
             <textarea id="beat-reconcile-txs" rows={2} value={txInput} onChange={(e) => setTxInput(e.target.value)}
               placeholder="0x..."
               className="mt-1 block w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-xs text-white outline-none focus:border-blue-400" />
@@ -542,10 +550,10 @@ function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReco
           <div className="flex flex-wrap gap-2">
             <button type="button" disabled={busy} onClick={() => submit(false)}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-              {busy ? 'Checking chain…' : 'Verify & reconcile'}
+              {busy ? t('beats.checkingChain') : t('beats.verifyReconcile')}
             </button>
             <button type="button" disabled={busy} onClick={() => submit(true)} className={BTN}>
-              Scan contract state only
+              {t('beats.scanContractOnly')}
             </button>
           </div>
         </div>
@@ -555,6 +563,7 @@ function IndependentReconcile({ beatId, onReconciled }: { beatId: string; onReco
 }
 
 function RaiseCap({ current, onQuote, onBack }: { current: number; onQuote: (cap: number) => void; onBack: () => void }) {
+  const { t } = useI18n()
   const [text, setText] = useState(String(current + 1))
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [])
@@ -562,15 +571,15 @@ function RaiseCap({ current, onQuote, onBack }: { current: number; onQuote: (cap
   const ok = text !== '' && Number.isInteger(cap) && cap > current && cap <= BEAT_SUPPLY_CAP_MAX
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (ok) onQuote(cap) }} className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">Raise cap</h2>
-      <label htmlFor="beat-raise-cap" className="block text-xs text-gray-400">New cap (now {current})</label>
+      <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-gray-300 outline-none">{t('beats.raiseCapTitle')}</h2>
+      <label htmlFor="beat-raise-cap" className="block text-xs text-gray-400">{t('beats.newCapLabel', { current })}</label>
       <input id="beat-raise-cap" type="number" min={current + 1} max={BEAT_SUPPLY_CAP_MAX} value={text} onChange={(e) => setText(e.target.value)}
         aria-invalid={!ok} aria-describedby={!ok ? 'beat-raise-cap-error' : undefined}
         className="block w-32 rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400" />
-      {!ok && <p id="beat-raise-cap-error" className="text-xs text-red-400">Pick a cap from {current + 1} to {BEAT_SUPPLY_CAP_MAX}.</p>}
+      {!ok && <p id="beat-raise-cap-error" className="text-xs text-red-400">{t('beats.pickCapRange', { min: current + 1, max: BEAT_SUPPLY_CAP_MAX })}</p>}
       <div className="flex gap-2">
-        <button type="submit" disabled={!ok} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">Review</button>
-        <button type="button" onClick={onBack} className={BTN}>Back</button>
+        <button type="submit" disabled={!ok} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">{t('beats.reviewBtn')}</button>
+        <button type="button" onClick={onBack} className={BTN}>{t('beats.back')}</button>
       </div>
     </form>
   )

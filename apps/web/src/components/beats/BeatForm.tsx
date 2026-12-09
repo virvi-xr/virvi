@@ -7,6 +7,8 @@ import {
   BEAT_DESCRIPTION_MAX, BEAT_LOCATION_MAX, BEAT_MIN_PRESENT_MAX_MINUTES, BEAT_NAME_MAX, BEAT_PIN_RADIUS, BEAT_SUPPLY_CAP_MAX, type PublicBeat,
 } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import type { BeatContractView } from '@/lib/beat-contracts'
 import {
   AUTO_CLAIM_HINT, AUTO_CLAIM_LABEL, BEAT_IMAGE_HINT, FIELD_IDS, HOLD_HINT, HOLD_LABEL, LOCATION_SCENE_ONLY, LOCATION_TYPE_LABELS, MINUTES_HINT, PAID_SUPPLY_HINT, SUPPLY_HINT,
@@ -52,6 +54,12 @@ function NumberInput({ id, value, min, max, disabled, invalid, describedBy, onCh
  * isn't offered). `error` is the last refusal, shown beside its field until that field is edited; `submitLabel` names
  * the button, and `busyLabel` replaces it while it works.
  */
+const LOC_TYPE_KEYS: Record<BeatLocationType, MessageKey> = {
+  scene: 'beats.locScene',
+  online: 'beats.locOnline',
+  in_person: 'beats.locInPerson',
+}
+
 export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel, onSubmit, onCancel }: {
   initial: BeatInput
   editing?: PublicBeat
@@ -62,6 +70,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
   onSubmit: (f: BeatInput) => void
   onCancel?: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const formRef = useRef<HTMLFormElement>(null)
   const [f, setF] = useState<BeatInput>(initial)
@@ -150,7 +159,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
   // A scene picked before the list loads (the scene page's link), or one the host can't open from here, still shows
   const options: SceneOption[] = [
     ...(scenes ?? []),
-    ...f.sceneIds.filter((id) => !scenes?.some((s) => s.id === id)).map((id) => ({ id, name: scenes ? 'A scene you picked' : 'Loading…' })),
+    ...f.sceneIds.filter((id) => !scenes?.some((s) => s.id === id)).map((id) => ({ id, name: scenes ? t('beats.aSceneYouPicked') : t('studioWs.loading') })),
   ]
 
   const submit = (e: React.FormEvent) => {
@@ -169,29 +178,29 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
       )}
 
       <div>
-        <label htmlFor="beat-name" className={LABEL}>Name</label>
+        <label htmlFor="beat-name" className={LABEL}>{t('beats.fieldName')}</label>
         <input id="beat-name" className={`${INPUT} mt-1 w-full`} value={f.name} maxLength={BEAT_NAME_MAX} {...aria('name')} onChange={(e) => set({ name: e.target.value })} />
         <FieldNote error={shown} field="name" />
       </div>
 
       <div>
-        <label htmlFor="beat-description" className={LABEL}>Description</label>
+        <label htmlFor="beat-description" className={LABEL}>{t('beats.fieldDescription')}</label>
         <textarea id="beat-description" className={`${INPUT} mt-1 w-full`} rows={3} value={f.description} maxLength={BEAT_DESCRIPTION_MAX}
           {...aria('description', 'beat-description-hint')} onChange={(e) => set({ description: e.target.value })} />
-        <p id="beat-description-hint" className={HINT}>It's public once the BEAT starts, and stays with the token. Don't put anyone's personal details in it.</p>
+        <p id="beat-description-hint" className={HINT}>{t('beats.descPublicHint')}</p>
         <FieldNote error={shown} field="description" />
       </div>
 
       <div>
-        <span id="beat-image-label" className={LABEL}>Artwork</span>
+        <span id="beat-image-label" className={LABEL}>{t('beats.fieldArtwork')}</span>
         <div className="mt-1 flex items-center gap-4">
           {f.imageUrl
-            ? <img src={f.imageUrl} alt="Selected artwork" className="h-20 w-20 rounded-md border border-gray-800 object-cover" />
+            ? <img src={f.imageUrl} alt={t('beats.selectedArtworkAlt')} className="h-20 w-20 rounded-md border border-gray-800 object-cover" />
             : <div className="h-20 w-20 rounded-md border border-dashed border-gray-700" />}
           <div>
             <button id="beat-image" type="button" onClick={() => setPicking(true)} aria-labelledby="beat-image-label beat-image" {...aria('image', 'beat-image-hint')}
               className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">
-              {f.imageUrl ? 'Change image' : 'Pick image'}
+              {f.imageUrl ? t('beats.changeImageHeading') : t('beats.pickImage')}
             </button>
             {fileName && <p className="mt-1 text-xs text-gray-300">{fileName}</p>}
             <p id="beat-image-hint" className={HINT}>{BEAT_IMAGE_HINT}</p>
@@ -207,15 +216,15 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
       <div>
         <div className="flex flex-wrap gap-4">
           <div>
-            <label htmlFor="beat-starts" className={LABEL}>Starts</label>
+            <label htmlFor="beat-starts" className={LABEL}>{t('rewards.startsLabel')}</label>
             <input id="beat-starts" type="datetime-local" className={`${INPUT} mt-1 block`} value={f.startsAt} {...aria('window')} onChange={(e) => set({ startsAt: e.target.value })} />
           </div>
           <div>
-            <label htmlFor="beat-ends" className={LABEL}>Ends</label>
+            <label htmlFor="beat-ends" className={LABEL}>{t('rewards.endsLabel')}</label>
             <input id="beat-ends" type="datetime-local" className={`${INPUT} mt-1 block`} value={f.endsAt} {...aria('window')} onChange={(e) => set({ endsAt: e.target.value })} />
           </div>
           <div>
-            <label htmlFor="beat-minutes" className={LABEL}>Minimum minutes present</label>
+            <label htmlFor="beat-minutes" className={LABEL}>{t('beats.minMinutesPresent')}</label>
             <NumberInput id="beat-minutes" min={0} max={BEAT_MIN_PRESENT_MAX_MINUTES} value={f.minPresentMinutes} invalid={bad('minutes')}
               describedBy={['beat-minutes-hint', bad('minutes') ? errId('minutes') : ''].filter(Boolean).join(' ')} onChange={(n) => set({ minPresentMinutes: n })} />
           </div>
@@ -226,9 +235,9 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
       </div>
 
       <fieldset id="beat-scenes" tabIndex={-1} aria-invalid={bad('scenes')} aria-describedby={bad('scenes') ? errId('scenes') : undefined}>
-        <legend className={LABEL}>Scenes</legend>
-        {scenes === null && f.sceneIds.length === 0 ? <p className="mt-1 text-sm text-gray-400">Loading…</p>
-          : options.length === 0 ? <p className="mt-1 text-sm text-gray-400">You have no scenes yet.</p> : (
+        <legend className={LABEL}>{t('beats.fieldScenes')}</legend>
+        {scenes === null && f.sceneIds.length === 0 ? <p className="mt-1 text-sm text-gray-400">{t('studioWs.loading')}</p>
+          : options.length === 0 ? <p className="mt-1 text-sm text-gray-400">{t('beats.noScenesYet')}</p> : (
             <div className="mt-1 flex flex-wrap gap-x-5 gap-y-2">
               {options.map((s) => (
                 <label key={s.id} className="inline-flex items-center gap-2 text-sm text-gray-200">
@@ -242,24 +251,24 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
       </fieldset>
 
       <fieldset id="beat-location" tabIndex={-1} aria-describedby={bad('location') ? errId('location') : undefined} className="space-y-3">
-        <legend className="text-sm font-medium text-gray-300">Where is it?</legend>
+        <legend className="text-sm font-medium text-gray-300">{t('beats.whereIsIt')}</legend>
         <div className="flex flex-wrap gap-x-5 gap-y-2">
-          {(Object.keys(LOCATION_TYPE_LABELS) as BeatLocationType[]).map((t) => (
-            <label key={t} className="inline-flex items-center gap-2 text-sm text-gray-200">
-              <input type="radio" name="beat-location-type" checked={f.location.type === t} onChange={() => setLoc({ type: t })} />
-              {LOCATION_TYPE_LABELS[t]}
+          {(Object.keys(LOCATION_TYPE_LABELS) as BeatLocationType[]).map((locType) => (
+            <label key={locType} className="inline-flex items-center gap-2 text-sm text-gray-200">
+              <input type="radio" name="beat-location-type" checked={f.location.type === locType} onChange={() => setLoc({ type: locType })} />
+              {LOC_TYPE_KEYS[locType] ? t(LOC_TYPE_KEYS[locType]) : LOCATION_TYPE_LABELS[locType]}
             </label>
           ))}
         </div>
-        {f.location.type === 'scene' && <p className={HINT}>The token names your scene, with its World name or coordinates.</p>}
+        {f.location.type === 'scene' && <p className={HINT}>{t('beats.locSceneHint')}</p>}
         {f.location.type === 'online' && (
           <div className="flex flex-wrap gap-4">
             <div>
-              <label htmlFor="beat-loc-platform" className={LABEL}>Platform name</label>
+              <label htmlFor="beat-loc-platform" className={LABEL}>{t('beats.platformName')}</label>
               <input id="beat-loc-platform" className={`${INPUT} mt-1 block w-56`} maxLength={M.platform} value={f.location.platform} aria-invalid={bad('location')} onChange={(e) => setLoc({ platform: e.target.value })} />
             </div>
             <div className="min-w-0 flex-1">
-              <label htmlFor="beat-loc-url" className={LABEL}>Event link</label>
+              <label htmlFor="beat-loc-url" className={LABEL}>{t('beats.eventLink')}</label>
               <input id="beat-loc-url" type="url" placeholder="https://" className={`${INPUT} mt-1 block w-full`} maxLength={M.url} value={f.location.url} aria-invalid={bad('location')} onChange={(e) => setLoc({ url: e.target.value })} />
             </div>
           </div>
@@ -267,8 +276,8 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
         {f.location.type === 'in_person' && (
           <div className="grid gap-4 sm:grid-cols-2">
             {([
-              ['venue', 'Venue name', M.venue, false], ['address', 'Street address (optional)', M.address, false],
-              ['city', 'City or region', M.city, false], ['country', 'Country', M.country, false], ['mapUrl', 'Map link (optional)', M.mapUrl, true],
+              ['venue', t('beats.venueName'), M.venue, false], ['address', t('beats.streetAddressOpt'), M.address, false],
+              ['city', t('beats.cityOrRegion'), M.city, false], ['country', t('beats.country'), M.country, false], ['mapUrl', t('beats.mapLinkOpt'), M.mapUrl, true],
             ] as const).map(([k, label, max, url]) => (
               <div key={k}>
                 <label htmlFor={`beat-loc-${k}`} className={LABEL}>{label}</label>
@@ -288,12 +297,12 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
                   className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">{PIN_COPY.clear}</button>
               )}
               <div>
-                <label htmlFor="beat-pin-radius" className={LABEL}>Radius (metres)</label>
+                <label htmlFor="beat-pin-radius" className={LABEL}>{t('beats.radiusMetres')}</label>
                 <NumberInput id="beat-pin-radius" min={BEAT_PIN_RADIUS.minM} max={BEAT_PIN_RADIUS.maxM} value={f.location.radiusM} invalid={false}
                   describedBy="beat-pin-radius-hint" onChange={(n) => setLoc({ radiusM: n })} />
               </div>
             </div>
-            <p id="beat-pin-radius-hint" className={HINT}>Visitors must be within this distance of the pin, from {BEAT_PIN_RADIUS.minM} to {BEAT_PIN_RADIUS.maxM} metres.</p>
+            <p id="beat-pin-radius-hint" className={HINT}>{t('beats.radiusHint', { min: BEAT_PIN_RADIUS.minM, max: BEAT_PIN_RADIUS.maxM })}</p>
             <p id="beat-pin-optional-hint" className={HINT}>{PIN_COPY.optional}</p>
             <p role="status" className={pinNote && pinNote !== 'suggested' ? 'text-xs text-amber-300' : HINT}>
               {pinNote === 'suggested' ? PIN_COPY.suggested : pinNote === 'failed' ? PIN_COPY.failed : (pinNote ?? '')}
@@ -310,13 +319,13 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
         <div className="rounded-lg border border-gray-800 bg-gray-950/60 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="beat-custom-contract" className="text-sm font-medium text-gray-200">
-              Attendance token contract
+              {t('beats.contractLabel')}
             </label>
             <Link
               href="/rewards?tab=beats&beatsView=contracts"
               className="text-xs text-blue-400 hover:text-blue-300 underline"
             >
-              Deploy branded or import contract →
+              {t('beats.deployOrImportLink')}
             </Link>
           </div>
           <select
@@ -333,16 +342,16 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
             }}
             className={`${INPUT} w-full`}
           >
-            <option value="">Virvi Shared BEAT Contract (Standard)</option>
+            <option value="">{t('beats.virviSharedContract')}</option>
             {customContracts.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} ({c.symbol || c.standard.toUpperCase()} · {c.origin === 'virvi_branded' ? 'Branded' : 'Imported'} · {c.chain})
-                {!c.delegationVerified ? ' — Pending permission' : ''}
+                {c.name} ({c.symbol || c.standard.toUpperCase()} · {c.origin === 'virvi_branded' ? t('beats.originBranded') : t('beats.originImported')} · {c.chain})
+                {!c.delegationVerified ? t('beats.pendingPermDash') : ''}
               </option>
             ))}
           </select>
           <p className={HINT}>
-            Use Virvi&apos;s shared BEAT contract, your own deployed branded contract, or an imported ERC-1155 / ERC-721 contract (e.g. an event pass or branded collection).
+            {t('beats.contractSelectHint')}
           </p>
 
           {selectedContract && (
@@ -353,17 +362,17 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
                   {selectedContract.standard} · {selectedContract.chain}
                 </span>
                 <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px]">
-                  {selectedContract.distributionMode === 'vault_transfer' ? 'Pre-Minted Vault Transfer' : 'Delegated Mint'}
+                  {selectedContract.distributionMode === 'vault_transfer' ? t('beats.distPreMintedVault') : t('beats.distDelegatedMint')}
                 </span>
               </div>
 
               {!selectedContract.delegationVerified && (
                 <p className="rounded-md border border-amber-800/80 bg-amber-950/40 px-3 py-2 text-amber-200">
-                  Virvi isn&apos;t authorized on this contract yet. You can save a draft now, then authorize &amp; verify it in{' '}
+                  {t('beats.notAuthorizedBefore')}{' '}
                   <Link href="/rewards?tab=beats&beatsView=contracts" className="underline font-medium">
-                    Custom Contracts
+                    {t('rewards.subCustomContracts')}
                   </Link>{' '}
-                  before paying.
+                  {t('beats.notAuthorizedAfter')}
                 </p>
               )}
 
@@ -371,7 +380,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
                 (selectedContract.standard === 'erc1155' || selectedContract.distributionMode === 'vault_transfer') && (
                   <div>
                     <label htmlFor="beat-external-token-id" className={LABEL}>
-                      Token ID on this contract
+                      {t('beats.tokenIdOnContract')}
                     </label>
                     <input
                       id="beat-external-token-id"
@@ -379,16 +388,16 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
                       disabled={paid}
                       value={f.externalTokenId ?? ''}
                       onChange={(e) => set({ externalTokenId: e.target.value })}
-                      placeholder={selectedContract.defaultTokenId || 'e.g. 1'}
+                      placeholder={selectedContract.defaultTokenId || t('beats.tokenIdExample')}
                       className={`${INPUT} mt-1 block w-44 font-mono`}
                     />
-                    <p className={HINT}>The existing ERC-1155 / ERC-721 token ID Virvi will dispense to attendees.</p>
+                    <p className={HINT}>{t('beats.tokenIdHint')}</p>
                   </div>
                 )}
 
               {selectedContract.compensations.length > 0 && (
                 <div>
-                  <p className="font-medium text-gray-300">Automatic Virvi compensations active for this contract:</p>
+                  <p className="font-medium text-gray-300">{t('beats.autoCompensationsTitle')}</p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-4 text-gray-400">
                     {selectedContract.compensations.slice(0, 4).map((line, i) => (
                       <li key={i}>{line}</li>
@@ -401,7 +410,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
         </div>
 
         <div>
-          <label htmlFor="beat-cap" className={LABEL}>Supply cap</label>
+          <label htmlFor="beat-cap" className={LABEL}>{t('beats.supplyCapLabel')}</label>
           <NumberInput id="beat-cap" min={1} max={BEAT_SUPPLY_CAP_MAX} value={f.supplyCap} disabled={paid} invalid={bad('cap')}
             describedBy={['beat-cap-hint', bad('cap') ? errId('cap') : ''].filter(Boolean).join(' ')} onChange={(n) => set({ supplyCap: n })} />
           <p id="beat-cap-hint" className={HINT}>{paid ? PAID_SUPPLY_HINT : SUPPLY_HINT}</p>
@@ -411,19 +420,19 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
           <label className="inline-flex items-center gap-2 text-sm text-gray-200">
             <input type="checkbox" checked={f.tradeable} aria-describedby="beat-tradeable-hint"
               onChange={(e) => set({ tradeable: e.target.checked, ...(walletTouched ? {} : { walletRequired: e.target.checked }) })} />
-            Tradeable
+            {t('beats.fieldTradeable')}
           </label>
           <p id="beat-tradeable-hint" className={HINT}>{TRADEABLE_HINT}</p>
         </div>
         <div>
           <label className="inline-flex items-center gap-2 text-sm text-gray-200">
             <input type="checkbox" checked={f.walletRequired} aria-describedby="beat-wallet-hint" onChange={(e) => { setWalletTouched(true); set({ walletRequired: e.target.checked }) }} />
-            Wallet required to claim
+            {t('beats.fieldWalletRequired')}
           </label>
           <p id="beat-wallet-hint" className={HINT}>{WALLET_REQUIRED_HINT}</p>
         </div>
         <fieldset aria-describedby="beat-ways-hint">
-          <legend className="text-sm text-gray-200">Where can people claim it?</legend>
+          <legend className="text-sm text-gray-200">{t('beats.whereClaimLegend')}</legend>
           {BEAT_CLAIM_WAYS.map((w) => (
             <label key={w} className="mt-1 flex items-center gap-2 text-sm text-gray-300">
               <input type="checkbox" checked={f.allowedClaims.includes(w)}
@@ -434,7 +443,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
               {BEAT_CLAIM_WAY_LABELS[w]}
             </label>
           ))}
-          <p id="beat-ways-hint" className={HINT}>Leave at least one. Claims any other way are refused. You can&apos;t change this once the BEAT starts.</p>
+          <p id="beat-ways-hint" className={HINT}>{t('beats.whereClaimHint')}</p>
         </fieldset>
         <div>
           <label className="inline-flex items-center gap-2 text-sm text-gray-200">
@@ -454,7 +463,7 @@ export function BeatForm({ initial, editing, error, busy, submitLabel, busyLabel
 
       <div className="flex gap-2">
         <button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">{busy && busyLabel ? busyLabel : submitLabel}</button>
-        {onCancel && <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700">Back</button>}
+        {onCancel && <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-300 hover:bg-gray-700">{t('beats.back')}</button>}
       </div>
     </form>
   )

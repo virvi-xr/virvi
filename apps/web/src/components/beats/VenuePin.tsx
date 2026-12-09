@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { OSM_ATTRIBUTION, type LatLng } from '@/lib/venue-pin'
+import { useI18n } from '@/lib/i18n/context'
 
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const PIN_ICON = L.divIcon({
@@ -16,6 +17,7 @@ const PIN_ICON = L.divIcon({
 })
 
 export default function VenuePin({ pin, radiusM, onPin }: { pin: LatLng | null; radiusM: number; onPin: (p: LatLng) => void }) {
+  const { t } = useI18n()
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const marker = useRef<L.Marker | null>(null)
@@ -49,7 +51,7 @@ export default function VenuePin({ pin, radiusM, onPin }: { pin: LatLng | null; 
     }
     const at: L.LatLngExpression = [pin.lat, pin.lng]
     if (!marker.current) {
-      marker.current = L.marker(at, { icon: PIN_ICON, draggable: true, keyboard: true, title: 'Venue pin' }).addTo(m)
+      marker.current = L.marker(at, { icon: PIN_ICON, draggable: true, keyboard: true, title: t('beats.venuePinTitle') }).addTo(m)
       marker.current.on('dragend', () => {
         const ll = marker.current!.getLatLng().wrap()
         const p = { lat: ll.lat, lng: ll.lng }
@@ -61,7 +63,7 @@ export default function VenuePin({ pin, radiusM, onPin }: { pin: LatLng | null; 
     else { circle.current.setLatLng(at); circle.current.setRadius(radiusM) }
     const echo = reported.current && reported.current.lat === pin.lat && reported.current.lng === pin.lng
     if (!echo) m.setView(at, 16)
-  }, [pin, radiusM])
+  }, [pin, radiusM, t])
 
-  return <div ref={box} role="application" aria-label="Venue map: click to place the pin, drag it to move it" className="h-64 w-full overflow-hidden rounded-md border border-gray-800" />
+  return <div ref={box} role="application" aria-label={t('beats.venueMapAria')} className="h-64 w-full overflow-hidden rounded-md border border-gray-800" />
 }

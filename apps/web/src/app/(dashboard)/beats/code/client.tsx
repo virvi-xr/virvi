@@ -3,11 +3,13 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { svgToDataUrl } from '@/lib/safe-url'
 import { Breadcrumbs } from '@/components/ui'
 
 /** Show a claim code (LIV-181): a QR at the door that changes every 30 seconds; attendees scan it to claim. */
 export default function ShowClaimCode() {
+  const { t } = useI18n()
   const beatId = useSearchParams().get('beat') ?? ''
   const api = useApi()
   const { token } = useAuth()
@@ -30,7 +32,7 @@ export default function ShowClaimCode() {
         timer = setTimeout(load, Math.max(1000, r.refreshInMs + 200))
       } catch (e: any) {
         if (!alive) return
-        setError(e?.body?.message ?? 'No connection: retrying')
+        setError(e?.body?.message ?? t('beats.noConnRetry'))
         timer = setTimeout(load, 3000)
       }
     }
@@ -40,24 +42,24 @@ export default function ShowClaimCode() {
   }, [beatId, token])
 
   useEffect(() => {
-    const t = setInterval(() => setLeft(qr ? Math.max(0, Math.ceil((qr.until - Date.now()) / 1000)) : 0), 500)
-    return () => clearInterval(t)
+    const timer = setInterval(() => setLeft(qr ? Math.max(0, Math.ceil((qr.until - Date.now()) / 1000)) : 0), 500)
+    return () => clearInterval(timer)
   }, [qr])
 
-  if (!beatId) return <p className="text-sm text-gray-400">Open this page from a BEAT&apos;s page.</p>
+  if (!beatId) return <p className="text-sm text-gray-400">{t('beats.openFromBeatPage')}</p>
   return (
     <div className="mx-auto max-w-lg space-y-4">
-      <Breadcrumbs crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, { label: 'BEAT', href: `/beats/_/?id=${encodeURIComponent(beatId)}` }, 'Claim QR']} />
+      <Breadcrumbs crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: '/rewards' }, { label: 'BEAT', href: `/beats/_/?id=${encodeURIComponent(beatId)}` }, t('beats.crumbClaimQr')]} />
       <div className="space-y-4 text-center">
-        <h1 className="text-2xl font-semibold text-white">Scan to claim your BEAT</h1>
-        <p className="text-sm text-gray-300">Open your phone&apos;s camera and point it at the code.</p>
+        <h1 className="text-2xl font-semibold text-white">{t('beats.scanToClaimTitle')}</h1>
+        <p className="text-sm text-gray-300">{t('beats.scanToClaimDesc')}</p>
         {error && <p role="status" className="text-sm text-amber-300">{error}</p>}
         {qr ? (
           <div className="mx-auto w-full max-w-sm rounded-2xl bg-white p-4">
-            <img src={qr.svg} alt="Claim code" className="h-auto w-full" />
+            <img src={qr.svg} alt={t('beats.claimCodeAlt')} className="h-auto w-full" />
           </div>
-        ) : <p className="text-sm text-gray-400">Loading…</p>}
-        <p className="text-xs text-gray-400" aria-live="off">A new code in {left}s. Codes stop working about a minute after they change, so a photo shared online won&apos;t work.</p>
+        ) : <p className="text-sm text-gray-400">{t('studioWs.loading')}</p>}
+        <p className="text-xs text-gray-400" aria-live="off">{t('beats.newCodeIn', { seconds: left })}</p>
       </div>
     </div>
   )

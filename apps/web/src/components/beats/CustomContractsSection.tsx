@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { shortAddr } from '@/lib/contracts'
 import {
   CUSTOM_BEAT_CHAIN_IDS,
@@ -20,6 +21,7 @@ import {
 } from '@/lib/beat-contracts'
 
 export function CustomContractsSection() {
+  const { t } = useI18n()
   const api = useApi()
   const [data, setData] = useState<CustomBeatContractsListResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -68,11 +70,11 @@ export function CustomContractsSection() {
       const res = await api.listCustomBeatContracts()
       setData(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load custom attendance token contracts.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errLoad'))
     } finally {
       setLoading(false)
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => {
     void loadContracts()
@@ -103,7 +105,7 @@ export function CustomContractsSection() {
       setFallbackDescription(ins.tokenPreview?.description ?? '')
       setFallbackImageUrl(ins.tokenPreview?.image ?? '')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to inspect contract on-chain.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errInspect'))
     } finally {
       setInspecting(false)
     }
@@ -143,14 +145,14 @@ export function CustomContractsSection() {
         const ownershipSignature = await signOwnershipMessageInWallet(message)
         await api.importCustomBeatContract({ ...payload, ownershipSignature })
       }
-      setNotice(`Imported ${customName.trim() || inspection.name}! You can verify permissions and use it across your Virvi scenes.`)
+      setNotice(t('beatContracts.importedNotice', { name: customName.trim() || inspection.name }))
       setInspection(null)
       setAddress('')
       setTokenId('')
       setVaultWallet('')
       await loadContracts()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save imported contract.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errSaveImport'))
     } finally {
       setSaving(false)
     }
@@ -159,7 +161,7 @@ export function CustomContractsSection() {
   async function handleApproveVaultInWallet(c: { chainId: number; address: string }, contractId?: string) {
     const operator = data?.virviMinterAddress
     if (!operator) {
-      setError('Virvi dispenser address is not configured on this server.')
+      setError(t('beatContracts.errDispenserConfig'))
       return
     }
     setBusyId(contractId ?? 'inspect-approve')
@@ -171,11 +173,9 @@ export function CustomContractsSection() {
         contractAddress: c.address,
         operatorAddress: operator,
       })
-      setNotice(
-        `Approval transaction submitted (${txHash.slice(0, 10)}…). Wait ~5 seconds for confirmation, then click Re-check Permissions.`,
-      )
+      setNotice(t('beatContracts.approvalSubmitted', { hash: txHash.slice(0, 10) }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Wallet approval was cancelled or failed.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errApproval'))
     } finally {
       setBusyId(null)
     }
@@ -187,20 +187,20 @@ export function CustomContractsSection() {
       const addr = await connectBrowserWalletAddress()
       setDeployAdmin(addr)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to read wallet address.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errReadWallet'))
     }
   }
 
   async function handleDeployBranded(e: FormEvent) {
     e.preventDefault()
     setDeploying(true)
-    setDeployStep('Connecting wallet and reading deployment nonce…')
+    setDeployStep(t('beatContracts.stepConnecting'))
     setError(null)
     setNotice(null)
     try {
       const targetChainId = CUSTOM_BEAT_CHAIN_IDS[deployChain]
       const { from: deployerAddress, nonce: deployerNonce } = await getBrowserWalletDeployContext(targetChainId)
-      setDeployStep('Preparing verified VirviBrandedBeat bytecode…')
+      setDeployStep(t('beatContracts.stepPreparing'))
       const { deployment } = await api.prepareBrandedBeatDeploy({
         chain: deployChain,
         collectionName: deployName.trim(),
@@ -210,7 +210,7 @@ export function CustomContractsSection() {
         deployerNonce,
         baseUri: deployBaseUri.trim() || undefined,
       })
-      setDeployStep('Confirm the deployment transaction in your browser wallet…')
+      setDeployStep(t('beatContracts.stepConfirmWallet'))
       const { txHash, contractAddress } = await sendDeployBrandedBeatTx({
         chainId: deployment.chainId,
         deployData: deployment.deployData,
@@ -224,7 +224,7 @@ export function CustomContractsSection() {
         deployerAddress.toLowerCase() === deployment.adminAddress.toLowerCase()
       ) {
         try {
-          setDeployStep('Syncing contract-scoped metadata URI after nonce shift…')
+          setDeployStep(t('beatContracts.stepSyncBaseUri'))
           const actualBaseUri = deployment.baseUri.replace(
             deployment.predictedAddress.toLowerCase(),
             contractAddress.toLowerCase(),
@@ -235,10 +235,10 @@ export function CustomContractsSection() {
             baseUri: actualBaseUri,
           })
         } catch {
-          syncedBaseUriNote = ' Note: another wallet tx shifted your nonce — call setBaseURI to point metadata to the final contract address.'
+          syncedBaseUriNote = t('beatContracts.nonceShiftNote')
         }
       }
-      setDeployStep(`Confirmed (${txHash.slice(0, 10)}…). Verifying roles and registering on Virvi…`)
+      setDeployStep(t('beatContracts.stepRegistering', { hash: txHash.slice(0, 10) }))
       try {
         await api.registerDeployedBrandedBeat({
           chain: deployment.chain,
@@ -248,7 +248,7 @@ export function CustomContractsSection() {
       } catch (regErr) {
         const msg = regErr instanceof Error ? regErr.message : ''
         if (!msg.includes('ownership') && !msg.includes('Link 0x')) throw regErr
-        setDeployStep('Sign the ownership proof in your browser wallet to finish registering…')
+        setDeployStep(t('beatContracts.stepSignOwnership'))
         const { message } = await api.getBeatContractOwnershipChallenge({
           chain: deployment.chain,
           address: contractAddress,
@@ -262,14 +262,19 @@ export function CustomContractsSection() {
         })
       }
       setNotice(
-        `Deployed ${deployment.collectionName} (${deployment.collectionSymbol}) at ${contractAddress}! Your wallet is the sole owner/admin and Virvi is authorized as a revocable minter.${syncedBaseUriNote}`,
+        t('beatContracts.deployedNotice', {
+          name: deployment.collectionName,
+          symbol: deployment.collectionSymbol,
+          address: contractAddress,
+          note: syncedBaseUriNote,
+        }),
       )
       setDeployName('')
       setDeploySymbol('')
       setDeployBaseUri('')
       await loadContracts()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Branded contract deployment failed or was cancelled.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errDeploy'))
     } finally {
       setDeploying(false)
       setDeployStep(null)
@@ -279,7 +284,7 @@ export function CustomContractsSection() {
   async function handleRevokeAccess(c: BeatContractView) {
     const operator = data?.virviMinterAddress
     if (!operator) {
-      setError('Virvi minter address is not configured on this server.')
+      setError(t('beatContracts.errMinterConfig'))
       return
     }
     setBusyId(c.id)
@@ -292,11 +297,9 @@ export function CustomContractsSection() {
         operatorAddress: operator,
         mode: c.distributionMode,
       })
-      setNotice(
-        `Revocation transaction submitted (${txHash.slice(0, 10)}…). Wait ~5 seconds for confirmation, then click Re-check Permissions.`,
-      )
+      setNotice(t('beatContracts.revokeSubmitted', { hash: txHash.slice(0, 10) }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Revocation transaction was cancelled or failed.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errRevoke'))
     } finally {
       setBusyId(null)
     }
@@ -310,12 +313,12 @@ export function CustomContractsSection() {
       const res = await api.verifyCustomBeatContractDelegation(id)
       setNotice(
         res.contract.delegationVerified
-          ? `Verified! Virvi is authorized to distribute tokens from ${res.contract.name}.`
-          : res.contract.lastError || 'Delegation not detected on-chain yet.',
+          ? t('beatContracts.verifiedNotice', { name: res.contract.name })
+          : res.contract.lastError || t('beatContracts.delegationNotDetected'),
       )
       await loadContracts()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify delegation on-chain.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errVerify'))
     } finally {
       setBusyId(null)
     }
@@ -343,11 +346,11 @@ export function CustomContractsSection() {
           fallbackImageUrl: editFallbackImg.trim() || undefined,
         },
       })
-      setNotice('Updated fallback display traits and default token ID.')
+      setNotice(t('beatContracts.updatedFallbackNotice'))
       setEditingId(null)
       await loadContracts()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update contract settings.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errUpdate'))
     } finally {
       setBusyId(null)
     }
@@ -368,9 +371,9 @@ export function CustomContractsSection() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      setNotice(`Exported self-hostable metadata JSON bundle for ${c.name}. Pin to IPFS or any web host anytime.`)
+      setNotice(t('beatContracts.exportedNotice', { name: c.name }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to export metadata bundle.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errExport'))
     } finally {
       setBusyId(null)
     }
@@ -382,10 +385,10 @@ export function CustomContractsSection() {
     setNotice(null)
     try {
       await api.deleteCustomBeatContract(id)
-      setNotice(`Removed ${name}.`)
+      setNotice(t('beatContracts.removedNotice', { name }))
       await loadContracts()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to remove contract.')
+      setError(err instanceof Error ? err.message : t('beatContracts.errRemove'))
     } finally {
       setBusyId(null)
     }
@@ -424,19 +427,17 @@ export function CustomContractsSection() {
       <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <h2 className="text-base font-semibold text-white">Custom &amp; Imported Attendance Token Contracts</h2>
+            <h2 className="text-base font-semibold text-white">{t('beatContracts.heading')}</h2>
             <p className="mt-1 text-xs leading-relaxed text-gray-300">
-              Bring your own ERC-1155 or ERC-721 contract (like an event pass, attendance badge, or branded collection) so
-              visitors can collect it automatically in your scenes just like a Virvi BEAT. Virvi inspects your contract
-              on-chain, automatically compensates for missing BEAT safety traits, and never holds owner keys.{' '}
+              {t('beatContracts.introBody')}{' '}
               <a href="/beat/custom/" className="text-cyan-400 underline-offset-2 hover:underline">
-                Why use the BEAT template? Read the Custom BEATs guide →
+                {t('beatContracts.guideLink')}
               </a>
             </p>
           </div>
           {data?.virviMinterAddress && (
             <div className="rounded-xl border border-gray-800 bg-gray-950/80 px-3.5 py-2.5 text-xs">
-              <p className="text-[10px] uppercase tracking-wide text-gray-400">Virvi Minter / Dispenser Address</p>
+              <p className="text-[10px] uppercase tracking-wide text-gray-400">{t('beatContracts.dispenserLabel')}</p>
               <div className="mt-1 flex items-center gap-2">
                 <code className="font-mono text-gray-200">{shortAddr(data.virviMinterAddress)}</code>
                 <button
@@ -444,7 +445,7 @@ export function CustomContractsSection() {
                   onClick={copyMinterAddress}
                   className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] font-medium text-gray-200 hover:bg-gray-700"
                 >
-                  {copiedMinter ? 'Copied ✓' : 'Copy'}
+                  {copiedMinter ? t('beatContracts.copiedCheck') : t('rewards.copyBtn')}
                 </button>
               </div>
             </div>
@@ -462,7 +463,7 @@ export function CustomContractsSection() {
                 : 'border border-gray-700 bg-gray-950 text-gray-300 hover:text-white'
             }`}
           >
-            Import Existing Contract
+            {t('beatContracts.modeImport')}
           </button>
           <button
             type="button"
@@ -473,7 +474,7 @@ export function CustomContractsSection() {
                 : 'border border-gray-700 bg-gray-950 text-gray-300 hover:text-white'
             }`}
           >
-            Deploy Branded Contract (Customer-Owned)
+            {t('beatContracts.modeDeploy')}
           </button>
         </div>
       </div>
@@ -485,19 +486,19 @@ export function CustomContractsSection() {
           className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-4 text-xs"
         >
           <div>
-            <h3 className="text-sm font-semibold text-white">Deploy Your Own Branded Attendance Token Contract</h3>
+            <h3 className="text-sm font-semibold text-white">{t('beatContracts.deployTitle')}</h3>
             <p className="mt-0.5 text-xs text-gray-400">
-              Deploys open-source <code className="font-mono text-gray-200">VirviBrandedBeat.sol</code> (ERC-1155 + ERC-6454
-              soulbound option + receiver gas guard) straight from your browser wallet. Your wallet holds{' '}
-              <strong className="text-gray-200">DEFAULT_ADMIN_ROLE</strong>; Virvi only receives revocable{' '}
-              <strong className="text-gray-200">MINTER_ROLE</strong> and never holds owner keys.
+              {t('beatContracts.deployIntroBefore')} <code className="font-mono text-gray-200">VirviBrandedBeat.sol</code>{' '}
+              {t('beatContracts.deployIntroMid1')}{' '}
+              <strong className="text-gray-200">DEFAULT_ADMIN_ROLE</strong>{t('beatContracts.deployIntroMid2')}{' '}
+              <strong className="text-gray-200">MINTER_ROLE</strong> {t('beatContracts.deployIntroAfter')}
             </p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">
             <div>
               <label htmlFor="dbd-chain" className="block text-gray-300">
-                Network
+                {t('beats.rowNetwork')}
               </label>
               <select
                 id="dbd-chain"
@@ -507,12 +508,12 @@ export function CustomContractsSection() {
               >
                 <option value="polygon">Polygon</option>
                 <option value="base">Base</option>
-                <option value="polygon-amoy">Polygon Amoy (Testnet)</option>
+                <option value="polygon-amoy">{t('beatContracts.amoyTestnet')}</option>
               </select>
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="dbd-name" className="block text-gray-300">
-                Collection Name
+                {t('beatContracts.collectionName')}
               </label>
               <input
                 id="dbd-name"
@@ -521,13 +522,13 @@ export function CustomContractsSection() {
                 maxLength={64}
                 value={deployName}
                 onChange={(e) => setDeployName(e.target.value)}
-                placeholder="e.g. Neon Festival Pass"
+                placeholder={t('beatContracts.collectionNamePlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
               />
             </div>
             <div>
               <label htmlFor="dbd-symbol" className="block text-gray-300">
-                Symbol
+                {t('beatContracts.symbol')}
               </label>
               <input
                 id="dbd-symbol"
@@ -546,14 +547,14 @@ export function CustomContractsSection() {
             <div>
               <div className="flex items-center justify-between">
                 <label htmlFor="dbd-admin" className="block text-gray-300">
-                  Owner / Admin Wallet (or Safe Multisig)
+                  {t('beatContracts.ownerAdminWallet')}
                 </label>
                 <button
                   type="button"
                   onClick={handleFillAdminFromWallet}
                   className="text-[11px] font-medium text-blue-400 hover:text-blue-300"
                 >
-                  Use connected wallet
+                  {t('beatContracts.useConnectedWallet')}
                 </button>
               </div>
               <input
@@ -568,7 +569,7 @@ export function CustomContractsSection() {
             </div>
             <div>
               <label htmlFor="dbd-baseuri" className="block text-gray-300">
-                Metadata Base URI (optional — defaults to Virvi; change anytime as owner)
+                {t('beatContracts.baseUriLabel')}
               </label>
               <input
                 id="dbd-baseuri"
@@ -593,10 +594,10 @@ export function CustomContractsSection() {
               disabled={deploying}
               className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
-              {deploying ? 'Deploying…' : 'Deploy Branded Contract from Wallet'}
+              {deploying ? t('beatContracts.deploying') : t('beatContracts.deployFromWallet')}
             </button>
             <span className="text-[11px] text-gray-400">
-              Paid directly in gas by your wallet (~3.3M gas, typically &lt;$0.05 on Polygon / Base).
+              {t('beatContracts.deployGasNote')}
             </span>
           </div>
         </form>
@@ -609,17 +610,16 @@ export function CustomContractsSection() {
         className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-4 text-xs"
       >
         <div>
-          <h3 className="text-sm font-semibold text-white">Import an Existing Contract</h3>
+          <h3 className="text-sm font-semibold text-white">{t('beatContracts.importTitle')}</h3>
           <p className="mt-0.5 text-xs text-gray-400">
-            Enter your contract address to auto-detect ERC-1155 / ERC-721 capabilities, token artwork, missing traits,
-            and delegation status.
+            {t('beatContracts.importIntro')}
           </p>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-4">
           <div>
             <label htmlFor="cbc-chain" className="block text-gray-300">
-              Chain
+              {t('rewards.chainLabel')}
             </label>
             <select
               id="cbc-chain"
@@ -629,12 +629,12 @@ export function CustomContractsSection() {
             >
               <option value="polygon">Polygon</option>
               <option value="base">Base</option>
-              <option value="polygon-amoy">Polygon Amoy (Testnet)</option>
+              <option value="polygon-amoy">{t('beatContracts.amoyTestnet')}</option>
             </select>
           </div>
           <div className="sm:col-span-3">
             <label htmlFor="cbc-address" className="block text-gray-300">
-              Contract Address (0x…)
+              {t('beatContracts.contractAddressLabel')}
             </label>
             <input
               id="cbc-address"
@@ -651,27 +651,27 @@ export function CustomContractsSection() {
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="cbc-token-id" className="block text-gray-300">
-              Sample / Default Token ID (optional, for ERC-1155 preview)
+              {t('beatContracts.sampleTokenIdLabel')}
             </label>
             <input
               id="cbc-token-id"
               type="text"
               value={tokenId}
               onChange={(e) => setTokenId(e.target.value)}
-              placeholder="e.g. 1"
+              placeholder={t('beats.tokenIdExample')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
             />
           </div>
           <div>
             <label htmlFor="cbc-vault" className="block text-gray-300">
-              Holder / Vault Wallet (optional — for Pre-Minted Inventory mode)
+              {t('beatContracts.vaultWalletOptLabel')}
             </label>
             <input
               id="cbc-vault"
               type="text"
               value={vaultWallet}
               onChange={(e) => setVaultWallet(e.target.value)}
-              placeholder="0x… wallet holding pre-minted copies"
+              placeholder={t('beatContracts.vaultWalletPlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
             />
           </div>
@@ -682,7 +682,7 @@ export function CustomContractsSection() {
           disabled={inspecting || !address.trim()}
           className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
         >
-          {inspecting ? 'Inspecting On-Chain…' : 'Inspect Contract On-Chain'}
+          {inspecting ? t('beatContracts.inspecting') : t('beatContracts.inspectBtn')}
         </button>
       </form>
       )}
@@ -710,7 +710,7 @@ export function CustomContractsSection() {
                       : 'border-purple-700 bg-purple-950/60 text-purple-200'
                   }`}
                 >
-                  {inspection.origin === 'virvi_branded' ? 'VirviBeat Compatible' : 'External Contract'}
+                  {inspection.origin === 'virvi_branded' ? t('beatContracts.originVirviCompatible') : t('beatContracts.originExternal')}
                 </span>
               </div>
               <a
@@ -736,7 +736,7 @@ export function CustomContractsSection() {
           {inspection.compensations.length > 0 && (
             <div className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-3.5 space-y-1.5">
               <p className="font-semibold text-amber-200">
-                How Virvi Compensates for Missing BEAT Traits
+                {t('beatContracts.compensationsHeading')}
               </p>
               <ul className="list-disc pl-4 space-y-1 text-gray-300">
                 {inspection.compensations.map((line) => (
@@ -749,9 +749,8 @@ export function CustomContractsSection() {
           {/* Missing Metadata Warning */}
           {inspection.tokenPreview && inspection.tokenPreview.missingTraits.length > 0 && (
             <div className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-cyan-100">
-              Missing on-chain metadata traits detected:{' '}
-              <strong className="text-white">{inspection.tokenPreview.missingTraits.join(', ')}</strong>. Fill in the
-              Virvi fallback display fields below so your token renders cleanly in scenes and collections.
+              {t('beatContracts.missingTraitsBefore')}{' '}
+              <strong className="text-white">{inspection.tokenPreview.missingTraits.join(', ')}</strong>{t('beatContracts.missingTraitsAfter')}
             </div>
           )}
 
@@ -759,7 +758,7 @@ export function CustomContractsSection() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="imp-name" className="block text-gray-300">
-                Display Name in Virvi
+                {t('beatContracts.displayNameLabel')}
               </label>
               <input
                 id="imp-name"
@@ -773,7 +772,7 @@ export function CustomContractsSection() {
 
             <div>
               <label htmlFor="imp-mode" className="block text-gray-300">
-                Distribution Mode
+                {t('beatContracts.distModeLabel')}
               </label>
               <select
                 id="imp-mode"
@@ -781,8 +780,8 @@ export function CustomContractsSection() {
                 onChange={(e) => setDistributionMode(e.target.value as CustomBeatDistributionMode)}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
               >
-                <option value="vault_transfer">Pre-Minted Inventory (setApprovalForAll — works with any contract)</option>
-                <option value="delegated_mint">Delegated Minting (grant MINTER_ROLE to Virvi)</option>
+                <option value="vault_transfer">{t('beatContracts.distModeVaultOpt')}</option>
+                <option value="delegated_mint">{t('beatContracts.distModeMintOpt')}</option>
               </select>
             </div>
           </div>
@@ -790,7 +789,7 @@ export function CustomContractsSection() {
           {distributionMode === 'delegated_mint' ? (
             <div className="space-y-2">
               <label htmlFor="imp-sig" className="block text-gray-300">
-                Mint Function Signature
+                {t('beatContracts.mintSigLabel')}
               </label>
               <select
                 id="imp-sig"
@@ -805,12 +804,12 @@ export function CustomContractsSection() {
                 ))}
               </select>
               <p className="text-[11px] text-gray-400">
-                Status:{' '}
+                {t('beatContracts.statusPrefix')}{' '}
                 {inspection.delegation.minterRoleGranted ? (
-                  <span className="text-emerald-300">✓ Virvi minter holds MINTER_ROLE</span>
+                  <span className="text-emerald-300">{t('beatContracts.minterRoleGranted')}</span>
                 ) : (
                   <span className="text-amber-300">
-                    Grant MINTER_ROLE to {inspection.virviMinterAddress ?? 'Virvi minter'} on-chain (revocable anytime).
+                    {t('beatContracts.grantMinterHint', { addr: inspection.virviMinterAddress ?? t('beatContracts.virviMinterFallback') })}
                   </span>
                 )}
               </p>
@@ -818,7 +817,7 @@ export function CustomContractsSection() {
           ) : (
             <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-3.5 space-y-2">
               <label htmlFor="imp-vault" className="block text-gray-300">
-                Holder / Vault Wallet Address (0x…)
+                {t('beatContracts.vaultAddressLabel')}
               </label>
               <input
                 id="imp-vault"
@@ -832,12 +831,12 @@ export function CustomContractsSection() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 <span className="text-gray-400">
                   {inspection.delegation.vaultApproved ? (
-                    <span className="text-emerald-300">✓ setApprovalForAll active</span>
+                    <span className="text-emerald-300">{t('beatContracts.approvalActive')}</span>
                   ) : (
-                    <span className="text-amber-300">Not approved yet — approve Virvi dispenser from your vault wallet</span>
+                    <span className="text-amber-300">{t('beatContracts.notApprovedYet')}</span>
                   )}
                   {inspection.delegation.vaultTokenBalance !== null && (
-                    <> · Inventory: <strong className="text-white">{inspection.delegation.vaultTokenBalance}</strong></>
+                    <> · {t('beatContracts.inventoryLabel')} <strong className="text-white">{inspection.delegation.vaultTokenBalance}</strong></>
                   )}
                 </span>
                 {!inspection.delegation.vaultApproved && data?.virviMinterAddress && (
@@ -847,7 +846,7 @@ export function CustomContractsSection() {
                     onClick={() => handleApproveVaultInWallet(inspection)}
                     className="rounded-lg border border-blue-700 bg-blue-950/70 px-2.5 py-1 font-semibold text-blue-200 hover:bg-blue-900"
                   >
-                    {busyId === 'inspect-approve' ? 'Waiting for wallet…' : 'Approve Virvi Dispenser in Wallet'}
+                    {busyId === 'inspect-approve' ? t('beatContracts.waitingWallet') : t('beatContracts.approveDispenserBtn')}
                   </button>
                 )}
               </div>
@@ -856,24 +855,24 @@ export function CustomContractsSection() {
 
           {/* Fallback Display Metadata (Compensating for Missing Traits) */}
           <div className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/50 p-3.5">
-            <p className="font-semibold text-gray-200">Virvi Fallback Metadata (used if on-chain traits are missing)</p>
+            <p className="font-semibold text-gray-200">{t('beatContracts.fallbackSectionTitle')}</p>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="imp-fb-name" className="block text-gray-300">
-                  Fallback Token Title (optional)
+                  {t('beatContracts.fallbackTitleOpt')}
                 </label>
                 <input
                   id="imp-fb-name"
                   type="text"
                   value={fallbackName}
                   onChange={(e) => setFallbackName(e.target.value)}
-                  placeholder="e.g. Opening Night Badge"
+                  placeholder={t('beatContracts.fallbackTitlePlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
                 />
               </div>
               <div>
                 <label htmlFor="imp-fb-img" className="block text-gray-300">
-                  Fallback Image URL (https:// or ipfs://, optional)
+                  {t('beatContracts.fallbackImgOpt')}
                 </label>
                 <input
                   id="imp-fb-img"
@@ -887,14 +886,14 @@ export function CustomContractsSection() {
             </div>
             <div>
               <label htmlFor="imp-fb-desc" className="block text-gray-300">
-                Fallback Description (optional)
+                {t('beatContracts.fallbackDescOpt')}
               </label>
               <textarea
                 id="imp-fb-desc"
                 rows={2}
                 value={fallbackDescription}
                 onChange={(e) => setFallbackDescription(e.target.value)}
-                placeholder="Shown in scenes & collections if the external contract omits a description"
+                placeholder={t('beatContracts.fallbackDescPlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-white"
               />
             </div>
@@ -906,14 +905,14 @@ export function CustomContractsSection() {
               disabled={saving}
               className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
-              {saving ? 'Saving…' : 'Save Imported Contract'}
+              {saving ? t('rewards.savingEllipsis') : t('beatContracts.saveImportedBtn')}
             </button>
             <button
               type="button"
               onClick={() => setInspection(null)}
               className="rounded-lg bg-gray-800 px-3.5 py-2 text-gray-300 hover:bg-gray-700"
             >
-              Cancel
+              {t('studio.cancel')}
             </button>
           </div>
         </form>
@@ -921,13 +920,12 @@ export function CustomContractsSection() {
 
       {/* Saved Imported Contracts */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold text-white">Your Connected Contracts ({contracts.length})</h3>
+        <h3 className="text-sm font-semibold text-white">{t('beatContracts.connectedHeading', { count: contracts.length })}</h3>
         {loading ? (
           <div className="h-24 animate-pulse rounded-xl border border-gray-800 bg-gray-900/50" />
         ) : contracts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-gray-800 bg-gray-900/40 p-6 text-center text-xs text-gray-400">
-            No custom attendance token contracts imported yet. Paste any Polygon or Base ERC-1155 / ERC-721 address
-            above to inspect and connect it.
+            {t('beatContracts.emptyConnected')}
           </div>
         ) : (
           contracts.map((c) => {
@@ -950,7 +948,7 @@ export function CustomContractsSection() {
                             : 'border-amber-800 bg-amber-950/60 text-amber-200'
                         }`}
                       >
-                        {c.delegationVerified ? 'Authorized ✓' : 'Pending Permission'}
+                        {c.delegationVerified ? t('beatContracts.authorizedBadge') : t('beatContracts.pendingBadge')}
                       </span>
                     </div>
                     <p className="mt-1 font-mono text-[11px] text-gray-400">
@@ -959,9 +957,9 @@ export function CustomContractsSection() {
                       </a>
                       {' · '}
                       {c.distributionMode === 'vault_transfer'
-                        ? `Vault transfer from ${c.vaultWallet ? shortAddr(c.vaultWallet) : 'unset'}`
-                        : `Delegated mint (${c.mintFunctionSignature ?? 'custom'})`}
-                      {c.defaultTokenId ? ` · Token #${c.defaultTokenId}` : ''}
+                        ? t('beatContracts.vaultFromLine', { addr: c.vaultWallet ? shortAddr(c.vaultWallet) : t('beatContracts.unset') })
+                        : t('beatContracts.delegatedMintLine', { sig: c.mintFunctionSignature ?? 'custom' })}
+                      {c.defaultTokenId ? ` · ${t('beats.tokenNumber', { id: c.defaultTokenId })}` : ''}
                     </p>
                   </div>
 
@@ -973,7 +971,7 @@ export function CustomContractsSection() {
                         onClick={() => handleApproveVaultInWallet(c, c.id)}
                         className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                       >
-                        Approve in Wallet
+                        {t('beatContracts.approveInWallet')}
                       </button>
                     )}
                     {c.delegationVerified && data?.virviMinterAddress && (
@@ -983,7 +981,7 @@ export function CustomContractsSection() {
                         onClick={() => handleRevokeAccess(c)}
                         className="rounded-lg border border-amber-800/70 bg-amber-950/30 px-3 py-1.5 font-medium text-amber-200 hover:bg-amber-950/60 disabled:opacity-50"
                       >
-                        Revoke Virvi Access
+                        {t('beatContracts.revokeAccess')}
                       </button>
                     )}
                     <button
@@ -992,14 +990,14 @@ export function CustomContractsSection() {
                       onClick={() => handleVerify(c.id)}
                       className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                     >
-                      {isBusy ? 'Checking…' : 'Re-check Permissions'}
+                      {isBusy ? t('rewards.checking') : t('beatContracts.recheckPerms')}
                     </button>
                     <button
                       type="button"
                       onClick={() => (isEditing ? setEditingId(null) : startEdit(c))}
                       className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-gray-300 hover:border-gray-700 hover:text-white"
                     >
-                      {isEditing ? 'Close' : 'Fallback Traits'}
+                      {isEditing ? t('studio.close') : t('beatContracts.fallbackTraitsBtn')}
                     </button>
                     <button
                       type="button"
@@ -1007,7 +1005,7 @@ export function CustomContractsSection() {
                       onClick={() => handleExportMetadata(c)}
                       className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-gray-300 hover:border-blue-700 hover:text-blue-200 disabled:opacity-50"
                     >
-                      Export Metadata
+                      {t('beatContracts.exportMetadata')}
                     </button>
                     <button
                       type="button"
@@ -1015,7 +1013,7 @@ export function CustomContractsSection() {
                       onClick={() => handleDelete(c.id, c.name)}
                       className="rounded-lg border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-gray-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
                     >
-                      Remove
+                      {t('studioTools.remove')}
                     </button>
                   </div>
                 </div>
@@ -1034,7 +1032,7 @@ export function CustomContractsSection() {
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
                         <label htmlFor={`ed-tid-${c.id}`} className="block text-gray-300">
-                          Default Token ID
+                          {t('beatContracts.defaultTokenId')}
                         </label>
                         <input
                           id={`ed-tid-${c.id}`}
@@ -1046,7 +1044,7 @@ export function CustomContractsSection() {
                       </div>
                       <div>
                         <label htmlFor={`ed-name-${c.id}`} className="block text-gray-300">
-                          Fallback Token Title
+                          {t('beatContracts.fallbackTitle')}
                         </label>
                         <input
                           id={`ed-name-${c.id}`}
@@ -1059,7 +1057,7 @@ export function CustomContractsSection() {
                     </div>
                     <div>
                       <label htmlFor={`ed-img-${c.id}`} className="block text-gray-300">
-                        Fallback Image URL
+                        {t('beatContracts.fallbackImg')}
                       </label>
                       <input
                         id={`ed-img-${c.id}`}
@@ -1071,7 +1069,7 @@ export function CustomContractsSection() {
                     </div>
                     <div>
                       <label htmlFor={`ed-desc-${c.id}`} className="block text-gray-300">
-                        Fallback Description
+                        {t('beatContracts.fallbackDesc')}
                       </label>
                       <textarea
                         id={`ed-desc-${c.id}`}
@@ -1086,7 +1084,7 @@ export function CustomContractsSection() {
                       disabled={isBusy}
                       className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                     >
-                      Save Settings
+                      {t('beatContracts.saveSettings')}
                     </button>
                   </form>
                 )}
