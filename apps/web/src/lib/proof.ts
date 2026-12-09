@@ -18,6 +18,7 @@ import {
   type VirviProofV2PqSignature,
 } from '@virvixr/proof-verify'
 import { API_URL } from './config'
+import { safeApiPath } from './safe-url'
 import {
   PROOF_V2_RECOVERY_DOMAIN,
   extractPrfOutputFromAssertion,
@@ -1010,7 +1011,7 @@ export async function startDiscordOAuthLink(token: string, returnTo = '/proof/ma
     headers: authHeader(token),
     body: JSON.stringify({ returnTo }),
   })
-  return `${API_URL}${res.url}`
+  return `${API_URL}${safeApiPath(res.url)}`
 }
 
 export function completeExternalBinding(

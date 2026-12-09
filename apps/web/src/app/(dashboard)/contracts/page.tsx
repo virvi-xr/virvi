@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
@@ -604,7 +605,7 @@ function ContractsContent() {
     try {
       const res = await api.checkoutSplitContract(contract.id, { method, confirmImmutable: true })
       if (res.kind === 'stripe_redirect') {
-        window.location.href = res.url
+        window.location.href = requireSafeHttpUrl(res.url, 'checkout URL')
         return
       }
       const deployedAddr = res.primaryAddress ?? res.waterfallAddress ?? res.contractAddress ?? ''

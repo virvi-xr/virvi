@@ -9,6 +9,7 @@ import { badgeText, inviteActionable, notificationText, type NotificationItem } 
 import { acceptRefusal, peopleRefusal, roleLabel } from '@/lib/studio-people'
 import { relativeTime } from '@/lib/studio'
 import { panelPosition, type PanelPlace } from '@/lib/notification-panel'
+import { safeApiPath, safeHttpUrl } from '@/lib/safe-url'
 
 const POLL_MS = 60_000
 
@@ -100,13 +101,20 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
 
   const go = (href: string) => {
     setOpen(false)
-    if (/^https:\/\//.test(href)) {
-      window.open(href, '_blank', 'noopener,noreferrer')
+    const external = safeHttpUrl(href)
+    if (external && external.startsWith('https://')) {
+      window.open(external, '_blank', 'noopener,noreferrer')
+      return
+    }
+    let internal: string
+    try {
+      internal = safeApiPath(href)
+    } catch {
       return
     }
     // A design's page is one static page for every id: load it in full, as the Studio page does
-    if (href.startsWith('/studio/')) window.location.assign(`${href}/`)
-    else router.push(href)
+    if (internal.startsWith('/studio/')) window.location.assign(`${internal}/`)
+    else router.push(internal)
   }
 
   const openItem = (n: NotificationItem) => {
