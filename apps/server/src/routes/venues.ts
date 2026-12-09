@@ -6,6 +6,7 @@ import { events, eventSceneLinks, scenes, venues } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getBookingGrant, getSceneAccess, isFullAccess, isHostAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -101,9 +102,14 @@ export default async function venueRoutes(app: FastifyInstance) {
   })
 
   app.get('/api/venues', async (_request, reply) => {
-    // A deleted scene's venue (LIV-83) is unlisted while it's deleted
-    const listed = await db.query.venues.findMany({ where: and(eq(venues.isListed, true), inArray(venues.sceneId, liveSceneIds())) })
-    return reply.send({ venues: listed })
+    // A deleted or suspended owner's venue (LIV-83 / LIV-34) is unlisted
+    await freshSuspensions()
+    const rows = await db
+      .select({ venue: venues, sceneOwnerId: scenes.ownerId })
+      .from(venues)
+      .innerJoin(scenes, eq(venues.sceneId, scenes.id))
+      .where(and(eq(venues.isListed, true), inArray(venues.sceneId, liveSceneIds())))
+    return reply.send({ venues: rows.filter((r) => !isSuspended(r.sceneOwnerId)).map((r) => r.venue) })
   })
 
   app.get('/api/venues/bookings/mine', async (request, reply) => {
@@ -149,54 +155,75 @@ export default async function venueRoutes(app: FastifyInstance) {
 
   // Self-serve booking for listed venues (IA-6 / LIV-265): provisions time-bounded host access,
   // clones the venue preset, and optionally creates a linked Event ready for Live Console & What's On.
-  app.post<{ Params: { venueId: string }; Body: Record<string, any> }>('/api/venues/:venueId/book', async (request, reply) => {
-    const actor = actorOf(request)
-    if (!actor.userId || !actor.verified) {
-      return reply.status(403).send({ error: 'Verify your account to book a venue' })
-    }
-    if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
-    const venue = await db.query.venues.findFirst({ where: eq(venues.id, request.params.venueId) })
-    if (!venue || !venue.isListed || (await isSceneDeleted(venue.sceneId))) {
-      return reply.status(404).send({ error: 'Venue not found' })
-    }
-    try {
-      const title = typeof request.body?.title === 'string' ? request.body.title.trim().slice(0, 120) : ''
-      const description = typeof request.body?.description === 'string' ? request.body.description.trim().slice(0, 500) : null
-      const timezone = typeof request.body?.timezone === 'string' && request.body.timezone.trim()
-        ? request.body.timezone.trim()
-        : venue.timezone
-      const result = await createBooking({
-        venueId: venue.id,
-        renterUserId: actor.userId,
-        title,
-        startsAt: request.body?.startsAt,
-        endsAt: request.body?.endsAt,
-        createdByUserId: actor.userId,
-      })
-
-      let linkedEvent: typeof events.$inferSelect | null = null
-      if (request.body?.createEvent !== false) {
-        const [ev] = await db
-          .insert(events)
-          .values({
-            ownerId: actor.userId,
-            orgId: request.user.orgId ?? null,
-            name: title,
-            description: description || `Booked at ${venue.name} in Virvi City.`,
-            startTime: result.booking.startsAt,
-            endTime: result.booking.endsAt,
-            timezone,
-          })
-          .returning()
-        await db.insert(eventSceneLinks).values({ eventId: ev.id, sceneId: venue.sceneId })
-        linkedEvent = ev
+  app.post<{ Params: { venueId: string }; Body: Record<string, any> }>(
+    '/api/venues/:venueId/book',
+    { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    async (request, reply) => {
+      const actor = actorOf(request)
+      if (!actor.userId || !actor.verified) {
+        return reply.status(403).send({ error: 'Verify your account to book a venue' })
       }
+      if (!isUuid(request.params.venueId)) return reply.status(404).send({ error: 'Venue not found' })
+      const [row] = await db
+        .select({ venue: venues, sceneOwnerId: scenes.ownerId, sceneDeletedAt: scenes.deletedAt })
+        .from(venues)
+        .innerJoin(scenes, eq(venues.sceneId, scenes.id))
+        .where(eq(venues.id, request.params.venueId))
+        .limit(1)
+      await freshSuspensions()
+      if (!row || !row.venue.isListed || row.sceneDeletedAt || isSuspended(row.sceneOwnerId)) {
+        return reply.status(404).send({ error: 'Venue not found' })
+      }
+      const venue = row.venue
+      try {
+        const rawTitle = typeof request.body?.title === 'string' ? request.body.title : ''
+        if (/[\x00-\x1f\x7f]/.test(rawTitle)) {
+          return reply.status(400).send({ error: 'title cannot contain control characters' })
+        }
+        const title = rawTitle.trim().slice(0, 120)
+        const rawDescription = typeof request.body?.description === 'string' ? request.body.description : ''
+        if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(rawDescription)) {
+          return reply.status(400).send({ error: 'description contains invalid characters' })
+        }
+        const description = rawDescription.trim().slice(0, 500) || null
+        const rawTz = typeof request.body?.timezone === 'string' ? request.body.timezone : ''
+        if (/[\x00-\x1f\x7f]/.test(rawTz) || rawTz.trim().length > 100) {
+          return reply.status(400).send({ error: 'timezone must be a valid timezone name' })
+        }
+        const timezone = rawTz.trim() || venue.timezone
+        const result = await createBooking({
+          venueId: venue.id,
+          renterUserId: actor.userId,
+          title,
+          startsAt: request.body?.startsAt,
+          endsAt: request.body?.endsAt,
+          createdByUserId: actor.userId,
+        })
 
-      return reply.status(201).send({ ...result, event: linkedEvent })
-    } catch (err) {
-      return fail(reply, err)
-    }
-  })
+        let linkedEvent: typeof events.$inferSelect | null = null
+        if (request.body?.createEvent !== false) {
+          const [ev] = await db
+            .insert(events)
+            .values({
+              ownerId: actor.userId,
+              orgId: request.user.orgId ?? null,
+              name: title,
+              description: description || `Booked at ${venue.name} in Virvi City.`,
+              startTime: result.booking.startsAt,
+              endTime: result.booking.endsAt,
+              timezone,
+            })
+            .returning()
+          await db.insert(eventSceneLinks).values({ eventId: ev.id, sceneId: venue.sceneId })
+          linkedEvent = ev
+        }
+
+        return reply.status(201).send({ ...result, event: linkedEvent })
+      } catch (err) {
+        return fail(reply, err)
+      }
+    },
+  )
 
   app.post<{ Params: { bookingId: string } }>('/api/venues/bookings/:bookingId/cancel', async (request, reply) => {
     const actor = actorOf(request)

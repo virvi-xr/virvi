@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { dclWorldDestinations, eventSceneLinks, hyperfyWorlds } from '../src/db/schema.js'
+import { dclWorldDestinations, eventSceneLinks, hyperfyWorlds, users } from '../src/db/schema.js'
+import { noteSuspension } from '../src/auth/suspensions.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue, getBookingWithVenue, getGrant, listGrants, revokeGrant, updateGrant, updateVenue } from '../src/venues/service.js'
@@ -188,5 +189,47 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
     })
     await revokeGrant(crew.id)
     await expect(updateGrant(crew.id, { role: 'lighting' })).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('hides suspended owners venues from public showcase/booking and rejects control chars on self-booking', async () => {
+    const { admin, venue } = await createListedVenue(true)
+    const renter = await createUser()
+
+    const badTitle = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(renter),
+      payload: {
+        title: 'Bad\nTitle',
+        startsAt: new Date(Date.now() + 24 * H).toISOString(),
+        endsAt: new Date(Date.now() + 26 * H).toISOString(),
+      },
+    })
+    expect(badTitle.statusCode).toBe(400)
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, admin.id))
+    noteSuspension(admin.id, true)
+    try {
+      const pub = await app.inject({ method: 'GET', url: '/api/public/venues' })
+      expect(pub.statusCode).toBe(200)
+      expect(pub.json().venues).toHaveLength(0)
+
+      const avail = await app.inject({ method: 'GET', url: `/api/public/venues/${venue.id}/availability` })
+      expect(avail.statusCode).toBe(404)
+
+      const bookBlocked = await app.inject({
+        method: 'POST',
+        url: `/api/venues/${venue.id}/book`,
+        headers: as(renter),
+        payload: {
+          title: 'Valid Booking',
+          startsAt: new Date(Date.now() + 24 * H).toISOString(),
+          endsAt: new Date(Date.now() + 26 * H).toISOString(),
+        },
+      })
+      expect(bookBlocked.statusCode).toBe(404)
+    } finally {
+      noteSuspension(admin.id, false)
+    }
   })
 })

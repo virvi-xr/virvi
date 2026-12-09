@@ -9,6 +9,7 @@ import { db } from '../db/connection.js'
 import { bookings, scenes, venues } from '../db/schema.js'
 import { isSceneDeleted, liveSceneIds } from '../scenes/live.js'
 import { isUuid } from '../auth/scene-from.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { livePlacesByScene, platformsFromPlaces, type SceneLivePlace } from './places.js'
 
 export interface PublicBookedSlot {
@@ -34,10 +35,12 @@ export interface PublicVenue {
 
 /** List all publicly listed venues on live scenes, enriched with live places and anonymized booked windows. */
 export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]> {
-  const rows = await db
+  await freshSuspensions()
+  const rawRows = await db
     .select({
       venue: venues,
       sceneName: scenes.name,
+      sceneOwnerId: scenes.ownerId,
       sceneThumbnailUrl: scenes.thumbnailUrl,
     })
     .from(venues)
@@ -46,6 +49,7 @@ export async function listPublicVenues(now = new Date()): Promise<PublicVenue[]>
     .orderBy(asc(venues.name))
     .limit(200)
 
+  const rows = rawRows.filter((r) => !isSuspended(r.sceneOwnerId))
   if (rows.length === 0) return []
 
   const sceneIds = rows.map((r) => r.venue.sceneId)
