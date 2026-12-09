@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import {
   sendBrowserDistributeTx,
   shortAddr,
@@ -36,6 +37,7 @@ export function MutableSplitEditor({
   contract: SplitContractDetail
   onSynced: (updated: SplitContractDetail) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [open, setOpen] = useState(false)
   const [rows, setRows] = useState<EditRow[]>(() =>
@@ -83,7 +85,7 @@ export function MutableSplitEditor({
       setRows((prev) =>
         prev.map((r) =>
           r.key === key
-            ? { ...r, resolving: false, error: err instanceof Error ? err.message : 'Unable to resolve address' }
+            ? { ...r, resolving: false, error: err instanceof Error ? err.message : t('contracts.mutResolveErr') }
             : r,
         ),
       )
@@ -112,14 +114,12 @@ export function MutableSplitEditor({
           contractAddress: prep.to,
           calldata: prep.calldata,
         })
-        setNotice(
-          `On-chain updateSplit transaction submitted (${shortAddr(txHash)}). Once it confirms (a few seconds), click "Verify & Sync On-Chain" below.`,
-        )
+        setNotice(t('contracts.mutTxSubmitted', { tx: shortAddr(txHash) }))
       } else {
-        setNotice('Prepared updateSplit calldata for your Safe multisig or external controller wallet.')
+        setNotice(t('contracts.mutCalldataPrepared'))
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to prepare or submit split update.')
+      setError(err instanceof Error ? err.message : t('contracts.mutPrepareErr'))
     } finally {
       setBusy(null)
     }
@@ -133,10 +133,10 @@ export function MutableSplitEditor({
       const { contract: synced } = await api.syncSplitUpdate(contract.id, buildPayload())
       setPrepared(null)
       setOpen(false)
-      setNotice('Verified live on-chain splitHash and synced updated recipients!')
+      setNotice(t('contracts.mutSynced'))
       onSynced(synced)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'On-chain splitHash does not match yet.')
+      setError(err instanceof Error ? err.message : t('contracts.mutSyncErr'))
     } finally {
       setBusy(null)
     }
@@ -150,14 +150,14 @@ export function MutableSplitEditor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="mutable-split-editor-heading" className="text-base font-semibold text-amber-200">
-            Mutable Studio Split · Controller Controls
+            {t('contracts.mutTitle')}
           </h2>
           <p className="mt-0.5 text-xs text-amber-100/80">
-            Controlled on-chain by{' '}
+            {t('contracts.mutControlledBy')}{' '}
             <code className="rounded bg-amber-950/80 px-1.5 py-0.5 font-mono text-[11px] text-amber-200">
               {contract.controllerInputLabel || contract.controllerAddress}
             </code>
-            . Only this controller wallet or Safe multisig can sign <code className="font-mono">updateSplit()</code>.
+            {t('contracts.mutControlledSuffix')} <code className="font-mono">updateSplit()</code>.
           </p>
         </div>
         <button
@@ -165,7 +165,7 @@ export function MutableSplitEditor({
           onClick={() => setOpen((v) => !v)}
           className="rounded-lg border border-amber-700 bg-amber-900/50 px-3.5 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-900"
         >
-          {open ? 'Close Editor' : 'Update Recipients On-Chain'}
+          {open ? t('contracts.mutCloseEditor') : t('contracts.mutUpdateOnChain')}
         </button>
       </div>
 
@@ -188,7 +188,7 @@ export function MutableSplitEditor({
                 <div>
                   <input
                     type="text"
-                    aria-label={`Recipient ${idx + 1} wallet or name`}
+                    aria-label={t('contracts.mutRecAria', { n: String(idx + 1) })}
                     value={row.rawInput}
                     onChange={(e) =>
                       setRows((prev) =>
@@ -200,11 +200,13 @@ export function MutableSplitEditor({
                       )
                     }
                     onBlur={() => void resolveRow(row.key)}
-                    placeholder={`Recipient #${idx + 1} (0x…, name.dcl.eth, or name.eth)`}
+                    placeholder={t('contracts.mutRecPlaceholder', { n: String(idx + 1) })}
                     className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-white placeholder-gray-500"
                   />
                   {row.address && (
-                    <p className="mt-1 font-mono text-[10px] text-emerald-400">Resolved: {row.address}</p>
+                    <p className="mt-1 font-mono text-[10px] text-emerald-400">
+                      {t('contracts.mutResolved', { addr: row.address })}
+                    </p>
                   )}
                   {row.error && <p className="mt-1 text-[10px] text-red-300">{row.error}</p>}
                 </div>
@@ -216,7 +218,7 @@ export function MutableSplitEditor({
                     setPrepared(null)
                   }}
                   placeholder="%"
-                  aria-label={`Share percentage for recipient ${idx + 1}`}
+                  aria-label={t('contracts.mutPctAria', { n: String(idx + 1) })}
                   className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-white"
                 />
                 <button
@@ -228,7 +230,7 @@ export function MutableSplitEditor({
                   }}
                   className="rounded-lg border border-gray-800 bg-gray-900 px-2.5 py-2 text-gray-400 hover:text-red-300 disabled:opacity-40"
                 >
-                  Remove
+                  {t('contracts.remove')}
                 </button>
               </div>
             ))}
@@ -254,10 +256,10 @@ export function MutableSplitEditor({
               }
               className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-gray-200 hover:bg-gray-800"
             >
-              + Add Recipient
+              {t('contracts.mutAddRecipient')}
             </button>
             <span className={`font-mono font-semibold ${totalBps === 10_000 ? 'text-emerald-300' : 'text-amber-300'}`}>
-              Total: {(totalBps / 100).toFixed(2)}% / 100.00%
+              {t('contracts.mutTotal', { pct: (totalBps / 100).toFixed(2) })}
             </span>
           </div>
 
@@ -268,7 +270,7 @@ export function MutableSplitEditor({
               onClick={() => void handlePrepareAndSend(true)}
               className="rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
             >
-              {busy === 'send' ? 'Submitting…' : 'Sign & Update with Connected Wallet'}
+              {busy === 'send' ? t('contracts.mutSubmitting') : t('contracts.mutSignUpdate')}
             </button>
             <button
               type="button"
@@ -276,7 +278,7 @@ export function MutableSplitEditor({
               onClick={() => void handlePrepareAndSend(false)}
               className="rounded-lg border border-gray-700 bg-gray-900 px-3.5 py-2 text-xs font-medium text-gray-200 hover:bg-gray-800 disabled:opacity-50"
             >
-              {busy === 'prepare' ? 'Preparing…' : 'Get Safe Multisig Calldata'}
+              {busy === 'prepare' ? t('contracts.mutPreparing') : t('contracts.mutGetSafeCalldata')}
             </button>
             <button
               type="button"
@@ -284,16 +286,16 @@ export function MutableSplitEditor({
               onClick={() => void handleSync()}
               className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
-              {busy === 'sync' ? 'Verifying On-Chain…' : 'Verify & Sync On-Chain'}
+              {busy === 'sync' ? t('contracts.mutVerifying') : t('contracts.mutVerifySync')}
             </button>
           </div>
 
           {prepared && (
             <div className="rounded-lg border border-gray-800 bg-gray-900/80 p-3 space-y-1.5 text-[11px] font-mono text-gray-300">
-              <p className="font-sans text-xs font-semibold text-gray-200">Safe Transaction Builder Payload</p>
-              <p className="break-all">To: {prepared.to}</p>
-              <p className="break-all">New splitHash: {prepared.splitHash}</p>
-              <p className="break-all">Data: {prepared.calldata}</p>
+              <p className="font-sans text-xs font-semibold text-gray-200">{t('contracts.mutSafePayload')}</p>
+              <p className="break-all">{t('contracts.mutTo', { addr: prepared.to })}</p>
+              <p className="break-all">{t('contracts.mutNewSplitHash', { hash: prepared.splitHash })}</p>
+              <p className="break-all">{t('contracts.mutData', { data: prepared.calldata })}</p>
             </div>
           )}
         </div>

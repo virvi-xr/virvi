@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import {
   shortAddr,
   type ContractShareLinkView,
@@ -20,6 +21,7 @@ export function ContractSharesCard({
   initialShareLink?: ContractShareLinkView
   onShareLinkChange?: (next: ContractShareLinkView) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [data, setData] = useState<ContractSharesResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -33,6 +35,9 @@ export function ContractSharesCard({
   )
   const [copiedLink, setCopiedLink] = useState(false)
 
+  const roleLabel = (r: 'distributor' | 'viewer' | null | undefined) =>
+    r === 'distributor' ? t('contracts.viewAndDistribute') : t('contracts.viewOnly')
+
   useEffect(() => {
     if (initialShareLink) setShareLink(initialShareLink)
   }, [initialShareLink])
@@ -43,11 +48,11 @@ export function ContractSharesCard({
       const res = await api.listContractShares(contractId)
       setData(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load shared collaborators.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesLoadErr'))
     } finally {
       setLoading(false)
     }
-  }, [api, contractId])
+  }, [api, contractId, t])
 
   useEffect(() => {
     void loadShares()
@@ -64,13 +69,12 @@ export function ContractSharesCard({
         identifier: identifier.trim(),
         role,
       })
-      setNotice(
-        `Shared contract access with ${share.displayName}${share.proofHandle ? ` (@${share.proofHandle})` : ''} as ${share.role === 'distributor' ? 'View & Distribute' : 'View Only'}.`,
-      )
+      const nameStr = `${share.displayName}${share.proofHandle ? ` (@${share.proofHandle})` : ''}`
+      setNotice(t('contracts.sharesSharedNotice', { name: nameStr, role: roleLabel(share.role) }))
       setIdentifier('')
       await loadShares()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to share contract with that user.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesShareErr'))
     } finally {
       setBusyKey(null)
     }
@@ -89,12 +93,11 @@ export function ContractSharesCard({
         role: shareRole,
         matchedWallet: rec.matchedWallet,
       })
-      setNotice(
-        `Granted ${shareRole === 'distributor' ? 'View & Distribute' : 'View Only'} access to ${rec.displayName}${rec.proofHandle ? ` (@${rec.proofHandle})` : ''}.`,
-      )
+      const nameStr = `${rec.displayName}${rec.proofHandle ? ` (@${rec.proofHandle})` : ''}`
+      setNotice(t('contracts.sharesGrantedNotice', { role: roleLabel(shareRole), name: nameStr }))
       await loadShares()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to grant access.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesGrantErr'))
     } finally {
       setBusyKey(null)
     }
@@ -106,10 +109,10 @@ export function ContractSharesCard({
     setNotice(null)
     try {
       await api.addContractShare(contractId, { userId: targetUserId, role: nextRole })
-      setNotice(`Updated collaborator permission to ${nextRole === 'distributor' ? 'View & Distribute' : 'View Only'}.`)
+      setNotice(t('contracts.sharesUpdatedRole', { role: roleLabel(nextRole) }))
       await loadShares()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update collaborator role.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesUpdateRoleErr'))
     } finally {
       setBusyKey(null)
     }
@@ -121,10 +124,10 @@ export function ContractSharesCard({
     setNotice(null)
     try {
       await api.removeContractShare(contractId, targetUserId)
-      setNotice(`Removed shared access for ${displayName}.`)
+      setNotice(t('contracts.sharesRemovedNotice', { name: displayName }))
       await loadShares()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to remove collaborator.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesRemoveErr'))
     } finally {
       setBusyKey(null)
     }
@@ -140,11 +143,11 @@ export function ContractSharesCard({
       onShareLinkChange?.(res.shareLink)
       setNotice(
         rotate
-          ? 'Rotated public share link — the previous URL no longer works.'
-          : `Public share link is active (${nextRole === 'distributor' ? 'View & Distribute' : 'View Only'}).`,
+          ? t('contracts.sharesLinkRotated')
+          : t('contracts.sharesLinkActive', { role: roleLabel(nextRole) }),
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update public share link.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesLinkErr'))
     } finally {
       setBusyKey(null)
     }
@@ -159,9 +162,9 @@ export function ContractSharesCard({
       const cleared: ContractShareLinkView = { enabled: false, token: null, role: null, enabledAt: null }
       setShareLink(cleared)
       onShareLinkChange?.(cleared)
-      setNotice('Revoked public share link.')
+      setNotice(t('contracts.sharesLinkRevoked'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to revoke public share link.')
+      setError(err instanceof Error ? err.message : t('contracts.sharesLinkRevokeErr'))
     } finally {
       setBusyKey(null)
     }
@@ -193,12 +196,10 @@ export function ContractSharesCard({
     >
       <div>
         <h2 id="contract-shares-heading" className="text-lg font-semibold text-white">
-          Collaborators &amp; Shared Access ({shares.length})
+          {t('contracts.sharesTitle', { count: String(shares.length) })}
         </h2>
         <p className="mt-0.5 text-xs text-gray-400">
-          {canManage
-            ? 'Share this contract’s details, live balances, and distribution controls with teammates or co-creators. People whose beneficiary wallets match a Virvi account are recommended automatically.'
-            : 'People who have been granted shared access to view or distribute this contract.'}
+          {canManage ? t('contracts.sharesDescManage') : t('contracts.sharesDescView')}
         </p>
       </div>
 
@@ -219,10 +220,10 @@ export function ContractSharesCard({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-indigo-300">
-                Revocable Public Share Link
+                {t('contracts.sharesPublicTitle')}
               </p>
               <p className="mt-0.5 text-[11px] text-gray-300">
-                Send a read-only or distribute-enabled link in Discord or email to sponsors, accountants, or collaborators who haven&apos;t signed up on Virvi yet. Rotate or revoke anytime.
+                {t('contracts.sharesPublicDesc')}
               </p>
             </div>
             {!shareLink.enabled ? (
@@ -233,7 +234,7 @@ export function ContractSharesCard({
                   onClick={() => handleEnableOrUpdateShareLink('viewer')}
                   className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
-                  {busyKey === 'share-link' ? 'Creating…' : 'Create View-Only Link'}
+                  {busyKey === 'share-link' ? t('contracts.sharesCreating') : t('contracts.sharesCreateViewOnly')}
                 </button>
                 <button
                   type="button"
@@ -241,7 +242,7 @@ export function ContractSharesCard({
                   onClick={() => handleEnableOrUpdateShareLink('distributor')}
                   className="rounded-lg border border-indigo-700 bg-indigo-950/70 px-3 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-indigo-900/60 disabled:opacity-50"
                 >
-                  Create View &amp; Distribute Link
+                  {t('contracts.sharesCreateDistribute')}
                 </button>
               </div>
             ) : (
@@ -254,7 +255,9 @@ export function ContractSharesCard({
                   }
                   className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  {shareLink.role === 'distributor' ? 'Switch to View Only' : 'Allow Distribute'}
+                  {shareLink.role === 'distributor'
+                    ? t('contracts.sharesSwitchViewOnly')
+                    : t('contracts.sharesAllowDistribute')}
                 </button>
                 <button
                   type="button"
@@ -262,7 +265,7 @@ export function ContractSharesCard({
                   onClick={() => handleEnableOrUpdateShareLink(shareLink.role ?? 'viewer', true)}
                   className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  Rotate URL
+                  {t('contracts.sharesRotateUrl')}
                 </button>
                 <button
                   type="button"
@@ -270,7 +273,7 @@ export function ContractSharesCard({
                   onClick={handleRevokeShareLink}
                   className="rounded-lg border border-red-900/70 bg-red-950/40 px-2.5 py-1 text-[11px] text-red-200 hover:bg-red-950 disabled:opacity-50"
                 >
-                  Revoke Link
+                  {t('contracts.sharesRevokeLink')}
                 </button>
               </div>
             )}
@@ -278,7 +281,7 @@ export function ContractSharesCard({
           {publicShareUrl && (
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-900/60 bg-gray-950/80 px-3 py-2">
               <span className="rounded-full border border-indigo-800 bg-indigo-950/80 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
-                {shareLink.role === 'distributor' ? 'View & Distribute' : 'View Only'}
+                {roleLabel(shareLink.role)}
               </span>
               <code className="min-w-0 flex-1 truncate text-[11px] text-gray-200">{publicShareUrl}</code>
               <button
@@ -286,7 +289,7 @@ export function ContractSharesCard({
                 onClick={copyPublicShareUrl}
                 className="rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
               >
-                {copiedLink ? 'Copied!' : 'Copy Link'}
+                {copiedLink ? t('contracts.copiedBang') : t('contracts.sharesCopyLink')}
               </button>
             </div>
           )}
@@ -298,10 +301,10 @@ export function ContractSharesCard({
         <div className="rounded-xl border border-cyan-900/70 bg-cyan-950/20 p-4 space-y-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-cyan-300">
-              Recommended from Beneficiary Wallets
+              {t('contracts.sharesRecTitle')}
             </p>
             <p className="mt-0.5 text-[11px] text-gray-300">
-              These Virvi members own wallets listed in this contract. Share access in one click so they can track balances and trigger distributions.
+              {t('contracts.sharesRecDesc')}
             </p>
           </div>
           <div className="space-y-2">
@@ -322,15 +325,17 @@ export function ContractSharesCard({
                       )}
                       {rec.isPaybackRecipient && (
                         <span className="rounded border border-amber-700/70 bg-amber-950/50 px-1.5 py-0.5 text-[10px] text-amber-200">
-                          Pay-Back Recipient
+                          {t('contracts.sharesPaybackRecipient')}
                         </span>
                       )}
                       {rec.sharePercentDisplay && (
-                        <span className="font-mono text-[11px] text-gray-300">{rec.sharePercentDisplay}% share</span>
+                        <span className="font-mono text-[11px] text-gray-300">
+                          {t('contracts.sharesPercentShare', { pct: rec.sharePercentDisplay })}
+                        </span>
                       )}
                     </div>
                     <p className="mt-0.5 font-mono text-[11px] text-gray-400">
-                      Matched wallet: {shortAddr(rec.matchedWallet)}
+                      {t('contracts.sharesMatchedWallet', { addr: shortAddr(rec.matchedWallet) })}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -340,7 +345,7 @@ export function ContractSharesCard({
                       onClick={() => handleQuickShareRecommendation(rec, 'distributor')}
                       className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"
                     >
-                      {isBusy ? 'Sharing…' : 'Share (View & Distribute)'}
+                      {isBusy ? t('contracts.sharesSharing') : t('contracts.sharesShareDistribute')}
                     </button>
                     <button
                       type="button"
@@ -348,7 +353,7 @@ export function ContractSharesCard({
                       onClick={() => handleQuickShareRecommendation(rec, 'viewer')}
                       className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                     >
-                      View Only
+                      {t('contracts.viewOnly')}
                     </button>
                   </div>
                 </div>
@@ -363,20 +368,20 @@ export function ContractSharesCard({
         <form onSubmit={handleShareByIdentifier} className="grid gap-3 sm:grid-cols-[1fr,180px,auto] items-end text-xs">
           <div>
             <label htmlFor="contract-share-identifier" className="block text-gray-300">
-              Share with a Virvi user (@handle, 0x wallet, or email)
+              {t('contracts.sharesManualLabel')}
             </label>
             <input
               id="contract-share-identifier"
               type="text"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="@creator, 0x…, or collaborator@example.com"
+              placeholder={t('contracts.sharesManualPlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
             />
           </div>
           <div>
             <label htmlFor="contract-share-role" className="block text-gray-300">
-              Access Level
+              {t('contracts.sharesAccessLevel')}
             </label>
             <select
               id="contract-share-role"
@@ -384,8 +389,8 @@ export function ContractSharesCard({
               onChange={(e) => setRole(e.target.value as 'distributor' | 'viewer')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
             >
-              <option value="distributor">View &amp; Distribute</option>
-              <option value="viewer">View Only</option>
+              <option value="distributor">{t('contracts.viewAndDistribute')}</option>
+              <option value="viewer">{t('contracts.viewOnly')}</option>
             </select>
           </div>
           <button
@@ -393,17 +398,17 @@ export function ContractSharesCard({
             disabled={busyKey === 'manual' || !identifier.trim()}
             className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
-            {busyKey === 'manual' ? 'Sharing…' : 'Share Access'}
+            {busyKey === 'manual' ? t('contracts.sharesSharing') : t('contracts.sharesShareAccess')}
           </button>
         </form>
       )}
 
       {/* Current Collaborators List */}
       {loading ? (
-        <p className="text-xs text-gray-400">Loading collaborators…</p>
+        <p className="text-xs text-gray-400">{t('contracts.sharesLoading')}</p>
       ) : shares.length === 0 ? (
         <p className="rounded-xl border border-gray-800 bg-gray-950/40 px-4 py-3 text-xs text-gray-400">
-          No extra collaborators have been added yet. Listed recipients with linked wallets can always view deployed contracts automatically.
+          {t('contracts.sharesEmpty')}
         </p>
       ) : (
         <div className="divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60">
@@ -420,12 +425,12 @@ export function ContractSharesCard({
                         : 'border-gray-700 bg-gray-800 text-gray-300'
                     }`}
                   >
-                    {s.role === 'distributor' ? 'View & Distribute' : 'View Only'}
+                    {roleLabel(s.role)}
                   </span>
                 </div>
                 {s.matchedWallet && (
                   <p className="mt-0.5 font-mono text-[11px] text-gray-400">
-                    Beneficiary wallet: {shortAddr(s.matchedWallet)}
+                    {t('contracts.sharesBeneficiaryWallet', { addr: shortAddr(s.matchedWallet) })}
                   </p>
                 )}
               </div>
@@ -437,7 +442,9 @@ export function ContractSharesCard({
                     onClick={() => handleUpdateRole(s.userId, s.role === 'distributor' ? 'viewer' : 'distributor')}
                     className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                   >
-                    {s.role === 'distributor' ? 'Switch to View Only' : 'Allow Distribute'}
+                    {s.role === 'distributor'
+                      ? t('contracts.sharesSwitchViewOnly')
+                      : t('contracts.sharesAllowDistribute')}
                   </button>
                   <button
                     type="button"
@@ -445,7 +452,7 @@ export function ContractSharesCard({
                     onClick={() => handleRevoke(s.userId, s.displayName)}
                     className="rounded-lg border border-gray-800 bg-gray-950 px-2.5 py-1 text-[11px] text-gray-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
                   >
-                    Revoke
+                    {t('contracts.sharesRevoke')}
                   </button>
                 </div>
               )}

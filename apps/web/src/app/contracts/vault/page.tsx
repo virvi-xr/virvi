@@ -4,18 +4,21 @@ import { Suspense, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { shortAddr, type CreatorVaultView, type VaultOnChainState } from '@/lib/contracts'
 import { ArrowUpRightIcon, ShieldIcon } from '@/components/icons'
 import { BrandMark } from '@/components/BrandMark'
 
-const KIND_LABELS: Record<CreatorVaultView['kind'], string> = {
-  vesting: 'Vesting & Streaming Retainer',
-  auto_swap: 'Auto-Swap Receiver (USDC)',
-  prize_pool: 'Pre-Funded Event Prize Pool',
-  milestone_escrow: 'Milestone Commission Escrow',
+const KIND_LABEL_KEYS: Record<CreatorVaultView['kind'], MessageKey> = {
+  vesting: 'contracts.vaultVestingTitle',
+  auto_swap: 'contracts.vaultSwapTitle',
+  prize_pool: 'contracts.vaultPrizeTitle',
+  milestone_escrow: 'contracts.vaultEscrowPublicTitle',
 }
 
 function PublicVaultContent() {
+  const { t } = useI18n()
   const api = useApi()
   const searchParams = useSearchParams()
   const token = searchParams.get('t') ?? ''
@@ -27,7 +30,7 @@ function PublicVaultContent() {
 
   const load = useCallback(async () => {
     if (!token.trim()) {
-      setError('Missing verification token.')
+      setError(t('contracts.pubVaultMissingToken'))
       setLoading(false)
       return
     }
@@ -38,11 +41,11 @@ function PublicVaultContent() {
       setVault(res.vault)
       setChainState(res.chainState)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load public contract verification.')
+      setError(err instanceof Error ? err.message : t('contracts.pubVaultLoadErr'))
     } finally {
       setLoading(false)
     }
-  }, [api, token])
+  }, [api, token, t])
 
   useEffect(() => {
     void load()
@@ -54,13 +57,15 @@ function PublicVaultContent() {
         <div className="mx-auto flex max-w-4xl items-center justify-between px-5 py-4">
           <div className="flex items-center gap-2.5 text-white">
             <BrandMark href="/" />
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">On-Chain Proof</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+              {t('contracts.pubVaultHeaderBadge')}
+            </span>
           </div>
           <Link
             href="/contracts"
             className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-semibold text-gray-200 hover:bg-gray-800"
           >
-            Open Virvi Contracts
+            {t('contracts.pubVaultOpenVirvi')}
           </Link>
         </div>
       </header>
@@ -68,11 +73,11 @@ function PublicVaultContent() {
       <main className="mx-auto max-w-4xl px-5 py-8 space-y-6">
         {loading ? (
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-10 text-center text-sm text-gray-400">
-            Verifying on-chain contract state…
+            {t('contracts.pubVaultVerifying')}
           </div>
         ) : error || !vault ? (
           <div className="rounded-2xl border border-red-900/70 bg-red-950/30 p-8 text-center space-y-2">
-            <p className="text-base font-semibold text-red-200">Verification Unavailable</p>
+            <p className="text-base font-semibold text-red-200">{t('contracts.pubVaultUnavailable')}</p>
             <p className="text-sm text-red-300/80">{error}</p>
           </div>
         ) : (
@@ -82,10 +87,10 @@ function PublicVaultContent() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                      <ShieldIcon size={12} /> Verified Non-Custodial · 0% Virvi Fee
+                      <ShieldIcon size={12} /> {t('contracts.pubVaultVerifiedBadge')}
                     </span>
                     <span className="rounded-full border border-cyan-800 bg-cyan-950/60 px-2.5 py-0.5 text-[11px] text-cyan-200">
-                      {KIND_LABELS[vault.kind]}
+                      {t(KIND_LABEL_KEYS[vault.kind])}
                     </span>
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-[11px] text-gray-200">
                       {vault.chainLabel} · {vault.tokenSymbol}
@@ -97,7 +102,7 @@ function PublicVaultContent() {
                 {vault.qrCodeDataUrl && (
                   <img
                     src={vault.qrCodeDataUrl}
-                    alt="Contract address QR code"
+                    alt={t('contracts.qrAlt')}
                     className="h-24 w-24 rounded-xl border border-gray-700 bg-white p-1"
                   />
                 )}
@@ -105,7 +110,7 @@ function PublicVaultContent() {
 
               {vault.contractAddress && (
                 <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-800 bg-gray-950/70 px-4 py-3 text-xs">
-                  <span className="font-semibold text-gray-400">Contract:</span>
+                  <span className="font-semibold text-gray-400">{t('contracts.pubVaultContractLabel')}</span>
                   <code className="break-all font-mono text-cyan-300">{vault.contractAddress}</code>
                   {vault.explorerAddressUrl && (
                     <a
@@ -114,7 +119,7 @@ function PublicVaultContent() {
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
                     >
-                      Verify on Explorer <ArrowUpRightIcon size={12} />
+                      {t('contracts.pubVaultVerifyExplorer')} <ArrowUpRightIcon size={12} />
                     </a>
                   )}
                 </div>
@@ -123,22 +128,22 @@ function PublicVaultContent() {
 
             {chainState?.prizePool && (
               <section className="rounded-2xl border border-purple-900/70 bg-gray-900/70 p-6 space-y-3">
-                <h2 className="text-base font-semibold text-white">Live On-Chain Prize Pool Balance</h2>
+                <h2 className="text-base font-semibold text-white">{t('contracts.pubVaultPrizeBalanceTitle')}</h2>
                 <dl className="grid gap-3 sm:grid-cols-3 text-xs">
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                    <dt className="text-gray-400">Currently Locked</dt>
+                    <dt className="text-gray-400">{t('contracts.pubVaultCurrentlyLocked')}</dt>
                     <dd className="mt-1 font-mono text-lg font-bold text-emerald-300">
                       {chainState.prizePool.formattedPrizeBalance} {vault.tokenSymbol}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                    <dt className="text-gray-400">Already Awarded</dt>
+                    <dt className="text-gray-400">{t('contracts.pubVaultAlreadyAwarded')}</dt>
                     <dd className="mt-1 font-mono text-lg font-bold text-white">
                       {chainState.prizePool.formattedTotalAwarded} {vault.tokenSymbol}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                    <dt className="text-gray-400">Funder Refund Lock Until</dt>
+                    <dt className="text-gray-400">{t('contracts.pubVaultLockUntil')}</dt>
                     <dd className="mt-1 font-mono text-sm font-semibold text-purple-200">
                       {new Date(chainState.prizePool.refundAfter * 1000).toLocaleDateString()}
                     </dd>
@@ -149,9 +154,11 @@ function PublicVaultContent() {
 
             {chainState?.milestoneEscrow && (
               <section className="rounded-2xl border border-amber-900/70 bg-gray-900/70 p-6 space-y-3">
-                <h2 className="text-base font-semibold text-white">Commission Milestones</h2>
+                <h2 className="text-base font-semibold text-white">{t('contracts.vaultMilestonesTitle')}</h2>
                 <p className="text-xs text-gray-400">
-                  Locked: <strong className="text-white">{chainState.milestoneEscrow.formattedEscrowBalance}</strong> / Budget:{' '}
+                  {t('contracts.vaultMilestonesLocked')}{' '}
+                  <strong className="text-white">{chainState.milestoneEscrow.formattedEscrowBalance}</strong>{' '}
+                  {t('contracts.vaultMilestonesBudget')}{' '}
                   <strong className="text-white">{chainState.milestoneEscrow.formattedTotalBudget}</strong> {vault.tokenSymbol}
                 </p>
                 <div className="divide-y divide-gray-800 rounded-xl border border-gray-800 bg-gray-950/60 text-xs">
@@ -161,7 +168,8 @@ function PublicVaultContent() {
                         #{m.index + 1} · {m.title}
                       </span>
                       <span className="font-mono text-gray-200">
-                        {m.amountDisplay} {vault.tokenSymbol} · {m.released ? 'Released ✓' : 'Locked'}
+                        {m.amountDisplay} {vault.tokenSymbol} ·{' '}
+                        {m.released ? t('contracts.vaultReleasedCheck') : t('contracts.pubVaultLocked')}
                       </span>
                     </div>
                   ))}
@@ -171,20 +179,22 @@ function PublicVaultContent() {
 
             {chainState?.vesting && (
               <section className="rounded-2xl border border-cyan-900/70 bg-gray-900/70 p-6 space-y-3">
-                <h2 className="text-base font-semibold text-white">Streaming / Vesting Schedule</h2>
+                <h2 className="text-base font-semibold text-white">{t('contracts.pubVaultScheduleTitle')}</h2>
                 <p className="text-xs text-gray-400">
-                  Beneficiary: <code className="font-mono text-cyan-300">{shortAddr(String(vault.config.beneficiary ?? ''))}</code> ·{' '}
-                  {chainState.vesting.progressPercent.toFixed(1)}% Vested ({chainState.vesting.formattedVested} /{' '}
-                  {chainState.vesting.formattedTotalDeposited} {vault.tokenSymbol})
+                  {t('contracts.pubVaultBeneficiary')}{' '}
+                  <code className="font-mono text-cyan-300">{shortAddr(String(vault.config.beneficiary ?? ''))}</code> ·{' '}
+                  {t('contracts.vaultVestedPct', { pct: chainState.vesting.progressPercent.toFixed(1) })} (
+                  {chainState.vesting.formattedVested} / {chainState.vesting.formattedTotalDeposited} {vault.tokenSymbol})
                 </p>
               </section>
             )}
 
             {chainState?.autoSwap && (
               <section className="rounded-2xl border border-emerald-900/70 bg-gray-900/70 p-6 space-y-3">
-                <h2 className="text-base font-semibold text-white">Immutable Auto-Swap Target</h2>
+                <h2 className="text-base font-semibold text-white">{t('contracts.pubVaultSwapTitle')}</h2>
                 <p className="text-xs text-gray-400">
-                  Swaps incoming tokens into <strong className="text-emerald-300">{vault.tokenSymbol}</strong> and forwards straight to{' '}
+                  {t('contracts.pubVaultSwapDesc1')}{' '}
+                  <strong className="text-emerald-300">{vault.tokenSymbol}</strong> {t('contracts.pubVaultSwapDesc2')}{' '}
                   <code className="font-mono text-cyan-300">{String(vault.config.recipient ?? '')}</code>.
                 </p>
               </section>
@@ -196,15 +206,18 @@ function PublicVaultContent() {
   )
 }
 
+function PublicVaultFallback() {
+  const { t } = useI18n()
+  return (
+    <div className="min-h-screen bg-gray-950 p-10 text-center text-sm text-gray-400">
+      {t('contracts.pubVaultLoadingFallback')}
+    </div>
+  )
+}
+
 export default function PublicVaultVerificationPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-gray-950 p-10 text-center text-sm text-gray-400">
-          Loading on-chain verification…
-        </div>
-      }
-    >
+    <Suspense fallback={<PublicVaultFallback />}>
       <PublicVaultContent />
     </Suspense>
   )

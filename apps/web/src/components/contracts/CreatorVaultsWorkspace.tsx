@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import {
   sendBrowserWalletTx,
   shortAddr,
@@ -15,41 +17,37 @@ import {
 import { ArrowUpRightIcon, CheckIcon, ContractsIcon, CopyIcon, PlusIcon, ShieldIcon } from '@/components/icons'
 import { Breadcrumbs } from '@/components/ui'
 
-const KIND_META: Record<
+const KIND_META_KEYS: Record<
   CreatorVaultKind,
-  { title: string; badge: string; accent: string; summary: string; cta: string }
+  { titleKey: MessageKey; badgeKey: MessageKey; accent: string; summaryKey: MessageKey; ctaKey: MessageKey }
 > = {
   vesting: {
-    title: 'Vesting & Streaming Retainer',
-    badge: 'Linear Stream · 0% Fee',
+    titleKey: 'contracts.vaultVestingTitle',
+    badgeKey: 'contracts.vaultVestingBadge',
     accent: 'border-cyan-900/70',
-    summary:
-      'Stream a monthly retainer to a scene maintainer or resident DJ (cancelable anytime), or lock an immutable team vesting schedule with optional cliff.',
-    cta: 'Create Vesting / Retainer →',
+    summaryKey: 'contracts.vaultVestingSummary',
+    ctaKey: 'contracts.vaultVestingCta',
   },
   auto_swap: {
-    title: 'Auto-Swap Receiver (USDC)',
-    badge: 'Uniswap V3 · Immutable',
+    titleKey: 'contracts.vaultSwapTitle',
+    badgeKey: 'contracts.vaultSwapBadge',
     accent: 'border-emerald-900/70',
-    summary:
-      'Put this immutable address in front of any wallet or Virvi Split to swap incoming MANA, POL, or WETH straight into USDC via Uniswap V3 with slippage protection.',
-    cta: 'Create Auto-Swap Receiver →',
+    summaryKey: 'contracts.vaultSwapSummary',
+    ctaKey: 'contracts.vaultSwapCta',
   },
   prize_pool: {
-    title: 'Pre-Funded Event Prize Pool',
-    badge: 'Funder Refund Lock · Public Proof',
+    titleKey: 'contracts.vaultPrizeTitle',
+    badgeKey: 'contracts.vaultPrizeBadge',
     accent: 'border-purple-900/70',
-    summary:
-      'Lock tournament or contest prizes on-chain before your event so attendees can verify the prize pool is real, then pay all winners in one transaction.',
-    cta: 'Create Event Prize Pool →',
+    summaryKey: 'contracts.vaultPrizeSummary',
+    ctaKey: 'contracts.vaultPrizeCta',
   },
   milestone_escrow: {
-    title: 'Milestone Escrow / Commission',
-    badge: 'Upfront Funded · Arbiter Safe',
+    titleKey: 'contracts.vaultEscrowTitle',
+    badgeKey: 'contracts.vaultEscrowBadge',
     accent: 'border-amber-900/70',
-    summary:
-      'Lock funds upfront for 3D builds, wearables, or event production and release milestone-by-milestone with optional neutral arbiter dispute protection.',
-    cta: 'Create Milestone Escrow →',
+    summaryKey: 'contracts.vaultEscrowSummary',
+    ctaKey: 'contracts.vaultEscrowCta',
   },
 }
 
@@ -65,11 +63,18 @@ interface WinnerRow {
   amount: string
 }
 
+export const VAULT_KIND_LABEL_KEYS: Record<CreatorVaultKind, MessageKey> = {
+  vesting: KIND_META_KEYS.vesting.titleKey,
+  auto_swap: KIND_META_KEYS.auto_swap.titleKey,
+  prize_pool: KIND_META_KEYS.prize_pool.titleKey,
+  milestone_escrow: KIND_META_KEYS.milestone_escrow.titleKey,
+}
+
 export const VAULT_KIND_LABELS: Record<CreatorVaultKind, string> = {
-  vesting: KIND_META.vesting.title,
-  auto_swap: KIND_META.auto_swap.title,
-  prize_pool: KIND_META.prize_pool.title,
-  milestone_escrow: KIND_META.milestone_escrow.title,
+  vesting: 'Vesting & Streaming Retainer',
+  auto_swap: 'Auto-Swap Receiver (USDC)',
+  prize_pool: 'Pre-Funded Event Prize Pool',
+  milestone_escrow: 'Milestone Escrow / Commission',
 }
 
 export default function CreatorVaultsWorkspace({
@@ -89,6 +94,7 @@ export default function CreatorVaultsWorkspace({
   onBack?: () => void
   onVaultsChanged?: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [created, setCreated] = useState<CreatorVaultView[]>([])
   const [participating, setParticipating] = useState<CreatorVaultView[]>([])
@@ -132,10 +138,10 @@ export default function CreatorVaultsWorkspace({
   const [clientInput, setClientInput] = useState('')
   const [providerInput, setProviderInput] = useState('')
   const [arbiterInput, setArbiterInput] = useState('')
-  const [milestones, setMilestones] = useState<MilestoneRow[]>([
-    { key: 'm1', title: 'Concept & Approval', amount: '250' },
-    { key: 'm2', title: 'Build & Review', amount: '500' },
-    { key: 'm3', title: 'Final Delivery', amount: '250' },
+  const [milestones, setMilestones] = useState<MilestoneRow[]>(() => [
+    { key: 'm1', title: t('contracts.vaultDefaultM1'), amount: '250' },
+    { key: 'm2', title: t('contracts.vaultDefaultM2'), amount: '500' },
+    { key: 'm3', title: t('contracts.vaultDefaultM3'), amount: '250' },
   ])
 
   // Action inputs on deployed vaults
@@ -157,11 +163,11 @@ export default function CreatorVaultsWorkspace({
       setCreated(res.created)
       setParticipating(res.participating)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load creator vaults.')
+      setError(err instanceof Error ? err.message : t('contracts.vaultLoadErr'))
     } finally {
       setLoading(false)
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => {
     if (!hideList && !initialVaultId) {
@@ -189,10 +195,10 @@ export default function CreatorVaultsWorkspace({
           setChainState(null)
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load contract details.')
+        setError(err instanceof Error ? err.message : t('contracts.vaultDetailErr'))
       }
     },
-    [api],
+    [api, t],
   )
 
   useEffect(() => {
@@ -203,7 +209,7 @@ export default function CreatorVaultsWorkspace({
 
   async function resolveInput(raw: string): Promise<{ address: string; label: string }> {
     const clean = raw.trim()
-    if (!clean) throw new Error('Enter a 0x wallet, .dcl.eth name, or .eth ENS name.')
+    if (!clean) throw new Error(t('contracts.vaultResolvePrompt'))
     const res = await api.resolveContractRecipient(clean)
     return { address: res.address, label: res.inputLabel || clean }
   }
@@ -282,11 +288,11 @@ export default function CreatorVaultsWorkspace({
       setCreateKind(null)
       setSelected(vault)
       setChainState(null)
-      setNotice('Contract draft ready! Click "Deploy with Browser Wallet" below to publish it on-chain with 0% Virvi fee.')
+      setNotice(t('contracts.vaultDraftReady'))
       onVaultsChanged?.()
       if (!hideList) await loadList()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create contract draft.')
+      setError(err instanceof Error ? err.message : t('contracts.vaultCreateErr'))
     } finally {
       setBusy(null)
     }
@@ -309,17 +315,15 @@ export default function CreatorVaultsWorkspace({
           txHash: res.txHash,
         })
         setSelected(vault)
-        setNotice(`Deployed on ${vault.chainLabel} at ${vault.contractAddress}!`)
+        setNotice(t('contracts.vaultDeployed', { chain: vault.chainLabel, addr: vault.contractAddress ?? '' }))
         onVaultsChanged?.()
         if (!hideList) await loadList()
         await loadVaultDetail(vault.id)
       } else {
-        setNotice(
-          `Deployment tx submitted (${shortAddr(res.txHash)}). Paste the deployed contract address below once confirmed to link it.`,
-        )
+        setNotice(t('contracts.vaultDeploySubmitted', { tx: shortAddr(res.txHash) }))
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Deployment failed or was rejected.')
+      setError(err instanceof Error ? err.message : t('contracts.vaultDeployErr'))
     } finally {
       setBusy(null)
     }
@@ -335,11 +339,11 @@ export default function CreatorVaultsWorkspace({
       })
       setSelected(vault)
       setManualDeployAddr('')
-      setNotice('Verified on-chain bytecode and activated contract!')
+      setNotice(t('contracts.vaultManualVerified'))
       await loadList()
       await loadVaultDetail(vault.id)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify contract address on-chain.')
+      setError(err instanceof Error ? err.message : t('contracts.vaultManualErr'))
     } finally {
       setBusy(null)
     }
@@ -356,10 +360,10 @@ export default function CreatorVaultsWorkspace({
         to: selected.contractAddress,
         data: calldata,
       })
-      setNotice(`${label} submitted (${shortAddr(txHash)}). Refreshing on-chain state…`)
+      setNotice(t('contracts.vaultActionSubmitted', { label, tx: shortAddr(txHash) }))
       setTimeout(() => void loadVaultDetail(selected.id), 4500)
     } catch (err) {
-      setError(err instanceof Error ? err.message : `${label} failed.`)
+      setError(err instanceof Error ? err.message : t('contracts.vaultActionFailed', { label }))
     } finally {
       setBusy(null)
     }
@@ -373,7 +377,7 @@ export default function CreatorVaultsWorkspace({
     try {
       const enc = await api.encodeCreatorVaultAction(selected.id, payload)
       if (enc.approveTx) {
-        setNotice(`Step 1/2: Approve ${selected.tokenSymbol} spending in your wallet…`)
+        setNotice(t('contracts.vaultStep1Approve', { token: selected.tokenSymbol }))
         await sendBrowserWalletTx({
           chain: enc.chain,
           to: enc.approveTx.to,
@@ -381,17 +385,21 @@ export default function CreatorVaultsWorkspace({
           value: enc.approveTx.value,
         })
       }
-      setNotice(enc.approveTx ? `Step 2/2: Confirm ${label} in your wallet…` : `Confirm ${label} in your wallet…`)
+      setNotice(
+        enc.approveTx
+          ? t('contracts.vaultStep2Confirm', { label })
+          : t('contracts.vaultConfirmWallet', { label }),
+      )
       const { txHash } = await sendBrowserWalletTx({
         chain: enc.chain,
         to: enc.to,
         data: enc.data,
         value: enc.value,
       })
-      setNotice(`${label} submitted (${shortAddr(txHash)}). Refreshing on-chain state…`)
+      setNotice(t('contracts.vaultActionSubmitted', { label, tx: shortAddr(txHash) }))
       setTimeout(() => void loadVaultDetail(selected.id), 5000)
     } catch (err) {
-      setError(err instanceof Error ? err.message : `${label} failed.`)
+      setError(err instanceof Error ? err.message : t('contracts.vaultActionFailed', { label }))
     } finally {
       setBusy(null)
     }
@@ -407,7 +415,11 @@ export default function CreatorVaultsWorkspace({
         {onBack && (
           <Breadcrumbs
             className="mb-0"
-            crumbs={['Workspace', { label: 'Contracts', onClick: onBack }, 'Contract']}
+            crumbs={[
+              t('contracts.crumbWorkspace'),
+              { label: t('contracts.crumbContracts'), onClick: onBack },
+              t('contracts.crumbContract'),
+            ]}
           />
         )}
         {error ? (
@@ -416,7 +428,7 @@ export default function CreatorVaultsWorkspace({
           </p>
         ) : (
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
-            Loading contract details…
+            {t('contracts.vaultLoadingDetails')}
           </div>
         )}
       </div>
@@ -438,9 +450,9 @@ export default function CreatorVaultsWorkspace({
             crumbs={
               onBack
                 ? [
-                    'Workspace',
+                    t('contracts.crumbWorkspace'),
                     {
-                      label: 'Contracts',
+                      label: t('contracts.crumbContracts'),
                       onClick: () => {
                         setSelected(null)
                         setChainState(null)
@@ -452,9 +464,9 @@ export default function CreatorVaultsWorkspace({
                     selected.name,
                   ]
                 : [
-                    'Workspace',
+                    t('contracts.crumbWorkspace'),
                     {
-                      label: 'Vaults & Escrows',
+                      label: t('contracts.crumbVaults'),
                       onClick: () => {
                         setSelected(null)
                         setChainState(null)
@@ -474,7 +486,7 @@ export default function CreatorVaultsWorkspace({
                 onClick={() => void loadVaultDetail(selected.id)}
                 className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
               >
-                {loadingChain ? 'Refreshing…' : 'Refresh On-Chain'}
+                {loadingChain ? t('contracts.refreshing') : t('contracts.refreshOnChain')}
               </button>
             )}
             {selected.status === 'draft' && selected.isOwner && (
@@ -498,7 +510,7 @@ export default function CreatorVaultsWorkspace({
                 }}
                 className="rounded-lg border border-red-900 bg-red-950/50 px-3 py-1.5 text-xs text-red-200 hover:bg-red-900/50"
               >
-                Delete Draft
+                {t('contracts.deleteDraft')}
               </button>
             )}
           </div>
@@ -520,7 +532,7 @@ export default function CreatorVaultsWorkspace({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full border border-cyan-800 bg-cyan-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-200">
-                  {KIND_META[selected.kind].title}
+                  {t(KIND_META_KEYS[selected.kind].titleKey)}
                 </span>
                 <span className="rounded-full border border-gray-700 bg-gray-800 px-2.5 py-0.5 text-[11px] text-gray-200">
                   {selected.chainLabel} · {selected.tokenSymbol}
@@ -532,7 +544,9 @@ export default function CreatorVaultsWorkspace({
                       : 'border-amber-700 bg-amber-950/70 text-amber-200'
                   }`}
                 >
-                  {selected.status === 'deployed' ? 'Live On-Chain · Non-Custodial' : 'Draft · Ready to Deploy'}
+                  {selected.status === 'deployed'
+                    ? t('contracts.vaultLiveNonCustodial')
+                    : t('contracts.vaultDraftReadyBadge')}
                 </span>
               </div>
               <h2 className="mt-2.5 text-xl font-bold text-white">{selected.name}</h2>
@@ -541,7 +555,7 @@ export default function CreatorVaultsWorkspace({
             {selected.qrCodeDataUrl && (
               <img
                 src={selected.qrCodeDataUrl}
-                alt="Contract address QR code"
+                alt={t('contracts.qrAlt')}
                 className="h-24 w-24 rounded-xl border border-gray-700 bg-white p-1"
               />
             )}
@@ -551,9 +565,9 @@ export default function CreatorVaultsWorkspace({
           {selected.status === 'draft' && selected.deployTx && (
             <div className="rounded-xl border border-blue-900/70 bg-blue-950/20 p-4 space-y-3">
               <p className="text-xs text-blue-100">
-                <strong>Self-Deployed · $0 Virvi Fee:</strong> Deploy your audited, Foundry-verified{' '}
-                <code className="font-mono">{selected.deployTx.contractName}</code> straight from your browser wallet on{' '}
-                {selected.chainLabel}. You only pay network gas (~$0.01–$0.05). Virvi holds zero admin keys.
+                <strong>{t('contracts.vaultSelfDeployStrong')}</strong> {t('contracts.vaultSelfDeploy1')}{' '}
+                <code className="font-mono">{selected.deployTx.contractName}</code>{' '}
+                {t('contracts.vaultSelfDeploy2', { chain: selected.chainLabel })}
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <button
@@ -562,16 +576,18 @@ export default function CreatorVaultsWorkspace({
                   onClick={() => void handleDeploySelected()}
                   className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                  {busy === 'deploy' ? 'Deploying in Wallet…' : `Deploy ${selected.deployTx.contractName} with Wallet`}
+                  {busy === 'deploy'
+                    ? t('contracts.vaultDeployingWallet')
+                    : t('contracts.vaultDeployWithWallet', { name: selected.deployTx.contractName })}
                 </button>
               </div>
               <div className="pt-2 border-t border-blue-900/40 flex flex-wrap items-center gap-2 text-xs">
                 <input
                   type="text"
-                  aria-label="Deployed contract address confirmation"
+                  aria-label={t('contracts.vaultManualAria')}
                   value={manualDeployAddr}
                   onChange={(e) => setManualDeployAddr(e.target.value)}
-                  placeholder="Already deployed? Paste 0x contract address to verify…"
+                  placeholder={t('contracts.vaultManualPlaceholder')}
                   className="min-w-[260px] flex-1 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-xs text-white"
                 />
                 <button
@@ -580,7 +596,7 @@ export default function CreatorVaultsWorkspace({
                   onClick={() => void handleManualConfirm()}
                   className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-40"
                 >
-                  {busy === 'confirm' ? 'Verifying…' : 'Verify Address'}
+                  {busy === 'confirm' ? t('contracts.vaultVerifying') : t('contracts.vaultVerifyAddr')}
                 </button>
               </div>
             </div>
@@ -590,7 +606,7 @@ export default function CreatorVaultsWorkspace({
           {selected.status === 'deployed' && selected.contractAddress && (
             <div className="space-y-3 rounded-xl border border-gray-800 bg-gray-950/70 p-4 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-gray-300">Contract Address:</span>
+                <span className="font-semibold text-gray-300">{t('contracts.vaultContractAddress')}</span>
                 <code className="break-all font-mono text-cyan-300">{selected.contractAddress}</code>
                 <button
                   type="button"
@@ -598,7 +614,7 @@ export default function CreatorVaultsWorkspace({
                   className="inline-flex items-center gap-1 rounded border border-gray-700 bg-gray-800 px-2 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
                 >
                   {copiedKey === 'addr' ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                  {copiedKey === 'addr' ? 'Copied' : 'Copy'}
+                  {copiedKey === 'addr' ? t('contracts.copied') : t('contracts.copy')}
                 </button>
                 {selected.explorerAddressUrl && (
                   <a
@@ -607,20 +623,20 @@ export default function CreatorVaultsWorkspace({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
                   >
-                    Explorer <ArrowUpRightIcon size={12} />
+                    {t('contracts.explorer')} <ArrowUpRightIcon size={12} />
                   </a>
                 )}
               </div>
               {publicUrl && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold text-gray-300">Public Verification Link:</span>
+                  <span className="font-semibold text-gray-300">{t('contracts.vaultPublicVerifyLink')}</span>
                   <code className="truncate max-w-md font-mono text-indigo-300">{publicUrl}</code>
                   <button
                     type="button"
                     onClick={() => copy(publicUrl, 'pub')}
                     className="rounded bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
                   >
-                    {copiedKey === 'pub' ? 'Copied!' : 'Copy Public Proof URL'}
+                    {copiedKey === 'pub' ? t('contracts.copiedBang') : t('contracts.vaultCopyPublicProof')}
                   </button>
                 </div>
               )}
@@ -635,10 +651,10 @@ export default function CreatorVaultsWorkspace({
             {chainState.vesting && (
               <section className="rounded-2xl border border-cyan-900/70 bg-gray-900/70 p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-base font-semibold text-white">Live Streaming / Vesting Progress</h3>
+                  <h3 className="text-base font-semibold text-white">{t('contracts.vaultVestingProgressTitle')}</h3>
                   <span className="font-mono text-xs text-cyan-300">
-                    {chainState.vesting.progressPercent.toFixed(1)}% Vested
-                    {chainState.vesting.canceled ? ' · Canceled' : ''}
+                    {t('contracts.vaultVestedPct', { pct: chainState.vesting.progressPercent.toFixed(1) })}
+                    {chainState.vesting.canceled ? t('contracts.vaultCanceledSuffix') : ''}
                   </span>
                 </div>
                 <div className="h-2.5 w-full overflow-hidden rounded-full bg-gray-800">
@@ -649,25 +665,25 @@ export default function CreatorVaultsWorkspace({
                 </div>
                 <dl className="grid gap-3 sm:grid-cols-4 text-xs">
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3">
-                    <dt className="text-gray-400">Funded</dt>
+                    <dt className="text-gray-400">{t('contracts.vaultFunded')}</dt>
                     <dd className="mt-1 font-mono text-sm font-bold text-white">
                       {chainState.vesting.formattedTotalDeposited} {selected.tokenSymbol}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3">
-                    <dt className="text-gray-400">Vested So Far</dt>
+                    <dt className="text-gray-400">{t('contracts.vaultVestedSoFar')}</dt>
                     <dd className="mt-1 font-mono text-sm font-bold text-cyan-300">
                       {chainState.vesting.formattedVested} {selected.tokenSymbol}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3">
-                    <dt className="text-gray-400">Withdrawn</dt>
+                    <dt className="text-gray-400">{t('contracts.vaultWithdrawn')}</dt>
                     <dd className="mt-1 font-mono text-sm font-bold text-gray-200">
                       {chainState.vesting.formattedTotalWithdrawn} {selected.tokenSymbol}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3">
-                    <dt className="text-gray-400">Ready to Withdraw</dt>
+                    <dt className="text-gray-400">{t('contracts.vaultReadyWithdraw')}</dt>
                     <dd className="mt-1 font-mono text-sm font-bold text-emerald-300">
                       {chainState.vesting.formattedWithdrawable} {selected.tokenSymbol}
                     </dd>
@@ -677,37 +693,50 @@ export default function CreatorVaultsWorkspace({
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
-                      aria-label={`Fund amount in ${selected.tokenSymbol}`}
+                      aria-label={t('contracts.vaultFundAmtAria', { token: selected.tokenSymbol })}
                       value={fundAmount}
                       onChange={(e) => setFundAmount(e.target.value)}
-                      placeholder={`Amount (${selected.tokenSymbol})`}
+                      placeholder={t('contracts.vaultAmtPlaceholder', { token: selected.tokenSymbol })}
                       className="w-36 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-xs text-white"
                     />
                     <button
                       type="button"
                       disabled={busy !== null || !fundAmount.trim()}
-                      onClick={() => void handleEncodedAction('fund', { action: 'fund', amount: fundAmount }, `Fund ${fundAmount} ${selected.tokenSymbol}`)}
+                      onClick={() =>
+                        void handleEncodedAction(
+                          'fund',
+                          { action: 'fund', amount: fundAmount },
+                          t('contracts.vaultFundLabel', { amount: fundAmount, token: selected.tokenSymbol }),
+                        )
+                      }
                       className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                     >
-                      Fund Stream
+                      {t('contracts.vaultFundStream')}
                     </button>
                   </div>
                   <button
                     type="button"
                     disabled={busy !== null || chainState.vesting.withdrawableWei === '0'}
-                    onClick={() => void handleDirectCall('withdraw', chainState.vesting!.withdrawCalldata, 'Withdraw Vested Funds')}
+                    onClick={() =>
+                      void handleDirectCall('withdraw', chainState.vesting!.withdrawCalldata, t('contracts.vaultWithdrawLabel'))
+                    }
                     className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    Withdraw {chainState.vesting.formattedWithdrawable} {selected.tokenSymbol}
+                    {t('contracts.vaultWithdrawBtn', {
+                      amount: chainState.vesting.formattedWithdrawable,
+                      token: selected.tokenSymbol,
+                    })}
                   </button>
                   {Boolean(selected.config.cancelable) && !chainState.vesting.canceled && (
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void handleDirectCall('cancel', chainState.vesting!.cancelCalldata, 'Cancel Retainer')}
+                      onClick={() =>
+                        void handleDirectCall('cancel', chainState.vesting!.cancelCalldata, t('contracts.vaultCancelLabel'))
+                      }
                       className="rounded-lg border border-red-800 bg-red-950/50 px-3 py-1.5 text-xs text-red-200 hover:bg-red-900/50 disabled:opacity-50"
                     >
-                      Cancel Retainer (Payer Only)
+                      {t('contracts.vaultCancelBtn')}
                     </button>
                   )}
                 </div>
@@ -718,15 +747,17 @@ export default function CreatorVaultsWorkspace({
             {chainState.autoSwap && (
               <section className="rounded-2xl border border-emerald-900/70 bg-gray-900/70 p-6 space-y-4">
                 <div>
-                  <h3 className="text-base font-semibold text-white">Waiting Balances → Auto-Swap to {selected.tokenSymbol}</h3>
+                  <h3 className="text-base font-semibold text-white">
+                    {t('contracts.vaultSwapWaitingTitle', { token: selected.tokenSymbol })}
+                  </h3>
                   <p className="text-xs text-gray-400">
-                    Swaps route through Uniswap V3 SwapRouter02 directly to immutable destination{' '}
+                    {t('contracts.vaultSwapRouting')}{' '}
                     <code className="font-mono text-emerald-300">{String(selected.config.recipient)}</code>.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
                   <label htmlFor="swap-min-out" className="text-gray-300">
-                    Minimum {selected.tokenSymbol} out (slippage protection):
+                    {t('contracts.vaultSwapMinOut', { token: selected.tokenSymbol })}
                   </label>
                   <input
                     id="swap-min-out"
@@ -748,10 +779,16 @@ export default function CreatorVaultsWorkspace({
                           <button
                             type="button"
                             disabled={busy !== null}
-                            onClick={() => void handleDirectCall(`fwd:${b.address}`, b.forwardCalldata!, `Forward ${b.symbol}`)}
+                            onClick={() =>
+                              void handleDirectCall(
+                                `fwd:${b.address}`,
+                                b.forwardCalldata!,
+                                t('contracts.vaultForwardLabel', { symbol: b.symbol }),
+                              )
+                            }
                             className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                           >
-                            Forward {b.symbol}
+                            {t('contracts.vaultForwardLabel', { symbol: b.symbol })}
                           </button>
                         )}
                         {!b.isTarget && b.balanceWei !== '0' && (
@@ -762,22 +799,28 @@ export default function CreatorVaultsWorkspace({
                               void handleEncodedAction(
                                 `swap:${b.address}`,
                                 { action: 'swapAndForward', inputToken: b.address, poolFee: 0, minAmountOut: swapMinOut },
-                                `Swap ${b.symbol} → ${selected.tokenSymbol}`,
+                                t('contracts.vaultSwapActionLabel', { from: b.symbol, to: selected.tokenSymbol }),
                               )
                             }
                             className="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                           >
-                            Swap to {selected.tokenSymbol}
+                            {t('contracts.vaultSwapToBtn', { token: selected.tokenSymbol })}
                           </button>
                         )}
                         {b.balanceWei !== '0' && (
                           <button
                             type="button"
                             disabled={busy !== null}
-                            onClick={() => void handleDirectCall(`res:${b.address}`, b.rescueCalldata, `Rescue ${b.symbol}`)}
+                            onClick={() =>
+                              void handleDirectCall(
+                                `res:${b.address}`,
+                                b.rescueCalldata,
+                                t('contracts.vaultRescueLabel', { symbol: b.symbol }),
+                              )
+                            }
                             className="rounded-lg border border-gray-700 bg-gray-800 px-2.5 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                           >
-                            Rescue (Recipient)
+                            {t('contracts.vaultRescueBtn')}
                           </button>
                         )}
                       </div>
@@ -792,45 +835,56 @@ export default function CreatorVaultsWorkspace({
               <section className="rounded-2xl border border-purple-900/70 bg-gray-900/70 p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-semibold text-white">Pre-Funded Prize Pool Vault</h3>
+                    <h3 className="text-base font-semibold text-white">{t('contracts.vaultPrizeVaultTitle')}</h3>
                     <p className="text-xs text-gray-400">
-                      Funder refund lock active until{' '}
+                      {t('contracts.vaultPrizeLockPrefix')}{' '}
                       <strong className="text-purple-200">
                         {new Date(chainState.prizePool.refundAfter * 1000).toLocaleString()}
                       </strong>
-                      . Funder cannot reclaim unallocated funds before this deadline; the named organizer wallet awards winners (use a Safe multisig for trust-minimized competitions).
+                      {t('contracts.vaultPrizeLockSuffix')}
                     </p>
                   </div>
                   <span className="rounded-full border border-emerald-700 bg-emerald-950/70 px-3 py-1 font-mono text-xs font-bold text-emerald-300">
-                    Locked: {chainState.prizePool.formattedPrizeBalance} {selected.tokenSymbol}
+                    {t('contracts.vaultLockedAmt', {
+                      amount: chainState.prizePool.formattedPrizeBalance,
+                      token: selected.tokenSymbol,
+                    })}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
-                    aria-label={`Fund prize pool in ${selected.tokenSymbol}`}
+                    aria-label={t('contracts.vaultPrizeFundAria', { token: selected.tokenSymbol })}
                     value={fundAmount}
                     onChange={(e) => setFundAmount(e.target.value)}
-                    placeholder={`Deposit (${selected.tokenSymbol})`}
+                    placeholder={t('contracts.vaultDepositPlaceholder', { token: selected.tokenSymbol })}
                     className="w-40 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-xs text-white"
                   />
                   <button
                     type="button"
                     disabled={busy !== null || !fundAmount.trim()}
-                    onClick={() => void handleEncodedAction('fund', { action: 'fund', amount: fundAmount }, `Deposit ${fundAmount} ${selected.tokenSymbol}`)}
+                    onClick={() =>
+                      void handleEncodedAction(
+                        'fund',
+                        { action: 'fund', amount: fundAmount },
+                        t('contracts.vaultDepositLabel', { amount: fundAmount, token: selected.tokenSymbol }),
+                      )
+                    }
                     className="rounded-lg bg-purple-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
                   >
-                    Fund Prize Pool
+                    {t('contracts.vaultFundPrizePool')}
                   </button>
                   {chainState.prizePool.refundUnlocked && chainState.prizePool.prizeBalanceWei !== '0' && (
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void handleDirectCall('refund', chainState.prizePool!.refundCalldata, 'Refund Unclaimed Prizes')}
+                      onClick={() =>
+                        void handleDirectCall('refund', chainState.prizePool!.refundCalldata, t('contracts.vaultRefundUnclaimedLabel'))
+                      }
                       className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
                     >
-                      Refund Unclaimed (Funder)
+                      {t('contracts.vaultRefundUnclaimedBtn')}
                     </button>
                   )}
                 </div>
@@ -839,36 +893,36 @@ export default function CreatorVaultsWorkspace({
                 <div className="rounded-xl border border-purple-900/50 bg-gray-950/70 p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold uppercase tracking-wide text-purple-300">
-                      Award Winners (Organizer Only · 1 Tx)
+                      {t('contracts.vaultAwardWinnersTitle')}
                     </p>
                     <button
                       type="button"
                       onClick={() => setWinnerRows((p) => [...p, { key: `w-${Date.now()}`, address: '', amount: '' }])}
                       className="text-xs text-purple-300 hover:text-white"
                     >
-                      + Add Winner
+                      {t('contracts.vaultAddWinner')}
                     </button>
                   </div>
                   {winnerRows.map((w, idx) => (
                     <div key={w.key} className="grid gap-2 sm:grid-cols-[1fr,140px]">
                       <input
                         type="text"
-                        aria-label={`Winner ${idx + 1} wallet address`}
+                        aria-label={t('contracts.vaultWinnerAddrAria', { n: String(idx + 1) })}
                         value={w.address}
                         onChange={(e) =>
                           setWinnerRows((p) => p.map((x) => (x.key === w.key ? { ...x, address: e.target.value } : x)))
                         }
-                        placeholder={`Winner #${idx + 1} (0x…)`}
+                        placeholder={t('contracts.vaultWinnerAddrPlaceholder', { n: String(idx + 1) })}
                         className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 font-mono text-xs text-white"
                       />
                       <input
                         type="text"
-                        aria-label={`Winner ${idx + 1} prize amount`}
+                        aria-label={t('contracts.vaultWinnerAmtAria', { n: String(idx + 1) })}
                         value={w.amount}
                         onChange={(e) =>
                           setWinnerRows((p) => p.map((x) => (x.key === w.key ? { ...x, amount: e.target.value } : x)))
                         }
-                        placeholder={`Amount (${selected.tokenSymbol})`}
+                        placeholder={t('contracts.vaultAmtPlaceholder', { token: selected.tokenSymbol })}
                         className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 font-mono text-xs text-white"
                       />
                     </div>
@@ -883,12 +937,12 @@ export default function CreatorVaultsWorkspace({
                           action: 'awardWinners',
                           winners: winnerRows.filter((w) => w.address.trim() && w.amount.trim()),
                         },
-                        'Award Winners',
+                        t('contracts.vaultAwardWinnersLabel'),
                       )
                     }
                     className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    Pay Winners On-Chain
+                    {t('contracts.vaultPayWinnersBtn')}
                   </button>
                 </div>
               </section>
@@ -899,21 +953,24 @@ export default function CreatorVaultsWorkspace({
               <section className="rounded-2xl border border-amber-900/70 bg-gray-900/70 p-6 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-semibold text-white">Commission Milestones</h3>
+                    <h3 className="text-base font-semibold text-white">{t('contracts.vaultMilestonesTitle')}</h3>
                     <p className="text-xs text-gray-400">
-                      Locked: <strong className="text-white">{chainState.milestoneEscrow.formattedEscrowBalance}</strong> / Budget:{' '}
-                      <strong className="text-white">{chainState.milestoneEscrow.formattedTotalBudget}</strong> {selected.tokenSymbol} · Released:{' '}
+                      {t('contracts.vaultMilestonesLocked')}{' '}
+                      <strong className="text-white">{chainState.milestoneEscrow.formattedEscrowBalance}</strong>{' '}
+                      {t('contracts.vaultMilestonesBudget')}{' '}
+                      <strong className="text-white">{chainState.milestoneEscrow.formattedTotalBudget}</strong> {selected.tokenSymbol}{' '}
+                      {t('contracts.vaultMilestonesReleased')}{' '}
                       <strong className="text-emerald-300">{chainState.milestoneEscrow.formattedTotalReleased}</strong> {selected.tokenSymbol}
                     </p>
                   </div>
                   {chainState.milestoneEscrow.disputed && (
                     <span className="rounded-full border border-red-700 bg-red-950/70 px-3 py-1 text-xs font-semibold text-red-200">
-                      Disputed · Awaiting Arbiter
+                      {t('contracts.vaultDisputedBadge')}
                     </span>
                   )}
                   {chainState.milestoneEscrow.resolved && (
                     <span className="rounded-full border border-emerald-700 bg-emerald-950/70 px-3 py-1 text-xs font-semibold text-emerald-300">
-                      Resolved
+                      {t('contracts.vaultResolvedBadge')}
                     </span>
                   )}
                 </div>
@@ -921,38 +978,48 @@ export default function CreatorVaultsWorkspace({
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     type="text"
-                    aria-label={`Fund escrow amount in ${selected.tokenSymbol}`}
+                    aria-label={t('contracts.vaultEscrowFundAria', { token: selected.tokenSymbol })}
                     value={fundAmount}
                     onChange={(e) => setFundAmount(e.target.value)}
-                    placeholder={`Fund (${selected.tokenSymbol})`}
+                    placeholder={t('contracts.vaultFundPlaceholder', { token: selected.tokenSymbol })}
                     className="w-40 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-xs text-white"
                   />
                   <button
                     type="button"
                     disabled={busy !== null || !fundAmount.trim()}
-                    onClick={() => void handleEncodedAction('fund', { action: 'fund', amount: fundAmount }, `Fund Escrow ${fundAmount} ${selected.tokenSymbol}`)}
+                    onClick={() =>
+                      void handleEncodedAction(
+                        'fund',
+                        { action: 'fund', amount: fundAmount },
+                        t('contracts.vaultFundEscrowLabel', { amount: fundAmount, token: selected.tokenSymbol }),
+                      )
+                    }
                     className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                   >
-                    Fund Escrow
+                    {t('contracts.vaultFundEscrowBtn')}
                   </button>
                   {!chainState.milestoneEscrow.resolved && (
                     <>
                       <button
                         type="button"
                         disabled={busy !== null}
-                        onClick={() => void handleDirectCall('refund', chainState.milestoneEscrow!.refundCalldata, 'Provider Voluntary Refund')}
+                        onClick={() =>
+                          void handleDirectCall('refund', chainState.milestoneEscrow!.refundCalldata, t('contracts.vaultVoluntaryRefundLabel'))
+                        }
                         className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
                       >
-                        Refund Client (Provider)
+                        {t('contracts.vaultRefundClientBtn')}
                       </button>
                       {Boolean(selected.config.arbiter) && !chainState.milestoneEscrow.disputed && (
                         <button
                           type="button"
                           disabled={busy !== null}
-                          onClick={() => void handleDirectCall('dispute', chainState.milestoneEscrow!.raiseDisputeCalldata, 'Raise Dispute')}
+                          onClick={() =>
+                            void handleDirectCall('dispute', chainState.milestoneEscrow!.raiseDisputeCalldata, t('contracts.vaultRaiseDispute'))
+                          }
                           className="rounded-lg border border-red-900 bg-red-950/50 px-3 py-1.5 text-xs text-red-200 hover:bg-red-900/50"
                         >
-                          Raise Dispute
+                          {t('contracts.vaultRaiseDispute')}
                         </button>
                       )}
                     </>
@@ -971,16 +1038,22 @@ export default function CreatorVaultsWorkspace({
                       </div>
                       {m.released ? (
                         <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                          Released ✓
+                          {t('contracts.vaultReleasedCheck')}
                         </span>
                       ) : (
                         <button
                           type="button"
                           disabled={busy !== null || chainState.milestoneEscrow!.disputed || chainState.milestoneEscrow!.resolved}
-                          onClick={() => void handleDirectCall(`rel:${m.index}`, m.releaseCalldata, `Release Milestone #${m.index + 1}`)}
+                          onClick={() =>
+                            void handleDirectCall(
+                              `rel:${m.index}`,
+                              m.releaseCalldata,
+                              t('contracts.vaultReleaseMilestoneLabel', { n: String(m.index + 1) }),
+                            )
+                          }
                           className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
                         >
-                          Release to Creator (Client)
+                          {t('contracts.vaultReleaseToCreator')}
                         </button>
                       )}
                     </div>
@@ -990,23 +1063,26 @@ export default function CreatorVaultsWorkspace({
                 {chainState.milestoneEscrow.disputed && Boolean(selected.config.arbiter) && (
                   <div className="rounded-xl border border-red-900/60 bg-red-950/20 p-4 space-y-3 text-xs">
                     <p className="font-semibold text-red-200">
-                      Arbiter Dispute Resolution (must sum to exact locked balance: {chainState.milestoneEscrow.formattedEscrowBalance} {selected.tokenSymbol})
+                      {t('contracts.vaultArbiterTitle', {
+                        amount: chainState.milestoneEscrow.formattedEscrowBalance,
+                        token: selected.tokenSymbol,
+                      })}
                     </p>
                     <div className="grid gap-2 sm:grid-cols-2">
                       <input
                         type="text"
-                        aria-label="Arbiter payout to creator"
+                        aria-label={t('contracts.vaultArbiterCreatorAria')}
                         value={resolveProviderAmt}
                         onChange={(e) => setResolveProviderAmt(e.target.value)}
-                        placeholder={`Amount to Creator (${selected.tokenSymbol})`}
+                        placeholder={t('contracts.vaultArbiterCreatorPlaceholder', { token: selected.tokenSymbol })}
                         className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 font-mono text-white"
                       />
                       <input
                         type="text"
-                        aria-label="Arbiter refund to client"
+                        aria-label={t('contracts.vaultArbiterClientAria')}
                         value={resolveClientAmt}
                         onChange={(e) => setResolveClientAmt(e.target.value)}
-                        placeholder={`Amount to Client (${selected.tokenSymbol})`}
+                        placeholder={t('contracts.vaultArbiterClientPlaceholder', { token: selected.tokenSymbol })}
                         className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 font-mono text-white"
                       />
                     </div>
@@ -1017,12 +1093,12 @@ export default function CreatorVaultsWorkspace({
                         void handleEncodedAction(
                           'resolve',
                           { action: 'resolveDispute', providerAmount: resolveProviderAmt || '0', clientAmount: resolveClientAmt || '0' },
-                          'Resolve Dispute',
+                          t('contracts.vaultResolveDisputeLabel'),
                         )
                       }
                       className="rounded-lg bg-amber-600 px-3.5 py-1.5 font-semibold text-white hover:bg-amber-500"
                     >
-                      Execute Arbiter Ruling
+                      {t('contracts.vaultExecuteRuling')}
                     </button>
                   </div>
                 )}
@@ -1036,21 +1112,22 @@ export default function CreatorVaultsWorkspace({
 
   // ── Creation Wizard Modal/Form ───────────────────────────────────────────
   if (createKind) {
+    const kindTitle = t(KIND_META_KEYS[createKind].titleKey)
     return (
       <form onSubmit={handleCreateVault} className="rounded-2xl border border-gray-800 bg-gray-900/80 p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-cyan-300">
-              {KIND_META[createKind].badge}
+              {t(KIND_META_KEYS[createKind].badgeKey)}
             </p>
-            <h2 className="text-xl font-bold text-white">New {KIND_META[createKind].title}</h2>
+            <h2 className="text-xl font-bold text-white">{t('contracts.vaultNewTitle', { kind: kindTitle })}</h2>
           </div>
           <button
             type="button"
             onClick={() => setCreateKind(null)}
             className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
           >
-            Cancel
+            {t('contracts.cancel')}
           </button>
         </div>
 
@@ -1063,7 +1140,7 @@ export default function CreatorVaultsWorkspace({
         <div className="grid gap-4 sm:grid-cols-2 text-xs">
           <div>
             <label htmlFor="vault-name" className="block font-semibold text-gray-300">
-              Contract Name
+              {t('contracts.vaultContractName')}
             </label>
             <input
               id="vault-name"
@@ -1071,13 +1148,13 @@ export default function CreatorVaultsWorkspace({
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder={`e.g. ${KIND_META[createKind].title}`}
+              placeholder={t('contracts.vaultContractNamePlaceholder', { kind: kindTitle })}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
             />
           </div>
           <div>
             <label htmlFor="vault-chain" className="block font-semibold text-gray-300">
-              Network
+              {t('contracts.vaultNetwork')}
             </label>
             <select
               id="vault-chain"
@@ -1097,20 +1174,20 @@ export default function CreatorVaultsWorkspace({
         <div className="grid gap-4 sm:grid-cols-2 text-xs">
           <div>
             <label htmlFor="vault-desc" className="block font-semibold text-gray-300">
-              Description (optional)
+              {t('contracts.vaultDescOptional')}
             </label>
             <input
               id="vault-desc"
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Terms, deliverable summary, or event details"
+              placeholder={t('contracts.vaultDescPlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
             />
           </div>
           <div>
             <label htmlFor="vault-token" className="block font-semibold text-gray-300">
-              {createKind === 'auto_swap' ? 'Target Payout Token' : 'Token'}
+              {createKind === 'auto_swap' ? t('contracts.vaultTargetPayoutToken') : t('contracts.vaultToken')}
             </label>
             <select
               id="vault-token"
@@ -1120,9 +1197,9 @@ export default function CreatorVaultsWorkspace({
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white disabled:opacity-70"
             >
               {(selectedChainCfg?.tokens ?? [{ symbol: 'USDC', name: 'USD Coin' }, { symbol: 'MANA', name: 'Decentraland MANA' }]).map(
-                (t) => (
-                  <option key={t.symbol} value={t.symbol}>
-                    {t.symbol} — {t.name}
+                (tok) => (
+                  <option key={tok.symbol} value={tok.symbol}>
+                    {tok.symbol} — {tok.name}
                   </option>
                 ),
               )}
@@ -1136,7 +1213,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="vest-payer" className="block font-semibold text-gray-300">
-                  Payer Wallet (0x…, .dcl.eth, or .eth)
+                  {t('contracts.vaultPayerWallet')}
                 </label>
                 <input
                   id="vest-payer"
@@ -1144,13 +1221,13 @@ export default function CreatorVaultsWorkspace({
                   required
                   value={payerInput}
                   onChange={(e) => setPayerInput(e.target.value)}
-                  placeholder="0x… or studio.eth"
+                  placeholder={t('contracts.vaultPayerPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
               <div>
                 <label htmlFor="vest-benef" className="block font-semibold text-gray-300">
-                  Recipient / Team Member Wallet
+                  {t('contracts.vaultBeneficiaryWallet')}
                 </label>
                 <input
                   id="vest-benef"
@@ -1158,7 +1235,7 @@ export default function CreatorVaultsWorkspace({
                   required
                   value={beneficiaryInput}
                   onChange={(e) => setBeneficiaryInput(e.target.value)}
-                  placeholder="0x… or dj.dcl.eth"
+                  placeholder={t('contracts.vaultBeneficiaryPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
@@ -1166,7 +1243,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="vest-days" className="block font-semibold text-gray-300">
-                  Duration (Days)
+                  {t('contracts.vaultDurationDays')}
                 </label>
                 <input
                   id="vest-days"
@@ -1180,7 +1257,7 @@ export default function CreatorVaultsWorkspace({
               </div>
               <div>
                 <label htmlFor="vest-cliff" className="block font-semibold text-gray-300">
-                  Cliff (Days, optional)
+                  {t('contracts.vaultCliffDays')}
                 </label>
                 <input
                   id="vest-cliff"
@@ -1194,7 +1271,7 @@ export default function CreatorVaultsWorkspace({
               </div>
               <div>
                 <label htmlFor="vest-target" className="block font-semibold text-gray-300">
-                  Planned Total ({token})
+                  {t('contracts.vaultPlannedTotal', { token })}
                 </label>
                 <input
                   id="vest-target"
@@ -1213,7 +1290,8 @@ export default function CreatorVaultsWorkspace({
                 className="mt-0.5 rounded border-gray-600 bg-gray-900"
               />
               <span>
-                <strong>Cancelable Streaming Retainer:</strong> Payer can stop the stream anytime — accrued funds up to that second go to the recipient, and unvested funds return to the payer. Uncheck for an <strong>immutable vesting lock</strong>.
+                <strong>{t('contracts.vaultCancelableStrong')}</strong> {t('contracts.vaultCancelable1')}{' '}
+                <strong>{t('contracts.vaultCancelable2')}</strong>.
               </span>
             </label>
           </div>
@@ -1223,7 +1301,7 @@ export default function CreatorVaultsWorkspace({
           <div className="space-y-4 rounded-xl border border-emerald-900/60 bg-emerald-950/10 p-4 text-xs">
             <div>
               <label htmlFor="swap-recipient" className="block font-semibold text-gray-300">
-                Immutable USDC Destination (Wallet OR Existing Split/Waterfall Address)
+                {t('contracts.vaultSwapDestLabel')}
               </label>
               <input
                 id="swap-recipient"
@@ -1231,7 +1309,7 @@ export default function CreatorVaultsWorkspace({
                 required
                 value={swapRecipientInput}
                 onChange={(e) => setSwapRecipientInput(e.target.value)}
-                placeholder="0x… or name.dcl.eth or pick one of your Splits below"
+                placeholder={t('contracts.vaultSwapDestPlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
               />
               {deployedSplits.length > 0 && (
@@ -1243,7 +1321,7 @@ export default function CreatorVaultsWorkspace({
                       onClick={() => setSwapRecipientInput(s.primaryAddress!)}
                       className="rounded-md border border-emerald-800 bg-emerald-950/50 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-900/50"
                     >
-                      Use Split: {s.name}
+                      {t('contracts.vaultUseSplit', { name: s.name })}
                     </button>
                   ))}
                 </div>
@@ -1251,7 +1329,7 @@ export default function CreatorVaultsWorkspace({
             </div>
             <div>
               <label htmlFor="swap-fee" className="block font-semibold text-gray-300">
-                Default Uniswap V3 Pool Fee Tier
+                {t('contracts.vaultPoolFeeLabel')}
               </label>
               <select
                 id="swap-fee"
@@ -1259,9 +1337,9 @@ export default function CreatorVaultsWorkspace({
                 onChange={(e) => setPoolFee(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
               >
-                <option value="3000">0.30% (Standard — MANA/USDC, POL/USDC)</option>
-                <option value="500">0.05% (High-liquidity — WETH/USDC)</option>
-                <option value="10000">1.00% (Exotic pairs)</option>
+                <option value="3000">{t('contracts.vaultPoolFee3000')}</option>
+                <option value="500">{t('contracts.vaultPoolFee500')}</option>
+                <option value="10000">{t('contracts.vaultPoolFee10000')}</option>
               </select>
             </div>
           </div>
@@ -1272,7 +1350,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="prize-org" className="block font-semibold text-gray-300">
-                  Event Organizer Wallet (awards winners)
+                  {t('contracts.vaultPrizeOrgLabel')}
                 </label>
                 <input
                   id="prize-org"
@@ -1280,20 +1358,20 @@ export default function CreatorVaultsWorkspace({
                   required
                   value={organizerInput}
                   onChange={(e) => setOrganizerInput(e.target.value)}
-                  placeholder="0x… or host.dcl.eth"
+                  placeholder={t('contracts.vaultPrizeOrgPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
               <div>
                 <label htmlFor="prize-funder" className="block font-semibold text-gray-300">
-                  Sponsor / Funder Wallet (optional, defaults to Organizer)
+                  {t('contracts.vaultPrizeFunderLabel')}
                 </label>
                 <input
                   id="prize-funder"
                   type="text"
                   value={funderInput}
                   onChange={(e) => setFunderInput(e.target.value)}
-                  placeholder="Leave blank if same as Organizer"
+                  placeholder={t('contracts.vaultPrizeFunderPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
@@ -1301,7 +1379,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="prize-lock" className="block font-semibold text-gray-300">
-                  Funder Refund Lock (Days)
+                  {t('contracts.vaultPrizeLockLabel')}
                 </label>
                 <input
                   id="prize-lock"
@@ -1315,7 +1393,7 @@ export default function CreatorVaultsWorkspace({
               </div>
               <div>
                 <label htmlFor="prize-total" className="block font-semibold text-gray-300">
-                  Target Prize Pool ({token})
+                  {t('contracts.vaultPrizeTotalLabel', { token })}
                 </label>
                 <input
                   id="prize-total"
@@ -1327,28 +1405,28 @@ export default function CreatorVaultsWorkspace({
               </div>
               <div>
                 <label htmlFor="prize-event" className="block font-semibold text-gray-300">
-                  Event Name (shown on public proof)
+                  {t('contracts.vaultPrizeEventLabel')}
                 </label>
                 <input
                   id="prize-event"
                   type="text"
                   value={eventTitle}
                   onChange={(e) => setEventTitle(e.target.value)}
-                  placeholder="e.g. Virvi Build Jam"
+                  placeholder={t('contracts.vaultPrizeEventPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
             </div>
             <div>
               <label htmlFor="prize-event-id" className="block font-semibold text-gray-300">
-                Link to Virvi Event ID (optional UUID)
+                {t('contracts.vaultPrizeEventIdLabel')}
               </label>
               <input
                 id="prize-event-id"
                 type="text"
                 value={linkedEventId}
                 onChange={(e) => setLinkedEventId(e.target.value)}
-                placeholder="Optional Virvi event UUID"
+                placeholder={t('contracts.vaultPrizeEventIdPlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white"
               />
             </div>
@@ -1360,7 +1438,7 @@ export default function CreatorVaultsWorkspace({
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor="esc-client" className="block font-semibold text-gray-300">
-                  Client / Brand Wallet
+                  {t('contracts.vaultClientWallet')}
                 </label>
                 <input
                   id="esc-client"
@@ -1368,13 +1446,13 @@ export default function CreatorVaultsWorkspace({
                   required
                   value={clientInput}
                   onChange={(e) => setClientInput(e.target.value)}
-                  placeholder="0x… or brand.eth"
+                  placeholder={t('contracts.vaultClientPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
               <div>
                 <label htmlFor="esc-provider" className="block font-semibold text-gray-300">
-                  Creator / Builder Wallet
+                  {t('contracts.vaultCreatorWallet')}
                 </label>
                 <input
                   id="esc-provider"
@@ -1382,20 +1460,20 @@ export default function CreatorVaultsWorkspace({
                   required
                   value={providerInput}
                   onChange={(e) => setProviderInput(e.target.value)}
-                  placeholder="0x… or artist.dcl.eth"
+                  placeholder={t('contracts.vaultCreatorPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
               <div>
                 <label htmlFor="esc-arbiter" className="block font-semibold text-gray-300">
-                  Neutral Arbiter Wallet (optional)
+                  {t('contracts.vaultArbiterWallet')}
                 </label>
                 <input
                   id="esc-arbiter"
                   type="text"
                   value={arbiterInput}
                   onChange={(e) => setArbiterInput(e.target.value)}
-                  placeholder="Optional dispute arbiter 0x…"
+                  placeholder={t('contracts.vaultArbiterPlaceholder')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
                 />
               </div>
@@ -1403,37 +1481,42 @@ export default function CreatorVaultsWorkspace({
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-amber-200">Ordered Milestones ({milestones.length})</span>
+                <span className="font-semibold text-amber-200">
+                  {t('contracts.vaultOrderedMilestones', { count: String(milestones.length) })}
+                </span>
                 <button
                   type="button"
                   onClick={() =>
-                    setMilestones((p) => [...p, { key: `m-${Date.now()}`, title: `Milestone #${p.length + 1}`, amount: '' }])
+                    setMilestones((p) => [
+                      ...p,
+                      { key: `m-${Date.now()}`, title: t('contracts.vaultMilestoneN', { n: String(p.length + 1) }), amount: '' },
+                    ])
                   }
                   className="inline-flex items-center gap-1 text-amber-300 hover:text-white"
                 >
-                  <PlusIcon size={12} /> Add Milestone
+                  <PlusIcon size={12} /> {t('contracts.vaultAddMilestone')}
                 </button>
               </div>
               {milestones.map((m, idx) => (
                 <div key={m.key} className="grid gap-2 sm:grid-cols-[1fr,140px,auto]">
                   <input
                     type="text"
-                    aria-label={`Milestone ${idx + 1} title`}
+                    aria-label={t('contracts.vaultMilestoneTitleAria', { n: String(idx + 1) })}
                     value={m.title}
                     onChange={(e) =>
                       setMilestones((p) => p.map((x) => (x.key === m.key ? { ...x, title: e.target.value } : x)))
                     }
-                    placeholder={`Milestone #${idx + 1} deliverable`}
+                    placeholder={t('contracts.vaultMilestoneTitlePlaceholder', { n: String(idx + 1) })}
                     className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-white"
                   />
                   <input
                     type="text"
-                    aria-label={`Milestone ${idx + 1} amount in ${token}`}
+                    aria-label={t('contracts.vaultMilestoneAmtAria', { n: String(idx + 1), token })}
                     value={m.amount}
                     onChange={(e) =>
                       setMilestones((p) => p.map((x) => (x.key === m.key ? { ...x, amount: e.target.value } : x)))
                     }
-                    placeholder={`Amount (${token})`}
+                    placeholder={t('contracts.vaultAmtPlaceholder', { token })}
                     className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-white"
                   />
                   <button
@@ -1442,7 +1525,7 @@ export default function CreatorVaultsWorkspace({
                     onClick={() => setMilestones((p) => p.filter((x) => x.key !== m.key))}
                     className="rounded-lg border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-gray-400 hover:text-red-300 disabled:opacity-40"
                   >
-                    Remove
+                    {t('contracts.remove')}
                   </button>
                 </div>
               ))}
@@ -1456,7 +1539,7 @@ export default function CreatorVaultsWorkspace({
             disabled={busy === 'create'}
             className="rounded-lg bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
-            {busy === 'create' ? 'Preparing Bytecode…' : 'Continue to Deploy →'}
+            {busy === 'create' ? t('contracts.vaultPreparingBytecode') : t('contracts.vaultContinueDeploy')}
           </button>
         </div>
       </form>
@@ -1481,11 +1564,11 @@ export default function CreatorVaultsWorkspace({
 
       <section aria-labelledby="vault-templates-heading">
         <h2 id="vault-templates-heading" className="text-sm font-semibold uppercase tracking-wide text-gray-400">
-          Non-Custodial Vault &amp; Escrow Templates ($0 Virvi Fee)
+          {t('contracts.vaultTemplatesHeading')}
         </h2>
         <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {(['vesting', 'auto_swap', 'prize_pool', 'milestone_escrow'] as const).map((k) => {
-            const meta = KIND_META[k]
+            const meta = KIND_META_KEYS[k]
             return (
               <div
                 key={k}
@@ -1497,18 +1580,18 @@ export default function CreatorVaultsWorkspace({
                       {k === 'prize_pool' ? <ShieldIcon size={18} /> : <ContractsIcon size={18} />}
                     </span>
                     <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      {meta.badge}
+                      {t(meta.badgeKey)}
                     </span>
                   </div>
-                  <h3 className="mt-3 text-base font-semibold text-white">{meta.title}</h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">{meta.summary}</p>
+                  <h3 className="mt-3 text-base font-semibold text-white">{t(meta.titleKey)}</h3>
+                  <p className="mt-1.5 text-xs leading-relaxed text-gray-400">{t(meta.summaryKey)}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setCreateKind(k)}
                   className="mt-4 w-full rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                 >
-                  {meta.cta}
+                  {t(meta.ctaKey)}
                 </button>
               </div>
             )
@@ -1519,13 +1602,13 @@ export default function CreatorVaultsWorkspace({
       {!hideList && (
       <section aria-labelledby="my-vaults-heading">
         <h2 id="my-vaults-heading" className="text-lg font-semibold text-white">
-          Your Vaults, Prize Pools &amp; Escrows ({allVaults.length})
+          {t('contracts.vaultYourVaultsHeading', { count: String(allVaults.length) })}
         </h2>
         {loading ? (
-          <p className="mt-3 text-xs text-gray-400">Loading vaults…</p>
+          <p className="mt-3 text-xs text-gray-400">{t('contracts.vaultLoadingVaults')}</p>
         ) : allVaults.length === 0 ? (
           <div className="mt-3 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-center text-xs text-gray-400">
-            No vaults or escrows yet. Choose any template above to deploy a zero-fee, non-custodial smart contract directly from your wallet.
+            {t('contracts.vaultEmptyVaults')}
           </div>
         ) : (
           <div className="mt-3 space-y-2.5">
@@ -1538,7 +1621,7 @@ export default function CreatorVaultsWorkspace({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-white">{v.name}</span>
                     <span className="rounded-full border border-cyan-800 bg-cyan-950/60 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
-                      {KIND_META[v.kind].title}
+                      {t(KIND_META_KEYS[v.kind].titleKey)}
                     </span>
                     <span className="rounded-full border border-gray-700 bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
                       {v.chainLabel} · {v.tokenSymbol}
@@ -1550,11 +1633,11 @@ export default function CreatorVaultsWorkspace({
                           : 'border-amber-700 bg-amber-950/70 text-amber-200'
                       }`}
                     >
-                      {v.status === 'deployed' ? 'Live On-Chain' : 'Draft'}
+                      {v.status === 'deployed' ? t('contracts.vaultStatusLive') : t('contracts.vaultStatusDraft')}
                     </span>
                   </div>
                   <p className="font-mono text-xs text-gray-400">
-                    {v.contractAddress ? v.contractAddress : 'Ready to deploy from your wallet'}
+                    {v.contractAddress ? v.contractAddress : t('contracts.vaultReadyWallet')}
                   </p>
                 </div>
                 <button
@@ -1562,7 +1645,7 @@ export default function CreatorVaultsWorkspace({
                   onClick={() => void loadVaultDetail(v.id)}
                   className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
                 >
-                  Open
+                  {t('contracts.open')}
                 </button>
               </div>
             ))}

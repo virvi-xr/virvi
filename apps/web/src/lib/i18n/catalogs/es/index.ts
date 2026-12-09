@@ -4,6 +4,7 @@ import { COMMUNITY_PUBLIC_ES_MESSAGES } from './community-public'
 import { DASHBOARD_ANALYTICS_ES_MESSAGES } from './dashboard-analytics'
 import { DASHBOARD_ASSISTANT_ES_MESSAGES } from './dashboard-assistant'
 import { DASHBOARD_BEATS_ES_MESSAGES } from './dashboard-beats'
+import { DASHBOARD_CONTRACTS_ES_MESSAGES } from './dashboard-contracts'
 import { DASHBOARD_EVENTS_ES_MESSAGES } from './dashboard-events'
 import { DASHBOARD_IDENTITY_ES_MESSAGES } from './dashboard-identity'
 import { DASHBOARD_LIBRARY_ES_MESSAGES } from './dashboard-library'
@@ -47,4 +48,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...DASHBOARD_REWARDS_ES_MESSAGES,
   ...DASHBOARD_BEATS_ES_MESSAGES,
   ...DASHBOARD_IDENTITY_ES_MESSAGES,
+  ...DASHBOARD_CONTRACTS_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>

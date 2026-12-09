@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { shortAddr, type SplitContractSummary } from '@/lib/contracts'
 import {
   PLATFORM_LABELS,
@@ -21,11 +23,11 @@ import {
 
 type SubView = 'mine' | 'public' | 'review'
 
-const PIPELINE_STEPS: Array<{ key: string; label: string }> = [
-  { key: 'submitted', label: 'Submitted' },
-  { key: 'approved', label: 'Approved' },
-  { key: 'ready_to_publish', label: 'Ready to Publish' },
-  { key: 'published', label: 'Published' },
+const PIPELINE_STEPS: Array<{ key: string; labelKey: MessageKey }> = [
+  { key: 'submitted', labelKey: 'contracts.spStepSubmitted' },
+  { key: 'approved', labelKey: 'contracts.spStepApproved' },
+  { key: 'ready_to_publish', labelKey: 'contracts.spStepReady' },
+  { key: 'published', labelKey: 'contracts.spStepPublished' },
 ]
 
 function stepRank(status: SponsorshipView['status']): number {
@@ -49,6 +51,7 @@ export default function SponsorshipsWorkspace({
 }: {
   availableContracts?: SplitContractSummary[]
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [data, setData] = useState<SponsorshipsOverviewResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -105,11 +108,11 @@ export default function SponsorshipsWorkspace({
       const res = await api.getSponsorshipsOverview()
       setData(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load project sponsorships.')
+      setError(err instanceof Error ? err.message : t('contracts.spLoadErr'))
     } finally {
       setLoading(false)
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => {
     void loadAll()
@@ -124,7 +127,7 @@ export default function SponsorshipsWorkspace({
       setResolvedWallet({ address: res.address, label: res.inputLabel || res.address })
     } catch (err) {
       setResolvedWallet(null)
-      setError(err instanceof Error ? err.message : 'Could not resolve wallet or Decentraland name.')
+      setError(err instanceof Error ? err.message : t('contracts.spResolveErr'))
     } finally {
       setResolvingWallet(false)
     }
@@ -154,7 +157,7 @@ export default function SponsorshipsWorkspace({
         publicPitch,
       })
 
-      setNotice('Sponsorship application submitted! Virvi reviewers can now see your concept and Reputation signals.')
+      setNotice(t('contracts.spSubmitSuccess'))
       setApplyOpen(false)
       setTitle('')
       setConcept('')
@@ -166,7 +169,7 @@ export default function SponsorshipsWorkspace({
       setSubView('mine')
       await loadAll()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to submit application.')
+      setError(err instanceof Error ? err.message : t('contracts.spSubmitErr'))
     } finally {
       setSubmitting(false)
     }
@@ -183,7 +186,7 @@ export default function SponsorshipsWorkspace({
       setReadyNote('')
       await loadAll()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update sponsorship.')
+      setError(err instanceof Error ? err.message : t('contracts.spUpdateErr'))
     } finally {
       setBusyId(null)
     }
@@ -228,15 +231,15 @@ export default function SponsorshipsWorkspace({
       })
       setNotice(
         reviewDecision === 'approved'
-          ? 'Sponsorship approved and Design Studio prompts & finalizations granted to the creator.'
+          ? t('contracts.spReviewApproved')
           : reviewDecision === 'declined'
-            ? 'Application declined with your note.'
-            : 'Marked as In Review.',
+            ? t('contracts.spReviewDeclined')
+            : t('contracts.spReviewInReview'),
       )
       setReviewTargetId(null)
       await loadAll()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save sponsorship review.')
+      setError(err instanceof Error ? err.message : t('contracts.spReviewErr'))
     } finally {
       setBusyId(null)
     }
@@ -267,11 +270,11 @@ export default function SponsorshipsWorkspace({
         creatorshipTransferredTxHash: publishTransferTxHash.trim() || null,
         reviewerNote: publishNote.trim() || undefined,
       })
-      setNotice('Publication details recorded and sponsorship marked as Published!')
+      setNotice(t('contracts.spPublishSuccess'))
       setPublishTargetId(null)
       await loadAll()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save publication details.')
+      setError(err instanceof Error ? err.message : t('contracts.spPublishErr'))
     } finally {
       setBusyId(null)
     }
@@ -314,7 +317,9 @@ export default function SponsorshipsWorkspace({
         )}
         {applicant.dclTrustBadgesCount > 0 && (
           <span className="rounded border border-purple-800/80 bg-purple-950/50 px-1.5 py-0.5 font-mono text-[10px] text-purple-200">
-            {applicant.dclTrustBadgesCount} DCL Badge{applicant.dclTrustBadgesCount === 1 ? '' : 's'}
+            {applicant.dclTrustBadgesCount === 1
+              ? t('contracts.spDclBadgeOne')
+              : t('contracts.spDclBadgeMany', { count: String(applicant.dclTrustBadgesCount) })}
           </span>
         )}
       </div>
@@ -342,14 +347,14 @@ export default function SponsorshipsWorkspace({
               </span>
               {sp.publicPitch && (
                 <span className="rounded-full border border-cyan-800/80 bg-cyan-950/50 px-2 py-0.5 text-[10px] font-medium text-cyan-200">
-                  Public Pitch
+                  {t('contracts.spPublicPitchBadge')}
                 </span>
               )}
             </div>
             {mode === 'admin' && renderApplicantBadge(sp.applicant)}
           </div>
           <span className="text-[11px] text-gray-500">
-            Applied {new Date(sp.createdAt).toLocaleDateString()}
+            {t('contracts.spAppliedDate', { date: new Date(sp.createdAt).toLocaleDateString() })}
           </span>
         </div>
 
@@ -368,7 +373,7 @@ export default function SponsorshipsWorkspace({
                   }`}
                 >
                   {idx < rank ? '✓ ' : ''}
-                  {st.label}
+                  {t(st.labelKey)}
                 </li>
               )
             })}
@@ -380,7 +385,7 @@ export default function SponsorshipsWorkspace({
         {/* Metadata row */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-gray-400">
           <span>
-            Payout wallet:{' '}
+            {t('contracts.spPayoutWallet')}{' '}
             <span className="font-mono text-gray-200">
               {sp.payoutInputLabel && sp.payoutInputLabel !== sp.payoutWallet
                 ? `${sp.payoutInputLabel} (${shortAddr(sp.payoutWallet)})`
@@ -392,7 +397,7 @@ export default function SponsorshipsWorkspace({
               href={`/studio/${sp.linkedDesign.id}`}
               className="text-blue-300 underline underline-offset-2 hover:text-white"
             >
-              Design Studio: {sp.linkedDesign.name}
+              {t('contracts.spDesignStudioLink', { name: sp.linkedDesign.name })}
             </Link>
           )}
           {sp.referenceUrls.map((url, idx) => {
@@ -406,7 +411,7 @@ export default function SponsorshipsWorkspace({
                 rel="noreferrer"
                 className="text-blue-300 underline underline-offset-2 hover:text-white"
               >
-                Reference {idx + 1} ↗
+                {t('contracts.spReferenceLink', { n: String(idx + 1) })}
               </a>
             )
           })}
@@ -417,59 +422,70 @@ export default function SponsorshipsWorkspace({
           <div className="rounded-xl border border-blue-900/60 bg-blue-950/20 p-4 text-xs space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-white">
-                Sponsored by {sp.sponsorName || 'Virvi'} · {termsSummaryLabel(sp)}
+                {t('contracts.spSponsoredBy', { sponsor: sp.sponsorName || 'Virvi', terms: termsSummaryLabel(sp) })}
               </span>
               {sp.termsAcceptedAt ? (
                 <span className="rounded border border-emerald-800 bg-emerald-950 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                  Terms Accepted ✓
+                  {t('contracts.spTermsAccepted')}
                 </span>
               ) : (
                 <span className="rounded border border-amber-800 bg-amber-950/60 px-2 py-0.5 text-[10px] font-medium text-amber-200">
-                  Awaiting Creator Acceptance
+                  {t('contracts.spAwaitingAcceptance')}
                 </span>
               )}
             </div>
             <div className="flex flex-wrap gap-3 text-gray-300">
-              {sp.approvedPrompts > 0 && <span>Studio Prompts: <strong className="text-white">{sp.approvedPrompts}</strong></span>}
+              {sp.approvedPrompts > 0 && (
+                <span>
+                  {t('contracts.spStudioPrompts')} <strong className="text-white">{sp.approvedPrompts}</strong>
+                </span>
+              )}
               {sp.approvedFinalizations > 0 && (
-                <span>Free Finalizations: <strong className="text-white">{sp.approvedFinalizations}</strong></span>
+                <span>
+                  {t('contracts.spFreeFinalizations')}{' '}
+                  <strong className="text-white">{sp.approvedFinalizations}</strong>
+                </span>
               )}
               {sp.coverSubmissionFee && (
                 <span>
-                  Submission Fee Covered:{' '}
+                  {t('contracts.spSubmissionFeeCovered')}{' '}
                   <strong className="text-emerald-300">
-                    Yes (~${(sp.estimatedSubmissionFeeUsdCents / 100).toFixed(0)} paid directly to Decentraland)
+                    {t('contracts.spSubmissionFeeYes', { usd: (sp.estimatedSubmissionFeeUsdCents / 100).toFixed(0) })}
                   </strong>
                 </span>
               )}
             </div>
-            {sp.reviewerNote && <p className="text-gray-300">Sponsor note: &ldquo;{sp.reviewerNote}&rdquo;</p>}
+            {sp.reviewerNote && (
+              <p className="text-gray-300">{t('contracts.spSponsorNote', { note: sp.reviewerNote })}</p>
+            )}
           </div>
         )}
 
         {!sp.termsModel && sp.reviewerNote && (
           <p className="rounded-xl border border-gray-800 bg-gray-950/60 p-3 text-xs text-gray-300">
-            Reviewer note: &ldquo;{sp.reviewerNote}&rdquo;
+            {t('contracts.spReviewerNote', { note: sp.reviewerNote })}
           </p>
         )}
 
         {sp.creatorSubmissionNote && (
           <p className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-3 text-xs text-cyan-100">
-            Creator submission note: &ldquo;{sp.creatorSubmissionNote}&rdquo;
+            {t('contracts.spCreatorNote', { note: sp.creatorSubmissionNote })}
           </p>
         )}
 
         {/* Linked On-Chain Contract & Publication Links */}
         {(sp.linkedContract || sp.publishedMarketplaceUrl || sp.publishedCollectionAddress || sp.publishTxHash) && (
           <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/15 p-3.5 text-xs space-y-1.5">
-            <p className="font-semibold text-emerald-200">On-Chain Sponsorship &amp; Publication</p>
+            <p className="font-semibold text-emerald-200">{t('contracts.spOnChainPubTitle')}</p>
             <div className="flex flex-wrap items-center gap-3">
               {sp.linkedContract && (
                 <Link
                   href={`/contracts?id=${sp.linkedContract.id}`}
                   className="font-medium text-blue-300 underline underline-offset-2 hover:text-white"
                 >
-                  Open {sp.linkedContract.kind === 'waterfall' ? 'Pay-Back Waterfall' : 'Split'} Contract ({sp.linkedContract.name}) →
+                  {sp.linkedContract.kind === 'waterfall'
+                    ? t('contracts.spOpenWaterfallContract', { name: sp.linkedContract.name })
+                    : t('contracts.spOpenSplitContract', { name: sp.linkedContract.name })}
                 </Link>
               )}
               {(() => {
@@ -481,7 +497,7 @@ export default function SponsorshipsWorkspace({
                     rel="noopener noreferrer"
                     className="font-medium text-emerald-300 underline underline-offset-2 hover:text-white"
                   >
-                    View on Marketplace ↗
+                    {t('contracts.spViewMarketplace')}
                   </a>
                 ) : null
               })()}
@@ -492,7 +508,7 @@ export default function SponsorshipsWorkspace({
                   rel="noreferrer"
                   className="font-mono text-gray-300 underline underline-offset-2 hover:text-white"
                 >
-                  Collection {shortAddr(sp.publishedCollectionAddress)} ↗
+                  {t('contracts.spCollectionLink', { addr: shortAddr(sp.publishedCollectionAddress) })}
                 </a>
               )}
               {sp.publishTxHash && (
@@ -502,7 +518,7 @@ export default function SponsorshipsWorkspace({
                   rel="noreferrer"
                   className="font-mono text-gray-300 underline underline-offset-2 hover:text-white"
                 >
-                  Submission Fee Tx ↗
+                  {t('contracts.spSubmissionFeeTx')}
                 </a>
               )}
               {sp.creatorshipTransferredTxHash && (
@@ -512,7 +528,7 @@ export default function SponsorshipsWorkspace({
                   rel="noreferrer"
                   className="font-mono text-emerald-300 underline underline-offset-2 hover:text-white"
                 >
-                  Creatorship Transferred ↗
+                  {t('contracts.spCreatorshipTransferred')}
                 </a>
               )}
             </div>
@@ -532,21 +548,21 @@ export default function SponsorshipsWorkspace({
                       sp.id,
                       { publicPitch: !sp.publicPitch },
                       !sp.publicPitch
-                        ? 'Your pitch is now listed on the public Projects Seeking Sponsors board.'
-                        : 'Your pitch is now private (visible only to you and Virvi reviewers).',
+                        ? t('contracts.spPitchPublicNotice')
+                        : t('contracts.spPitchPrivateNotice'),
                     )
                   }
                   className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  {sp.publicPitch ? 'Make Pitch Private' : 'List on Public Pitch Board'}
+                  {sp.publicPitch ? t('contracts.spMakePrivate') : t('contracts.spListPublic')}
                 </button>
                 <button
                   type="button"
                   disabled={isBusy}
-                  onClick={() => handleApplicantPatch(sp.id, { withdraw: true }, 'Application withdrawn.')}
+                  onClick={() => handleApplicantPatch(sp.id, { withdraw: true }, t('contracts.spWithdrawnNotice'))}
                   className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-400 hover:border-red-800 hover:text-red-300 disabled:opacity-50"
                 >
-                  Withdraw
+                  {t('contracts.spWithdraw')}
                 </button>
               </>
             )}
@@ -559,12 +575,12 @@ export default function SponsorshipsWorkspace({
                   handleApplicantPatch(
                     sp.id,
                     { acceptTerms: true },
-                    'Sponsorship terms accepted! Build your project in Design Studio and mark Ready to Publish when done.',
+                    t('contracts.spAcceptedNotice'),
                   )
                 }
                 className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
               >
-                Accept Sponsorship Terms
+                {t('contracts.spAcceptTerms')}
               </button>
             )}
 
@@ -574,7 +590,7 @@ export default function SponsorshipsWorkspace({
                   href={sp.studioDesignId ? `/studio/${sp.studioDesignId}` : '/studio'}
                   className="rounded-lg border border-blue-800 bg-blue-950/50 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
                 >
-                  Open in Design Studio →
+                  {t('contracts.spOpenStudio')}
                 </Link>
                 <button
                   type="button"
@@ -584,7 +600,7 @@ export default function SponsorshipsWorkspace({
                   }}
                   className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
-                  {isReadyOpen ? 'Cancel' : 'Mark Ready to Publish'}
+                  {isReadyOpen ? t('contracts.cancel') : t('contracts.spMarkReady')}
                 </button>
               </>
             )}
@@ -595,14 +611,14 @@ export default function SponsorshipsWorkspace({
         {mode === 'creator' && isReadyOpen && (
           <div className="rounded-xl border border-emerald-900/70 bg-gray-950/90 p-4 space-y-3 text-xs">
             <label htmlFor={`ready-note-${sp.id}`} className="block font-medium text-white">
-              Notes for Publishing &amp; Submission Fee Coverage (optional)
+              {t('contracts.spReadyNotesLabel')}
             </label>
             <textarea
               id={`ready-note-${sp.id}`}
               rows={2}
               value={readyNote}
               onChange={(e) => setReadyNote(e.target.value)}
-              placeholder="e.g. Desired item title, rarity, price in MANA, or Design Studio piece name"
+              placeholder={t('contracts.spReadyNotesPlaceholder')}
               className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
             />
             <button
@@ -612,12 +628,12 @@ export default function SponsorshipsWorkspace({
                 handleApplicantPatch(
                   sp.id,
                   { markReadyToPublish: true, creatorSubmissionNote: readyNote },
-                  'Marked Ready to Publish! Your sponsor has been notified to submit and cover the publishing fee.',
+                  t('contracts.spReadySuccess'),
                 )
               }
               className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
-              Confirm Ready to Publish
+              {t('contracts.spConfirmReady')}
             </button>
           </div>
         )}
@@ -631,7 +647,11 @@ export default function SponsorshipsWorkspace({
                 onClick={() => (isReviewOpen ? setReviewTargetId(null) : openReviewForm(sp))}
                 className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
               >
-                {isReviewOpen ? 'Close Review' : sp.status === 'approved' || sp.status === 'ready_to_publish' ? 'Edit Terms' : 'Review / Approve'}
+                {isReviewOpen
+                  ? t('contracts.spCloseReview')
+                  : sp.status === 'approved' || sp.status === 'ready_to_publish'
+                    ? t('contracts.spEditTerms')
+                    : t('contracts.spReviewApprove')}
               </button>
             )}
             {(sp.status === 'approved' || sp.status === 'ready_to_publish' || sp.status === 'published') && (
@@ -640,7 +660,11 @@ export default function SponsorshipsWorkspace({
                 onClick={() => (isPublishOpen ? setPublishTargetId(null) : openPublishForm(sp))}
                 className="rounded-lg border border-emerald-700 bg-emerald-950/60 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900/60"
               >
-                {isPublishOpen ? 'Close Publishing' : sp.status === 'published' ? 'Update Publication Links' : 'Publish & Cover Fee'}
+                {isPublishOpen
+                  ? t('contracts.spClosePublishing')
+                  : sp.status === 'published'
+                    ? t('contracts.spUpdatePubLinks')
+                    : t('contracts.spPublishCoverFee')}
               </button>
             )}
           </div>
@@ -655,7 +679,7 @@ export default function SponsorshipsWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor={`rev-decision-${sp.id}`} className="block text-gray-300">
-                  Decision
+                  {t('contracts.spDecisionLabel')}
                 </label>
                 <select
                   id={`rev-decision-${sp.id}`}
@@ -663,14 +687,14 @@ export default function SponsorshipsWorkspace({
                   onChange={(e) => setReviewDecision(e.target.value as 'approved' | 'in_review' | 'declined')}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
                 >
-                  <option value="approved">Approve &amp; Grant Studio Support</option>
-                  <option value="in_review">Mark In Review</option>
-                  <option value="declined">Decline</option>
+                  <option value="approved">{t('contracts.spDecisionApprove')}</option>
+                  <option value="in_review">{t('contracts.spDecisionInReview')}</option>
+                  <option value="declined">{t('contracts.spDecisionDecline')}</option>
                 </select>
               </div>
               <div>
                 <label htmlFor={`rev-sponsor-${sp.id}`} className="block text-gray-300">
-                  Sponsor Label
+                  {t('contracts.spSponsorLabel')}
                 </label>
                 <input
                   id={`rev-sponsor-${sp.id}`}
@@ -687,7 +711,7 @@ export default function SponsorshipsWorkspace({
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="sm:col-span-2">
                     <label htmlFor={`rev-terms-${sp.id}`} className="block text-gray-300">
-                      Proceeds Terms Model
+                      {t('contracts.spTermsModelLabel')}
                     </label>
                     <select
                       id={`rev-terms-${sp.id}`}
@@ -695,15 +719,15 @@ export default function SponsorshipsWorkspace({
                       onChange={(e) => setReviewTermsModel(e.target.value as SponsorshipTermsModel)}
                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
                     >
-                      <option value="grant">100% Grant (Creator keeps all proceeds)</option>
-                      <option value="recoup_then_keep">Pay-Back-Then-Keep (Recoup cost → 100% Creator)</option>
-                      <option value="recoup_then_split">Pay-Back-Then-Split (Recoup cost → Split %)</option>
+                      <option value="grant">{t('contracts.spTermsGrant')}</option>
+                      <option value="recoup_then_keep">{t('contracts.spTermsRecoupKeep')}</option>
+                      <option value="recoup_then_split">{t('contracts.spTermsRecoupSplit')}</option>
                     </select>
                   </div>
                   {reviewTermsModel !== 'grant' && (
                     <div>
                       <label htmlFor={`rev-mult-${sp.id}`} className="block text-gray-300">
-                        Recoup Target (%)
+                        {t('contracts.spRecoupTarget')}
                       </label>
                       <input
                         id={`rev-mult-${sp.id}`}
@@ -721,7 +745,7 @@ export default function SponsorshipsWorkspace({
                 {reviewTermsModel === 'recoup_then_split' && (
                   <div className="w-48">
                     <label htmlFor={`rev-share-${sp.id}`} className="block text-gray-300">
-                      Creator Share After Pay-Back (%)
+                      {t('contracts.spCreatorShareAfter')}
                     </label>
                     <input
                       id={`rev-share-${sp.id}`}
@@ -738,7 +762,9 @@ export default function SponsorshipsWorkspace({
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label htmlFor={`rev-prompts-${sp.id}`} className="block text-gray-300">
-                      Studio Prompts {sp.creditsGrantedAt ? '(already granted)' : ''}
+                      {t('contracts.spPromptsLabel', {
+                        granted: sp.creditsGrantedAt ? t('contracts.spAlreadyGranted') : '',
+                      })}
                     </label>
                     <input
                       id={`rev-prompts-${sp.id}`}
@@ -753,7 +779,9 @@ export default function SponsorshipsWorkspace({
                   </div>
                   <div>
                     <label htmlFor={`rev-fin-${sp.id}`} className="block text-gray-300">
-                      Studio Finalizations {sp.creditsGrantedAt ? '(already granted)' : ''}
+                      {t('contracts.spFinalizationsLabel', {
+                        granted: sp.creditsGrantedAt ? t('contracts.spAlreadyGranted') : '',
+                      })}
                     </label>
                     <input
                       id={`rev-fin-${sp.id}`}
@@ -768,7 +796,7 @@ export default function SponsorshipsWorkspace({
                   </div>
                   <div>
                     <label htmlFor={`rev-fee-${sp.id}`} className="block text-gray-300">
-                      Est. Submission Fee (USD)
+                      {t('contracts.spEstFeeLabel')}
                     </label>
                     <input
                       id={`rev-fee-${sp.id}`}
@@ -790,21 +818,21 @@ export default function SponsorshipsWorkspace({
                     onChange={(e) => setReviewCoverFee(e.target.checked)}
                     className="h-4 w-4 rounded border-gray-700 bg-gray-900"
                   />
-                  Cover Decentraland submission fee directly on-chain via CollectionManager (never send loose MANA)
+                  {t('contracts.spCoverFeeCheckbox')}
                 </label>
               </>
             )}
 
             <div>
               <label htmlFor={`rev-note-${sp.id}`} className="block text-gray-300">
-                Note to Creator
+                {t('contracts.spNoteToCreator')}
               </label>
               <textarea
                 id={`rev-note-${sp.id}`}
                 rows={2}
                 value={reviewNote}
                 onChange={(e) => setReviewNote(e.target.value)}
-                placeholder="Share approval details, design feedback, or next steps"
+                placeholder={t('contracts.spNotePlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white placeholder-gray-500"
               />
             </div>
@@ -815,14 +843,18 @@ export default function SponsorshipsWorkspace({
                 disabled={isBusy}
                 className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
               >
-                {isBusy ? 'Saving…' : reviewDecision === 'approved' ? 'Approve & Grant Credits' : 'Save Decision'}
+                {isBusy
+                  ? t('contracts.saving')
+                  : reviewDecision === 'approved'
+                    ? t('contracts.spApproveGrantCredits')
+                    : t('contracts.spSaveDecision')}
               </button>
               <button
                 type="button"
                 onClick={() => setReviewTargetId(null)}
                 className="rounded-lg bg-gray-800 px-3 py-1.5 text-gray-300 hover:bg-gray-700"
               >
-                Cancel
+                {t('contracts.cancel')}
               </button>
             </div>
           </form>
@@ -835,23 +867,24 @@ export default function SponsorshipsWorkspace({
             className="space-y-3 rounded-xl border border-emerald-900/70 bg-gray-950/90 p-4 text-xs"
           >
             <div className="rounded-lg border border-gray-800 bg-gray-900/80 p-3 space-y-1 text-gray-300">
-              <p className="font-semibold text-emerald-200">Direct Submission Fee Checklist (Zero Loose MANA)</p>
+              <p className="font-semibold text-emerald-200">{t('contracts.spChecklistTitle')}</p>
               <p>
-                1. Submit the finalized collection from the Sponsor wallet so Decentraland&apos;s{' '}
-                <code className="text-cyan-300">CollectionManager</code> pulls the MANA fee straight to the DAO.
+                {t('contracts.spChecklist1a')}{' '}
+                <code className="text-cyan-300">CollectionManager</code> {t('contracts.spChecklist1b')}
               </p>
               <p>
-                2. Set the item&apos;s <strong className="text-white">Beneficiary</strong> to:{' '}
+                {t('contracts.spChecklist2a')} <strong className="text-white">{t('contracts.spChecklist2b')}</strong>{' '}
+                {t('contracts.spChecklist2c')}{' '}
                 <code className="font-mono text-white">
                   {sp.termsModel === 'grant'
                     ? sp.payoutWallet
-                    : sp.linkedContract?.primaryAddress || 'Deploy & link a Pay-Back Waterfall contract first'}
+                    : sp.linkedContract?.primaryAddress || t('contracts.spChecklist2Fallback')}
                 </code>
               </p>
               {sp.termsModel === 'grant' && (
                 <p>
-                  3. After curation approval, optionally call <code className="text-cyan-300">transferCreatorship</code>{' '}
-                  to transfer full collection ownership to the creator.
+                  {t('contracts.spChecklist3a')} <code className="text-cyan-300">transferCreatorship</code>{' '}
+                  {t('contracts.spChecklist3b')}
                 </p>
               )}
             </div>
@@ -859,7 +892,7 @@ export default function SponsorshipsWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor={`pub-contract-${sp.id}`} className="block text-gray-300">
-                  Linked Waterfall / Split Contract (optional)
+                  {t('contracts.spLinkedContractLabel')}
                 </label>
                 <select
                   id={`pub-contract-${sp.id}`}
@@ -867,7 +900,7 @@ export default function SponsorshipsWorkspace({
                   onChange={(e) => setPublishContractId(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-1.5 text-white"
                 >
-                  <option value="">None (direct creator payout wallet)</option>
+                  <option value="">{t('contracts.spLinkedContractNone')}</option>
                   {availableContracts.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.kind} · {c.chainLabel})
@@ -877,7 +910,7 @@ export default function SponsorshipsWorkspace({
               </div>
               <div>
                 <label htmlFor={`pub-coll-${sp.id}`} className="block text-gray-300">
-                  Decentraland Collection Address (0x…)
+                  {t('contracts.spDclCollectionLabel')}
                 </label>
                 <input
                   id={`pub-coll-${sp.id}`}
@@ -892,7 +925,7 @@ export default function SponsorshipsWorkspace({
 
             <div>
               <label htmlFor={`pub-url-${sp.id}`} className="block text-gray-300">
-                Marketplace URL
+                {t('contracts.spMarketplaceUrlLabel')}
               </label>
               <input
                 id={`pub-url-${sp.id}`}
@@ -907,7 +940,7 @@ export default function SponsorshipsWorkspace({
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor={`pub-tx-${sp.id}`} className="block text-gray-300">
-                  Submission Fee Tx Hash (Polygon)
+                  {t('contracts.spFeeTxLabel')}
                 </label>
                 <input
                   id={`pub-tx-${sp.id}`}
@@ -920,7 +953,7 @@ export default function SponsorshipsWorkspace({
               </div>
               <div>
                 <label htmlFor={`pub-xfer-${sp.id}`} className="block text-gray-300">
-                  transferCreatorship Tx Hash (optional)
+                  {t('contracts.spTransferTxLabel')}
                 </label>
                 <input
                   id={`pub-xfer-${sp.id}`}
@@ -935,7 +968,7 @@ export default function SponsorshipsWorkspace({
 
             <div>
               <label htmlFor={`pub-note-${sp.id}`} className="block text-gray-300">
-                Publication Note (optional)
+                {t('contracts.spPubNoteLabel')}
               </label>
               <input
                 id={`pub-note-${sp.id}`}
@@ -952,14 +985,14 @@ export default function SponsorshipsWorkspace({
                 disabled={isBusy}
                 className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
-                {isBusy ? 'Saving…' : 'Mark Published'}
+                {isBusy ? t('contracts.saving') : t('contracts.spMarkPublished')}
               </button>
               <button
                 type="button"
                 onClick={() => setPublishTargetId(null)}
                 className="rounded-lg bg-gray-800 px-3 py-1.5 text-gray-300 hover:bg-gray-700"
               >
-                Cancel
+                {t('contracts.cancel')}
               </button>
             </div>
           </form>
@@ -985,11 +1018,10 @@ export default function SponsorshipsWorkspace({
       <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <h2 className="text-lg font-semibold text-white">Creator Project Sponsorships</h2>
+            <h2 className="text-lg font-semibold text-white">{t('contracts.spHeaderTitle')}</h2>
             <p className="mt-1 text-sm text-gray-300">
-              Apply for <strong className="text-white">Virvi</strong> (and future community philanthropists) to sponsor
-              your wearable, emote, scene, or event — covering Design Studio creation, design support, and direct
-              on-chain Decentraland submission fees so you can ship without upfront capital.
+              {t('contracts.spHeaderDesc1')} <strong className="text-white">Virvi</strong>{' '}
+              {t('contracts.spHeaderDesc2')}
             </p>
           </div>
           <button
@@ -1001,7 +1033,7 @@ export default function SponsorshipsWorkspace({
             }}
             className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
           >
-            {applyOpen ? 'Close Application' : '+ Apply for Sponsorship'}
+            {applyOpen ? t('contracts.spCloseApp') : t('contracts.spApplyBtn')}
           </button>
         </div>
 
@@ -1013,7 +1045,7 @@ export default function SponsorshipsWorkspace({
               subView === 'mine' ? 'bg-white/[0.1] text-white' : 'text-gray-400 hover:text-white'
             }`}
           >
-            My Applications ({mine.length})
+            {t('contracts.spTabMine', { count: String(mine.length) })}
           </button>
           <button
             type="button"
@@ -1022,7 +1054,7 @@ export default function SponsorshipsWorkspace({
               subView === 'public' ? 'bg-white/[0.1] text-white' : 'text-gray-400 hover:text-white'
             }`}
           >
-            Public Pitches ({publicPitches.length})
+            {t('contracts.spTabPublic', { count: String(publicPitches.length) })}
           </button>
           {isAdmin && (
             <button
@@ -1032,7 +1064,7 @@ export default function SponsorshipsWorkspace({
                 subView === 'review' ? 'bg-blue-600/30 text-blue-200 border border-blue-800' : 'text-gray-400 hover:text-white'
               }`}
             >
-              Sponsor Review Queue ({pendingReviewCount} open · {reviewQueue.length} total)
+              {t('contracts.spTabReview', { open: String(pendingReviewCount), total: String(reviewQueue.length) })}
             </button>
           )}
         </div>
@@ -1045,17 +1077,16 @@ export default function SponsorshipsWorkspace({
           className="rounded-2xl border border-blue-900/70 bg-gray-900/80 p-5 sm:p-6 space-y-4 text-xs"
         >
           <div>
-            <h3 className="text-base font-semibold text-white">Apply for Project Sponsorship</h3>
+            <h3 className="text-base font-semibold text-white">{t('contracts.spFormTitle')}</h3>
             <p className="mt-0.5 text-xs text-gray-400">
-              Your Virvi Proof identity, Karma, and Decentraland Trust badges attach automatically to help sponsors
-              review your pitch.
+              {t('contracts.spFormDesc')}
             </p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="sp-type" className="block text-gray-300">
-                Project Type
+                {t('contracts.spProjectType')}
               </label>
               <select
                 id="sp-type"
@@ -1063,16 +1094,16 @@ export default function SponsorshipsWorkspace({
                 onChange={(e) => setProjectType(e.target.value as SponsorshipProjectType)}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
               >
-                <option value="wearable">Wearable</option>
-                <option value="emote">Emote</option>
-                <option value="scene">Scene / Space</option>
-                <option value="event">Live Event</option>
-                <option value="other">Other Creative Project</option>
+                <option value="wearable">{t('contracts.spTypeWearable')}</option>
+                <option value="emote">{t('contracts.spTypeEmote')}</option>
+                <option value="scene">{t('contracts.spTypeScene')}</option>
+                <option value="event">{t('contracts.spTypeEvent')}</option>
+                <option value="other">{t('contracts.spTypeOther')}</option>
               </select>
             </div>
             <div>
               <label htmlFor="sp-platform" className="block text-gray-300">
-                Target Platform
+                {t('contracts.spTargetPlatform')}
               </label>
               <select
                 id="sp-platform"
@@ -1083,14 +1114,14 @@ export default function SponsorshipsWorkspace({
                 <option value="decentraland">Decentraland</option>
                 <option value="hyperfy">Hyperfy</option>
                 <option value="ar">Virvi AR</option>
-                <option value="multi">Multi-World</option>
+                <option value="multi">{t('contracts.spPlatMulti')}</option>
               </select>
             </div>
           </div>
 
           <div>
             <label htmlFor="sp-title" className="block text-gray-300">
-              Project Title
+              {t('contracts.spProjectTitle')}
             </label>
             <input
               id="sp-title"
@@ -1100,14 +1131,14 @@ export default function SponsorshipsWorkspace({
               maxLength={120}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Cyber-Samurai Emissive Jacket"
+              placeholder={t('contracts.spProjectTitlePlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
             />
           </div>
 
           <div>
             <label htmlFor="sp-concept" className="block text-gray-300">
-              Concept &amp; Vision (20–2,500 chars)
+              {t('contracts.spConceptLabel')}
             </label>
             <textarea
               id="sp-concept"
@@ -1117,7 +1148,7 @@ export default function SponsorshipsWorkspace({
               rows={4}
               value={concept}
               onChange={(e) => setConcept(e.target.value)}
-              placeholder="Describe what you want to create, who it's for, and how sponsorship will help bring it to life…"
+              placeholder={t('contracts.spConceptPlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white placeholder-gray-500"
             />
           </div>
@@ -1125,7 +1156,7 @@ export default function SponsorshipsWorkspace({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="sp-wallet" className="block text-gray-300">
-                Your Payout Wallet (0x…, .dcl.eth, or .eth)
+                {t('contracts.spWalletLabel')}
               </label>
               <div className="mt-1 flex gap-2">
                 <input
@@ -1137,7 +1168,7 @@ export default function SponsorshipsWorkspace({
                     setWalletInput(e.target.value)
                     setResolvedWallet(null)
                   }}
-                  placeholder="yourname.dcl.eth or 0x…"
+                  placeholder={t('contracts.spWalletPlaceholder')}
                   className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-white placeholder-gray-500"
                 />
                 <button
@@ -1146,19 +1177,19 @@ export default function SponsorshipsWorkspace({
                   onClick={handleResolveWallet}
                   className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  {resolvingWallet ? 'Checking…' : 'Verify'}
+                  {resolvingWallet ? t('contracts.spChecking') : t('contracts.spVerify')}
                 </button>
               </div>
               {resolvedWallet && (
                 <p className="mt-1 font-mono text-[11px] text-emerald-300">
-                  ✓ Resolved to {shortAddr(resolvedWallet.address)}
+                  {t('contracts.spResolvedTo', { addr: shortAddr(resolvedWallet.address) })}
                 </p>
               )}
             </div>
 
             <div>
               <label htmlFor="sp-design" className="block text-gray-300">
-                Link Existing Design Studio Project (optional)
+                {t('contracts.spDesignLabel')}
               </label>
               <select
                 id="sp-design"
@@ -1166,7 +1197,7 @@ export default function SponsorshipsWorkspace({
                 onChange={(e) => setStudioDesignId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-white"
               >
-                <option value="">None yet — I&apos;ll start after approval</option>
+                <option value="">{t('contracts.spDesignNone')}</option>
                 {myDesigns.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name} ({d.kind})
@@ -1178,7 +1209,7 @@ export default function SponsorshipsWorkspace({
 
           <div>
             <label htmlFor="sp-refs" className="block text-gray-300">
-              Portfolio / Reference Image Links (optional, one per line, max 5)
+              {t('contracts.spRefsLabel')}
             </label>
             <textarea
               id="sp-refs"
@@ -1198,7 +1229,7 @@ export default function SponsorshipsWorkspace({
                 onChange={(e) => setRequestedStudioSupport(e.target.checked)}
                 className="h-4 w-4 rounded border-gray-700 bg-gray-900"
               />
-              Cover Design Studio creation (prompts, finalization &amp; design help)
+              {t('contracts.spCheckStudio')}
             </label>
             <label className="flex items-center gap-2 text-gray-200">
               <input
@@ -1207,7 +1238,7 @@ export default function SponsorshipsWorkspace({
                 onChange={(e) => setRequestedSubmissionFee(e.target.checked)}
                 className="h-4 w-4 rounded border-gray-700 bg-gray-900"
               />
-              Cover Decentraland publishing submission fee (paid directly to Decentraland on-chain — never sent as loose MANA)
+              {t('contracts.spCheckFee')}
             </label>
             <label className="flex items-center gap-2 text-cyan-200 pt-1 border-t border-gray-800">
               <input
@@ -1216,7 +1247,7 @@ export default function SponsorshipsWorkspace({
                 onChange={(e) => setPublicPitch(e.target.checked)}
                 className="h-4 w-4 rounded border-gray-700 bg-gray-900"
               />
-              Opt in to list my pitch publicly on the &ldquo;Projects Seeking Sponsors&rdquo; board (for future community philanthropists)
+              {t('contracts.spCheckPublic')}
             </label>
           </div>
 
@@ -1226,14 +1257,14 @@ export default function SponsorshipsWorkspace({
               disabled={submitting}
               className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
             >
-              {submitting ? 'Submitting…' : 'Submit Application'}
+              {submitting ? t('contracts.spSubmitting') : t('contracts.spSubmitApp')}
             </button>
             <button
               type="button"
               onClick={() => setApplyOpen(false)}
               className="rounded-lg bg-gray-800 px-4 py-2 text-gray-300 hover:bg-gray-700"
             >
-              Cancel
+              {t('contracts.cancel')}
             </button>
           </div>
         </form>
@@ -1244,10 +1275,9 @@ export default function SponsorshipsWorkspace({
         <section className="space-y-4">
           {mine.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-800 bg-gray-900/40 p-8 text-center text-sm text-gray-400">
-              <p className="text-gray-200">You haven&apos;t applied for a project sponsorship yet.</p>
+              <p className="text-gray-200">{t('contracts.spEmptyMineTitle')}</p>
               <p className="mt-1 text-xs text-gray-400">
-                Pitch a wearable, emote, scene, or event — Virvi can cover creation and Decentraland&apos;s submission
-                fee so you can ship without upfront capital.
+                {t('contracts.spEmptyMineDesc')}
               </p>
               {!applyOpen && (
                 <button
@@ -1255,7 +1285,7 @@ export default function SponsorshipsWorkspace({
                   onClick={() => setApplyOpen(true)}
                   className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                 >
-                  Apply for Sponsorship
+                  {t('contracts.spApplyCta')}
                 </button>
               )}
             </div>
@@ -1269,15 +1299,13 @@ export default function SponsorshipsWorkspace({
       {subView === 'public' && (
         <section className="space-y-4">
           <div className="rounded-xl border border-cyan-900/60 bg-cyan-950/20 p-4 text-xs text-cyan-100">
-            <strong className="text-white">Projects Seeking Sponsors:</strong> Creators who opted in to share their
-            pitch publicly. Virvi reviews and funds selected projects today; community philanthropist sponsoring is
-            coming next.
+            <strong className="text-white">{t('contracts.spPublicBoardStrong')}</strong>{' '}
+            {t('contracts.spPublicBoardDesc')}
           </div>
 
           {publicPitches.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-800 bg-gray-900/40 p-8 text-center text-sm text-gray-400">
-              No public pitches listed yet. Submit an application and check &ldquo;Opt in to list my pitch publicly&rdquo;
-              to be featured here.
+              {t('contracts.spEmptyPublic')}
             </div>
           ) : (
             <div className="grid gap-4 md:grid-cols-2">
@@ -1305,10 +1333,14 @@ export default function SponsorshipsWorkspace({
                   <div className="space-y-2 border-t border-gray-800 pt-3 text-[11px] text-gray-400">
                     <div className="flex flex-wrap gap-2">
                       {pitch.requestedStudioSupport && (
-                        <span className="rounded bg-gray-800 px-2 py-0.5 text-gray-200">Design Studio Creation</span>
+                        <span className="rounded bg-gray-800 px-2 py-0.5 text-gray-200">
+                          {t('contracts.spBadgeStudioCreation')}
+                        </span>
                       )}
                       {pitch.requestedSubmissionFee && (
-                        <span className="rounded bg-gray-800 px-2 py-0.5 text-gray-200">Submission Fee Coverage</span>
+                        <span className="rounded bg-gray-800 px-2 py-0.5 text-gray-200">
+                          {t('contracts.spBadgeFeeCoverage')}
+                        </span>
                       )}
                     </div>
                     {pitch.referenceUrls.length > 0 && (
@@ -1324,7 +1356,7 @@ export default function SponsorshipsWorkspace({
                               rel="noreferrer"
                               className="text-blue-300 underline underline-offset-2 hover:text-white"
                             >
-                              Reference {idx + 1} ↗
+                              {t('contracts.spReferenceLink', { n: String(idx + 1) })}
                             </a>
                           )
                         })}
@@ -1343,7 +1375,7 @@ export default function SponsorshipsWorkspace({
         <section className="space-y-4">
           {reviewQueue.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-gray-800 bg-gray-900/40 p-8 text-center text-sm text-gray-400">
-              No sponsorship applications in the review queue yet.
+              {t('contracts.spEmptyReview')}
             </div>
           ) : (
             reviewQueue.map((sp) => renderSponsorshipCard(sp, 'admin'))
