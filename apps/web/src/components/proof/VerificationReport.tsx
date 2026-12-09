@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import type { VerificationResult } from '@virvixr/proof-verify'
+import { useI18n } from '@/lib/i18n/context'
 import { hashFileSha256Hex, hashTextSha256Hex, type TrustBookAlert } from '@/lib/proof'
 
 interface BadgeRow {
@@ -49,6 +50,7 @@ export default function VerificationReport({
   trustBookPinned = false,
   trustBookAlerts = [],
 }: VerificationReportProps) {
+  const { t, formatDateTime, formatNumber } = useI18n()
   const proof = result.proof
   const [localHashCheck, setLocalHashCheck] = useState<{
     label: string
@@ -72,28 +74,28 @@ export default function VerificationReport({
 
   const badges: BadgeRow[] = [
     {
-      label: 'Cryptographic Signature',
+      label: t('proof.report.sigLabel'),
       value: result.cryptographicallyValid
         ? result.securityLevel === 'hybrid_pq'
-          ? `Authentic Hybrid (${result.details?.algorithm ?? 'WebAuthn'} + ${pqAlgSummary || 'ML-DSA'})`
+          ? t('proof.report.sigHybrid', { alg: result.details?.algorithm ?? 'WebAuthn', pq: pqAlgSummary || 'ML-DSA' })
           : result.securityLevel === 'pq_only'
-            ? `Authentic Post-Quantum (${pqAlgSummary || result.details?.algorithm || 'ML-DSA'})`
-            : `Authentic (${result.details?.algorithm ?? 'WebAuthn'})`
-        : `Invalid (${result.errorCode ?? 'FAILED'})`,
+            ? t('proof.report.sigPqOnly', { pq: pqAlgSummary || result.details?.algorithm || 'ML-DSA' })
+            : t('proof.report.sigClassic', { alg: result.details?.algorithm ?? 'WebAuthn' })
+        : t('proof.report.sigInvalid', { code: result.errorCode ?? 'FAILED' }),
       tone: result.cryptographicallyValid ? 'ok' : 'bad',
     },
     {
-      label: 'Post-Quantum Protection (FIPS 204)',
+      label: t('proof.report.pqLabel'),
       value:
         result.securityLevel === 'hybrid_pq'
-          ? `Verified Hybrid PQ · ${pqAlgSummary} (Virvi Proof v2)`
+          ? t('proof.report.pqHybrid', { pq: pqAlgSummary })
           : result.securityLevel === 'pq_only'
-            ? `Verified Post-Quantum · ${pqAlgSummary} (Virvi Proof v2)`
+            ? t('proof.report.pqOnly', { pq: pqAlgSummary })
             : result.errorCode === 'POST_QUANTUM_REQUIRED'
-              ? 'Rejected — Classical v1 proof (Post-Quantum required)'
+              ? t('proof.report.pqRequiredRejected')
               : result.errorCode === 'PQ_SIGNATURE_INVALID' || result.errorCode === 'PQ_KEY_INVALID'
-                ? `Failed (${result.errorCode})`
-                : 'Classical WebAuthn only (Virvi Proof v1)',
+                ? t('proof.report.pqFailed', { code: result.errorCode })
+                : t('proof.report.pqClassicalOnly'),
       tone:
         result.securityLevel === 'hybrid_pq' || result.securityLevel === 'pq_only'
           ? 'ok'
@@ -104,17 +106,17 @@ export default function VerificationReport({
             : 'neutral',
     },
     {
-      label: 'Credential Authorization',
+      label: t('proof.report.credLabel'),
       value:
         result.credentialStatus === 'active'
-          ? 'Authorized active key'
+          ? t('proof.report.credActive')
           : result.credentialStatus === 'pinned_key'
-            ? 'Matched pinned key'
+            ? t('proof.report.credPinned')
             : result.credentialStatus === 'revoked_after_issuance'
-              ? 'Authorized at signing · Now revoked'
+              ? t('proof.report.credRevokedAfter')
               : result.errorCode === 'CREDENTIAL_REVOKED_BEFORE_ISSUANCE'
-                ? 'Revoked BEFORE issuance'
-                : 'Not verified',
+                ? t('proof.report.credRevokedBefore')
+                : t('proof.report.notVerified'),
       tone:
         result.credentialStatus === 'active' || result.credentialStatus === 'pinned_key'
           ? 'ok'
@@ -123,15 +125,15 @@ export default function VerificationReport({
             : 'bad',
     },
     {
-      label: 'Temporal Validity',
+      label: t('proof.report.temporalLabel'),
       value:
         result.temporalStatus === 'valid'
-          ? 'Within validity window'
+          ? t('proof.report.temporalValid')
           : result.temporalStatus === 'expired'
-            ? 'Expired (signature still authentic)'
+            ? t('proof.report.temporalExpired')
             : result.temporalStatus === 'not_yet_valid'
-              ? 'Not yet valid'
-              : 'Not evaluated',
+              ? t('proof.report.temporalNotYet')
+              : t('proof.report.notEvaluated'),
       tone:
         result.temporalStatus === 'valid'
           ? 'ok'
@@ -140,14 +142,14 @@ export default function VerificationReport({
             : 'neutral',
     },
     {
-      label: 'Fresh User Verification (UV)',
+      label: t('proof.report.uvLabel'),
       value: result.details?.flags?.userVerified
-        ? 'Biometric / PIN verified (UV=1)'
+        ? t('proof.report.uvOk')
         : result.securityLevel === 'pq_only'
-          ? 'Standalone PQ key (no WebAuthn ceremony)'
+          ? t('proof.report.uvPqOnly')
           : result.errorCode === 'USER_VERIFICATION_MISSING'
-            ? 'Missing (UV=0)'
-            : 'Not verified',
+            ? t('proof.report.uvMissing')
+            : t('proof.report.notVerified'),
       tone: result.details?.flags?.userVerified
         ? 'ok'
         : result.securityLevel === 'pq_only'
@@ -155,13 +157,13 @@ export default function VerificationReport({
           : 'bad',
     },
     {
-      label: 'Authenticator Storage',
+      label: t('proof.report.storageLabel'),
       value:
         result.details?.storageClass === 'device_bound'
-          ? 'Device-Bound Key'
+          ? t('proof.report.storageDevice')
           : result.details?.storageClass === 'synced'
-            ? 'Synced Passkey (multi-device)'
-            : 'Unknown',
+            ? t('proof.report.storageSynced')
+            : t('proof.report.unknown'),
       tone:
         result.details?.storageClass === 'device_bound'
           ? 'ok'
@@ -170,17 +172,17 @@ export default function VerificationReport({
             : 'neutral',
     },
     {
-      label: 'Proof Mode & Challenge',
+      label: t('proof.report.modeLabel'),
       value:
         challengeMatch === 'mismatch'
-          ? 'Challenge MISMATCH'
+          ? t('proof.report.modeMismatch')
           : proof?.mode === 'live'
             ? challengeMatch === 'matched'
-              ? 'Live Challenge · Nonce Matched'
-              : 'Live Challenge Proof'
+              ? t('proof.report.modeLiveMatched')
+              : t('proof.report.modeLive')
             : proof?.mode === 'quick'
-              ? 'Quick Proof (Replayable in window)'
-              : 'Unknown',
+              ? t('proof.report.modeQuick')
+              : t('proof.report.unknown'),
       tone:
         challengeMatch === 'mismatch'
           ? 'bad'
@@ -191,15 +193,15 @@ export default function VerificationReport({
               : 'neutral',
     },
     {
-      label: 'Recipient Binding',
+      label: t('proof.report.recipientLabel'),
       value:
         recipientMatch === 'matched'
-          ? `Matched (${proof?.context?.recipient})`
+          ? t('proof.report.recipientMatched', { recipient: proof?.context?.recipient ?? '' })
           : recipientMatch === 'mismatch'
-            ? `MISMATCH (proof names "${proof?.context?.recipient || 'none'}")`
+            ? t('proof.report.recipientMismatch', { recipient: proof?.context?.recipient || t('proof.report.recipientNone') })
             : proof?.context?.recipient
-              ? `Bound to "${proof.context.recipient}"`
-              : 'No recipient specified',
+              ? t('proof.report.recipientBound', { recipient: proof.context.recipient })
+              : t('proof.report.recipientUnspecified'),
       tone:
         recipientMatch === 'matched'
           ? 'ok'
@@ -208,21 +210,21 @@ export default function VerificationReport({
             : 'neutral',
     },
     {
-      label: 'Continuity, Incidents & Bindings',
+      label: t('proof.report.continuityLabel'),
       value:
         result.details?.manifestChainValid === false
-          ? 'SHA-384 Log Chain Broken'
+          ? t('proof.report.chainBroken')
           : incidentCount > 0 || disputedBindingCount > 0 || compromisedBindingCount > 0
             ? [
-                incidentCount > 0 ? `${incidentCount} incident(s)` : null,
-                compromisedBindingCount > 0 ? `${compromisedBindingCount} compromised wallet/account(s)` : null,
-                disputedBindingCount > 0 ? `${disputedBindingCount} disputed binding(s)` : null,
+                incidentCount > 0 ? t('proof.report.incidentsCount', { count: incidentCount }) : null,
+                compromisedBindingCount > 0 ? t('proof.report.compromisedCount', { count: compromisedBindingCount }) : null,
+                disputedBindingCount > 0 ? t('proof.report.disputedCount', { count: disputedBindingCount }) : null,
               ]
                 .filter(Boolean)
                 .join(' · ')
             : result.details?.manifestChainValid === true
-              ? 'SHA-384 Log Verified · 0 incidents'
-              : 'No continuity log attached',
+              ? t('proof.report.chainOk')
+              : t('proof.report.noLog'),
       tone:
         result.details?.manifestChainValid === false
           ? 'bad'
@@ -233,13 +235,13 @@ export default function VerificationReport({
               : 'neutral',
     },
     {
-      label: 'Registry Data Freshness',
+      label: t('proof.report.freshnessLabel'),
       value:
         registryFreshness === 'live'
-          ? `Live registry checked${checkedAt ? ` (${new Date(checkedAt).toLocaleTimeString()})` : ''}`
+          ? t('proof.report.freshnessLive', { time: checkedAt ? ` (${formatDateTime(checkedAt, { hour: 'numeric', minute: '2-digit' })})` : '' })
           : registryFreshness === 'offline_manifest'
-            ? 'Offline local manifest (revocation status may be stale)'
-            : 'Identity not found in live registry',
+            ? t('proof.report.freshnessOffline')
+            : t('proof.report.freshnessMissing'),
       tone:
         registryFreshness === 'live'
           ? 'ok'
@@ -248,15 +250,15 @@ export default function VerificationReport({
             : 'bad',
     },
     {
-      label: 'Browser Trust Book',
+      label: t('proof.report.trustBookLabel'),
       value:
         trustBookAlerts.some((a) => a.severity === 'critical')
-          ? 'PIN ALERT — Mismatch detected'
+          ? t('proof.report.trustBookCritical')
           : trustBookAlerts.length > 0
-            ? 'Pinned · Key change notice'
+            ? t('proof.report.trustBookWarn')
             : trustBookPinned
-              ? 'Matches pinned Genesis Fingerprint'
-              : 'Not yet pinned in this browser',
+              ? t('proof.report.trustBookOk')
+              : t('proof.report.trustBookUnpinned'),
       tone:
         trustBookAlerts.some((a) => a.severity === 'critical')
           ? 'bad'
@@ -275,21 +277,21 @@ export default function VerificationReport({
         <div className="flex flex-wrap items-center gap-2">
           {result.securityLevel === 'hybrid_pq' && (
             <span className="rounded-full border border-purple-500/70 bg-purple-950/80 px-3 py-1 font-mono text-xs font-semibold text-purple-200">
-              HYBRID POST-QUANTUM · v2
+              {t('proof.report.badgeHybrid')}
             </span>
           )}
           {result.securityLevel === 'pq_only' && (
             <span className="rounded-full border border-purple-500/70 bg-purple-950/80 px-3 py-1 font-mono text-xs font-semibold text-purple-200">
-              POST-QUANTUM · v2
+              {t('proof.report.badgePq')}
             </span>
           )}
           {result.securityLevel === 'classical' && (
             <span className="rounded-full border border-gray-600 bg-black/40 px-3 py-1 font-mono text-xs text-gray-300">
-              CLASSICAL · v1
+              {t('proof.report.badgeClassical')}
             </span>
           )}
           <span className="rounded-full bg-black/30 px-3 py-1 font-mono text-xs">
-            {result.cryptographicallyValid ? 'SIGNATURE AUTHENTIC' : result.errorCode ?? 'INVALID'}
+            {result.cryptographicallyValid ? t('proof.report.badgeAuthentic') : result.errorCode ?? 'INVALID'}
           </span>
         </div>
       </div>
@@ -299,29 +301,17 @@ export default function VerificationReport({
       {result.cryptographicallyValid && result.temporalStatus === 'expired' && proof && (
         <div className="mt-4 rounded-xl border border-amber-700/80 bg-black/30 p-4 text-xs leading-relaxed text-amber-100">
           <p className="font-semibold text-white">
-            What &ldquo;Expired&rdquo; means for this {proof.mode === 'quick' ? 'Quick Proof' : 'Proof'}
+            {proof.mode === 'quick' ? t('proof.report.expiredHeadingQuick') : t('proof.report.expiredHeadingProof')}
           </p>
-          {proof.mode === 'quick' ? (
-            <p className="mt-1">
-              The cryptographic signature is authentic. A message sent between{' '}
-              <strong className="text-white">{new Date(proof.issuedAt * 1000).toLocaleString()}</strong> and{' '}
-              <strong className="text-white">{new Date(proof.expiresAt * 1000).toLocaleString()}</strong> (matching the
-              bound platform, recipient, and context below) can be trusted as coming from this identity during that
-              window. Because that window has ended, ask for a new proof or start a Live Challenge to confirm live
-              control right now.
-            </p>
-          ) : (
-            <p className="mt-1">
-              The cryptographic signature is authentic and confirms this identity controlled its signing key between{' '}
-              <strong className="text-white">{new Date(proof.issuedAt * 1000).toLocaleString()}</strong> and{' '}
-              <strong className="text-white">{new Date(proof.expiresAt * 1000).toLocaleString()}</strong> for the
-              conversation context below. Because that window has ended, start a new Live Challenge if you need to
-              confirm live control right now.
-            </p>
-          )}
+          <p className="mt-1">
+            {t(proof.mode === 'quick' ? 'proof.report.expiredBodyQuick' : 'proof.report.expiredBodyLive', {
+              issued: formatDateTime(proof.issuedAt * 1000),
+              expires: formatDateTime(proof.expiresAt * 1000),
+            })}
+          </p>
           {result.credentialStatus === 'revoked_after_issuance' && (
             <p className="mt-1.5 text-amber-200/90">
-              Note: the signing key was authorized during that window, though it has since been revoked.
+              {t('proof.report.expiredRevokedNote')}
             </p>
           )}
         </div>
@@ -338,7 +328,7 @@ export default function VerificationReport({
                   : 'border-amber-600 bg-amber-950/70 text-amber-100'
               }`}
             >
-              <strong>{a.severity === 'critical' ? 'Trust Book Alert: ' : 'Notice: '}</strong>
+              <strong>{a.severity === 'critical' ? t('proof.report.trustAlertPrefix') : t('proof.report.noticePrefix')}</strong>
               {a.message}
             </div>
           ))}
@@ -366,7 +356,7 @@ export default function VerificationReport({
       {proof && (
         <dl className="mt-5 grid gap-3 rounded-xl bg-black/30 p-4 text-xs sm:grid-cols-2">
           <div>
-            <dt className="text-gray-400">Persistent Identity (Immutable)</dt>
+            <dt className="text-gray-400">{t('proof.report.dtIdentity')}</dt>
             <dd className="mt-0.5 font-mono text-white break-all">
               <Link href={`/proof/${encodeURIComponent(proof.identity)}/`} className="underline hover:text-blue-300">
                 {proof.identity}
@@ -375,41 +365,41 @@ export default function VerificationReport({
             </dd>
           </div>
           <div>
-            <dt className="text-gray-400">Purpose &amp; Proof ID</dt>
+            <dt className="text-gray-400">{t('proof.report.dtPurposeId')}</dt>
             <dd className="mt-0.5 font-mono text-white break-all">
               {proof.purpose} · {proof.proofId}
             </dd>
           </div>
           <div>
-            <dt className="text-gray-400">Issued At</dt>
-            <dd className="mt-0.5 text-white">{new Date(proof.issuedAt * 1000).toLocaleString()}</dd>
+            <dt className="text-gray-400">{t('proof.report.dtIssued')}</dt>
+            <dd className="mt-0.5 text-white">{formatDateTime(proof.issuedAt * 1000)}</dd>
           </div>
           <div>
-            <dt className="text-gray-400">Expires At</dt>
-            <dd className="mt-0.5 text-white">{new Date(proof.expiresAt * 1000).toLocaleString()}</dd>
+            <dt className="text-gray-400">{t('proof.report.dtExpires')}</dt>
+            <dd className="mt-0.5 text-white">{formatDateTime(proof.expiresAt * 1000)}</dd>
           </div>
           {proof.context?.platform && (
             <div>
-              <dt className="text-gray-400">Bound Platform</dt>
+              <dt className="text-gray-400">{t('proof.report.dtPlatform')}</dt>
               <dd className="mt-0.5 text-white">{proof.context.platform}</dd>
             </div>
           )}
           {proof.context?.recipient && (
             <div>
-              <dt className="text-gray-400">Bound Recipient</dt>
+              <dt className="text-gray-400">{t('proof.report.dtRecipient')}</dt>
               <dd className="mt-0.5 text-white">{proof.context.recipient}</dd>
             </div>
           )}
           {proof.context?.description && (
             <div className="sm:col-span-2">
-              <dt className="text-gray-400">Bound Conversation Context</dt>
+              <dt className="text-gray-400">{t('proof.report.dtContext')}</dt>
               <dd className="mt-0.5 text-white">{proof.context.description}</dd>
             </div>
           )}
           {proof.context?.contentSha256 && (
             <div className="sm:col-span-2 rounded-xl border border-cyan-800/70 bg-cyan-950/30 p-3 space-y-2">
               <dt className="text-cyan-200 font-semibold">
-                Bound Content Artifact (SHA-256 Content Authenticity)
+                {t('proof.report.contentTitle')}
               </dt>
               <dd className="space-y-1.5 text-xs">
                 {(proof.context.contentName || proof.context.contentType || proof.context.contentBytes !== undefined) && (
@@ -417,7 +407,7 @@ export default function VerificationReport({
                     {[
                       proof.context.contentName,
                       proof.context.contentBytes !== undefined
-                        ? `${proof.context.contentBytes.toLocaleString()} bytes`
+                        ? t('proof.report.contentBytes', { count: formatNumber(proof.context.contentBytes) })
                         : null,
                       proof.context.contentType,
                     ]
@@ -431,7 +421,7 @@ export default function VerificationReport({
                 <div className="grid gap-2 pt-1 sm:grid-cols-2">
                   <div>
                     <label htmlFor="vr-check-file" className="block text-[11px] text-gray-300">
-                      Verify a local file against this hash (never uploaded)
+                      {t('proof.report.contentFileLabel')}
                     </label>
                     <input
                       id="vr-check-file"
@@ -452,7 +442,7 @@ export default function VerificationReport({
                   </div>
                   <div>
                     <label htmlFor="vr-check-text" className="block text-[11px] text-gray-300">
-                      Or paste exact text statement to verify SHA-256
+                      {t('proof.report.contentTextLabel')}
                     </label>
                     <input
                       id="vr-check-text"
@@ -467,12 +457,12 @@ export default function VerificationReport({
                         }
                         const computed = await hashTextSha256Hex(val)
                         setLocalHashCheck({
-                          label: 'pasted text',
+                          label: t('proof.report.contentPastedText'),
                           computed,
                           matched: computed.toLowerCase() === proof.context.contentSha256.toLowerCase(),
                         })
                       }}
-                      placeholder="Paste exact text to compare SHA-256…"
+                      placeholder={t('proof.report.contentTextPlaceholder')}
                       className="mt-1 w-full rounded border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-white"
                     />
                   </div>
@@ -487,20 +477,19 @@ export default function VerificationReport({
                     }`}
                   >
                     {localHashCheck.matched
-                      ? `EXACT SHA-256 MATCH — "${localHashCheck.label}" matches the signed digest.`
-                      : `HASH MISMATCH — "${localHashCheck.label}" does NOT match (computed ${localHashCheck.computed.slice(0, 16)}…).`}
+                      ? t('proof.report.contentMatch', { label: localHashCheck.label })
+                      : t('proof.report.contentMismatch', { label: localHashCheck.label, hash: localHashCheck.computed.slice(0, 16) })}
                   </div>
                 )}
                 <p className="text-[11px] leading-relaxed text-gray-400">
-                  Content signing proves an authorized credential of this identity signed this exact SHA-256 hash. It
-                  does not prove human vs. AI authorship or independently establish copyright.
+                  {t('proof.report.contentDisclaimer')}
                 </p>
               </dd>
             </div>
           )}
           {pqSigs.length > 0 && (
             <div className="sm:col-span-2">
-              <dt className="text-gray-400">Verified Post-Quantum Signatures (NIST FIPS 204)</dt>
+              <dt className="text-gray-400">{t('proof.report.dtPqSigs')}</dt>
               <dd className="mt-1 space-y-1 font-mono text-[11px] text-purple-200">
                 {pqSigs.map((s) => (
                   <div key={s.credentialId} className="break-all">
@@ -515,9 +504,7 @@ export default function VerificationReport({
       )}
 
       <p className="mt-4 text-[11px] leading-relaxed opacity-75">
-        A valid Virvi Proof demonstrates cryptographic control of an enrolled signing key under the stated conditions.
-        It does not by itself verify legal identity, guarantee trustworthiness, or prevent real-time social-engineering
-        relay attacks if the signer approved a deceptive prompt.
+        {t('proof.report.disclaimer')}
       </p>
     </section>
   )

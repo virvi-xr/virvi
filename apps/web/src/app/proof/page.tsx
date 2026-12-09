@@ -3,6 +3,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { useI18n } from '@/lib/i18n/context'
 import {
   exportTrustBookJson,
   importTrustBookJson,
@@ -12,6 +13,7 @@ import {
 } from '@/lib/proof'
 
 export default function ProofLandingPage() {
+  const { t } = useI18n()
   const router = useRouter()
   const [query, setQuery] = useState('')
   const [pinned, setPinned] = useState<PinnedIdentity[]>([])
@@ -39,10 +41,10 @@ export default function ProofLandingPage() {
       .then((text) => {
         const merged = importTrustBookJson(text)
         setPinned(merged)
-        setTrustBookMsg(`Imported Trust Book (${merged.length} pinned identities).`)
+        setTrustBookMsg(t('proof.landing.trustBookImported', { count: merged.length }))
       })
       .catch((err) => {
-        setTrustBookMsg(err instanceof Error ? err.message : 'Invalid Trust Book JSON file')
+        setTrustBookMsg(err instanceof Error ? err.message : t('proof.landing.trustBookInvalid'))
       })
   }
 
@@ -60,10 +62,10 @@ export default function ProofLandingPage() {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
             <Link href="/trust/" className="hover:text-white">
-              ← Virvi Trust
+              {t('proof.nav.trustBack')}
             </Link>
             <Link href="/" className="hover:text-white">
-              Virvi Home
+              {t('proof.nav.home')}
             </Link>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -71,13 +73,13 @@ export default function ProofLandingPage() {
               href="/proof/verify/"
               className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800"
             >
-              Verify a Proof
+              {t('proof.nav.verify')}
             </Link>
             <Link
               href="/proof/manage/"
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
             >
-              Create or Manage Identity
+              {t('proof.nav.createManage')}
             </Link>
           </div>
         </div>
@@ -85,32 +87,30 @@ export default function ProofLandingPage() {
         <header className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-10">
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-              Virvi Proof · Cryptographic Identity &amp; Continuity
+              {t('proof.landing.eyebrow')}
             </p>
             <span className="rounded-full border border-emerald-700/80 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-              Free for everyone
+              {t('trust.badge.free')}
             </span>
           </div>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Your identity. Your keys. Your proof.
+            {t('proof.landing.title')}
           </h1>
           <p className="mt-4 max-w-2xl text-base leading-relaxed text-gray-300">
-            Prove you control an established digital identity using passkeys or FIDO2 hardware keys — without relying on
-            a single wallet, email address, social account, or centralized provider. Virvi Proof is completely free for
-            everyone: no subscription, cryptocurrency wallet, or special hardware required.
+            {t('proof.landing.body')}
           </p>
 
           <form onSubmit={handleLookup} className="mt-6 flex flex-col gap-3 sm:flex-row">
             <div className="flex-1">
               <label htmlFor="proof-lookup-input" className="sr-only">
-                Look up a Virvi Proof handle or persistent Identity ID
+                {t('proof.landing.lookupLabel')}
               </label>
               <input
                 id="proof-lookup-input"
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Enter a handle (e.g. unknower) or urn:virvi:identity:..."
+                placeholder={t('proof.landing.lookupPlaceholder')}
                 className="w-full rounded-lg border border-gray-700 bg-gray-950 px-4 py-2.5 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -118,7 +118,7 @@ export default function ProofLandingPage() {
               type="submit"
               className="rounded-lg bg-white px-5 py-2.5 text-sm font-semibold text-gray-950 hover:bg-gray-200"
             >
-              Look up identity
+              {t('proof.landing.lookupSubmit')}
             </button>
           </form>
         </header>
@@ -130,15 +130,14 @@ export default function ProofLandingPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="proof-explainer-heading" className="text-lg font-semibold text-white">
-                How Virvi Proof Works in 2 Minutes
+                {t('proof.landing.videoTitle')}
               </h2>
               <p className="mt-0.5 text-xs text-gray-400">
-                Persistent URNs, passkeys &amp; YubiKeys, SHA-384 hash-chained continuity, cross-platform bindings, and
-                live proof challenges.
+                {t('proof.landing.videoSubtitle')}
               </p>
             </div>
             <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-200">
-              1:37 · HD Video
+              {t('proof.landing.videoBadge')}
             </span>
           </div>
           <div className="mt-4 overflow-hidden rounded-xl border border-gray-800 bg-gray-950">
@@ -147,7 +146,7 @@ export default function ProofLandingPage() {
               playsInline
               preload="metadata"
               poster="/videos/virvi-proof-poster.webp"
-              aria-label="Virvi Proof 2-minute explainer video"
+              aria-label={t('proof.landing.videoAria')}
               className="aspect-video w-full bg-gray-950"
             >
               <source src="/videos/virvi-proof-explainer.mp4" type="video/mp4" />
@@ -157,9 +156,9 @@ export default function ProofLandingPage() {
                 srcLang="en"
                 label="English"
               />
-              Your browser does not support embedded video.{' '}
+              {t('proof.landing.videoFallback')}{' '}
               <a href="/videos/virvi-proof-explainer.mp4" className="text-blue-300 underline">
-                Download the explainer MP4
+                {t('proof.landing.videoDownload')}
               </a>
               .
             </video>
@@ -169,10 +168,9 @@ export default function ProofLandingPage() {
         <section className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-lg font-semibold text-white">Your Browser Trust Book ({pinned.length})</h2>
+              <h2 className="text-lg font-semibold text-white">{t('proof.landing.trustBookTitle', { count: pinned.length })}</h2>
               <p className="mt-1 text-xs text-gray-400">
-                Pin immutable identity URNs, SHA-384 genesis fingerprints, and known key sets locally so lookalike
-                handles or unexpected key changes trigger an alert immediately.
+                {t('proof.landing.trustBookBody')}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -182,11 +180,11 @@ export default function ProofLandingPage() {
                   onClick={handleExportTrustBook}
                   className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
                 >
-                  Export Trust Book JSON
+                  {t('proof.landing.trustBookExport')}
                 </button>
               )}
               <label className="cursor-pointer rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800">
-                Import Trust Book JSON
+                {t('proof.landing.trustBookImport')}
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -199,7 +197,7 @@ export default function ProofLandingPage() {
           {trustBookMsg && <p className="mt-2 text-xs text-blue-300">{trustBookMsg}</p>}
           {pinned.length === 0 ? (
             <p className="mt-4 text-xs text-gray-500">
-              No identities pinned yet. Open any public Virvi Proof profile and click &ldquo;Pin Persistent ID&rdquo;.
+              {t('proof.landing.trustBookEmpty')}
             </p>
           ) : (
             <ul className="mt-4 divide-y divide-gray-800">
@@ -223,14 +221,14 @@ export default function ProofLandingPage() {
                       href={`/proof/${encodeURIComponent(p.urn)}/`}
                       className="text-sm font-medium text-blue-400 hover:text-blue-300"
                     >
-                      Open profile
+                      {t('proof.landing.openProfile')}
                     </Link>
                     <button
                       type="button"
                       onClick={() => setPinned(unpinIdentity(p.urn))}
                       className="text-xs text-gray-400 hover:text-red-400"
                     >
-                      Unpin
+                      {t('proof.landing.unpin')}
                     </button>
                   </div>
                 </li>
@@ -241,35 +239,20 @@ export default function ProofLandingPage() {
 
         <section className="mt-8 grid gap-4 sm:grid-cols-2">
           <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-5">
-            <h2 className="text-base font-semibold text-white">1. Persistent Identity</h2>
-            <p className="mt-2 text-sm leading-relaxed text-gray-400">
-              Every identity has an immutable <code className="text-blue-300">urn:virvi:identity:…</code> identifier and
-              SHA-384 Genesis Fingerprint independent of handles, wallets, or social logins. Pseudonymous identities are
-              fully supported.
-            </p>
+            <h2 className="text-base font-semibold text-white">{t('proof.landing.p1.title')}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">{t('proof.landing.p1.body')}</p>
           </div>
           <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-5">
-            <h2 className="text-base font-semibold text-white">2. Replaceable Signing Keys</h2>
-            <p className="mt-2 text-sm leading-relaxed text-gray-400">
-              Enroll Face ID, Touch ID, Windows Hello, Android passkeys, or YubiKeys via WebAuthn/FIDO2. Virvi never
-              receives your private keys and requires fresh biometric or PIN user verification for every sensitive
-              operation.
-            </p>
+            <h2 className="text-base font-semibold text-white">{t('proof.landing.p2.title')}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">{t('proof.landing.p2.body')}</p>
           </div>
           <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-5">
-            <h2 className="text-base font-semibold text-white">3. Hash-Chained Continuity</h2>
-            <p className="mt-2 text-sm leading-relaxed text-gray-400">
-              Every credential enrollment, rotation, and revocation appends a SHA-384 hash-chained security event backed
-              by a cryptographic assertion, exportable as a public JSON key manifest.
-            </p>
+            <h2 className="text-base font-semibold text-white">{t('proof.landing.p3.title')}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">{t('proof.landing.p3.body')}</p>
           </div>
           <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-5">
-            <h2 className="text-base font-semibold text-white">4. Post-Quantum Ready Architecture</h2>
-            <p className="mt-2 text-sm leading-relaxed text-gray-400">
-              Built with SHA-384 integrity digests, explicit algorithm allowlists, and crypto-agile key &amp; proof
-              envelopes designed to support hybrid post-quantum signatures (ML-DSA-87) without breaking existing
-              identities.
-            </p>
+            <h2 className="text-base font-semibold text-white">{t('proof.landing.p4.title')}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-gray-400">{t('proof.landing.p4.body')}</p>
           </div>
         </section>
       </div>

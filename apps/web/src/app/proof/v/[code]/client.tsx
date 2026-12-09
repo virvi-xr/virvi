@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { verifyProof, type VerificationResult } from '@virvixr/proof-verify'
 import VerificationReport from '@/components/proof/VerificationReport'
+import { useI18n } from '@/lib/i18n/context'
 import {
   evaluateTrustBook,
   fetchProofArtifactByShortCode,
@@ -25,6 +26,7 @@ function extractShortCode(): string {
 }
 
 export default function ShortProofVerifyClient() {
+  const { t } = useI18n()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<VerificationResult | null>(null)
@@ -39,7 +41,7 @@ export default function ShortProofVerifyClient() {
     const code = extractShortCode()
     if (!code) {
       setLoading(false)
-      setError('Missing verification code.')
+      setError(t('proof.short.missingCode'))
       return
     }
     let cancelled = false
@@ -78,7 +80,7 @@ export default function ShortProofVerifyClient() {
       })
       .catch((err) => {
         if (cancelled) return
-        setError(err instanceof Error ? err.message : 'Unable to load or verify proof reference')
+        setError(err instanceof Error ? err.message : t('proof.short.loadError'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -86,28 +88,27 @@ export default function ShortProofVerifyClient() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [t])
 
   return (
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/proof/verify/" className="text-sm text-gray-400 hover:text-white">
-            ← Full Offline Verifier
+            {t('proof.nav.fullVerifier')}
           </Link>
           <Link href="/proof/" className="text-sm text-blue-400 hover:text-blue-300">
-            Virvi Proof Home
+            {t('proof.nav.proofHome')}
           </Link>
         </div>
 
         <p className="mt-6 text-xs text-gray-400">
-          Short verification URLs are references only — the full signed JSON artifact was fetched and cryptographically
-          verified locally in your browser using <code className="text-blue-300">@virvixr/proof-verify</code>.
+          {t('proof.short.note')}
         </p>
 
         {loading && (
           <div className="mt-6 rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
-            Fetching signed proof artifact and verifying WebAuthn signature…
+            {t('proof.short.loading')}
           </div>
         )}
 

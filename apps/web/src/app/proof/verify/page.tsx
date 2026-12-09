@@ -10,6 +10,7 @@ import {
 } from '@virvixr/proof-verify'
 import VerificationReport from '@/components/proof/VerificationReport'
 import Phase2VerificationCard from '@/components/proof/Phase2VerificationCard'
+import { useI18n } from '@/lib/i18n/context'
 import {
   detectPhase2ArtifactKind,
   verifyPhase2ArtifactInBrowser,
@@ -23,6 +24,7 @@ import {
 } from '@/lib/proof'
 
 export default function ProofVerifyPage() {
+  const { t } = useI18n()
   const [proofText, setProofText] = useState('')
   const [manifestText, setManifestText] = useState('')
   const [useOfflineManifest, setUseOfflineManifest] = useState(false)
@@ -57,7 +59,7 @@ export default function ProofVerifyPage() {
       if (!trimmed) {
         setResult(null)
         setPhase2Outcome(null)
-        setLoadError('Paste or upload a Virvi Proof JSON artifact first.')
+        setLoadError(t('proof.verify.pasteFirst'))
         return
       }
       setVerifying(true)
@@ -72,7 +74,7 @@ export default function ProofVerifyPage() {
           if (offlineMode) {
             if (!rawManifest.trim()) {
               setResult(null)
-              setLoadError('Offline mode requires a downloaded Public Key Manifest JSON file.')
+              setLoadError(t('proof.verify.offlineManifestRequired'))
               setVerifying(false)
               return
             }
@@ -80,7 +82,7 @@ export default function ProofVerifyPage() {
               offlineManifest = JSON.parse(rawManifest) as PublicKeyManifestV1
             } catch {
               setResult(null)
-              setLoadError('The supplied Public Key Manifest is not valid JSON.')
+              setLoadError(t('proof.verify.invalidManifest'))
               setVerifying(false)
               return
             }
@@ -104,7 +106,7 @@ export default function ProofVerifyPage() {
         if (offlineMode) {
           if (!rawManifest.trim()) {
             setResult(null)
-            setLoadError('Offline mode requires a downloaded Public Key Manifest JSON file.')
+            setLoadError(t('proof.verify.offlineManifestRequired'))
             setVerifying(false)
             return
           }
@@ -112,7 +114,7 @@ export default function ProofVerifyPage() {
             manifest = JSON.parse(rawManifest) as PublicKeyManifestV1
           } catch {
             setResult(null)
-            setLoadError('The supplied Public Key Manifest is not valid JSON.')
+            setLoadError(t('proof.verify.invalidManifest'))
             setVerifying(false)
             return
           }
@@ -179,12 +181,12 @@ export default function ProofVerifyPage() {
           setTrustAlerts(tb.alerts)
         }
       } catch (err) {
-        setLoadError(err instanceof Error ? err.message : 'Verification failed unexpectedly')
+        setLoadError(err instanceof Error ? err.message : t('proof.verify.unexpectedError'))
       } finally {
         setVerifying(false)
       }
     },
-    [],
+    [t],
   )
 
   useEffect(() => {
@@ -196,10 +198,10 @@ export default function ProofVerifyPage() {
         const decoded = decodeProofFragment(window.location.hash)
         const pretty = JSON.stringify(JSON.parse(decoded), null, 2)
         setProofText(pretty)
-        setSourceNote('Loaded from self-contained #proof= URL fragment (never sent to Virvi servers).')
+        setSourceNote(t('proof.verify.sourceFragment'))
         void runVerification(pretty, false, '', '', '')
       } catch (err) {
-        setLoadError(err instanceof Error ? err.message : 'Could not decode #proof= URL fragment')
+        setLoadError(err instanceof Error ? err.message : t('proof.verify.fragmentError'))
       }
       return
     }
@@ -212,25 +214,23 @@ export default function ProofVerifyPage() {
         .then((data) => {
           const pretty = JSON.stringify(data.proof, null, 2)
           setProofText(pretty)
-          setSourceNote(
-            'Loaded full signed JSON artifact from short reference link. Cryptographic verification ran locally in your browser.',
-          )
+          setSourceNote(t('proof.verify.sourceShortLink'))
           return runVerification(pretty, false, '', '', '')
         })
         .catch((err) => {
-          setLoadError(err instanceof Error ? err.message : 'Short verification link not found or expired')
+          setLoadError(err instanceof Error ? err.message : t('proof.verify.shortLinkError'))
           setVerifying(false)
         })
     }
-  }, [runVerification])
+  }, [runVerification, t])
 
   function handleProofFile(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
     file.text().then((text) => {
       setProofText(text)
-      setSourceNote(`Loaded from local file: ${file.name}`)
-    }).catch(() => setLoadError('Could not read proof file'))
+      setSourceNote(t('proof.verify.sourceLocalFile', { name: file.name }))
+    }).catch(() => setLoadError(t('proof.verify.fileReadError')))
   }
 
   function handleManifestFile(e: ChangeEvent<HTMLInputElement>) {
@@ -239,7 +239,7 @@ export default function ProofVerifyPage() {
     file.text().then((text) => {
       setManifestText(text)
       setUseOfflineManifest(true)
-    }).catch(() => setLoadError('Could not read manifest file'))
+    }).catch(() => setLoadError(t('proof.verify.manifestReadError')))
   }
 
   function handleSubmit(e: FormEvent) {
@@ -259,22 +259,20 @@ export default function ProofVerifyPage() {
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
-            ← Virvi Proof
+            {t('proof.nav.back')}
           </Link>
           <Link href="/proof/manage/" className="text-sm font-medium text-blue-400 hover:text-blue-300">
-            Manage your identity
+            {t('proof.nav.manage')}
           </Link>
         </div>
 
         <header className="mt-6">
           <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-            Client-Side Web Crypto Verifier · @virvixr/proof-verify
+            {t('proof.verify.eyebrow')}
           </p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Verify a Virvi Proof</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">{t('proof.verify.title')}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-400">
-            Verification runs mathematically in your browser using Web Crypto + NIST FIPS 204 ML-DSA (RFC 8785 canonical
-            JSON, SHA-384, WebAuthn assertions, and v2 post-quantum hybrid signatures). Supply a downloaded Public Key
-            Manifest JSON to verify 100% offline with zero network requests.
+            {t('proof.verify.intro')}
           </p>
         </header>
 
@@ -317,10 +315,10 @@ export default function ProofVerifyPage() {
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label htmlFor="proof-json-input" className="text-sm font-semibold text-white">
-                Virvi Proof Artifact JSON (.virviproof.json)
+                {t('proof.verify.artifactLabel')}
               </label>
               <label className="cursor-pointer rounded-lg border border-gray-700 bg-gray-800 px-3 py-1 text-xs text-gray-200 hover:bg-gray-700">
-                Upload .virviproof.json
+                {t('proof.verify.uploadArtifact')}
                 <input
                   type="file"
                   accept=".json,.virviproof.json,application/json"
@@ -334,7 +332,7 @@ export default function ProofVerifyPage() {
               rows={8}
               value={proofText}
               onChange={(e) => setProofText(e.target.value)}
-              placeholder='Paste a Virvi Proof v1/v2 JSON, AI agent delegated statement, peer attestation, or org statement JSON here'
+              placeholder={t('proof.verify.artifactPlaceholder')}
               className="mt-2 w-full rounded-xl border border-gray-700 bg-gray-950 p-3 font-mono text-xs text-white placeholder-gray-500"
             />
           </div>
@@ -342,27 +340,27 @@ export default function ProofVerifyPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="expected-challenge-input" className="block text-xs font-medium text-gray-300">
-                Optional Expected Challenge Nonce
+                {t('proof.verify.challengeLabel')}
               </label>
               <input
                 id="expected-challenge-input"
                 type="text"
                 value={expectedChallenge}
                 onChange={(e) => setExpectedChallenge(e.target.value)}
-                placeholder="Verify proof answers a specific challenge nonce"
+                placeholder={t('proof.verify.challengePlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
               />
             </div>
             <div>
               <label htmlFor="expected-recipient-input" className="block text-xs font-medium text-gray-300">
-                Optional Expected Recipient
+                {t('proof.verify.recipientLabel')}
               </label>
               <input
                 id="expected-recipient-input"
                 type="text"
                 value={expectedRecipient}
                 onChange={(e) => setExpectedRecipient(e.target.value)}
-                placeholder="e.g. @alice (flags recipient mismatch)"
+                placeholder={t('proof.verify.recipientPlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
               />
             </div>
@@ -376,7 +374,7 @@ export default function ProofVerifyPage() {
                 onChange={(e) => setRequirePostQuantum(e.target.checked)}
                 className="rounded border-purple-600"
               />
-              Require Quantum-Safe proof (Virvi Proof v2 — rejects older v1 proofs)
+              {t('proof.verify.requirePq')}
             </label>
             <label className="flex items-center gap-2 text-xs font-medium text-gray-200">
               <input
@@ -385,17 +383,17 @@ export default function ProofVerifyPage() {
                 onChange={(e) => setUseOfflineManifest(e.target.checked)}
                 className="rounded border-gray-600"
               />
-              Verify 100% offline using a local Public Key Manifest JSON (zero network requests)
+              {t('proof.verify.offlineCheckbox')}
             </label>
 
             {useOfflineManifest && (
               <div className="mt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label htmlFor="manifest-json-input" className="text-xs text-gray-300">
-                    Public Key Manifest JSON
+                    {t('proof.verify.manifestLabel')}
                   </label>
                   <label className="cursor-pointer rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700">
-                    Upload manifest.json
+                    {t('proof.verify.uploadManifest')}
                     <input
                       type="file"
                       accept=".json,application/json"
@@ -409,7 +407,7 @@ export default function ProofVerifyPage() {
                   rows={5}
                   value={manifestText}
                   onChange={(e) => setManifestText(e.target.value)}
-                  placeholder='Paste downloaded virvi-proof-<handle>.manifest.json here'
+                  placeholder={t('proof.verify.manifestPlaceholder')}
                   className="mt-1.5 w-full rounded-lg border border-gray-700 bg-gray-950 p-2.5 font-mono text-xs text-white placeholder-gray-500"
                 />
               </div>
@@ -421,7 +419,7 @@ export default function ProofVerifyPage() {
             disabled={verifying}
             className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
-            {verifying ? 'Verifying cryptographic signature…' : 'Verify Proof'}
+            {verifying ? t('proof.verify.verifying') : t('proof.verify.submit')}
           </button>
         </form>
       </div>

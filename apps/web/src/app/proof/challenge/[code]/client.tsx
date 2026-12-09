@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { verifyProof, type VerificationResult } from '@virvixr/proof-verify'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import VerificationReport from '@/components/proof/VerificationReport'
 import {
   evaluateTrustBook,
@@ -30,6 +31,7 @@ function extractChallengeCode(): string {
 }
 
 export default function LiveChallengeClient() {
+  const { t, formatDateTime } = useI18n()
   const { user, token, loading: authLoading } = useAuth()
   const [code, setCode] = useState('')
   const [challenge, setChallenge] = useState<LiveChallengeData | null>(null)
@@ -87,9 +89,9 @@ export default function LiveChallengeClient() {
       setTrustPinned(tb.pinned !== null)
       setTrustAlerts(tb.alerts)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify returned proof')
+      setError(err instanceof Error ? err.message : t('proof.challenge.verifyError'))
     }
-  }, [])
+  }, [t])
 
   const load = useCallback(
     async (challengeCode: string, silent = false) => {
@@ -102,12 +104,12 @@ export default function LiveChallengeClient() {
           await verifyFulfilledProof(data)
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Challenge not found or expired')
+        setError(err instanceof Error ? err.message : t('proof.challenge.notFound'))
       } finally {
         if (!silent) setLoading(false)
       }
     },
-    [verifyFulfilledProof],
+    [verifyFulfilledProof, t],
   )
 
   useEffect(() => {
@@ -115,11 +117,11 @@ export default function LiveChallengeClient() {
     setCode(c)
     if (!c) {
       setLoading(false)
-      setError('Missing challenge code in URL.')
+      setError(t('proof.challenge.missingCode'))
       return
     }
     void load(c)
-  }, [load])
+  }, [load, t])
 
   // Auto-poll every 3s while pending so recipients see fulfillment automatically
   useEffect(() => {
@@ -178,7 +180,7 @@ export default function LiveChallengeClient() {
       setPqPassphrase('')
       await load(code, true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign live proof')
+      setError(err instanceof Error ? err.message : t('proof.challenge.signError'))
     } finally {
       setSigning(false)
     }
@@ -208,21 +210,21 @@ export default function LiveChallengeClient() {
       <div className="mx-auto max-w-3xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
-            ← Virvi Proof
+            {t('proof.nav.back')}
           </Link>
           {challenge && (
             <Link
               href={`/proof/${encodeURIComponent(challenge.target.handle)}/`}
               className="text-sm text-blue-400 hover:text-blue-300"
             >
-              View @{challenge.target.handle} profile
+              {t('proof.challenge.viewProfile', { handle: challenge.target.handle })}
             </Link>
           )}
         </div>
 
         {loading && (
           <div className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
-            Loading live identity challenge…
+            {t('proof.challenge.loading')}
           </div>
         )}
 
@@ -237,12 +239,12 @@ export default function LiveChallengeClient() {
             <header className="rounded-2xl border border-gray-800 bg-gray-900/70 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
-                  Live Challenge-Response Request
+                  {t('proof.challenge.eyebrow')}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   {challenge.requirePostQuantum && (
                     <span className="rounded-full border border-purple-700 bg-purple-950 px-3 py-1 text-xs font-semibold text-purple-200">
-                      Post-Quantum Required (v2)
+                      {t('proof.challenge.pqRequired')}
                     </span>
                   )}
                   <span
@@ -255,51 +257,51 @@ export default function LiveChallengeClient() {
                     }`}
                   >
                     {challenge.status === 'fulfilled'
-                      ? 'Fulfilled'
+                      ? t('proof.challenge.status.fulfilled')
                       : challenge.status === 'expired'
-                        ? 'Expired'
-                        : 'Awaiting Signer'}
+                        ? t('proof.challenge.status.expired')
+                        : t('proof.challenge.status.pending')}
                   </span>
                 </div>
               </div>
 
               <h1 className="mt-3 text-2xl font-bold text-white">
-                Confirm live control of {challenge.target.displayName}{' '}
+                {t('proof.challenge.confirmTitle', { name: challenge.target.displayName })}{' '}
                 <span className="font-normal text-gray-400">@{challenge.target.handle}</span>
               </h1>
 
               <dl className="mt-5 grid gap-3 rounded-xl border border-gray-800 bg-gray-950/80 p-4 text-xs sm:grid-cols-2">
                 <div>
-                  <dt className="text-gray-400">Target Persistent Identity</dt>
+                  <dt className="text-gray-400">{t('proof.challenge.dtTarget')}</dt>
                   <dd className="mt-0.5 font-mono text-white break-all">{challenge.target.urn}</dd>
                 </div>
                 <div>
-                  <dt className="text-gray-400">Genesis Fingerprint (SHA-384)</dt>
+                  <dt className="text-gray-400">{t('proof.challenge.dtGenesis')}</dt>
                   <dd className="mt-0.5 font-mono text-blue-300">{challenge.target.shortGenesisFingerprint}</dd>
                 </div>
                 <div>
-                  <dt className="text-gray-400">Purpose</dt>
+                  <dt className="text-gray-400">{t('proof.challenge.dtPurpose')}</dt>
                   <dd className="mt-0.5 font-mono text-white">{challenge.purpose}</dd>
                 </div>
                 <div>
-                  <dt className="text-gray-400">Expires At</dt>
-                  <dd className="mt-0.5 text-white">{new Date(challenge.expiresAt).toLocaleString()}</dd>
+                  <dt className="text-gray-400">{t('proof.challenge.dtExpires')}</dt>
+                  <dd className="mt-0.5 text-white">{formatDateTime(challenge.expiresAt)}</dd>
                 </div>
                 {challenge.context?.recipient && (
                   <div>
-                    <dt className="text-gray-400">Recipient</dt>
+                    <dt className="text-gray-400">{t('proof.challenge.dtRecipient')}</dt>
                     <dd className="mt-0.5 font-semibold text-white">{challenge.context.recipient}</dd>
                   </div>
                 )}
                 {challenge.context?.platform && (
                   <div>
-                    <dt className="text-gray-400">Platform</dt>
+                    <dt className="text-gray-400">{t('proof.challenge.dtPlatform')}</dt>
                     <dd className="mt-0.5 font-semibold text-white">{challenge.context.platform}</dd>
                   </div>
                 )}
                 {challenge.context?.description && (
                   <div className="sm:col-span-2">
-                    <dt className="text-gray-400">Conversation Context</dt>
+                    <dt className="text-gray-400">{t('proof.challenge.dtContext')}</dt>
                     <dd className="mt-0.5 text-white">{challenge.context.description}</dd>
                   </div>
                 )}
@@ -310,28 +312,21 @@ export default function LiveChallengeClient() {
             {challenge.status === 'pending' && ownsTarget && (
               <section className="rounded-2xl border-2 border-amber-600/80 bg-amber-950/30 p-6">
                 <h2 className="text-lg font-bold text-amber-200">
-                  Stop &amp; Check Before Signing (Anti-Relay Protection)
+                  {t('proof.challenge.antiRelayTitle')}
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-amber-100">
-                  If you are <strong>NOT</strong> actively communicating right now with{' '}
-                  <strong>{challenge.context?.recipient || 'this recipient'}</strong>
-                  {challenge.context?.platform ? (
-                    <>
-                      {' '}
-                      on <strong>{challenge.context.platform}</strong>
-                    </>
-                  ) : null}
-                  {challenge.context?.description ? (
-                    <>
-                      {' '}
-                      about <strong>&ldquo;{challenge.context.description}&rdquo;</strong>
-                    </>
-                  ) : null}
-                  , <strong>STOP — do not sign</strong>. An attacker may be relaying this live challenge in real time.
+                  {t('proof.challenge.antiRelayBody', {
+                    recipient: challenge.context?.recipient || t('proof.challenge.antiRelayDefaultRecipient'),
+                    platform: challenge.context?.platform
+                      ? t('proof.challenge.antiRelayOnPlatform', { platform: challenge.context.platform })
+                      : '',
+                    context: challenge.context?.description
+                      ? t('proof.challenge.antiRelayAboutContext', { context: challenge.context.description })
+                      : '',
+                  })}
                 </p>
                 <p className="mt-2 text-xs text-amber-200/80">
-                  Challenge-response prevents reuse of past proofs, but cannot prevent real-time relay attacks or
-                  coercion if you approve a deceptive request.
+                  {t('proof.challenge.antiRelayNote')}
                 </p>
 
                 <label className="mt-4 flex items-start gap-2.5 text-xs text-white">
@@ -341,29 +336,26 @@ export default function LiveChallengeClient() {
                     onChange={(e) => setAntiRelayChecked(e.target.checked)}
                     className="mt-0.5 rounded border-amber-500"
                   />
-                  <span>
-                    I confirm that I am actively communicating with this recipient right now and want to sign this
-                    single-use live proof for <strong>@{challenge.target.handle}</strong>.
-                  </span>
+                  <span>{t('proof.challenge.antiRelayConfirm', { handle: challenge.target.handle })}</span>
                 </label>
 
                 {willSignV2Hybrid && activePqCred && (
                   <div className="mt-4 rounded-xl border border-purple-800/80 bg-purple-950/40 p-3 text-xs text-purple-100">
                     <p className="font-semibold">
-                      Quantum-Safe Signing Active ({activePqCred.algorithm})
+                      {t('proof.challenge.pqActive', { alg: activePqCred.algorithm })}
                     </p>
                     <p className="mt-1 text-[11px] text-purple-200/80">
                       {needsPqPassphrase
-                        ? `Enter your passphrase to unlock "${activePqCred.label}" on this device.`
-                        : `Your passkey will unlock "${activePqCred.label}" automatically in one tap — nothing extra to type.`}
+                        ? t('proof.challenge.pqNeedPassphrase', { label: activePqCred.label })
+                        : t('proof.challenge.pqOneTap', { label: activePqCred.label })}
                     </p>
                     {needsPqPassphrase && (
                       <input
                         type="password"
-                        aria-label="Quantum-safe passphrase"
+                        aria-label={t('proof.challenge.pqPassphraseAria')}
                         value={pqPassphrase}
                         onChange={(e) => setPqPassphrase(e.target.value)}
-                        placeholder="Enter your quantum-safe passphrase"
+                        placeholder={t('proof.challenge.pqPassphrasePlaceholder')}
                         className="mt-2 w-full rounded-lg border border-purple-700 bg-gray-950 px-3 py-1.5 text-xs text-white"
                       />
                     )}
@@ -377,10 +369,10 @@ export default function LiveChallengeClient() {
                   className="mt-4 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {signing
-                    ? 'Confirm on your device…'
+                    ? t('proof.challenge.signing')
                     : willSignV2Hybrid
-                      ? 'Sign Quantum-Safe Live Proof'
-                      : 'Sign Live Proof with Passkey'}
+                      ? t('proof.challenge.signPq')
+                      : t('proof.challenge.signPasskey')}
                 </button>
               </section>
             )}
@@ -389,12 +381,10 @@ export default function LiveChallengeClient() {
             {challenge.status === 'pending' && !ownsTarget && (
               <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
                 <h2 className="text-base font-semibold text-white">
-                  Waiting for @{challenge.target.handle} to sign…
+                  {t('proof.challenge.waitingTitle', { handle: challenge.target.handle })}
                 </h2>
                 <p className="mt-2 text-sm text-gray-400">
-                  Send this challenge URL to the person claiming to be <strong>@{challenge.target.handle}</strong>. This
-                  page automatically updates and independently verifies their WebAuthn signature in your browser the
-                  moment they sign.
+                  {t('proof.challenge.waitingBody', { handle: challenge.target.handle })}
                 </p>
                 <div className="mt-4 flex flex-wrap gap-3">
                   <button
@@ -402,14 +392,14 @@ export default function LiveChallengeClient() {
                     onClick={copyChallengeUrl}
                     className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-gray-950 hover:bg-gray-200"
                   >
-                    {copied ? 'Copied Challenge URL' : 'Copy Challenge URL'}
+                    {copied ? t('proof.challenge.copiedUrl') : t('proof.challenge.copyUrl')}
                   </button>
                   {!user && (
                     <Link
                       href={`/signin/?next=${encodeURIComponent(`/proof/challenge/${code}/`)}`}
                       className="rounded-lg border border-gray-700 bg-gray-800 px-4 py-2 text-xs font-semibold text-white hover:bg-gray-700"
                     >
-                      Are you @{challenge.target.handle}? Sign in to respond
+                      {t('proof.challenge.signInPrompt', { handle: challenge.target.handle })}
                     </Link>
                   )}
                 </div>
@@ -437,14 +427,14 @@ export default function LiveChallengeClient() {
                     onClick={downloadProof}
                     className="rounded-lg border border-gray-700 bg-gray-800 px-4 py-2 text-xs font-semibold text-white hover:bg-gray-700"
                   >
-                    Download Signed .virviproof.json
+                    {t('proof.challenge.downloadProof')}
                   </button>
                   {challenge.verifyUrl && (
                     <Link
                       href={`/proof/v/${encodeURIComponent(challenge.proofShortCode || '')}/`}
                       className="rounded-lg border border-blue-700 bg-blue-950/60 px-4 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
                     >
-                      Open Permanent Verification Link
+                      {t('proof.challenge.openVerifyLink')}
                     </Link>
                   )}
                 </div>
