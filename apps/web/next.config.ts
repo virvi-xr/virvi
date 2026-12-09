@@ -21,6 +21,14 @@ const nextConfig: NextConfig = {
   // The build's release for error reports (LIV-66): NEXT_PUBLIC_RELEASE, else the commit SHA Railway builds from, else
   // the stamped RELEASE file
   env: { NEXT_PUBLIC_RELEASE: release },
+  webpack: (config, { dev }) => {
+    // Keep production webpack module compilation order strictly deterministic so SplitChunks
+    // never flip-flops shared chunks between fresh CI rebuilds (LIV-165 reproducibility check).
+    if (!dev) {
+      config.parallelism = 1
+    }
+    return config
+  },
 }
 
 export default nextConfig
