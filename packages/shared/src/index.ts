@@ -54,3 +54,4 @@ export * from './ad-pricing.js';
 export * from './resonite.js';
 export * from './interactive-packs.js';
 export * from './boardgames.js';
+export * from './studio-selection.js';

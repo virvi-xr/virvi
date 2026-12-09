@@ -148,6 +148,16 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
   order). Present only when there are team messages. The worker adds it to the studio instructions as background
   context only — never as the user's request, never passed to the scope check, and never stored in conversation
   history. A worker that predates it ignores the field.
+- `selection`, on a wearable prompt job (LIV-179): `{"category": str, "bodyShape": "male"|"female", "revision"?: int,
+  "object": str, "blenderIndices": [int], "bounds"?: {"min": [x, y, z], "max": [x, y, z]}, "centroid"?: [x, y, z],
+  "normal"?: [x, y, z]}`. Selected vertices picked in the browser hybrid editor, already mapped back from glTF vertices
+  to Blender `mesh.vertices[i].index` values via the untextured preview mesh's `_BLENDER_VERTEX_INDEX` per-vertex
+  attribute (deduplicated across UV seams and hard-normal splits, sorted ascending, at most 50,000 indices). Before the
+  agent runs, the worker clears any previous `selection/` folder, writes the sanitized JSON to
+  `selection/selection.json`, and appends a selection summary to the studio instructions instructing the agent to
+  modify only that region in rest pose while preserving skinning weights. Never passed to the scope check, never stored
+  in conversation history, and never saved in the workspace archive (`selection` is excluded like `uploads`). A worker
+  that predates it ignores the field.
 
 - `finalize`, on a finalize job: `{"designName": str, "pieces": [{"category", "name", "revision": n, "files":
   [contract paths]}]}`. `files` are the paid revision's files (its GLBs, `piece.json` and checker report). Virvi may add

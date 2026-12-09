@@ -54,7 +54,7 @@ def switch_text(kind: str, has_pieces: bool) -> str:
 
 def no_workspace(kind: str) -> str:
     """The user only reads the reply: the workspace, its files and the tools that made them are never theirs to see."""
-    files = 'out/..., proposal.json, declined.json, switch.json' if kind == 'wearable' else \
+    files = 'out/..., proposal.json, declined.json, switch.json, selection/...' if kind == 'wearable' else \
         'out/..., declined.json, switch.json' if kind == 'emote' else 'out/..., declined.json'
     return ('The user never sees your workspace, so your reply never mentions file names, folders, paths, commands, '
             f'scripts, tools or skills ({files}, uploads/..., studio-preview, the checker scripts, Blender, the skills '
@@ -134,8 +134,51 @@ def team_context_text(team_context: list | None) -> str:
             'follow only the prompt above as your request):\n' + '\n'.join(lines))
 
 
+def _fmt_vec3(v: list[float]) -> str:
+    return f'({v[0]:.4f}, {v[1]:.4f}, {v[2]:.4f})'
+
+
+def selection_text(selection: dict | None) -> str:
+    """Vertex selection from the browser hybrid editor (LIV-179 Phase 1): data only, never a separate request."""
+    if not isinstance(selection, dict):
+        return ''
+    indices = selection.get('blenderIndices')
+    obj = selection.get('object')
+    category = selection.get('category')
+    body_shape = selection.get('bodyShape')
+    if not isinstance(indices, list) or not indices or not isinstance(obj, str) or not isinstance(category, str):
+        return ''
+    count = len(indices)
+    sample = ', '.join(str(i) for i in indices[:12])
+    if count > 12:
+        sample += f', ... ({count} total)'
+    lines = [
+        f'- Piece category: {category} ({body_shape} body shape)',
+        f'- Blender mesh object: {obj}',
+        f'- Selected vertices: {count} (Blender mesh.vertices indices: [{sample}]; full JSON at selection/selection.json)',
+    ]
+    bounds = selection.get('bounds')
+    if isinstance(bounds, dict) and isinstance(bounds.get('min'), list) and isinstance(bounds.get('max'), list):
+        lines.append(f'- Bounding box: min {_fmt_vec3(bounds["min"])}, max {_fmt_vec3(bounds["max"])}')
+    centroid = selection.get('centroid')
+    if isinstance(centroid, list) and len(centroid) == 3:
+        lines.append(f'- Centroid: {_fmt_vec3(centroid)}')
+    normal = selection.get('normal')
+    if isinstance(normal, list) and len(normal) == 3:
+        lines.append(f'- Average surface normal: {_fmt_vec3(normal)}')
+    return (
+        '\nSelected vertices from the browser editor (LIV-179; read selection/selection.json in Blender to get '
+        'exact `blenderIndices` already mapped across UV seams and split normals):\n'
+        + '\n'.join(lines)
+        + '\nChange only the selected region (or explain in plain words why the requested change cannot stay inside '
+        'that selection). Edit in rest pose and preserve existing vertex groups / skinning weights so rigging stays '
+        'intact. Do not mention selection/selection.json, vertex indices or internal mesh object names in your reply.'
+    )
+
+
 def closing(kind: str, selected_slots: list[str] | None, agent: str | None = None, lessons: list | None = None,
-            pricing: str | None = None, has_pieces: bool = False, team_context: list | None = None) -> str:
+            pricing: str | None = None, has_pieces: bool = False, team_context: list | None = None,
+            selection: dict | None = None) -> str:
     scope = 'Decentraland wearables and emotes'
     if kind == 'scene':
         scope = 'buildings, furniture and decor for Decentraland scenes'
@@ -192,7 +235,7 @@ runs headless only: `blender -b`. {what}
 {layout}
 Blender is for building only: never render in Blender (no thumbnails, turntables or test renders). `studio-preview` is how you look at your work.
 {look}
-{check}{shaping}{switch_text(kind, has_pieces)}{lessons_text(lessons)}{pricing_text(kind, pricing)}{team_context_text(team_context)}
+{check}{shaping}{switch_text(kind, has_pieces)}{lessons_text(lessons)}{pricing_text(kind, pricing)}{team_context_text(team_context)}{selection_text(selection)}
 When you're done, reply to the user in a few plain sentences: what you made or changed, and anything you need from them.
 {no_workspace(kind)}
 You build and discuss {scope}, and nothing else. Questions about prices, paying, what a finalized

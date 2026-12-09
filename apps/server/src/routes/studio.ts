@@ -42,6 +42,7 @@ import {
   BASE_EMOTES, BODY_SHAPES, EMOTE_ANGLES, OUTFITS, OWN_EMOTE, WEARABLE_CATEGORIES, setViewKey,
   addSupportNote, addTeamMessage, designDetail, NOTE_MAX, openDesignCount, ownerWords, TEAM_MESSAGE_MAX, totalDesignCount, publicDesign, publicDesigns, queuePrompt, requestOrbit, requestRender, usage, type Design, type FixClipping, type View,
 } from '../studio/designs.js'
+import { validateStudioSelection, type StudioVertexSelection } from '@virvixr/shared'
 
 /**
  * The dashboard's Design Studio API. Each design route needs a role on the design (studio/members.ts): `view` (any
@@ -529,7 +530,7 @@ export default async function studioRoutes(app: FastifyInstance) {
     if (!a || a === VIEWER) return refused(reply, a)
     const d = a.d
     const byAdminId = a.support ? request.user.id : undefined
-    const b = (request.body ?? {}) as { text?: unknown; selectedSlots?: unknown; continue?: unknown; fixChecks?: unknown; ideaId?: unknown }
+    const b = (request.body ?? {}) as { text?: unknown; selectedSlots?: unknown; continue?: unknown; fixChecks?: unknown; ideaId?: unknown; selection?: unknown }
     // The example prompt the words came from: one of this kind's ideas. It only says what to retire, never reaches the agent
     if (b.ideaId != null && (typeof b.ideaId !== 'string' || findIdea(b.ideaId)?.kind !== d.kind)) {
       return reply.status(400).send({ error: 'ideaId must be one of the example prompts for this kind' })
@@ -553,8 +554,16 @@ export default async function studioRoutes(app: FastifyInstance) {
       }
       slots = [...new Set(b.selectedSlots as string[])]
     }
+    let selection: StudioVertexSelection | undefined
+    if (b.selection != null) {
+      if (cont) return reply.status(400).send({ error: 'selection cannot be sent with continue', code: 'invalid_selection' })
+      if (d.kind !== 'wearable') return reply.status(400).send({ error: 'vertex selection is only supported on wearable designs', code: 'invalid_selection' })
+      const validated = validateStudioSelection(b.selection)
+      if (!validated.ok) return reply.status(400).send({ error: validated.error, code: 'invalid_selection' })
+      selection = validated.value
+    }
     const ideaId = !cont && typeof b.ideaId === 'string' ? b.ideaId : undefined
-    const r = await queuePrompt(d, { text: cont ? null : (b.text as string).trim(), selectedSlots: slots, continue: cont, byAdminId, ideaId, senderId: request.user.id }, new Date())
+    const r = await queuePrompt(d, { text: cont ? null : (b.text as string).trim(), selectedSlots: slots, continue: cont, byAdminId, ideaId, selection, senderId: request.user.id }, new Date())
     if (!r.ok) return reply.status(r.status).send(r.body)
     return reply.status(202).send({ jobId: r.jobId })
   })

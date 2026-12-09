@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import type { StudioVertexSelection } from '@virvixr/shared'
 import { listUploads, publicUpload, uploadPaths } from './uploads.js'
 import { db } from '../db/connection.js'
 import { studioDesigns, studioFinalizeCredits, studioJobs, studioPayments, studioMessages, studioPieces, studioRenders, studioRevisions, users } from '../db/schema.js'
@@ -481,6 +482,8 @@ export async function queuePrompt(
     senderId: string
     /** The example prompt the words came from (prompt-ideas.ts): retired for everyone when this is the design's first prompt. */
     ideaId?: string
+    /** Selected vertices from the browser hybrid editor (LIV-179, wearables only). */
+    selection?: StudioVertexSelection
   },
   now: Date,
 ): Promise<{ ok: true; jobId: string } | ({ ok: false } & Refusal)> {
@@ -576,6 +579,9 @@ export async function queuePrompt(
           // Teammates' discussion since the agent's last reply (LIV-159 Phase 3): context only, never scope-checked.
           // A worker that predates it ignores the field
           ...(teamContext.length ? { teamContext } : {}),
+          // Selected vertices from the browser hybrid editor (LIV-179 Phase 1): wearables only, never scope-checked.
+          // A worker that predates it ignores the field
+          ...(input.selection ? { selection: input.selection } : {}),
           // Admin-approved lessons for this kind (LIV-142): the worker adds them to its instructions, never to the
           // conversation. A worker that predates them ignores the field
           ...(lessons.length ? { lessons } : {}),

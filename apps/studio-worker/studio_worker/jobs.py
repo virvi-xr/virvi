@@ -30,6 +30,7 @@ from .config import AGENT_USER, DESIGN, skills_sha
 from .finalize import Tools, finalize_job
 from .instructions import closing, uploads_text
 from .pieces import Piece, UnsafeFile, collect, glbs_by_shape, glbs_exported, glbs_outside, new_hashes, read_declined, read_regular, read_switch
+from .selection import write_selection
 from .workspace import load_state, pack, prompt_with_context, save_state, state_dir, unpack
 
 SOUND_TYPES = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg'}
@@ -145,10 +146,11 @@ def _prompt_job(job, client, design, render_fn, command, as_user, result, checke
     totals = state.totals.get(agent)
     before = Usage(**totals) if totals else None
     uploads = fetch_uploads(job, client, design)
+    selection = write_selection(design, job.get('selection') if kind == 'wearable' else None, as_user=as_user)
     words = job['prompt'] + (_clipping_text(design, kind, agent, fix) if fix else '')
     prompt = prompt_with_context(state, agent, words) + uploads_text(uploads) + \
         closing(kind, job.get('selectedSlots'), agent, job.get('lessons'), job.get('pricing'),
-                has_pieces=bool(state.hashes), team_context=job.get('teamContext'))
+                has_pieces=bool(state.hashes), team_context=job.get('teamContext'), selection=selection)
     limits = {**DEFAULT_LIMITS, **{k: v for k, v in (job.get('limits') or {}).items() if v is not None}}
 
     _phase(client, job_id, 'building')

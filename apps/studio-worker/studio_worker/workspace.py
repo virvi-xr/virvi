@@ -16,8 +16,8 @@ from .config import AGENT_USER
 
 # The image installs the skills into the workspace; saving them with a design would pin it to an old skills SHA
 IMAGE_OWNED = ('.claude/skills', '.agents/skills')
-# What a saved workspace leaves out: the image's skills, and the owner's uploads, which come from Virvi with every prompt
-NOT_SAVED = (*IMAGE_OWNED, 'uploads')
+# What a saved workspace leaves out: the image's skills, the owner's uploads, and per-prompt vertex selections
+NOT_SAVED = (*IMAGE_OWNED, 'uploads', 'selection')
 # Upper bounds on a restored workspace archive (defends against tar-bomb OOM/disk exhaustion)
 MAX_WORKSPACE_MEMBERS = 10_000
 MAX_WORKSPACE_BYTES = 512 * 1024 * 1024
