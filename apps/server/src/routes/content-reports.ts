@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { authenticate } from '../middleware/auth.js'
+import { authenticate, type AuthUser } from '../middleware/auth.js'
 import { requireAdmin } from '../auth/admin.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import {
   ContentReportError,
   createContentReport,
@@ -18,7 +19,20 @@ function fail(reply: FastifyReply, err: unknown) {
 }
 
 function reporterIdentity(request: FastifyRequest): { reporterId: string | null; reporterKey: string } {
-  const userId = request.user && !request.user.guest && !request.user.trial && request.user.id ? request.user.id : null
+  const u = request.user as (AuthUser & { refresh?: boolean }) | undefined
+  const userId =
+    u &&
+    u.id &&
+    !u.refresh &&
+    u.kind === 'account' &&
+    !u.guest &&
+    !u.trial &&
+    !u.via &&
+    !u.viaApiKey &&
+    !u.readOnlyKey &&
+    !isSuspended(u.id)
+      ? u.id
+      : null
   return {
     reporterId: userId,
     reporterKey: userId ? `user:${userId}` : hashReporterIp(request.ip),
@@ -28,7 +42,10 @@ function reporterIdentity(request: FastifyRequest): { reporterId: string | null;
 async function tryOptionalAuth(request: FastifyRequest): Promise<void> {
   if (!request.headers.authorization) return
   try {
-    await request.jwtVerify()
+    const decoded = await request.jwtVerify<AuthUser & { refresh?: boolean }>()
+    if (decoded?.id && !decoded.refresh && decoded.kind === 'account') {
+      await freshSuspensions()
+    }
   } catch {
     // Anonymous / expired visitor report falls back safely to IP hash
   }
@@ -38,6 +55,10 @@ async function tryOptionalAuth(request: FastifyRequest): Promise<void> {
  * Unified content reporting routes for scenes & ads + admin moderation queue (LIV-34).
  */
 export default async function contentReportRoutes(app: FastifyInstance) {
+  app.addHook('onSend', async (_request, reply, payload) => {
+    if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
+    return payload
+  })
   const reportConfig = {
     preHandler: [tryOptionalAuth],
     config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },

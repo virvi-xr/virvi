@@ -1,6 +1,7 @@
-import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { authenticate, type AuthUser } from '../middleware/auth.js'
 import { isAdminRequest, isVirviAdmin } from '../auth/admin.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import {
   createCustomPlatform,
   deletePlatform,
@@ -9,6 +10,31 @@ import {
   updatePlatform,
 } from '../events/platforms.js'
 import { clearPublicEventsCache } from './public-events.js'
+
+function isInteractiveAccount(u: (AuthUser & { refresh?: boolean }) | undefined): u is AuthUser {
+  return Boolean(
+    u &&
+      u.id &&
+      !u.refresh &&
+      u.kind === 'account' &&
+      !u.guest &&
+      !u.trial &&
+      !u.via &&
+      !u.viaApiKey &&
+      !u.readOnlyKey,
+  )
+}
+
+async function requireInteractiveAccount(request: FastifyRequest, reply: FastifyReply) {
+  await authenticate(request, reply)
+  if (reply.sent) return
+  if (!isInteractiveAccount(request.user)) {
+    return reply.status(403).send({
+      error: 'account_session_required',
+      message: 'Managing event platforms requires a signed-in Virvi account session.',
+    })
+  }
+}
 
 function handlePlatformError(reply: FastifyReply, err: unknown) {
   if (err instanceof PlatformError) {
@@ -29,10 +55,13 @@ export default async function platformRoutes(app: FastifyInstance) {
       if (request.headers.authorization) {
         try {
           const decoded = await request.jwtVerify<AuthUser & { refresh?: boolean }>()
-          if (decoded && !decoded.refresh && decoded.id) {
-            userId = decoded.id
-            if (request.query.includeUnverified === '1' || request.query.includeUnverified === 'true') {
-              includeUnverified = await isVirviAdmin(decoded.id)
+          if (isInteractiveAccount(decoded)) {
+            await freshSuspensions()
+            if (!isSuspended(decoded.id)) {
+              userId = decoded.id
+              if (request.query.includeUnverified === '1' || request.query.includeUnverified === 'true') {
+                includeUnverified = await isVirviAdmin(decoded.id)
+              }
             }
           }
         } catch {
@@ -65,7 +94,7 @@ export default async function platformRoutes(app: FastifyInstance) {
   }>(
     '/api/platforms',
     {
-      preHandler: authenticate,
+      preHandler: [requireInteractiveAccount],
       config: { rateLimit: { max: 10, timeWindow: '1 hour' } },
     },
     async (request, reply) => {
@@ -94,7 +123,7 @@ export default async function platformRoutes(app: FastifyInstance) {
     }
   }>(
     '/api/platforms/:id',
-    { preHandler: authenticate },
+    { preHandler: [requireInteractiveAccount] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       if (!(await isAdminRequest(request))) {
@@ -112,7 +141,7 @@ export default async function platformRoutes(app: FastifyInstance) {
 
   app.delete<{ Params: { id: string } }>(
     '/api/platforms/:id',
-    { preHandler: authenticate },
+    { preHandler: [requireInteractiveAccount] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
       const isAdmin = await isAdminRequest(request)

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { sceneElements, scenePresets, scenes } from '../src/db/schema.js'
+import { sceneElements, scenePresets, sceneRoles, scenes, users } from '../src/db/schema.js'
+import { resetSuspensions } from '../src/auth/suspensions.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -166,5 +167,103 @@ describe('LIV-199: Second Life HUD pairing, compact state, and in-world scene ed
     expect(revoked.statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: '/api/sl/hud/state', headers: slAuth })).statusCode).toBe(401)
     expect((await app.inject({ method: 'POST', url: `/api/sl/pairings/${pairingId}/renew`, payload: { secret } })).statusCode).toBe(401)
+  })
+
+  it('blocks demoted collaborators and suspended owners on SL HUD passes and enforces interactive account guards across new routes', async () => {
+    const { scene, preset } = await createScene(owner, 'Security Audit Venue')
+    const collab = await createUser({ name: 'Co-Host' })
+    await db.insert(sceneRoles).values({
+      sceneId: scene.id,
+      userId: collab.id,
+      walletAddress: '0x00000000000000000000000000000000000000c1',
+      role: 'editor',
+      grantedBy: owner.id,
+    })
+
+    // Pair SL HUD as collaborator
+    const secret = 'sl-secret-demote-test'
+    const start = await app.inject({
+      method: 'POST',
+      url: '/api/sl/pair',
+      payload: {
+        sceneId: scene.id,
+        avatarKey: '11111111-2222-3333-4444-555555555555',
+        avatarName: 'Collab.Resident',
+        secretHash: sha256Hex(secret),
+      },
+    })
+    expect(start.statusCode).toBe(201)
+    const { code } = start.json() as { code: string }
+    expect((await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/approve`, headers: as(collab) })).statusCode).toBe(200)
+    const claimed = await app.inject({ method: 'POST', url: `/api/sl/pair/${code}/claim`, payload: { secret } })
+    expect(claimed.statusCode).toBe(200)
+    const { token: slToken, pairingId } = claimed.json() as { token: string; pairingId: string }
+    const slAuth = { authorization: `Bearer ${slToken}` }
+    expect((await app.inject({ method: 'GET', url: '/api/sl/hud/state', headers: slAuth })).statusCode).toBe(200)
+
+    // Remove collaborator from scene -> existing SL HUD pass, mutations, and renew are immediately blocked
+    await db.delete(sceneRoles).where(eq(sceneRoles.userId, collab.id))
+    const stateAfterDemote = await app.inject({ method: 'GET', url: '/api/sl/hud/state', headers: slAuth })
+    expect(stateAfterDemote.statusCode).toBe(403)
+    expect(stateAfterDemote.json().error).toBe('scene_access_revoked')
+
+    const presetAfterDemote = await app.inject({
+      method: 'POST',
+      url: '/api/sl/hud/preset',
+      headers: slAuth,
+      payload: { presetId: preset.id },
+    })
+    expect(presetAfterDemote.statusCode).toBe(403)
+
+    const renewAfterDemote = await app.inject({
+      method: 'POST',
+      url: `/api/sl/pairings/${pairingId}/renew`,
+      payload: { secret },
+    })
+    expect(renewAfterDemote.statusCode).toBe(403)
+    expect(renewAfterDemote.json().error).toBe('scene_access_revoked')
+
+    // Re-grant role then suspend collaborator -> SL renew is rejected with 403
+    await db.insert(sceneRoles).values({
+      sceneId: scene.id,
+      userId: collab.id,
+      walletAddress: '0x00000000000000000000000000000000000000c1',
+      role: 'editor',
+      grantedBy: owner.id,
+    })
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, collab.id))
+    resetSuspensions()
+    const renewAfterSuspend = await app.inject({
+      method: 'POST',
+      url: `/api/sl/pairings/${pairingId}/renew`,
+      payload: { secret },
+    })
+    expect(renewAfterSuspend.statusCode).toBe(403)
+
+    // Trial token & read-only/guest tokens are refused on SL, Resonite, Platforms, and Ad Spaces
+    const trialToken = app.jwt.sign({ id: owner.id, email: owner.email, kind: 'account', trial: true })
+    const trialAuth = { authorization: `Bearer ${trialToken}` }
+    expect((await app.inject({ method: 'GET', url: '/api/sl/pairings', headers: trialAuth })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/resonite/worlds', headers: trialAuth })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'GET', url: '/api/ad-spaces/house-earnings', headers: trialAuth })).statusCode).toBe(403)
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/api/platforms',
+          headers: trialAuth,
+          payload: { name: 'Trial World', category: 'social' },
+        })
+      ).statusCode,
+    ).toBe(403)
+
+    // Report endpoint sets Cache-Control: private, no-store
+    const reportRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/report`,
+      payload: { reason: 'spam', details: 'Test report' },
+    })
+    expect([200, 201]).toContain(reportRes.statusCode)
+    expect(reportRes.headers['cache-control']).toBe('private, no-store')
   })
 })

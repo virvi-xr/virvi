@@ -28,7 +28,7 @@ import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import { HYPERFY_PAIRING, normalizePairingCode } from '@virvixr/shared'
 import { config } from '../config.js'
 import { db } from '../db/connection.js'
-import { sceneElements, scenePresets, scenes, secondLifePairings } from '../db/schema.js'
+import { sceneElements, scenePresets, scenes, secondLifePairings, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { sameHash, sha256 } from '../auth/hash.js'
@@ -83,6 +83,13 @@ interface SlPassClaims {
   avatarName: string
 }
 
+async function liveSceneRoleForUser(userId: string, sceneId: string): Promise<'host' | 'cohost' | 'editor' | null> {
+  const [u] = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1)
+  if (!u) return null
+  const access = await getSceneAccess({ userId, role: u.role, wallet: null, verified: true }, sceneId)
+  return roleForAccess(access)
+}
+
 async function requireSlPass(request: FastifyRequest, reply: FastifyReply): Promise<SlPassClaims | null> {
   try {
     await request.jwtVerify()
@@ -114,12 +121,21 @@ async function requireSlPass(request: FastifyRequest, reply: FastifyReply): Prom
     void reply.status(401).send({ error: 'pairing_revoked' })
     return null
   }
-  return u as SlPassClaims
+  if (isSuspended(pairing.userId)) {
+    void reply.status(403).send(ACCOUNT_SUSPENDED)
+    return null
+  }
+  const liveRole = await liveSceneRoleForUser(pairing.userId, pairing.sceneId)
+  if (!liveRole) {
+    void reply.status(403).send({ error: 'scene_access_revoked' })
+    return null
+  }
+  return { ...(u as SlPassClaims), role: liveRole }
 }
 
 async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
-  const u = request.user as { id?: string; guest?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
-  if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
+  const u = request.user as { id?: string; guest?: boolean; trial?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
+  if (!u?.id || u.guest || u.trial || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
     return reply.status(403).send({ error: 'Forbidden' })
   }
 }
@@ -277,11 +293,23 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
     if (!row.approvedAt || !row.userId) {
       return reply.send({ status: 'pending' })
     }
+    try {
+      await freshSuspensions()
+    } catch {
+      return reply.status(503).send({ error: 'auth_unavailable' })
+    }
+    if (isSuspended(row.userId)) {
+      return reply.status(403).send(ACCOUNT_SUSPENDED)
+    }
+    const liveRole = await liveSceneRoleForUser(row.userId, row.sceneId)
+    if (!liveRole) {
+      return reply.status(403).send({ error: 'scene_access_revoked' })
+    }
 
     const now = new Date()
     await db
       .update(secondLifePairings)
-      .set({ claimedAt: row.claimedAt ?? now, lastSeenAt: now })
+      .set({ claimedAt: row.claimedAt ?? now, lastSeenAt: now, role: liveRole })
       .where(eq(secondLifePairings.id, row.id))
 
     const [scene] = await db.select({ name: scenes.name }).from(scenes).where(eq(scenes.id, row.sceneId)).limit(1)
@@ -290,8 +318,8 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
       pairingId: row.id,
       sceneId: row.sceneId,
       sceneName: scene?.name ?? 'Scene',
-      role: row.role ?? 'editor',
-      token: mintSlToken(row),
+      role: liveRole,
+      token: mintSlToken({ ...row, role: liveRole }),
     })
   })
 
@@ -311,8 +339,20 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
       if (!row || !row.approvedAt || !row.userId || !sameHash(row.secretHash, sha256(secret))) {
         return reply.status(401).send({ error: 'invalid_or_revoked' })
       }
-      await db.update(secondLifePairings).set({ lastSeenAt: new Date() }).where(eq(secondLifePairings.id, row.id))
-      return reply.send({ token: mintSlToken(row), role: row.role ?? 'editor' })
+      try {
+        await freshSuspensions()
+      } catch {
+        return reply.status(503).send({ error: 'auth_unavailable' })
+      }
+      if (isSuspended(row.userId)) {
+        return reply.status(403).send(ACCOUNT_SUSPENDED)
+      }
+      const liveRole = await liveSceneRoleForUser(row.userId, row.sceneId)
+      if (!liveRole) {
+        return reply.status(403).send({ error: 'scene_access_revoked' })
+      }
+      await db.update(secondLifePairings).set({ lastSeenAt: new Date(), role: liveRole }).where(eq(secondLifePairings.id, row.id))
+      return reply.send({ token: mintSlToken({ ...row, role: liveRole }), role: liveRole })
     },
   )
 
@@ -349,7 +389,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
   })
 
   // ── 7. Compact LSL HUD Read & Edit Routes (< 16 KB responses) ──────────
-  app.get('/api/sl/hud/state', async (request, reply) => {
+  app.get('/api/sl/hud/state', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (request, reply) => {
     const pass = await requireSlPass(request, reply)
     if (!pass) return
 
@@ -419,7 +459,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
     })
   })
 
-  app.post<{ Body: { presetId?: unknown } }>('/api/sl/hud/preset', async (request, reply) => {
+  app.post<{ Body: { presetId?: unknown } }>('/api/sl/hud/preset', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => {
     const pass = await requireSlPass(request, reply)
     if (!pass) return
     const presetId = cleanStr(request.body?.presetId, 64)
@@ -445,6 +485,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { elementId?: unknown; enabled?: unknown; isLive?: unknown; liveSrc?: unknown } }>(
     '/api/sl/hud/video',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const pass = await requireSlPass(request, reply)
       if (!pass) return
@@ -506,6 +547,7 @@ export default async function secondLifeRoutes(app: FastifyInstance) {
 
   app.post<{ Body: { elementId?: unknown; enabled?: unknown; imageSrc?: unknown } }>(
     '/api/sl/hud/image',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
     async (request, reply) => {
       const pass = await requireSlPass(request, reply)
       if (!pass) return

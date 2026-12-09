@@ -923,6 +923,7 @@ const CASES: Case[] = [
   { route: 'POST /api/open-mic/sessions/:sessionId/status', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/status`, body: () => ({ status: 'ended' }) },
   // Unified content moderation reports (LIV-34): admin-only resolution
   { route: 'POST /api/admin/content-reports/:id/resolve', url: () => `/api/admin/content-reports/${AD_ID}/resolve`, body: () => ({ decision: 'dismiss' }) },
+  { route: 'POST /api/admin/proof/welcome-drop/:id/block', url: () => `/api/admin/proof/welcome-drop/${AD_ID}/block`, body: () => ({ reason: 'pwned' }) },
   // Resonite worlds (LIV-210): scoped to full scene access
   { route: 'PATCH /api/resonite/worlds/:id', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}`, body: () => ({ name: 'pwned' }) },
   { route: 'POST /api/resonite/worlds/:id/rotate-key', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}/rotate-key` },

@@ -54,7 +54,7 @@ function summarize(row: typeof resoniteWorlds.$inferSelect): ResoniteWorldSummar
 
 async function requireDashboardSession(request: FastifyRequest, reply: FastifyReply) {
   const user = request.user
-  if (!user || user.viaApiKey || user.readOnlyKey || user.guest || Boolean(user.via) || user.kind === 'scene') {
+  if (!user || user.viaApiKey || user.readOnlyKey || user.guest || user.trial || Boolean(user.via) || user.kind === 'scene') {
     return reply.status(403).send({
       error: 'dashboard_session_required',
       message: 'Resonite world management requires a signed-in dashboard session.',

@@ -22,7 +22,7 @@ export default async function adSpacesRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authenticate)
   app.addHook('preHandler', async (request, reply) => {
     const u = request.user
-    if (!u || u.viaApiKey || u.readOnlyKey || u.guest || Boolean(u.via) || u.kind === 'scene') {
+    if (!u || u.viaApiKey || u.readOnlyKey || u.guest || u.trial || Boolean(u.via) || u.kind === 'scene') {
       return reply.status(403).send({
         error: 'api_key_not_allowed',
         message: 'Ad space management requires a signed-in dashboard session',
