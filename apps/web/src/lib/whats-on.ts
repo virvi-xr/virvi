@@ -113,10 +113,11 @@ export function boardSections(events: PublicEvent[], now: number, locale?: strin
     const k = dayKey(new Date(e.startsAt), timeZone)
     days.set(k, [...(days.get(k) ?? []), e])
   }
+  const isEs = !!locale && locale.toLowerCase().startsWith('es')
   const out: Array<{ id: string; title: string; events: PublicEvent[] }> = []
-  if (on.length) out.push({ id: 'on-now', title: 'On now', events: on })
+  if (on.length) out.push({ id: 'on-now', title: isEs ? 'En vivo ahora' : 'On now', events: on })
   for (const [k, list] of days) {
-    const title = k === today ? 'Later today' : k === tomorrow ? 'Tomorrow'
+    const title = k === today ? (isEs ? 'Más tarde hoy' : 'Later today') : k === tomorrow ? (isEs ? 'Mañana' : 'Tomorrow')
       : new Date(list[0].startsAt).toLocaleDateString(locale, { weekday: 'long', month: 'short', day: 'numeric', timeZone })
     out.push({ id: `day-${k}`, title, events: list })
   }
@@ -125,14 +126,19 @@ export function boardSections(events: PublicEvent[], now: number, locale?: strin
 
 /** The board's time column: "20:00", or for an event on now, how long it has left. */
 export function boardTime(e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: number, locale?: string, timeZone?: string): { big: string; small: string } {
+  const isEs = !!locale && locale.toLowerCase().startsWith('es')
   const hm = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })
   if (isOn(e, now)) {
     const left = Math.max(1, Math.round((endOf(e) - now) / 60_000))
-    return { big: 'Now', small: left >= 60 ? `until ${hm(endOf(e))}` : `${left} min left` }
+    return {
+      big: isEs ? 'Ahora' : 'Now',
+      small: left >= 60 ? `${isEs ? 'hasta' : 'until'} ${hm(endOf(e))}` : isEs ? `quedan ${left} min` : `${left} min left`,
+    }
   }
   const start = new Date(e.startsAt).getTime()
   const mins = Math.round((start - now) / 60_000)
-  return { big: hm(start), small: mins < 60 ? `in ${mins} min` : mins < 24 * 60 ? `in ${Math.round(mins / 60)} h` : '' }
+  const prefix = isEs ? 'en' : 'in'
+  return { big: hm(start), small: mins < 60 ? `${prefix} ${mins} min` : mins < 24 * 60 ? `${prefix} ${Math.round(mins / 60)} h` : '' }
 }
 
 /** The detail page's when line: "Sat, Dec 5, 20:00–22:00". */
@@ -204,25 +210,32 @@ export function spotlightOf(events: PublicEvent[], now: number): { live: boolean
 
 /** The spotlight's time line: "1 h 20 min left", "Ends in 5 min", "Starts in 25 min", "Starts tomorrow at 20:00". */
 export function spotlightTime(e: Pick<PublicEvent, 'startsAt' | 'endsAt'>, now: number, locale?: string, timeZone?: string): string {
+  const isEs = !!locale && locale.toLowerCase().startsWith('es')
   const span = (ms: number) => {
     const m = Math.max(1, Math.round(ms / 60_000))
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
   }
   if (isOn(e, now)) {
     const left = endOf(e) - now
+    if (isEs) return left < 15 * 60_000 ? `Termina en ${span(left)}` : `Quedan ${span(left)}`
     return left < 15 * 60_000 ? `Ends in ${span(left)}` : `${span(left)} left`
   }
   const start = new Date(e.startsAt).getTime()
-  if (start - now < 12 * 3_600_000) return `Starts in ${span(start - now)}`
+  if (start - now < 12 * 3_600_000) return isEs ? `Empieza en ${span(start - now)}` : `Starts in ${span(start - now)}`
   const hm = new Date(start).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false, timeZone })
-  const day = dayKey(new Date(start), timeZone) === dayKey(new Date(now + 86_400_000), timeZone) ? 'tomorrow'
+  const day = dayKey(new Date(start), timeZone) === dayKey(new Date(now + 86_400_000), timeZone) ? (isEs ? 'mañana' : 'tomorrow')
     : new Date(start).toLocaleDateString(locale, { weekday: 'long', timeZone })
-  return `Starts ${day} at ${hm}`
+  return isEs ? `Empieza ${day} a las ${hm}` : `Starts ${day} at ${hm}`
 }
 
 /** The facts under an event's title: "Club Neon, by DJ Ali, 12 going" (whichever are known). */
-export function eventMeta(e: Pick<PublicEvent, 'location' | 'organiser' | 'attendees'>): string {
-  return [e.location, e.organiser && `by ${e.organiser}`, e.attendees ? `${e.attendees} going` : null].filter(Boolean).join(', ')
+export function eventMeta(e: Pick<PublicEvent, 'location' | 'organiser' | 'attendees'>, locale?: string): string {
+  const isEs = !!locale && locale.toLowerCase().startsWith('es')
+  return [
+    e.location,
+    e.organiser && (isEs ? `por ${e.organiser}` : `by ${e.organiser}`),
+    e.attendees ? (isEs ? `${e.attendees} asisten` : `${e.attendees} going`) : null,
+  ].filter(Boolean).join(', ')
 }
 
 /** LIV-34: why someone reports a listing, as the report form and the admin queue name them. */

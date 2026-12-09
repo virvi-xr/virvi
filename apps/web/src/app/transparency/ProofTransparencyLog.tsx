@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { API_URL } from '@/lib/config'
+import { useI18n } from '@/lib/i18n/context'
 import {
   auditCheckpointWithWitness,
   clearPinnedCheckpoint,
@@ -14,6 +15,7 @@ import {
 import type { MerkleConsistencyProof, MerkleInclusionProof, TransparencyLeafEntry } from '@virvixr/proof-verify'
 
 export function ProofTransparencyLog() {
+  const { t, formatNumber, formatDateTime } = useI18n()
   const [audit, setAudit] = useState<WitnessAuditResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -47,11 +49,11 @@ export function ProofTransparencyLog() {
       }
       setAudit(result)
     } catch {
-      setError('Could not fetch the live Merkle transparency checkpoint just now.')
+      setError(t('transparency.merkleError'))
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void checkLog()
@@ -69,14 +71,14 @@ export function ProofTransparencyLog() {
         { cache: 'no-store' },
       )
       if (!res.ok) {
-        setEventResult({ ok: false, reason: 'Event ID not found in the transparency log.' })
+        setEventResult({ ok: false, reason: t('transparency.merkleNotFound') })
         return
       }
       const data = (await res.json()) as { entry: TransparencyLeafEntry; proof: MerkleInclusionProof }
       const verified = await verifyInclusionPayloadLocally(data)
       setEventResult({ ...verified, rootHash: data.proof.rootHash })
     } catch {
-      setEventResult({ ok: false, reason: 'Failed to verify inclusion proof.' })
+      setEventResult({ ok: false, reason: t('transparency.merkleVerifyFailed') })
     } finally {
       setCheckingEvent(false)
     }
@@ -89,7 +91,7 @@ export function ProofTransparencyLog() {
 
   return (
     <div className="mt-3 space-y-4 rounded-xl border border-gray-800 bg-gray-900/70 p-4 text-sm">
-      {loading && !audit && <p className="text-gray-400" role="status">Verifying SHA-384 Merkle checkpoint…</p>}
+      {loading && !audit && <p className="text-gray-400" role="status">{t('transparency.merkleLoading')}</p>}
       {error && <p className="text-amber-300" role="alert">{error}</p>}
 
       {audit && (
@@ -106,16 +108,16 @@ export function ProofTransparencyLog() {
           </div>
 
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
-            <dt className="text-gray-400">Algorithm</dt>
+            <dt className="text-gray-400">{t('transparency.merkleAlgorithm')}</dt>
             <dd className="font-mono text-gray-200">{audit.checkpoint.algorithm}</dd>
-            <dt className="text-gray-400">Tree size</dt>
-            <dd className="font-mono text-white">{audit.checkpoint.treeSize.toLocaleString()} event(s)</dd>
-            <dt className="text-gray-400">SHA-384 root</dt>
+            <dt className="text-gray-400">{t('transparency.merkleTreeSize')}</dt>
+            <dd className="font-mono text-white">{t('transparency.merkleEventsCount', { count: formatNumber(audit.checkpoint.treeSize) })}</dd>
+            <dt className="text-gray-400">{t('transparency.merkleRoot')}</dt>
             <dd className="min-w-0 break-all font-mono text-[11px] text-blue-200">{audit.checkpoint.rootHash}</dd>
             {audit.checkpoint.latestOccurredAt && (
               <>
-                <dt className="text-gray-400">Latest event</dt>
-                <dd className="text-gray-300">{new Date(audit.checkpoint.latestOccurredAt).toLocaleString()}</dd>
+                <dt className="text-gray-400">{t('transparency.merkleLatestEvent')}</dt>
+                <dd className="text-gray-300">{formatDateTime(audit.checkpoint.latestOccurredAt)}</dd>
               </>
             )}
           </dl>
@@ -127,7 +129,7 @@ export function ProofTransparencyLog() {
               onClick={() => void checkLog()}
               className="rounded-md bg-gray-800 px-3 py-1.5 text-gray-200 hover:bg-gray-700 disabled:opacity-50"
             >
-              {loading ? 'Checking…' : 'Re-verify consistency'}
+              {loading ? t('status.checking') : t('transparency.merkleReverify')}
             </button>
             <button
               type="button"
@@ -137,7 +139,7 @@ export function ProofTransparencyLog() {
               }}
               className="rounded-md border border-gray-700 px-3 py-1.5 text-gray-400 hover:text-white"
             >
-              Reset browser pin
+              {t('transparency.merkleResetPin')}
             </button>
           </div>
         </>
@@ -145,7 +147,7 @@ export function ProofTransparencyLog() {
 
       <form onSubmit={handleCheckEvent} className="border-t border-gray-800 pt-3 space-y-2">
         <label htmlFor="tl-event-id" className="block text-xs font-medium text-gray-300">
-          Verify an identity security event’s RFC 6962 inclusion proof locally
+          {t('transparency.merkleEventLabel')}
         </label>
         <div className="flex flex-wrap gap-2">
           <input
@@ -153,7 +155,7 @@ export function ProofTransparencyLog() {
             type="text"
             value={eventId}
             onChange={(e) => setEventId(e.target.value)}
-            placeholder="Paste Virvi Proof event UUID…"
+            placeholder={t('transparency.merkleEventPlaceholder')}
             className="min-w-56 flex-1 rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 font-mono text-xs text-white outline-none focus:border-blue-500"
           />
           <button
@@ -161,7 +163,7 @@ export function ProofTransparencyLog() {
             disabled={checkingEvent || !eventId.trim()}
             className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
-            {checkingEvent ? 'Verifying…' : 'Check inclusion'}
+            {checkingEvent ? t('transparency.merkleVerifying') : t('transparency.merkleCheckInclusion')}
           </button>
         </div>
         {eventResult && (

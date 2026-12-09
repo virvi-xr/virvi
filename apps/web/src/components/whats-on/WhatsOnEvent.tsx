@@ -2,6 +2,7 @@
 // virvi.io/whats-on/<id> (LIV-244): one event, shareable. The server sends this page with the event's own preview tags.
 import { useEffect, useState } from 'react'
 import { API_URL } from '@/lib/config'
+import { useI18n } from '@/lib/i18n/context'
 import { eventIcs, eventIdFromPath, isOn, progressOf, spotlightTime, whenLine, woPlatform, type PublicEvent } from '@/lib/whats-on'
 import { WhatsOnShell } from './WhatsOnShell'
 import { BoardRow } from './BoardRow'
@@ -11,6 +12,7 @@ import { Poster, WorldTag } from './Poster'
 import { ReportListing } from './ReportListing'
 
 export function WhatsOnEvent() {
+  const { locale, t } = useI18n()
   const [event, setEvent] = useState<PublicEvent | null | 'missing'>(null)
   const [alsoOn, setAlsoOn] = useState<PublicEvent[]>([])
   const [now, setNow] = useState(() => Date.now())
@@ -26,25 +28,25 @@ export function WhatsOnEvent() {
     }).catch(() => alive && setEvent('missing'))
     fetch(`${API_URL}/api/public/events`).then(async (res) => {
       if (!res.ok || !alive) return
-      const t = Date.now()
-      setAlsoOn(((await res.json()).events as PublicEvent[]).filter((e) => e.id !== id && isOn(e, t)).slice(0, 4))
+      const nowMs = Date.now()
+      setAlsoOn(((await res.json()).events as PublicEvent[]).filter((e) => e.id !== id && isOn(e, nowMs)).slice(0, 4))
     }).catch(() => {})
     const tick = setInterval(() => setNow(Date.now()), 30_000)
     return () => { alive = false; clearInterval(tick) }
   }, [])
 
   useEffect(() => {
-    if (event && event !== 'missing') document.title = `${event.title} · What's on`
-  }, [event])
+    if (event && event !== 'missing') document.title = `${event.title} · ${t('nav.whatsOn')}`
+  }, [event, t])
 
-  if (event === null) return <WhatsOnShell><p className="py-32 text-center text-gray-400">Loading the event…</p></WhatsOnShell>
+  if (event === null) return <WhatsOnShell><p className="py-32 text-center text-gray-400">{t('wo.event.loading')}</p></WhatsOnShell>
   if (event === 'missing') {
     return (
       <WhatsOnShell>
         <section className="mx-auto max-w-6xl px-4 py-24 sm:px-6">
-          <h1 className="text-4xl font-semibold tracking-tight text-white">This one has gone</h1>
-          <p className="mt-3 max-w-md text-gray-400">The event isn't listed any more: it may have finished, or its host took it down.</p>
-          <a href="/whats-on/" className="clip-corner mt-6 inline-block bg-accent px-6 py-3 text-sm font-semibold text-accent-ink hover:bg-accent-hover">See what's on</a>
+          <h1 className="text-4xl font-semibold tracking-tight text-white">{t('wo.event.missingTitle')}</h1>
+          <p className="mt-3 max-w-md text-gray-400">{t('wo.event.missingBody')}</p>
+          <a href="/whats-on/" className="clip-corner mt-6 inline-block bg-accent px-6 py-3 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('wo.event.seeWhatsOn')}</a>
         </section>
       </WhatsOnShell>
     )
@@ -66,11 +68,11 @@ export function WhatsOnEvent() {
       ? [...new Set(e.locations.map((l) => l.platformName))].join(' · ')
       : p.name
   const facts: Array<[string, string]> = [
-    ['Where', whereSummary],
-    [e.locations && e.locations.length > 1 ? 'Worlds' : 'World', worldsSummary],
-    ...(e.organiser ? [['Host', e.organiser] as [string, string]] : []),
-    ...(e.attendees ? [['Going', String(e.attendees)] as [string, string]] : []),
-    ['Listed by', e.source],
+    [t('wo.event.factWhere'), whereSummary],
+    [e.locations && e.locations.length > 1 ? t('wo.event.factWorlds') : t('wo.event.factWorld'), worldsSummary],
+    ...(e.organiser ? [[t('wo.event.factHost'), e.organiser] as [string, string]] : []),
+    ...(e.attendees ? [[t('wo.event.factGoing'), String(e.attendees)] as [string, string]] : []),
+    [t('wo.event.factListedBy'), e.source],
   ]
 
   const addToCalendar = () => {
@@ -85,7 +87,7 @@ export function WhatsOnEvent() {
     try {
       if (navigator.share) { await navigator.share({ title: e.title, url: pageUrl }); return }
       await navigator.clipboard.writeText(pageUrl)
-      setShared('Link copied.')
+      setShared(t('wo.event.linkCopied'))
     } catch { /* cancelled */ }
   }
 
@@ -94,16 +96,22 @@ export function WhatsOnEvent() {
       <article className="relative isolate">
         {e.imageUrl && <div className="wo-spill" aria-hidden="true"><img src={e.imageUrl} alt="" referrerPolicy="no-referrer" /></div>}
         <div className="relative z-10 mx-auto max-w-6xl px-4 pb-10 pt-6 sm:px-6">
-          <a href="/whats-on/" className="text-sm text-gray-400 hover:text-white">← Everything on</a>
+          <a href="/whats-on/" className="text-sm text-gray-400 hover:text-white">{t('wo.event.backAll')}</a>
           <div className="mt-6 grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] md:gap-12">
             <div className="min-w-0">
               <WorldTag platform={e.platform} platformName={e.platformName} locations={e.locations} className="text-sm" />
               <h1 className="mt-3 break-words text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-6xl">{e.title}</h1>
               <div className="mt-6">
-                {on && <p className="flex items-center gap-2.5 text-sm font-semibold text-white"><span className="wo-live" aria-hidden="true" />Live now</p>}
-                <p className="mt-2 text-lg text-gray-100">{whenLine(e)}<span className="block text-sm text-gray-400">Your time ({zone}){ended ? ', and it has finished' : `, ${spotlightTime(e, now).toLowerCase()}`}</span></p>
+                {on && <p className="flex items-center gap-2.5 text-sm font-semibold text-white"><span className="wo-live" aria-hidden="true" />{t('wo.liveNow')}</p>}
+                <p className="mt-2 text-lg text-gray-100">
+                  {whenLine(e, locale)}
+                  <span className="block text-sm text-gray-400">
+                    {t('wo.event.yourTime', { zone })}
+                    {ended ? t('wo.event.finishedSuffix') : `, ${spotlightTime(e, now, locale).toLowerCase()}`}
+                  </span>
+                </p>
                 {on && (
-                  <div className="mt-3 h-1 max-w-sm overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="How far through it is" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressOf(e, now) * 100)}>
+                  <div className="mt-3 h-1 max-w-sm overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label={t('wo.progressAria')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressOf(e, now) * 100)}>
                     <div className="h-full rounded-full bg-accent" style={{ width: `${progressOf(e, now) * 100}%` }} />
                   </div>
                 )}
@@ -112,7 +120,7 @@ export function WhatsOnEvent() {
                 {!ended && joinableLocations.length > 1 ? (
                   joinableLocations.map((loc, idx) => {
                     const href = safeHttpUrl(loc.url)!
-                    const label = `Join in ${loc.platformName}`
+                    const label = t('wo.event.joinIn', { platform: loc.platformName })
                     return (
                       <a
                         key={`${loc.platform}-${idx}`}
@@ -132,13 +140,13 @@ export function WhatsOnEvent() {
                 ) : safeHttpUrl(e.url) && !ended ? (
                   <a href={safeHttpUrl(e.url)!} target="_blank" rel="noreferrer" className="clip-corner inline-flex items-center gap-2 bg-accent px-7 py-3 font-semibold text-accent-ink hover:bg-accent-hover">
                     {joinableLocations.length === 1
-                      ? `Join in ${joinableLocations[0].platformName}`
-                      : on ? 'Go there now' : 'Go there'}{' '}
+                      ? t('wo.event.joinIn', { platform: joinableLocations[0].platformName })
+                      : on ? t('wo.goThereNow') : t('wo.goThere')}{' '}
                     <ArrowUpRightIcon size={15} />
                   </a>
                 ) : null}
-                {!ended && <button type="button" onClick={addToCalendar} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Add to calendar</button>}
-                <button type="button" onClick={share} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">Share</button>
+                {!ended && <button type="button" onClick={addToCalendar} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">{t('wo.event.addToCalendar')}</button>}
+                <button type="button" onClick={share} className="rounded-lg border border-gray-700 px-5 py-3 text-sm font-semibold text-gray-200 hover:border-gray-500 hover:text-white">{t('wo.event.share')}</button>
                 <span role="status" className="self-center text-sm text-gray-400">{shared}</span>
               </div>
               <dl className="mt-10 grid grid-cols-1 gap-x-8 gap-y-4 border-t border-gray-800 pt-6 sm:grid-cols-2">
@@ -159,7 +167,7 @@ export function WhatsOnEvent() {
       </article>
       {alsoOn.length > 0 && (
         <section aria-labelledby="also-on" className="mx-auto max-w-6xl px-4 pb-6 sm:px-6">
-          <h2 id="also-on" className="flex items-center gap-2.5 text-xl font-semibold text-white"><span className="wo-live" aria-hidden="true" />Also live now</h2>
+          <h2 id="also-on" className="flex items-center gap-2.5 text-xl font-semibold text-white"><span className="wo-live" aria-hidden="true" />{t('wo.alsoLive')}</h2>
           <ul className="mt-2 border-t border-gray-800">{alsoOn.map((x) => <BoardRow key={x.id} e={x} now={now} />)}</ul>
         </section>
       )}
