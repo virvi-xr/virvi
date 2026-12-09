@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { formatSlotRange, parseCityQuery, type MyVenueBooking } from '@/lib/virvi-city'
 import { CityList } from '@/components/cities/CityList'
 import { RentableVenuesShowcase } from '@/components/cities/RentableVenuesShowcase'
@@ -20,6 +21,7 @@ export default function VirviCitiesPage() {
 }
 
 function VirviCitiesContent() {
+  const { t } = useI18n()
   const { token, user } = useAuth()
   const api = useApi()
   const searchParams = useSearchParams()
@@ -47,29 +49,31 @@ function VirviCitiesContent() {
       await api.cancelVenueBooking(bookingId)
       loadBookings()
     } catch (err: any) {
-      setCancelError(err?.body?.error || err?.message || "Couldn't cancel that booking.")
+      setCancelError(err?.body?.error || err?.message || t('virviCities.cancelError'))
     }
   }
 
   return (
     <div className="mx-auto max-w-6xl space-y-10">
       <PageHeader
-        crumbs={['Workspace', 'Virvi City']}
-        title="Cities"
-        subtitle="Multi-platform worlds run by Virvi — tour live spaces or book a venue slot without buying land."
+        crumbs={[t('dash.crumb.workspace'), t('dash.crumb.virviCity')]}
+        title={t('virviCities.title')}
+        subtitle={t('virviCities.subtitle')}
         actions={
           <a
             href="/cities/"
             className="inline-flex items-center gap-1 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-500 hover:text-white"
           >
-            Public Cities page <ArrowUpRightIcon size={13} />
+            {t('virviCities.publicLink')} <ArrowUpRightIcon size={13} />
           </a>
         }
       />
 
       {showcaseName && (
         <div role="status" className="rounded-lg border border-accent/35 bg-accent/10 px-4 py-3 text-sm text-gray-100">
-          Ready to showcase <strong className="text-white">{showcaseName}</strong> without owning land — pick a rentable Virvi City space below to reserve your slot and launch a linked Event.
+          {t('virviCities.showcaseBannerBefore')}
+          <strong className="text-white">{showcaseName}</strong>
+          {t('virviCities.showcaseBannerAfter')}
         </div>
       )}
 
@@ -82,14 +86,14 @@ function VirviCitiesContent() {
 
       {/* Active & upcoming bookings */}
       {!user?.trial && (
-        <section aria-label="My venue bookings" className="space-y-3">
-          <h2 className="text-lg font-semibold text-white">Your Upcoming Bookings</h2>
+        <section aria-label={t('virviCities.bookingsAria')} className="space-y-3">
+          <h2 className="text-lg font-semibold text-white">{t('virviCities.bookingsTitle')}</h2>
           {cancelError && <p role="alert" className="text-sm text-red-400">{cancelError}</p>}
           {bookings === null ? (
             <Skeleton rows={1} className="h-16" />
           ) : bookings.length === 0 ? (
             <p className="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 text-sm text-gray-400">
-              No active venue bookings yet. Reserve any space above to get time-bounded host access and preset controls.
+              {t('virviCities.bookingsEmpty')}
             </p>
           ) : (
             <ul className="divide-y divide-gray-800 rounded-lg border border-gray-800 bg-gray-900">
@@ -112,17 +116,17 @@ function VirviCitiesContent() {
                         href={`/scenes?id=${encodeURIComponent(b.venue.sceneId)}`}
                         className="rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
                       >
-                        Open Space
+                        {t('virviCities.openSpace')}
                       </Link>
                     )}
                     {b.role === 'host' && (
                       <ConfirmAction
-                        prompt="Cancel this booking? Host access and its preset will end immediately."
-                        confirmLabel="Cancel booking"
+                        prompt={t('virviCities.cancelPrompt')}
+                        confirmLabel={t('virviCities.cancelConfirm')}
                         onConfirm={() => cancel(b.id)}
                         className="rounded-md bg-red-900/30 px-3 py-1.5 text-xs text-red-300 hover:bg-red-900/50"
                       >
-                        Cancel
+                        {t('streaming.cancel')}
                       </ConfirmAction>
                     )}
                   </div>
@@ -133,8 +137,8 @@ function VirviCitiesContent() {
         </section>
       )}
 
-      <section aria-label="Worlds you can visit" className="space-y-3">
-        <h2 className="text-lg font-semibold text-white">Explore Live Worlds</h2>
+      <section aria-label={t('virviCities.worldsAria')} className="space-y-3">
+        <h2 className="text-lg font-semibold text-white">{t('virviCities.worldsTitle')}</h2>
         <CityList />
       </section>
     </div>

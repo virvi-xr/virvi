@@ -1,6 +1,8 @@
 'use client'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useEffect, useState, Suspense } from 'react'
@@ -28,22 +30,16 @@ const statusColors: Record<string, string> = {
   offline: 'bg-gray-500',
 }
 
-const statusLabels: Record<string, string> = {
-  ready: 'Ready',
-  live: 'Live',
-  provisioning: 'Provisioning',
-  error: 'Error',
-  terminated: 'Terminated',
-  offline: 'Offline',
-}
-
 function StatusBadge({ status }: { status: string }) {
-  return <StatusDot dot={statusColors[status] || 'bg-gray-500'} label={statusLabels[status] || status} />
+  const { t } = useI18n()
+  const known = ['ready', 'live', 'provisioning', 'error', 'terminated', 'offline']
+  const label = known.includes(status) ? t(`streaming.status.${status}` as MessageKey) : status
+  return <StatusDot dot={statusColors[status] || 'bg-gray-500'} label={label} />
 }
 
-function formatDateTime(iso: string | null) {
+function formatDateTime(iso: string | null, locale?: string) {
   if (!iso) return '--'
-  return new Date(iso).toLocaleString(undefined, {
+  return new Date(iso).toLocaleString(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
@@ -67,6 +63,7 @@ function obsServerUrl(server: { rtmpUrl?: string | null; streamKey?: string | nu
 }
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -80,12 +77,13 @@ function CopyButton({ text, label }: { text: string; label?: string }) {
       onClick={handleCopy}
       className="rounded bg-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-600 hover:text-white transition-colors"
     >
-      {copied ? 'Copied!' : label || 'Copy'}
+      {copied ? t('streaming.copied') : label || t('streaming.copy')}
     </button>
   )
 }
 
 function RevealableField({ value, label }: { value: string; label: string }) {
+  const { t } = useI18n()
   const [revealed, setRevealed] = useState(false)
 
   return (
@@ -99,7 +97,7 @@ function RevealableField({ value, label }: { value: string; label: string }) {
           onClick={() => setRevealed(!revealed)}
           className="rounded bg-gray-700 px-2 py-1 text-xs text-gray-300 hover:bg-gray-600 hover:text-white"
         >
-          {revealed ? 'Hide' : 'Reveal'}
+          {revealed ? t('streaming.hide') : t('streaming.reveal')}
         </button>
         <CopyButton text={value} />
       </div>
@@ -110,6 +108,7 @@ function RevealableField({ value, label }: { value: string; label: string }) {
 // ── Main Content ─────────────────────────────────────────────────────────────
 
 function StreamingContent() {
+  const { t, locale } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const searchParams = useSearchParams()
@@ -163,7 +162,7 @@ function StreamingContent() {
       setNewRegion('us-east-1')
       setShowProvision(false)
     } catch (err: any) {
-      setProvisionError(err.message || 'Failed to provision server')
+      setProvisionError(err.message || t('streaming.provisionError'))
     }
     setProvisioning(false)
   }
@@ -188,37 +187,40 @@ function StreamingContent() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Workspace', { label: 'Events', href: '/events' }, 'Streaming']}
-        title="Streaming"
+        crumbs={[t('dash.crumb.workspace'), { label: t('dash.crumb.events'), href: '/events' }, t('dash.crumb.streaming')]}
+        title={t('streaming.title')}
         count={loading ? undefined : countLabel(servers.length)}
-        subtitle="Run live video into your scenes."
-        actions={<PrimaryButton onClick={() => setShowProvision(!showProvision)}><PlusIcon size={16} /> Provision Server</PrimaryButton>}
+        subtitle={t('streaming.subtitle')}
+        actions={<PrimaryButton onClick={() => setShowProvision(!showProvision)}><PlusIcon size={16} /> {t('streaming.provisionBtn')}</PrimaryButton>}
       />
 
       {quota && !quota.unlimited && (
         <div className="mb-6 rounded-lg border border-gray-800 bg-gray-900 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <div className="flex items-center gap-2">
-              <span className="font-medium text-white">Streaming allowance this period</span>
+              <span className="font-medium text-white">{t('streaming.allowanceTitle')}</span>
               {!quota.streamingAllowed ? (
-                <Badge tone="warning">Plan add-on required</Badge>
+                <Badge tone="warning">{t('streaming.badgeAddOnRequired')}</Badge>
               ) : quota.pctUsed >= 100 ? (
-                <Badge tone="danger">Limit reached</Badge>
+                <Badge tone="danger">{t('streaming.badgeLimitReached')}</Badge>
               ) : quota.pctUsed >= 80 ? (
-                <Badge tone="warning">{quota.pctUsed}% used</Badge>
+                <Badge tone="warning">{t('streaming.badgePctUsed', { pct: quota.pctUsed })}</Badge>
               ) : (
-                <Badge tone="info">{quota.pctUsed}% used</Badge>
+                <Badge tone="info">{t('streaming.badgePctUsed', { pct: quota.pctUsed })}</Badge>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
               <span>
-                {quota.usedMinutes.toLocaleString('en-US')} / {(quota.limitMinutes ?? 0).toLocaleString('en-US')} min
+                {t('streaming.minutesUsed', {
+                  used: quota.usedMinutes.toLocaleString(locale),
+                  limit: (quota.limitMinutes ?? 0).toLocaleString(locale),
+                })}
               </span>
               {quota.packMinutes > 0 && (
-                <Badge tone="success">+{quota.packMinutes.toLocaleString('en-US')} pack min</Badge>
+                <Badge tone="success">{t('streaming.packMinutes', { pack: quota.packMinutes.toLocaleString(locale) })}</Badge>
               )}
               <span>
-                Live capacity: {quota.liveConcurrent}/{quota.maxConcurrent} slots active
+                {t('streaming.liveCapacity', { live: quota.liveConcurrent, max: quota.maxConcurrent })}
               </span>
             </div>
           </div>
@@ -231,11 +233,11 @@ function StreamingContent() {
           {(!quota.streamingAllowed || quota.pctUsed >= 80) && (
             <p className="mt-2 text-xs text-gray-300">
               {!quota.streamingAllowed
-                ? 'Add Streaming to your plan to go live on Virvi servers.'
+                ? t('streaming.addOnHint')
                 : quota.pctUsed >= 100
-                  ? 'You have used your streaming minutes for this billing period.'
-                  : `You have ${(quota.remainingMinutes ?? 0).toLocaleString('en-US')} minutes left this billing period.`}{' '}
-              <Link href="/settings" className="text-blue-300 underline">Manage plan in Settings</Link>
+                  ? t('streaming.limitReachedHint')
+                  : t('streaming.minutesLeftHint', { remaining: (quota.remainingMinutes ?? 0).toLocaleString(locale) })}{' '}
+              <Link href="/settings" className="text-blue-300 underline">{t('streaming.managePlanLink')}</Link>
             </p>
           )}
         </div>
@@ -243,18 +245,18 @@ function StreamingContent() {
 
       {showProvision && (
         <form onSubmit={handleProvision} className="mb-6 space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <input aria-label="Server name"
+          <input aria-label={t('streaming.serverNamePlaceholder')}
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Server name"
+            placeholder={t('streaming.serverNamePlaceholder')}
             autoFocus
             className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs text-gray-400 mb-1">Region</label>
-              <input aria-label="Region"
+              <label className="block text-xs text-gray-400 mb-1">{t('streaming.regionLabel')}</label>
+              <input aria-label={t('streaming.regionLabel')}
                 type="text"
                 value={newRegion}
                 onChange={(e) => setNewRegion(e.target.value)}
@@ -270,14 +272,14 @@ function StreamingContent() {
               disabled={provisioning}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
             >
-              {provisioning ? 'Provisioning...' : 'Provision'}
+              {provisioning ? t('streaming.provisioning') : t('streaming.provisionSubmit')}
             </button>
             <button
               type="button"
               onClick={() => setShowProvision(false)}
               className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700"
             >
-              Cancel
+              {t('streaming.cancel')}
             </button>
           </div>
         </form>
@@ -287,8 +289,8 @@ function StreamingContent() {
         <Skeleton />
       ) : servers.length === 0 ? (
         <div className="text-center py-12">
-          <p className="text-gray-500 mb-2">No streaming servers yet.</p>
-          <p className="text-sm text-gray-500">Provision a server to start streaming via RTMP.</p>
+          <p className="text-gray-500 mb-2">{t('streaming.emptyTitle')}</p>
+          <p className="text-sm text-gray-500">{t('streaming.emptySub')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -305,6 +307,7 @@ function StreamingContent() {
 // ── Server Card ──────────────────────────────────────────────────────────────
 
 function ServerCard({ server, onClick }: { server: any; onClick: () => void }) {
+  const { t } = useI18n()
   const [keyRevealed, setKeyRevealed] = useState(false)
 
   return (
@@ -319,19 +322,19 @@ function ServerCard({ server, onClick }: { server: any; onClick: () => void }) {
 
       <div className="space-y-1.5 text-sm">
         <div className="flex items-center gap-2">
-          <span className="text-gray-500 text-xs w-14 shrink-0">Type</span>
+          <span className="text-gray-500 text-xs w-14 shrink-0">{t('streaming.fieldType')}</span>
           <span className="text-gray-300 capitalize">{server.type}</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-gray-500 text-xs w-14 shrink-0">Region</span>
+          <span className="text-gray-500 text-xs w-14 shrink-0">{t('streaming.fieldRegion')}</span>
           <span className="text-gray-300">{server.region || '--'}</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-gray-500 text-xs w-14 shrink-0">RTMP</span>
+          <span className="text-gray-500 text-xs w-14 shrink-0">{t('streaming.fieldRtmp')}</span>
           <span className="text-gray-300 font-mono text-xs truncate">{obsServerUrl(server) || '--'}</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-gray-500 text-xs w-14 shrink-0">Key</span>
+          <span className="text-gray-500 text-xs w-14 shrink-0">{t('streaming.fieldKey')}</span>
           <span
             className="text-gray-300 font-mono text-xs truncate cursor-pointer"
             onClick={(e) => {
@@ -339,7 +342,7 @@ function ServerCard({ server, onClick }: { server: any; onClick: () => void }) {
               setKeyRevealed(!keyRevealed)
             }}
           >
-            {keyRevealed ? server.streamKey : '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 (click to reveal)'}
+            {keyRevealed ? server.streamKey : t('streaming.clickToReveal')}
           </span>
         </div>
       </div>
@@ -350,6 +353,7 @@ function ServerCard({ server, onClick }: { server: any; onClick: () => void }) {
 // ── Server Detail ────────────────────────────────────────────────────────────
 
 function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: () => void }) {
+  const { t, locale } = useI18n()
   const { token } = useAuth()
   const api = useApi()
 
@@ -375,7 +379,7 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
       setServer(serverRes.server)
       setSessions(sessionsRes.sessions)
     } catch {
-      setError('Failed to load server details')
+      setError(t('streaming.loadError'))
     }
     setLoading(false)
   }
@@ -386,21 +390,21 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
       await api.deleteStreamingServer(serverId)
       onDeleted()
     } catch {
-      setError('Failed to delete server')
+      setError(t('streaming.deleteError'))
       setDeleting(false)
     }
   }
 
   if (loading) return <Skeleton />
   if (error && !server) return <p className="text-red-400">{error}</p>
-  if (!server) return <p className="text-gray-400">Server not found.</p>
+  if (!server) return <p className="text-gray-400">{t('streaming.notFound')}</p>
 
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Events', href: '/events' }, { label: 'Streaming', href: '/streaming' }, server.name]}
+        crumbs={[t('dash.crumb.workspace'), { label: t('dash.crumb.events'), href: '/events' }, { label: t('dash.crumb.streaming'), href: '/streaming' }, server.name]}
         title={server.name}
-        subtitle={<span className="capitalize">{server.type} server</span>}
+        subtitle={<span className="capitalize">{t('streaming.serverSubtitle', { type: server.type })}</span>}
         actions={<StatusBadge status={server.status} />}
       />
 
@@ -412,29 +416,29 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <p className="text-xs text-gray-400 mb-1">Region</p>
+              <p className="text-xs text-gray-400 mb-1">{t('streaming.regionLabel')}</p>
               <p className="text-sm text-gray-200">{server.region || '--'}</p>
             </div>
             <div>
-              <p className="text-xs text-gray-400 mb-1">Created</p>
-              <p className="text-sm text-gray-200">{formatDateTime(server.createdAt)}</p>
+              <p className="text-xs text-gray-400 mb-1">{t('streaming.createdLabel')}</p>
+              <p className="text-sm text-gray-200">{formatDateTime(server.createdAt, locale)}</p>
             </div>
             {server.sceneId && (
               <div>
-                <p className="text-xs text-gray-400 mb-1">Linked Scene</p>
+                <p className="text-xs text-gray-400 mb-1">{t('streaming.linkedSceneLabel')}</p>
                 <p className="text-sm text-gray-200 font-mono">{server.sceneId}</p>
               </div>
             )}
             {server.infrastructureId && (
               <div>
-                <p className="text-xs text-gray-400 mb-1">Infrastructure ID</p>
+                <p className="text-xs text-gray-400 mb-1">{t('streaming.infraIdLabel')}</p>
                 <p className="text-sm text-gray-200 font-mono truncate">{server.infrastructureId}</p>
               </div>
             )}
           </div>
 
           <div>
-            <p className="text-xs text-gray-400 mb-1">OBS Server</p>
+            <p className="text-xs text-gray-400 mb-1">{t('streaming.obsServerLabel')}</p>
             <div className="flex items-center gap-2">
               <code className="flex-1 rounded bg-gray-800 px-3 py-1.5 text-sm font-mono text-gray-300 truncate">
                 {obsServerUrl(server) || '--'}
@@ -444,12 +448,12 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
           </div>
 
           {server.streamKey && (
-            <RevealableField value={server.streamKey} label="Stream Key" />
+            <RevealableField value={server.streamKey} label={t('streaming.streamKeyLabel')} />
           )}
 
           {server.hlsPlaylistUrl && (
             <div>
-              <p className="text-xs text-gray-400 mb-1">Playback URL — paste into a video screen&apos;s Live URL</p>
+              <p className="text-xs text-gray-400 mb-1">{t('streaming.playbackUrlLabel')}</p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 rounded bg-gray-800 px-3 py-1.5 text-sm font-mono text-gray-300 truncate">
                   {server.hlsPlaylistUrl}
@@ -463,27 +467,27 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
 
       {/* Sessions History */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 className="text-lg font-semibold mb-3">Sessions History</h2>
+        <h2 className="text-lg font-semibold mb-3">{t('streaming.sessionsTitle')}</h2>
         {sessions.length === 0 ? (
-          <p className="text-sm text-gray-500">No sessions recorded yet.</p>
+          <p className="text-sm text-gray-500">{t('streaming.sessionsEmpty')}</p>
         ) : (
-          <TableScroll label="Sessions history">
+          <TableScroll label={t('streaming.sessionsAria')}>
             <table className="w-full text-sm">
               <thead className={tableHead}>
                 <tr className="border-b border-gray-800">
-                  <th className="pb-2 pr-4">Started</th>
-                  <th className="pb-2 pr-4">Ended</th>
-                  <th className="pb-2 pr-4">Duration</th>
-                  <th className="pb-2 pr-4">Peak Bitrate</th>
-                  <th className="pb-2 pr-4">Peak Viewers</th>
-                  <th className="pb-2">Recorded</th>
+                  <th className="pb-2 pr-4">{t('streaming.colStarted')}</th>
+                  <th className="pb-2 pr-4">{t('streaming.colEnded')}</th>
+                  <th className="pb-2 pr-4">{t('streaming.colDuration')}</th>
+                  <th className="pb-2 pr-4">{t('streaming.colPeakBitrate')}</th>
+                  <th className="pb-2 pr-4">{t('streaming.colPeakViewers')}</th>
+                  <th className="pb-2">{t('streaming.colRecorded')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/50">
                 {sessions.map((session) => (
                   <tr key={session.id} className="text-gray-300">
-                    <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(session.startedAt)}</td>
-                    <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(session.endedAt)}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(session.startedAt, locale)}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap">{formatDateTime(session.endedAt, locale)}</td>
                     <td className="py-2 pr-4 whitespace-nowrap">{formatDuration(session.durationSeconds)}</td>
                     <td className="py-2 pr-4 whitespace-nowrap">
                       {session.peakBitrate ? `${session.peakBitrate} kbps` : '--'}
@@ -491,7 +495,7 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
                     <td className="py-2 pr-4 whitespace-nowrap">{session.peakViewers ?? '--'}</td>
                     <td className="py-2 whitespace-nowrap">
                       {session.recorded ? (
-                        <Badge tone="info">Recorded</Badge>
+                        <Badge tone="info">{t('streaming.recordedBadge')}</Badge>
                       ) : (
                         <span className="text-gray-500">--</span>
                       )}
@@ -506,32 +510,32 @@ function ServerDetail({ serverId, onDeleted }: { serverId: string; onDeleted: ()
 
       {/* Delete */}
       <div className="rounded-lg border border-red-900/50 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold text-red-400 mb-2">Danger Zone</h2>
+        <h2 className="text-lg font-semibold text-red-400 mb-2">{t('streaming.dangerTitle')}</h2>
         <p className="text-sm text-gray-400 mb-3">
-          Terminating this server will stop all active streams and mark it as terminated.
+          {t('streaming.dangerBody')}
         </p>
         {!confirmDelete ? (
           <button
             onClick={() => setConfirmDelete(true)}
             className="rounded-md bg-red-600/20 px-4 py-2 text-sm text-red-400 hover:bg-red-600/30"
           >
-            Terminate Server
+            {t('streaming.terminateBtn')}
           </button>
         ) : (
           <div className="flex items-center gap-3">
-            <p className="text-sm text-gray-400">Are you sure? This cannot be undone.</p>
+            <p className="text-sm text-gray-400">{t('streaming.confirmPrompt')}</p>
             <button
               onClick={handleDelete}
               disabled={deleting}
               className="rounded-md bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700 disabled:opacity-50"
             >
-              {deleting ? 'Terminating...' : 'Confirm Terminate'}
+              {deleting ? t('streaming.terminating') : t('streaming.confirmTerminate')}
             </button>
             <button
               onClick={() => setConfirmDelete(false)}
               className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700"
             >
-              Cancel
+              {t('streaming.cancel')}
             </button>
           </div>
         )}

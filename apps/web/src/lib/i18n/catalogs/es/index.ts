@@ -1,6 +1,7 @@
 import type { ExtendedMessageKey } from '../en'
 import { AUTH_ES_MESSAGES } from './auth'
 import { COMMUNITY_PUBLIC_ES_MESSAGES } from './community-public'
+import { DASHBOARD_STREAMING_ES_MESSAGES } from './dashboard-streaming'
 import { EVENTS_BEATS_CITIES_ES_MESSAGES } from './events-beats-cities'
 import { NOTIFICATIONS_ES_MESSAGES } from './notifications'
 import { PROOF_PUBLIC_ES_MESSAGES } from './proof-public'
@@ -17,4 +18,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...COMMUNITY_PUBLIC_ES_MESSAGES,
   ...EVENTS_BEATS_CITIES_ES_MESSAGES,
   ...TRUST_PROOF_PROFILE_ES_MESSAGES,
+  ...DASHBOARD_STREAMING_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>
