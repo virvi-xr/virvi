@@ -1,0 +1,195 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { db } from '../src/db/connection.js'
+import { streamingServers, streamingSessions, subscriptions } from '../src/db/schema.js'
+import { config } from '../src/config.js'
+import { canAuthorizeStream, streamingQuotaStatus } from '../src/streaming/quota.js'
+import { resetDb } from './helpers/db.js'
+import { createUser, testApp, tokenFor } from './helpers/factories.js'
+
+const WEBHOOK_KEY = 'test-streaming-quota-secret'
+
+async function makeStream(ownerId: string, streamKey: string, status: 'ready' | 'live' | 'offline' = 'ready') {
+  const [row] = await db.insert(streamingServers).values({
+    ownerId,
+    name: `Stream ${streamKey}`,
+    status,
+    streamKey,
+    playbackId: `pb_${streamKey}`,
+    rtmpUrl: `rtmp://ingest.virvi.io/live/${streamKey}`,
+    hlsPlaylistUrl: `https://live.virvi.io/streams/pb_${streamKey}/playlist.m3u8`,
+  }).returning()
+  return row
+}
+
+describe('streaming hours & concurrency enforcement (LIV-176)', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  const prevUnlocked = config.allFeaturesUnlocked
+  const prevMax = process.env.STREAMING_MAX_CONCURRENT
+
+  beforeEach(async () => {
+    await resetDb()
+    ;(config as any).allFeaturesUnlocked = false
+    process.env.STREAMING_WEBHOOK_KEY = WEBHOOK_KEY
+    process.env.STREAMING_MAX_CONCURRENT = '2'
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    ;(config as any).allFeaturesUnlocked = prevUnlocked
+    delete process.env.STREAMING_WEBHOOK_KEY
+    if (prevMax === undefined) delete process.env.STREAMING_MAX_CONCURRENT
+    else process.env.STREAMING_MAX_CONCURRENT = prevMax
+    await app.close()
+  })
+
+  it('refuses free users on /api/streaming/authorize in cloud mode with upgrade_required', async () => {
+    const freeUser = await createUser()
+    await makeStream(freeUser.id, 'free_k1')
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'free_k1' },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({
+      error: 'upgrade_required',
+      requiredAddon: 'addon_streaming',
+    })
+  })
+
+  it('enforces per-billing-period streaming minutes and ignores sessions from earlier periods', async () => {
+    const creator = await createUser()
+    const periodStart = new Date('2026-12-01T00:00:00Z')
+    await db.insert(subscriptions).values({
+      userId: creator.id,
+      tier: 'creator', // 1000 minutes
+      status: 'active',
+      stripeSubscriptionId: 'sub_stream_1',
+      currentPeriodStart: periodStart,
+    })
+    const server = await makeStream(creator.id, 'creator_k1')
+
+    // Old session before periodStart (2000 min) must NOT count
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-11-15T00:00:00Z'),
+      endedAt: new Date('2026-11-16T09:20:00Z'),
+      durationSeconds: 2000 * 60,
+    })
+
+    // 850 min in current period -> allowed with warning80
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-12-02T10:00:00Z'),
+      endedAt: new Date('2026-12-03T00:10:00Z'),
+      durationSeconds: 850 * 60,
+    })
+
+    const now = new Date('2026-12-05T12:00:00Z')
+    const okDecision = await canAuthorizeStream(creator.id, server.id, now)
+    expect(okDecision).toEqual({ ok: true, warning80: true, remainingMinutes: 150 })
+
+    // GET /api/streaming/quota reports exact usage
+    const qRes = await app.inject({
+      method: 'GET',
+      url: '/api/streaming/quota',
+      headers: { authorization: `Bearer ${tokenFor(creator)}` },
+    })
+    expect(qRes.statusCode).toBe(200)
+    expect(qRes.json()).toMatchObject({
+      unlimited: false,
+      streamingAllowed: true,
+      limitMinutes: 1000,
+      usedMinutes: 850,
+      remainingMinutes: 150,
+      pctUsed: 85,
+    })
+
+    // Another 150 min exhausts the 1000-min allowance -> 403 stream_hours_exhausted
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-12-04T10:00:00Z'),
+      endedAt: new Date('2026-12-04T12:30:00Z'),
+      durationSeconds: 150 * 60,
+    })
+
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'creator_k1' },
+    })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({
+      error: 'stream_hours_exhausted',
+      usedMinutes: 1000,
+      limitMinutes: 1000,
+    })
+  })
+
+  it('enforces global concurrent stream cap while allowing reconnects of already-live streams and admin bypass', async () => {
+    const u1 = await createUser()
+    const u2 = await createUser()
+    const u3 = await createUser()
+    const admin = await createUser({ role: 'admin' })
+    for (const u of [u1, u2, u3]) {
+      await db.insert(subscriptions).values({
+        userId: u.id,
+        tier: 'studio',
+        status: 'active',
+        stripeSubscriptionId: `sub_${u.id}`,
+      })
+    }
+
+    const s1 = await makeStream(u1.id, 'live_1', 'live')
+    await makeStream(u2.id, 'live_2', 'live')
+    await makeStream(u3.id, 'ready_3', 'ready')
+    await makeStream(admin.id, 'admin_k', 'ready')
+
+    // 2 streams are already live (cap = 2): third stream is refused with concurrency_limit
+    const refused = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'ready_3' },
+    })
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toMatchObject({
+      error: 'concurrency_limit',
+      liveConcurrent: 2,
+      maxConcurrent: 2,
+    })
+
+    // Reconnecting an already-live stream (s1) is allowed (only 1 *other* live stream)
+    const reconnect = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: s1.streamKey },
+    })
+    expect(reconnect.statusCode).toBe(200)
+    expect(reconnect.json()).toEqual({ ok: true, playbackId: s1.playbackId })
+
+    // Admins always bypass
+    const adminRes = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'admin_k' },
+    })
+    expect(adminRes.statusCode).toBe(200)
+
+    // Self-hosted mode unlocks everything
+    ;(config as any).allFeaturesUnlocked = true
+    expect((await streamingQuotaStatus(u3.id)).unlimited).toBe(true)
+    const selfHostedRes = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'ready_3' },
+    })
+    expect(selfHostedRes.statusCode).toBe(200)
+  })
+})

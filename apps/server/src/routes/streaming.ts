@@ -24,6 +24,7 @@ import { config } from '../config.js'
 import { publishStreamStatus } from '../realtime/bus.js'
 import { touchScenesPlayingStream } from '../streaming/live-status.js'
 import { touchScenesWithFallback } from '../streaming/fallback.js'
+import { canAuthorizeStream, streamingQuotaStatus } from '../streaming/quota.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -152,6 +153,16 @@ export default async function streamingRoutes(app: FastifyInstance) {
     },
   )
 
+  // ── Streaming Quota & Period Usage (LIV-176) ──────────────────────────
+  app.get(
+    '/api/streaming/quota',
+    { preHandler: [authenticate, requireAccountSession] },
+    async (request, reply) => {
+      const status = await streamingQuotaStatus(request.user.id)
+      return reply.header('Cache-Control', 'private, no-store').send(status)
+    },
+  )
+
   // ── Get Server Details ────────────────────────────────────────────────
   app.get(
     '/api/streaming/:id',
@@ -248,7 +259,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
     const streamKey = (request.body as { streamKey?: unknown } | undefined)?.streamKey
     if (typeof streamKey !== 'string' || !streamKey) return reply.status(400).send({ error: 'streamKey is required' })
     const [row] = await db
-      .select({ id: streamingServers.id, playbackId: streamingServers.playbackId })
+      .select({ id: streamingServers.id, ownerId: streamingServers.ownerId, playbackId: streamingServers.playbackId })
       .from(streamingServers)
       .where(eq(streamingServers.streamKey, streamKey))
       .limit(1)
@@ -257,6 +268,10 @@ export default async function streamingRoutes(app: FastifyInstance) {
       const openMicPlaybackId = await authorizeOpenMicStreamKey(streamKey)
       if (!openMicPlaybackId) return reply.status(403).send({ error: 'unknown_key' })
       return reply.send({ ok: true, playbackId: openMicPlaybackId })
+    }
+    const decision = await canAuthorizeStream(row.ownerId, row.id)
+    if (!decision.ok) {
+      return reply.status(403).send({ error: decision.reason, ...decision })
     }
     // The media server writes HLS under the playback id
     return reply.send({ ok: true, playbackId: row.playbackId })
