@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useDialog } from '@/lib/use-dialog'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, PrimaryButton } from '@/components/ui'
@@ -131,11 +132,7 @@ export function AiMediaGenerateDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const dialog = useDialog(true, onClose, !generating && !saving)
 
   const effectiveCount = kind === 'video' ? 1 : Math.min(count, cfg?.pricing.maxVariants ?? 4)
   const unitCents = kind === 'video' ? (cfg?.pricing.videoCents ?? 45) : (cfg?.pricing.imageCents ?? 8)
@@ -223,12 +220,15 @@ export function AiMediaGenerateDialog({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('aiMedia.dialogTitle')}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget && !generating && !saving) onClose() }}
     >
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-950 shadow-2xl">
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ai-media-dialog-title"
+        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-950 shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-gray-800 px-5 py-4">
           <div className="flex items-start gap-3">
@@ -236,7 +236,7 @@ export function AiMediaGenerateDialog({
               <SparkleIcon size={18} />
             </span>
             <div>
-              <h2 className="text-base font-semibold text-white">{t('aiMedia.dialogTitle')}</h2>
+              <h2 id="ai-media-dialog-title" className="text-base font-semibold text-white">{t('aiMedia.dialogTitle')}</h2>
               <p className="mt-0.5 text-xs text-gray-400">{t('aiMedia.dialogSubtitle')}</p>
             </div>
           </div>
