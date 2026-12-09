@@ -4,6 +4,7 @@
 // yourself again (free), and the optional operator grant.
 import { useEffect, useState } from 'react'
 import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { canReplaceLive, deploymentStatusLabel, destinationLocation, formatDateTime, modeLabel, replaceLivePrompt, signErrorMessage, statusView } from '@/lib/deploy'
 import { placeLabel, SIGNERS_UNKNOWN_NOTE } from '@/lib/import'
 import { jumpInUrl, progressLines } from '@/lib/wizard/run'
@@ -25,6 +26,7 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
   history: DclDeployment[]
   onChanged: (dest: DclDestination) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [dest, setDest] = useState(destination)
   const [signers, setSigners] = useState<string[] | null | undefined>(undefined)
@@ -70,8 +72,8 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
     setBusy(null)
   }
   // Free: Virvi stays an operator on-chain (removing that is the grant card's transaction), it just stops deploying
-  const signEach = () => act('mode', () => api.patchDclDestination(dest.id, { mode: 'sign' }), 'You sign each deploy from now on.')
-  const rebase = () => act('rebase', () => api.rebaseDclDestination(dest.id), "Virvi now builds on what's live on your parcels.")
+  const signEach = () => act('mode', () => api.patchDclDestination(dest.id, { mode: 'sign' }), t('dcl.signEachDone'))
+  const rebase = () => act('rebase', () => api.rebaseDclDestination(dest.id), t('dcl.rebaseParcelsDone'))
 
   const redeploy = async () => {
     setError(null)
@@ -104,10 +106,10 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <a href={jumpInUrl(loc)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{placeLabel(loc)}</a>
-          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? ' · Your own Creator Hub scene' : ''}</p>
+          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}</p>
           {dest.adopted && (
             <p className="mt-1 text-xs text-gray-500">
-              Virvi adds your placed models and map layout here without touching your Creator Hub or imported code.
+              {t('dcl.adoptedParcelsNote')}
             </p>
           )}
         </div>
@@ -119,9 +121,9 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       <LiveStatusLine liveStatus={liveStatus} />
 
       <div>
-        <p className="text-xs text-gray-500">Last deploy</p>
+        <p className="text-xs text-gray-500">{t('dcl.lastDeploy')}</p>
         <p className="text-gray-200">
-          {last ? `${deploymentStatusLabel(last.status)} · ${formatDateTime(last.deployedAt ?? last.createdAt)}` : 'Not deployed by Virvi yet'}
+          {last ? `${deploymentStatusLabel(last.status)} · ${formatDateTime(last.deployedAt ?? last.createdAt)}` : t('dcl.notDeployedYet')}
         </p>
         {last?.status === 'deployed' && (
           <div className="mt-1.5 flex flex-wrap gap-2">
@@ -132,47 +134,46 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
         <MapDataLine destination={dest} />
         {mapStale && (
           <p className="mt-1.5 text-yellow-200">
-            Map out of date: you&apos;ve moved, added or removed models since the last deploy. Redeploy now to show the new layout on the
-            map and from neighbouring parcels.
+            {t('dcl.mapOutOfDate')}
           </p>
         )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={redeploy} disabled={running} className={button}>
-          {redeploying ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
+          {redeploying ? t('dcl.deploying') : dest.lastEntityId || history.length > 0 ? t('dcl.redeployNow') : t('dcl.deployNow')}
         </button>
         {canForce && (
           <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
-            Force redeploy
+            {t('dcl.forceRedeploy')}
           </button>
         )}
         {active && (
           <button type="button" onClick={signEach} disabled={running} className={secondary}>
-            {busy === 'mode' ? 'Working…' : 'Sign each deploy myself'}
+            {busy === 'mode' ? t('dcl.working') : t('dcl.signEachMyself')}
           </button>
         )}
         {dest.status === 'needs_review' && (
           <ConfirmAction
             disabled={running}
             danger={false}
-            confirmLabel="Use it"
-            prompt={`Keep what's live on ${placeLabel(loc)} now, and add Virvi's models on top of it from here on?`}
+            confirmLabel={t('dcl.useItConfirm')}
+            prompt={t('dcl.rebaseParcelsPrompt', { place: placeLabel(loc) })}
             onConfirm={rebase}
             className={secondary}
           >
-            Use the live version
+            {t('dcl.useLiveVersion')}
           </ConfirmAction>
         )}
         {canReplaceLive(dest) && (
           <ConfirmAction
             disabled={running}
-            confirmLabel="Replace it"
+            confirmLabel={t('dcl.replaceItConfirm')}
             prompt={replaceLivePrompt(placeLabel(loc))}
             onConfirm={replaceLive}
             className={secondary}
           >
-            Replace with Virvi&apos;s scene
+            {t('dcl.replaceWithVirvi')}
           </ConfirmAction>
         )}
       </div>
@@ -181,10 +182,10 @@ export function ParcelDestinationCard({ destination, history, onChanged }: {
       {view.underway && <ProgressLines lines={progressLines(shownPhase, view.models, view.status === 'failed')} />}
       {signing.asking && (
         <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
-          Check your wallet: sign once with the wallet that owns or operates these parcels.
+          {t('dcl.checkWalletParcels')}
         </p>
       )}
-      {view.status === 'done' && <p className="text-green-300">Live in {placeLabel(loc)}.</p>}
+      {view.status === 'done' && <p className="text-green-300">{t('dcl.liveInPlace', { place: placeLabel(loc) })}</p>}
       {notice && <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{notice}</p>}
       {(error || view.error) && (
         (error ?? view.error)?.includes('already running the latest Virvi release') ? (

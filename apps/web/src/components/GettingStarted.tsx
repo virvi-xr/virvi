@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { nextStep, progressLine, showChecklist, stepView, type Onboarding } from '@/lib/onboarding'
 import { CheckIcon } from '@/components/icons'
 
@@ -12,6 +13,7 @@ import { CheckIcon } from '@/components/icons'
  */
 export function GettingStarted() {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const [data, setData] = useState<Onboarding | null>(null)
 
@@ -32,10 +34,10 @@ export function GettingStarted() {
   return (
     <section aria-labelledby="getting-started" className="mb-6 rounded-lg border border-blue-500/30 bg-gray-900 p-5">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="getting-started" className="text-base font-semibold text-white">Getting started</h2>
+        <h2 id="getting-started" className="text-base font-semibold text-white">{t('gettingStarted.title')}</h2>
         <div className="flex items-center gap-3 text-xs text-gray-400">
           <span>{progressLine(data)}</span>
-          <button type="button" onClick={dismiss} className="text-gray-300 underline underline-offset-2 hover:text-white">Hide</button>
+          <button type="button" onClick={dismiss} className="text-gray-300 underline underline-offset-2 hover:text-white">{t('gettingStarted.hide')}</button>
         </div>
       </div>
       <ol className="grid gap-3 md:grid-cols-4">
@@ -49,13 +51,13 @@ export function GettingStarted() {
                   {s.done ? <CheckIcon size={12} /> : i + 1}
                 </span>
                 <span className={s.done ? 'text-gray-400 line-through' : 'font-medium text-gray-100'}>{v.title}</span>
-                <span className="sr-only">{s.done ? '(done)' : '(to do)'}</span>
+                <span className="sr-only">{s.done ? t('gettingStarted.doneSr') : t('gettingStarted.todoSr')}</span>
               </div>
               {!s.done && <p className="mb-2 text-xs text-gray-400">{v.body}</p>}
               {!s.done && (
                 <div className="flex flex-wrap gap-3 text-xs">
                   {current && <Link href={v.href} className="font-medium text-blue-300 underline underline-offset-2 hover:text-blue-200">{v.action}</Link>}
-                  <a href={v.docs} className="text-gray-300 underline underline-offset-2 hover:text-white">How</a>
+                  <a href={v.docs} className="text-gray-300 underline underline-offset-2 hover:text-white">{t('gettingStarted.how')}</a>
                 </div>
               )}
             </li>

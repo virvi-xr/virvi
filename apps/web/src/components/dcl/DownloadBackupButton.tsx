@@ -2,10 +2,12 @@
 // "Download backup (no Virvi)": the scene as a Decentraland project that runs without Virvi, on the Import page and the deploy cards.
 import { useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { backupErrorMessage } from '@/lib/backup'
 
 /** `destinationId`: a deploy card's destination, where a scene Virvi built is placed in the backup's scene.json. */
 export function DownloadBackupButton({ sceneId, destinationId, className }: { sceneId: string; destinationId?: string; className: string }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -33,7 +35,7 @@ export function DownloadBackupButton({ sceneId, destinationId, className }: { sc
   return (
     <>
       <button type="button" onClick={download} disabled={busy} className={className}>
-        {busy ? 'Putting your backup together…' : 'Download backup (no Virvi)'}
+        {busy ? t('dcl.backupBusy') : t('dcl.backupBtn')}
       </button>
       {error && <p className="w-full rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error}</p>}
     </>

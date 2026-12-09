@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { getBrowserWallet } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { importFailure } from '@/lib/import'
 import { grantAction, grantView, OPERATOR_REPLACES_NOTE, sendTransactions, type GrantTransaction, type ParcelGrant } from '@/lib/parcel-grant'
 import { wizardErrorMessage } from '@/lib/wizard/run'
@@ -16,6 +17,7 @@ const errorBox = 'rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 te
 type Step = null | 'granting' | 'revoking'
 
 export function ParcelGrantCard({ destinationId, onChanged }: { destinationId: string; onChanged?: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [grant, setGrant] = useState<ParcelGrant | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,7 +51,7 @@ export function ParcelGrantCard({ destinationId, onChanged }: { destinationId: s
 
   const send = async (txs: GrantTransaction[], step: NonNullable<Step>) => {
     const wallet = getBrowserWallet()
-    if (!wallet) throw new Error('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+    if (!wallet) throw new Error(t('sceneDel.noWallet'))
     // Count each one as it goes: a later refusal still leaves the ones already sent to be checked. Only the wallet
     // that may grant can send them (an update operator's transaction would just fail on-chain, gas spent)
     let sent = 0
@@ -58,12 +60,12 @@ export function ParcelGrantCard({ destinationId, onChanged }: { destinationId: s
     } finally {
       if (sent) setWaiting(step)
     }
-    setNotice('Sent. Once Ethereum confirms the transaction, press Check again.')
+    setNotice(t('dcl.txSentNotice'))
   }
 
   const makeOperator = () => run(async () => {
     if (!grant.transactions?.length) {
-      setNotice('There is nothing to send: Virvi may already hold the right. Press Check again.')
+      setNotice(t('dcl.nothingToSend'))
       setWaiting('granting')
       return
     }
@@ -83,11 +85,11 @@ export function ParcelGrantCard({ destinationId, onChanged }: { destinationId: s
     const r = await api.checkParcelGrant(destinationId)
     if (r.granted) {
       setWaiting(null)
-      setNotice('Virvi is an operator on these parcels. It deploys for you from now on.')
+      setNotice(t('dcl.grantConfirmed'))
       await load()
       onChanged?.()
     } else {
-      setNotice('Not confirmed yet. Give Ethereum a minute, then check again.')
+      setNotice(t('dcl.grantPending'))
     }
   })
 
@@ -96,54 +98,53 @@ export function ParcelGrantCard({ destinationId, onChanged }: { destinationId: s
     if (r.revoked) {
       setWaiting(null)
       setMessage(null)
-      setNotice('Virvi is no longer an operator. You sign each deploy from now on.')
+      setNotice(t('dcl.revokeConfirmed'))
       await load()
       onChanged?.()
     } else {
-      setNotice('Virvi still holds a right on these parcels. If you just sent the transaction, give Ethereum a minute and check again.')
+      setNotice(t('dcl.revokePending'))
     }
   }
 
   return (
     <div className="space-y-3 rounded-md border border-gray-800 bg-gray-950 p-4 text-sm">
-      <p className="font-medium text-white">Let Virvi deploy for you</p>
+      <p className="font-medium text-white">{t('dcl.letVirviDeployTitle')}</p>
       {view.reason ? (
         <p className="text-gray-400">{view.reason}</p>
       ) : (
         <>
           <p className="text-gray-400">
-            Make Virvi an update operator on these parcels and later deploys, like models you add in-world, go live without your signature.
-            You can still sign every deploy yourself instead.
+            {t('dcl.parcelGrantDesc')}
           </p>
           {grant.operator && (
-            <p className="text-xs text-gray-500">Virvi&apos;s Genesis City address: <span className="break-all font-mono text-gray-300">{grant.operator}</span></p>
+            <p className="text-xs text-gray-500">{t('dcl.genesisAddressLabel')} <span className="break-all font-mono text-gray-300">{grant.operator}</span></p>
           )}
           {!grant.granted && <p className="text-yellow-200">{OPERATOR_REPLACES_NOTE}</p>}
           {action === 'activate' ? (
-            <p className="text-gray-300">Virvi is already an operator on these parcels. Turning it on here is free: no transaction.</p>
+            <p className="text-gray-300">{t('dcl.alreadyOperatorFree')}</p>
           ) : (
             <p className="text-xs text-gray-500">{grant.costNote}</p>
           )}
           <div className="flex flex-wrap items-center gap-2">
             {action === 'remove' && grant.canGrant && (
               <button type="button" onClick={removeOperator} disabled={busy} className={secondary}>
-                {busy ? 'Working…' : 'Remove Virvi as operator'}
+                {busy ? t('dcl.working') : t('dcl.removeOperatorBtn')}
               </button>
             )}
             {action === 'activate' && (
               // Virvi already holds the rights on-chain (sent on an earlier visit, say): turning them on is free
               <button type="button" onClick={checkGrant} disabled={busy} className={button}>
-                {busy ? 'Working…' : 'Let Virvi deploy'}
+                {busy ? t('dcl.working') : t('dcl.letVirviDeployBtn')}
               </button>
             )}
             {action === 'make' && (
               <button type="button" onClick={makeOperator} disabled={busy} className={button}>
-                {busy ? 'Check your wallet…' : 'Make Virvi an operator'}
+                {busy ? t('dcl.checkWalletBtn') : t('dcl.makeOperatorBtn')}
               </button>
             )}
             {waiting && !(waiting === 'granting' && action === 'activate') && (
               <button type="button" onClick={waiting === 'granting' ? checkGrant : () => run(checkRevoke)} disabled={busy} className={secondary}>
-                Check again
+                {t('sceneDel.checkAgain')}
               </button>
             )}
           </div>

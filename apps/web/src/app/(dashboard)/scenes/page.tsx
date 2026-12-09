@@ -1,6 +1,8 @@
 'use client'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect, useState, Suspense } from 'react'
 import Link from 'next/link'
@@ -13,11 +15,16 @@ import { deletedToast, restoredNote, type DeletedScene } from '@/lib/scene-delet
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { EmptyState, InlineDescription, PageHeader, SearchField, useStoredView, ViewToggle, Skeleton } from '@/components/ui'
 import { filterScenes, placeholderHues, shortId } from '@/lib/scenes'
-import { countLabel, plural } from '@/lib/format'
+import { countLabel } from '@/lib/format'
 import { sceneListActions, TRIAL_SCENE_NOTE } from '@/lib/trial-scene'
 
 type Scene = { id: string; name: string; description?: string | null; thumbnailUrl?: string | null; relationship?: string; canDelete?: boolean; orgName?: string }
-const RELATIONSHIP_LABEL: Record<string, string> = { cohost: 'Co-host', editor: 'Editor', viewer: 'Viewer', org_admin: 'Organization' }
+const RELATIONSHIP_KEY: Record<string, MessageKey> = {
+  cohost: 'scenesPage.roleCohost',
+  editor: 'scenesPage.roleEditor',
+  viewer: 'scenesPage.roleViewer',
+  org_admin: 'scenesPage.roleOrg',
+}
 const VIEW_KEY = 'virvi.scenes.view'
 /** PrimaryButton's look, on a link to the New Scene Wizard. */
 const NEW_SCENE_CLASS = 'clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover'
@@ -42,6 +49,7 @@ export default function ScenesPage() {
 
 function ScenesContent() {
   const { token, user } = useAuth()
+  const { t } = useI18n()
   const trial = !!user?.trial
   const actions = sceneListActions(trial)
   const api = useApi()
@@ -133,17 +141,17 @@ function ScenesContent() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Workspace', 'Spaces']}
-        title="Spaces"
+        crumbs={[t('eventsPage.crumbWorkspace'), t('scenesPage.title')]}
+        title={t('scenesPage.title')}
         count={loading ? undefined : countLabel(scenes.length)}
-        subtitle="Manage your virtual worlds and scenes."
+        subtitle={t('scenesPage.subtitle')}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {actions.includes('blank') && (
-              <button type="button" onClick={() => setShowCreate(!showCreate)} className="rounded-md bg-gray-800 px-4 py-2.5 text-sm hover:bg-gray-700">Blank scene</button>
+              <button type="button" onClick={() => setShowCreate(!showCreate)} className="rounded-md bg-gray-800 px-4 py-2.5 text-sm hover:bg-gray-700">{t('scenesPage.blankSceneBtn')}</button>
             )}
-            <Link href="/import" className={IMPORT_CLASS}><UploadIcon size={16} /> Import scene</Link>
-            <Link href="/scenes/new" className={NEW_SCENE_CLASS}><PlusIcon size={16} /> New scene</Link>
+            <Link href="/import" className={IMPORT_CLASS}><UploadIcon size={16} /> {t('scenesPage.importSceneBtn')}</Link>
+            <Link href="/scenes/new" className={NEW_SCENE_CLASS}><PlusIcon size={16} /> {t('scenesPage.newSceneBtn')}</Link>
           </div>
         }
       />
@@ -152,20 +160,24 @@ function ScenesContent() {
 
       {showCreate && actions.includes('blank') && (
         <form onSubmit={handleCreate} className="mb-6 flex flex-wrap gap-2 rounded-lg border border-gray-800 bg-gray-900 p-3">
-          <input aria-label="Blank scene name" type="text" value={newName} onChange={e => setNewName(e.target.value)}
-            placeholder="Blank scene name" autoFocus
+          <input aria-label={t('scenesPage.blankNamePlaceholder')} type="text" value={newName} onChange={e => setNewName(e.target.value)}
+            placeholder={t('scenesPage.blankNamePlaceholder')} autoFocus
             className="min-w-48 flex-1 rounded-md border border-gray-800 bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400" />
-          <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">Create</button>
-          <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+          <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">{t('scenesPage.createBtn')}</button>
+          <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('common.cancel')}</button>
         </form>
       )}
 
       {!loading && scenes.length > 0 && (
         <div className="mb-6 flex flex-wrap items-center gap-3">
-          <SearchField value={query} onChange={setQuery} placeholder="Search scenes..." label="Search scenes" />
+          <SearchField value={query} onChange={setQuery} placeholder={t('scenesPage.searchPlaceholder')} label={t('scenesPage.searchLabel')} />
           <div className="ml-auto flex items-center gap-3">
-            <span className="text-sm text-gray-400">{plural(shown.length, 'scene')}</span>
-            <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, 'Grid view'], ['list', ListIcon, 'List view']]} />
+            <span className="text-sm text-gray-400">
+              {shown.length === 1
+                ? t('scenesPage.countOne', { count: shown.length })
+                : t('scenesPage.countMany', { count: shown.length })}
+            </span>
+            <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, t('scenesPage.gridView')], ['list', ListIcon, t('scenesPage.listView')]]} />
           </div>
         </div>
       )}
@@ -175,16 +187,16 @@ function ScenesContent() {
           {[0, 1].map(i => <div key={i} className="h-80 animate-pulse rounded-lg border border-gray-800 bg-gray-900" />)}
         </div>
       ) : scenes.length === 0 ? (
-        <EmptyState icon={<ScenesIcon size={40} />} title="No scenes yet"
-          body="A scene is one of your virtual worlds. Create one to start placing media and running events."
+        <EmptyState icon={<ScenesIcon size={40} />} title={t('scenesPage.emptyTitle')}
+          body={t('scenesPage.emptyBody')}
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Link href="/scenes/new" className={NEW_SCENE_CLASS}><PlusIcon size={16} /> New scene</Link>
-              <Link href="/import" className={IMPORT_CLASS}><UploadIcon size={16} /> Import a scene you made</Link>
+              <Link href="/scenes/new" className={NEW_SCENE_CLASS}><PlusIcon size={16} /> {t('scenesPage.newSceneBtn')}</Link>
+              <Link href="/import" className={IMPORT_CLASS}><UploadIcon size={16} /> {t('scenesPage.importYourSceneBtn')}</Link>
             </div>
           } />
       ) : shown.length === 0 ? (
-        <p className="py-12 text-center text-gray-500">No scenes match “{query.trim()}”.</p>
+        <p className="py-12 text-center text-gray-500">{t('scenesPage.noMatch', { query: query.trim() })}</p>
       ) : view === 'grid' ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 min-[1900px]:grid-cols-3">
           {shown.map(scene => <SceneCard key={scene.id} scene={scene} trial={trial} onDescribe={saveDescription} onDelete={onDelete} />)}
@@ -197,7 +209,7 @@ function ScenesContent() {
 
       <RecentlyDeleted scenes={deleted}
         onRestored={(_id, note) => { setToast({ text: note }); reload() }}
-        onPurged={(id) => { setDeleted(prev => prev.filter(s => s.id !== id)); setToast({ text: 'Deleted for good.' }) }}
+        onPurged={(id) => { setDeleted(prev => prev.filter(s => s.id !== id)); setToast({ text: t('scenesPage.deletedForGood') }) }}
         onRemoval={(sceneId, r) => setDeleted(prev => prev.map(s => (s.id === sceneId ? { ...s, removals: s.removals.map(x => (x.id === r.id ? r : x)) } : s)))} />
 
       {deleting && (
@@ -208,9 +220,9 @@ function ScenesContent() {
         <div role="status" className="fixed bottom-4 left-1/2 z-50 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border border-gray-700 bg-gray-900 px-4 py-3 text-sm shadow-lg">
           <span>{toast.text}</span>
           {toast.restoreId && (
-            <button type="button" onClick={() => { const id = toast.restoreId!; setToast(null); restore(id) }} className="font-medium text-blue-300 hover:text-blue-200">Restore</button>
+            <button type="button" onClick={() => { const id = toast.restoreId!; setToast(null); restore(id) }} className="font-medium text-blue-300 hover:text-blue-200">{t('sceneDel.restore')}</button>
           )}
-          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss" className="text-gray-500 hover:text-white">&times;</button>
+          <button type="button" onClick={() => setToast(null)} aria-label={t('resonite.dismiss')} className="text-gray-500 hover:text-white">&times;</button>
         </div>
       )}
     </div>
@@ -234,6 +246,7 @@ function ScenePreview({ scene, className }: { scene: Scene; className: string })
 }
 
 function CopyId({ id }: { id: string }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
@@ -247,7 +260,7 @@ function CopyId({ id }: { id: string }) {
   return (
     <span className="flex min-w-0 items-center gap-2 font-mono text-xs text-gray-500">
       <span className="truncate" title={id}>ID: {shortId(id)}</span>
-      <button onClick={copy} aria-label={copied ? 'Copied' : 'Copy scene ID'} className="shrink-0 rounded p-1 hover:bg-white/[0.05] hover:text-white">
+      <button onClick={copy} aria-label={copied ? t('syncHyperfy.copied') : t('scenesPage.copyIdAria')} className="shrink-0 rounded p-1 hover:bg-white/[0.05] hover:text-white">
         {copied ? <CheckIcon size={15} className="text-blue-300" /> : <CopyIcon size={15} />}
       </button>
     </span>
@@ -255,8 +268,13 @@ function CopyId({ id }: { id: string }) {
 }
 
 function RoleBadge({ scene }: { scene: Scene }) {
+  const { t } = useI18n()
   if (!scene.relationship || scene.relationship === 'owner') return null
-  const label = scene.relationship === 'org_admin' && scene.orgName ? `Organization: ${scene.orgName}` : RELATIONSHIP_LABEL[scene.relationship] ?? scene.relationship
+  const label = scene.relationship === 'org_admin' && scene.orgName
+    ? t('scenesPage.roleOrgNamed', { name: scene.orgName })
+    : RELATIONSHIP_KEY[scene.relationship]
+      ? t(RELATIONSHIP_KEY[scene.relationship])
+      : scene.relationship
   return <span className="rounded bg-gray-800 px-2 py-0.5 text-xs font-normal text-gray-400">{label}</span>
 }
 
@@ -266,9 +284,10 @@ function TrialNote() {
 }
 
 function DeleteButton({ scene, onDelete }: { scene: Scene; onDelete: (id: string) => void }) {
+  const { t } = useI18n()
   if (!canDelete(scene)) return null
   return (
-    <button type="button" onClick={() => onDelete(scene.id)} aria-label={`Delete ${scene.name}`} title="Delete scene"
+    <button type="button" onClick={() => onDelete(scene.id)} aria-label={t('scenesPage.deleteNamedAria', { name: scene.name })} title={t('sceneDel.deleteTitle')}
       className="shrink-0 rounded p-2 text-gray-500 hover:bg-red-500/10 hover:text-red-300">
       <TrashIcon size={16} />
     </button>
@@ -276,6 +295,7 @@ function DeleteButton({ scene, onDelete }: { scene: Scene; onDelete: (id: string
 }
 
 function SceneCard({ scene, trial, onDescribe, onDelete }: { scene: Scene; trial: boolean; onDescribe: (id: string, description: string) => Promise<void>; onDelete: (id: string) => void }) {
+  const { t } = useI18n()
   return (
     <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
       <Link href={sceneHref(scene.id)} tabIndex={-1} aria-hidden="true"><ScenePreview scene={scene} className="h-52 w-full" /></Link>
@@ -286,7 +306,7 @@ function SceneCard({ scene, trial, onDescribe, onDelete }: { scene: Scene; trial
         </h2>
         {trial && <TrialNote />}
         <InlineDescription value={scene.description} canEdit={canDescribe(scene)} onSave={d => onDescribe(scene.id, d)}
-          label="Scene description" placeholder="What happens in this scene?" />
+          label={t('scenesPage.descAria')} placeholder={t('scenesPage.descPlaceholder')} />
       </div>
       <footer className="flex items-center justify-between gap-3 border-t border-gray-800 px-6 py-3.5">
         <CopyId id={scene.id} />
@@ -294,7 +314,7 @@ function SceneCard({ scene, trial, onDescribe, onDelete }: { scene: Scene; trial
           <DeleteButton scene={scene} onDelete={onDelete} />
           {canOpen(scene) && (
             <Link href={sceneHref(scene.id)} className="flex shrink-0 items-center gap-1.5 text-sm text-gray-200 hover:text-blue-300">
-              Open scene <ArrowUpRightIcon size={16} />
+              {t('scenesPage.openScene')} <ArrowUpRightIcon size={16} />
             </Link>
           )}
         </div>
@@ -304,6 +324,7 @@ function SceneCard({ scene, trial, onDescribe, onDelete }: { scene: Scene; trial
 }
 
 function SceneRow({ scene, trial, first, onDelete }: { scene: Scene; trial: boolean; first: boolean; onDelete: (id: string) => void }) {
+  const { t } = useI18n()
   return (
     <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'}`}>
       <Link href={sceneHref(scene.id)} tabIndex={-1} aria-hidden="true" className="shrink-0 overflow-hidden rounded">
@@ -314,12 +335,12 @@ function SceneRow({ scene, trial, first, onDelete }: { scene: Scene; trial: bool
           <Link href={sceneHref(scene.id)} className="truncate hover:text-blue-300">{scene.name}</Link>
           <RoleBadge scene={scene} />
         </p>
-        <p className="truncate text-sm text-gray-500">{scene.description || 'No description'}</p>
+        <p className="truncate text-sm text-gray-500">{scene.description || t('scenesPage.noDescription')}</p>
         {trial && <TrialNote />}
       </div>
       <div className="hidden md:block"><CopyId id={scene.id} /></div>
       <DeleteButton scene={scene} onDelete={onDelete} />
-      <Link href={sceneHref(scene.id)} aria-label={`Open ${scene.name}`} className="shrink-0 rounded p-2 text-gray-400 hover:bg-white/[0.05] hover:text-blue-300">
+      <Link href={sceneHref(scene.id)} aria-label={t('eventsPage.openAria', { name: scene.name })} className="shrink-0 rounded p-2 text-gray-400 hover:bg-white/[0.05] hover:text-blue-300">
         <ArrowUpRightIcon size={18} />
       </Link>
     </div>

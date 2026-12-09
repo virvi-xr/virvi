@@ -5,6 +5,8 @@ import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } 
 import dynamic from 'next/dynamic'
 import { useApi, type WizardCatalog, type WizardOptions } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { canAdvance, initialState, wizardReducer, type WizardState, type WizardStep } from '@/lib/wizard/state'
 import { parseNewSpacePrefill } from '@/lib/conversion-bridges'
 import { clearDraft, loadDraft, saveDraft } from '@/lib/wizard/draft'
@@ -24,24 +26,30 @@ const Preview3D = dynamic(() => import('@/components/wizard/Preview3D'), {
   loading: () => <div className="h-full min-h-[320px] w-full animate-pulse rounded-lg border border-gray-800 bg-gray-900" />,
 })
 
-const STEPS: Array<{ id: WizardStep; title: string }> = [
-  { id: 'where', title: 'Where' },
-  { id: 'size', title: 'Size' },
-  { id: 'assets', title: 'Assets' },
-  { id: 'arrange', title: 'Arrange' },
-  { id: 'deploy', title: 'Deploy' },
+const STEPS: Array<{ id: WizardStep; titleKey: MessageKey }> = [
+  { id: 'where', titleKey: 'newScene.stepWhere' },
+  { id: 'size', titleKey: 'newScene.stepSize' },
+  { id: 'assets', titleKey: 'newScene.stepAssets' },
+  { id: 'arrange', titleKey: 'newScene.stepArrange' },
+  { id: 'deploy', titleKey: 'newScene.stepDeploy' },
 ]
 
-function summary(step: WizardStep, s: WizardState): string {
+function summary(
+  step: WizardStep,
+  s: WizardState,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): string {
   switch (step) {
     case 'where':
-      return [s.name.trim(), s.roomSet && 'Room scan', s.destinations.dcl?.world ?? (s.dclLater && 'Decentraland'), s.destinations.hyperfy && 'Hyperfy', s.destinations.ar && 'Virvi AR'].filter(Boolean).join(' · ')
+      return [s.name.trim(), s.roomSet && t('newScene.roomScan'), s.destinations.dcl?.world ?? (s.dclLater && 'Decentraland'), s.destinations.hyperfy && 'Hyperfy', s.destinations.ar && 'Virvi AR'].filter(Boolean).join(' · ')
     case 'size':
-      return s.plot ? `${plotLabel(s.plot)}${s.roomSet ? ', fits your scan' : ''}` : 'Guide plot'
+      return s.plot ? `${plotLabel(s.plot)}${s.roomSet ? t('newScene.fitsScan') : ''}` : t('newScene.guidePlot')
     case 'assets':
-      return `${s.items.length} ${s.items.length === 1 ? 'item' : 'items'}`
+      return s.items.length === 1
+        ? t('newScene.itemOne', { count: s.items.length })
+        : t('newScene.itemMany', { count: s.items.length })
     case 'arrange':
-      return 'Laid out'
+      return t('newScene.laidOut')
     case 'deploy':
       return ''
   }
@@ -49,6 +57,7 @@ function summary(step: WizardStep, s: WizardState): string {
 
 export default function NewScenePage() {
   const { token, user } = useAuth()
+  const { t } = useI18n()
   const trial = !!user?.trial
   const api = useApi()
   // A draft kept in this browser picks up where it was left: this trial's, or the one its account brought along when it
@@ -156,9 +165,9 @@ export default function NewScenePage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'New space']}
-        title="New scene"
-        subtitle="Pick where it goes, a plot and a few things to put on it. Virvi deploys it, then you jump in."
+        crumbs={[t('eventsPage.crumbWorkspace'), { label: t('arApps.crumbSpaces'), href: '/scenes' }, t('newScene.crumbNewSpace')]}
+        title={t('newScene.title')}
+        subtitle={t('newScene.subtitle')}
       />
       {loadError && <p className="mb-4 rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{loadError}</p>}
       <div className="grid gap-4 lg:grid-cols-[minmax(340px,420px)_1fr]">
@@ -171,14 +180,14 @@ export default function NewScenePage() {
                 <li key={s.id} className="rounded-lg border border-gray-800 bg-gray-900 p-4" aria-current="step">
                   <h2 className="mb-3 flex items-center gap-2 font-semibold">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-400/15 font-mono text-xs text-blue-300">{i + 1}</span>
-                    {s.title}
+                    {t(s.titleKey)}
                   </h2>
                   {body[s.id]}
                   {s.id !== 'deploy' && (
                     <div className="mt-4 flex justify-end border-t border-gray-800 pt-3">
                       <button type="button" onClick={next} disabled={!ready}
                         className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-40">
-                        Next: {STEPS[i + 1].title}
+                        {t('newScene.nextStep', { title: t(STEPS[i + 1].titleKey) })}
                       </button>
                     </div>
                   )}
@@ -192,8 +201,8 @@ export default function NewScenePage() {
                   <span className="flex h-6 w-6 items-center justify-center">
                     {done ? <CheckIcon size={16} className="text-green-400" /> : <span className="font-mono text-xs">{i + 1}</span>}
                   </span>
-                  <span className="font-medium">{s.title}</span>
-                  {done && <span className="min-w-0 truncate text-gray-400">· {summary(s.id, state)}</span>}
+                  <span className="font-medium">{t(s.titleKey)}</span>
+                  {done && <span className="min-w-0 truncate text-gray-400">· {summary(s.id, state, t)}</span>}
                 </button>
               </li>
             )

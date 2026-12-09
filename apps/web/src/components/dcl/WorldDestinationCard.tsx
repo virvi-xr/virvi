@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi, type DclDeployment, type DclDestination, type DclLiveStatus, type DclPendingModel } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import {
   canReplaceLive, deploymentStatusLabel, deploymentSummary, replaceLivePrompt, formatDateTime, modeLabel, pendingLine, signErrorMessage, statusView,
 } from '@/lib/deploy'
@@ -44,6 +45,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   /** Full access to the scene (owner or co-host): only then is "Disconnect this World" offered. */
   canDisconnect?: boolean
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [dest, setDest] = useState(destination)
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -89,14 +91,14 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   }
 
   const grant = () => act('grant', async () => grantVirvi(dest.id, await signing.signer(), api),
-    `Virvi can deploy to ${dest.worldName} for you now. Models you add go live on their own a minute or two later.`)
+    t('dcl.grantWorldDone', { world: dest.worldName }))
   const revoke = () => act('revoke', async () => revokeVirvi(dest.id, await signing.signer(), api),
-    `Virvi's permission is removed from ${dest.worldName}. From now on you sign each deploy.`)
+    t('dcl.revokeWorldDone', { world: dest.worldName }))
   // Nothing was granted yet, so there is no permission to remove: just stop asking for one.
   const signEach = () => act('mode', async () => (await api.patchDclDestination(dest.id, { mode: 'sign' })).destination,
-    'You sign each deploy from now on.')
+    t('dcl.signEachDone'))
   const rebase = () => act('rebase', async () => (await api.rebaseDclDestination(dest.id)).destination,
-    "Virvi now builds on what's live in your World.")
+    t('dcl.rebaseWorldDone'))
 
   // Only Virvi's link goes: the World keeps what's live, and Virvi's permission stays until the owner removes it
   const disconnect = async () => {
@@ -142,14 +144,14 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
   const last = detail?.lastDeployment ?? history[0] ?? null
   const lines = progressLines(shownPhase, view.models, view.status === 'failed')
   // The button that removes Virvi's permission, as it reads now (null when the card doesn't offer it)
-  const revokeLabel = granted ? 'Switch to signing each deploy' : partial ? "Remove Virvi's permission" : null
+  const revokeLabel = granted ? t('dcl.switchToSigning') : partial ? t('dcl.removeVirviPerm') : null
 
   return (
     <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <a href={jumpInUrl(dest.worldName)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{dest.worldName}</a>
-          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? ' · Your own Creator Hub scene' : ''}</p>
+          <p className="text-gray-400">{modeLabel(dest)}{dest.adopted ? t('dcl.creatorHubSuffix') : ''}</p>
         </div>
         <Badge tone={status.tone}>{status.label}</Badge>
       </div>
@@ -160,16 +162,16 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <p className="text-xs text-gray-500">Models</p>
+          <p className="text-xs text-gray-500">{t('dcl.modelsLabel')}</p>
           <p className="text-gray-200">{pending === null ? '…' : pendingLine(detail!.pending)}</p>
           {pending !== null && pending > 0 && (
             <p className="mt-0.5 text-xs text-gray-500">{detail!.pending.map((m) => m.name).join(', ')}</p>
           )}
         </div>
         <div>
-          <p className="text-xs text-gray-500">Last deploy</p>
+          <p className="text-xs text-gray-500">{t('dcl.lastDeploy')}</p>
           <p className="text-gray-200">
-            {last ? `${deploymentStatusLabel(last.status)} · ${formatDateTime(last.deployedAt ?? last.createdAt)}` : 'Not deployed by Virvi yet'}
+            {last ? `${deploymentStatusLabel(last.status)} · ${formatDateTime(last.deployedAt ?? last.createdAt)}` : t('dcl.notDeployedYet')}
           </p>
           {last?.status === 'deployed' && (
             <div className="mt-1.5 flex flex-wrap gap-2">
@@ -183,7 +185,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       {detail && detail.refused.length > 0 && (
         <div className="text-yellow-200">
-          <p>Left out of the last deploy:</p>
+          <p>{t('dcl.leftOutTitle')}</p>
           <ul className="list-disc pl-5">
             {detail.refused.map((r) => <li key={r.name}>{r.name}: {r.reason}</li>)}
           </ul>
@@ -192,79 +194,78 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       {offerGrant && dest.mode === 'sign' && virviDeploys && !notice && (
         <div className="rounded-md border border-blue-500/40 bg-blue-950/30 p-3 text-blue-100">
-          <p className="font-medium">{dest.worldName} is connected.</p>
+          <p className="font-medium">{t('dcl.worldConnected', { world: dest.worldName })}</p>
           <p className="mt-1 text-blue-200/80">
-            Let Virvi deploy for you and models you add in-world go live on their own: you sign one free request, and your scene&apos;s code
-            and files stay as they are. Or keep signing each deploy yourself.
+            {t('dcl.offerGrantDesc')}
           </p>
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
         {dest.mode === 'sign' ? (
-          <Link href={`/publish/?d=${dest.id}`} className={button}>{dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}</Link>
+          <Link href={`/publish/?d=${dest.id}`} className={button}>{dest.lastEntityId || history.length > 0 ? t('dcl.redeployNow') : t('dcl.deployNow')}</Link>
         ) : granted ? (
           <button type="button" onClick={redeploy} disabled={running} className={button}>
-            {view.status === 'running' ? 'Deploying…' : dest.lastEntityId || history.length > 0 ? 'Redeploy now' : 'Deploy now'}
+            {view.status === 'running' ? t('dcl.deploying') : dest.lastEntityId || history.length > 0 ? t('dcl.redeployNow') : t('dcl.deployNow')}
           </button>
         ) : null}
         {canForce && (
           <button type="button" onClick={forceRedeploy} disabled={running} className={secondary}>
-            Force redeploy
+            {t('dcl.forceRedeploy')}
           </button>
         )}
         {virviDeploys && !granted && (
           <button type="button" onClick={grant} disabled={running} className={dest.mode === 'sign' ? secondary : button}>
-            {busy === 'grant' ? 'Working…' : 'Let Virvi deploy for me'}
+            {busy === 'grant' ? t('dcl.working') : t('dcl.letVirviDeployMe')}
           </button>
         )}
         {dest.mode === 'virvi' && !granted && (
-          <button type="button" onClick={signEach} disabled={running} className={secondary}>Sign each deploy instead</button>
+          <button type="button" onClick={signEach} disabled={running} className={secondary}>{t('dcl.signEachInstead')}</button>
         )}
         {(granted || partial) && (
           <ConfirmAction
             disabled={running}
             danger={false}
-            confirmLabel="Sign to switch"
-            prompt={`Remove Virvi's permission on ${dest.worldName}? You sign once now, then each deploy yourself.`}
+            confirmLabel={t('dcl.signToSwitch')}
+            prompt={t('dcl.revokeWorldPrompt', { world: dest.worldName })}
             onConfirm={revoke}
             className={secondary}
           >
-            {busy === 'revoke' ? 'Working…' : revokeLabel}
+            {busy === 'revoke' ? t('dcl.working') : revokeLabel}
           </ConfirmAction>
         )}
         {dest.status === 'needs_review' && (
           <ConfirmAction
             disabled={running}
             danger={false}
-            confirmLabel="Use it"
-            prompt={`Keep what's live in ${dest.worldName} now, and add Virvi's models on top of it from here on?`}
+            confirmLabel={t('dcl.useItConfirm')}
+            prompt={t('dcl.rebaseWorldPrompt', { world: dest.worldName })}
             onConfirm={rebase}
             className={secondary}
           >
-            Use the live version
+            {t('dcl.useLiveVersion')}
           </ConfirmAction>
         )}
         {canReplaceLive(dest) && (
           <ConfirmAction
             disabled={running}
-            confirmLabel="Replace it"
+            confirmLabel={t('dcl.replaceItConfirm')}
             prompt={replaceLivePrompt(dest.worldName)}
             onConfirm={replaceLive}
             className={secondary}
           >
-            Replace with Virvi&apos;s scene
+            {t('dcl.replaceWithVirvi')}
           </ConfirmAction>
         )}
         {canDisconnect && (
           <ConfirmAction
             disabled={running}
-            confirmLabel="Disconnect"
+            confirmLabel={t('resonite.disconnect')}
             prompt={disconnectFromCardPrompt(dest.worldName, revokeLabel)}
             onConfirm={disconnect}
             className={`${secondary} sm:ml-auto`}
           >
-            {busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect this World'}
+            {busy === 'disconnect' ? t('dcl.disconnecting') : t('dcl.disconnectWorld')}
           </ConfirmAction>
         )}
       </div>
@@ -272,10 +273,10 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
       {view.underway && <ProgressLines lines={lines} />}
       {signing.asking && (
         <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
-          Check your wallet: sign once with the wallet that owns {dest.worldName}.
+          {t('dcl.checkWalletWorld', { world: dest.worldName })}
         </p>
       )}
-      {view.status === 'done' && <p className="text-green-300">Live in {dest.worldName}.</p>}
+      {view.status === 'done' && <p className="text-green-300">{t('dcl.liveInPlace', { place: dest.worldName })}</p>}
       {(error || view.error) && (
         (error ?? view.error)?.includes('already running the latest Virvi release') ? (
           <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">{error ?? view.error}</p>
@@ -287,7 +288,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
       {history.length > 0 && (
         <details className="group">
-          <summary className="cursor-pointer select-none text-gray-400 hover:text-white">Deploy history ({history.length})</summary>
+          <summary className="cursor-pointer select-none text-gray-400 hover:text-white">{t('dcl.deployHistory', { count: history.length })}</summary>
           <ul className="mt-2 divide-y divide-gray-800 rounded-md border border-gray-800">
             {history.map((d) => (
               <li key={d.id} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2">
@@ -308,6 +309,7 @@ export function WorldDestinationCard({ destination, history, virviDeploys, offer
 
 /** A Creator Hub `@virvixr/dcl` scene set up in-world for this scene, with no destination yet. */
 export function AdoptWorldCard({ world, sceneId, onAdopted }: { world: string; sceneId: string; onAdopted: (dest: DclDestination) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -329,12 +331,11 @@ export function AdoptWorldCard({ world, sceneId, onAdopted }: { world: string; s
     <div className="space-y-3 rounded-lg border border-dashed border-gray-700 bg-gray-900 p-5 text-sm">
       <p className="text-base font-medium text-white">{world}</p>
       <p className="text-gray-400">
-        This scene runs in {world} through your own Creator Hub scene. Turn on Virvi deploys and models you add in-world can go live
-        without you rebuilding or downloading anything: Virvi adds them to what&apos;s live and leaves your code as it is.
+        {t('dcl.adoptWorldDesc', { world })}
       </p>
       {error && <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error}</p>}
       <button type="button" onClick={adopt} disabled={busy} className={button}>
-        {busy ? 'Connecting…' : `Turn on Virvi deploys for ${world}`}
+        {busy ? t('dcl.connecting') : t('dcl.turnOnDeploysFor', { world })}
       </button>
     </div>
   )

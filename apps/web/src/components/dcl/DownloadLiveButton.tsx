@@ -2,9 +2,11 @@
 // "Download what went live": a World deployment's exact files as a zip, on the Import page and the World's card.
 import { useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { importFailure } from '@/lib/import'
 
 export function DownloadLiveButton({ deploymentId, className }: { deploymentId: string; className: string }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -32,7 +34,7 @@ export function DownloadLiveButton({ deploymentId, className }: { deploymentId: 
   return (
     <>
       <button type="button" onClick={download} disabled={busy} className={className}>
-        {busy ? 'Preparing the zip…' : 'Download what went live'}
+        {busy ? t('dcl.liveZipBusy') : t('dcl.liveZipBtn')}
       </button>
       {error && <p className="w-full rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{error}</p>}
     </>
