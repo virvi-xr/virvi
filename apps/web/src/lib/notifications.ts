@@ -80,6 +80,18 @@ export function notificationText(item: Pick<NotificationItem, 'kind' | 'data' | 
     case 'dcl_stream_key_expiring':
     case 'dcl_stream_key_expired':
       return { text: inWorldNoticeText(item.kind, d) ?? '', href: typeof d.sceneId === 'string' && d.sceneId ? `/scenes/${d.sceneId}` : '/scenes' }
+    case 'streaming_meter_warning': {
+      const rem = typeof d.remainingMinutes === 'number' ? d.remainingMinutes : 0
+      return {
+        text: `You've used 80% of your streaming allowance this billing period (${rem} minutes left). Add streaming hours in Settings to avoid interruptions.`,
+        href: '/settings',
+      }
+    }
+    case 'streaming_meter_exhausted':
+      return {
+        text: "You've used 100% of your streaming allowance for this billing period. Add a streaming pack or upgrade your plan in Settings to keep going live.",
+        href: '/settings',
+      }
     case 'community_stream': {
       const name = str(d.streamName, 'Your stream')
       const note = typeof d.note === 'string' && d.note ? `: ${d.note}` : ''

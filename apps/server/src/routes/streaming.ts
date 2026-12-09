@@ -24,7 +24,7 @@ import { config } from '../config.js'
 import { publishStreamStatus } from '../realtime/bus.js'
 import { touchScenesPlayingStream } from '../streaming/live-status.js'
 import { touchScenesWithFallback } from '../streaming/fallback.js'
-import { canAuthorizeStream, streamingQuotaStatus } from '../streaming/quota.js'
+import { canAuthorizeStream, settleEndedStreamSession, streamingQuotaStatus } from '../streaming/quota.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -373,6 +373,7 @@ export default async function streamingRoutes(app: FastifyInstance) {
           .update(streamingSessions)
           .set({ endedAt: new Date(), durationSeconds: duration })
           .where(eq(streamingSessions.id, session.id))
+        await settleEndedStreamSession(server.ownerId, duration).catch(() => {})
       }
 
       // Notify scene that stream is offline

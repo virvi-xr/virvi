@@ -50,6 +50,9 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   // LIV-275: Split / Waterfall contract received a payment or auto-distributed funds to beneficiaries
   | 'contract_payment'
   | 'contract_distributed'
+  // LIV-176: Streaming allowance crossed 80% warning or reached 100% exhaustion for the billing period
+  | 'streaming_meter_warning'
+  | 'streaming_meter_exhausted'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
@@ -344,6 +347,26 @@ export async function notifyListingChanged(ownerId: string, d: { eventId: string
 /** Decentraland stream warnings (LIV-245): near the 4-hour cut-off, cut off, and the key expiring or expired. Never throws. */
 export async function notifyDclStream(ownerId: string, kind: 'dcl_stream_ending' | 'dcl_stream_stopped' | 'dcl_stream_key_expiring' | 'dcl_stream_key_expired', d: { sceneId: string; sceneName: string; minutesLeft?: number; hoursLeft?: number }): Promise<void> {
   await quietly('dcl stream', () => notify(ownerId, kind, d))
+}
+
+/** Streaming period meter notice at 80% or 100%, sent at most once per billing period and threshold (LIV-176). Never throws. */
+export async function notifyStreamingMeter(
+  userId: string,
+  threshold: 80 | 100,
+  d: { usedMinutes: number; limitMinutes: number; remainingMinutes: number; periodStart: string },
+): Promise<void> {
+  const kind: NotificationKind = threshold === 100 ? 'streaming_meter_exhausted' : 'streaming_meter_warning'
+  const periodKey = d.periodStart.slice(0, 10)
+  const groupKey = `stream_meter:${periodKey}:${threshold}`
+  await quietly('streaming meter', async () => {
+    const [existing] = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.userId, userId), eq(notifications.groupKey, groupKey)))
+      .limit(1)
+    if (existing) return
+    await notify(userId, kind, { threshold, ...d }, { groupKey })
+  })
 }
 
 /** The owner hears how their appeal went (LIV-34). Never throws. */

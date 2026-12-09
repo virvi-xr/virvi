@@ -1183,6 +1183,7 @@ function useRealApi() {
       streamingAllowed: boolean
       limitMinutes: number | null
       usedMinutes: number
+      packMinutes: number
       remainingMinutes: number | null
       pctUsed: number
       liveConcurrent: number

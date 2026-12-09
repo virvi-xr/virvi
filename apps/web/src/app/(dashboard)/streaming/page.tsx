@@ -122,6 +122,7 @@ function StreamingContent() {
     streamingAllowed: boolean
     limitMinutes: number | null
     usedMinutes: number
+    packMinutes: number
     remainingMinutes: number | null
     pctUsed: number
     liveConcurrent: number
@@ -213,6 +214,9 @@ function StreamingContent() {
               <span>
                 {quota.usedMinutes.toLocaleString('en-US')} / {(quota.limitMinutes ?? 0).toLocaleString('en-US')} min
               </span>
+              {quota.packMinutes > 0 && (
+                <Badge tone="success">+{quota.packMinutes.toLocaleString('en-US')} pack min</Badge>
+              )}
               <span>
                 Live capacity: {quota.liveConcurrent}/{quota.maxConcurrent} slots active
               </span>

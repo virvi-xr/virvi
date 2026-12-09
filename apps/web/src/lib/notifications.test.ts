@@ -122,6 +122,21 @@ describe('Decentraland stream notices (LIV-245)', () => {
   })
 })
 
+describe('streaming meter notices (LIV-176)', () => {
+  it('renders 80% warning and 100% exhaustion notices linking to /settings', async () => {
+    const { notificationText } = await import('./notifications')
+    const n = (kind: string, data: Record<string, unknown>) => notificationText({ kind, data, gone: false, open: false } as any)
+    expect(n('streaming_meter_warning', { remainingMinutes: 150 })).toEqual({
+      text: "You've used 80% of your streaming allowance this billing period (150 minutes left). Add streaming hours in Settings to avoid interruptions.",
+      href: '/settings',
+    })
+    expect(n('streaming_meter_exhausted', {})).toEqual({
+      text: "You've used 100% of your streaming allowance for this billing period. Add a streaming pack or upgrade your plan in Settings to keep going live.",
+      href: '/settings',
+    })
+  })
+})
+
 describe('backup notices (LIV-248)', () => {
   it('says what failed and where to fix it', async () => {
     const { notificationText } = await import('./notifications')

@@ -1459,6 +1459,15 @@ export const streamingSessionsRelations = relations(streamingSessions, ({ one })
   }),
 }))
 
+/** Purchased one-off stream-hour pack balance (in minutes), carried across billing periods (LIV-176). */
+export const streamHourCredits = pgTable('stream_hour_credits', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  balanceMinutes: integer('balance_minutes').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
 // ── Subscriptions (Stripe Billing) ─────────────────────────────────────────
 
 export const subscriptionTierEnum = pgEnum('subscription_tier', [

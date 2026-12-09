@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { streamingServers, streamingSessions, subscriptions } from '../src/db/schema.js'
+import { notifications, streamHourCredits, streamingServers, streamingSessions, subscriptions } from '../src/db/schema.js'
 import { config } from '../src/config.js'
-import { canAuthorizeStream, streamingQuotaStatus } from '../src/streaming/quota.js'
+import { canAuthorizeStream, grantStreamPackMinutes, settleEndedStreamSession, streamingQuotaStatus } from '../src/streaming/quota.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -191,5 +192,67 @@ describe('streaming hours & concurrency enforcement (LIV-176)', () => {
       payload: { streamKey: 'ready_3' },
     })
     expect(selfHostedRes.statusCode).toBe(200)
+  })
+
+  it('carries over stream_hour_credits pack balance past period allowance, deducts overage, and sends deduplicated 80%/100% notices', async () => {
+    const creator = await createUser()
+    const periodStart = new Date('2026-12-01T00:00:00Z')
+    await db.insert(subscriptions).values({
+      userId: creator.id,
+      tier: 'creator', // 1000 minutes
+      status: 'active',
+      stripeSubscriptionId: 'sub_pack_1',
+      currentPeriodStart: periodStart,
+    })
+    const server = await makeStream(creator.id, 'pack_k1')
+
+    // 850 min used -> settling sends one 80% warning notice (deduplicated on repeat)
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-12-02T10:00:00Z'),
+      endedAt: new Date('2026-12-03T00:10:00Z'),
+      durationSeconds: 850 * 60,
+    })
+    const now = new Date('2026-12-05T12:00:00Z')
+    await settleEndedStreamSession(creator.id, 850 * 60, now)
+    await settleEndedStreamSession(creator.id, 10 * 60, now)
+    const after80 = await db.select().from(notifications).where(eq(notifications.userId, creator.id))
+    expect(after80.filter((n) => n.kind === 'streaming_meter_warning')).toHaveLength(1)
+
+    // Add 120 min pack balance and push period usage to 1050 min (50 min overage)
+    expect(await grantStreamPackMinutes(creator.id, 120)).toBe(120)
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-12-05T08:00:00Z'),
+      endedAt: new Date('2026-12-05T11:20:00Z'),
+      durationSeconds: 200 * 60,
+    })
+
+    // Still authorized because packMinutes = 120 > 0
+    const authRes = await app.inject({
+      method: 'POST',
+      url: '/api/streaming/authorize',
+      headers: { 'x-webhook-key': WEBHOOK_KEY },
+      payload: { streamKey: 'pack_k1' },
+    })
+    expect(authRes.statusCode).toBe(200)
+
+    // Settling deducts the 50 min overage from stream_hour_credits (120 -> 70)
+    await settleEndedStreamSession(creator.id, 200 * 60, now)
+    const [bal] = await db.select().from(streamHourCredits).where(eq(streamHourCredits.userId, creator.id))
+    expect(bal.balanceMinutes).toBe(70)
+
+    // Exhaust the remaining 70 pack min -> settling sends 100% notice
+    await db.insert(streamingSessions).values({
+      serverId: server.id,
+      startedAt: new Date('2026-12-05T11:30:00Z'),
+      endedAt: new Date('2026-12-05T12:40:00Z'),
+      durationSeconds: 70 * 60,
+    })
+    await settleEndedStreamSession(creator.id, 70 * 60, now)
+    const [bal2] = await db.select().from(streamHourCredits).where(eq(streamHourCredits.userId, creator.id))
+    expect(bal2.balanceMinutes).toBe(0)
+    const after100 = await db.select().from(notifications).where(eq(notifications.userId, creator.id))
+    expect(after100.filter((n) => n.kind === 'streaming_meter_exhausted')).toHaveLength(1)
   })
 })

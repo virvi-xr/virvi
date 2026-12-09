@@ -283,6 +283,20 @@ export function formatNotificationForEmail(
       return { locale: loc, text: s.eventListingChanged(str(data.eventName, 'your event')), actionUrl: `${base}/events` }
     case 'community_stream':
       return { locale: loc, text: s.communityStream(str(data.streamName, 'your stream')), actionUrl: `${base}/streams` }
+    case 'streaming_meter_warning': {
+      const rem = typeof data.remainingMinutes === 'number' ? data.remainingMinutes : 0
+      return {
+        locale: loc,
+        text: `You have used 80% of your streaming allowance for this billing period (${rem} minutes left). Add streaming hours in Settings to avoid interruptions.`,
+        actionUrl: `${base}/settings`,
+      }
+    }
+    case 'streaming_meter_exhausted':
+      return {
+        locale: loc,
+        text: 'You have reached 100% of your streaming allowance for this billing period. Upgrade your plan or add a streaming hours pack in Settings to keep going live.',
+        actionUrl: `${base}/settings`,
+      }
     default:
       return { locale: loc, text: s.fallbackBody, actionUrl: base }
   }
