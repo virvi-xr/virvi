@@ -3003,6 +3003,21 @@ export const studioRenders = pgTable('studio_renders', {
   viewUq: uniqueIndex('studio_renders_revision_view_uq').on(t.revisionId, t.viewKey),
 }))
 
+/** Leak-trace audit log for untextured clay preview mesh fetches in the Design Studio hybrid editor (LIV-179). */
+export const studioPreviewMeshFetches = pgTable('studio_preview_mesh_fetches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  designId: uuid('design_id').notNull().references(() => studioDesigns.id, { onDelete: 'cascade' }),
+  revisionId: uuid('revision_id').notNull().references(() => studioRevisions.id, { onDelete: 'cascade' }),
+  category: text('category').notNull(),
+  bodyShape: text('body_shape').notNull(), // male | female
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+  ipAddress: text('ip_address'),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  designFetchedIdx: index('studio_preview_mesh_fetches_design_idx').on(t.designId, t.fetchedAt),
+  userFetchedIdx: index('studio_preview_mesh_fetches_user_idx').on(t.userId, t.fetchedAt),
+}))
+
 // An emote view with every piece of the design worn: tied to the set of piece revisions it was rendered from
 // (`revisions`, their ids sorted and comma-joined), so a change to any piece leaves it behind
 export const studioSetRenders = pgTable('studio_set_renders', {

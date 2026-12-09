@@ -63,6 +63,7 @@ workspace as an opaque blob, privately.
 | `checks/<category>/<viewKey>-blank-<nnn>.png` | the frame a render stopped on as blank (that view has no frames) | Virvi only |
 | `renders/<category>/<viewKey>/<nnn>.webp` | render frames, `000` up | the browser |
 | `renders/set/<viewKey>/<nnn>.webp` | an emote view's frames, every piece worn together | the browser |
+| `previews/<category>/<bodyShape>.glb` | untextured clay preview mesh (UVs/materials/textures/skins stripped, positions quantized, `_BLENDER_VERTEX_INDEX` per vertex) | design members only, via short-lived signed leak-traced URLs |
 | `final/<category>/package.zip` | a paid revision's package (finalize jobs only, and the only file they upload) | paid downloads only |
 
 Render frames are the only files the browser ever receives. A `viewKey` is `<mode>-<bodyShape>-<outfit>`, plus

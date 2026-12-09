@@ -11,8 +11,8 @@ import { ensureWorker } from './machines.js'
 import { failJobs } from './results.js'
 import { publishStudio } from './events.js'
 import { openHelp, resolveHelp } from './help.js'
-import { signPieceSound, signRenderFrame, frameUrlExpiry } from './render-urls.js'
-import { getStudioStore, jobFileKey, soundFile } from './store.js'
+import { signPieceSound, signPreviewMesh, signRenderFrame, frameUrlExpiry, PREVIEW_MESH_TTL_MS } from './render-urls.js'
+import { getStudioStore, jobFileKey, soundFile, wearableGlbFile } from './store.js'
 import { finalizedRevisions } from './payments.js'
 import { creditBalance } from './credit.js'
 import type { Exec } from './quota.js'
@@ -257,12 +257,13 @@ export async function usage(userId: string, limit: number, now: Date) {
   }
 }
 
-export async function designDetail(d: Design, now: Date, readerId = d.ownerId, support = false) {
+export async function designDetail(d: Design, now: Date, readerId = d.ownerId, support = false, actorId = readerId) {
   const pieces = await db.select().from(studioPieces).where(eq(studioPieces.designId, d.id)).orderBy(asc(studioPieces.createdAt))
   const revIds = pieces.map((p) => p.latestRevisionId).filter((x): x is string => !!x)
   const revs = revIds.length ? await db.select().from(studioRevisions).where(inArray(studioRevisions.id, revIds)) : []
   const renders = revIds.length ? await db.select().from(studioRenders).where(inArray(studioRenders.revisionId, revIds)) : []
   const expires = frameUrlExpiry(now)
+  const previewExpires = new Date(now.getTime() + PREVIEW_MESH_TTL_MS)
   const finalized = await finalizedRevisions(d.id, readerId, support)
   const messages = await db.select().from(studioMessages).where(eq(studioMessages.designId, d.id))
     .orderBy(asc(studioMessages.createdAt), asc(studioMessages.id))
@@ -307,6 +308,17 @@ export async function designDetail(d: Design, now: Date, readerId = d.ownerId, s
             : [],
         }
       }
+      const previewMeshes: { male?: string; female?: string } = {}
+      if (d.kind === 'wearable' && rev) {
+        for (const shape of BODY_SHAPES) {
+          if (wearableGlbFile(p.category, rev.files, shape)) {
+            previewMeshes[shape] = signPreviewMesh(
+              { designId: d.id, revisionId: rev.id, jobId: rev.jobId, category: p.category, bodyShape: shape, userId: actorId },
+              previewExpires,
+            )
+          }
+        }
+      }
       return {
         id: p.id,
         category: p.category,
@@ -317,6 +329,7 @@ export async function designDetail(d: Design, now: Date, readerId = d.ownerId, s
           sound: soundUrl(d.id, p.category, rev, expires),
         } : null,
         renders: views,
+        ...(d.kind === 'wearable' ? { previewMeshes } : {}),
         finalized: finalized.filter((f) => f.category === p.category).map(({ category: _c, ...f }) => f),
       }
     }),

@@ -3,15 +3,17 @@ import { recordTrialBlocked } from '../auth/trial-events.js'
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { db } from '../db/connection.js'
-import { studioDesignMembers, studioDesigns, studioJobs, studioPayments, studioPieces, studioRenders, studioRevisions, studioSetRenders, studioUploads, users } from '../db/schema.js'
+import { studioDesignMembers, studioDesigns, studioJobs, studioPayments, studioPieces, studioPreviewMeshFetches, studioRenders, studioRevisions, studioSetRenders, studioUploads, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { isTrialUser } from '../studio/quota.js'
 import { HELP_MAX, requestHelp } from '../studio/help.js'
 import { authenticate } from '../middleware/auth.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { STUDIO_ROUTE_SCENE_PASS } from '../auth/scene-from.js'
 import { getSubscription } from '../integrations/stripe.js'
-import { getStudioStore, jobFileKey, soundFile, uploadKey } from '../studio/store.js'
-import { verifyPieceSound, verifyRenderFrame, framePath, framePngPath } from '../studio/render-urls.js'
+import { getStudioStore, jobFileKey, previewMeshPath, soundFile, uploadKey, wearableGlbFile } from '../studio/store.js'
+import { verifyPieceSound, verifyPreviewMesh, verifyRenderFrame, framePath, framePngPath } from '../studio/render-urls.js'
+import { PreviewMeshError, stripGlbToClayPreview } from '../studio/preview-mesh.js'
 import { isVirviAdmin, quoteFinalize, QuoteError } from '../studio/pricing.js'
 import { isAdminRequest } from '../auth/admin.js'
 import { addUpload, deleteUpload, findUpload, UploadError, UPLOAD_LIMITS } from '../studio/uploads.js'
@@ -289,7 +291,7 @@ export default async function studioRoutes(app: FastifyInstance) {
     // `role`: the reader's (null for support); `members`: everyone on it, the owner first. The ratings shown are the
     // reader's own; support sees the owner's.
     const detail = {
-      ...await designDetail(a.d, new Date(), a.support ? a.d.ownerId : request.user.id, a.support),
+      ...await designDetail(a.d, new Date(), a.support ? a.d.ownerId : request.user.id, a.support, request.user.id),
       role: a.role,
       members: await designMembers(a.d.id),
       poolRemaining: await designPoolRemaining(a.d.id),
@@ -1180,6 +1182,68 @@ export default async function studioRoutes(app: FastifyInstance) {
     const obj = await getStudioStore().get(jobFileKey(s.designId, s.jobId, s.path))
     if (!obj) return reply.status(404).send({ error: 'sound_not_found' })
     return reply.type(s.path.endsWith('.mp3') ? 'audio/mpeg' : 'audio/ogg').header('Cache-Control', 'private, max-age=3600').send(obj.body)
+  })
+
+  // Untextured clay preview mesh for the browser hybrid editor (LIV-179). Short-lived (15 min), bound to a specific
+  // member, re-verifies live design membership + suspension on every request, strips textures/UVs/materials/skins,
+  // and writes a leak-trace audit row to studio_preview_mesh_fetches.
+  app.get('/api/studio/preview-meshes/*', { preHandler: studioOn, schema: { hide: true }, config: { rateLimit: { timeWindow: '1 minute', max: 60 } } }, async (request, reply) => {
+    const m = verifyPreviewMesh((request.params as { '*': string })['*'], new Date())
+    const forbidden = () => reply.status(403).send({ error: 'forbidden' })
+    if (!m || !UUID.test(m.jobId) || !UUID.test(m.designId) || !UUID.test(m.revisionId) || !UUID.test(m.userId)) return forbidden()
+    if (!/^[a-z_]{1,32}$/.test(m.category)) return forbidden()
+    await freshSuspensions()
+    if (isSuspended(m.userId)) return forbidden()
+
+    const [row] = await db.select({
+      files: studioRevisions.files,
+      jobId: studioRevisions.jobId,
+      designId: studioPieces.designId,
+      category: studioPieces.category,
+      ownerId: studioDesigns.ownerId,
+      kind: studioDesigns.kind,
+    }).from(studioRevisions)
+      .innerJoin(studioPieces, eq(studioPieces.id, studioRevisions.pieceId))
+      .innerJoin(studioDesigns, eq(studioDesigns.id, studioPieces.designId))
+      .where(eq(studioRevisions.id, m.revisionId))
+
+    if (!row || row.designId !== m.designId || row.jobId !== m.jobId || row.category !== m.category || row.kind !== 'wearable') {
+      return forbidden()
+    }
+    const allowed = row.ownerId === m.userId || (await designRole(row.designId, m.userId)) !== null || await isVirviAdmin(m.userId)
+    if (!allowed) return forbidden()
+
+    const store = getStudioStore()
+    const cacheKey = jobFileKey(m.designId, m.jobId, previewMeshPath(m.category, m.bodyShape))
+    let clay = (await store.get(cacheKey))?.body
+    if (!clay) {
+      const srcPath = wearableGlbFile(m.category, row.files, m.bodyShape)
+      if (!srcPath) return reply.status(404).send({ error: 'mesh_not_found' })
+      const srcObj = await store.get(jobFileKey(m.designId, m.jobId, srcPath))
+      if (!srcObj) return reply.status(404).send({ error: 'mesh_not_found' })
+      try {
+        clay = stripGlbToClayPreview(srcObj.body)
+      } catch (err) {
+        if (err instanceof PreviewMeshError) return reply.status(422).send({ error: 'invalid_mesh', message: err.message })
+        throw err
+      }
+      await store.put(cacheKey, clay, 'model/gltf-binary').catch(() => {})
+    }
+
+    await db.insert(studioPreviewMeshFetches).values({
+      designId: m.designId,
+      revisionId: m.revisionId,
+      category: m.category,
+      bodyShape: m.bodyShape,
+      userId: m.userId,
+      ipAddress: request.ip ?? null,
+    })
+
+    return reply
+      .type('model/gltf-binary')
+      .header('Cache-Control', 'private, no-store')
+      .header('X-Content-Type-Options', 'nosniff')
+      .send(clay)
   })
 
   app.get('/api/studio/render-frames/*', { preHandler: studioOn, schema: { hide: true }, config: { rateLimit: frameLimit } }, async (request, reply) => {

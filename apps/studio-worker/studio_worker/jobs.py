@@ -30,6 +30,7 @@ from .config import AGENT_USER, DESIGN, skills_sha
 from .finalize import Tools, finalize_job
 from .instructions import closing, uploads_text
 from .pieces import Piece, UnsafeFile, collect, glbs_by_shape, glbs_exported, glbs_outside, new_hashes, read_declined, read_regular, read_switch
+from .preview_mesh import PreviewMeshError, build_clay_preview_glb
 from .selection import write_selection
 from .workspace import load_state, pack, prompt_with_context, save_state, state_dir, unpack
 
@@ -524,6 +525,15 @@ def _upload_piece(client, job_id, piece: Piece) -> None:
     for e in piece.extras:  # a scene piece's JSON, an emote's sound
         client.put_file(job_id, f'pieces/{piece.category}/{e.name}', e.read_bytes(),
                         SOUND_TYPES.get(e.suffix.lower(), 'application/json'))
+    # LIV-179: untextured clay preview meshes for wearable vertex selection (best effort on synthetic test fixtures
+    # or servers that predate previews/ upload support — the server can also strip pieces/ on the fly)
+    if piece.category != 'emote' and piece.category != 'building' and not piece.category.startswith('furniture_'):
+        for shape, glb_path in glbs_by_shape(piece).items():
+            try:
+                clay = build_clay_preview_glb(Path(glb_path).read_bytes())
+                client.put_file(job_id, f'previews/{piece.category}/{shape}.glb', clay, 'model/gltf-binary')
+            except (PreviewMeshError, OSError, ApiError) as e:
+                print(f'[worker] {piece.category}/{shape} clay preview skipped: {e}', file=sys.stderr)
     client.put_file(job_id, f'checks/{piece.category}.txt', piece.checker.get('report', '').encode(), 'text/plain')
 
 

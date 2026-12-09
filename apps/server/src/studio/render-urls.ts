@@ -96,3 +96,51 @@ export function verifyPieceSound(token: string, now: Date): PieceSound | null {
   if (!isSafeSeg(c.d, 200) || !isSafeSeg(c.r, 200) || !isSafeSeg(c.j, 200) || !isSafeRelPath(c.p, 200) || c.p.split('/').pop() !== name) return null
   return { designId: c.d, revisionId: c.r, jobId: c.j, path: c.p }
 }
+
+/**
+ * Short-lived signed URL for an untextured clay preview mesh (LIV-179). Bound to a specific member (`userId`)
+ * so every fetch can re-check live design membership and record a leak-trace audit row.
+ */
+export type PreviewMeshToken = {
+  designId: string
+  revisionId: string
+  jobId: string
+  category: string
+  bodyShape: 'male' | 'female'
+  userId: string
+}
+
+export const PREVIEW_MESH_TTL_MS = 15 * 60_000
+
+const previewMeshKey = () => createHmac('sha256', config.jwtSecret).update('studio-preview-meshes').digest()
+const previewMeshMac = (body: string) => createHmac('sha256', previewMeshKey()).update(body).digest('base64url')
+
+export function signPreviewMesh(m: PreviewMeshToken, expiresAt: Date): string {
+  const body = Buffer.from(JSON.stringify({
+    d: m.designId, r: m.revisionId, j: m.jobId, c: m.category, b: m.bodyShape, u: m.userId, e: expiresAt.getTime(),
+  })).toString('base64url')
+  return `${config.publicUrl}/api/studio/preview-meshes/${body}.${previewMeshMac(body)}/${m.category}-${m.bodyShape}.glb`
+}
+
+export function verifyPreviewMesh(token: string, now: Date): PreviewMeshToken | null {
+  const [signed, name, extra] = token.split('/')
+  if (!signed || !name || extra !== undefined) return null
+  const [body, sig, more] = signed.split('.')
+  if (!body || !sig || more !== undefined) return null
+  const want = Buffer.from(previewMeshMac(body))
+  const got = Buffer.from(sig)
+  if (want.length !== got.length || !timingSafeEqual(want, got)) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))
+  } catch {
+    return null
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const c = parsed as Record<string, unknown>
+  if (typeof c.e !== 'number' || !Number.isFinite(c.e) || c.e <= now.getTime()) return null
+  if (c.b !== 'male' && c.b !== 'female') return null
+  if (!isSafeSeg(c.d, 200) || !isSafeSeg(c.r, 200) || !isSafeSeg(c.j, 200) || !isSafeSeg(c.c, 64) || !isSafeSeg(c.u, 200)) return null
+  if (`${c.c}-${c.b}.glb` !== name) return null
+  return { designId: c.d, revisionId: c.r, jobId: c.j, category: c.c, bodyShape: c.b, userId: c.u }
+}
