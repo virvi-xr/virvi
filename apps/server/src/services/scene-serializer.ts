@@ -9,6 +9,8 @@
  * and `id` is mapped to `sk` for backward compatibility with V1 adapters.
  */
 
+import { isInteractivePackElementProperties } from '@virvixr/shared'
+
 interface DbElement {
   id: string
   presetId: string
@@ -57,6 +59,7 @@ export interface SerializedPreset {
   widgets: SerializedElement[]
   claimPoints: SerializedElement[]
   adSpaces: SerializedElement[]
+  interactivePacks: SerializedElement[]
 }
 
 export interface SerializedElement {
@@ -147,6 +150,9 @@ export function serializePreset(preset: DbPreset): SerializedPreset {
     widgets: byType('widget'),
     claimPoints: byType('claim_point'),
     adSpaces: byType('ad_space'),
+    interactivePacks: elements
+      .filter((e) => e.type === 'custom' && isInteractivePackElementProperties(e.properties))
+      .map(serializeElement),
   }
 }
 

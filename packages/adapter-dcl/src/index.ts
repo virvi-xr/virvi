@@ -1298,3 +1298,14 @@ export { HUD_ICON_SRC } from './hud/icon.js'
 export { setHudVisible, isHudVisible } from './hud/visibility.js'
 export { sceneRuntime } from './scene-runtime.js'
 export { placeDeployedModels } from './placements.js'
+export { BoardgameTablesManager, type BoardgamePackPlacement, type BoardgameTransport } from './boardgames/renderer.js'
+export {
+  BOARDGAME_THEMES,
+  resolveBoardgameTheme,
+  board8x8SquarePosition,
+  battleshipCellPosition,
+  chessPieceScale,
+  defaultBattleshipFleet,
+  estimateBoardgameEntities,
+  formatBoardgameBanner,
+} from './boardgames/layout.js'
