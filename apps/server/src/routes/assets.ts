@@ -86,6 +86,7 @@ function parseOptionalDimensions(value: unknown): { ok: true; value: { width: nu
 import { assertStorageQuota } from '../media/quota.js'
 import { StoreMediaError } from '../media/store.js'
 import { verifySessionToken } from '../auth/tokens.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { isVirviAdmin, requireAdmin } from '../auth/admin.js'
 import { generateThumbnail } from '../services/thumbnails.js'
 import { releaseRoomSetObject } from '../room-scan/sets.js'
@@ -106,11 +107,16 @@ function shareRefusal(reply: FastifyReply, err: unknown) {
 
 const CATALOG_MODEL = { error: 'catalog_model', message: "Catalog models can't be changed or deleted; switch the pack off in Admin → Catalog packs instead" }
 
-/** Optional bearer: scene-pass, API-key and bad tokens count as anonymous (null). */
-function optionalAccount(authorization: string | undefined) {
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`)
+
+/** Optional bearer: scene-pass, API-key, trial, guest, suspended and bad tokens count as anonymous (null). */
+async function optionalAccount(authorization: string | undefined) {
   const bearer = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null
   const claims = bearer && !bearer.startsWith('virvi_') ? verifySessionToken(bearer) : null
-  return claims?.kind === 'account' ? claims : null
+  if (!claims || claims.kind !== 'account' || claims.guest) return null
+  await freshSuspensions()
+  if (isSuspended(claims.id)) return null
+  return claims
 }
 
 export default async function assetRoutes(app: FastifyInstance) {
@@ -147,7 +153,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     // view) keeps to public assets only, so it stays clearly different from My Assets; `scope=community` is the models
     // people shared (LIV-20), without Virvi's catalog.
     if (query.scope !== undefined && query.scope !== 'public' && query.scope !== 'community') return reply.status(400).send({ error: 'scope must be public or community' })
-    const caller = optionalAccount(request.headers.authorization)
+    const caller = await optionalAccount(request.headers.authorization)
     if (query.scope === 'community') conditions.push(isNull(assetLibraryItems.packId))
     conditions.push(
       caller && query.scope === undefined
@@ -166,12 +172,15 @@ export default async function assetRoutes(app: FastifyInstance) {
     }
 
     if (query.q) {
-      conditions.push(
-        or(
-          ilike(assetLibraryItems.name, `%${query.q}%`),
-          ilike(assetLibraryItems.description, `%${query.q}%`),
-        ),
-      )
+      const qSafe = escapeLike(query.q.trim().slice(0, 200))
+      if (qSafe) {
+        conditions.push(
+          or(
+            ilike(assetLibraryItems.name, `%${qSafe}%`),
+            ilike(assetLibraryItems.description, `%${qSafe}%`),
+          ),
+        )
+      }
     }
 
     if (query.category) {
@@ -256,7 +265,7 @@ export default async function assetRoutes(app: FastifyInstance) {
     })
 
     // Private assets are visible to their uploader and admins only
-    const caller = optionalAccount(request.headers.authorization)
+    const caller = await optionalAccount(request.headers.authorization)
     // An admin claim is checked against the database, so a demoted admin's old token sees only what anyone sees
     const visible = asset && (asset.isPublic || (caller && (asset.uploadedBy === caller.id
       || (caller.role === 'admin' && await isVirviAdmin(caller.id)))))
