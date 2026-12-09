@@ -5,6 +5,7 @@ import { CATALOG_STYLES, CATALOG_VENUES, type CatalogPack } from '@virvixr/share
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
+import { assetBudgetBadge, BUDGET_PRESETS, budgetFilterParams, type BudgetPresetId } from '@/lib/asset-budgets'
 import { formatBytes, plural } from '@/lib/format'
 import { formatTriangles, libraryHref, showCatalogStudioCta, type CatalogSource } from '@/lib/library'
 import { Badge, EmptyState, SearchField, SelectField, useStoredView, ViewToggle } from '@/components/ui'
@@ -17,16 +18,20 @@ const PAGE_SIZE = 48
 export function CatalogView({
   source,
   pack,
+  author = '',
   savedIds,
   onSourceChange,
   onPackChange,
+  onAuthorChange,
   onToggleSave,
 }: {
   source: CatalogSource
   pack: string
+  author?: string
   savedIds: string[]
   onSourceChange: (s: CatalogSource) => void
   onPackChange: (packId: string) => void
+  onAuthorChange?: (author: string) => void
   onToggleSave: (id: string) => void
 }) {
   const { token } = useAuth()
@@ -45,6 +50,7 @@ export function CatalogView({
   const [categoryFilter, setCategoryFilter] = useState('')
   const [styleFilter, setStyleFilter] = useState('')
   const [venueFilter, setVenueFilter] = useState('')
+  const [budgetFilter, setBudgetFilter] = useState<BudgetPresetId>('')
   const [tagFilter, setTagFilter] = useState('')
 
   useEffect(() => {
@@ -58,7 +64,7 @@ export function CatalogView({
     api.getCatalogPacks().then((d) => setPacks((d.packs ?? []).filter((p) => p.enabled)), () => {})
   }, [token, api])
 
-  const filtering = !!(search || categoryFilter || styleFilter || venueFilter || pack || tagFilter)
+  const filtering = !!(search || categoryFilter || styleFilter || venueFilter || budgetFilter || pack || author || tagFilter)
 
   const fetchAssets = useCallback(async (more = false) => {
     if (more) setLoadingMore(true)
@@ -68,12 +74,14 @@ export function CatalogView({
         limit: String(PAGE_SIZE),
         offset: String(more ? assets.length : 0),
         scope: source === 'community' ? 'community' : 'public',
+        ...budgetFilterParams(budgetFilter),
       }
       if (search) params.q = search
       if (categoryFilter) params.category = categoryFilter
       if (styleFilter) params.style = styleFilter
       if (venueFilter) params.venue = venueFilter
       if (pack && source !== 'community') params.pack = pack
+      if (author) params.author = author
       if (tagFilter) params.tag = tagFilter
       const data = await api.getAssets(params)
       setAssets((prev) => (more ? [...prev, ...data.assets] : data.assets))
@@ -84,13 +92,13 @@ export function CatalogView({
       setLoading(false)
       setLoadingMore(false)
     }
-  }, [api, source, search, categoryFilter, styleFilter, venueFilter, pack, tagFilter, assets.length])
+  }, [api, source, search, categoryFilter, styleFilter, venueFilter, budgetFilter, pack, author, tagFilter, assets.length])
 
   useEffect(() => {
     if (!token) return
     void fetchAssets(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, source, search, categoryFilter, styleFilter, venueFilter, pack, tagFilter])
+  }, [token, source, search, categoryFilter, styleFilter, venueFilter, budgetFilter, pack, author, tagFilter])
 
   const clearFilters = () => {
     setSearchInput('')
@@ -98,8 +106,10 @@ export function CatalogView({
     setCategoryFilter('')
     setStyleFilter('')
     setVenueFilter('')
+    setBudgetFilter('')
     setTagFilter('')
     if (pack) onPackChange('')
+    if (author) onAuthorChange?.('')
   }
 
   const savedSet = new Set(savedIds)
@@ -111,6 +121,24 @@ export function CatalogView({
           ? 'Community-shared 3D models ready to drop into any space — zero storage used.'
           : 'Ready-made open-source 3D asset packs you can drop into any space — zero storage used.'}
       </p>
+
+      {author && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/[0.06] px-4 py-3">
+          <div>
+            <p className="text-sm font-medium text-white">Creator portfolio: {author}</p>
+            <p className="text-xs text-gray-400">
+              {loading ? 'Loading models…' : `Showing ${plural(total, 'public model')} credited to ${author}.`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAuthorChange?.('')}
+            className="rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-600 hover:text-white"
+          >
+            All creators
+          </button>
+        </div>
+      )}
 
       {/* Pack showcase pills (e.g. Dhingia's buildings, Last Slice's models) */}
       {source === 'packs' && packs.length > 0 && (
@@ -150,7 +178,7 @@ export function CatalogView({
         </div>
       </div>
 
-      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <SelectField value={categoryFilter} onChange={setCategoryFilter} label="Category">
           <option value="">All Categories</option>
           {categories.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
@@ -162,6 +190,10 @@ export function CatalogView({
         <SelectField value={venueFilter} onChange={setVenueFilter} label="Venue">
           <option value="">Any Venue</option>
           {CATALOG_VENUES.map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
+        </SelectField>
+        <SelectField value={budgetFilter} onChange={(v) => setBudgetFilter(v as BudgetPresetId)} label="Performance budget">
+          <option value="">Any Budget</option>
+          {BUDGET_PRESETS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
         </SelectField>
         {source === 'packs' && packs.length > 0 && (
           <SelectField value={pack} onChange={onPackChange} label="Pack">
@@ -220,6 +252,7 @@ export function CatalogView({
                 const href = libraryHref({ id: asset.id, tab: 'catalog' })
                 const saved = savedSet.has(asset.id)
                 const license = licenseLabel(asset.license)
+                const budget = assetBudgetBadge(asset)
                 const openAdd = addingAssetId === asset.id
                 return (
                   <article key={asset.id} className="corner-notch flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
@@ -240,11 +273,24 @@ export function CatalogView({
                         <Link href={href} className="truncate text-sm font-semibold text-white hover:text-blue-300" title={asset.name}>{asset.name}</Link>
                         {asset.category && <Badge tone="info">{asset.category}</Badge>}
                       </div>
-                      <p className="mt-1 text-xs text-gray-400">
-                        {[asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null].filter(Boolean).join(' · ')}
-                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
+                        <span>
+                          {[asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null].filter(Boolean).join(' · ')}
+                        </span>
+                        {budget && <span title={budget.hint}><Badge tone={budget.tone}>{budget.label}</Badge></span>}
+                      </div>
                       <p className="mt-0.5 truncate text-xs text-gray-500" title={asset.pack ? creditLine(asset) : asset.author || ''}>
-                        {asset.pack ? creditLine(asset) : asset.author ? `by ${asset.author}` : ''}
+                        {asset.pack ? (
+                          creditLine(asset)
+                        ) : asset.author ? (
+                          <button
+                            type="button"
+                            onClick={() => onAuthorChange?.(asset.author)}
+                            className="text-left text-gray-400 underline decoration-gray-600 underline-offset-2 hover:text-white"
+                          >
+                            by {asset.author}
+                          </button>
+                        ) : ''}
                       </p>
                     </div>
                     {openAdd && (

@@ -132,6 +132,7 @@ export default async function assetRoutes(app: FastifyInstance) {
       style?: string
       venue?: string
       pack?: string
+      author?: string
       mine?: string
       scope?: string
       maxTriangles?: string
@@ -190,6 +191,14 @@ export default async function assetRoutes(app: FastifyInstance) {
     if (query.style) conditions.push(eq(assetLibraryItems.style, query.style))
     if (query.venue) conditions.push(arrayContains(assetLibraryItems.venueTags, [query.venue]))
     if (query.pack) conditions.push(eq(assetLibraryItems.packId, query.pack))
+
+    if (query.author !== undefined && query.author !== '') {
+      const trimmed = query.author.trim()
+      if (trimmed.length > ASSET_SHORT_MAX) return reply.status(400).send({ error: `author must be at most ${ASSET_SHORT_MAX} characters` })
+      if (trimmed) {
+        conditions.push(sql`lower(${assetLibraryItems.author}) = lower(${trimmed})`)
+      }
+    }
 
     if (query.maxTriangles !== undefined && query.maxTriangles !== '') {
       const n = Number(query.maxTriangles)

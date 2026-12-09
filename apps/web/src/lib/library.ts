@@ -22,6 +22,7 @@ export function readLibraryRoute(params: Pick<URLSearchParams, 'get'>): {
   filter: MyLibraryFilter
   source: CatalogSource
   pack: string
+  author: string
 } {
   const rawTab = params.get('tab')
   const legacyView = params.get('view')
@@ -44,8 +45,9 @@ export function readLibraryRoute(params: Pick<URLSearchParams, 'get'>): {
   const rawSource = params.get('source')
   const source: CatalogSource = rawSource === 'community' || legacyView === 'community' ? 'community' : 'packs'
   const pack = params.get('pack') ?? ''
+  const author = params.get('author') ?? ''
 
-  return { tab, filter, source, pack }
+  return { tab, filter, source, pack, author }
 }
 
 export function libraryHref(opts: {
@@ -53,6 +55,7 @@ export function libraryHref(opts: {
   filter?: MyLibraryFilter
   source?: CatalogSource
   pack?: string
+  author?: string
   id?: string
 }): string {
   const q = new URLSearchParams()
@@ -67,6 +70,7 @@ export function libraryHref(opts: {
   if (tab === 'catalog') {
     if (opts.source === 'community') q.set('source', 'community')
     if (opts.pack) q.set('pack', opts.pack)
+    if (opts.author) q.set('author', opts.author)
   }
   return `/library?${q.toString()}`
 }

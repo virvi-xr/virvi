@@ -1,9 +1,11 @@
 'use client'
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { shareLicense } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
+import { assetBudgetBadge, evaluateAssetBudgets } from '@/lib/asset-budgets'
 import { formatBytes } from '@/lib/format'
 import { canManage, canReport, sharedNote } from '@/lib/asset-sharing'
 import { visibilityLabel } from '@/lib/asset-views'
@@ -227,12 +229,51 @@ export function AssetDetail({
               </div>
               {sharedNote(asset) && (
                 <p className="text-sm text-gray-400">
-                  {asset.author ? <>Shared by <span className="text-gray-200">{asset.author}</span>. </> : null}
+                  {asset.author ? (
+                    <>
+                      Shared by{' '}
+                      <Link
+                        href={libraryHref({ tab: 'catalog', source: 'community', author: asset.author })}
+                        className="text-blue-300 underline underline-offset-2 hover:text-blue-200"
+                      >
+                        {asset.author}
+                      </Link>
+                      .{' '}
+                    </>
+                  ) : null}
                   {sharedNote(asset)}
                   {shareLicense(asset.license)?.url && <> <a href={shareLicense(asset.license)!.url!} target="_blank" rel="noopener noreferrer" className="text-blue-300 underline underline-offset-2">Full license</a></>}
                 </p>
               )}
               {asset.mine && asset.takenDownAt && <TakedownNotice assetId={asset.id} reason={asset.takedownReason ?? null} />}
+
+              {assetBudgetBadge(asset) && (
+                <div className="rounded-lg border border-gray-800 bg-gray-900 p-3.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-gray-300">Platform Performance Budgets</span>
+                    {(() => {
+                      const b = assetBudgetBadge(asset)!
+                      return <Badge tone={b.tone}>{b.label}</Badge>
+                    })()}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {evaluateAssetBudgets(asset).map((check) => (
+                      <div key={check.id} className="rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-gray-200">{check.label}</span>
+                          <Badge tone={check.fits ? 'success' : 'warning'}>{check.fits ? 'Fits' : 'Over'}</Badge>
+                        </div>
+                        <p className="mt-1 text-gray-400">
+                          {[
+                            check.trianglePct !== null ? `${check.trianglePct}% tris` : null,
+                            check.fileSizePct !== null ? `${check.fileSizePct}% size` : null,
+                          ].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="rounded-lg border border-gray-800 bg-gray-900 p-3">

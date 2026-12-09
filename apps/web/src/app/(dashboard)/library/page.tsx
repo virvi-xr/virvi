@@ -60,6 +60,7 @@ function LibraryContent() {
   const goFilter = (filter: MyLibraryFilter) => router.replace(libraryHref({ tab: 'mine', filter }))
   const goSource = (source: CatalogSource) => router.replace(libraryHref({ tab: 'catalog', source }))
   const goPack = (pack: string) => router.replace(libraryHref({ tab: 'catalog', source: 'packs', pack }))
+  const goAuthor = (author: string) => router.replace(libraryHref({ tab: 'catalog', source: route.source, author: author || undefined }))
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -110,9 +111,11 @@ function LibraryContent() {
         <CatalogView
           source={route.source}
           pack={route.pack}
+          author={route.author}
           savedIds={savedIds}
           onSourceChange={goSource}
           onPackChange={goPack}
+          onAuthorChange={goAuthor}
           onToggleSave={onToggleSave}
         />
       )}

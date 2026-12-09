@@ -16,25 +16,27 @@ import {
 const sp = (q: string) => new URLSearchParams(q)
 
 describe('readLibraryRoute & libraryHref (LIV-261)', () => {
-  it('defaults to My Library and reads explicit tab/filter/source/pack', () => {
-    expect(readLibraryRoute(sp(''))).toEqual({ tab: 'mine', filter: 'all', source: 'packs', pack: '' })
-    expect(readLibraryRoute(sp('tab=mine&filter=studio'))).toEqual({ tab: 'mine', filter: 'studio', source: 'packs', pack: '' })
-    expect(readLibraryRoute(sp('tab=catalog&source=community'))).toEqual({ tab: 'catalog', filter: 'all', source: 'community', pack: '' })
-    expect(readLibraryRoute(sp('tab=catalog&pack=dhingia-buildings'))).toEqual({ tab: 'catalog', filter: 'all', source: 'packs', pack: 'dhingia-buildings' })
+  it('defaults to My Library and reads explicit tab/filter/source/pack/author', () => {
+    expect(readLibraryRoute(sp(''))).toEqual({ tab: 'mine', filter: 'all', source: 'packs', pack: '', author: '' })
+    expect(readLibraryRoute(sp('tab=mine&filter=studio'))).toEqual({ tab: 'mine', filter: 'studio', source: 'packs', pack: '', author: '' })
+    expect(readLibraryRoute(sp('tab=catalog&source=community'))).toEqual({ tab: 'catalog', filter: 'all', source: 'community', pack: '', author: '' })
+    expect(readLibraryRoute(sp('tab=catalog&pack=dhingia-buildings'))).toEqual({ tab: 'catalog', filter: 'all', source: 'packs', pack: 'dhingia-buildings', author: '' })
+    expect(readLibraryRoute(sp('tab=catalog&source=community&author=Aria+Craft'))).toEqual({ tab: 'catalog', filter: 'all', source: 'community', pack: '', author: 'Aria Craft' })
   })
 
   it('maps legacy /assets?view=…&kind=… params into the unified library route', () => {
-    expect(readLibraryRoute(sp('view=all'))).toEqual({ tab: 'catalog', filter: 'all', source: 'packs', pack: '' })
-    expect(readLibraryRoute(sp('view=community'))).toEqual({ tab: 'catalog', filter: 'all', source: 'community', pack: '' })
-    expect(readLibraryRoute(sp('view=mine&kind=studio'))).toEqual({ tab: 'mine', filter: 'studio', source: 'packs', pack: '' })
-    expect(readLibraryRoute(sp('view=mine&kind=uploads'))).toEqual({ tab: 'mine', filter: 'models', source: 'packs', pack: '' })
+    expect(readLibraryRoute(sp('view=all'))).toEqual({ tab: 'catalog', filter: 'all', source: 'packs', pack: '', author: '' })
+    expect(readLibraryRoute(sp('view=community'))).toEqual({ tab: 'catalog', filter: 'all', source: 'community', pack: '', author: '' })
+    expect(readLibraryRoute(sp('view=mine&kind=studio'))).toEqual({ tab: 'mine', filter: 'studio', source: 'packs', pack: '', author: '' })
+    expect(readLibraryRoute(sp('view=mine&kind=uploads'))).toEqual({ tab: 'mine', filter: 'models', source: 'packs', pack: '', author: '' })
   })
 
-  it('builds clean links for tabs, filters, packs and detail items', () => {
+  it('builds clean links for tabs, filters, packs, creators and detail items', () => {
     expect(libraryHref({ tab: 'mine' })).toBe('/library?tab=mine')
     expect(libraryHref({ tab: 'mine', filter: 'saved' })).toBe('/library?tab=mine&filter=saved')
     expect(libraryHref({ tab: 'catalog', pack: 'last-slice' })).toBe('/library?tab=catalog&pack=last-slice')
     expect(libraryHref({ tab: 'catalog', source: 'community' })).toBe('/library?tab=catalog&source=community')
+    expect(libraryHref({ tab: 'catalog', source: 'community', author: 'Aria Craft' })).toBe('/library?tab=catalog&source=community&author=Aria+Craft')
     expect(libraryHref({ id: 'a1', tab: 'catalog' })).toBe('/library?id=a1&tab=catalog')
   })
 

@@ -1199,7 +1199,7 @@ function useRealApi() {
       apiFetch<{ sessions: any[] }>(`/api/streaming/${serverId}/sessions`),
 
     // 3D Models (the asset library)
-    getAssets: (params?: { q?: string; category?: string; tag?: string; style?: string; venue?: string; pack?: string; mine?: string; scope?: string; maxTriangles?: string; maxFileSize?: string; limit?: string; offset?: string }) => {
+    getAssets: (params?: { q?: string; category?: string; tag?: string; style?: string; venue?: string; pack?: string; author?: string; mine?: string; scope?: string; maxTriangles?: string; maxFileSize?: string; limit?: string; offset?: string }) => {
       const query = new URLSearchParams()
       if (params?.q) query.set('q', params.q)
       if (params?.mine) query.set('mine', params.mine)
@@ -1207,6 +1207,7 @@ function useRealApi() {
       if (params?.style) query.set('style', params.style)
       if (params?.venue) query.set('venue', params.venue)
       if (params?.pack) query.set('pack', params.pack)
+      if (params?.author) query.set('author', params.author)
       if (params?.category) query.set('category', params.category)
       if (params?.tag) query.set('tag', params.tag)
       if (params?.maxTriangles) query.set('maxTriangles', params.maxTriangles)
