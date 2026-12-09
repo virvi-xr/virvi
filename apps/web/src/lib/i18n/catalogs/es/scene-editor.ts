@@ -1,0 +1,101 @@
+import type { SceneEditorMessageKey } from '../en/scene-editor'
+
+export const SCENE_EDITOR_ES_MESSAGES = {
+  // ── DeleteSceneSection ──────────────────────────────────────────────────────
+  'sceneEd.deleteHeading': 'Eliminar esta escena',
+  'sceneEd.deleteDesc':
+    'Puedes restaurarla durante 30 días desde Eliminadas recientemente en la página de Escenas. Tú eliges qué mundos alojados y despliegues apagar o quitar.',
+  'sceneEd.deleteBtn': 'Eliminar escena…',
+
+  // ── ColorSwatches ───────────────────────────────────────────────────────────
+  'sceneEd.colorLabel': 'Color',
+  'sceneEd.anyColor': 'Cualquier color',
+  'sceneEd.anyColorAria': '{label}: cualquier color',
+
+  // ── SceneActivity ───────────────────────────────────────────────────────────
+  'sceneEd.activityForbidden': 'Solo el anfitrión y los coanfitriones pueden ver quién cambió qué.',
+  'sceneEd.activityTitle': 'Actividad',
+  'sceneEd.activityDesc':
+    'Quién cambió qué en esta escena, tanto en el panel como en el mundo. Las ediciones repetidas del mismo elemento en un minuto aparecen en una sola línea.',
+  'sceneEd.activityEmpty': 'Aún no hay actividad. Los cambios en esta escena aparecerán aquí.',
+  'sceneEd.showOlder': 'Mostrar anteriores',
+
+  // ── SceneStatePanel ─────────────────────────────────────────────────────────
+  'sceneEd.stateErrLoad': 'No se pudo cargar el estado de la escena',
+  'sceneEd.stateErrSave': 'No se pudo guardar',
+  'sceneEd.stateErrDelete': 'No se pudo eliminar',
+  'sceneEd.stateTitle': 'Estado de la escena',
+  'sceneEd.stateDescBefore': 'Valores que el código de tu escena guarda con ',
+  'sceneEd.stateDescAfter': '. Se conservan entre visitas y cada visitante ve los mismos valores.',
+  'sceneEd.stateWhoLegend': 'Quién puede cambiarlo desde el mundo',
+  'sceneEd.stateEditorsOnly': 'Solo editores',
+  'sceneEd.stateEveryone': 'El código de escena de cualquier visitante (cualquiera podría cambiar estos valores, así que no confíes en ellos)',
+  'sceneEd.stateEmpty': 'Aún no hay nada guardado.',
+  'sceneEd.stateDeleteAria': 'Eliminar {key}',
+  'sceneEd.stateDeleteBtn': 'Eliminar',
+  'sceneEd.stateLimits': '{count} de {maxKeys} claves; cada valor hasta {maxKb} KB.',
+
+  // ── FrameField ──────────────────────────────────────────────────────────────
+  'sceneEd.frameErrSave': 'No se pudo guardar el marco',
+  'sceneEd.frameLabel': 'Marco:',
+  'sceneEd.editBtn': 'Editar',
+  'sceneEd.frameStyleAria': 'Estilo de marco',
+  'sceneEd.noFrameHint': 'Sin marco: la imagen se muestra sola, como antes.',
+  'sceneEd.thicknessLabel': 'Grosor',
+  'sceneEd.thicknessHint': 'del lado más corto, para mantener la proporción al redimensionar',
+
+  // ── ClickActionField ────────────────────────────────────────────────────────
+  'sceneEd.clickSameAsItem': 'Igual que el elemento',
+  'sceneEd.clickSameAsItemDesc': 'Igual que el elemento ({desc})',
+  'sceneEd.clickNothing': 'Nada',
+  'sceneEd.clickErrSave': 'No se pudo guardar la acción al hacer clic',
+  'sceneEd.clickCopyPrefix': 'Esta copia al hacer clic:',
+  'sceneEd.clickItemPrefix': 'Al hacer clic:',
+  'sceneEd.clickSetForCopy': 'Definir para esta copia',
+  'sceneEd.clickUseItems': 'Usar la del elemento',
+  'sceneEd.clickWhenClicks': 'Cuando un visitante hace clic',
+  'sceneEd.clickLinkLabel': 'Enlace',
+  'sceneEd.clickLinkHint': 'Decentraland le pregunta al visitante antes de abrirlo.',
+  'sceneEd.clickSoundAria': 'URL de sonido (mp3 u ogg)',
+  'sceneEd.clickSoundPlaceholder': 'https:// (un mp3 u ogg)',
+  'sceneEd.chooseLibrary': 'Elegir de la biblioteca',
+  'sceneEd.clickMoveToLabel': 'A (metros de escena)',
+  'sceneEd.clickMoveAxisAria': 'Mover a {axis}',
+  'sceneEd.clickAimCamera': 'Girar la cámara para mirar hacia',
+  'sceneEd.clickLookAxisAria': 'Mirar hacia {axis}',
+  'sceneEd.clickParcelLabel': 'Parcela',
+  'sceneEd.clickTeleportHint': 'Decentraland le pregunta al visitante antes de teletransportarlo.',
+  'sceneEd.clickHoverText': 'Texto al señalar',
+  'sceneEd.clickHighlight': 'Resaltar al apuntar',
+  'sceneEd.clickKind.none': 'Nada',
+  'sceneEd.clickKind.link': 'Abrir un enlace',
+  'sceneEd.clickKind.sound': 'Reproducir un sonido',
+  'sceneEd.clickKind.move': 'Mover al visitante',
+  'sceneEd.clickKind.teleport': 'Teletransportar',
+  'sceneEd.clickHoverPh.link': 'Abrir enlace',
+  'sceneEd.clickHoverPh.sound': 'Reproducir sonido',
+  'sceneEd.clickHoverPh.move': 'Ir allí',
+  'sceneEd.clickHoverPh.teleport': 'Teletransportar',
+
+  // ── Shared Scene Editor Labels ──────────────────────────────────────────────
+  'sceneEd.refresh': 'Actualizar',
+  'sceneEd.cancel': 'Cancelar',
+  'sceneEd.somethingWrong': 'Algo salió mal',
+  'sceneEd.via.dashboard': 'Panel',
+  'sceneEd.via.in_world': 'En el mundo',
+  'sceneEd.via.api': 'API',
+  'sceneEd.via.rule': 'Regla programada',
+  'sceneEd.frameStyle.none': 'Sin marco',
+  'sceneEd.frameStyle.thin': 'Fino',
+  'sceneEd.frameStyle.classic': 'Clásico',
+  'sceneEd.frameStyle.gallery': 'Galería',
+  'sceneEd.frameHint.thin': 'Un borde delgado y moderno',
+  'sceneEd.frameHint.classic': 'Un borde más profundo y en relieve',
+  'sceneEd.frameHint.gallery': 'Un paspartú blanco con un marco delgado alrededor',
+  'sceneEd.swatch.black': 'Negro',
+  'sceneEd.swatch.white': 'Blanco',
+  'sceneEd.swatch.wood': 'Madera',
+  'sceneEd.swatch.oak': 'Roble',
+  'sceneEd.swatch.gold': 'Dorado',
+  'sceneEd.swatch.silver': 'Plateado',
+} as const satisfies Record<SceneEditorMessageKey, string>

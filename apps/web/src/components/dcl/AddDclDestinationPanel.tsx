@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { MAX_PLOT_SIDE, type Plot } from '@virvixr/shared'
 import { useApi, type ConnectedScene, type DclDeployment, type DclDestination, type DclDestinationMode, type DclParcelCheck, type DclWorld } from '@/lib/api'
 import { getBrowserWallet, signWalletChallenge } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { buildRectParcels, parseParcelList, PLOT_PRESETS } from '@/lib/dcl-parcels'
 import { linkedWalletNote } from '@/lib/dcl-link-wallet'
 import { normalizeWorldName, shortAddress } from '@/lib/wizard/helpers'
@@ -15,7 +16,6 @@ import { worldInUseView } from '@/lib/world-disconnect'
 import { Badge } from '@/components/ui'
 import { ProgressLines, useShownPhase } from '@/components/wizard/ProgressLines'
 import { WorldInUseNotice } from '@/components/wizard/WorldInUseNotice'
-import { CONTRACT_WALLET_MESSAGE } from '@/components/wizard/steps/WhereStep'
 
 const inputClass = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 const primaryBtn = 'rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50'
@@ -66,6 +66,7 @@ export function AddDclDestinationPanel({
   onCreated: (dest: DclDestination, deployed: boolean) => void
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const alive = useRef(true)
   useEffect(() => {
@@ -182,7 +183,7 @@ export function AddDclDestinationPanel({
       const found = await api.getDclWorld(normalized)
       if (!alive.current) return
       if (!found.owner) {
-        setTypedError(`${normalized} isn't owned by a wallet linked to your account. Link the wallet that owns it first.`)
+        setTypedError(t('addDcl.worldNotOwned', { world: normalized }))
       } else {
         await pickWorld(found, '')
       }
@@ -206,7 +207,7 @@ export function AddDclDestinationPanel({
     if (parcelMode === 'rect') {
       const built = buildRectParcels(Number(baseX), Number(baseY), Number(landWidth), Number(landDepth))
       if (!built) {
-        setParcelError(`Enter integer coordinates between -150 and 150 and size from 1 to ${MAX_PLOT_SIDE}.`)
+        setParcelError(t('addDcl.errRectRange', { max: MAX_PLOT_SIDE }))
         return
       }
       parcels = built.parcels
@@ -214,7 +215,7 @@ export function AddDclDestinationPanel({
     } else {
       const parsed = parseParcelList(parcelText)
       if (parsed.error || !parsed.base) {
-        setParcelError(parsed.error ?? 'Enter valid parcel coordinates.')
+        setParcelError(parsed.error ?? t('addDcl.errParcelCoords'))
         return
       }
       parcels = parsed.parcels
@@ -256,7 +257,7 @@ export function AddDclDestinationPanel({
       }
 
       const wallet = getBrowserWallet()
-      if (!wallet) throw new Error('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+      if (!wallet) throw new Error(t('sceneDel.noWallet'))
 
       if (alive.current) setRun((r) => ({ ...r, walletPrompt: mode === 'virvi' ? 'grant' : 'deploy' }))
       const { startSignSession } = await import('@/lib/dcl-sign')
@@ -317,7 +318,7 @@ export function AddDclDestinationPanel({
       }
 
       const wallet = getBrowserWallet()
-      if (!wallet) throw new Error('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+      if (!wallet) throw new Error(t('sceneDel.noWallet'))
 
       if (alive.current) setRun((r) => ({ ...r, walletPrompt: 'deploy' }))
       const { startSignSession } = await import('@/lib/dcl-sign')
@@ -361,13 +362,13 @@ export function AddDclDestinationPanel({
     <div className="space-y-5 rounded-lg border border-blue-500/30 bg-gray-900 p-5 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-white">Deploy this scene to Decentraland</h3>
+          <h3 className="text-base font-semibold text-white">{t('addDcl.title')}</h3>
           <p className="mt-0.5 text-gray-400">
-            Publish your scene to a Decentraland World you own, or directly onto Genesis City LAND parcels.
+            {t('addDcl.subtitle')}
           </p>
         </div>
         <button type="button" onClick={onClose} disabled={running} className="text-xs text-gray-400 hover:text-white disabled:opacity-50">
-          Close
+          {t('sceneDel.closeAria')}
         </button>
       </div>
 
@@ -379,7 +380,7 @@ export function AddDclDestinationPanel({
           onClick={() => { setTab('world'); setRun(idleRun); createdDest.current = null }}
           className={`rounded px-3 py-1.5 text-sm font-medium transition ${tab === 'world' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'}`}
         >
-          Decentraland World
+          {t('addDcl.tabWorld')}
         </button>
         <button
           type="button"
@@ -387,27 +388,27 @@ export function AddDclDestinationPanel({
           onClick={() => { setTab('parcels'); setRun(idleRun); createdDest.current = null }}
           className={`rounded px-3 py-1.5 text-sm font-medium transition ${tab === 'parcels' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'}`}
         >
-          Genesis City Land
+          {t('addDcl.tabParcels')}
         </button>
       </div>
 
       {/* ── TAB 1: DECENTRALAND WORLD ─────────────────────────────────────── */}
       {tab === 'world' && (
         <div className="space-y-4">
-          {names.status === 'loading' && <p className="text-gray-400">Looking up your Decentraland Worlds…</p>}
+          {names.status === 'loading' && <p className="text-gray-400">{t('addDcl.lookingUpWorlds')}</p>}
 
           {names.status === 'error' && (
             <div className="space-y-2 rounded-md border border-red-900/60 bg-red-950/30 p-3 text-red-200">
               <p>{names.message}</p>
-              <button type="button" onClick={loadNames} className={secondaryBtn}>Try again</button>
+              <button type="button" onClick={loadNames} className={secondaryBtn}>{t('wizard.tryAgain')}</button>
             </div>
           )}
 
           {names.status === 'ready' && wallets.length === 0 && (
             <div className="space-y-3 rounded-md border border-gray-800 bg-gray-950 p-4">
-              <p className="text-gray-300">Link the Ethereum wallet that owns your Decentraland NAME to see your Worlds.</p>
+              <p className="text-gray-300">{t('addDcl.linkWalletIntro')}</p>
               <button type="button" onClick={linkWallet} disabled={linking} className={primaryBtn}>
-                {linking ? 'Waiting for wallet…' : 'Link wallet'}
+                {linking ? t('addDcl.waitingWallet') : t('addDcl.linkWalletBtn')}
               </button>
               {linkError && <p className="text-red-300" role="alert">{linkError}</p>}
               {linkNote && <p className="text-green-300" role="status">{linkNote}</p>}
@@ -418,17 +419,19 @@ export function AddDclDestinationPanel({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-gray-400">
-                  Linked {wallets.length === 1 ? 'wallet' : 'wallets'}: {wallets.map((w) => shortAddress(w.address)).join(', ')}
+                  {wallets.length === 1
+                    ? t('addDcl.linkedWalletOne', { wallets: wallets.map((w) => shortAddress(w.address)).join(', ') })
+                    : t('addDcl.linkedWalletMany', { wallets: wallets.map((w) => shortAddress(w.address)).join(', ') })}
                 </p>
                 <button type="button" onClick={linkWallet} disabled={linking || running} className="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50">
-                  {linking ? 'Linking…' : '+ Link another wallet'}
+                  {linking ? t('addDcl.linking') : t('addDcl.linkAnotherWallet')}
                 </button>
               </div>
               {linkError && <p className="text-red-300" role="alert">{linkError}</p>}
               {linkNote && <p className="text-green-300" role="status">{linkNote}</p>}
 
               {listed.length > 0 ? (
-                <ul className="grid gap-2 sm:grid-cols-2" aria-label="Your Decentraland Worlds">
+                <ul className="grid gap-2 sm:grid-cols-2" aria-label={t('addDcl.yourDclWorldsAria')}>
                   {listed.map((w) => {
                     const selected = picked?.world === w.world
                     const alreadyHere = existingWorlds.has(w.world)
@@ -449,13 +452,13 @@ export function AddDclDestinationPanel({
                           </span>
                           <span className="flex shrink-0 items-center gap-1.5">
                             {alreadyHere ? (
-                              <Badge tone="success">Connected here</Badge>
+                              <Badge tone="success">{t('addDcl.connectedHere')}</Badge>
                             ) : w.connectedScene ? (
-                              <Badge tone="warning">In use</Badge>
+                              <Badge tone="warning">{t('addDcl.inUse')}</Badge>
                             ) : w.hasScene ? (
-                              <Badge tone="warning">Has a scene</Badge>
+                              <Badge tone="warning">{t('addDcl.hasAScene')}</Badge>
                             ) : (
-                              <Badge tone="neutral">Empty</Badge>
+                              <Badge tone="neutral">{t('addDcl.empty')}</Badge>
                             )}
                           </span>
                         </button>
@@ -465,22 +468,22 @@ export function AddDclDestinationPanel({
                 </ul>
               ) : (
                 <p className="rounded-md border border-gray-800 bg-gray-950 px-3 py-2.5 text-gray-400">
-                  No Decentraland NAMEs found on your linked {wallets.length === 1 ? 'wallet' : 'wallets'}. You can link another wallet or enter an ENS name below.
+                  {wallets.length === 1 ? t('addDcl.noNamesOne') : t('addDcl.noNamesMany')}
                 </p>
               )}
 
               <details className="text-sm" open={!!typedError || listed.length === 0}>
-                <summary className="cursor-pointer text-gray-400 hover:text-gray-200">Use an ENS name or another World</summary>
+                <summary className="cursor-pointer text-gray-400 hover:text-gray-200">{t('wizard.useEnsOrOther')}</summary>
                 <form onSubmit={checkTypedWorld} className="mt-2 flex gap-2">
                   <input
                     value={typedWorld}
                     onChange={(e) => setTypedWorld(e.target.value)}
                     placeholder="name.dcl.eth or name.eth"
-                    aria-label="World name"
+                    aria-label={t('wizard.worldNameAria')}
                     className={inputClass}
                   />
                   <button type="submit" disabled={typedBusy || !typedWorld.trim() || running} className={secondaryBtn}>
-                    {typedBusy ? 'Checking…' : 'Check'}
+                    {typedBusy ? t('sceneDel.checking') : t('addDcl.checkBtn')}
                   </button>
                 </form>
                 {typedError && <p className="mt-2 text-red-300" role="alert">{typedError}</p>}
@@ -490,7 +493,7 @@ export function AddDclDestinationPanel({
 
           {contractBlocked && (
             <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2 text-yellow-200" role="alert">
-              {CONTRACT_WALLET_MESSAGE}
+              {t('wizard.contractWalletMsg')}
             </p>
           )}
 
@@ -510,19 +513,20 @@ export function AddDclDestinationPanel({
               {picked.hasScene && (
                 <div className="space-y-2 rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2.5 text-yellow-100">
                   <p>
-                    {picked.world} already has a live scene on {picked.footprint?.parcels.length ?? 1}{' '}
-                    {(picked.footprint?.parcels.length ?? 1) === 1 ? 'parcel' : 'parcels'}. Deploying will replace it.
+                    {(picked.footprint?.parcels.length ?? 1) === 1
+                      ? t('addDcl.worldLiveSceneOne', { world: picked.world, count: 1 })
+                      : t('addDcl.worldLiveSceneMany', { world: picked.world, count: picked.footprint?.parcels.length ?? 1 })}
                   </p>
                   <label className="flex items-center gap-2">
                     <input type="checkbox" checked={replaceWorldOk} onChange={(e) => setReplaceWorldOk(e.target.checked)} disabled={running} />
-                    Replace the scene that&apos;s there now
+                    {t('wizard.replaceCurrentScene')}
                   </label>
                 </div>
               )}
 
               {/* Plot size */}
               <div className="space-y-2">
-                <label className="block text-xs font-medium text-gray-400">Plot size (parcels)</label>
+                <label className="block text-xs font-medium text-gray-400">{t('addDcl.plotSizeLabel')}</label>
                 <div className="flex flex-wrap items-center gap-2">
                   {PLOT_PRESETS.map((preset) => {
                     const active = plotWidth === preset.width && plotDepth === preset.depth
@@ -541,14 +545,14 @@ export function AddDclDestinationPanel({
                     )
                   })}
                   <div className="flex items-center gap-1.5 text-xs text-gray-400">
-                    <span>Custom:</span>
+                    <span>{t('addDcl.customColon')}</span>
                     <input
                       type="number"
                       min={1}
                       max={MAX_PLOT_SIDE}
                       value={plotWidth}
                       disabled={running}
-                      aria-label="Plot width in parcels"
+                      aria-label={t('addDcl.plotWidthAria')}
                       onChange={(e) => setPlotWidth(Math.max(1, Math.min(MAX_PLOT_SIDE, Number(e.target.value) || 1)))}
                       className="w-14 rounded border border-gray-800 bg-gray-950 px-2 py-1 text-white"
                     />
@@ -559,41 +563,45 @@ export function AddDclDestinationPanel({
                       max={MAX_PLOT_SIDE}
                       value={plotDepth}
                       disabled={running}
-                      aria-label="Plot depth in parcels"
+                      aria-label={t('addDcl.plotDepthAria')}
                       onChange={(e) => setPlotDepth(Math.max(1, Math.min(MAX_PLOT_SIDE, Number(e.target.value) || 1)))}
                       className="w-14 rounded border border-gray-800 bg-gray-950 px-2 py-1 text-white"
                     />
-                    <span className="text-gray-500">({plotWidth * plotDepth} {plotWidth * plotDepth === 1 ? 'parcel' : 'parcels'})</span>
+                    <span className="text-gray-500">
+                      {plotWidth * plotDepth === 1
+                        ? t('addDcl.parcelCountOne', { count: 1 })
+                        : t('addDcl.parcelCountMany', { count: plotWidth * plotDepth })}
+                    </span>
                   </div>
                 </div>
               </div>
 
               {/* Deploy mode */}
               <div className="space-y-2">
-                <label className="block text-xs font-medium text-gray-400">How deploys are signed</label>
+                <label className="block text-xs font-medium text-gray-400">{t('addDcl.howSignedLabel')}</label>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {virviDeploys && (
                     <label className={`cursor-pointer rounded-md border p-3 ${mode === 'virvi' ? 'border-blue-400 bg-blue-500/10' : 'border-gray-800 bg-gray-950'}`}>
                       <div className="flex items-center gap-2 font-medium text-white">
                         <input type="radio" name="dcl-deploy-mode" checked={mode === 'virvi'} onChange={() => setMode('virvi')} disabled={running} />
-                        Let Virvi deploy for me
+                        {t('dcl.letVirviDeployMe')}
                       </div>
-                      <p className="mt-1 text-xs text-gray-400">Sign one free permission so future models go live automatically.</p>
+                      <p className="mt-1 text-xs text-gray-400">{t('addDcl.virviModeShort')}</p>
                     </label>
                   )}
                   <label className={`cursor-pointer rounded-md border p-3 ${mode === 'sign' ? 'border-blue-400 bg-blue-500/10' : 'border-gray-800 bg-gray-950'}`}>
                     <div className="flex items-center gap-2 font-medium text-white">
                       <input type="radio" name="dcl-deploy-mode" checked={mode === 'sign'} onChange={() => setMode('sign')} disabled={running} />
-                      I&apos;ll sign each deploy
+                      {t('wizard.modeSignTitle')}
                     </div>
-                    <p className="mt-1 text-xs text-gray-400">Your wallet signs every deploy directly, like the Creator Hub.</p>
+                    <p className="mt-1 text-xs text-gray-400">{t('addDcl.signModeShort')}</p>
                   </label>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <button type="button" onClick={startWorldDeploy} disabled={!canDeployWorld} className={primaryBtn}>
-                  {running ? 'Deploying…' : `Deploy to ${picked.world}`}
+                  {running ? t('dcl.deploying') : t('addDcl.deployToTarget', { target: picked.world })}
                 </button>
               </div>
             </div>
@@ -612,7 +620,7 @@ export function AddDclDestinationPanel({
                 onClick={() => { setParcelMode('rect'); setParcelCheck(null); setParcelError(null) }}
                 className={`rounded border px-2.5 py-1 ${parcelMode === 'rect' ? 'border-blue-400 bg-blue-500/15 text-white' : 'border-gray-800 text-gray-400 hover:text-white'}`}
               >
-                Rectangle (Base + Size)
+                {t('addDcl.rectModeBtn')}
               </button>
               <button
                 type="button"
@@ -620,15 +628,19 @@ export function AddDclDestinationPanel({
                 onClick={() => { setParcelMode('list'); setParcelCheck(null); setParcelError(null) }}
                 className={`rounded border px-2.5 py-1 ${parcelMode === 'list' ? 'border-blue-400 bg-blue-500/15 text-white' : 'border-gray-800 text-gray-400 hover:text-white'}`}
               >
-                Custom parcel list
+                {t('addDcl.listModeBtn')}
               </button>
             </div>
             <div className="flex items-center gap-3 text-xs">
               {wallets.length > 0 && (
-                <span className="text-gray-500">Linked {wallets.length === 1 ? 'wallet' : 'wallets'}: {wallets.map((w) => shortAddress(w.address)).join(', ')}</span>
+                <span className="text-gray-500">
+                  {wallets.length === 1
+                    ? t('addDcl.linkedWalletOne', { wallets: wallets.map((w) => shortAddress(w.address)).join(', ') })
+                    : t('addDcl.linkedWalletMany', { wallets: wallets.map((w) => shortAddress(w.address)).join(', ') })}
+                </span>
               )}
               <button type="button" onClick={linkWallet} disabled={linking || running} className="text-blue-400 hover:text-blue-300 disabled:opacity-50">
-                {linking ? 'Linking…' : wallets.length > 0 ? '+ Link another wallet' : '+ Link wallet'}
+                {linking ? t('addDcl.linking') : wallets.length > 0 ? t('addDcl.linkAnotherWallet') : t('addDcl.linkWalletPlus')}
               </button>
             </div>
           </div>
@@ -639,28 +651,28 @@ export function AddDclDestinationPanel({
             {parcelMode === 'rect' ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <label className="space-y-1 text-xs text-gray-400">
-                  <span>Base X</span>
+                  <span>{t('addDcl.baseX')}</span>
                   <input type="number" min={-150} max={150} value={baseX} onChange={(e) => { setBaseX(e.target.value); setParcelCheck(null) }} disabled={running} className={inputClass} />
                 </label>
                 <label className="space-y-1 text-xs text-gray-400">
-                  <span>Base Y</span>
+                  <span>{t('addDcl.baseY')}</span>
                   <input type="number" min={-150} max={150} value={baseY} onChange={(e) => { setBaseY(e.target.value); setParcelCheck(null) }} disabled={running} className={inputClass} />
                 </label>
                 <label className="space-y-1 text-xs text-gray-400">
-                  <span>Width (parcels)</span>
+                  <span>{t('addDcl.widthParcels')}</span>
                   <input type="number" min={1} max={MAX_PLOT_SIDE} value={landWidth} onChange={(e) => { setLandWidth(e.target.value); setParcelCheck(null) }} disabled={running} className={inputClass} />
                 </label>
                 <label className="space-y-1 text-xs text-gray-400">
-                  <span>Depth (parcels)</span>
+                  <span>{t('addDcl.depthParcels')}</span>
                   <input type="number" min={1} max={MAX_PLOT_SIDE} value={landDepth} onChange={(e) => { setLandDepth(e.target.value); setParcelCheck(null) }} disabled={running} className={inputClass} />
                 </label>
               </div>
             ) : (
               <div className="space-y-1">
-                <label htmlFor="dcl-parcel-list" className="block text-xs text-gray-400">Parcels (first parcel is base; separate with spaces, semicolons, or newlines)</label>
+                <label htmlFor="dcl-parcel-list" className="block text-xs text-gray-400">{t('addDcl.parcelListLabel')}</label>
                 <textarea
                   id="dcl-parcel-list"
-                  aria-label="Genesis City parcels"
+                  aria-label={t('addDcl.parcelListAria')}
                   rows={2}
                   value={parcelText}
                   disabled={running}
@@ -672,7 +684,7 @@ export function AddDclDestinationPanel({
             )}
 
             <button type="submit" disabled={checkingParcels || running} className={secondaryBtn}>
-              {checkingParcels ? 'Checking ownership…' : 'Check parcels'}
+              {checkingParcels ? t('addDcl.checkingOwnership') : t('addDcl.checkParcelsBtn')}
             </button>
           </form>
 
@@ -683,24 +695,28 @@ export function AddDclDestinationPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-medium text-white">
-                    Genesis City {parcelCheck.base} ({parcelCheck.parcels.length} {parcelCheck.parcels.length === 1 ? 'parcel' : 'parcels'})
+                    {parcelCheck.parcels.length === 1
+                      ? t('addDcl.genesisSummaryOne', { base: parcelCheck.base, count: 1 })
+                      : t('addDcl.genesisSummaryMany', { base: parcelCheck.base, count: parcelCheck.parcels.length })}
                   </p>
                   {parcelCheck.controlled && parcelCheck.wallet && (
-                    <p className="text-xs text-green-300">Verified deploy rights with wallet {shortAddress(parcelCheck.wallet)}</p>
+                    <p className="text-xs text-green-300">{t('addDcl.verifiedRights', { wallet: shortAddress(parcelCheck.wallet) })}</p>
                   )}
                 </div>
                 <Badge tone={parcelCheck.controlled ? 'success' : 'danger'}>
-                  {parcelCheck.controlled ? 'Ready' : 'No deploy rights'}
+                  {parcelCheck.controlled ? t('addDcl.readyBadge') : t('addDcl.noRightsBadge')}
                 </Badge>
               </div>
 
               {!parcelCheck.controlled && (
                 <div className="space-y-2 rounded-md border border-red-900/60 bg-red-950/30 px-3 py-2.5 text-red-200">
                   <p>
-                    None of your linked wallets can deploy to {parcelCheck.missing ? `parcel ${parcelCheck.missing}` : 'these parcels'}. Link the wallet that owns or operates this land, then check again.
+                    {parcelCheck.missing
+                      ? t('addDcl.noRightsParcel', { parcel: parcelCheck.missing })
+                      : t('addDcl.noRightsParcels')}
                   </p>
                   <button type="button" onClick={linkWallet} disabled={linking} className={secondaryBtn}>
-                    {linking ? 'Waiting for wallet…' : 'Link wallet'}
+                    {linking ? t('addDcl.waitingWallet') : t('addDcl.linkWalletBtn')}
                   </button>
                 </div>
               )}
@@ -708,20 +724,21 @@ export function AddDclDestinationPanel({
               {parcelCheck.connectedScene && (
                 <p className="rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2.5 text-yellow-200">
                   {'name' in parcelCheck.connectedScene && parcelCheck.connectedScene.name
-                    ? `These parcels are already connected to "${parcelCheck.connectedScene.name}".`
-                    : 'One or more of these parcels are already connected to another Virvi scene.'}
+                    ? t('addDcl.connectedToNamed', { name: parcelCheck.connectedScene.name })
+                    : t('addDcl.connectedToOther')}
                 </p>
               )}
 
               {parcelCheck.controlled && !parcelCheck.connectedScene && parcelCheck.hasScene && (
                 <div className="space-y-2 rounded-md border border-yellow-700/60 bg-yellow-950/30 px-3 py-2.5 text-yellow-100">
                   <p>
-                    These parcels currently have a live scene in Genesis City ({parcelCheck.footprint?.parcels.length ?? parcelCheck.parcels.length}{' '}
-                    {(parcelCheck.footprint?.parcels.length ?? parcelCheck.parcels.length) === 1 ? 'parcel' : 'parcels'}). Deploying will replace it.
+                    {(parcelCheck.footprint?.parcels.length ?? parcelCheck.parcels.length) === 1
+                      ? t('addDcl.parcelsLiveSceneOne', { count: 1 })
+                      : t('addDcl.parcelsLiveSceneMany', { count: parcelCheck.footprint?.parcels.length ?? parcelCheck.parcels.length })}
                   </p>
                   <label className="flex items-center gap-2">
                     <input type="checkbox" checked={replaceParcelsOk} onChange={(e) => setReplaceParcelsOk(e.target.checked)} disabled={running} />
-                    Replace the scene that&apos;s live on these parcels
+                    {t('addDcl.replaceParcelsScene')}
                   </label>
                 </div>
               )}
@@ -729,10 +746,10 @@ export function AddDclDestinationPanel({
               {parcelCheck.controlled && !parcelCheck.connectedScene && (
                 <div className="space-y-2">
                   <p className="text-xs text-gray-400">
-                    Your wallet signs this deploy directly. After connecting, you can optionally make Virvi an operator from the land card below.
+                    {t('addDcl.parcelsDirectSignHint')}
                   </p>
                   <button type="button" onClick={startParcelDeploy} disabled={!canDeployParcels} className={primaryBtn}>
-                    {running ? 'Deploying…' : `Deploy to ${parcelCheck.base}`}
+                    {running ? t('dcl.deploying') : t('addDcl.deployToTarget', { target: parcelCheck.base })}
                   </button>
                 </div>
               )}
@@ -748,14 +765,16 @@ export function AddDclDestinationPanel({
           {run.walletPrompt && (
             <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
               {run.walletPrompt === 'grant'
-                ? 'Check your wallet: sign once to let Virvi deploy to this World.'
-                : 'Check your wallet: sign once to deploy your scene to Decentraland.'}
+                ? t('wizard.signGrantWorld')
+                : t('addDcl.checkWalletDeploy')}
             </p>
           )}
           {run.status === 'done' && createdDest.current && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-green-900/60 bg-green-950/30 px-3 py-2.5 text-green-200">
               <span>
-                Live in {createdDest.current.kind === 'parcels' ? `Genesis City (${createdDest.current.base})` : createdDest.current.worldName}!
+                {createdDest.current.kind === 'parcels'
+                  ? t('addDcl.liveInGenesis', { base: createdDest.current.base })
+                  : t('addDcl.liveInWorldExcl', { world: createdDest.current.worldName })}
               </span>
               <a
                 href={jumpInUrl(
@@ -767,7 +786,7 @@ export function AddDclDestinationPanel({
                 rel="noreferrer"
                 className="font-medium text-green-100 underline underline-offset-2 hover:text-white"
               >
-                Open in Decentraland →
+                {t('addDcl.openInDclArrow')}
               </a>
             </div>
           )}

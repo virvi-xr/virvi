@@ -8,6 +8,7 @@ import { EVENTS_BEATS_CITIES_ES_MESSAGES } from './events-beats-cities'
 import { NOTIFICATIONS_ES_MESSAGES } from './notifications'
 import { PROOF_PUBLIC_ES_MESSAGES } from './proof-public'
 import { PUBLIC_ES_MESSAGES } from './public'
+import { SCENE_EDITOR_ES_MESSAGES } from './scene-editor'
 import { TRUST_COMMUNITY_ES_MESSAGES } from './trust-community'
 import { TRUST_PROOF_PROFILE_ES_MESSAGES } from './trust-proof-profile'
 
@@ -23,4 +24,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...DASHBOARD_STREAMING_ES_MESSAGES,
   ...DASHBOARD_EVENTS_ES_MESSAGES,
   ...DASHBOARD_SPACES_ES_MESSAGES,
+  ...SCENE_EDITOR_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>

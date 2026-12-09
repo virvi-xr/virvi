@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { EN_MESSAGES } from './i18n/messages'
 import { linkedWalletNote } from './dcl-link-wallet'
 
 /** Linking a wallet from the deploy panel always says what happened, even when nothing changed (2026-12-07). */
@@ -22,8 +23,12 @@ describe('the Genesis City Land tab', () => {
   const land = src.slice(src.indexOf('TAB 2: GENESIS CITY LAND'))
 
   it('lists the linked wallets and offers to link another, as the Worlds tab does', () => {
-    expect(land).toMatch(/Linked \{wallets\.length === 1 \? 'wallet' : 'wallets'\}/)
-    expect(land).toContain('+ Link another wallet')
+    expect(land).toContain("t('addDcl.linkedWalletOne'")
+    expect(land).toContain("t('addDcl.linkedWalletMany'")
+    expect(land).toContain("t('addDcl.linkAnotherWallet')")
+    expect(EN_MESSAGES['addDcl.linkedWalletOne']).toContain('Linked wallet:')
+    expect(EN_MESSAGES['addDcl.linkedWalletMany']).toContain('Linked wallets:')
+    expect(EN_MESSAGES['addDcl.linkAnotherWallet']).toBe('+ Link another wallet')
   })
 
   it('shows the note after linking', () => {

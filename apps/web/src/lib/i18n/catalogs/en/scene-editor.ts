@@ -1,0 +1,101 @@
+export const SCENE_EDITOR_EN_MESSAGES = {
+  // ── DeleteSceneSection ──────────────────────────────────────────────────────
+  'sceneEd.deleteHeading': 'Delete this scene',
+  'sceneEd.deleteDesc':
+    'You can restore it for 30 days from Recently deleted on the Scenes page. You choose which hosted worlds and deployments to shut down or remove.',
+  'sceneEd.deleteBtn': 'Delete scene…',
+
+  // ── ColorSwatches ───────────────────────────────────────────────────────────
+  'sceneEd.colorLabel': 'Color',
+  'sceneEd.anyColor': 'Any color',
+  'sceneEd.anyColorAria': '{label}: any color',
+
+  // ── SceneActivity ───────────────────────────────────────────────────────────
+  'sceneEd.activityForbidden': 'Only the host and co-hosts can see who changed what.',
+  'sceneEd.activityTitle': 'Activity',
+  'sceneEd.activityDesc':
+    'Who changed what in this scene, in the dashboard and in-world. Repeat edits of one thing within a minute show as one line.',
+  'sceneEd.activityEmpty': 'Nothing yet. Changes to this scene will show up here.',
+  'sceneEd.showOlder': 'Show older',
+
+  // ── SceneStatePanel ─────────────────────────────────────────────────────────
+  'sceneEd.stateErrLoad': 'Could not load the scene state',
+  'sceneEd.stateErrSave': 'Could not save',
+  'sceneEd.stateErrDelete': 'Could not delete',
+  'sceneEd.stateTitle': 'Scene state',
+  'sceneEd.stateDescBefore': "Values your scene's code saves with ",
+  'sceneEd.stateDescAfter': ". They're kept between visits, and every visitor sees the same ones.",
+  'sceneEd.stateWhoLegend': 'Who can change it from in-world',
+  'sceneEd.stateEditorsOnly': 'Editors only',
+  'sceneEd.stateEveryone': "Every visitor's scene code (anyone could change these values, so don't trust them)",
+  'sceneEd.stateEmpty': 'Nothing saved yet.',
+  'sceneEd.stateDeleteAria': 'Delete {key}',
+  'sceneEd.stateDeleteBtn': 'Delete',
+  'sceneEd.stateLimits': '{count} of {maxKeys} keys; each value up to {maxKb} KB.',
+
+  // ── FrameField ──────────────────────────────────────────────────────────────
+  'sceneEd.frameErrSave': 'Could not save the frame',
+  'sceneEd.frameLabel': 'Frame:',
+  'sceneEd.editBtn': 'Edit',
+  'sceneEd.frameStyleAria': 'Frame style',
+  'sceneEd.noFrameHint': 'No frame: the picture shows on its own, as before.',
+  'sceneEd.thicknessLabel': 'Thickness',
+  'sceneEd.thicknessHint': 'of the shorter side, so it stays in proportion when you resize',
+
+  // ── ClickActionField ────────────────────────────────────────────────────────
+  'sceneEd.clickSameAsItem': 'Same as the item',
+  'sceneEd.clickSameAsItemDesc': 'Same as the item ({desc})',
+  'sceneEd.clickNothing': 'Nothing',
+  'sceneEd.clickErrSave': 'Could not save the click action',
+  'sceneEd.clickCopyPrefix': 'This copy on click:',
+  'sceneEd.clickItemPrefix': 'On click:',
+  'sceneEd.clickSetForCopy': 'Set for this copy',
+  'sceneEd.clickUseItems': "Use the item's",
+  'sceneEd.clickWhenClicks': 'When a visitor clicks',
+  'sceneEd.clickLinkLabel': 'Link',
+  'sceneEd.clickLinkHint': 'Decentraland asks the visitor before it opens.',
+  'sceneEd.clickSoundAria': 'Sound URL (mp3 or ogg)',
+  'sceneEd.clickSoundPlaceholder': 'https:// (an mp3 or ogg)',
+  'sceneEd.chooseLibrary': 'Choose from library',
+  'sceneEd.clickMoveToLabel': 'To (scene metres)',
+  'sceneEd.clickMoveAxisAria': 'Move to {axis}',
+  'sceneEd.clickAimCamera': 'Turn the camera to look at',
+  'sceneEd.clickLookAxisAria': 'Look at {axis}',
+  'sceneEd.clickParcelLabel': 'Parcel',
+  'sceneEd.clickTeleportHint': 'Decentraland asks the visitor before it teleports them.',
+  'sceneEd.clickHoverText': 'Hover text',
+  'sceneEd.clickHighlight': 'Highlight when pointed at',
+  'sceneEd.clickKind.none': 'Nothing',
+  'sceneEd.clickKind.link': 'Open a link',
+  'sceneEd.clickKind.sound': 'Play a sound',
+  'sceneEd.clickKind.move': 'Move the visitor',
+  'sceneEd.clickKind.teleport': 'Teleport',
+  'sceneEd.clickHoverPh.link': 'Open link',
+  'sceneEd.clickHoverPh.sound': 'Play sound',
+  'sceneEd.clickHoverPh.move': 'Go there',
+  'sceneEd.clickHoverPh.teleport': 'Teleport',
+
+  // ── Shared Scene Editor Labels ──────────────────────────────────────────────
+  'sceneEd.refresh': 'Refresh',
+  'sceneEd.cancel': 'Cancel',
+  'sceneEd.somethingWrong': 'Something went wrong',
+  'sceneEd.via.dashboard': 'Dashboard',
+  'sceneEd.via.in_world': 'In-world',
+  'sceneEd.via.api': 'API',
+  'sceneEd.via.rule': 'Timed rule',
+  'sceneEd.frameStyle.none': 'None',
+  'sceneEd.frameStyle.thin': 'Thin',
+  'sceneEd.frameStyle.classic': 'Classic',
+  'sceneEd.frameStyle.gallery': 'Gallery',
+  'sceneEd.frameHint.thin': 'One slim modern border',
+  'sceneEd.frameHint.classic': 'A deeper, raised border',
+  'sceneEd.frameHint.gallery': 'A white mat with a slim frame around it',
+  'sceneEd.swatch.black': 'Black',
+  'sceneEd.swatch.white': 'White',
+  'sceneEd.swatch.wood': 'Wood',
+  'sceneEd.swatch.oak': 'Oak',
+  'sceneEd.swatch.gold': 'Gold',
+  'sceneEd.swatch.silver': 'Silver',
+} as const
+
+export type SceneEditorMessageKey = keyof typeof SCENE_EDITOR_EN_MESSAGES
