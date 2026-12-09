@@ -952,17 +952,16 @@ export async function getTrustProfile(handleOrUrnOrId: string, viewerUserId?: st
     verifiedSignalsCount: signals.verifiedSignalsCount,
   })
 
-  // Optional pairwise effectiveness preview for signed-in viewer
+  // Optional pairwise effectiveness preview for signed-in viewer (counted across all of viewer's identities)
   let viewerPairEffectiveness: number | null = null
   let viewerPriorPairGifts30d: number | null = null
   if (viewerUserId && UUID_RE.test(viewerUserId) && viewerUserId !== ident.ownerUserId) {
-    const [viewerIdent] = await db
+    const viewerIdents = await db
       .select({ id: identities.id })
       .from(identities)
-      .where(and(eq(identities.ownerUserId, viewerUserId), eq(identities.status, 'active')))
-      .orderBy(identities.createdAt)
-      .limit(1)
-    if (viewerIdent) {
+      .where(eq(identities.ownerUserId, viewerUserId))
+    const viewerIds = viewerIdents.map((r) => r.id)
+    if (viewerIds.length > 0) {
       const windowStart = new Date(now.getTime() - TRUST_RULES.pairwiseWindowDays * 86_400_000)
       const [pairCountRow] = await db
         .select({ cnt: sql<number>`count(*)::int` })
@@ -970,7 +969,7 @@ export async function getTrustProfile(handleOrUrnOrId: string, viewerUserId?: st
         .where(
           and(
             eq(trustLedgerEvents.kind, 'karma_gift'),
-            eq(trustLedgerEvents.fromIdentityId, viewerIdent.id),
+            inArray(trustLedgerEvents.fromIdentityId, viewerIds),
             eq(trustLedgerEvents.toIdentityId, ident.id),
             gte(trustLedgerEvents.createdAt, windowStart),
           ),
@@ -1096,7 +1095,7 @@ export async function giftKarma(params: {
     throw new TrustError(404, 'recipient_not_found', 'Recipient Virvi Proof identity not found')
   }
   if (senderIdent.id === recipientIdent.id || senderIdent.ownerUserId === recipientIdent.ownerUserId) {
-    throw new TrustError(400, 'cannot_gift_self', 'You cannot gift Dharma to your own identity')
+    throw new TrustError(400, 'cannot_gift_self', 'You cannot gift Dharma to your own Virvi Proof identities')
   }
 
   // Sync sender contributions first so any newly earned Dharma is available
@@ -1172,13 +1171,21 @@ export async function giftKarma(params: {
     }
 
     // Rolling 30-day pairwise diminishing returns + all-time unique endorser check
+    // Scoped across ALL identities owned by senderIdent.ownerUserId so multiple identities on
+    // one account cannot inflate uniqueEndorsersCount or bypass pairwise diminishing returns.
+    const senderOwnedRows = await tx
+      .select({ id: identities.id })
+      .from(identities)
+      .where(eq(identities.ownerUserId, senderIdent.ownerUserId))
+    const senderOwnedIds = senderOwnedRows.length > 0 ? senderOwnedRows.map((r) => r.id) : [senderIdent.id]
+
     const pairHistory = await tx
       .select({ createdAt: trustLedgerEvents.createdAt })
       .from(trustLedgerEvents)
       .where(
         and(
           eq(trustLedgerEvents.kind, 'karma_gift'),
-          eq(trustLedgerEvents.fromIdentityId, senderIdent.id),
+          inArray(trustLedgerEvents.fromIdentityId, senderOwnedIds),
           eq(trustLedgerEvents.toIdentityId, recipientIdent.id),
         ),
       )
@@ -1469,6 +1476,13 @@ export async function getMyTrustOverview(userId: string, selectedIdentityId?: st
   const profile = await getTrustProfile(ident.id)
   const windowStart = new Date(Date.now() - TRUST_RULES.pairwiseWindowDays * 86_400_000)
 
+  const allOwnedIdentityRows = await db
+    .select({ id: identities.id })
+    .from(identities)
+    .where(eq(identities.ownerUserId, userId))
+  const allOwnedIdentityIds =
+    allOwnedIdentityRows.length > 0 ? allOwnedIdentityRows.map((row) => row.id) : [ident.id]
+
   const [
     pairRows,
     receivedRows,
@@ -1487,7 +1501,7 @@ export async function getMyTrustOverview(userId: string, selectedIdentityId?: st
       .where(
         and(
           eq(trustLedgerEvents.kind, 'karma_gift'),
-          eq(trustLedgerEvents.fromIdentityId, ident.id),
+          inArray(trustLedgerEvents.fromIdentityId, allOwnedIdentityIds),
           gte(trustLedgerEvents.createdAt, windowStart),
         ),
       )

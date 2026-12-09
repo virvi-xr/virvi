@@ -246,7 +246,11 @@ export default function ProofProfileClient() {
     (entry) => entry.kind === 'karma_gift' && entry.to.id === trustProfile?.identity.id,
   )
   const viewerIdentity = myTrust?.hasIdentity ? myTrust.profile : null
-  const isOwnProfile = Boolean(viewerIdentity && trustProfile && viewerIdentity.identity.id === trustProfile.identity.id)
+  const isOwnProfile = Boolean(
+    trustProfile &&
+      (viewerIdentity?.identity.id === trustProfile.identity.id ||
+        myTrust?.identities?.some((i) => i.id === trustProfile.identity.id)),
+  )
   const priorPairGifts30d =
     trustProfile && myTrust?.recentRecipientCounts30d
       ? (myTrust.recentRecipientCounts30d[trustProfile.identity.id] ?? 0)

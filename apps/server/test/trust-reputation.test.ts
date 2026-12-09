@@ -330,6 +330,41 @@ describe('Virvi Trust Reputation (Dharma & Karma)', () => {
         })
       ).json()
       expect(aliceStudioMe.profile.identity.handle).toBe('alice-studio')
+      // Pairwise 30d gift counter is shared across all of Alice's owned identities
+      expect(aliceStudioMe.recentRecipientCounts30d[bobId.id]).toBe(2)
+
+      // 9. Cross-identity self-gifting on the same account is rejected
+      const crossSelfGift = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: aliceId.id, toIdentity: aliceSecondId.handle, amount: 1 },
+      })
+      expect(crossSelfGift.statusCode).toBe(400)
+      expect(crossSelfGift.json().error).toBe('cannot_gift_self')
+
+      // 10. Gifting Bob from Alice's secondary identity shares pairwise diminishing returns & does not inflate unique endorsers
+      await db.insert(identityBindings).values({
+        identityId: aliceSecondId.id,
+        kind: 'dns',
+        externalId: 'studio.alice.example',
+        displayLabel: 'studio.alice.example',
+        status: 'active',
+        verificationMethod: 'dns_txt',
+        anchorsGenesisFingerprint: true,
+      })
+      const studioGiftToBob = await app.inject({
+        method: 'POST',
+        url: '/api/trust/gift',
+        headers: { authorization: `Bearer ${aliceJwt}` },
+        payload: { fromIdentityId: aliceSecondId.id, toIdentity: bobId.handle, amount: 1 },
+      })
+      expect(studioGiftToBob.statusCode).toBe(201)
+      expect(studioGiftToBob.json().effectiveness).toBe(0.5)
+      expect(studioGiftToBob.json().karmaAwarded).toBe(0.5)
+
+      const bobProfileAfterAlt = (await app.inject({ method: 'GET', url: '/api/trust/profiles/bob-creator' })).json()
+      expect(bobProfileAfterAlt.uniqueEndorsersCount).toBe(1)
     })
 
     it('evaluates Decentraland Trust badge criteria accurately and prevents badge stacking across wallets, identities, and accounts', async () => {

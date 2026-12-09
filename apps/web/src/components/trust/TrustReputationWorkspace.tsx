@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
@@ -95,6 +95,12 @@ export default function TrustReputationWorkspace() {
   }
 
   const myIdentityId = myTrust?.profile?.identity.id ?? null
+  const myIdentityIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (myIdentityId) ids.add(myIdentityId)
+    for (const ident of myTrust?.identities ?? []) ids.add(ident.id)
+    return ids
+  }, [myIdentityId, myTrust?.identities])
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -411,7 +417,7 @@ export default function TrustReputationWorkspace() {
           ) : (
             <div className="mt-4 space-y-2.5">
               {entries.map((entry, idx) => {
-                const isSelf = myIdentityId === entry.id
+                const isSelf = myIdentityIds.has(entry.id)
                 const isTarget = giftTarget?.id === entry.id
                 return (
                   <div

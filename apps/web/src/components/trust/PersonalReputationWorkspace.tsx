@@ -237,6 +237,12 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
   }, [loadOverview, selectedIdentityId])
 
   const myIdentityId = overview?.profile?.identity.id ?? null
+  const myIdentityIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (myIdentityId) ids.add(myIdentityId)
+    for (const ident of overview?.identities ?? []) ids.add(ident.id)
+    return ids
+  }, [myIdentityId, overview?.identities])
 
   // Debounced member lookup for quick Karma gifting
   useEffect(() => {
@@ -252,7 +258,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
       fetchTrustLeaderboard(q, 8)
         .then((res) => {
           if (cancelled) return
-          setSearchResults(res.entries.filter((e) => e.id !== myIdentityId))
+          setSearchResults(res.entries.filter((e) => !myIdentityIds.has(e.id)))
         })
         .catch(() => {
           if (!cancelled) setSearchResults([])
@@ -265,14 +271,14 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
       cancelled = true
       clearTimeout(timer)
     }
-  }, [memberQuery, myIdentityId])
+  }, [memberQuery, myIdentityIds])
 
   // Unique recent peers who recognized you (for 1-click quick-pick chips)
   const recentPeers = useMemo<QuickRecipient[]>(() => {
     const seen = new Set<string>()
     const list: QuickRecipient[] = []
     for (const row of overview?.historyReceived ?? []) {
-      if (!row.from || row.from.id === myIdentityId || seen.has(row.from.id)) continue
+      if (!row.from || myIdentityIds.has(row.from.id) || seen.has(row.from.id)) continue
       seen.add(row.from.id)
       list.push({
         id: row.from.id,
@@ -283,7 +289,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
       if (list.length >= 5) break
     }
     return list
-  }, [overview?.historyReceived, myIdentityId])
+  }, [overview?.historyReceived, myIdentityIds])
 
   async function handleSync() {
     if (!token) return
@@ -984,7 +990,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                         <span className="text-[11px] text-gray-500">{formatShortDate(entry.createdAt)}</span>
                         {ledgerTab === 'received' &&
                           entry.from &&
-                          entry.from.id !== myIdentityId &&
+                          !myIdentityIds.has(entry.from.id) &&
                           profile.tier.eligibleToGift &&
                           profile.dharma >= 0.1 && (
                             <button
