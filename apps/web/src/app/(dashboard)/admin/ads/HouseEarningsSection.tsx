@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import type { AdminHouseEarningsOverview } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { tableHeadBand, TableScroll } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`
 
 /** Admin view of house-ad monthly spend, budget progress, per-scene caps, and flagged earnings review (LIV-62). */
 export function HouseEarningsSection() {
   const api = useApi()
+  const { t } = useI18n()
   const [data, setData] = useState<AdminHouseEarningsOverview | null>(null)
   const [busy, setBusy] = useState(false)
   const [reviewingId, setReviewingId] = useState<number | null>(null)
@@ -19,7 +21,7 @@ export function HouseEarningsSection() {
   const load = () => {
     api.getAdminHouseEarnings()
       .then((d) => setData(d.house))
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load house-ad earnings'))
+      .catch((e) => setError(e instanceof Error ? e.message : t('adminAds.houseLoadErr')))
   }
 
   useEffect(() => {
@@ -35,10 +37,15 @@ export function HouseEarningsSection() {
       const res = await api.settleAdminHouseEarnings()
       setData(res.house)
       setNotice(
-        `Settled ${res.settlement.day}: ${res.settlement.settledRows} new rows (${usd(res.settlement.accruedCents)} accrued, ${usd(res.settlement.heldCents)} held for review).`,
+        t('adminAds.houseSettled', {
+          day: res.settlement.day,
+          rows: res.settlement.settledRows,
+          accrued: usd(res.settlement.accruedCents),
+          held: usd(res.settlement.heldCents),
+        }),
       )
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not run settlement')
+      setError(e instanceof Error ? e.message : t('adminAds.houseSettleErr'))
     } finally {
       setBusy(false)
     }
@@ -50,10 +57,10 @@ export function HouseEarningsSection() {
     setNotice(null)
     try {
       await api.reviewAdminHouseEarning(id, decision)
-      setNotice(`Row #${id} ${decision === 'approve' ? 'approved' : 'rejected'}.`)
+      setNotice(decision === 'approve' ? t('adminAds.houseRowApproved', { id }) : t('adminAds.houseRowRejected', { id }))
       load()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update row')
+      setError(e instanceof Error ? e.message : t('adminAds.houseRowErr'))
     } finally {
       setReviewingId(null)
     }
@@ -78,9 +85,9 @@ export function HouseEarningsSection() {
     <section className="mb-8 space-y-5 rounded-xl border border-gray-800 bg-gray-900/60 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white">House-Ad Budget &amp; Earnings ({rate.month})</h2>
+          <h2 className="text-base font-semibold text-white">{t('adminAds.houseHeading', { month: rate.month })}</h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            House ads fill opted-in spaces when no paid campaign is available and pay a reduced rate capped by monthly network and per-scene limits.
+            {t('adminAds.houseDesc')}
           </p>
         </div>
         <button
@@ -89,7 +96,7 @@ export function HouseEarningsSection() {
           onClick={settleYesterday}
           className="rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white disabled:opacity-50"
         >
-          {busy ? 'Settling...' : 'Settle yesterday'}
+          {busy ? t('adminAds.settling') : t('adminAds.settleYesterday')}
         </button>
       </div>
 
@@ -98,17 +105,17 @@ export function HouseEarningsSection() {
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">Current House Rate</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">{t('adminAds.currentHouseRate')}</p>
           <p className="mt-1 text-2xl font-semibold text-white">{usd(rate.rateCpmCents)}</p>
           <p className="mt-1 text-xs text-gray-400">
             {rate.source === 'network_average'
-              ? `${rate.houseSharePct}% of ${usd(rate.networkOwnerRateCpmCents)} paid owner avg`
-              : `Interim floor (below paid owner rate ${usd(rate.networkOwnerRateCpmCents)})`}
+              ? t('adminAds.houseRateAvg', { pct: rate.houseSharePct, rate: usd(rate.networkOwnerRateCpmCents) })
+              : t('adminAds.houseRateFloor', { rate: usd(rate.networkOwnerRateCpmCents) })}
           </p>
         </div>
 
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">Monthly Network Spend</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">{t('adminAds.monthlyNetworkSpend')}</p>
           <p className="mt-1 text-2xl font-semibold text-white">
             {usd(rate.networkSpentThisMonthCents)}{' '}
             <span className="text-sm font-normal text-gray-400">/ {usd(rate.networkBudgetCents)}</span>
@@ -121,16 +128,16 @@ export function HouseEarningsSection() {
           </div>
           <p className="mt-1 text-xs text-gray-400">
             {rate.networkBudgetExhausted
-              ? 'Budget reached — house ads still show but stop accruing until next month.'
-              : `${budgetPct}% of monthly house budget used · ${usd(rate.sceneMonthlyCapCents)} scene cap`}
+              ? t('adminAds.budgetReached')
+              : t('adminAds.budgetProgress', { pct: budgetPct, cap: usd(rate.sceneMonthlyCapCents) })}
           </p>
         </div>
 
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">Flagged for Review</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">{t('adminAds.flaggedReview')}</p>
           <p className="mt-1 text-2xl font-semibold text-white">{data.flagged.length}</p>
           <p className="mt-1 text-xs text-gray-400">
-            {data.flagged.length === 0 ? 'No suspicious house-ad days pending.' : 'Held pending admin approval or rejection.'}
+            {data.flagged.length === 0 ? t('adminAds.noSuspicious') : t('adminAds.heldPending')}
           </p>
         </div>
       </div>
@@ -138,19 +145,19 @@ export function HouseEarningsSection() {
       {data.flagged.length > 0 && (
         <div>
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-amber-300">
-            Held for Abuse Review ({data.flagged.length})
+            {t('adminAds.heldAbuseHeading', { count: data.flagged.length })}
           </h3>
-          <TableScroll label="Flagged house-ad earnings">
+          <TableScroll label={t('adminAds.flaggedAria')}>
             <table className="w-full text-left text-xs">
               <thead className={tableHeadBand}>
                 <tr>
-                  <th className="px-3 py-2">Day</th>
-                  <th className="px-3 py-2">Scene / Space</th>
-                  <th className="px-3 py-2 text-right">Verified Views</th>
-                  <th className="px-3 py-2 text-right">Wallets</th>
-                  <th className="px-3 py-2 text-right">Held Amount</th>
-                  <th className="px-3 py-2">Reason</th>
-                  <th className="px-3 py-2 text-right">Action</th>
+                  <th className="px-3 py-2">{t('adminAds.colDay')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colSceneSpace')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colVerified')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colWallets')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colHeldAmount')}</th>
+                  <th className="px-3 py-2">{t('admin.reason')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colAction')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/80">
@@ -163,7 +170,7 @@ export function HouseEarningsSection() {
                     <td className="px-3 py-2 text-right tabular-nums text-gray-300">{row.verifiedOnScreenViews.toLocaleString('en-US')}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-gray-300">{row.distinctWallets.toLocaleString('en-US')}</td>
                     <td className="px-3 py-2 text-right tabular-nums font-medium text-amber-300">{usd(row.earnedCents)}</td>
-                    <td className="px-3 py-2 text-gray-400">{row.flagReason ?? 'flagged'}</td>
+                    <td className="px-3 py-2 text-gray-400">{row.flagReason ?? t('adminAds.flaggedDefault')}</td>
                     <td className="px-3 py-2 text-right">
                       <div className="inline-flex gap-1.5">
                         <button
@@ -172,7 +179,7 @@ export function HouseEarningsSection() {
                           onClick={() => reviewRow(row.id, 'approve')}
                           className="rounded bg-emerald-700 px-2.5 py-1 text-xs text-white hover:bg-emerald-600 disabled:opacity-50"
                         >
-                          Approve
+                          {t('admin.approve')}
                         </button>
                         <button
                           type="button"
@@ -180,7 +187,7 @@ export function HouseEarningsSection() {
                           onClick={() => reviewRow(row.id, 'reject')}
                           className="rounded bg-red-700 px-2.5 py-1 text-xs text-white hover:bg-red-600 disabled:opacity-50"
                         >
-                          Reject
+                          {t('admin.reject')}
                         </button>
                       </div>
                     </td>
@@ -195,17 +202,17 @@ export function HouseEarningsSection() {
       {data.byScene.length > 0 && (
         <div>
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">
-            This Month by Scene ({data.byScene.length})
+            {t('adminAds.thisMonthByScene', { count: data.byScene.length })}
           </h3>
-          <TableScroll label="House-ad spend by scene">
+          <TableScroll label={t('adminAds.bySceneAria')}>
             <table className="w-full text-left text-xs">
               <thead className={tableHeadBand}>
                 <tr>
-                  <th className="px-3 py-2">Scene</th>
-                  <th className="px-3 py-2 text-right">Verified House Views</th>
-                  <th className="px-3 py-2 text-right">Accrued</th>
-                  <th className="px-3 py-2 text-right">Held</th>
-                  <th className="px-3 py-2 text-right">Scene Cap</th>
+                  <th className="px-3 py-2">{t('admin.scene')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colVerifiedHouse')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colAccrued')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colHeld')}</th>
+                  <th className="px-3 py-2 text-right">{t('adminAds.colSceneCap')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/80 tabular-nums">

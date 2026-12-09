@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { Badge, ConfirmAction, PageHeader, PrimaryButton, Skeleton, type Tone, TableScroll } from '@/components/ui'
 import { giftCodeStatus, type AdminGiftCode } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 const dayFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
@@ -18,6 +19,7 @@ const inputClass = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py
 export default function AdminGiftCodesPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [codes, setCodes] = useState<AdminGiftCode[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -34,7 +36,7 @@ export default function AdminGiftCodesPage() {
     try {
       setCodes((await api.listGiftCodes()).codes)
     } catch (e) {
-      setError((e as Error)?.message ?? 'Something went wrong')
+      setError((e as Error)?.message ?? t('admin.somethingWrong'))
     }
   }
 
@@ -42,7 +44,7 @@ export default function AdminGiftCodesPage() {
     if (user?.role === 'admin') load()
   }, [user?.role]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   const p = Number(prompts)
   const f = Number(finalizes)
@@ -65,7 +67,7 @@ export default function AdminGiftCodesPage() {
       setNote('')
       await load()
     } catch (err) {
-      setError((err as { status?: number }).status === 400 ? 'Check the numbers and the expiry date (it must be in the future).' : (err as Error)?.message ?? 'Something went wrong')
+      setError((err as { status?: number }).status === 400 ? t('adminStudio.gcBadInput') : (err as Error)?.message ?? t('admin.somethingWrong'))
     } finally {
       setBusy(false)
     }
@@ -76,7 +78,7 @@ export default function AdminGiftCodesPage() {
       await navigator.clipboard.writeText(made ?? '')
       setCopied(true)
     } catch {
-      setError('Copy failed. Select the code and copy it by hand.')
+      setError(t('adminStudio.gcCopyErr'))
     }
   }
 
@@ -87,7 +89,7 @@ export default function AdminGiftCodesPage() {
       await api.disableGiftCode(id)
       await load()
     } catch (err) {
-      setError((err as Error)?.message ?? 'Something went wrong')
+      setError((err as Error)?.message ?? t('admin.somethingWrong'))
     } finally {
       setBusy(false)
     }
@@ -98,55 +100,55 @@ export default function AdminGiftCodesPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, { label: 'Studio', href: '/admin/studio' }, 'Gift codes']}
-        title="Gift codes"
-        subtitle="Codes that give someone Design Studio prompts and free finalizes. Turning a code off stops new redemptions; what was given stays."
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, { label: t('adminStudio.crumbStudio'), href: '/admin/studio' }, t('admin.linkGiftCodes')]}
+        title={t('admin.linkGiftCodes')}
+        subtitle={t('adminStudio.gcSubtitle')}
       />
       {error && <p className="mb-4 text-sm text-red-400" role="alert">{error}</p>}
 
       <form onSubmit={create} className="mb-8 rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="mb-3 text-lg font-semibold">Make a code</h2>
+        <h2 className="mb-3 text-lg font-semibold">{t('adminStudio.gcMakeHeading')}</h2>
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="block text-sm text-gray-400">Prompts
+          <label className="block text-sm text-gray-400">{t('adminStudio.gcPrompts')}
             <input type="number" min={0} step={1} value={prompts} onChange={(e) => setPrompts(e.target.value)} className={`mt-1 ${inputClass}`} />
           </label>
-          <label className="block text-sm text-gray-400">Free finalizes
+          <label className="block text-sm text-gray-400">{t('adminStudio.gcFreeFinalizes')}
             <input type="number" min={0} step={1} value={finalizes} onChange={(e) => setFinalizes(e.target.value)} className={`mt-1 ${inputClass}`} />
           </label>
-          <label className="block text-sm text-gray-400">Uses
+          <label className="block text-sm text-gray-400">{t('adminStudio.gcUses')}
             <input type="number" min={1} step={1} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} className={`mt-1 ${inputClass}`} />
           </label>
-          <label className="block text-sm text-gray-400">Expires (optional)
+          <label className="block text-sm text-gray-400">{t('adminStudio.gcExpiresOpt')}
             <input type="date" value={expires} onChange={(e) => setExpires(e.target.value)} className={`mt-1 ${inputClass}`} />
           </label>
-          <label className="block text-sm text-gray-400 sm:col-span-2">Note (optional)
-            <input type="text" value={note} maxLength={200} placeholder="for Sam" onChange={(e) => setNote(e.target.value)} className={`mt-1 ${inputClass}`} />
+          <label className="block text-sm text-gray-400 sm:col-span-2">{t('adminStudio.gcNoteOpt')}
+            <input type="text" value={note} maxLength={200} placeholder={t('adminStudio.gcNotePlaceholder')} onChange={(e) => setNote(e.target.value)} className={`mt-1 ${inputClass}`} />
           </label>
         </div>
         <div className="mt-4">
-          <PrimaryButton type="submit" disabled={busy || !valid}>{busy ? 'Working…' : 'Make code'}</PrimaryButton>
+          <PrimaryButton type="submit" disabled={busy || !valid}>{busy ? t('adminStudio.gcWorking') : t('adminStudio.gcMakeBtn')}</PrimaryButton>
         </div>
         {made && (
           <div className="mt-4 rounded-md border border-emerald-500/40 p-3" role="status">
-            <p className="text-sm text-emerald-200">Here is the code. You won&apos;t see this code again.</p>
+            <p className="text-sm text-emerald-200">{t('adminStudio.gcOneTimeNote')}</p>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <code className="select-all break-all rounded bg-gray-950 px-3 py-2 font-mono text-lg">{made}</code>
-              <button type="button" onClick={copy} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700">{copied ? 'Copied' : 'Copy'}</button>
+              <button type="button" onClick={copy} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700">{copied ? t('adminAdv.copied') : t('adminStudio.gcCopy')}</button>
             </div>
           </div>
         )}
       </form>
 
       <section aria-labelledby="codes-title">
-        <h2 id="codes-title" className="mb-3 text-lg font-semibold">Codes</h2>
+        <h2 id="codes-title" className="mb-3 text-lg font-semibold">{t('adminStudio.gcCodesHeading')}</h2>
         {!codes ? <Skeleton rows={2} className="h-12" /> : codes.length === 0 ? (
-          <p className="text-gray-400">No codes yet.</p>
+          <p className="text-gray-400">{t('adminStudio.gcEmpty')}</p>
         ) : (
-          <TableScroll label="Gift codes" className="rounded-lg border border-gray-800">
+          <TableScroll label={t('admin.linkGiftCodes')} className="rounded-lg border border-gray-800">
             <table className="w-full text-left text-sm">
               <thead className="bg-gray-900 text-xs text-gray-500">
                 <tr>
-                  {['Code', 'Note', 'Prompts', 'Finalizes', 'Uses', 'Expires', 'Status', 'Redeemed by', ''].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}
+                  {[t('adminWb.colCode'), t('admin.reissueNote'), t('adminStudio.gcPrompts'), t('adminStudio.gcColFinalizes'), t('adminStudio.gcUses'), t('adminStudio.gcColExpires'), t('admin.status'), t('adminStudio.gcColRedeemedBy'), ''].map((h, idx) => <th key={idx} className="px-3 py-2 font-medium">{h}</th>)}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
@@ -159,23 +161,23 @@ export default function AdminGiftCodesPage() {
                       <td className="px-3 py-2">{c.prompts}</td>
                       <td className="px-3 py-2">{c.finalizes}</td>
                       <td className="px-3 py-2">{c.uses} / {c.maxUses}</td>
-                      <td className="px-3 py-2">{c.expiresAt ? dayFmt.format(new Date(c.expiresAt)) : 'Never'}</td>
+                      <td className="px-3 py-2">{c.expiresAt ? dayFmt.format(new Date(c.expiresAt)) : t('adminStudio.gcNever')}</td>
                       <td className="px-3 py-2"><Badge tone={STATUS_TONE[status]}>{status}</Badge></td>
                       <td className="px-3 py-2 text-gray-300">
                         {c.redemptions.length === 0 ? '—' : (
                           <ul className="space-y-1">
                             {c.redemptions.map((r, i) => (
-                              <li key={i}>{r.name || r.email || 'Unknown'}{r.name && r.email ? ` (${r.email})` : ''} <span className="text-xs text-gray-500">{dateFmt.format(new Date(r.at))}</span></li>
+                              <li key={i}>{r.name || r.email || t('adminStudio.gcUnknown')}{r.name && r.email ? ` (${r.email})` : ''} <span className="text-xs text-gray-500">{dateFmt.format(new Date(r.at))}</span></li>
                             ))}
                           </ul>
                         )}
                       </td>
                       <td className="px-3 py-2">
                         {!c.disabledAt && (
-                          <ConfirmAction prompt="Turn this code off? It can't be redeemed any more; what it already gave stays." confirmLabel="Turn off"
+                          <ConfirmAction prompt={t('adminStudio.gcTurnOffPrompt')} confirmLabel={t('adminStudio.gcTurnOff')}
                             onConfirm={() => turnOff(c.id)} disabled={busy}
                             className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700">
-                            Turn off
+                            {t('adminStudio.gcTurnOff')}
                           </ConfirmAction>
                         )}
                       </td>

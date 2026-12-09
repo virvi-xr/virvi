@@ -12,17 +12,21 @@ import { PageHeader, PrimaryButton, Skeleton, tableHeadBand, TableScroll } from 
 import { PlusIcon } from '@/components/icons'
 import { AdPricingSection } from './AdPricingSection'
 import { HouseEarningsSection } from './HouseEarningsSection'
+import { useI18n } from '@/lib/i18n/context'
 
-const ERRORS: Record<string, string> = {
-  click_url_must_be_https: 'The click URL must start with https://',
-  house_ads_go_everywhere: 'House ads run everywhere, so they have no placements.',
-  media_not_ready: 'That file is still processing. Try again in a moment.',
-  ad_has_no_creatives: 'Add at least one creative before approving this ad.',
-  reason_required: 'Give a reason for rejecting this ad.',
-  audience_required: 'Choose who this ad is suitable for.',
-  elements_must_be_ad_spaces: 'Ads can only be placed on ad spaces and on screens in an ads mode.',
+const ERROR_KEYS = {
+  click_url_must_be_https: 'adminAds.errHttps',
+  house_ads_go_everywhere: 'adminAds.errHouseEverywhere',
+  media_not_ready: 'adminAds.errMediaNotReady',
+  ad_has_no_creatives: 'adminAds.errNoCreatives',
+  reason_required: 'adminAds.errReasonReq',
+  audience_required: 'adminAds.errAudienceReq',
+  elements_must_be_ad_spaces: 'adminAds.errAdSpacesOnly',
+} as const
+const errorText = (e: any, t: ReturnType<typeof useI18n>['t']): string => {
+  const k = ERROR_KEYS[e?.message as keyof typeof ERROR_KEYS]
+  return k ? t(k) : (e?.message ?? t('admin.somethingWrong'))
 }
-const errorText = (e: any): string => ERRORS[e?.message] ?? e?.message ?? 'Something went wrong'
 
 const TONES = { pending: 'text-yellow-400', ok: 'text-green-400', bad: 'text-red-400' } as const
 
@@ -32,6 +36,7 @@ const fmt = new Intl.NumberFormat('en-US')
 export default function AdminAdsPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [ads, setAds] = useState<AdminAd[] | null>(null)
   const [spaces, setSpaces] = useState<AdminAdSpace[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -41,8 +46,8 @@ export default function AdminAdsPage() {
 
   useEffect(() => {
     if (user?.role !== 'admin') return
-    api.getAdminAds().then((d) => setAds(d.ads), (e) => setError(errorText(e)))
-    api.getAdminAdSpaces().then((d) => setSpaces(d.spaces), (e) => setError(errorText(e)))
+    api.getAdminAds().then((d) => setAds(d.ads), (e) => setError(errorText(e, t)))
+    api.getAdminAdSpaces().then((d) => setSpaces(d.spaces), (e) => setError(errorText(e, t)))
   }, [user?.role])
 
   const markBackInReview = (id: string, prevStatus: AdminAd['review']['status'] | undefined, nextStatus: AdminAd['review']['status']) =>
@@ -66,22 +71,22 @@ export default function AdminAdsPage() {
       if (fresh) markBackInReview(id, prevStatus, fresh.review.status)
       setAds(d.ads)
     } catch (e) {
-      setError(errorText(e))
+      setError(errorText(e, t))
     }
   }
 
   const pending = ads?.filter((a) => a.review.status === 'pending') ?? []
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Ads']}
-        title="Ads"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkAds')]}
+        title={t('admin.linkAds')}
         count={ads ? String(ads.length) : undefined}
-        subtitle="Partner ads run on the spaces you place them on. House ads fill opted-in spaces with no paid ad and earn a reduced rate within the monthly budget."
-        actions={<PrimaryButton onClick={() => setCreating((v) => !v)}><PlusIcon size={16} />New ad</PrimaryButton>}
+        subtitle={t('adminAds.subtitle')}
+        actions={<PrimaryButton onClick={() => setCreating((v) => !v)}><PlusIcon size={16} />{t('adminAds.newAd')}</PrimaryButton>}
       />
       {error && <p className="mb-4 text-sm text-red-400">{error}</p>}
       <AdPricingSection />
@@ -96,7 +101,7 @@ export default function AdminAdsPage() {
       {!ads ? (
         <Skeleton rows={2} className="h-12" />
       ) : ads.length === 0 ? (
-        <p className="py-8 text-center text-sm text-gray-500">No ads yet.</p>
+        <p className="py-8 text-center text-sm text-gray-500">{t('adminAds.empty')}</p>
       ) : (
         <div className="space-y-3">
           {ads.map((ad) => (
@@ -110,11 +115,12 @@ export default function AdminAdsPage() {
 }
 
 function ReviewQueue({ ads, onReviewed }: { ads: AdminAd[]; onReviewed: (ad: AdminAd) => void }) {
+  const { t } = useI18n()
   return (
     <section className="mb-6 space-y-3">
-      <h2 className="text-sm font-medium text-gray-300">Review queue ({ads.length})</h2>
+      <h2 className="text-sm font-medium text-gray-300">{t('adminAds.reviewQueue', { count: ads.length })}</h2>
       {ads.length === 0 ? (
-        <p className="text-sm text-gray-500">Nothing is waiting for review.</p>
+        <p className="text-sm text-gray-500">{t('adminAds.reviewEmpty')}</p>
       ) : (
         ads.map((ad) => <ReviewItem key={ad.id} ad={ad} onReviewed={onReviewed} />)
       )}
@@ -123,13 +129,14 @@ function ReviewQueue({ ads, onReviewed }: { ads: AdminAd[]; onReviewed: (ad: Adm
 }
 
 function ReviewItem({ ad, onReviewed }: { ad: AdminAd; onReviewed: (ad: AdminAd) => void }) {
+  const { t } = useI18n()
   const clickHref = safeHttpUrl(ad.clickUrl)
   return (
     <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
       <div>
         <div className="flex items-center gap-2">
           <span className="truncate font-semibold">{ad.name}</span>
-          <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{ad.kind === 'house' ? 'House' : 'Partner'}</span>
+          <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{ad.kind === 'house' ? t('adminAds.kindHouse') : t('adminAds.kindPartner')}</span>
         </div>
         {clickHref ? (
           <a href={clickHref} target="_blank" rel="noopener noreferrer" className="block truncate text-xs text-blue-400 hover:text-blue-300">{ad.clickUrl}</a>
@@ -138,7 +145,7 @@ function ReviewItem({ ad, onReviewed }: { ad: AdminAd; onReviewed: (ad: AdminAd)
         )}
       </div>
       {ad.creatives.length === 0 ? (
-        <p className="text-sm text-gray-500">No creatives yet.</p>
+        <p className="text-sm text-gray-500">{t('adminAds.noCreatives')}</p>
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {ad.creatives.map((c) => (
@@ -161,6 +168,7 @@ function ReviewItem({ ad, onReviewed }: { ad: AdminAd; onReviewed: (ad: AdminAd)
 /** Approve (Family-friendly or Mature) or reject with a reason. Used for new ads in the queue and to review a decided ad again. */
 function ReviewActions({ adId, onReviewed }: { adId: string; onReviewed: (ad: AdminAd) => void }) {
   const api = useApi()
+  const { t } = useI18n()
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
@@ -173,7 +181,7 @@ function ReviewActions({ adId, onReviewed }: { adId: string; onReviewed: (ad: Ad
       const { ad: next } = await api.reviewAdminAd(adId, body)
       onReviewed(next)
     } catch (e: any) {
-      setError(errorText(e))
+      setError(errorText(e, t))
     } finally {
       setBusy(false)
     }
@@ -183,19 +191,19 @@ function ReviewActions({ adId, onReviewed }: { adId: string; onReviewed: (ad: Ad
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <button disabled={busy} onClick={() => submit({ decision: 'approved', audience: 'family' })} className={btn}>Approve as Family-friendly</button>
-        <button disabled={busy} onClick={() => submit({ decision: 'approved', audience: 'mature' })} className={btn}>Approve as Mature</button>
-        <button disabled={busy} onClick={() => setRejecting((v) => !v)} className={btn}>Reject</button>
+        <button disabled={busy} onClick={() => submit({ decision: 'approved', audience: 'family' })} className={btn}>{t('adminAds.approveFamily')}</button>
+        <button disabled={busy} onClick={() => submit({ decision: 'approved', audience: 'mature' })} className={btn}>{t('adminAds.approveMature')}</button>
+        <button disabled={busy} onClick={() => setRejecting((v) => !v)} className={btn}>{t('admin.reject')}</button>
       </div>
       {rejecting && (
         <div className="space-y-2">
           <label className="flex flex-col gap-1 text-xs text-gray-500">
-            Reason for rejecting (required)
+            {t('adminAds.rejectReasonLabel')}
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500}
               className="rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800" />
           </label>
           <button disabled={busy || reason.trim() === ''} onClick={() => submit({ decision: 'rejected', reason: reason.trim() })} className={btn}>
-            {busy ? 'Rejecting…' : 'Confirm reject'}
+            {busy ? t('adminAds.rejecting') : t('adminAds.confirmReject')}
           </button>
         </div>
       )}
@@ -206,6 +214,7 @@ function ReviewActions({ adId, onReviewed }: { adId: string; onReviewed: (ad: Ad
 
 function NewAdForm({ onCreated, onCancel }: { onCreated: (ad: AdminAd) => void; onCancel: () => void }) {
   const api = useApi()
+  const { t } = useI18n()
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'house' | 'partner'>('partner')
   const [clickUrl, setClickUrl] = useState('')
@@ -221,7 +230,7 @@ function NewAdForm({ onCreated, onCancel }: { onCreated: (ad: AdminAd) => void; 
       const { ad } = await api.createAdminAd({ name: name.trim(), kind, clickUrl })
       onCreated(ad)
     } catch (err: any) {
-      setError(errorText(err))
+      setError(errorText(err, t))
     } finally {
       setBusy(false)
     }
@@ -231,32 +240,32 @@ function NewAdForm({ onCreated, onCancel }: { onCreated: (ad: AdminAd) => void; 
     <form onSubmit={submit} className="mb-4 space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-gray-500">
-          Name
+          {t('admin.name')}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={120}
             className="rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800" />
         </label>
         <label className="flex flex-col gap-1 text-xs text-gray-500">
-          Kind
+          {t('adminAds.kind')}
           <select value={kind} onChange={(e) => setKind(e.target.value as 'house' | 'partner')}
             className="rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
-            <option value="partner">Partner</option>
-            <option value="house">House</option>
+            <option value="partner">{t('adminAds.kindPartner')}</option>
+            <option value="house">{t('adminAds.kindHouse')}</option>
           </select>
         </label>
       </div>
       <label className="flex flex-col gap-1 text-xs text-gray-500">
-        Click URL
+        {t('adminAds.clickUrl')}
         <input value={clickUrl} onChange={(e) => setClickUrl(e.target.value)} placeholder="https://"
           className="rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800" />
-        {clickUrl !== '' && !isHttpsUrl(clickUrl) && <span className="text-red-400">Must be a full https:// address.</span>}
+        {clickUrl !== '' && !isHttpsUrl(clickUrl) && <span className="text-red-400">{t('adminAds.mustBeHttps')}</span>}
       </label>
       {error && <p className="text-sm text-red-400">{error}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={!valid || busy}
           className="rounded bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600 disabled:opacity-50">
-          {busy ? 'Creating…' : 'Create ad'}
+          {busy ? t('adminAds.creating') : t('adminAds.createAd')}
         </button>
-        <button type="button" onClick={onCancel} className="px-3 py-1.5 text-sm text-gray-400 hover:text-white">Cancel</button>
+        <button type="button" onClick={onCancel} className="px-3 py-1.5 text-sm text-gray-400 hover:text-white">{t('common.cancel')}</button>
       </div>
     </form>
   )
@@ -272,6 +281,7 @@ function AdCard({ ad, spaces, open, backInReview, onEdited, onToggle, onChange }
   onChange: (ad: AdminAd) => void
 }) {
   const api = useApi()
+  const { t } = useI18n()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [reviewing, setReviewing] = useState(false)
@@ -285,7 +295,7 @@ function AdCard({ ad, spaces, open, backInReview, onEdited, onToggle, onChange }
       const { ad: next } = await api.updateAdminAd(ad.id, { status: paused ? 'active' : 'paused' })
       onChange(next)
     } catch (e: any) {
-      setError(errorText(e))
+      setError(errorText(e, t))
     } finally {
       setBusy(false)
     }
@@ -297,28 +307,28 @@ function AdCard({ ad, spaces, open, backInReview, onEdited, onToggle, onChange }
         <button onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 text-left">
           <div className="flex items-center gap-2">
             <span className="truncate font-semibold">{ad.name}</span>
-            <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{ad.kind === 'house' ? 'House' : 'Partner'}</span>
-            {paused && <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-yellow-400">Paused</span>}
+            <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{ad.kind === 'house' ? t('adminAds.kindHouse') : t('adminAds.kindPartner')}</span>
+            {paused && <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-yellow-400">{t('adminAds.paused')}</span>}
             <span className={`rounded bg-gray-800 px-2 py-0.5 text-xs ${TONES[badge.tone]}`}>{badge.text}</span>
-            {backInReview && <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-yellow-400">Back in review</span>}
+            {backInReview && <span className="rounded bg-gray-800 px-2 py-0.5 text-xs text-yellow-400">{t('adminAds.backInReview')}</span>}
           </div>
           <div className="mt-1 truncate text-xs text-gray-500">
-            {ad.creatives.length} creative{ad.creatives.length !== 1 ? 's' : ''}
-            {ad.kind === 'partner' && ` · ${ad.placements.length} placement${ad.placements.length !== 1 ? 's' : ''}`} · {ad.clickUrl}
+            {ad.creatives.length === 1 ? t('adminAds.creativeOne', { count: ad.creatives.length }) : t('adminAds.creativeMany', { count: ad.creatives.length })}
+            {ad.kind === 'partner' && (ad.placements.length === 1 ? t('adminAds.placementOne', { count: ad.placements.length }) : t('adminAds.placementMany', { count: ad.placements.length }))} · {ad.clickUrl}
           </div>
         </button>
         <div className="flex gap-2">
           {ad.review.status !== 'pending' && (
             <button onClick={() => setReviewing((v) => !v)} aria-expanded={reviewing}
-              className="rounded bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600">Review again</button>
+              className="rounded bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600">{t('adminAds.reviewAgain')}</button>
           )}
           <button onClick={toggleStatus} disabled={busy}
             className="rounded bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600 disabled:opacity-50">
-            {paused ? 'Resume' : 'Pause'}
+            {paused ? t('adminAds.resume') : t('adminAds.pause')}
           </button>
         </div>
       </div>
-      {ad.review.status === 'rejected' && ad.review.reason && <p className="px-4 pb-3 text-sm text-red-400">Rejected: {ad.review.reason}</p>}
+      {ad.review.status === 'rejected' && ad.review.reason && <p className="px-4 pb-3 text-sm text-red-400">{t('adminAds.rejectedPrefix', { reason: ad.review.reason })}</p>}
       {error && <p className="px-4 pb-3 text-sm text-red-400">{error}</p>}
       {reviewing && ad.review.status !== 'pending' && (
         <div className="px-4 pb-4">
@@ -338,6 +348,7 @@ function AdCard({ ad, spaces, open, backInReview, onEdited, onToggle, onChange }
 
 function Creatives({ ad, onChange, onEdited }: { ad: AdminAd; onChange: (ad: AdminAd) => void; onEdited: () => void }) {
   const api = useApi()
+  const { t } = useI18n()
   const [shape, setShape] = useState<AdShape>('16:9')
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -354,7 +365,8 @@ function Creatives({ ad, onChange, onEdited }: { ad: AdminAd; onChange: (ad: Adm
       onChange({ ...ad, creatives: [...ad.creatives, creative] })
       onEdited()
     } catch (err: any) {
-      setError(ERRORS[err?.message] ?? uploadErrorMessage(err))
+      const k = ERROR_KEYS[err?.message as keyof typeof ERROR_KEYS]
+      setError(k ? t(k) : uploadErrorMessage(err))
     } finally {
       setUploading(false)
       input.value = ''
@@ -368,14 +380,14 @@ function Creatives({ ad, onChange, onEdited }: { ad: AdminAd; onChange: (ad: Adm
       onChange({ ...ad, creatives: ad.creatives.filter((c) => c.id !== creativeId) })
       onEdited()
     } catch (err: any) {
-      setError(errorText(err))
+      setError(errorText(err, t))
     }
   }
 
   return (
     <section className="space-y-3">
-      <h3 className="text-sm font-medium text-gray-300">Creatives</h3>
-      <p className="text-xs text-gray-500">An ad only shows in a space with its exact shape. Add one creative per shape you want to cover.</p>
+      <h3 className="text-sm font-medium text-gray-300">{t('adminAds.creativesHeading')}</h3>
+      <p className="text-xs text-gray-500">{t('adminAds.creativesHint')}</p>
       {ad.creatives.length > 0 && (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {ad.creatives.map((c) => (
@@ -387,19 +399,19 @@ function Creatives({ ad, onChange, onEdited }: { ad: AdminAd; onChange: (ad: Adm
               </div>
               <div className="flex items-center justify-between text-xs">
                 <span className="text-gray-400">{shapeLabel(c.shape)} · {c.kind}</span>
-                <button onClick={() => remove(c.id)} className="text-gray-500 hover:text-red-400">Remove</button>
+                <button onClick={() => remove(c.id)} className="text-gray-500 hover:text-red-400">{t('adminAds.remove')}</button>
               </div>
             </div>
           ))}
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <select value={shape} onChange={(e) => setShape(e.target.value as AdShape)} aria-label="Creative shape"
+        <select value={shape} onChange={(e) => setShape(e.target.value as AdShape)} aria-label={t('adminAds.creativeShapeAria')}
           className="rounded bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
           {AD_SHAPES.map((s) => <option key={s} value={s}>{shapeLabel(s)}</option>)}
         </select>
         <label className={`cursor-pointer rounded bg-gray-700 px-3 py-1.5 text-sm text-white transition-colors hover:bg-gray-600 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
-          {uploading ? 'Uploading…' : 'Upload image or video'}
+          {uploading ? t('adminAds.uploading') : t('adminAds.uploadMedia')}
           <input type="file" accept="image/*,video/mp4,video/webm" onChange={upload} className="hidden" />
         </label>
       </div>
@@ -410,6 +422,7 @@ function Creatives({ ad, onChange, onEdited }: { ad: AdminAd; onChange: (ad: Adm
 
 function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpace[]; onChange: (ad: AdminAd) => void }) {
   const api = useApi()
+  const { t } = useI18n()
   const [selected, setSelected] = useState<Set<string>>(() => new Set(ad.placements))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -418,7 +431,7 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
   // one group per scene preset, e.g. "Ship · Default (active)"
   const byPreset = new Map<string, AdminAdSpace[]>()
   for (const s of spaces) {
-    const group = `${s.sceneName} · ${s.presetName}${s.activePreset ? ' (active)' : ''}`
+    const group = `${s.sceneName} · ${s.presetName}${s.activePreset ? t('adminAds.activeSuffix') : ''}`
     byPreset.set(group, [...(byPreset.get(group) ?? []), s])
   }
   const covered = new Set(ad.creatives.map((c) => c.shape))
@@ -436,7 +449,7 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
       const { ad: next } = await api.setAdminAdPlacements(ad.id, [...selected])
       onChange(next)
     } catch (err: any) {
-      setError(errorText(err))
+      setError(errorText(err, t))
     } finally {
       setSaving(false)
     }
@@ -444,9 +457,9 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
 
   return (
     <section className="space-y-3">
-      <h3 className="text-sm font-medium text-gray-300">Placements</h3>
+      <h3 className="text-sm font-medium text-gray-300">{t('adminAds.placementsHeading')}</h3>
       {spaces.length === 0 ? (
-        <p className="text-sm text-gray-500">No ad spaces exist yet. Add an Ad space in a scene, or switch a video screen to Ads.</p>
+        <p className="text-sm text-gray-500">{t('adminAds.noAdSpaces')}</p>
       ) : (
         <div className="max-h-72 space-y-3 overflow-y-auto rounded-lg border border-gray-800 p-3">
           {[...byPreset].map(([group, list]) => (
@@ -457,10 +470,10 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
                   <input type="checkbox" checked={selected.has(s.elementId)} onChange={() => toggle(s.elementId)} className="accent-blue-500" />
                   <span>{s.name}</span>
                   <span className="text-xs text-gray-500">
-                    {s.type === 'video' ? 'Screen' : 'Ad space'} · {s.shape ? shapeLabel(s.shape) : 'Unknown shape'} · {contentLabel(s.content)}
+                    {s.type === 'video' ? t('adminAds.screen') : t('adminAds.adSpace')} · {s.shape ? shapeLabel(s.shape) : t('adminAds.unknownShape')} · {contentLabel(s.content)}
                   </span>
-                  {ad.review.audience === 'mature' && s.content === 'family' && <span className="text-xs text-yellow-400">Won't show: family-friendly space</span>}
-                  {s.shape && !covered.has(s.shape) && <span className="text-xs text-yellow-400">no creative for this shape</span>}
+                  {ad.review.audience === 'mature' && s.content === 'family' && <span className="text-xs text-yellow-400">{t('adminAds.wontShowFamily')}</span>}
+                  {s.shape && !covered.has(s.shape) && <span className="text-xs text-yellow-400">{t('adminAds.noCreativeShape')}</span>}
                 </label>
               ))}
             </div>
@@ -470,7 +483,7 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
       {error && <p className="text-sm text-red-400">{error}</p>}
       <button onClick={save} disabled={!dirty || saving}
         className="rounded bg-gray-700 px-3 py-1.5 text-sm text-white hover:bg-gray-600 disabled:opacity-50">
-        {saving ? 'Saving…' : 'Save placements'}
+        {saving ? t('adminAds.saving') : t('adminAds.savePlacements')}
       </button>
     </section>
   )
@@ -478,35 +491,36 @@ function Placements({ ad, spaces, onChange }: { ad: AdminAd; spaces: AdminAdSpac
 
 function Report({ adId }: { adId: string }) {
   const api = useApi()
+  const { t } = useI18n()
   const [report, setReport] = useState<AdReport | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.getAdminAdReport(adId).then(setReport, (e) => setError(errorText(e)))
+    api.getAdminAdReport(adId).then(setReport, (e) => setError(errorText(e, t)))
   }, [adId])
 
   if (error) return <p className="text-sm text-red-400">{error}</p>
   if (!report) return <Skeleton rows={2} className="h-12" />
-  const t = report.totals
+  const totals = report.totals
 
   return (
     <section className="space-y-3">
-      <h3 className="text-sm font-medium text-gray-300">Report</h3>
+      <h3 className="text-sm font-medium text-gray-300">{t('adminAds.reportHeading')}</h3>
       <p className="text-xs text-gray-500">
-        Paid numbers count verified wallets, once per day per level. Unverified players and guests are shown separately and are not paid.
+        {t('adminAds.reportNote')}
       </p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Stat label="In scene" value={fmt.format(t.scene)} sub={`${fmt.format(t.unverified.scene)} unverified`} />
-        <Stat label="On screen (paid)" value={fmt.format(t.screen)} sub={`${fmt.format(t.unverified.screen)} unverified`} />
-        <Stat label="Looked at" value={fmt.format(t.look)} sub={report.avgLookMs === null ? 'no look time yet' : `avg ${(report.avgLookMs / 1000).toFixed(1)}s`} />
-        <Stat label="Clicks" value={fmt.format(t.click)} sub={`${fmt.format(t.unverified.click)} unverified`} />
-        <Stat label="Click rate" value={clickRate(t)} sub="clicks ÷ on screen" />
+        <Stat label={t('adminAds.statInScene')} value={fmt.format(totals.scene)} sub={t('adminAds.unverifiedCount', { count: fmt.format(totals.unverified.scene) })} />
+        <Stat label={t('adminAds.statOnScreenPaid')} value={fmt.format(totals.screen)} sub={t('adminAds.unverifiedCount', { count: fmt.format(totals.unverified.screen) })} />
+        <Stat label={t('adminAds.statLookedAt')} value={fmt.format(totals.look)} sub={report.avgLookMs === null ? t('adminAds.noLookTime') : t('adminAds.avgLookSec', { sec: (report.avgLookMs / 1000).toFixed(1) })} />
+        <Stat label={t('adminAds.statClicks')} value={fmt.format(totals.click)} sub={t('adminAds.unverifiedCount', { count: fmt.format(totals.unverified.click) })} />
+        <Stat label={t('adminAds.statClickRate')} value={clickRate(totals)} sub={t('adminAds.clicksDivScreen')} />
       </div>
       {report.bySpace.length > 0 && (
-        <CountsTable title="By space" rows={report.bySpace.map((r) => ({ key: r.elementId, label: `${r.sceneName}`, counts: r }))} />
+        <CountsTable title={t('adminAds.bySpace')} rows={report.bySpace.map((r) => ({ key: r.elementId, label: `${r.sceneName}`, counts: r }))} />
       )}
       {report.byDay.length > 0 && (
-        <CountsTable title="By day" rows={report.byDay.map((r) => ({ key: r.day, label: r.day, counts: r }))} />
+        <CountsTable title={t('adminAds.byDay')} rows={report.byDay.map((r) => ({ key: r.day, label: r.day, counts: r }))} />
       )}
     </section>
   )
@@ -523,17 +537,18 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
 }
 
 function CountsTable({ title, rows }: { title: string; rows: { key: string; label: string; counts: LevelCounts }[] }) {
+  const { t } = useI18n()
   return (
-    <TableScroll label="Delivery by day" className="rounded-lg border border-gray-800">
+    <TableScroll label={t('adminAds.deliveryByDayAria')} className="rounded-lg border border-gray-800">
       <table className="w-full text-sm">
         <thead className={tableHeadBand}>
           <tr>
             <th className="p-2">{title}</th>
-            <th className="p-2 text-right">In scene</th>
-            <th className="p-2 text-right">On screen</th>
-            <th className="p-2 text-right">Looked</th>
-            <th className="p-2 text-right">Clicks</th>
-            <th className="p-2 text-right">Click rate</th>
+            <th className="p-2 text-right">{t('adminAds.statInScene')}</th>
+            <th className="p-2 text-right">{t('adminAds.colOnScreen')}</th>
+            <th className="p-2 text-right">{t('adminAds.colLooked')}</th>
+            <th className="p-2 text-right">{t('adminAds.statClicks')}</th>
+            <th className="p-2 text-right">{t('adminAds.statClickRate')}</th>
           </tr>
         </thead>
         <tbody>

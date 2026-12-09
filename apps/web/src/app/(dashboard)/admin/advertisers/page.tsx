@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { PageHeader, PrimaryButton, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import { safeHttpUrl } from '@/lib/safe-url'
+import { useI18n } from '@/lib/i18n/context'
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
 
@@ -13,16 +14,17 @@ const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
 export default function AdminAdvertisersPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [leads, setLeads] = useState<AdminAdvertiserLead[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     if (user?.role !== 'admin') return
-    api.getAdminAdvertiserLeads().then((d) => setLeads(d.leads), (e) => setError(e?.message ?? 'Something went wrong'))
+    api.getAdminAdvertiserLeads().then((d) => setLeads(d.leads), (e) => setError(e?.message ?? t('admin.somethingWrong')))
   }, [user?.role])
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   const copyEmails = async () => {
     try {
@@ -30,35 +32,35 @@ export default function AdminAdvertisersPage() {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      setError('Could not copy to the clipboard')
+      setError(t('adminAdv.copyErr'))
     }
   }
 
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Advertisers']}
-        title="Advertisers"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkAdvertisers')]}
+        title={t('admin.linkAdvertisers')}
         count={leads ? String(leads.length) : undefined}
-        subtitle="People who asked for advertising early access from the landing page. Each agreed to be contacted about advertising on Virvi."
-        actions={leads?.length ? <PrimaryButton onClick={copyEmails}>{copied ? 'Copied' : 'Copy emails'}</PrimaryButton> : undefined}
+        subtitle={t('adminAdv.subtitle')}
+        actions={leads?.length ? <PrimaryButton onClick={copyEmails}>{copied ? t('adminAdv.copied') : t('adminAdv.copyEmails')}</PrimaryButton> : undefined}
       />
       {error && <p className="mb-4 text-sm text-red-400">{error}</p>}
       {!leads ? (
         <Skeleton rows={2} className="h-12" />
       ) : leads.length === 0 ? (
-        <p className="text-gray-400">No one has asked for early access yet.</p>
+        <p className="text-gray-400">{t('adminAdv.empty')}</p>
       ) : (
-        <TableScroll label="Advertisers" className="rounded-lg border border-gray-800">
+        <TableScroll label={t('admin.linkAdvertisers')} className="rounded-lg border border-gray-800">
           <table className="w-full text-sm">
             <thead className={tableHeadBand}>
               <tr>
-                <th className="p-2">Email</th>
-                <th className="p-2">Name</th>
-                <th className="p-2">Company</th>
-                <th className="p-2">Website</th>
-                <th className="p-2">Wants to advertise</th>
-                <th className="p-2">Submitted</th>
+                <th className="p-2">{t('admin.email')}</th>
+                <th className="p-2">{t('admin.name')}</th>
+                <th className="p-2">{t('adminAdv.colCompany')}</th>
+                <th className="p-2">{t('adminAdv.colWebsite')}</th>
+                <th className="p-2">{t('adminAdv.colWants')}</th>
+                <th className="p-2">{t('adminAdv.colSubmitted')}</th>
               </tr>
             </thead>
             <tbody>

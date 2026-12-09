@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import type { AdPricingConfig, AdPricingOverview, AdVenueType } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { tableHeadBand, TableScroll } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`
 const pct = (ratio: number) => `${(ratio * 100).toFixed(1)}%`
 
 export function AdPricingSection() {
   const api = useApi()
+  const { t } = useI18n()
   const [pricing, setPricing] = useState<AdPricingOverview | null>(null)
   const [draft, setDraft] = useState<AdPricingConfig | null>(null)
   const [saving, setSaving] = useState(false)
@@ -20,7 +22,7 @@ export function AdPricingSection() {
   useEffect(() => {
     api.getAdminAdPricing()
       .then((d) => { setPricing(d.pricing); setDraft(d.pricing.config) })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load ad pricing'))
+      .catch((e) => setError(e instanceof Error ? e.message : t('adminAds.pricingLoadErr')))
   }, [])
 
   if (error && !pricing) {
@@ -42,9 +44,9 @@ export function AdPricingSection() {
       const res = await api.updateAdminAdPricing(draft)
       setPricing(res.pricing)
       setDraft(res.pricing.config)
-      setNotice('Pricing saved and snapshot recorded.')
+      setNotice(t('adminAds.pricingSaved'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save pricing')
+      setError(err instanceof Error ? err.message : t('adminAds.pricingSaveErr'))
     } finally {
       setSaving(false)
     }
@@ -57,9 +59,9 @@ export function AdPricingSection() {
     try {
       const res = await api.snapshotAdminAdPricing('Manual admin snapshot')
       setPricing(res.pricing)
-      setNotice('Pricing audit snapshot recorded.')
+      setNotice(t('adminAds.snapshotRecorded'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record snapshot')
+      setError(err instanceof Error ? err.message : t('adminAds.snapshotErr'))
     } finally {
       setSnapshotting(false)
     }
@@ -82,9 +84,9 @@ export function AdPricingSection() {
     <section className="mb-8 space-y-5 rounded-xl border border-gray-800 bg-gray-900/60 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white">Pricing &amp; Network Rate</h2>
+          <h2 className="text-base font-semibold text-white">{t('adminAds.pricingHeading')}</h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            Virvi sets prices from verified level-2 (&ldquo;on screen&rdquo;) traffic. Owners keep 90%; Virvi keeps 10%.
+            {t('adminAds.pricingDesc')}
           </p>
         </div>
         <button
@@ -93,7 +95,7 @@ export function AdPricingSection() {
           onClick={recordSnapshot}
           className="rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white disabled:opacity-50"
         >
-          {snapshotting ? 'Recording...' : 'Record audit snapshot'}
+          {snapshotting ? t('adminAds.recording') : t('adminAds.recordSnapshot')}
         </button>
       </div>
 
@@ -104,33 +106,35 @@ export function AdPricingSection() {
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
           <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
-            Effective Owner Rate (per 1k views)
+            {t('adminAds.effOwnerRate')}
           </p>
           <p className="mt-1 text-2xl font-semibold text-white">{usd(na.effectiveOwnerRateCpmCents)}</p>
           <p className="mt-1 text-xs text-gray-400">
             {na.calculable
-              ? `Live ${na.windowDays}d paid average (gross ${usd(na.grossCpmCents ?? 0)} × 90%)`
-              : `Floor fallback (${usd(draft.floorCpmCents)} × 90%)`}
+              ? t('adminAds.livePaidAvg', { days: na.windowDays, gross: usd(na.grossCpmCents ?? 0) })
+              : t('adminAds.floorFallback', { floor: usd(draft.floorCpmCents) })}
           </p>
         </div>
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
           <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
-            Trailing {na.windowDays}d Paid Volume
+            {t('adminAds.trailingVolume', { days: na.windowDays })}
           </p>
           <p className="mt-1 text-2xl font-semibold text-white">
-            {na.paidViews.toLocaleString('en-US')} <span className="text-sm font-normal text-gray-400">views</span>
+            {na.paidViews.toLocaleString('en-US')} <span className="text-sm font-normal text-gray-400">{t('adminAds.viewsWord')}</span>
           </p>
           <p className="mt-1 text-xs text-gray-400">
-            {na.paidCampaigns} paid {na.paidCampaigns === 1 ? 'campaign' : 'campaigns'} (min {draft.networkAvgMinViews.toLocaleString('en-US')} views / {draft.networkAvgMinCampaigns} campaigns)
+            {na.paidCampaigns === 1
+              ? t('adminAds.paidCampaignsOne', { count: na.paidCampaigns, minViews: draft.networkAvgMinViews.toLocaleString('en-US'), minCamps: draft.networkAvgMinCampaigns })
+              : t('adminAds.paidCampaignsMany', { count: na.paidCampaigns, minViews: draft.networkAvgMinViews.toLocaleString('en-US'), minCamps: draft.networkAvgMinCampaigns })}
           </p>
         </div>
         <div className="rounded-lg border border-gray-800 bg-gray-950 p-4">
           <p className="text-[11px] font-medium uppercase tracking-wider text-gray-500">
-            Payout Rules
+            {t('adminAds.payoutRules')}
           </p>
-          <p className="mt-1 text-2xl font-semibold text-white">{usd(draft.payoutMinCents)} min</p>
+          <p className="mt-1 text-2xl font-semibold text-white">{t('adminAds.payoutMin', { amount: usd(draft.payoutMinCents) })}</p>
           <p className="mt-1 text-xs text-gray-400">
-            {draft.payoutHoldDays}-day settlement hold · {pricing.snapshots.length} recent audit snapshots
+            {t('adminAds.payoutHoldMeta', { days: draft.payoutHoldDays, count: pricing.snapshots.length })}
           </p>
         </div>
       </div>
@@ -145,7 +149,7 @@ export function AdPricingSection() {
       <form onSubmit={saveConfig} className="space-y-4 rounded-lg border border-gray-800 bg-gray-950/70 p-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <label className="block text-xs text-gray-400">
-            Floor CPM ($)
+            {t('adminAds.floorCpm')}
             <input
               type="number"
               step="0.50"
@@ -156,7 +160,7 @@ export function AdPricingSection() {
             />
           </label>
           <label className="block text-xs text-gray-400">
-            Launch Network CPM ($)
+            {t('adminAds.launchCpm')}
             <input
               type="number"
               step="0.50"
@@ -167,7 +171,7 @@ export function AdPricingSection() {
             />
           </label>
           <label className="block text-xs text-gray-400">
-            Specific Premium (%)
+            {t('adminAds.specificPremium')}
             <input
               type="number"
               min="5"
@@ -178,7 +182,7 @@ export function AdPricingSection() {
             />
           </label>
           <label className="block text-xs text-gray-400">
-            Min Rental Weeks
+            {t('adminAds.minRentalWeeks')}
             <input
               type="number"
               min="1"
@@ -189,7 +193,7 @@ export function AdPricingSection() {
             />
           </label>
           <label className="block text-xs text-gray-400">
-            Min Views / Week
+            {t('adminAds.minViewsWeek')}
             <input
               type="number"
               min="10"
@@ -199,7 +203,7 @@ export function AdPricingSection() {
             />
           </label>
           <label className="block text-xs text-gray-400">
-            Payout Hold (days)
+            {t('adminAds.payoutHoldDays')}
             <input
               type="number"
               min="0"
@@ -213,10 +217,10 @@ export function AdPricingSection() {
 
         {/* House-ad rate, budget caps, and abuse thresholds (LIV-62) */}
         <div className="border-t border-gray-800 pt-3">
-          <p className="mb-2 text-xs font-medium text-gray-300">House-ad payout rate, budget caps &amp; anti-abuse limits</p>
+          <p className="mb-2 text-xs font-medium text-gray-300">{t('adminAds.houseLimitsHeading')}</p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <label className="block text-xs text-gray-400">
-              House Share (% of paid)
+              {t('adminAds.houseShare')}
               <input
                 type="number"
                 min="5"
@@ -227,7 +231,7 @@ export function AdPricingSection() {
               />
             </label>
             <label className="block text-xs text-gray-400">
-              Interim House CPM ($)
+              {t('adminAds.interimHouseCpm')}
               <input
                 type="number"
                 step="0.25"
@@ -238,7 +242,7 @@ export function AdPricingSection() {
               />
             </label>
             <label className="block text-xs text-gray-400">
-              Monthly Budget ($)
+              {t('adminAds.monthlyBudget')}
               <input
                 type="number"
                 step="50"
@@ -249,7 +253,7 @@ export function AdPricingSection() {
               />
             </label>
             <label className="block text-xs text-gray-400">
-              Per-Scene Cap ($/mo)
+              {t('adminAds.perSceneCap')}
               <input
                 type="number"
                 step="10"
@@ -260,7 +264,7 @@ export function AdPricingSection() {
               />
             </label>
             <label className="block text-xs text-gray-400">
-              Min Wallets / Day
+              {t('adminAds.minWalletsDay')}
               <input
                 type="number"
                 min="1"
@@ -271,7 +275,7 @@ export function AdPricingSection() {
               />
             </label>
             <label className="block text-xs text-gray-400">
-              Hop Flag (scenes/day)
+              {t('adminAds.hopFlag')}
               <input
                 type="number"
                 min="2"
@@ -286,20 +290,20 @@ export function AdPricingSection() {
 
         {/* Venue Network Rates + Optional Overrides */}
         <div>
-          <p className="mb-2 text-xs font-medium text-gray-300">Network CPM by venue type (optional manual override)</p>
+          <p className="mb-2 text-xs font-medium text-gray-300">{t('adminAds.venueRatesHeading')}</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             {pricing.venueRates.map((vr) => (
               <label key={vr.venueType} className="block rounded border border-gray-800 bg-gray-900/70 p-2.5 text-xs text-gray-400">
                 <span className="block font-medium text-gray-200">{vr.label}</span>
                 <span className="block text-[11px] text-gray-500">
-                  Live: {usd(vr.networkCpmCents)} (owner {usd(vr.ownerCpmCents)})
+                  {t('adminAds.venueLiveRate', { net: usd(vr.networkCpmCents), owner: usd(vr.ownerCpmCents) })}
                 </span>
                 <input
                   type="number"
                   step="0.50"
                   min="1"
-                  placeholder="Auto"
-                  aria-label={`${vr.label} manual CPM override in USD`}
+                  placeholder={t('adminAds.autoPlaceholder')}
+                  aria-label={t('adminAds.venueOverrideAria', { label: vr.label })}
                   value={draft.venueOverridesCents[vr.venueType] !== undefined ? (draft.venueOverridesCents[vr.venueType]! / 100).toFixed(2) : ''}
                   onChange={(e) => setVenueOverride(vr.venueType, e.target.value)}
                   className="mt-1.5 w-full rounded border border-gray-800 bg-gray-950 px-2 py-1 text-xs text-white"
@@ -315,7 +319,7 @@ export function AdPricingSection() {
             disabled={saving}
             className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? 'Saving...' : 'Save pricing & record snapshot'}
+            {saving ? t('adminAds.savingDots') : t('adminAds.savePricingBtn')}
           </button>
         </div>
       </form>
@@ -324,19 +328,19 @@ export function AdPricingSection() {
       {pricing.spaces.length > 0 && (
         <div>
           <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">
-            Space prices ({pricing.spaces.length} ad spaces)
+            {t('adminAds.spacePricesHeading', { count: pricing.spaces.length })}
           </h3>
-          <TableScroll label="Ad space prices">
+          <TableScroll label={t('adminAds.spacePricesAria')}>
             <table className="w-full text-left text-xs">
               <thead className={tableHeadBand}>
                 <tr>
-                  <th className="px-3 py-2">Space</th>
-                  <th className="px-3 py-2">Venue</th>
-                  <th className="px-3 py-2">28d Verified Views</th>
-                  <th className="px-3 py-2">Look / Click</th>
-                  <th className="px-3 py-2">Network CPM</th>
-                  <th className="px-3 py-2">Specific CPM</th>
-                  <th className="px-3 py-2">Weekly Rental</th>
+                  <th className="px-3 py-2">{t('admin.colSpace')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colVenue')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colVerifiedViews')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colLookClick')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colNetworkCpm')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colSpecificCpm')}</th>
+                  <th className="px-3 py-2">{t('adminAds.colWeeklyRental')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/80">
@@ -360,7 +364,7 @@ export function AdPricingSection() {
                     <td className="px-3 py-2 text-gray-300">{usd(sp.networkCpmCents)}</td>
                     <td className="px-3 py-2 font-medium text-white">
                       {usd(sp.specificCpmCents)}
-                      {sp.specificOverride && <span className="ml-1 text-[10px] text-amber-300">(override)</span>}
+                      {sp.specificOverride && <span className="ml-1 text-[10px] text-amber-300">{t('adminAds.overrideTag')}</span>}
                     </td>
                     <td className="px-3 py-2 text-gray-300">
                       {sp.weeklyRentalCents !== null ? (

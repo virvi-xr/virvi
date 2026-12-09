@@ -7,17 +7,19 @@ import { useApi } from '@/lib/api'
 import { AR_APPS } from '@/lib/downloads'
 import { appLaunchCsv } from '@/lib/app-launch-csv'
 import { PageHeader, PrimaryButton, Skeleton, TableScroll } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 /** Admin: people who asked on virvi.io/downloads to hear when the Virvi AR apps launch, with a CSV export. */
 export default function AdminAppLaunchPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [data, setData] = useState<AdminAppLaunchSignups | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
-  const load = () => api.getAdminAppLaunchSignups().then(setData, (e) => setError(e?.message ?? 'Something went wrong'))
+  const load = () => api.getAdminAppLaunchSignups().then(setData, (e) => setError(e?.message ?? t('admin.somethingWrong')))
 
   useEffect(() => {
     if (user?.role !== 'admin') return
@@ -34,13 +36,13 @@ export default function AdminAppLaunchPage() {
       setConfirmId(null)
       await load()
     } catch (e: any) {
-      setError(e?.message ?? 'Something went wrong')
+      setError(e?.message ?? t('admin.somethingWrong'))
     } finally {
       setBusyId(null)
     }
   }
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   const exportCsv = () => {
     if (!data) return
@@ -56,11 +58,11 @@ export default function AdminAppLaunchPage() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'AR launch list']}
-        title="AR launch list"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkAppLaunch')]}
+        title={t('admin.linkAppLaunch')}
         count={data ? String(data.signups.length) : undefined}
-        subtitle="People who asked on virvi.io/downloads to be emailed once when a Virvi AR app launches. Delete the list 90 days after the last app launches."
-        actions={data?.signups.length ? <PrimaryButton onClick={exportCsv}>Export CSV</PrimaryButton> : undefined}
+        subtitle={t('adminApp.subtitle')}
+        actions={data?.signups.length ? <PrimaryButton onClick={exportCsv}>{t('admin.exportCsv')}</PrimaryButton> : undefined}
       />
       {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
       {!data ? <Skeleton rows={3} className="h-12" /> : (
@@ -68,10 +70,10 @@ export default function AdminAppLaunchPage() {
           <ul className="mb-6 flex flex-wrap gap-3 text-sm text-gray-300">
             {AR_APPS.map((a) => <li key={a.id} className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2">{a.name}: <span className="font-semibold text-white">{data.totals[a.id]}</span></li>)}
           </ul>
-          {data.signups.length === 0 ? <p className="text-gray-400">No one has signed up yet.</p> : (
-            <TableScroll label="AR launch sign-ups">
+          {data.signups.length === 0 ? <p className="text-gray-400">{t('admin.summitEmpty')}</p> : (
+            <TableScroll label={t('adminApp.tableAria')}>
               <table className="w-full text-left text-sm">
-                <thead className="text-gray-400"><tr><th className="py-2 pr-4 font-medium">Email</th><th className="py-2 pr-4 font-medium">Apps</th><th className="py-2 pr-4 font-medium">Signed up</th><th className="py-2 font-medium"><span className="sr-only">Delete</span></th></tr></thead>
+                <thead className="text-gray-400"><tr><th className="py-2 pr-4 font-medium">{t('admin.email')}</th><th className="py-2 pr-4 font-medium">{t('adminApp.colApps')}</th><th className="py-2 pr-4 font-medium">{t('admin.summitColSignedUp')}</th><th className="py-2 font-medium"><span className="sr-only">{t('admin.delete')}</span></th></tr></thead>
                 <tbody>
                   {data.signups.map((s) => (
                     <tr key={s.id} className="border-t border-gray-800">
@@ -80,7 +82,7 @@ export default function AdminAppLaunchPage() {
                       <td className="py-2 pr-4 text-gray-400">{new Date(s.createdAt).toLocaleDateString()}</td>
                       <td className="py-2 text-right">
                         <button type="button" onClick={() => remove(s.id)} disabled={busyId === s.id} className="rounded-md border border-gray-800 px-2 py-1 text-xs text-gray-300 hover:border-red-500 hover:text-red-300 disabled:opacity-50">
-                          {confirmId === s.id ? 'Press again to delete' : 'Delete'}
+                          {confirmId === s.id ? t('adminApp.pressAgainDelete') : t('admin.delete')}
                         </button>
                       </td>
                     </tr>

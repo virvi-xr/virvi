@@ -15,6 +15,7 @@ import {
   type WelcomeBackInviteKind,
 } from '@/lib/welcome-back'
 import { loadImageFromSvg, renderWelcomeBackCard } from '@/lib/welcome-back-card'
+import { useI18n } from '@/lib/i18n/context'
 
 type AddTab = 'single' | 'bulk'
 type FilterTab = 'all' | 'active' | 'redeemed' | 'summit' | 'travel' | 'revoked'
@@ -40,6 +41,7 @@ function KpiCard({ label, value, hint }: { label: string; value: string; hint?: 
 export default function AdminWelcomeBackPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
 
   const [data, setData] = useState<AdminWelcomeBackList | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -89,9 +91,9 @@ export default function AdminWelcomeBackPage() {
         return res.invites[0]?.id ?? null
       })
     } catch (e: any) {
-      setError(e?.message ?? 'Could not load invites')
+      setError(e?.message ?? t('adminWb.loadErr'))
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => {
     if (user?.role !== 'admin') return
@@ -206,9 +208,9 @@ export default function AdminWelcomeBackPage() {
       setCustomCode('')
       await load()
       setSelectedId(res.invite.id)
-      setNotice(`Created invite ${res.invite.code} for ${res.invite.recipientName}.`)
+      setNotice(t('adminWb.createdNotice', { code: res.invite.code, name: res.invite.recipientName }))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not create invite')
+      setError(e?.message ?? t('adminWb.createErr'))
     } finally {
       setCreating(false)
     }
@@ -233,12 +235,14 @@ export default function AdminWelcomeBackPage() {
       setBulkText('')
       await load()
       if (res.created[0]?.id) setSelectedId(res.created[0].id)
+      const skipped = res.errors.length ? t('adminWb.bulkSkipped', { count: res.errors.length }) : '.'
       setNotice(
-        `Created ${res.created.length} personalized ${res.created.length === 1 ? 'invite' : 'invites'}` +
-          (res.errors.length ? ` (${res.errors.length} skipped)` : '.'),
+        res.created.length === 1
+          ? t('adminWb.bulkCreatedOne', { count: res.created.length, skipped })
+          : t('adminWb.bulkCreatedMany', { count: res.created.length, skipped }),
       )
     } catch (e: any) {
-      setError(e?.message ?? 'Bulk import failed')
+      setError(e?.message ?? t('adminWb.bulkErr'))
     } finally {
       setCreating(false)
     }
@@ -262,9 +266,9 @@ export default function AdminWelcomeBackPage() {
         cardStyle: previewStyle,
       })
       await load()
-      setNotice(`Saved changes for ${selectedInvite.recipientName}.`)
+      setNotice(t('adminWb.savedChanges', { name: selectedInvite.recipientName }))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not save changes')
+      setError(e?.message ?? t('adminWb.saveErr'))
     } finally {
       setSavingEdit(false)
     }
@@ -277,7 +281,7 @@ export default function AdminWelcomeBackPage() {
       await api.updateAdminWelcomeBackInvite(inv.id, { revoked: !inv.revokedAt })
       await load()
     } catch (e: any) {
-      setError(e?.message ?? 'Could not update invite')
+      setError(e?.message ?? t('adminWb.updateErr'))
     } finally {
       setBusyId(null)
     }
@@ -291,7 +295,7 @@ export default function AdminWelcomeBackPage() {
       setDeleteTarget(null)
       await load()
     } catch (e: any) {
-      setError(e?.message ?? 'Could not delete invite')
+      setError(e?.message ?? t('adminWb.deleteErr'))
     } finally {
       setBusyId(null)
     }
@@ -300,9 +304,9 @@ export default function AdminWelcomeBackPage() {
   const copyText = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      setNotice(`Copied ${label} to clipboard.`)
+      setNotice(t('adminWb.copiedNotice', { label }))
     } catch {
-      setError('Could not copy to clipboard.')
+      setError(t('adminWb.copyErr'))
     }
   }
 
@@ -325,7 +329,7 @@ export default function AdminWelcomeBackPage() {
         await downloadPngFor(inv, previewStyle, previewFormat)
         await new Promise((r) => setTimeout(r, 180))
       }
-      setNotice(`Downloaded ${activeInvites.length} PNG cards (${previewStyle} · ${previewFormat}).`)
+      setNotice(t('adminWb.downloadedPngs', { count: activeInvites.length, style: previewStyle, format: previewFormat }))
     } finally {
       setBatchDownloading(false)
     }
@@ -361,15 +365,15 @@ export default function AdminWelcomeBackPage() {
     })
   }, [data, filter, search])
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Welcome Back']}
-        title="Welcome Back — Former VLM Client Invites"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkWelcomeBack')]}
+        title={t('adminWb.title')}
         count={data ? String(data.totals.total) : undefined}
-        subtitle="Create personalized 2-year Scale codes + Virvi Summit VIP ($500 travel) cards and download high-res PNGs with scannable QR codes."
+        subtitle={t('adminWb.subtitle')}
         actions={
           <div className="flex flex-wrap gap-2">
             {data?.totals.active ? (
@@ -379,10 +383,10 @@ export default function AdminWelcomeBackPage() {
                 onClick={handleBatchDownloadActive}
                 className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
               >
-                {batchDownloading ? 'Generating PNGs…' : `Download All Active PNGs (${data.totals.active})`}
+                {batchDownloading ? t('adminWb.generatingPngs') : t('adminWb.downloadActivePngs', { count: data.totals.active })}
               </button>
             ) : null}
-            {data?.invites.length ? <PrimaryButton onClick={exportCsv}>Export CSV</PrimaryButton> : null}
+            {data?.invites.length ? <PrimaryButton onClick={exportCsv}>{t('admin.exportCsv')}</PrimaryButton> : null}
           </div>
         }
       />
@@ -393,14 +397,14 @@ export default function AdminWelcomeBackPage() {
       {/* Summary KPI Strip */}
       {data && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <KpiCard label="Total Invites" value={String(data.totals.total)} hint={`${data.totals.active} pending`} />
-          <KpiCard label="Redeemed" value={String(data.totals.redeemed)} hint="2-yr Scale active" />
-          <KpiCard label="Summit In-Person" value={String(data.totals.summitInPerson)} hint={`${data.totals.summitInPersonPeople} people confirmed`} />
-          <KpiCard label="Summit Online" value={String(data.totals.summitOnline)} />
+          <KpiCard label={t('adminWb.kpiTotal')} value={String(data.totals.total)} hint={t('adminWb.kpiPending', { count: data.totals.active })} />
+          <KpiCard label={t('adminWb.kpiRedeemed')} value={String(data.totals.redeemed)} hint={t('adminWb.kpiScaleActive')} />
+          <KpiCard label={t('adminWb.kpiSummitInPerson')} value={String(data.totals.summitInPerson)} hint={t('adminWb.kpiPeopleConfirmed', { count: data.totals.summitInPersonPeople })} />
+          <KpiCard label={t('adminWb.kpiSummitOnline')} value={String(data.totals.summitOnline)} />
           <KpiCard
-            label="Travel Requests"
+            label={t('adminWb.kpiTravel')}
             value={String(data.totals.travelRequested)}
-            hint={`$${data.totals.travelCommittedUsd.toLocaleString()} committed`}
+            hint={t('adminWb.kpiCommitted', { amount: data.totals.travelCommittedUsd.toLocaleString() })}
           />
         </div>
       )}
@@ -410,18 +414,18 @@ export default function AdminWelcomeBackPage() {
         {/* Left: Add Single or Bulk */}
         <section className="lg:col-span-5 rounded-xl border border-gray-800 bg-gray-900/90 p-5 space-y-4">
           <Tabs
-            label="Create invite mode"
+            label={t('adminWb.createModeAria')}
             value={addTab}
             onChange={setAddTab}
             items={[
-              { id: 'single', label: 'Single Recipient' },
-              { id: 'bulk', label: 'Bulk Paste / CSV' },
+              { id: 'single', label: t('adminWb.tabSingle') },
+              { id: 'bulk', label: t('adminWb.tabBulk') },
             ]}
           />
 
           <div>
             <label htmlFor="wb-invite-kind" className="mb-1 block text-xs font-medium text-gray-400">
-              Invitation Version
+              {t('adminWb.inviteVersion')}
             </label>
             <select
               id="wb-invite-kind"
@@ -434,15 +438,15 @@ export default function AdminWelcomeBackPage() {
               }}
               className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
             >
-              <option value="welcome_back">Former VLM Client (/welcome-back · apology + WB code)</option>
-              <option value="vip_invite">VIP Guest — Non-VLM (/vip · founder invite + VIP code)</option>
+              <option value="welcome_back">{t('adminWb.kindWb')}</option>
+              <option value="vip_invite">{t('adminWb.kindVip')}</option>
             </select>
           </div>
 
           {addTab === 'single' ? (
             <form onSubmit={handleCreateSingle} className="space-y-3">
               <div>
-                <label htmlFor="wb-add-name" className="mb-1 block text-xs font-medium text-gray-400">Recipient Name *</label>
+                <label htmlFor="wb-add-name" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.recipientName')}</label>
                 <input
                   id="wb-add-name"
                   type="text"
@@ -455,7 +459,7 @@ export default function AdminWelcomeBackPage() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="wb-add-org" className="mb-1 block text-xs font-medium text-gray-400">Company / Handle</label>
+                  <label htmlFor="wb-add-org" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.companyHandle')}</label>
                   <input
                     id="wb-add-org"
                     type="text"
@@ -466,7 +470,7 @@ export default function AdminWelcomeBackPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="wb-add-email" className="mb-1 block text-xs font-medium text-gray-400">Email (optional)</label>
+                  <label htmlFor="wb-add-email" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.emailOptional')}</label>
                   <input
                     id="wb-add-email"
                     type="email"
@@ -479,7 +483,7 @@ export default function AdminWelcomeBackPage() {
               </div>
               <div>
                 <label htmlFor="wb-add-note" className="mb-1 block text-xs font-medium text-gray-400">
-                  Personal Note (optional — printed on card &amp; page)
+                  {t('adminWb.personalNoteLabel')}
                 </label>
                 <textarea
                   id="wb-add-note"
@@ -487,25 +491,25 @@ export default function AdminWelcomeBackPage() {
                   maxLength={600}
                   value={personalNote}
                   onChange={(e) => setPersonalNote(e.target.value)}
-                  placeholder="Leave blank to use the default 2025 apology note, or write something personal for this client."
+                  placeholder={t('adminWb.personalNotePlaceholder')}
                   className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
                 />
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div>
-                  <label htmlFor="wb-add-style" className="mb-1 block text-xs font-medium text-gray-400">Card Style</label>
+                  <label htmlFor="wb-add-style" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.cardStyle')}</label>
                   <select
                     id="wb-add-style"
                     value={defaultStyle}
                     onChange={(e) => setDefaultStyle(e.target.value as WelcomeBackCardStyle)}
                     className="w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-sm text-white"
                   >
-                    <option value="vip_pass">VIP Pass</option>
-                    <option value="note_card">Note Card</option>
+                    <option value="vip_pass">{t('adminWb.vipPass')}</option>
+                    <option value="note_card">{t('adminWb.noteCard')}</option>
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="wb-add-months" className="mb-1 block text-xs font-medium text-gray-400">Months</label>
+                  <label htmlFor="wb-add-months" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.months')}</label>
                   <input
                     id="wb-add-months"
                     type="number"
@@ -517,7 +521,7 @@ export default function AdminWelcomeBackPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="wb-add-travel" className="mb-1 block text-xs font-medium text-gray-400">Travel ($)</label>
+                  <label htmlFor="wb-add-travel" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.travelUsd')}</label>
                   <input
                     id="wb-add-travel"
                     type="number"
@@ -531,26 +535,26 @@ export default function AdminWelcomeBackPage() {
                 </div>
               </div>
               <div>
-                <label htmlFor="wb-add-code" className="mb-1 block text-xs font-medium text-gray-400">Custom Code (optional)</label>
+                <label htmlFor="wb-add-code" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.customCode')}</label>
                 <input
                   id="wb-add-code"
                   type="text"
                   value={customCode}
                   onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
-                  placeholder="Auto-generated e.g. WB-ALEX-7K9P"
+                  placeholder={t('adminWb.customCodePlaceholder')}
                   className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-sm text-white"
                 />
               </div>
               <PrimaryButton type="submit" disabled={creating} className="w-full">
-                {creating ? 'Creating…' : 'Create Personalized Invite'}
+                {creating ? t('adminAds.creating') : t('adminWb.createSingleBtn')}
               </PrimaryButton>
             </form>
           ) : (
             <form onSubmit={handleBulkCreate} className="space-y-3">
               <div className="flex items-center justify-between text-xs text-gray-400">
-                <label htmlFor="wb-bulk-text">One per line: <code className="text-gray-200">Name, Org, Personal Note, Email</code></label>
+                <label htmlFor="wb-bulk-text">{t('adminWb.bulkOnePerLine')}<code className="text-gray-200">{t('adminWb.bulkColumns')}</code></label>
                 <label className="cursor-pointer text-violet-300 underline hover:text-violet-200">
-                  Load CSV
+                  {t('adminWb.loadCsv')}
                   <input type="file" accept=".csv,.txt" onChange={handleCsvFile} className="hidden" />
                 </label>
               </div>
@@ -564,19 +568,19 @@ export default function AdminWelcomeBackPage() {
               />
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="wb-bulk-style" className="mb-1 block text-xs font-medium text-gray-400">Default Card Style</label>
+                  <label htmlFor="wb-bulk-style" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.defaultCardStyle')}</label>
                   <select
                     id="wb-bulk-style"
                     value={defaultStyle}
                     onChange={(e) => setDefaultStyle(e.target.value as WelcomeBackCardStyle)}
                     className="w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-sm text-white"
                   >
-                    <option value="vip_pass">VIP Invitation Pass</option>
-                    <option value="note_card">Personal Note Card</option>
+                    <option value="vip_pass">{t('adminWb.vipPassFull')}</option>
+                    <option value="note_card">{t('adminWb.noteCardFull')}</option>
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="wb-bulk-travel" className="mb-1 block text-xs font-medium text-gray-400">Travel Reimbursement ($)</label>
+                  <label htmlFor="wb-bulk-travel" className="mb-1 block text-xs font-medium text-gray-400">{t('adminWb.travelReimb')}</label>
                   <input
                     id="wb-bulk-travel"
                     type="number"
@@ -591,10 +595,10 @@ export default function AdminWelcomeBackPage() {
               </div>
               <PrimaryButton type="submit" disabled={creating || bulkParsed.length === 0} className="w-full">
                 {creating
-                  ? 'Creating batch…'
+                  ? t('adminWb.creatingBatch')
                   : bulkParsed.length
-                    ? `Create ${bulkParsed.length} Personalized ${bulkParsed.length === 1 ? 'Invite' : 'Invites'}`
-                    : 'Paste at least one name'}
+                    ? (bulkParsed.length === 1 ? t('adminWb.createBulkOne', { count: bulkParsed.length }) : t('adminWb.createBulkMany', { count: bulkParsed.length }))
+                    : t('adminWb.pasteOneName')}
               </PrimaryButton>
             </form>
           )}
@@ -605,10 +609,10 @@ export default function AdminWelcomeBackPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-semibold text-white">
-                {selectedInvite ? `Card Preview — ${selectedInvite.recipientName}` : 'Personalized Card Studio'}
+                {selectedInvite ? t('adminWb.cardPreviewFor', { name: selectedInvite.recipientName }) : t('adminWb.cardStudioTitle')}
               </h2>
               <p className="text-xs text-gray-400">
-                High-res PNG with scannable QR code straight to their personal <code>/welcome-back?code=…</code> link.
+                {t('adminWb.cardStudioDescBefore')}<code>/welcome-back?code=…</code>{t('adminWb.cardStudioDescAfter')}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -618,14 +622,14 @@ export default function AdminWelcomeBackPage() {
                   onClick={() => setPreviewStyle('vip_pass')}
                   className={`rounded-md px-2.5 py-1 ${previewStyle === 'vip_pass' ? 'bg-violet-600 text-white' : 'text-gray-400 hover:text-white'}`}
                 >
-                  VIP Pass
+                  {t('adminWb.vipPass')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewStyle('note_card')}
                   className={`rounded-md px-2.5 py-1 ${previewStyle === 'note_card' ? 'bg-amber-500 text-gray-950 font-semibold' : 'text-gray-400 hover:text-white'}`}
                 >
-                  Note Card
+                  {t('adminWb.noteCard')}
                 </button>
               </div>
               <div className="inline-flex rounded-lg border border-gray-700 bg-gray-950 p-0.5 text-xs">
@@ -634,14 +638,14 @@ export default function AdminWelcomeBackPage() {
                   onClick={() => setPreviewFormat('landscape')}
                   className={`rounded-md px-2.5 py-1 ${previewFormat === 'landscape' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
                 >
-                  16:9 DM
+                  {t('adminWb.format16x9')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewFormat('square')}
                   className={`rounded-md px-2.5 py-1 ${previewFormat === 'square' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}
                 >
-                  1:1 Square
+                  {t('adminWb.formatSquare')}
                 </button>
               </div>
             </div>
@@ -662,46 +666,46 @@ export default function AdminWelcomeBackPage() {
                     downloadPngFor(selectedInvite, previewStyle, previewFormat, editNote.trim() || null, editOrg.trim() || null)
                   }
                 >
-                  Download PNG
+                  {t('adminWb.downloadPng')}
                 </PrimaryButton>
                 <button
                   type="button"
-                  onClick={() => copyText(selectedInvite.redeemUrl, 'personal link')}
+                  onClick={() => copyText(selectedInvite.redeemUrl, t('adminWb.personalLink'))}
                   className="rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 hover:border-gray-500"
                 >
-                  Copy Redeem Link
+                  {t('adminWb.copyRedeemLink')}
                 </button>
                 <button
                   type="button"
-                  onClick={() => copyText(dmMessageFor(selectedInvite), 'DM message')}
+                  onClick={() => copyText(dmMessageFor(selectedInvite), t('adminWb.dmMessage'))}
                   className="rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 hover:border-gray-500"
                 >
-                  Copy DM Text
+                  {t('adminWb.copyDmText')}
                 </button>
               </div>
 
               {/* Inline quick-edit for the selected card */}
               <div className="grid gap-3 border-t border-gray-800 pt-3 sm:grid-cols-3">
                 <div>
-                  <label htmlFor="wb-edit-org" className="mb-1 block text-xs text-gray-400">Company / Handle</label>
+                  <label htmlFor="wb-edit-org" className="mb-1 block text-xs text-gray-400">{t('adminWb.companyHandle')}</label>
                   <input
                     id="wb-edit-org"
                     type="text"
                     value={editOrg}
                     onChange={(e) => setEditOrg(e.target.value)}
-                    placeholder="Optional"
+                    placeholder={t('adminWb.optional')}
                     className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label htmlFor="wb-edit-note" className="mb-1 block text-xs text-gray-400">Personal Note (live preview)</label>
+                  <label htmlFor="wb-edit-note" className="mb-1 block text-xs text-gray-400">{t('adminWb.personalNoteLive')}</label>
                   <div className="flex gap-2">
                     <input
                       id="wb-edit-note"
                       type="text"
                       value={editNote}
                       onChange={(e) => setEditNote(e.target.value)}
-                      placeholder="Custom personal note for this card & page…"
+                      placeholder={t('adminWb.personalNoteEditPlaceholder')}
                       className="flex-1 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white"
                     />
                     <button
@@ -710,7 +714,7 @@ export default function AdminWelcomeBackPage() {
                       onClick={handleSaveSelectedEdits}
                       className="rounded-lg border border-violet-500/50 bg-violet-600/20 px-3 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-600/35 disabled:opacity-50"
                     >
-                      {savingEdit ? 'Saving…' : 'Save'}
+                      {savingEdit ? t('adminAds.saving') : t('adminErr.save')}
                     </button>
                   </div>
                 </div>
@@ -718,7 +722,7 @@ export default function AdminWelcomeBackPage() {
             </>
           ) : (
             <div className="flex h-64 items-center justify-center rounded-xl border border-dashed border-gray-800 text-sm text-gray-500">
-              Create your first recipient on the left to preview &amp; download their personalized card.
+              {t('adminWb.emptyStudio')}
             </div>
           )}
         </section>
@@ -728,24 +732,24 @@ export default function AdminWelcomeBackPage() {
       <section className="rounded-xl border border-gray-800 bg-gray-900/90 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Tabs
-            label="Filter invites"
+            label={t('adminWb.filterInvitesAria')}
             value={filter}
             onChange={setFilter}
             items={[
-              { id: 'all', label: 'All', count: data?.totals.total ?? 0 },
-              { id: 'active', label: 'Pending', count: data?.totals.active ?? 0 },
-              { id: 'redeemed', label: 'Redeemed', count: data?.totals.redeemed ?? 0 },
-              { id: 'summit', label: 'Summit RSVP', count: (data?.totals.summitInPerson ?? 0) + (data?.totals.summitOnline ?? 0) },
-              { id: 'travel', label: '$500 Travel', count: data?.totals.travelRequested ?? 0 },
-              { id: 'revoked', label: 'Revoked', count: data?.totals.revoked ?? 0 },
+              { id: 'all', label: t('adminWb.filterAll'), count: data?.totals.total ?? 0 },
+              { id: 'active', label: t('adminWb.filterPending'), count: data?.totals.active ?? 0 },
+              { id: 'redeemed', label: t('adminWb.kpiRedeemed'), count: data?.totals.redeemed ?? 0 },
+              { id: 'summit', label: t('adminWb.filterSummit'), count: (data?.totals.summitInPerson ?? 0) + (data?.totals.summitOnline ?? 0) },
+              { id: 'travel', label: t('adminWb.filterTravel'), count: data?.totals.travelRequested ?? 0 },
+              { id: 'revoked', label: t('adminWb.filterRevoked'), count: data?.totals.revoked ?? 0 },
             ]}
           />
           <input
             type="search"
-            aria-label="Search invites by name, org, or code"
+            aria-label={t('adminWb.searchAria')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, org, code…"
+            placeholder={t('adminWb.searchPlaceholder')}
             className="w-60 rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-sm text-white"
           />
         </div>
@@ -753,18 +757,18 @@ export default function AdminWelcomeBackPage() {
         {!data ? (
           <Skeleton rows={4} className="h-12" />
         ) : filteredInvites.length === 0 ? (
-          <p className="py-8 text-center text-sm text-gray-500">No invites match this filter.</p>
+          <p className="py-8 text-center text-sm text-gray-500">{t('adminWb.noMatches')}</p>
         ) : (
-          <TableScroll label="Welcome Back invites">
+          <TableScroll label={t('adminWb.tableAria')}>
             <table className="w-full text-left text-sm">
               <thead className="border-b border-gray-800 text-xs uppercase text-gray-400">
                 <tr>
-                  <th className="py-2.5 pr-4">Recipient</th>
-                  <th className="py-2.5 pr-4">Code</th>
-                  <th className="py-2.5 pr-4">Status</th>
-                  <th className="py-2.5 pr-4">Summit VIP</th>
-                  <th className="py-2.5 pr-4">Travel</th>
-                  <th className="py-2.5 text-right">Actions</th>
+                  <th className="py-2.5 pr-4">{t('adminWb.colRecipient')}</th>
+                  <th className="py-2.5 pr-4">{t('adminWb.colCode')}</th>
+                  <th className="py-2.5 pr-4">{t('admin.status')}</th>
+                  <th className="py-2.5 pr-4">{t('adminWb.colSummitVip')}</th>
+                  <th className="py-2.5 pr-4">{t('adminWb.colTravel')}</th>
+                  <th className="py-2.5 text-right">{t('admin.actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/70">
@@ -811,17 +815,17 @@ export default function AdminWelcomeBackPage() {
                       </td>
                       <td className="py-3 pr-4 text-xs text-gray-300">
                         {inv.summitRsvpStatus === 'in_person'
-                          ? `In person (${inv.summitPartySize ?? 1})`
+                          ? t('adminWb.inPersonParty', { size: inv.summitPartySize ?? 1 })
                           : inv.summitRsvpStatus === 'online'
-                            ? 'Online'
+                            ? t('admin.summitOnline')
                             : inv.summitRsvpStatus === 'declined'
-                              ? 'Declined'
+                              ? t('adminWb.declined')
                               : '—'}
                       </td>
                       <td className="py-3 pr-4 text-xs">
                         {inv.travelReimbursementRequested ? (
                           <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-300">
-                            Requested (${inv.travelReimbursementUsd})
+                            {t('adminWb.requestedUsd', { amount: inv.travelReimbursementUsd })}
                           </span>
                         ) : (
                           <span className="text-gray-500">—</span>
@@ -838,10 +842,10 @@ export default function AdminWelcomeBackPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => copyText(inv.redeemUrl, `link for ${inv.recipientName}`)}
+                            onClick={() => copyText(inv.redeemUrl, t('adminWb.linkFor', { name: inv.recipientName }))}
                             className="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200 hover:border-gray-500"
                           >
-                            Link
+                            {t('adminWb.linkBtn')}
                           </button>
                           {inv.status !== 'redeemed' && (
                             <button
@@ -850,7 +854,7 @@ export default function AdminWelcomeBackPage() {
                               onClick={() => handleToggleRevoke(inv)}
                               className="rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-300 hover:border-gray-500"
                             >
-                              {inv.revokedAt ? 'Restore' : 'Revoke'}
+                              {inv.revokedAt ? t('admin.modRestore') : t('adminWb.revoke')}
                             </button>
                           )}
                           {inv.status !== 'redeemed' && (
@@ -860,7 +864,7 @@ export default function AdminWelcomeBackPage() {
                               onClick={() => setDeleteTarget(inv)}
                               className="rounded border border-red-900/70 bg-red-950/30 px-2 py-1 text-xs text-red-300 hover:border-red-700"
                             >
-                              Delete
+                              {t('admin.delete')}
                             </button>
                           )}
                         </div>
@@ -876,13 +880,13 @@ export default function AdminWelcomeBackPage() {
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="Delete invite?"
+        title={t('adminWb.deleteTitle')}
         message={
           deleteTarget
-            ? `Permanently delete ${deleteTarget.recipientName}’s unredeemed invite (${deleteTarget.code})?`
+            ? t('adminWb.deleteMessage', { name: deleteTarget.recipientName, code: deleteTarget.code })
             : ''
         }
-        confirmLabel="Delete invite"
+        confirmLabel={t('adminWb.deleteConfirm')}
         danger
         onConfirm={handleConfirmDelete}
         onClose={() => setDeleteTarget(null)}

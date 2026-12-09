@@ -1,6 +1,7 @@
 import { AUTH_EN_MESSAGES } from './auth'
 import { COMMUNITY_PUBLIC_EN_MESSAGES } from './community-public'
 import { DASHBOARD_ADMIN_EN_MESSAGES } from './dashboard-admin'
+import { DASHBOARD_ADMIN_PAGES_EN_MESSAGES } from './dashboard-admin-pages'
 import { DASHBOARD_ANALYTICS_EN_MESSAGES } from './dashboard-analytics'
 import { DASHBOARD_ASSISTANT_EN_MESSAGES } from './dashboard-assistant'
 import { DASHBOARD_BEATS_EN_MESSAGES } from './dashboard-beats'
@@ -52,6 +53,7 @@ export const EXTENDED_EN_MESSAGES = {
   ...DASHBOARD_CONTRACTS_EN_MESSAGES,
   ...DASHBOARD_SETTINGS_EN_MESSAGES,
   ...DASHBOARD_ADMIN_EN_MESSAGES,
+  ...DASHBOARD_ADMIN_PAGES_EN_MESSAGES,
 } as const
 
 export type ExtendedMessageKey = keyof typeof EXTENDED_EN_MESSAGES

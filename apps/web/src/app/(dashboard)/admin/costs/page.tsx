@@ -27,6 +27,7 @@ import {
   TableScroll,
   tableHeadBand,
 } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 interface EntryFormState {
   id: string | null
@@ -71,8 +72,8 @@ function formFromEntry(entry: AdminCostEntryView): EntryFormState {
   }
 }
 
-function shortAddress(addr: string | null): string {
-  if (!addr) return 'Not configured'
+function shortAddress(addr: string | null, notConfigured: string): string {
+  if (!addr) return notConfigured
   if (addr.length <= 14) return addr
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`
 }
@@ -80,6 +81,7 @@ function shortAddress(addr: string | null): string {
 export default function AdminCostsPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const thisMonth = currentMonthStr()
   const [month, setMonth] = useState(thisMonth)
   const [report, setReport] = useState<AdminMonthlyCostsReport | null>(null)
@@ -104,12 +106,12 @@ export default function AdminCostsPage() {
       const data = await api.getAdminCosts(targetMonth, live)
       setReport(data)
     } catch (err) {
-      setError((err as Error).message || 'Failed to load monthly costs report.')
+      setError((err as Error).message || t('adminCost.loadErr'))
     } finally {
       setLoading(false)
       setSyncingLive(false)
     }
-  }, [api])
+  }, [api, t])
 
   useEffect(() => {
     if (user?.role !== 'admin') return
@@ -119,7 +121,7 @@ export default function AdminCostsPage() {
   if (user?.role !== 'admin') {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-gray-400">Access denied. Admin role required.</p>
+        <p className="text-gray-400">{t('admin.accessDenied')}</p>
       </div>
     )
   }
@@ -175,7 +177,7 @@ export default function AdminCostsPage() {
       setDialogOpen(false)
       await loadReport(month, Boolean(report?.live))
     } catch (err) {
-      setFormError((err as Error).message || 'Could not save cost entry.')
+      setFormError((err as Error).message || t('adminCost.saveErr'))
     } finally {
       setSaving(false)
     }
@@ -188,7 +190,7 @@ export default function AdminCostsPage() {
       await api.updateAdminCostEntry(entry.id, { active: !entry.active })
       await loadReport(month, Boolean(report?.live))
     } catch (err) {
-      setError((err as Error).message || 'Could not update cost entry.')
+      setError((err as Error).message || t('adminCost.updateErr'))
     } finally {
       setBusyId(null)
     }
@@ -201,7 +203,7 @@ export default function AdminCostsPage() {
       await api.deleteAdminCostEntry(entry.id)
       await loadReport(month, Boolean(report?.live))
     } catch (err) {
-      setError((err as Error).message || 'Could not delete cost entry.')
+      setError((err as Error).message || t('adminCost.deleteErr'))
     } finally {
       setBusyId(null)
     }
@@ -213,7 +215,7 @@ export default function AdminCostsPage() {
     try {
       await api.exportAdminCostsCsv(month)
     } catch (err) {
-      setError((err as Error).message || 'Could not export CSV.')
+      setError((err as Error).message || t('adminCost.exportErr'))
     } finally {
       setExporting(false)
     }
@@ -236,9 +238,9 @@ export default function AdminCostsPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Monthly Costs']}
-        title="Monthly Costs & P&L"
-        subtitle="All-in Virvi project spend: auto-tracked AI, payment fees, R2 storage, vendor bills, and revenue."
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkCosts')]}
+        title={t('adminCost.title')}
+        subtitle={t('adminCost.subtitle')}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center rounded-md border border-gray-800 bg-gray-900 p-0.5">
@@ -246,11 +248,11 @@ export default function AdminCostsPage() {
                 type="button"
                 onClick={() => setMonth((m) => shiftMonthStr(m, -1))}
                 className="rounded px-2.5 py-1.5 text-xs text-gray-300 hover:bg-gray-800 hover:text-white"
-                aria-label="Previous month"
+                aria-label={t('adminCost.prevMonthAria')}
               >
-                ← Prev
+                {t('adminCost.prevBtn')}
               </button>
-              <label className="sr-only" htmlFor="admin-costs-month">Selected month</label>
+              <label className="sr-only" htmlFor="admin-costs-month">{t('adminCost.selectedMonthAria')}</label>
               <input
                 id="admin-costs-month"
                 type="month"
@@ -264,9 +266,9 @@ export default function AdminCostsPage() {
                 type="button"
                 onClick={() => setMonth((m) => shiftMonthStr(m, 1))}
                 className="rounded px-2.5 py-1.5 text-xs text-gray-300 hover:bg-gray-800 hover:text-white"
-                aria-label="Next month"
+                aria-label={t('adminCost.nextMonthAria')}
               >
-                Next →
+                {t('adminCost.nextBtn')}
               </button>
             </div>
             {month !== thisMonth && (
@@ -275,7 +277,7 @@ export default function AdminCostsPage() {
                 onClick={() => setMonth(thisMonth)}
                 className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-xs text-gray-300 hover:border-gray-700 hover:text-white"
               >
-                This month
+                {t('adminCost.thisMonth')}
               </button>
             )}
             <button
@@ -284,7 +286,7 @@ export default function AdminCostsPage() {
               disabled={syncingLive || loading}
               className="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-200 hover:border-cyan-400 disabled:opacity-50"
             >
-              {syncingLive ? 'Syncing live…' : 'Sync Live Bills'}
+              {syncingLive ? t('adminCost.syncingLive') : t('adminCost.syncLiveBills')}
             </button>
             <button
               type="button"
@@ -292,7 +294,7 @@ export default function AdminCostsPage() {
               disabled={exporting || loading}
               className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-xs text-gray-200 hover:border-gray-700 disabled:opacity-50"
             >
-              {exporting ? 'Exporting…' : 'Export CSV'}
+              {exporting ? t('adminCost.exporting') : t('admin.exportCsv')}
             </button>
           </div>
         }
@@ -311,29 +313,27 @@ export default function AdminCostsPage() {
           {/* Top KPI Summary Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <p className="text-xs uppercase tracking-wider text-gray-400">Total Monthly Spend</p>
+              <p className="text-xs uppercase tracking-wider text-gray-400">{t('adminCost.kpiSpend')}</p>
               <p className="mt-1.5 text-2xl font-semibold font-mono text-white">
                 {formatUsd(summary.totalCostCents)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                AI {formatUsd(summary.variableAiCents)} · Bills {formatUsd(summary.vendorLedgerCents)} · Fees/R2{' '}
-                {formatUsd(summary.paymentFeesCents + summary.r2EstimatedCents)}
+                {t('adminCost.kpiSpendDetail', { ai: formatUsd(summary.variableAiCents), bills: formatUsd(summary.vendorLedgerCents), fees: formatUsd(summary.paymentFeesCents + summary.r2EstimatedCents) })}
               </p>
             </div>
 
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <p className="text-xs uppercase tracking-wider text-gray-400">Total Revenue</p>
+              <p className="text-xs uppercase tracking-wider text-gray-400">{t('adminCost.kpiRevenue')}</p>
               <p className="mt-1.5 text-2xl font-semibold font-mono text-white">
                 {formatUsd(summary.totalRevenueCents)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Studio {formatUsd(summary.studioRevenueCents)} · BEAT {formatUsd(summary.beatRevenueCents)} · MRR{' '}
-                {formatUsd(summary.subscriptionMrrCents)}
+                {t('adminCost.kpiRevenueDetail', { studio: formatUsd(summary.studioRevenueCents), beat: formatUsd(summary.beatRevenueCents), mrr: formatUsd(summary.subscriptionMrrCents) })}
               </p>
             </div>
 
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <p className="text-xs uppercase tracking-wider text-gray-400">Net P&amp;L ({report.month})</p>
+              <p className="text-xs uppercase tracking-wider text-gray-400">{t('adminCost.kpiNet', { month: report.month })}</p>
               <p
                 className={`mt-1.5 text-2xl font-semibold font-mono ${
                   summary.netCents >= 0 ? 'text-emerald-400' : 'text-red-400'
@@ -342,27 +342,27 @@ export default function AdminCostsPage() {
                 {formatSignedUsd(summary.netCents)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                {summary.netCents >= 0 ? 'Net positive for month' : 'Net burn for month'}
+                {summary.netCents >= 0 ? t('adminCost.netPositive') : t('adminCost.netBurn')}
               </p>
             </div>
 
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <p className="text-xs uppercase tracking-wider text-gray-400">Variable AI Spend</p>
+              <p className="text-xs uppercase tracking-wider text-gray-400">{t('adminCost.kpiAi')}</p>
               <p className="mt-1.5 text-2xl font-semibold font-mono text-white">
                 {formatUsd(summary.variableAiCents)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                {summary.studioPrompts.toLocaleString()} Studio prompts · {summary.assistantMessages.toLocaleString()} AI msgs
+                {t('adminCost.kpiAiDetail', { prompts: summary.studioPrompts.toLocaleString(), msgs: summary.assistantMessages.toLocaleString() })}
               </p>
             </div>
 
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <p className="text-xs uppercase tracking-wider text-gray-400">Fixed &amp; Vendor Bills</p>
+              <p className="text-xs uppercase tracking-wider text-gray-400">{t('adminCost.kpiBills')}</p>
               <p className="mt-1.5 text-2xl font-semibold font-mono text-white">
                 {formatUsd(summary.vendorLedgerCents)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                {activeLedgerCount} active {activeLedgerCount === 1 ? 'entry' : 'entries'} in {report.month}
+                {activeLedgerCount === 1 ? t('adminCost.kpiBillsOne', { count: activeLedgerCount, month: report.month }) : t('adminCost.kpiBillsMany', { count: activeLedgerCount, month: report.month })}
               </p>
             </div>
           </div>
@@ -372,8 +372,8 @@ export default function AdminCostsPage() {
             <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold text-white">Spend by Category</h2>
-                  <p className="text-xs text-gray-400">Combines auto-tracked platform usage with your vendor ledger.</p>
+                  <h2 className="text-base font-semibold text-white">{t('adminCost.spendByCat')}</h2>
+                  <p className="text-xs text-gray-400">{t('adminCost.spendByCatDesc')}</p>
                 </div>
                 <span className="font-mono text-xs text-gray-400">{report.month}</span>
               </div>
@@ -398,8 +398,8 @@ export default function AdminCostsPage() {
                       </div>
                       {(cat.autoCents > 0 || cat.ledgerCents > 0) && (
                         <div className="flex items-center justify-between text-[11px] text-gray-500">
-                          <span>Auto: {formatUsd(cat.autoCents)}</span>
-                          <span>Ledger: {formatUsd(cat.ledgerCents)}</span>
+                          <span>{t('adminCost.autoPrefix', { amount: formatUsd(cat.autoCents) })}</span>
+                          <span>{t('adminCost.ledgerPrefix', { amount: formatUsd(cat.ledgerCents) })}</span>
                         </div>
                       )}
                     </div>
@@ -411,20 +411,20 @@ export default function AdminCostsPage() {
             <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold text-white">6-Month Burn &amp; Revenue Trend</h2>
-                  <p className="text-xs text-gray-400">Click any month row to inspect its detailed breakdown.</p>
+                  <h2 className="text-base font-semibold text-white">{t('adminCost.trendHeading')}</h2>
+                  <p className="text-xs text-gray-400">{t('adminCost.trendDesc')}</p>
                 </div>
               </div>
-              <TableScroll label="6-month spend and revenue trend">
+              <TableScroll label={t('adminCost.trendAria')}>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className={tableHeadBand}>
-                      <th className="py-2 pr-3">Month</th>
-                      <th className="py-2 px-2 text-right">AI</th>
-                      <th className="py-2 px-2 text-right">Bills</th>
-                      <th className="py-2 px-2 text-right">Total Cost</th>
-                      <th className="py-2 px-2 text-right">Revenue</th>
-                      <th className="py-2 pl-2 text-right">Net P&amp;L</th>
+                      <th className="py-2 pr-3">{t('adminCost.colMonth')}</th>
+                      <th className="py-2 px-2 text-right">{t('adminCost.colAi')}</th>
+                      <th className="py-2 px-2 text-right">{t('adminCost.colBills')}</th>
+                      <th className="py-2 px-2 text-right">{t('adminCost.colTotalCost')}</th>
+                      <th className="py-2 px-2 text-right">{t('adminCost.colRevenue')}</th>
+                      <th className="py-2 pl-2 text-right">{t('adminCost.colNetPl')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/70">
@@ -474,16 +474,16 @@ export default function AdminCostsPage() {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
               <div>
-                <h2 className="text-base font-semibold text-white">Auto-Tracked Platform Costs</h2>
-                <p className="text-xs text-gray-400">Calculated directly from Virvi&apos;s production database tables.</p>
+                <h2 className="text-base font-semibold text-white">{t('adminCost.autoHeading')}</h2>
+                <p className="text-xs text-gray-400">{t('adminCost.autoDesc')}</p>
               </div>
-              <TableScroll label="Auto-tracked platform costs">
+              <TableScroll label={t('adminCost.autoAria')}>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className={tableHeadBand}>
-                      <th className="py-2 pr-3">Cost Item</th>
-                      <th className="py-2 px-2">Vendor</th>
-                      <th className="py-2 pl-2 text-right">Amount</th>
+                      <th className="py-2 pr-3">{t('adminCost.colCostItem')}</th>
+                      <th className="py-2 px-2">{t('adminCost.colVendor')}</th>
+                      <th className="py-2 pl-2 text-right">{t('adminCost.colAmount')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/70">
@@ -505,7 +505,7 @@ export default function AdminCostsPage() {
 
               <div className="grid grid-cols-1 gap-3 border-t border-gray-800 pt-4 sm:grid-cols-2">
                 <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3">
-                  <p className="text-xs text-gray-400">Studio AI Gross Margin</p>
+                  <p className="text-xs text-gray-400">{t('adminCost.studioMargin')}</p>
                   <p
                     className={`mt-1 font-mono text-base font-semibold ${
                       report.unitEconomics.studioMarginCents >= 0 ? 'text-emerald-400' : 'text-red-400'
@@ -514,11 +514,11 @@ export default function AdminCostsPage() {
                     {formatSignedUsd(report.unitEconomics.studioMarginCents)}
                   </p>
                   <p className="mt-0.5 text-[11px] text-gray-500">
-                    Studio rev {formatUsd(summary.studioRevenueCents)} − AI {formatUsd(summary.studioPaidAiCents + summary.studioTrialAiCents)}
+                    {t('adminCost.studioMarginDetail', { rev: formatUsd(summary.studioRevenueCents), ai: formatUsd(summary.studioPaidAiCents + summary.studioTrialAiCents) })}
                   </p>
                 </div>
                 <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3">
-                  <p className="text-xs text-gray-400">Assistant AI vs Subscription MRR</p>
+                  <p className="text-xs text-gray-400">{t('adminCost.assistantVsMrr')}</p>
                   <p
                     className={`mt-1 font-mono text-base font-semibold ${
                       report.unitEconomics.assistantVsMrrCents >= 0 ? 'text-emerald-400' : 'text-red-400'
@@ -527,11 +527,9 @@ export default function AdminCostsPage() {
                     {formatSignedUsd(report.unitEconomics.assistantVsMrrCents)}
                   </p>
                   <p className="mt-0.5 text-[11px] text-gray-500">
-                    {summary.activePaidSubscriptions} paid {summary.activePaidSubscriptions === 1 ? 'sub' : 'subs'} (
-                    {Object.entries(summary.subscriptionsByTier)
-                      .map(([k, v]) => `${tierName(k)}: ${v}`)
-                      .join(', ') || 'none — excludes admins & comps'}
-                    )
+                    {summary.activePaidSubscriptions === 1
+                      ? t('adminCost.paidSubsOne', { count: summary.activePaidSubscriptions, tiers: Object.entries(summary.subscriptionsByTier).map(([k, v]) => `${tierName(k)}: ${v}`).join(', ') || t('adminCost.noSubsNote') })
+                      : t('adminCost.paidSubsMany', { count: summary.activePaidSubscriptions, tiers: Object.entries(summary.subscriptionsByTier).map(([k, v]) => `${tierName(k)}: ${v}`).join(', ') || t('adminCost.noSubsNote') })}
                   </p>
                 </div>
               </div>
@@ -540,8 +538,8 @@ export default function AdminCostsPage() {
             <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold text-white">Infrastructure Footprint &amp; Live Bills</h2>
-                  <p className="text-xs text-gray-400">Live usage drivers plus on-demand Stripe, Railway &amp; gas checks.</p>
+                  <h2 className="text-base font-semibold text-white">{t('adminCost.infraHeading')}</h2>
+                  <p className="text-xs text-gray-400">{t('adminCost.infraDesc')}</p>
                 </div>
                 <button
                   type="button"
@@ -549,47 +547,47 @@ export default function AdminCostsPage() {
                   disabled={syncingLive}
                   className="rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1 text-xs text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  {syncingLive ? 'Syncing…' : report.live ? 'Refresh Live' : 'Pull Live Data'}
+                  {syncingLive ? t('adminCost.syncing') : report.live ? t('adminCost.refreshLive') : t('adminCost.pullLive')}
                 </button>
               </div>
 
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3">
-                  <p className="text-[11px] uppercase tracking-wider text-gray-500">R2 Storage</p>
+                  <p className="text-[11px] uppercase tracking-wider text-gray-500">{t('adminCost.r2Storage')}</p>
                   <p className="mt-1 font-mono text-base font-semibold text-white">
                     {report.footprint.r2StorageGb.toFixed(2)} GB
                   </p>
-                  <p className="text-[11px] text-gray-500">~{formatUsd(report.footprint.r2EstimatedMonthlyCents)}/mo</p>
+                  <p className="text-[11px] text-gray-500">{t('adminCost.perMo', { amount: formatUsd(report.footprint.r2EstimatedMonthlyCents) })}</p>
                 </div>
                 <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3">
-                  <p className="text-[11px] uppercase tracking-wider text-gray-500">Running Worlds</p>
+                  <p className="text-[11px] uppercase tracking-wider text-gray-500">{t('adminCost.runningWorlds')}</p>
                   <p className="mt-1 font-mono text-base font-semibold text-white">
                     {report.footprint.runningHyperfyWorlds}
                   </p>
-                  <p className="text-[11px] text-gray-500">Active Hyperfy</p>
+                  <p className="text-[11px] text-gray-500">{t('adminCost.activeHyperfy')}</p>
                 </div>
                 <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3">
-                  <p className="text-[11px] uppercase tracking-wider text-gray-500">Streaming</p>
+                  <p className="text-[11px] uppercase tracking-wider text-gray-500">{t('adminCost.streaming')}</p>
                   <p className="mt-1 font-mono text-base font-semibold text-white">
                     {report.footprint.streamingHours.toFixed(1)}h
                   </p>
-                  <p className="text-[11px] text-gray-500">{report.footprint.streamingSessionsCount} sessions</p>
+                  <p className="text-[11px] text-gray-500">{t('adminCost.sessionsCount', { count: report.footprint.streamingSessionsCount })}</p>
                 </div>
               </div>
 
               {!report.live ? (
                 <div className="rounded-md border border-dashed border-gray-800 bg-gray-950/40 p-4 text-xs text-gray-400">
-                  Click <strong className="text-gray-200">Sync Live Bills</strong> to fetch exact Stripe processing fees for{' '}
-                  <span className="font-mono text-gray-200">{report.month}</span>, Railway&apos;s current monthly usage estimate (if{' '}
-                  <span className="font-mono">RAILWAY_API_TOKEN</span> is configured), and Polygon/Base relayer gas balances.
+                  {t('adminCost.syncHintBefore')}<strong className="text-gray-200">{t('adminCost.syncLiveBills')}</strong>{t('adminCost.syncHintMid1')}
+                  <span className="font-mono text-gray-200">{report.month}</span>{t('adminCost.syncHintMid2')}
+                  <span className="font-mono">RAILWAY_API_TOKEN</span>{t('adminCost.syncHintAfter')}
                 </div>
               ) : (
                 <div className="space-y-3">
                   <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-white">Stripe Balance ({report.month})</span>
+                      <span className="font-medium text-white">{t('adminCost.stripeBalance', { month: report.month })}</span>
                       <Badge tone={report.live.stripe.configured ? 'success' : 'neutral'}>
-                        {report.live.stripe.configured ? 'Connected' : 'Not configured'}
+                        {report.live.stripe.configured ? t('adminCost.connected') : t('adminCost.notConfigured')}
                       </Badge>
                     </div>
                     {report.live.stripe.error ? (
@@ -597,24 +595,24 @@ export default function AdminCostsPage() {
                     ) : report.live.stripe.configured ? (
                       <div className="mt-2 grid grid-cols-2 gap-2 text-gray-300 sm:grid-cols-4">
                         <div>
-                          <span className="text-gray-500">Gross:</span>{' '}
+                          <span className="text-gray-500">{t('adminCost.gross')}</span>{' '}
                           <span className="font-mono">{formatUsd(report.live.stripe.grossCents ?? 0)}</span>
                         </div>
                         <div>
-                          <span className="text-gray-500">Fees:</span>{' '}
+                          <span className="text-gray-500">{t('adminCost.fees')}</span>{' '}
                           <span className="font-mono text-amber-300">{formatUsd(report.live.stripe.feesCents ?? 0)}</span>
                         </div>
                         <div>
-                          <span className="text-gray-500">Refunds:</span>{' '}
+                          <span className="text-gray-500">{t('adminCost.refunds')}</span>{' '}
                           <span className="font-mono">{formatUsd(report.live.stripe.refundsCents ?? 0)}</span>
                         </div>
                         <div>
-                          <span className="text-gray-500">Net:</span>{' '}
+                          <span className="text-gray-500">{t('adminCost.net')}</span>{' '}
                           <span className="font-mono text-emerald-400">{formatUsd(report.live.stripe.netCents ?? 0)}</span>
                         </div>
                       </div>
                     ) : (
-                      <p className="mt-1 text-gray-500">Set STRIPE_SECRET_KEY on the server to pull exact Stripe fees.</p>
+                      <p className="mt-1 text-gray-500">{t('adminCost.stripeSecretHint')}</p>
                     )}
                   </div>
 
@@ -624,34 +622,34 @@ export default function AdminCostsPage() {
                         Railway{report.live.railway.projectName ? ` (${report.live.railway.projectName})` : ''}
                       </span>
                       <Badge tone={report.live.railway.configured ? 'info' : 'neutral'}>
-                        {report.live.railway.configured ? 'Connected' : 'Optional'}
+                        {report.live.railway.configured ? t('adminCost.connected') : t('adminCost.optional')}
                       </Badge>
                     </div>
                     {report.live.railway.error ? (
                       <p className="mt-1 text-red-400">{report.live.railway.error}</p>
                     ) : report.live.railway.configured ? (
                       <p className="mt-1 text-gray-300">
-                        Estimated current cycle:{' '}
+                        {t('adminCost.railwayEst')}{' '}
                         <span className="font-mono font-semibold text-white">
                           {formatUsd(report.live.railway.estimatedMonthlyCents ?? 0)}
                         </span>
                       </p>
                     ) : (
                       <p className="mt-1 text-gray-500">
-                        Set <span className="font-mono">RAILWAY_API_TOKEN</span> &amp;{' '}
-                        <span className="font-mono">RAILWAY_PROJECT_ID</span> to auto-sync live Railway estimates.
+                        {t('adminCost.railwayTokenHintBefore')}<span className="font-mono">RAILWAY_API_TOKEN</span> &amp;{' '}
+                        <span className="font-mono">RAILWAY_PROJECT_ID</span>{t('adminCost.railwayTokenHintAfter')}
                       </p>
                     )}
                   </div>
 
                   <div className="rounded-md border border-gray-800 bg-gray-950/60 p-3 text-xs">
-                    <p className="font-medium text-white">Relayer Gas Wallets</p>
+                    <p className="font-medium text-white">{t('adminCost.relayerGas')}</p>
                     <div className="mt-2 space-y-1.5">
                       {report.live.relayerWallets.map((w) => (
                         <div key={w.chain} className="flex items-center justify-between gap-2">
                           <span className="capitalize text-gray-300">
                             {w.chain}{' '}
-                            <span className="font-mono text-[11px] text-gray-500">({shortAddress(w.address)})</span>
+                            <span className="font-mono text-[11px] text-gray-500">({shortAddress(w.address, t('adminCost.notConfigured'))})</span>
                           </span>
                           <span className="inline-flex items-center gap-2 font-mono">
                             {w.error ? (
@@ -659,10 +657,10 @@ export default function AdminCostsPage() {
                             ) : w.balanceFormatted ? (
                               <>
                                 <span className="text-white">{w.balanceFormatted}</span>
-                                {w.lowBalance && <Badge tone="warning">Low gas</Badge>}
+                                {w.lowBalance && <Badge tone="warning">{t('adminCost.lowGas')}</Badge>}
                               </>
                             ) : (
-                              <span className="text-gray-500">Not configured</span>
+                              <span className="text-gray-500">{t('adminCost.notConfigured')}</span>
                             )}
                           </span>
                         </div>
@@ -678,9 +676,9 @@ export default function AdminCostsPage() {
           <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">Top AI Spenders ({report.month})</h2>
+                <h2 className="text-base font-semibold text-white">{t('adminCost.topAiHeading', { month: report.month })}</h2>
                 <p className="text-xs text-gray-400">
-                  Highest-cost signed-in accounts across Design Studio + Virvi Assistant, alongside their Studio revenue for the month.
+                  {t('adminCost.topAiDesc')}
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-xs text-gray-300">
@@ -689,7 +687,7 @@ export default function AdminCostsPage() {
                   checked={hideAdminAi}
                   onChange={(e) => setHideAdminAi(e.target.checked)}
                 />
-                Exclude admins
+                {t('adminCost.excludeAdmins')}
               </label>
             </div>
 
@@ -702,22 +700,22 @@ export default function AdminCostsPage() {
                 return (
                   <div className="rounded-md border border-dashed border-gray-800 px-6 py-8 text-center text-sm text-gray-400">
                     {allSpenders.length > 0 && hideAdminAi
-                      ? `All recorded account AI spend in ${report.month} came from admin accounts.`
-                      : `No signed-in account AI usage recorded in ${report.month}.`}
+                      ? t('adminCost.allAdminSpend', { month: report.month })
+                      : t('adminCost.noAiUsage', { month: report.month })}
                   </div>
                 )
               }
               return (
-                <TableScroll label="Top AI spenders by user">
+                <TableScroll label={t('adminCost.topAiAria')}>
                   <table className="w-full text-sm">
                     <thead>
                       <tr className={tableHeadBand}>
-                        <th className="py-2 pr-3">User</th>
-                        <th className="py-2 px-2 text-right">Studio AI</th>
-                        <th className="py-2 px-2 text-right">Assistant AI</th>
-                        <th className="py-2 px-2 text-right">Total AI Cost</th>
-                        <th className="py-2 px-2 text-right">Studio Paid</th>
-                        <th className="py-2 pl-2 text-right">Net Margin</th>
+                        <th className="py-2 pr-3">{t('adminCost.colUser')}</th>
+                        <th className="py-2 px-2 text-right">{t('adminCost.colStudioAi')}</th>
+                        <th className="py-2 px-2 text-right">{t('adminCost.colAssistantAi')}</th>
+                        <th className="py-2 px-2 text-right">{t('adminCost.colTotalAi')}</th>
+                        <th className="py-2 px-2 text-right">{t('adminCost.colStudioPaid')}</th>
+                        <th className="py-2 pl-2 text-right">{t('adminCost.colNetMargin')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-800/70">
@@ -726,10 +724,10 @@ export default function AdminCostsPage() {
                           <td className="py-2.5 pr-3">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium text-white">{u.displayName}</span>
-                              {u.role === 'admin' && <Badge tone="violet">Admin</Badge>}
+                              {u.role === 'admin' && <Badge tone="violet">{t('admin.crumbAdmin')}</Badge>}
                               {u.tier !== 'free' && (
                                 <Badge tone={u.paidViaStripe ? 'info' : 'neutral'}>
-                                  {tierName(u.tier)}{u.paidViaStripe ? '' : ' (comp)'}
+                                  {tierName(u.tier)}{u.paidViaStripe ? '' : t('adminCost.compSuffix')}
                                 </Badge>
                               )}
                             </div>
@@ -737,11 +735,11 @@ export default function AdminCostsPage() {
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono text-xs text-gray-200">
                             <div>{formatUsd(u.studioAiCents)}</div>
-                            <div className="text-[11px] text-gray-500">{u.studioPrompts.toLocaleString()} prompts</div>
+                            <div className="text-[11px] text-gray-500">{t('adminCost.promptsCount', { count: u.studioPrompts.toLocaleString() })}</div>
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono text-xs text-gray-200">
                             <div>{formatUsd(u.assistantAiCents)}</div>
-                            <div className="text-[11px] text-gray-500">{u.assistantMessages.toLocaleString()} msgs</div>
+                            <div className="text-[11px] text-gray-500">{t('adminCost.msgsCount', { count: u.assistantMessages.toLocaleString() })}</div>
                           </td>
                           <td className="py-2.5 px-2 text-right font-mono text-xs font-semibold text-amber-300">
                             {formatUsd(u.totalAiCents)}
@@ -769,20 +767,19 @@ export default function AdminCostsPage() {
           <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">Vendor, Hosting &amp; Recurring Bills Ledger</h2>
+                <h2 className="text-base font-semibold text-white">{t('adminCost.ledgerHeading')}</h2>
                 <p className="text-xs text-gray-400">
-                  Track every non-DB Virvi expense (Railway, Fly.io, Cloudflare, Resend, Apple Developer, domains, contractors).
-                  Annual bills are automatically amortized ÷12 each month.
+                  {t('adminCost.ledgerDesc')}
                 </p>
               </div>
               <PrimaryButton type="button" onClick={() => openNewModal()}>
-                + Add Expense
+                {t('adminCost.addExpenseBtn')}
               </PrimaryButton>
             </div>
 
             {/* 1-click Virvi stack presets */}
             <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-gray-800/80 bg-gray-950/50 p-3">
-              <span className="mr-1 text-xs font-medium text-gray-400">Quick-add Virvi stack:</span>
+              <span className="mr-1 text-xs font-medium text-gray-400">{t('adminCost.quickAddLabel')}</span>
               {VIRVI_COST_PRESETS.map((preset) => (
                 <button
                   key={preset.label}
@@ -797,21 +794,21 @@ export default function AdminCostsPage() {
 
             {report.entries.length === 0 ? (
               <div className="rounded-md border border-dashed border-gray-800 px-6 py-10 text-center text-sm text-gray-400">
-                No vendor or recurring bills added yet. Click any Virvi stack preset above or{' '}
-                <strong className="text-gray-200">+ Add Expense</strong> to start tracking your full monthly burn.
+                {t('adminCost.ledgerEmptyBefore')}
+                <strong className="text-gray-200">{t('adminCost.addExpenseBtn')}</strong>{t('adminCost.ledgerEmptyAfter')}
               </div>
             ) : (
-              <TableScroll label="Vendor and recurring expense ledger">
+              <TableScroll label={t('adminCost.ledgerAria')}>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className={tableHeadBand}>
-                      <th className="py-2 pr-3">Expense</th>
-                      <th className="py-2 px-2">Category</th>
-                      <th className="py-2 px-2">Cadence</th>
-                      <th className="py-2 px-2">Active Range</th>
-                      <th className="py-2 px-2 text-right">Billed</th>
+                      <th className="py-2 pr-3">{t('adminCost.colExpense')}</th>
+                      <th className="py-2 px-2">{t('adminCost.colCategory')}</th>
+                      <th className="py-2 px-2">{t('adminCost.colCadence')}</th>
+                      <th className="py-2 px-2">{t('adminCost.colActiveRange')}</th>
+                      <th className="py-2 px-2 text-right">{t('adminCost.colBilled')}</th>
                       <th className="py-2 px-2 text-right">{report.month}</th>
-                      <th className="py-2 pl-2 text-right">Actions</th>
+                      <th className="py-2 pl-2 text-right">{t('admin.actions')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/70">
@@ -825,15 +822,15 @@ export default function AdminCostsPage() {
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-medium text-white">{entry.name}</span>
                               {!entry.active ? (
-                                <Badge tone="neutral">Paused</Badge>
+                                <Badge tone="neutral">{t('adminAds.paused')}</Badge>
                               ) : entry.appliesToSelectedMonth ? (
-                                <Badge tone="success">Active</Badge>
+                                <Badge tone="success">{t('adminCost.activeBadge')}</Badge>
                               ) : (
-                                <Badge tone="neutral">Outside {report.month}</Badge>
+                                <Badge tone="neutral">{t('adminCost.outsideMonth', { month: report.month })}</Badge>
                               )}
                             </div>
                             <div className="mt-0.5 text-xs text-gray-500">
-                              {entry.vendor ? `${entry.vendor}` : 'No vendor'}
+                              {entry.vendor ? `${entry.vendor}` : t('adminCost.noVendor')}
                               {entry.notes ? ` · ${entry.notes}` : ''}
                             </div>
                           </td>
@@ -842,7 +839,7 @@ export default function AdminCostsPage() {
                           <td className="py-3 px-2 font-mono text-xs text-gray-400">
                             {entry.cadence === 'one_time'
                               ? entry.startMonth
-                              : `${entry.startMonth} → ${entry.endMonth ?? 'Ongoing'}`}
+                              : `${entry.startMonth} → ${entry.endMonth ?? t('adminCost.ongoing')}`}
                           </td>
                           <td className="py-3 px-2 text-right font-mono text-xs text-gray-300">
                             {formatUsd(entry.amountCents)}
@@ -858,7 +855,7 @@ export default function AdminCostsPage() {
                                 onClick={() => openEditModal(entry)}
                                 className="rounded bg-gray-800 px-2.5 py-1 text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                               >
-                                Edit
+                                {t('adminCost.edit')}
                               </button>
                               <button
                                 type="button"
@@ -866,16 +863,16 @@ export default function AdminCostsPage() {
                                 onClick={() => void handleToggleActive(entry)}
                                 className="rounded bg-gray-800 px-2.5 py-1 text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                               >
-                                {entry.active ? 'Pause' : 'Resume'}
+                                {entry.active ? t('adminAds.pause') : t('adminAds.resume')}
                               </button>
                               <ConfirmAction
-                                prompt={`Delete "${entry.name}"?`}
-                                confirmLabel="Delete"
+                                prompt={t('adminCost.deleteEntryPrompt', { name: entry.name })}
+                                confirmLabel={t('admin.delete')}
                                 disabled={isBusy}
                                 onConfirm={() => void handleDeleteEntry(entry)}
                                 className="rounded bg-red-500/15 px-2.5 py-1 text-red-300 hover:bg-red-500/25 disabled:opacity-50"
                               >
-                                Delete
+                                {t('admin.delete')}
                               </ConfirmAction>
                             </div>
                           </td>
@@ -894,7 +891,7 @@ export default function AdminCostsPage() {
       <Dialog
         open={dialogOpen}
         onClose={() => { if (!saving) setDialogOpen(false) }}
-        title={form.id ? 'Edit Expense' : 'Add Virvi Expense'}
+        title={form.id ? t('adminCost.editExpenseTitle') : t('adminCost.addExpenseTitle')}
         maxWidth="max-w-xl"
       >
         <form onSubmit={handleSaveEntry} className="space-y-4">
@@ -907,7 +904,7 @@ export default function AdminCostsPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-name">
-                Expense name *
+                {t('adminCost.expenseNameLabel')}
               </label>
               <input
                 id="cost-name"
@@ -917,14 +914,14 @@ export default function AdminCostsPage() {
                 maxLength={120}
                 value={form.name}
                 onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                placeholder="e.g. Railway (virvi-server + Postgres)"
+                placeholder={t('adminCost.expenseNamePlaceholder')}
                 className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
               />
             </div>
 
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-vendor">
-                Vendor
+                {t('adminCost.colVendor')}
               </label>
               <input
                 id="cost-vendor"
@@ -932,7 +929,7 @@ export default function AdminCostsPage() {
                 maxLength={80}
                 value={form.vendor}
                 onChange={(e) => setForm((f) => ({ ...f, vendor: e.target.value }))}
-                placeholder="e.g. Railway, Fly.io, Apple"
+                placeholder={t('adminCost.vendorPlaceholder')}
                 className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
               />
             </div>
@@ -941,7 +938,7 @@ export default function AdminCostsPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-category">
-                Category
+                {t('adminCost.colCategory')}
               </label>
               <select
                 id="cost-category"
@@ -959,7 +956,7 @@ export default function AdminCostsPage() {
 
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-cadence">
-                Billing cadence
+                {t('adminCost.cadenceLabel')}
               </label>
               <select
                 id="cost-cadence"
@@ -967,15 +964,15 @@ export default function AdminCostsPage() {
                 onChange={(e) => setForm((f) => ({ ...f, cadence: e.target.value as AdminCostCadence }))}
                 className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
               >
-                <option value="monthly">Monthly recurring</option>
-                <option value="annual">Annual (amortized ÷12)</option>
-                <option value="one_time">One-time (start month)</option>
+                <option value="monthly">{t('adminCost.cadenceMonthly')}</option>
+                <option value="annual">{t('adminCost.cadenceAnnual')}</option>
+                <option value="one_time">{t('adminCost.cadenceOneTime')}</option>
               </select>
             </div>
 
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-amount">
-                {form.cadence === 'annual' ? 'Annual amount (USD) *' : 'Amount (USD) *'}
+                {form.cadence === 'annual' ? t('adminCost.annualAmountLabel') : t('adminCost.amountLabel')}
               </label>
               <input
                 id="cost-amount"
@@ -992,14 +989,14 @@ export default function AdminCostsPage() {
 
           {monthlyPreviewUsd !== null && form.cadence === 'annual' && (
             <p className="text-xs text-cyan-300">
-              Counts as <span className="font-mono font-semibold">${monthlyPreviewUsd.toFixed(2)}/mo</span> across each active month.
+              {t('adminCost.annualPreviewBefore')}<span className="font-mono font-semibold">${monthlyPreviewUsd.toFixed(2)}/mo</span>{t('adminCost.annualPreviewAfter')}
             </p>
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-start-month">
-                {form.cadence === 'one_time' ? 'Month incurred *' : 'Start month *'}
+                {form.cadence === 'one_time' ? t('adminCost.monthIncurredLabel') : t('adminCost.startMonthLabel')}
               </label>
               <input
                 id="cost-start-month"
@@ -1014,7 +1011,7 @@ export default function AdminCostsPage() {
             {form.cadence !== 'one_time' && (
               <div>
                 <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-end-month">
-                  End month (blank = ongoing)
+                  {t('adminCost.endMonthLabel')}
                 </label>
                 <input
                   id="cost-end-month"
@@ -1029,7 +1026,7 @@ export default function AdminCostsPage() {
 
           <div>
             <label className="mb-1 block text-xs text-gray-400" htmlFor="cost-notes">
-              Notes
+              {t('adminCost.notesLabel')}
             </label>
             <textarea
               id="cost-notes"
@@ -1037,7 +1034,7 @@ export default function AdminCostsPage() {
               maxLength={500}
               value={form.notes}
               onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-              placeholder="Optional invoice ID, tier, or description"
+              placeholder={t('adminCost.notesPlaceholder')}
               className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
             />
           </div>
@@ -1048,7 +1045,7 @@ export default function AdminCostsPage() {
               checked={form.active}
               onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))}
             />
-            Include in monthly totals (uncheck to pause without deleting)
+            {t('adminCost.includeInTotals')}
           </label>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -1058,10 +1055,10 @@ export default function AdminCostsPage() {
               onClick={() => setDialogOpen(false)}
               className="rounded-md bg-gray-800 px-3.5 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <PrimaryButton type="submit" disabled={saving}>
-              {saving ? 'Saving…' : form.id ? 'Save Changes' : 'Add Expense'}
+              {saving ? t('adminAds.saving') : form.id ? t('adminCost.saveChanges') : t('adminCost.addExpenseSubmit')}
             </PrimaryButton>
           </div>
         </form>

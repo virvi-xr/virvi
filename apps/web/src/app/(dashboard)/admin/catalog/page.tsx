@@ -8,11 +8,13 @@ import { licenseLabel } from '@/lib/catalog'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { badgeClass, PageHeader, Skeleton, tableHeadBand, TableScroll } from '@/components/ui'
 import { countLabel } from '@/lib/format'
+import { useI18n } from '@/lib/i18n/context'
 
 /** Admin: switch catalog packs on and off. Off hides a pack from browsing and new picks; placed models stay. */
 export default function CatalogPacksPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [packs, setPacks] = useState<CatalogPack[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -35,26 +37,26 @@ export default function CatalogPacksPage() {
     }
   }
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
   const models = packs?.reduce((n, p) => n + (p.enabled ? p.modelCount : 0), 0) ?? 0
 
   return (
     <div className="mx-auto max-w-7xl space-y-4">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Catalog packs']}
-        title="Catalog packs"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkCatalog')]}
+        title={t('admin.linkCatalog')}
         count={packs ? countLabel(packs.length) : undefined}
-        subtitle={<p className="max-w-2xl">Turning a pack off hides its models from the catalog and stops new adds right away. Models already in scenes keep working.</p>}
-        actions={packs && <span className="text-sm text-gray-500">{models} models available</span>}
+        subtitle={<p className="max-w-2xl">{t('adminCat.subtitle')}</p>}
+        actions={packs && <span className="text-sm text-gray-500">{t('adminCat.modelsAvailable', { count: models })}</span>}
       />
       {error && <p className="text-sm text-red-400">{error}</p>}
       {!packs ? (
         <Skeleton rows={2} className="h-12" />
       ) : (
-        <TableScroll label="Catalog packs" className="rounded-lg border border-gray-800">
+        <TableScroll label={t('admin.linkCatalog')} className="rounded-lg border border-gray-800">
           <table className="w-full text-sm">
             <thead className={tableHeadBand}>
-              <tr><th className="p-3">Pack</th><th className="p-3">Source</th><th className="p-3">License</th><th className="p-3 text-right">Models</th><th className="p-3 text-right">Available</th></tr>
+              <tr><th className="p-3">{t('adminCat.colPack')}</th><th className="p-3">{t('adminCat.colSource')}</th><th className="p-3">{t('adminCat.colLicense')}</th><th className="p-3 text-right">{t('adminCat.colModels')}</th><th className="p-3 text-right">{t('adminCat.colAvailable')}</th></tr>
             </thead>
             <tbody>
               {packs.map((p) => {
@@ -72,7 +74,7 @@ export default function CatalogPacksPage() {
                       aria-pressed={p.enabled}
                       className={`${badgeClass(p.enabled ? 'success' : 'neutral')} hover:brightness-125 disabled:opacity-50`}
                     >
-                      {p.enabled ? 'On' : 'Off'}
+                      {p.enabled ? t('adminCat.on') : t('adminCat.off')}
                     </button>
                   </td>
                 </tr>
