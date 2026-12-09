@@ -21,9 +21,12 @@ export function sectionOf(id: string): string {
   return SECTIONS.some((s) => s.dir === dir) ? dir : ''
 }
 
-/** Every page, in sidebar order (sections in order, then by sidebar.order, then by title). Drafts are left out. */
-export async function orderedDocs(): Promise<DocEntry[]> {
-  const all = (await getCollection('docs')).filter((e) => !e.data.draft)
+/** Every canonical English page, in sidebar order (sections in order, then by sidebar.order, then by title). Drafts and translated locale subtrees (e.g. `es/`) are left out of llms.txt to avoid duplicate agent context. */
+export async function orderedDocs(opts?: { includeLocalized?: boolean }): Promise<DocEntry[]> {
+  const includeLocalized = opts?.includeLocalized ?? false
+  const all = (await getCollection('docs')).filter(
+    (e) => !e.data.draft && (includeLocalized || (e.id !== 'es' && !e.id.startsWith('es/'))),
+  )
   const rank = (e: DocEntry) => {
     const i = SECTIONS.findIndex((s) => s.dir === sectionOf(e.id))
     return i === -1 ? (e.id === 'index' ? -1 : SECTIONS.length) : i
