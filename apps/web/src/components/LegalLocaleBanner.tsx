@@ -16,7 +16,7 @@ export function LegalLocaleBanner({ page }: { page: 'privacy' | 'terms' }) {
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <strong className="text-sm text-white">{page === 'privacy' ? copy.privacyTitle : copy.termsTitle}</strong>
-        <LanguagePicker compact />
+        <LanguagePicker compact placement="down" align="right" />
       </div>
       <ul className="mt-3 list-disc space-y-1.5 pl-5 text-gray-300">
         <li>{copy.agePoint}</li>

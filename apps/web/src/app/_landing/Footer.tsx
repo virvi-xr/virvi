@@ -25,7 +25,7 @@ export function Footer({ onAdvertise }: { onAdvertise: () => void }) {
         <a href="/transparency/" className="hover:text-white">{t('landing.transparency')}</a>
         <a href="/status/" className="hover:text-white">{t('landing.status')}</a>
         <a href="/about/" className="hover:text-white">{t('landing.about')}</a>
-        <LanguagePicker compact id="landing-language-select" />
+        <LanguagePicker compact placement="up" align="right" id="landing-language-select" />
       </div>
     </footer>
   )

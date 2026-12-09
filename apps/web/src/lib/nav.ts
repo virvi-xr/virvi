@@ -1,3 +1,5 @@
+import type { MessageKey } from '@/lib/i18n/messages'
+
 /** The dashboard menu's pure decisions (LIV-200, LIV-260): active pillar matching and pillar sub-tabs. */
 
 // Pages grouped under one of the top-level Creator Workspace pillars, which stays highlighted while they are open.
@@ -29,21 +31,21 @@ export function navActive(pathname: string, href: string): boolean {
   return Object.entries(NAV_PARENT).some(([child, parent]) => parent === href && under(pathname, child))
 }
 
-export type PillarTab = { label: string; href: string }
-export type PillarTabsGroup = { label: string; tabs: PillarTab[] }
+export type PillarTab = { label: string; labelKey: MessageKey; href: string }
+export type PillarTabsGroup = { label: string; labelKey: MessageKey; tabs: PillarTab[] }
 
 const SPACES_TABS: PillarTab[] = [
-  { label: 'My Spaces', href: '/scenes' },
-  { label: 'Sync & Worlds', href: '/sync' },
-  { label: 'Import', href: '/import' },
-  { label: 'AR Apps', href: '/ar-apps' },
+  { label: 'My Spaces', labelKey: 'nav.sub.mySpaces', href: '/scenes' },
+  { label: 'Sync & Worlds', labelKey: 'nav.sub.syncWorlds', href: '/sync' },
+  { label: 'Import', labelKey: 'nav.sub.import', href: '/import' },
+  { label: 'AR Apps', labelKey: 'nav.sub.arApps', href: '/ar-apps' },
 ]
 
 const EVENTS_TABS: PillarTab[] = [
-  { label: 'Events', href: '/events' },
-  { label: 'Discover', href: '/events?tab=discover' },
-  { label: 'Live Console', href: '/command-center' },
-  { label: 'Streaming', href: '/streaming' },
+  { label: 'Events', labelKey: 'nav.sub.events', href: '/events' },
+  { label: 'Discover', labelKey: 'nav.sub.discover', href: '/events?tab=discover' },
+  { label: 'Live Console', labelKey: 'nav.sub.liveConsole', href: '/command-center' },
+  { label: 'Streaming', labelKey: 'nav.sub.streaming', href: '/streaming' },
 ]
 
 const SPACES_TOP = new Set(['/scenes', '/sync', '/import', '/ar-apps'])
@@ -55,7 +57,7 @@ const EVENTS_TOP = new Set(['/events', '/demo/events', '/command-center', '/stre
  */
 export function pillarTabsFor(pathname: string, _opts: { beatsOn?: boolean } = {}): PillarTabsGroup | null {
   const p = stripTrailing(pathname)
-  if (SPACES_TOP.has(p)) return { label: 'Spaces', tabs: SPACES_TABS }
-  if (EVENTS_TOP.has(p)) return { label: 'Events', tabs: EVENTS_TABS }
+  if (SPACES_TOP.has(p)) return { label: 'Spaces', labelKey: 'nav.spaces', tabs: SPACES_TABS }
+  if (EVENTS_TOP.has(p)) return { label: 'Events', labelKey: 'nav.events', tabs: EVENTS_TABS }
   return null
 }

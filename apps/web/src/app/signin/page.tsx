@@ -118,7 +118,7 @@ function SignIn() {
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-4">
       <div className="flex w-full max-w-md items-center justify-between gap-3">
         <a href="/" className="text-sm text-gray-400 hover:text-white">{t('signin.back')}</a>
-        <LanguagePicker compact id="signin-language-select" />
+        <LanguagePicker compact placement="down" align="right" id="signin-language-select" />
       </div>
       <div className="w-full max-w-md rounded-xl bg-gray-900 p-8">
         <h1 className="mb-2"><BrandMark textClass="text-2xl font-bold" /></h1>
