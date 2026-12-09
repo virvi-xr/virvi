@@ -13,7 +13,8 @@ import {
   estimateBoardgameEntities,
   formatBoardgameBanner,
   resolveBoardgameTheme,
-} from './layout.js'
+} from '../src/boardgames/layout.js'
+import { extractBoardgamePlacements } from '../src/boardgames/connect.js'
 
 describe('LIV-304: dcl-boardgame-kit SDK7 layout, themes, and scene limits', () => {
   it('keeps every boardgame table well within Decentraland single-parcel entity limits', () => {
@@ -51,5 +52,46 @@ describe('LIV-304: dcl-boardgame-kit SDK7 layout, themes, and scene limits', () 
 
     const chess = createChessMatch({ white: 'w', black: 'b' })
     expect(formatBoardgameBanner('chess', chess, { w: 'Alice', b: 'Bob' })).toBe("CHESS — Alice's turn")
+  })
+
+  it('extracts enabled dcl-boardgame-kit placements from serialized preset packs and ignores disabled or non-boardgame kits', () => {
+    const placements = extractBoardgamePlacements([
+      {
+        sk: 'el-chess',
+        name: 'Lounge Chess',
+        enabled: true,
+        interactivePackId: 'dcl-boardgame-kit',
+        variantId: 'chess',
+        config: { tableTheme: 'obsidian_neon' },
+        instances: [{ enabled: true, position: { x: 4, y: 0, z: 9 }, rotation: { x: 0, y: 90, z: 0 }, scale: { x: 1, y: 1, z: 1 } }],
+      },
+      {
+        sk: 'el-disabled',
+        name: 'Hidden Checkers',
+        enabled: false,
+        interactivePackId: 'dcl-boardgame-kit',
+        variantId: 'checkers',
+        instances: [],
+      },
+      {
+        sk: 'el-cat',
+        name: 'Whiskers',
+        enabled: true,
+        interactivePackId: 'dcl-cat-kit',
+        variantId: 'roaming_cat',
+        instances: [],
+      },
+    ])
+    expect(placements).toEqual([
+      {
+        elementId: 'el-chess',
+        name: 'Lounge Chess',
+        game: 'chess',
+        theme: 'obsidian_neon',
+        position: { x: 4, y: 0, z: 9 },
+        rotation: { x: 0, y: 90, z: 0 },
+        scale: { x: 1, y: 1, z: 1 },
+      },
+    ])
   })
 })

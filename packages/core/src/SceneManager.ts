@@ -341,6 +341,7 @@ export class SceneManager {
     this.managers.ad_space?.init(preset.adSpaces || [])
     this.managers.claim_point?.init(preset.claimPoints || [])
     this.managers.widget?.init(preset.widgets || [])
+    this.events.emit('interactive_packs_changed', Array.isArray(preset.interactivePacks) ? preset.interactivePacks : [])
     this.events.emit('storage_change', { action: 'init', type: null, id: null, instance: false })
   }
 }

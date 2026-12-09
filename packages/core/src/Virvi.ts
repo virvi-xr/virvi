@@ -494,6 +494,14 @@ export class Virvi {
       this.events.emit('open_mic_changed', (message as { openMic?: import('@virvixr/shared').PublicOpenMicSnapshot | null } | null)?.openMic ?? null)
     })
 
+    // Interactive Board Game Tables (LIV-304): live per-viewer match updates & snapshots
+    this.colyseus.onMessage('boardgame_state', (message: unknown) => {
+      this.events.emit('boardgame_state', message)
+    })
+    this.colyseus.onMessage('boardgame_snapshot', (message: unknown) => {
+      this.events.emit('boardgame_snapshot', message)
+    })
+
     // BEATs (LIV-11): sent once on join, so guests (no REST) learn the scene has a BEAT
     this.colyseus.onMessage('beat_available', (message: unknown) => {
       this.events.emit('beat_available', (message as { beat?: AvailableBeat | null } | null)?.beat ?? null)
@@ -698,6 +706,43 @@ export class Virvi {
     }
     this.events.on('open_mic_changed', handler)
     return () => this.events.off('open_mic_changed', handler)
+  }
+
+  /** Interactive scene packs installed on the active preset changed (LIV-304). */
+  onInteractivePacksChanged(listener: (packs: unknown[]) => void): () => void {
+    const handler = (packs: unknown[]) => {
+      try { listener(packs) } catch { /* swallow */ }
+    }
+    this.events.on('interactive_packs_changed', handler)
+    return () => this.events.off('interactive_packs_changed', handler)
+  }
+
+  /** Live boardgame table update from VirviSceneRoom (LIV-304). */
+  onBoardgameState(listener: (msg: { elementId?: string; table?: unknown }) => void): () => void {
+    const handler = (msg: { elementId?: string; table?: unknown }) => {
+      try { listener(msg) } catch { /* swallow */ }
+    }
+    this.events.on('boardgame_state', handler)
+    return () => this.events.off('boardgame_state', handler)
+  }
+
+  /** Live boardgame room snapshot from VirviSceneRoom (LIV-304). */
+  onBoardgameSnapshot(listener: (msg: { tables?: unknown[] }) => void): () => void {
+    const handler = (msg: { tables?: unknown[] }) => {
+      try { listener(msg) } catch { /* swallow */ }
+    }
+    this.events.on('boardgame_snapshot', handler)
+    return () => this.events.off('boardgame_snapshot', handler)
+  }
+
+  /** Sends a `boardgame_*` message to the live VirviSceneRoom (LIV-304). */
+  sendBoardgameMessage(type: string, payload: Record<string, unknown>): void {
+    this.colyseus.send(type, payload)
+  }
+
+  /** Current Colyseus room session id, or null when disconnected. */
+  getRoomSessionId(): string | null {
+    return this.colyseus.getRoom()?.sessionId ?? null
   }
 
   /** The scene's BEAT (name and test flag) or null, sent once on join when BEATs are on. Returns an unsubscribe. */

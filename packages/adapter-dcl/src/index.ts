@@ -40,6 +40,7 @@ import { toLayoutItem, withCopies, clearedMessage, type HUDLayoutItem } from './
 import { withFrame } from './frames.js'
 import { startSceneRaffles } from './raffle/connect.js'
 import { startSceneOpenMic } from './open-mic/connect.js'
+import { startSceneBoardgames } from './boardgames/connect.js'
 import { startSceneBeats } from './beat/connect.js'
 import { startSceneGiveaways } from './giveaway/connect.js'
 import { startDclStreamWatch } from './dcl-stream-connect.js'
@@ -243,6 +244,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       const platformUser = await adapter.getPlatformUser()
       const isGuest = platformUser.isGuest
       startSceneRaffles(virvi, adapter, { guest: isGuest, hud: renderer })
+      startSceneBoardgames(virvi)
       startSceneOpenMic(virvi, adapter, {
         guest: isGuest,
         defaultStageName: platformUser.displayName,
@@ -308,6 +310,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       void (async () => {
         // Before connecting: the room sends the running raffle & open mic on join; each connect re-reads my entry
         startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: null })
+        startSceneBoardgames(virvi)
         startSceneOpenMic(virvi, adapter, {
           guest: user.isGuest,
           defaultStageName: user.displayName,
@@ -1179,6 +1182,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       if (renderer) installConnectedHandler(sceneId, role)
       // Also before connecting: the room sends the running raffle & open mic on join
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer })
+      startSceneBoardgames(virvi)
       startSceneOpenMic(virvi, adapter, {
         guest: user.isGuest,
         defaultStageName: user.displayName,
@@ -1299,6 +1303,7 @@ export { setHudVisible, isHudVisible } from './hud/visibility.js'
 export { sceneRuntime } from './scene-runtime.js'
 export { placeDeployedModels } from './placements.js'
 export { BoardgameTablesManager, type BoardgamePackPlacement, type BoardgameTransport } from './boardgames/renderer.js'
+export { startSceneBoardgames, extractBoardgamePlacements } from './boardgames/connect.js'
 export {
   BOARDGAME_THEMES,
   resolveBoardgameTheme,
