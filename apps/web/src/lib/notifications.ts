@@ -115,10 +115,24 @@ export function notificationText(
         href: '/settings',
       }
     }
-    case 'streaming_meter_exhausted':
+    case 'streaming_meter_exhausted': {
+      const grace = typeof d.liveGraceMinutes === 'number' && d.liveGraceMinutes > 0 ? d.liveGraceMinutes : 0
       return {
-        text: t('notif.streamingMeter.exhausted'),
+        text: grace > 0 ? t('notif.streamingMeter.liveGrace', { grace }) : t('notif.streamingMeter.exhausted'),
         href: '/settings',
+      }
+    }
+    case 'studio_prompt_meter_warning': {
+      const remaining = typeof d.remaining === 'number' ? d.remaining : 0
+      return {
+        text: t('notif.studioPromptMeter.warning', { remaining }),
+        href: '/studio/checkout/?topup=1',
+      }
+    }
+    case 'studio_prompt_meter_exhausted':
+      return {
+        text: t('notif.studioPromptMeter.exhausted'),
+        href: '/studio/checkout/?topup=1',
       }
     case 'community_stream': {
       const name = str(d.streamName, t('notif.communityStream.defaultName'))

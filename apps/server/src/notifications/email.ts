@@ -44,6 +44,9 @@ interface NotificationEmailStrings {
   communityStream: (name: string) => string
   streamingMeterWarning: (remainingMinutes: number) => string
   streamingMeterExhausted: string
+  streamingMeterLiveGrace: (graceMinutes: number) => string
+  studioPromptMeterWarning: (remaining: number) => string
+  studioPromptMeterExhausted: string
   fallbackBody: string
 }
 
@@ -70,6 +73,12 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
       `You have used 80% of your streaming allowance for this billing period (${rem} minutes left). Add streaming hours in Settings to avoid interruptions.`,
     streamingMeterExhausted:
       'You have reached 100% of your streaming allowance for this billing period. Upgrade your plan or add a streaming hours pack in Settings to keep going live.',
+    streamingMeterLiveGrace: (grace) =>
+      `Your live stream has reached 100% of your streaming allowance for this billing period. You have a ${grace}-minute grace period to wrap up or add a streaming hours pack in Settings.`,
+    studioPromptMeterWarning: (rem) =>
+      `You have used 80% of your Design Studio prompt allowance (${rem} left). Add a prompt pack anytime so you don't lose momentum.`,
+    studioPromptMeterExhausted:
+      'You have reached 100% of your included Design Studio prompts. Grab a prompt pack to keep building right away.',
     fallbackBody: 'You have a new update on Virvi.',
   },
   ja: {
@@ -92,6 +101,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `コミュニティ配信「${name}」の審査結果が更新されました。`,
     streamingMeterWarning: (rem) => `今期の配信時間枠の80%を使用しました（残り${rem}分）。中断を避けるには設定から配信時間を追加してください。`,
     streamingMeterExhausted: '今期の配信時間枠を100%使用しました。配信を続けるには設定からプランをアップグレードするか配信時間パックを追加してください。',
+    streamingMeterLiveGrace: (grace) => `現在のライブ配信が今期の配信時間枠の上限（100%）に達しました。${grace}分間の猶予時間内に配信を終了するか、設定から配信時間パックを追加してください。`,
+    studioPromptMeterWarning: (rem) => `Design Studioのプロンプト枠を80%使用しました（残り${rem}回）。制作を止めないようプロンプトパックを追加できます。`,
+    studioPromptMeterExhausted: 'Design Studioの含まれるプロンプト枠を100%使用しました。続けて作成するにはプロンプトパックを追加してください。',
     fallbackBody: 'Virviに新しい通知があります。',
   },
   es: {
@@ -116,6 +128,12 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
       `Usaste el 80% de tu cuota de transmisión de este periodo de facturación (quedan ${rem} minutos). Agrega horas de transmisión en Ajustes para evitar interrupciones.`,
     streamingMeterExhausted:
       'Alcanzaste el 100% de tu cuota de transmisión de este periodo de facturación. Mejora tu plan o agrega un paquete de horas en Ajustes para seguir transmitiendo en vivo.',
+    streamingMeterLiveGrace: (grace) =>
+      `Tu transmisión en vivo alcanzó el 100% de tu cuota de este periodo. Tienes un periodo de gracia de ${grace} minutos para cerrar o agregar un paquete de horas en Ajustes.`,
+    studioPromptMeterWarning: (rem) =>
+      `Usaste el 80% de tus prompts incluidos de Design Studio (te quedan ${rem}). Agrega un paquete de prompts cuando quieras para no perder el ritmo.`,
+    studioPromptMeterExhausted:
+      'Alcanzaste el 100% de tus prompts incluidos de Design Studio. Agrega un paquete de prompts para seguir creando al instante.',
     fallbackBody: 'Tienes una nueva notificación en Virvi.',
   },
   'pt-BR': {
@@ -140,6 +158,12 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
       `Você usou 80% da sua cota de transmissão neste período (${rem} minutos restantes). Adicione horas nas Configurações para evitar interrupções.`,
     streamingMeterExhausted:
       'Você atingiu 100% da sua cota de transmissão neste período. Faça upgrade do plano ou adicione um pacote de horas nas Configurações para continuar ao vivo.',
+    streamingMeterLiveGrace: (grace) =>
+      `Sua transmissão ao vivo atingiu 100% da cota deste período. Você tem ${grace} minutos de tolerância para encerrar ou adicionar um pacote de horas nas Configurações.`,
+    studioPromptMeterWarning: (rem) =>
+      `Você usou 80% dos seus prompts incluídos no Design Studio (${rem} restantes). Adicione um pacote de prompts quando quiser para manter o ritmo.`,
+    studioPromptMeterExhausted:
+      'Você atingiu 100% dos seus prompts incluídos no Design Studio. Adicione um pacote de prompts para continuar criando agora mesmo.',
     fallbackBody: 'Você tem uma nova atualização no Virvi.',
   },
   ko: {
@@ -162,6 +186,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `커뮤니티 스트림 "${name}"의 검토 상태가 업데이트되었습니다.`,
     streamingMeterWarning: (rem) => `이번 결제 주기의 스트리밍 한도를 80% 사용했습니다(남은 시간 ${rem}분). 중단을 방지하려면 설정에서 스트리밍 시간을 추가하세요.`,
     streamingMeterExhausted: '이번 결제 주기의 스트리밍 한도를 100% 사용했습니다. 계속 방송하려면 설정에서 플랜을 업그레이드하거나 스트리밍 시간 팩을 추가하세요.',
+    streamingMeterLiveGrace: (grace) => `현재 라이브 방송이 이번 결제 주기의 스트리밍 한도(100%)에 도달했습니다. ${grace}분의 유예 시간 내에 방송을 마무리하거나 설정에서 시간 팩을 추가하세요.`,
+    studioPromptMeterWarning: (rem) => `Design Studio 프롬프트 한도의 80%를 사용했습니다(남은 횟수 ${rem}회). 끊김 없이 작업하려면 프롬프트 팩을 추가하세요.`,
+    studioPromptMeterExhausted: '포함된 Design Studio 프롬프트 한도를 100% 사용했습니다. 바로 계속 제작하려면 프롬프트 팩을 추가하세요.',
     fallbackBody: 'Virvi에 새로운 알림이 있습니다.',
   },
   'zh-CN': {
@@ -184,6 +211,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `你的社区直播“${name}”有新的审核更新。`,
     streamingMeterWarning: (rem) => `本账单周期的直播时长额度已使用 80%（剩余 ${rem} 分钟）。请在设置中添加直播时长以避免中断。`,
     streamingMeterExhausted: '本账单周期的直播时长额度已用完（100%）。请在设置中升级方案或添加直播时长包以继续直播。',
+    streamingMeterLiveGrace: (grace) => `你当前的直播已达到本账单周期 100% 的时长额度。你有 ${grace} 分钟宽限期来结束直播或在设置中添加时长包。`,
+    studioPromptMeterWarning: (rem) => `你已使用 Design Studio 包含提示词额度的 80%（剩余 ${rem} 次）。随时购买提示词包即可保持创作不断档。`,
+    studioPromptMeterExhausted: '你已用完 Design Studio 包含的提示词额度（100%）。购买提示词包即可立即继续创作。',
     fallbackBody: '你在 Virvi 上有新通知。',
   },
   ru: {
@@ -206,6 +236,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `Обновлён статус проверки вашего стрима «${name}».`,
     streamingMeterWarning: (rem) => `Вы использовали 80% лимита стриминга за этот период (осталось ${rem} мин.). Добавьте часы в настройках, чтобы избежать перерывов.`,
     streamingMeterExhausted: 'Вы достигли 100% лимита стриминга за этот период. Обновите тариф или добавьте пакет часов в настройках, чтобы продолжить трансляции.',
+    streamingMeterLiveGrace: (grace) => `Ваша текущая трансляция достигла 100% лимита за этот период. У вас есть ${grace} мин. льготного времени, чтобы завершить эфир или добавить пакет часов в настройках.`,
+    studioPromptMeterWarning: (rem) => `Вы использовали 80% промптов Design Studio (осталось ${rem}). Добавьте пакет промптов, чтобы не останавливать работу.`,
+    studioPromptMeterExhausted: 'Вы достигли 100% включённых промптов Design Studio. Добавьте пакет промптов, чтобы сразу продолжить создание.',
     fallbackBody: 'У вас новое уведомление в Virvi.',
   },
   fr: {
@@ -228,6 +261,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `Votre flux communautaire « ${name} » a reçu une mise à jour de révision.`,
     streamingMeterWarning: (rem) => `Vous avez utilisé 80 % de votre quota de streaming pour cette période (${rem} minutes restantes). Ajoutez des heures dans Paramètres pour éviter toute coupure.`,
     streamingMeterExhausted: 'Vous avez atteint 100 % de votre quota de streaming pour cette période. Passez au forfait supérieur ou ajoutez un pack d’heures dans Paramètres pour continuer en direct.',
+    streamingMeterLiveGrace: (grace) => `Votre diffusion en direct a atteint 100 % de votre quota pour cette période. Vous disposez d’une période de grâce de ${grace} minutes pour conclure ou ajouter un pack d’heures dans Paramètres.`,
+    studioPromptMeterWarning: (rem) => `Vous avez utilisé 80 % de vos prompts inclus dans Design Studio (${rem} restants). Ajoutez un pack de prompts quand vous le souhaitez.`,
+    studioPromptMeterExhausted: 'Vous avez atteint 100 % de vos prompts inclus dans Design Studio. Ajoutez un pack de prompts pour continuer immédiatement.',
     fallbackBody: 'Vous avez une nouvelle notification sur Virvi.',
   },
   de: {
@@ -250,6 +286,9 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     communityStream: (name) => `Für deinen Community-Stream „${name}“ gibt es ein Prüf-Update.`,
     streamingMeterWarning: (rem) => `Du hast 80 % deines Streaming-Kontingents für diesen Abrechnungszeitraum verbraucht (${rem} Minuten übrig). Füge in den Einstellungen Stunden hinzu, um Unterbrechungen zu vermeiden.`,
     streamingMeterExhausted: 'Du hast 100 % deines Streaming-Kontingents für diesen Abrechnungszeitraum erreicht. Upgrade deinen Tarif oder füge ein Stundenpaket in den Einstellungen hinzu, um weiter live zu gehen.',
+    streamingMeterLiveGrace: (grace) => `Dein laufender Livestream hat 100 % deines Kontingents für diesen Zeitraum erreicht. Du hast ${grace} Minuten Kulanzzeit zum Beenden oder um in den Einstellungen ein Stundenpaket hinzuzufügen.`,
+    studioPromptMeterWarning: (rem) => `Du hast 80 % deiner enthaltenen Design-Studio-Prompts verbraucht (${rem} übrig). Füge jederzeit ein Prompt-Paket hinzu, um weiterzuarbeiten.`,
+    studioPromptMeterExhausted: 'Du hast 100 % deiner enthaltenen Design-Studio-Prompts erreicht. Hol dir ein Prompt-Paket, um sofort weiterzubauen.',
     fallbackBody: 'Du hast eine neue Benachrichtigung auf Virvi.',
   },
 }
@@ -335,11 +374,27 @@ export function formatNotificationForEmail(
         actionUrl: `${base}/settings`,
       }
     }
-    case 'streaming_meter_exhausted':
+    case 'streaming_meter_exhausted': {
+      const grace = typeof data.liveGraceMinutes === 'number' && data.liveGraceMinutes > 0 ? data.liveGraceMinutes : 0
       return {
         locale: loc,
-        text: s.streamingMeterExhausted,
+        text: grace > 0 ? s.streamingMeterLiveGrace(grace) : s.streamingMeterExhausted,
         actionUrl: `${base}/settings`,
+      }
+    }
+    case 'studio_prompt_meter_warning': {
+      const rem = typeof data.remaining === 'number' ? data.remaining : 0
+      return {
+        locale: loc,
+        text: s.studioPromptMeterWarning(rem),
+        actionUrl: `${base}/studio/checkout/?topup=1`,
+      }
+    }
+    case 'studio_prompt_meter_exhausted':
+      return {
+        locale: loc,
+        text: s.studioPromptMeterExhausted,
+        actionUrl: `${base}/studio/checkout/?topup=1`,
       }
     default:
       return { locale: loc, text: s.fallbackBody, actionUrl: base }

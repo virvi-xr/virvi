@@ -47,6 +47,12 @@ export const NOTIFICATIONS_ES_MESSAGES = {
     'Usaste el 80% de tu cuota de transmisión de este periodo de facturación (quedan {remaining} minutos). Agrega horas de transmisión en Ajustes para evitar interrupciones.',
   'notif.streamingMeter.exhausted':
     'Usaste el 100% de tu cuota de transmisión de este periodo de facturación. Agrega un paquete de horas o mejora tu plan en Ajustes para seguir transmitiendo en vivo.',
+  'notif.streamingMeter.liveGrace':
+    'Tu transmisión en vivo alcanzó el 100% de tu cuota de este periodo. Tienes un periodo de gracia de {grace} minutos para cerrar o agregar horas en Ajustes.',
+  'notif.studioPromptMeter.warning':
+    'Usaste el 80% de tus prompts incluidos de Design Studio (quedan {remaining}). Agrega un paquete de prompts cuando quieras para seguir creando.',
+  'notif.studioPromptMeter.exhausted':
+    'Usaste el 100% de tus prompts incluidos de Design Studio. Agrega un paquete de prompts para seguir creando al instante.',
   'notif.communityStream.defaultName': 'Tu transmisión',
   'notif.communityStream.editApproved': 'Tu edición en {name} fue aprobada y ya está en vivo',
   'notif.communityStream.editRejected': 'Tu edición en {name} no fue aprobada; la versión aprobada sigue en vivo{note}',

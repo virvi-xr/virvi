@@ -17,6 +17,8 @@ import { entitlements } from '../billing/entitlements.js'
 import { notifyStreamingMeter } from '../notifications/notifications.js'
 
 export const DEFAULT_MAX_CONCURRENT_STREAMS = 4
+export const LIVE_STREAM_GRACE_MINUTES = 15
+export const STREAMING_QUOTA_SWEEP_MS = 60_000
 
 export function maxConcurrentStreams(): number {
   const raw = Number(process.env.STREAMING_MAX_CONCURRENT)
@@ -217,4 +219,62 @@ export async function settleEndedStreamSession(
       periodStart: status.periodStart,
     })
   }
+}
+
+/**
+ * Periodic sweep for currently live streams (LIV-176): warns owners in-flight when their
+ * live broadcast crosses 80% or hits 100% of their period allowance (granting a grace period
+ * to wrap up or add hours rather than abruptly disconnecting an active broadcast).
+ */
+export async function sweepLiveStreamingQuotas(now = new Date()): Promise<number> {
+  if (config.allFeaturesUnlocked) return 0
+  const liveOwners = await db
+    .selectDistinct({ ownerId: streamingServers.ownerId, role: users.role })
+    .from(streamingServers)
+    .innerJoin(users, eq(streamingServers.ownerId, users.id))
+    .where(eq(streamingServers.status, 'live'))
+
+  let notified = 0
+  for (const row of liveOwners) {
+    if (row.role === 'admin') continue
+    const status = await streamingQuotaStatus(row.ownerId, now)
+    if (status.unlimited || status.limitMinutes === null) continue
+    if (status.remainingMinutes !== null && status.remainingMinutes <= 0) {
+      await notifyStreamingMeter(row.ownerId, 100, {
+        usedMinutes: status.usedMinutes,
+        limitMinutes: status.limitMinutes,
+        remainingMinutes: 0,
+        periodStart: status.periodStart,
+        liveGraceMinutes: LIVE_STREAM_GRACE_MINUTES,
+      })
+      notified++
+    } else if (status.pctUsed >= 80 && status.packMinutes === 0) {
+      await notifyStreamingMeter(row.ownerId, 80, {
+        usedMinutes: status.usedMinutes,
+        limitMinutes: status.limitMinutes,
+        remainingMinutes: status.remainingMinutes ?? 0,
+        periodStart: status.periodStart,
+      })
+      notified++
+    }
+  }
+  return notified
+}
+
+export function startStreamingQuotaSweep(): () => void {
+  let running = false
+  const tick = async () => {
+    if (running) return
+    running = true
+    try {
+      await sweepLiveStreamingQuotas()
+    } catch (err) {
+      console.error('[streaming-quota] sweep failed:', err instanceof Error ? err.message : err)
+    } finally {
+      running = false
+    }
+  }
+  const timer = setInterval(tick, STREAMING_QUOTA_SWEEP_MS)
+  timer.unref?.()
+  return () => clearInterval(timer)
 }

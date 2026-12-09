@@ -52,9 +52,11 @@ export type NotificationKind = 'studio_invite' | 'studio_prompts' | 'studio_pack
   // LIV-275: Split / Waterfall contract received a payment or auto-distributed funds to beneficiaries
   | 'contract_payment'
   | 'contract_distributed'
-  // LIV-176: Streaming allowance crossed 80% warning or reached 100% exhaustion for the billing period
+  // LIV-176: Streaming & Studio prompt allowance crossed 80% warning or reached 100% exhaustion
   | 'streaming_meter_warning'
   | 'streaming_meter_exhausted'
+  | 'studio_prompt_meter_warning'
+  | 'studio_prompt_meter_exhausted'
 type Data = Record<string, unknown>
 
 export const NOTIFICATION_DAYS = 90
@@ -355,12 +357,31 @@ export async function notifyDclStream(ownerId: string, kind: 'dcl_stream_ending'
 export async function notifyStreamingMeter(
   userId: string,
   threshold: 80 | 100,
-  d: { usedMinutes: number; limitMinutes: number; remainingMinutes: number; periodStart: string },
+  d: { usedMinutes: number; limitMinutes: number; remainingMinutes: number; periodStart: string; liveGraceMinutes?: number },
 ): Promise<void> {
   const kind: NotificationKind = threshold === 100 ? 'streaming_meter_exhausted' : 'streaming_meter_warning'
   const periodKey = d.periodStart.slice(0, 10)
   const groupKey = `stream_meter:${periodKey}:${threshold}`
   await quietly('streaming meter', async () => {
+    const [existing] = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(and(eq(notifications.userId, userId), eq(notifications.groupKey, groupKey)))
+      .limit(1)
+    if (existing) return
+    await notify(userId, kind, { threshold, ...d }, { groupKey })
+  })
+}
+
+/** Studio prompt meter notice at 80% or 100%, sent at most once per usage period and threshold (LIV-176). Never throws. */
+export async function notifyStudioPromptMeter(
+  userId: string,
+  threshold: 80 | 100,
+  d: { used: number; allowance: number; remaining: number; periodKey: string },
+): Promise<void> {
+  const kind: NotificationKind = threshold === 100 ? 'studio_prompt_meter_exhausted' : 'studio_prompt_meter_warning'
+  const groupKey = `studio_prompt_meter:${d.periodKey}:${threshold}`
+  await quietly('studio prompt meter', async () => {
     const [existing] = await db
       .select({ id: notifications.id })
       .from(notifications)

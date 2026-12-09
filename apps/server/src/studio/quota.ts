@@ -3,6 +3,7 @@ import { db } from '../db/connection.js'
 import { studioPromptCredits, studioUsageDays, studioTrialSpendDays, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { entitlements } from '../billing/entitlements.js'
+import { notifyStudioPromptMeter } from '../notifications/notifications.js'
 import { giveBackToDesignPool, spendFromDesignPool } from './pool.js'
 
 /**
@@ -260,4 +261,35 @@ export async function recordCost(userId: string, day: string, costUsd: number, e
       target: [studioUsageDays.userId, studioUsageDays.day],
       set: { costUsd: sql`${studioUsageDays.costUsd} + ${costUsd}` },
     })
+}
+
+/**
+ * Checks whether a user just crossed 80% or reached 100% of their included Studio prompt allowance
+ * (with no carry-over gifted or bought prompt packs remaining) and sends a deduplicated once-per-day
+ * notice linking directly to prompt pack checkout (LIV-176). Never throws.
+ */
+export async function checkStudioPromptMeterNotice(userId: string, now = new Date()): Promise<void> {
+  try {
+    const s = await promptStatus(userId, now)
+    if (s.trial || s.plan === 'self_hosted' || s.allowance <= 0) return
+    if (s.credits > 0 || s.gifted > 0) return
+    const periodKey = utcDay(now)
+    if (s.left <= 0) {
+      await notifyStudioPromptMeter(userId, 100, {
+        used: s.used,
+        allowance: s.allowance,
+        remaining: 0,
+        periodKey,
+      })
+    } else if (s.allowance >= 5 && s.used / s.allowance >= 0.8) {
+      await notifyStudioPromptMeter(userId, 80, {
+        used: s.used,
+        allowance: s.allowance,
+        remaining: s.left,
+        periodKey,
+      })
+    }
+  } catch (err) {
+    console.error('[studio-quota] prompt meter notice failed:', err instanceof Error ? err.message : err)
+  }
 }

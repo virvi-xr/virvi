@@ -3,7 +3,14 @@ import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { notifications, streamHourCredits, streamingServers, streamingSessions, subscriptions } from '../src/db/schema.js'
 import { config } from '../src/config.js'
-import { canAuthorizeStream, grantStreamPackMinutes, settleEndedStreamSession, streamingQuotaStatus } from '../src/streaming/quota.js'
+import {
+  LIVE_STREAM_GRACE_MINUTES,
+  canAuthorizeStream,
+  grantStreamPackMinutes,
+  settleEndedStreamSession,
+  streamingQuotaStatus,
+  sweepLiveStreamingQuotas,
+} from '../src/streaming/quota.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor } from './helpers/factories.js'
 
@@ -254,5 +261,46 @@ describe('streaming hours & concurrency enforcement (LIV-176)', () => {
     expect(bal2.balanceMinutes).toBe(0)
     const after100 = await db.select().from(notifications).where(eq(notifications.userId, creator.id))
     expect(after100.filter((n) => n.kind === 'streaming_meter_exhausted')).toHaveLength(1)
+  })
+
+  it('warns live streams in-flight at 80% and grants a grace-period notice at 100% without double-notifying', async () => {
+    const creator = await createUser()
+    const periodStart = new Date('2026-12-01T00:00:00Z')
+    await db.insert(subscriptions).values({
+      userId: creator.id,
+      tier: 'creator', // 1000 min
+      status: 'active',
+      stripeSubscriptionId: 'sub_live_sweep_1',
+      currentPeriodStart: periodStart,
+    })
+    const server = await makeStream(creator.id, 'live_sweep_k', 'live')
+
+    // Completed 750 min earlier, plus currently live for 70 min (820 min total = 82%)
+    await db.insert(streamingSessions).values([
+      {
+        serverId: server.id,
+        startedAt: new Date('2026-12-02T00:00:00Z'),
+        endedAt: new Date('2026-12-02T12:30:00Z'),
+        durationSeconds: 750 * 60,
+      },
+      {
+        serverId: server.id,
+        startedAt: new Date('2026-12-05T10:00:00Z'),
+        endedAt: null,
+        durationSeconds: null,
+      },
+    ])
+
+    expect(await sweepLiveStreamingQuotas(new Date('2026-12-05T11:10:00Z'))).toBe(1)
+    expect(await sweepLiveStreamingQuotas(new Date('2026-12-05T11:15:00Z'))).toBe(1)
+    const after80 = await db.select().from(notifications).where(eq(notifications.userId, creator.id))
+    expect(after80.filter((n) => n.kind === 'streaming_meter_warning')).toHaveLength(1)
+
+    // 4h15m into the live session -> 750 + 255 = 1005 min (>= 1000 min): grace-period 100% notice
+    expect(await sweepLiveStreamingQuotas(new Date('2026-12-05T14:15:00Z'))).toBe(1)
+    const after100 = await db.select().from(notifications).where(eq(notifications.userId, creator.id))
+    const exhausted = after100.filter((n) => n.kind === 'streaming_meter_exhausted')
+    expect(exhausted).toHaveLength(1)
+    expect((exhausted[0].data as Record<string, unknown>).liveGraceMinutes).toBe(LIVE_STREAM_GRACE_MINUTES)
   })
 })

@@ -37,6 +37,7 @@ import { startWebhookJobs } from './webhooks/webhooks.js'
 import { startOutsideStreamSweep } from './streaming/community-live.js'
 import { startExternalEventSync } from './external-events/sync.js'
 import { startDclStreamSweep } from './streaming/dcl-stream.js'
+import { startStreamingQuotaSweep } from './streaming/quota.js'
 import { startPreviewSweep } from './scene-code/preview.js'
 
 async function main() {
@@ -141,6 +142,7 @@ async function main() {
   startOutsideStreamSweep()
   startExternalEventSync()
   startDclStreamSweep()
+  startStreamingQuotaSweep()
   startPreviewSweep()
   console.log('[virvi-server] Discover events sync a minute after boot, then every 15 min')
   console.log('[virvi-server] Outside community streams checked every minute')

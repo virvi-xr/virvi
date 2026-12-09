@@ -148,7 +148,7 @@ describe('LIV-30: Per-channel notification preferences, email rate limits, daily
       expect(secondRun).toEqual({ usersEmailed: 0, notificationsIncluded: 0 })
     })
 
-    it('renders streaming meter warning and exhausted emails in Spanish (LIV-299)', () => {
+    it('renders streaming and Studio prompt meter emails in Spanish and links to the right pack (LIV-176, LIV-299)', () => {
       const warn = buildNotificationEmail('streaming_meter_warning', { remainingMinutes: 30 }, 'es')
       expect(warn.locale).toBe('es')
       expect(warn.html).toContain('quedan 30 minutos')
@@ -157,6 +157,20 @@ describe('LIV-30: Per-channel notification preferences, email rate limits, daily
       const full = buildNotificationEmail('streaming_meter_exhausted', {}, 'es')
       expect(full.locale).toBe('es')
       expect(full.html).toContain('100% de tu cuota de transmisión')
+
+      const grace = buildNotificationEmail('streaming_meter_exhausted', { liveGraceMinutes: 15 }, 'es')
+      expect(grace.locale).toBe('es')
+      expect(grace.html).toContain('periodo de gracia de 15 minutos')
+
+      const promptWarn = buildNotificationEmail('studio_prompt_meter_warning', { remaining: 3 }, 'es')
+      expect(promptWarn.locale).toBe('es')
+      expect(promptWarn.html).toContain('te quedan 3')
+      expect(promptWarn.html).toContain('/studio/checkout/?topup=1')
+
+      const promptFull = buildNotificationEmail('studio_prompt_meter_exhausted', {}, 'en')
+      expect(promptFull.locale).toBe('en')
+      expect(promptFull.html).toContain('100% of your included Design Studio prompts')
+      expect(promptFull.html).toContain('/studio/checkout/?topup=1')
     })
   })
 })

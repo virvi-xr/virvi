@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { db } from '../src/db/connection.js'
-import { users, subscriptions, studioPromptCredits, studioFinalizeCredits, studioPayments } from '../src/db/schema.js'
+import { users, subscriptions, studioPromptCredits, studioFinalizeCredits, studioPayments, notifications } from '../src/db/schema.js'
 import { eq } from 'drizzle-orm'
-import { utcDay, promptStatus, reservePrompt, refundPrompt, recordCost } from '../src/studio/quota.js'
+import { utcDay, promptStatus, reservePrompt, refundPrompt, recordCost, checkStudioPromptMeterNotice } from '../src/studio/quota.js'
 import { resetDb } from './helpers/db.js'
 import { createUser } from './helpers/factories.js'
 import { usage } from '../src/studio/designs.js'
@@ -307,6 +307,27 @@ describe('studio quota', () => {
       const u = await createUser()
       await db.update(users).set({ isTrial: true }).where(eq(users.id, u.id))
       expect((await promptStatus(u.id, NOW))).toMatchObject({ trial: true, overMonthCeiling: false, monthResetsAt: null })
+    })
+
+    it('sends deduplicated 80% and 100% Studio prompt meter notices when included allowance runs low (LIV-176)', async () => {
+      const u = await creator() // 15 prompts/day
+      for (let i = 0; i < 12; i++) {
+        expect((await reservePrompt(u.id, NOW, { counted: true })).ok).toBe(true)
+      }
+      // 12 / 15 = 80% -> sends one 80% warning notice (deduplicated on repeat)
+      await checkStudioPromptMeterNotice(u.id, NOW)
+      await checkStudioPromptMeterNotice(u.id, NOW)
+      const after80 = await db.select().from(notifications).where(eq(notifications.userId, u.id))
+      expect(after80.filter((n) => n.kind === 'studio_prompt_meter_warning')).toHaveLength(1)
+
+      // Finish remaining 3 prompts (15/15 = 100%) -> sends one 100% exhausted notice
+      for (let i = 0; i < 3; i++) {
+        expect((await reservePrompt(u.id, NOW, { counted: true })).ok).toBe(true)
+      }
+      await checkStudioPromptMeterNotice(u.id, NOW)
+      await checkStudioPromptMeterNotice(u.id, NOW)
+      const after100 = await db.select().from(notifications).where(eq(notifications.userId, u.id))
+      expect(after100.filter((n) => n.kind === 'studio_prompt_meter_exhausted')).toHaveLength(1)
     })
   })
 })

@@ -44,6 +44,12 @@ export const NOTIFICATIONS_EN_MESSAGES = {
     "You've used 80% of your streaming allowance this billing period ({remaining} minutes left). Add streaming hours in Settings to avoid interruptions.",
   'notif.streamingMeter.exhausted':
     "You've used 100% of your streaming allowance for this billing period. Add a streaming pack or upgrade your plan in Settings to keep going live.",
+  'notif.streamingMeter.liveGrace':
+    "Your live stream reached 100% of your streaming allowance for this billing period. You have a {grace}-minute grace period to wrap up or add hours in Settings.",
+  'notif.studioPromptMeter.warning':
+    "You've used 80% of your Design Studio prompts ({remaining} left). Add a prompt pack anytime to keep building.",
+  'notif.studioPromptMeter.exhausted':
+    "You've used 100% of your included Design Studio prompts. Grab a prompt pack to keep creating right away.",
   'notif.communityStream.defaultName': 'Your stream',
   'notif.communityStream.editApproved': 'Your edit to {name} is approved and live',
   'notif.communityStream.editRejected': "Your edit to {name} wasn't approved; the approved version stays live{note}",

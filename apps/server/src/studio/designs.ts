@@ -3,7 +3,7 @@ import { listUploads, publicUpload, uploadPaths } from './uploads.js'
 import { db } from '../db/connection.js'
 import { studioDesigns, studioFinalizeCredits, studioJobs, studioPayments, studioMessages, studioPieces, studioRenders, studioRevisions, users } from '../db/schema.js'
 import { config } from '../config.js'
-import { reservePrompt, promptStatus, TRIAL_DAY } from './quota.js'
+import { reservePrompt, promptStatus, checkStudioPromptMeterNotice, TRIAL_DAY } from './quota.js'
 import { attachPoolLedgerJob } from './pool.js'
 import { recordTrialEvent, recordTrialBlocked } from '../auth/trial-events.js'
 import { ensureWorker } from './machines.js'
@@ -612,6 +612,7 @@ export async function queuePrompt(
   await startWorker(design.id, jobId, now)
   // After the commit, off the prompt's way, and never failing it (notifyPrompt logs its own failures)
   inBackground(notifyPrompt(design, senderId, senderName, !!input.byAdminId))
+  if (!input.byAdminId && !trialPrompt) inBackground(checkStudioPromptMeterNotice(senderId, now))
   // Support stepped in with a prompt: the design's help request (if one is open) is answered
   if (input.byAdminId) await resolveHelp({ designId: design.id }, input.byAdminId, now)
   return { ok: true, jobId }

@@ -251,6 +251,24 @@ describe('Spanish (es) notification rendering (LIV-299)', () => {
       notificationText({ ...base, kind: 'streaming_meter_exhausted', data: {} }, 'es').text,
     ).toContain('100% de tu cuota de transmisión')
     expect(
+      notificationText({ ...base, kind: 'streaming_meter_exhausted', data: { liveGraceMinutes: 15 } }, 'es'),
+    ).toEqual({
+      text: 'Tu transmisión en vivo alcanzó el 100% de tu cuota de este periodo. Tienes un periodo de gracia de 15 minutos para cerrar o agregar horas en Ajustes.',
+      href: '/settings',
+    })
+    expect(
+      notificationText({ ...base, kind: 'studio_prompt_meter_warning', data: { remaining: 3 } }, 'es'),
+    ).toEqual({
+      text: 'Usaste el 80% de tus prompts incluidos de Design Studio (quedan 3). Agrega un paquete de prompts cuando quieras para seguir creando.',
+      href: '/studio/checkout/?topup=1',
+    })
+    expect(
+      notificationText({ ...base, kind: 'studio_prompt_meter_exhausted', data: {} }, 'es'),
+    ).toEqual({
+      text: 'Usaste el 100% de tus prompts incluidos de Design Studio. Agrega un paquete de prompts para seguir creando al instante.',
+      href: '/studio/checkout/?topup=1',
+    })
+    expect(
       notificationText(
         { ...base, kind: 'studio_invite', open: true, data: { inviterName: 'Ana', designId: 'd1', designName: 'Chaqueta' } },
         'es',
