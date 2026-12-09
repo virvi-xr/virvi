@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useApi, useDemoPrefix } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { fromLocalInput, toLocalInput } from '@/lib/beats'
 import {
   TEST_BADGE, dropsError, giveawayAddressUrl, giveawayStatus, mintStep, notReadyLines, rulesPatch, type HostGiveaway,
@@ -17,6 +18,7 @@ const input = 'rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm t
 
 /** One giveaway, in the order a host sets it up: status, wallet, items, funding, rules, scenes, claims, delete. */
 export function GiveawayDetail({ id }: { id: string }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const prefix = useDemoPrefix()
@@ -74,20 +76,20 @@ export function GiveawayDetail({ id }: { id: string }) {
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Rewards', href: prefix ? `${prefix}/drops` : '/rewards' }, { label: 'Drops', href: prefix ? `${prefix}/drops` : '/rewards?tab=drops' }, g.name]}
+        crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: prefix ? `${prefix}/drops` : '/rewards' }, { label: t('rewards.tabDrops'), href: prefix ? `${prefix}/drops` : '/rewards?tab=drops' }, g.name]}
         title={g.name}
         subtitle={g.chain === 'polygon-amoy' ? <Badge tone="violet">{TEST_BADGE}</Badge> : undefined}
       />
 
       {/* 1. Status */}
-      <section aria-label="Status" className={`${card} flex flex-wrap items-center justify-between gap-3`}>
+      <section aria-label={t('rewards.statusAria')} className={`${card} flex flex-wrap items-center justify-between gap-3`}>
         <div className="flex items-center gap-3">
           <Badge tone={status.tone}>{status.label}</Badge>
-          {deleting && <span className="text-sm text-gray-400">This drop is being deleted.</span>}
+          {deleting && <span className="text-sm text-gray-400">{t('rewards.dropDeleting')}</span>}
         </div>
         <label className="inline-flex items-center gap-2 text-sm text-gray-300">
-          <span>{g.enabled ? 'On' : 'Off'}</span>
-          <button type="button" role="switch" aria-checked={g.enabled} aria-label="Drop on" disabled={switching || deleting} onClick={toggle}
+          <span>{g.enabled ? t('rewards.onLabel') : t('rewards.offLabel')}</span>
+          <button type="button" role="switch" aria-checked={g.enabled} aria-label={t('rewards.dropOnAria')} disabled={switching || deleting} onClick={toggle}
             className={`relative h-6 w-11 rounded-full transition-colors disabled:opacity-50 ${g.enabled ? 'bg-green-500' : 'bg-gray-700'}`}>
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${g.enabled ? 'left-[22px]' : 'left-0.5'}`} />
           </button>
@@ -102,24 +104,24 @@ export function GiveawayDetail({ id }: { id: string }) {
 
       {/* 2. Wallet */}
       <section className={card}>
-        <h2 className="mb-2 text-lg font-semibold">Wallet</h2>
-        <p className="mb-2 text-sm text-gray-400">This drop&apos;s own wallet. It mints the wearables and pays the gas.</p>
-        {g.walletAddress ? <WalletLine chain={g.chain} address={g.walletAddress} /> : <p className="text-sm text-gray-500">No wallet yet.</p>}
+        <h2 className="mb-2 text-lg font-semibold">{t('rewards.walletTitle')}</h2>
+        <p className="mb-2 text-sm text-gray-400">{t('rewards.walletDesc')}</p>
+        {g.walletAddress ? <WalletLine chain={g.chain} address={g.walletAddress} /> : <p className="text-sm text-gray-500">{t('rewards.noWalletYet')}</p>}
       </section>
 
       {/* 3. Items */}
       <section className={card}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold">Items</h2>
+          <h2 className="text-lg font-semibold">{t('rewards.itemsTitle')}</h2>
           <div className="flex gap-2">
             <button type="button" onClick={checkAgain} disabled={checking} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700 disabled:opacity-50">
-              {checking ? 'Checking…' : 'Check again'}
+              {checking ? t('rewards.checking') : t('rewards.checkAgain')}
             </button>
             {!deleting && <ItemPicker giveaway={g} onSaved={setG} />}
           </div>
         </div>
         {g.items.length === 0 ? (
-          <p className="text-sm text-gray-500">No items yet. Choose the wearables to give away.</p>
+          <p className="text-sm text-gray-500">{t('rewards.noItemsYet')}</p>
         ) : (
           <ul className="space-y-2">
             {g.items.map((item) => {
@@ -131,16 +133,16 @@ export function GiveawayDetail({ id }: { id: string }) {
                       ? <img src={item.thumbnail} alt="" className="h-10 w-10 rounded object-cover" />
                       : <span aria-hidden="true" className="h-10 w-10 rounded bg-gray-800" />}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">{item.name || `Item ${item.itemId ?? ''}`}</p>
+                      <p className="truncate text-sm font-medium">{item.name || t('rewards.itemFallback', { id: item.itemId ?? '' })}</p>
                       <p className="text-xs text-gray-500">
-                        {[item.rarity, item.remaining !== null && item.mintState !== 'sold_out' ? `${item.remaining.toLocaleString('en-US')} left` : null].filter(Boolean).join(' · ')}
+                        {[item.rarity, item.remaining !== null && item.mintState !== 'sold_out' ? t('rewards.leftCount', { count: item.remaining.toLocaleString('en-US') }) : null].filter(Boolean).join(' · ')}
                       </p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <Badge tone={step.tone}>{step.text}</Badge>
                     {step.builder && (
-                      <a href={g.builderUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Open the Builder</a>
+                      <a href={g.builderUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('rewards.openBuilder')}</a>
                     )}
                   </div>
                 </li>
@@ -166,10 +168,10 @@ export function GiveawayDetail({ id }: { id: string }) {
       {/* 8. Delete */}
       {!deleting && (
         <section className="rounded-lg border border-red-900/50 bg-gray-900 p-4">
-          <h2 className="mb-2 text-lg font-semibold text-red-400">Delete</h2>
-          <ConfirmAction prompt="Delete this drop? It stops at once." confirmLabel="Delete" onConfirm={remove}
+          <h2 className="mb-2 text-lg font-semibold text-red-400">{t('rewards.deleteTitle')}</h2>
+          <ConfirmAction prompt={t('rewards.deleteDropPrompt')} confirmLabel={t('rewards.deleteConfirm')} onConfirm={remove}
             className="rounded-md bg-red-900/30 px-4 py-2 text-sm text-red-400 hover:bg-red-900/50">
-            Delete drop
+            {t('rewards.deleteDropBtn')}
           </ConfirmAction>
           {deleteError && <p role="alert" className="mt-2 text-sm text-red-400">{deleteError}</p>}
         </section>
@@ -179,6 +181,7 @@ export function GiveawayDetail({ id }: { id: string }) {
 }
 
 function WalletLine({ chain, address }: { chain: HostGiveaway['chain']; address: string }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const copy = () => {
     navigator.clipboard?.writeText(address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }).catch(() => {})
@@ -186,13 +189,14 @@ function WalletLine({ chain, address }: { chain: HostGiveaway['chain']; address:
   return (
     <div className="flex flex-wrap items-center gap-3 text-sm">
       <code className="break-all font-mono text-gray-200">{address}</code>
-      <button type="button" onClick={copy} className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{copied ? 'Copied' : 'Copy'}</button>
-      <a href={giveawayAddressUrl(chain, address)} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">View on Polygonscan</a>
+      <button type="button" onClick={copy} className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{copied ? t('studioTools.copied') : t('rewards.copyBtn')}</button>
+      <a href={giveawayAddressUrl(chain, address)} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('rewards.viewOnPolygonscan')}</a>
     </div>
   )
 }
 
 function RulesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway; disabled: boolean; onSaved: (g: HostGiveaway) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [startsAt, setStartsAt] = useState(g.startsAt ? toLocalInput(g.startsAt) : '')
   const [endsAt, setEndsAt] = useState(g.endsAt ? toLocalInput(g.endsAt) : '')
@@ -209,7 +213,7 @@ function RulesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway;
       // Only what changed: an untouched past end time or lost seconds never block another field's edit
       const patch = rulesPatch(g, { startsAt, endsAt, cap, minutes }, toLocalInput, fromLocalInput)
       if (Object.keys(patch).length) onSaved(await api.updateGiveaway(g.id, patch))
-      setMessage({ ok: true, text: 'Saved.' })
+      setMessage({ ok: true, text: t('rewards.savedStatus') })
     } catch (err) {
       setMessage({ ok: false, text: dropsError(err) })
     }
@@ -218,32 +222,32 @@ function RulesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway;
 
   return (
     <form onSubmit={save} className={card}>
-      <h2 className="mb-3 text-lg font-semibold">Rules</h2>
+      <h2 className="mb-3 text-lg font-semibold">{t('rewards.rulesTitle')}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm text-gray-300">
-          Starts
+          {t('rewards.startsLabel')}
           <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className={input} />
-          <span className="text-xs text-gray-500">Leave empty to start when it's switched on.</span>
+          <span className="text-xs text-gray-500">{t('rewards.startsHint')}</span>
         </label>
         <label className="flex flex-col gap-1 text-sm text-gray-300">
-          Ends
+          {t('rewards.endsLabel')}
           <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className={input} />
-          <span className="text-xs text-gray-500">Leave empty to run until you switch it off.</span>
+          <span className="text-xs text-gray-500">{t('rewards.endsHint')}</span>
         </label>
         <label className="flex flex-col gap-1 text-sm text-gray-300">
-          Claim limit
-          <input type="number" min={1} step={1} value={cap} onChange={(e) => setCap(e.target.value)} placeholder="No limit" className={input} />
-          <span className="text-xs text-gray-500">The most people who can claim. Leave empty for no limit.</span>
+          {t('rewards.claimLimitLabel')}
+          <input type="number" min={1} step={1} value={cap} onChange={(e) => setCap(e.target.value)} placeholder={t('rewards.noLimitPlaceholder')} className={input} />
+          <span className="text-xs text-gray-500">{t('rewards.claimLimitHint')}</span>
         </label>
         <label className="flex flex-col gap-1 text-sm text-gray-300">
-          Minimum minutes in the scene
+          {t('rewards.minMinutesLabel')}
           <input type="number" min={0} max={120} step={1} value={minutes} onChange={(e) => setMinutes(e.target.value)} className={input} />
-          <span className="text-xs text-gray-500">0 means no minimum.</span>
+          <span className="text-xs text-gray-500">{t('rewards.minMinutesHint')}</span>
         </label>
       </div>
       <div className="mt-3 flex items-center gap-3">
         <button type="submit" disabled={saving || disabled} className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save rules'}
+          {saving ? t('rewards.savingEllipsis') : t('rewards.saveRules')}
         </button>
         {message && <p role={message.ok ? 'status' : 'alert'} className={`text-sm ${message.ok ? 'text-green-400' : 'text-red-400'}`}>{message.text}</p>}
       </div>
@@ -252,6 +256,7 @@ function RulesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway;
 }
 
 function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway; disabled: boolean; onSaved: (g: HostGiveaway) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [scenes, setScenes] = useState<{ id: string; name: string }[] | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set(g.sceneIds))
@@ -277,7 +282,7 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
       const next = await api.setGiveawayScenes(g.id, [...picked])
       onSaved(next)
       setPicked(new Set(next.sceneIds))
-      setMessage({ ok: true, text: 'Saved.' })
+      setMessage({ ok: true, text: t('rewards.savedStatus') })
     } catch (err) {
       setMessage({ ok: false, text: dropsError(err) })
     }
@@ -286,13 +291,13 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
 
   return (
     <section className={card}>
-      <h2 className="mb-1 text-lg font-semibold">Spaces</h2>
-      <p className="mb-3 text-sm text-gray-400">Visitors in these spaces see the drop (or claim it from a Reward Kiosk).</p>
+      <h2 className="mb-1 text-lg font-semibold">{t('rewards.spacesTitle')}</h2>
+      <p className="mb-3 text-sm text-gray-400">{t('rewards.spacesDesc')}</p>
       {!scenes ? <Skeleton rows={1} className="h-10" /> : scenes.length === 0 ? (
-        <p className="text-sm text-gray-500">You have no spaces yet.</p>
+        <p className="text-sm text-gray-500">{t('rewards.noSpacesSimple')}</p>
       ) : (
         <fieldset className="space-y-1" disabled={disabled}>
-          <legend className="sr-only">Spaces</legend>
+          <legend className="sr-only">{t('rewards.spacesTitle')}</legend>
           {scenes.map((s) => (
             <label key={s.id} className="flex items-center gap-2 text-sm text-gray-200">
               <input type="checkbox" checked={picked.has(s.id)} onChange={() => flip(s.id)} className="rounded" />
@@ -303,7 +308,7 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
       )}
       <div className="mt-3 flex items-center gap-3">
         <button type="button" onClick={save} disabled={saving || disabled || !changed} className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save spaces'}
+          {saving ? t('rewards.savingEllipsis') : t('rewards.saveSpaces')}
         </button>
         {message && <p role={message.ok ? 'status' : 'alert'} className={`text-sm ${message.ok ? 'text-green-400' : 'text-red-400'}`}>{message.text}</p>}
       </div>
@@ -313,6 +318,7 @@ function ScenesCard({ giveaway: g, disabled, onSaved }: { giveaway: HostGiveaway
 
 /** Attach this Drop directly to an Event so it shows up on the Event Overview & Post-Event Report (IA-5 / LIV-264). */
 function DropEventsCard({ dropId, disabled }: { dropId: string; disabled: boolean }) {
+  const { t } = useI18n()
   const api = useApi()
   const [events, setEvents] = useState<Array<{ id: string; name: string }> | null>(null)
   const [selectedEventId, setSelectedEventId] = useState('')
@@ -335,7 +341,7 @@ function DropEventsCard({ dropId, disabled }: { dropId: string; disabled: boolea
       const ev = events?.find((e) => e.id === selectedEventId)
       if (ev && !linkedNames.includes(ev.name)) setLinkedNames((prev) => [...prev, ev.name])
       setSelectedEventId('')
-      setMessage({ ok: true, text: ev ? `Attached to ${ev.name}.` : 'Attached to event.' })
+      setMessage({ ok: true, text: ev ? t('rewards.attachedToNamed', { name: ev.name }) : t('rewards.attachedToEvent') })
     } catch (err) {
       setMessage({ ok: false, text: dropsError(err) })
     } finally {
@@ -345,20 +351,20 @@ function DropEventsCard({ dropId, disabled }: { dropId: string; disabled: boolea
 
   return (
     <section className={card}>
-      <h2 className="mb-1 text-lg font-semibold">Attach to an Event</h2>
-      <p className="mb-3 text-sm text-gray-400">Link this drop to an Event so claims appear on the Event Overview and Post-Event Report.</p>
+      <h2 className="mb-1 text-lg font-semibold">{t('rewards.attachEventTitle')}</h2>
+      <p className="mb-3 text-sm text-gray-400">{t('rewards.attachEventDesc')}</p>
       {!events ? <Skeleton rows={1} className="h-10" /> : events.length === 0 ? (
-        <p className="text-sm text-gray-500">No events yet.</p>
+        <p className="text-sm text-gray-500">{t('rewards.noEventsYet')}</p>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            aria-label="Event to attach drop to"
+            aria-label={t('rewards.eventAttachAria')}
             value={selectedEventId}
             disabled={disabled}
             onChange={(e) => setSelectedEventId(e.target.value)}
             className={`${input} min-w-56 flex-1`}
           >
-            <option value="">Choose an event…</option>
+            <option value="">{t('rewards.chooseEvent')}</option>
             {events.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
           <button
@@ -367,12 +373,12 @@ function DropEventsCard({ dropId, disabled }: { dropId: string; disabled: boolea
             onClick={attach}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {saving ? 'Attaching…' : 'Attach to Event'}
+            {saving ? t('studio.annotateAttaching') : t('rewards.attachToEvent')}
           </button>
         </div>
       )}
       {linkedNames.length > 0 && (
-        <p className="mt-2 text-xs text-gray-400">Attached: {linkedNames.join(', ')}</p>
+        <p className="mt-2 text-xs text-gray-400">{t('rewards.attachedList', { names: linkedNames.join(', ') })}</p>
       )}
       {message && <p role={message.ok ? 'status' : 'alert'} className={`mt-2 text-sm ${message.ok ? 'text-green-400' : 'text-red-400'}`}>{message.text}</p>}
     </section>

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { GIVEAWAY_CHAINS, type GiveawayChain } from '@virvixr/shared'
 import { useApi, useDemoPrefix } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { countLabel } from '@/lib/format'
 import { GIVEAWAYS_OFF, TEST_BADGE, dropsError, giveawayStatus, type GiveawayAvailability, type GiveawaySummary } from '@/lib/drops'
 import { rewardsHref } from '@/lib/rewards'
@@ -24,6 +25,7 @@ export function DropsSection({
   /** True when rendered at `/demo/drops` (shows its own PageHeader). */
   standalone?: boolean
 }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [availability, setAvailability] = useState<GiveawayAvailability | null>(null)
@@ -39,7 +41,7 @@ export function DropsSection({
   if (!availability.enabled) {
     return (
       <div>
-        {standalone && <PageHeader crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, 'Drops']} title="Drops" subtitle="Give wearables to the people who visit your spaces." />}
+        {standalone && <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: '/rewards' }, t('rewards.tabDrops')]} title={t('rewards.tabDrops')} subtitle={t('rewards.dropsSubtitleShort')} />}
         <p role="note" className="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-sm text-gray-300">{GIVEAWAYS_OFF}</p>
       </div>
     )
@@ -49,6 +51,7 @@ export function DropsSection({
 }
 
 function DropsList({ standalone }: { standalone: boolean }) {
+  const { t } = useI18n()
   const { token, user } = useAuth()
   const api = useApi()
   const prefix = useDemoPrefix()
@@ -61,6 +64,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
   const [chain, setChain] = useState<GiveawayChain>('polygon')
   const [creating, setCreating] = useState(false)
   const now = Date.now()
+  const chainLabel = (c: GiveawayChain) => (c === 'polygon-amoy' ? t('rewards.chainAmoyTest') : CHAIN_LABELS[c])
 
   useEffect(() => {
     if (!token) return
@@ -90,37 +94,37 @@ function DropsList({ standalone }: { standalone: boolean }) {
     <div className="space-y-4">
       {standalone ? (
         <PageHeader
-          crumbs={['Workspace', { label: 'Rewards', href: '/rewards' }, 'Drops']}
-          title="Drops"
+          crumbs={[t('library.crumbWorkspace'), { label: t('rewards.title'), href: '/rewards' }, t('rewards.tabDrops')]}
+          title={t('rewards.tabDrops')}
           count={drops ? countLabel(drops.length) : undefined}
-          subtitle="Give wearables to the people who visit your spaces. Each drop has its own wallet that mints them."
-          actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> Create drop</PrimaryButton>}
+          subtitle={t('rewards.dropsSubtitleLong')}
+          actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> {t('rewards.createDropLower')}</PrimaryButton>}
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-gray-400">
-            Wearable &amp; emote drops with dedicated minter wallets, presence timers, and in-world Reward Kiosks.
+            {t('rewards.dropsSectionSubtitle')}
           </p>
           <PrimaryButton onClick={() => setShowCreate(!showCreate)}>
-            <PlusIcon size={16} /> Create Drop
+            <PlusIcon size={16} /> {t('rewards.createDrop')}
           </PrimaryButton>
         </div>
       )}
 
       {showCreate && (
         <form onSubmit={create} className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <input aria-label="Drop name" type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Drop name"
+          <input aria-label={t('rewards.dropNameLabel')} type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('rewards.dropNameLabel')}
             maxLength={80} autoFocus
             className="min-w-56 flex-1 rounded-md border border-gray-800 bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400" />
           {admin && (
-            <SelectField label="Chain" value={chain} onChange={(v) => setChain(v as GiveawayChain)} className="w-44">
-              {GIVEAWAY_CHAINS.map((c) => <option key={c} value={c}>{CHAIN_LABELS[c]}</option>)}
+            <SelectField label={t('rewards.chainLabel')} value={chain} onChange={(v) => setChain(v as GiveawayChain)} className="w-44">
+              {GIVEAWAY_CHAINS.map((c) => <option key={c} value={c}>{chainLabel(c)}</option>)}
             </SelectField>
           )}
           <button type="submit" disabled={!name.trim() || creating} className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50">
-            {creating ? 'Creating…' : 'Create'}
+            {creating ? t('studio.creating') : t('studio.create')}
           </button>
-          <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+          <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('studio.cancel')}</button>
         </form>
       )}
 
@@ -129,7 +133,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
       {!drops ? (
         error ? null : <Skeleton />
       ) : drops.length === 0 ? (
-        <EmptyState icon={<GiftIcon size={40} />} title="No drops yet" body="Create a drop, pick your wearables, and attach it to a Space, Reward Kiosk, or Event." />
+        <EmptyState icon={<GiftIcon size={40} />} title={t('rewards.noDropsTitle')} body={t('rewards.noDropsBody')} />
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {drops.map((g) => {
@@ -143,7 +147,7 @@ function DropsList({ standalone }: { standalone: boolean }) {
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-gray-400">
                   <Badge tone={status.tone}>{status.label}</Badge>
-                  {g.counts?.sent !== undefined && <span>{g.counts.sent.toLocaleString('en-US')} sent</span>}
+                  {g.counts?.sent !== undefined && <span>{t('rewards.sentCount', { count: g.counts.sent.toLocaleString('en-US') })}</span>}
                 </div>
               </button>
             )

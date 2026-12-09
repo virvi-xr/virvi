@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { beatCounts, beatWindow, type BeatAvailability, type PublicBeat } from '@/lib/beats'
 import { giveawayStatus, type GiveawaySummary } from '@/lib/drops'
 import { parseRewardTab, rewardsHref, type RewardTab } from '@/lib/rewards'
@@ -25,6 +26,7 @@ export default function RewardsPage() {
 }
 
 function RewardsHub() {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const router = useRouter()
@@ -71,10 +73,10 @@ function RewardsHub() {
   }
 
   const tabs: Array<{ key: RewardTab; label: string }> = [
-    { key: 'all', label: 'All Rewards' },
-    { key: 'drops', label: 'Drops' },
-    ...(beatsEnabled || tab === 'beats' ? [{ key: 'beats' as const, label: 'BEATs' }] : []),
-    { key: 'raffles', label: 'Raffles' },
+    { key: 'all', label: t('rewards.tabAll') },
+    { key: 'drops', label: t('rewards.tabDrops') },
+    ...(beatsEnabled || tab === 'beats' ? [{ key: 'beats' as const, label: t('rewards.tabBeats') }] : []),
+    { key: 'raffles', label: t('rewards.tabRaffles') },
   ]
 
   const switchTab = (next: RewardTab) => {
@@ -85,12 +87,12 @@ function RewardsHub() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
-        crumbs={['Workspace', 'Rewards']}
-        title="Rewards"
-        subtitle="Reward visitors across your spaces and events with BEATs, Wearable Drops, and Live Raffles."
+        crumbs={[t('library.crumbWorkspace'), t('rewards.title')]}
+        title={t('rewards.title')}
+        subtitle={t('rewards.subtitle')}
         actions={
           <PrimaryButton type="button" onClick={() => setShowCreate((v) => !v)}>
-            <PlusIcon size={16} /> New Reward
+            <PlusIcon size={16} /> {t('rewards.newReward')}
           </PrimaryButton>
         }
       />
@@ -112,19 +114,19 @@ function RewardsHub() {
         />
       )}
 
-      <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Reward types" onKeyDown={rovingKeys}>
-        {tabs.map((t, i) => (
+      <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label={t('rewards.rewardTypesAria')} onKeyDown={rovingKeys}>
+        {tabs.map((tabItem, i) => (
           <button
-            key={t.key}
-            id={`rewards-tab-${t.key}`}
+            key={tabItem.key}
+            id={`rewards-tab-${tabItem.key}`}
             type="button"
             role="tab"
-            aria-selected={tab === t.key}
-            tabIndex={rovingTabIndex(tab === t.key, i, true)}
-            onClick={() => switchTab(t.key)}
-            className={`rounded px-3 py-1.5 transition-colors ${tab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
+            aria-selected={tab === tabItem.key}
+            tabIndex={rovingTabIndex(tab === tabItem.key, i, true)}
+            onClick={() => switchTab(tabItem.key)}
+            className={`rounded px-3 py-1.5 transition-colors ${tab === tabItem.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
           >
-            {t.label}
+            {tabItem.label}
           </button>
         ))}
       </div>
@@ -171,6 +173,7 @@ function AllRewardsOverview({
   onOpenRaffleSpace: (sceneId: string) => void
   onOpenCreate: () => void
 }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [drops, setDrops] = useState<GiveawaySummary[] | null>(null)
@@ -196,15 +199,15 @@ function AllRewardsOverview({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-accent"><GiftIcon size={18} /></span>
-                <h2 className="text-sm font-semibold text-white">Wearable Drops</h2>
+                <h2 className="text-sm font-semibold text-white">{t('rewards.wearableDrops')}</h2>
               </div>
               {drops && <Badge tone="neutral">{drops.length}</Badge>}
             </div>
-            <p className="text-xs text-gray-400">Direct claim or in-world Reward Kiosk minting for wearables and emotes.</p>
+            <p className="text-xs text-gray-400">{t('rewards.wearableDropsDesc')}</p>
             {!drops ? (
               <Skeleton rows={2} className="h-10" />
             ) : drops.length === 0 ? (
-              <p className="text-xs text-gray-500">No drops yet.</p>
+              <p className="text-xs text-gray-500">{t('rewards.noDropsYet')}</p>
             ) : (
               <ul className="space-y-1.5">
                 {drops.slice(0, 3).map((d) => {
@@ -226,10 +229,10 @@ function AllRewardsOverview({
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-gray-800 pt-3 text-xs">
             <button type="button" onClick={() => onSelectTab('drops')} className="text-gray-300 underline underline-offset-2 hover:text-white">
-              Manage Drops
+              {t('rewards.manageDrops')}
             </button>
             <button type="button" onClick={onOpenCreate} className="text-accent hover:underline">
-              + New Drop
+              {t('rewards.newDropLink')}
             </button>
           </div>
         </section>
@@ -240,17 +243,17 @@ function AllRewardsOverview({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-accent"><MedalIcon size={18} /></span>
-                <h2 className="text-sm font-semibold text-white">Attendance Proofs (BEATs)</h2>
+                <h2 className="text-sm font-semibold text-white">{t('rewards.attendanceProofs')}</h2>
               </div>
               {beats && <Badge tone="neutral">{beats.length}</Badge>}
             </div>
-            <p className="text-xs text-gray-400">Presence-verified ERC-1155 attendance tokens for in-world spaces and IRL door scans.</p>
+            <p className="text-xs text-gray-400">{t('rewards.attendanceProofsDesc')}</p>
             {!beatsEnabled ? (
-              <p className="text-xs text-gray-500">BEATs are currently off on this server.</p>
+              <p className="text-xs text-gray-500">{t('rewards.beatsOff')}</p>
             ) : !beats ? (
               <Skeleton rows={2} className="h-10" />
             ) : beats.length === 0 ? (
-              <p className="text-xs text-gray-500">No hosted BEATs yet.</p>
+              <p className="text-xs text-gray-500">{t('rewards.noHostedBeats')}</p>
             ) : (
               <ul className="space-y-1.5">
                 {beats.slice(0, 3).map((b) => {
@@ -278,14 +281,14 @@ function AllRewardsOverview({
             {beatsEnabled ? (
               <>
                 <button type="button" onClick={() => onSelectTab('beats')} className="text-gray-300 underline underline-offset-2 hover:text-white">
-                  Manage BEATs
+                  {t('rewards.manageBeats')}
                 </button>
                 <Link href="/beats/new" className="inline-flex items-center gap-1 text-accent hover:underline">
-                  + New BEAT <ArrowUpRightIcon size={12} />
+                  {t('rewards.newBeatLink')} <ArrowUpRightIcon size={12} />
                 </Link>
               </>
             ) : (
-              <span className="text-gray-500">Unavailable</span>
+              <span className="text-gray-500">{t('rewards.unavailable')}</span>
             )}
           </div>
         </section>
@@ -296,15 +299,15 @@ function AllRewardsOverview({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-accent"><SparkleIcon size={18} /></span>
-                <h2 className="text-sm font-semibold text-white">Live Raffles</h2>
+                <h2 className="text-sm font-semibold text-white">{t('rewards.liveRaffles')}</h2>
               </div>
-              {spaces && <Badge tone="neutral">{spaces.length} space{spaces.length === 1 ? '' : 's'}</Badge>}
+              {spaces && <Badge tone="neutral">{spaces.length === 1 ? t('rewards.spaceCountOne') : t('rewards.spaceCountMany', { count: spaces.length })}</Badge>}
             </div>
-            <p className="text-xs text-gray-400">Run presence-checked prize drawings with timed snapshots and an in-world spinning wheel.</p>
+            <p className="text-xs text-gray-400">{t('rewards.liveRafflesDesc')}</p>
             {!spaces ? (
               <Skeleton rows={2} className="h-10" />
             ) : spaces.length === 0 ? (
-              <p className="text-xs text-gray-500">Create a Space first to run Live Raffles.</p>
+              <p className="text-xs text-gray-500">{t('rewards.createSpaceFirstRaffles')}</p>
             ) : (
               <ul className="space-y-1.5">
                 {spaces.slice(0, 3).map((s) => (
@@ -315,7 +318,7 @@ function AllRewardsOverview({
                       className="flex w-full items-center justify-between gap-2 rounded-md bg-gray-950/70 px-3 py-2 text-left text-xs hover:bg-gray-800"
                     >
                       <span className="truncate font-medium text-gray-100">{s.name}</span>
-                      <span className="shrink-0 text-gray-400">Open raffles →</span>
+                      <span className="shrink-0 text-gray-400">{t('rewards.openRafflesArrow')}</span>
                     </button>
                   </li>
                 ))}
@@ -324,10 +327,10 @@ function AllRewardsOverview({
           </div>
           <div className="mt-4 flex items-center justify-between border-t border-gray-800 pt-3 text-xs">
             <button type="button" onClick={() => onSelectTab('raffles')} className="text-gray-300 underline underline-offset-2 hover:text-white">
-              Open Raffle Workspace
+              {t('rewards.openRaffleWorkspace')}
             </button>
             <button type="button" onClick={onOpenCreate} className="text-accent hover:underline">
-              + New Raffle
+              {t('rewards.newRaffleLink')}
             </button>
           </div>
         </section>
@@ -335,8 +338,8 @@ function AllRewardsOverview({
 
       {/* Shared eligibility & attachment mental model */}
       <div className="rounded-lg border border-gray-800 bg-gray-900/60 px-4 py-3 text-xs text-gray-400">
-        <strong className="text-gray-200">One eligibility model across Rewards:</strong>{' '}
-        Visitors opt in with explicit consent, verify presence inside your linked Spaces (or scan a BEAT ARC at an IRL door), and receive mints or raffle wins to their verified wallet.
+        <strong className="text-gray-200">{t('rewards.eligibilityBannerTitle')}</strong>{' '}
+        {t('rewards.eligibilityBannerBody')}
       </div>
     </div>
   )

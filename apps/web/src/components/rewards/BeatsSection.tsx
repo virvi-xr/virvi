@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { CREATE_CLOSED, beatCounts, beatFieldError, beatWindow, newBeatHref, type BeatAvailability, type PublicBeat } from '@/lib/beats'
 import { rewardsHref } from '@/lib/rewards'
 import { EmptyState, Skeleton } from '@/components/ui'
@@ -27,13 +28,14 @@ export function BeatsSection({
   subTab: 'hosting' | 'collected' | 'contracts'
   onSubTabChange: (sub: 'hosting' | 'collected' | 'contracts') => void
 }) {
+  const { t } = useI18n()
   if (selectedId) return <BeatDetailPage />
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="BEATs view">
-          {([['Hosting', 'hosting'], ['Collected', 'collected'], ['Custom Contracts', 'contracts']] as const).map(([label, value]) => {
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('rewards.beatsViewAria')}>
+          {([[t('rewards.subHosting'), 'hosting'], [t('rewards.subCollected'), 'collected'], [t('rewards.subCustomContracts'), 'contracts']] as const).map(([label, value]) => {
             const on = subTab === value
             return (
               <button
@@ -50,7 +52,7 @@ export function BeatsSection({
         </div>
         {subTab === 'collected' && (
           <Link href="/beats/pass" className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700">
-            Show my BEAT pass
+            {t('rewards.showMyBeatPass')}
           </Link>
         )}
       </div>
@@ -67,6 +69,7 @@ export function BeatsSection({
 }
 
 function HostedBeatList({ availability }: { availability: BeatAvailability }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [beats, setBeats] = useState<PublicBeat[] | null>(null)
@@ -82,27 +85,27 @@ function HostedBeatList({ availability }: { availability: BeatAvailability }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
-  const newLink = availability.canCreate ? <Link href={newBeatHref()} className={NEW_BEAT_CLASS}><PlusIcon size={16} /> New BEAT</Link> : undefined
+  const newLink = availability.canCreate ? <Link href={newBeatHref()} className={NEW_BEAT_CLASS}><PlusIcon size={16} /> {t('rewards.newBeatBtn')}</Link> : undefined
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-gray-400">ERC-1155 attendance proofs visitors claim after staying in your spaces or scanning at the door.</p>
+        <p className="text-sm text-gray-400">{t('rewards.hostedBeatsSubtitle')}</p>
         {newLink}
       </div>
 
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300">
           <span>{error}</span>
-          <button type="button" onClick={load} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">Try again</button>
+          <button type="button" onClick={load} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">{t('studioWs.tryAgain')}</button>
         </div>
       ) : !beats ? (
         <Skeleton />
       ) : beats.length === 0 ? (
         <EmptyState
           icon={<MedalIcon size={28} />}
-          title="No BEATs yet"
-          body={availability.canCreate ? "Visitors who stay long enough claim one, and it's sent to their wallet." : CREATE_CLOSED}
+          title={t('rewards.noBeatsYet')}
+          body={availability.canCreate ? t('rewards.noBeatsBody') : CREATE_CLOSED}
           action={newLink}
         />
       ) : (

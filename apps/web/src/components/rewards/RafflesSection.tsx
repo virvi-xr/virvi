@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { Raffles } from '@/app/(dashboard)/scenes/[sceneId]/Raffles'
 import { ArrowUpRightIcon, SparkleIcon } from '@/components/icons'
 import { EmptyState, Skeleton } from '@/components/ui'
@@ -19,6 +20,7 @@ export function RafflesSection({
   selectedSceneId?: string | null
   onSelectScene: (sceneId: string) => void
 }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [spaces, setSpaces] = useState<Array<{ id: string; name: string }> | null>(null)
@@ -41,14 +43,14 @@ export function RafflesSection({
     return (
       <EmptyState
         icon={<SparkleIcon size={36} />}
-        title="No spaces yet"
-        body="Live Raffles run inside a Space with presence-checked entries and a live spinning wheel. Create a Space to launch your first raffle."
+        title={t('rewards.noSpacesYet')}
+        body={t('rewards.noSpacesRafflesBody')}
         action={
           <Link
             href="/scenes/new"
             className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
           >
-            Create a Space
+            {t('rewards.createASpace')}
           </Link>
         }
       />
@@ -62,9 +64,9 @@ export function RafflesSection({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-xs text-gray-400">
-            <span>Space</span>
+            <span>{t('rewards.spaceLabel')}</span>
             <select
-              aria-label="Space for live raffles"
+              aria-label={t('rewards.spaceForRafflesAria')}
               value={active.id}
               onChange={(e) => onSelectScene(e.target.value)}
               className="rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 text-sm text-white outline-none focus:border-blue-400"
@@ -79,7 +81,7 @@ export function RafflesSection({
           href={`/scenes?id=${encodeURIComponent(active.id)}&tab=raffles`}
           className="inline-flex items-center gap-1 text-xs text-gray-300 underline underline-offset-2 hover:text-white"
         >
-          Open in Space Editor <ArrowUpRightIcon size={12} />
+          {t('rewards.openInSpaceEditor')} <ArrowUpRightIcon size={12} />
         </Link>
       </div>
 
