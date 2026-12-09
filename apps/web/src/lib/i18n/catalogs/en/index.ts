@@ -1,5 +1,6 @@
 import { AUTH_EN_MESSAGES } from './auth'
 import { COMMUNITY_PUBLIC_EN_MESSAGES } from './community-public'
+import { EVENTS_BEATS_CITIES_EN_MESSAGES } from './events-beats-cities'
 import { NOTIFICATIONS_EN_MESSAGES } from './notifications'
 import { PROOF_PUBLIC_EN_MESSAGES } from './proof-public'
 import { PUBLIC_EN_MESSAGES } from './public'
@@ -12,6 +13,7 @@ export const EXTENDED_EN_MESSAGES = {
   ...TRUST_COMMUNITY_EN_MESSAGES,
   ...PROOF_PUBLIC_EN_MESSAGES,
   ...COMMUNITY_PUBLIC_EN_MESSAGES,
+  ...EVENTS_BEATS_CITIES_EN_MESSAGES,
 } as const
 
 export type ExtendedMessageKey = keyof typeof EXTENDED_EN_MESSAGES

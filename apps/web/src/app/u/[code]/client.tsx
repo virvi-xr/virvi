@@ -3,7 +3,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import { fileToBase64, mediaContentType } from '@/lib/api'
-import { acceptFor, codeFromPath, uploadErrorMessage } from '@/lib/companion'
+import { acceptFor, codeFromPath } from '@/lib/companion'
+import { useI18n } from '@/lib/i18n/context'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3010'
 
@@ -25,13 +26,13 @@ interface FileRow {
   error?: string
 }
 
-async function readError(res: Response): Promise<string> {
-  const body = await res.json().catch(() => ({}))
-  return uploadErrorMessage(res.status, body)
-}
-
 /** POST the bytes with XHR so the page can show upload progress. */
-function sendBytes(url: string, body: string, onProgress: (percent: number) => void): Promise<{ status: number; body: any }> {
+function sendBytes(
+  url: string,
+  body: string,
+  onProgress: (percent: number) => void,
+  networkErrorMsg: string,
+): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', url)
@@ -42,12 +43,13 @@ function sendBytes(url: string, body: string, onProgress: (percent: number) => v
       try { parsed = JSON.parse(xhr.responseText) } catch { /* not json */ }
       resolve({ status: xhr.status, body: parsed })
     }
-    xhr.onerror = () => reject(new Error('Network error — check your connection and try again'))
+    xhr.onerror = () => reject(new Error(networkErrorMsg))
     xhr.send(body)
   })
 }
 
 export default function CompanionUploadClient() {
+  const { t } = useI18n()
   const params = useParams()
   const [code, setCode] = useState<string | null>(null)
   const [tokenInfo, setTokenInfo] = useState<TokenInfo | null>(null)
@@ -57,11 +59,26 @@ export default function CompanionUploadClient() {
   const [remaining, setRemaining] = useState(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  const localizedUploadError = (status: number, body: { error?: string }): string => {
+    if (status === 402 || /quota|storage_limit/.test(body.error ?? '')) return t('upload.errQuota')
+    if (status === 413) return t('upload.errTooBig')
+    if (status === 415) return t('upload.errUnsupported')
+    if (status === 410) return t('upload.errLimitUsed')
+    if (status === 404) return t('upload.errExpired')
+    if (status === 403) return t('upload.errForbidden')
+    return body.error ?? t('upload.failed')
+  }
+
+  const readError = async (res: Response): Promise<string> => {
+    const body = await res.json().catch(() => ({}))
+    return localizedUploadError(res.status, body)
+  }
+
   // Validate token on mount (the code comes from the address bar in the static build)
   useEffect(() => {
     const c = codeFromPath(window.location.pathname, params.code as string | undefined)
     if (!c) {
-      setError('This upload link is missing its code')
+      setError(t('upload.missingCode'))
       return
     }
     setCode(c)
@@ -75,6 +92,7 @@ export default function CompanionUploadClient() {
         setRemaining(data.remainingUploads)
       })
       .catch((err) => setError(err.message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.code])
 
   const update = (key: string, patch: Partial<FileRow>) =>
@@ -95,11 +113,14 @@ export default function CompanionUploadClient() {
     update(key, { state: 'uploading' })
 
     const data = await fileToBase64(file)
-    const res = await sendBytes(`${API_URL}/api/upload/${code}/${assetId}`, JSON.stringify({ fileData: data }), (percent) =>
-      update(key, percent >= 100 ? { percent, state: 'processing' } : { percent }),
+    const res = await sendBytes(
+      `${API_URL}/api/upload/${code}/${assetId}`,
+      JSON.stringify({ fileData: data }),
+      (percent) => update(key, percent >= 100 ? { percent, state: 'processing' } : { percent }),
+      t('upload.networkError'),
     )
     if (res.status === 201) update(key, { state: 'done', percent: 100 })
-    else update(key, { state: 'failed', error: uploadErrorMessage(res.status, res.body) })
+    else update(key, { state: 'failed', error: localizedUploadError(res.status, res.body) })
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -116,7 +137,7 @@ export default function CompanionUploadClient() {
       try {
         await uploadOne(file, key)
       } catch (err: any) {
-        update(key, { state: 'failed', error: err?.message || 'Upload failed' })
+        update(key, { state: 'failed', error: err?.message || t('upload.failed') })
       }
     }
     setUploading(false)
@@ -130,11 +151,11 @@ export default function CompanionUploadClient() {
   }
 
   function rowStatus(r: FileRow): string {
-    if (r.state === 'starting') return 'Starting…'
-    if (r.state === 'uploading') return `Uploading ${r.percent}%`
-    if (r.state === 'processing') return 'Processing…'
-    if (r.state === 'done') return 'Done'
-    return r.error ?? 'Upload failed'
+    if (r.state === 'starting') return t('upload.statusStarting')
+    if (r.state === 'uploading') return t('upload.statusUploading', { percent: r.percent })
+    if (r.state === 'processing') return t('upload.statusProcessing')
+    if (r.state === 'done') return t('upload.statusDone')
+    return r.error ?? t('upload.failed')
   }
 
   // Error state
@@ -142,9 +163,9 @@ export default function CompanionUploadClient() {
     return (
       <div style={styles.container}>
         <div style={styles.card}>
-          <h1 style={styles.title}>Upload Link</h1>
+          <h1 style={styles.title}>{t('upload.linkTitle')}</h1>
           <p style={styles.error}>{error}</p>
-          <p style={styles.hint}>Make a new upload link from the Scene Library panel in your HUD.</p>
+          <p style={styles.hint}>{t('upload.makeNewHint')}</p>
         </div>
       </div>
     )
@@ -155,7 +176,7 @@ export default function CompanionUploadClient() {
     return (
       <div style={styles.container}>
         <div style={styles.card}>
-          <p style={styles.hint}>Checking upload link...</p>
+          <p style={styles.hint}>{t('upload.checking')}</p>
         </div>
       </div>
     )
@@ -163,24 +184,24 @@ export default function CompanionUploadClient() {
 
   const modelsOnly = tokenInfo.kinds?.length === 1 && tokenInfo.kinds[0] === 'model'
   const kindsHint = !tokenInfo.kinds
-    ? 'GLB models, images, or video'
-    : modelsOnly ? 'GLB models' : tokenInfo.kinds.includes('model') ? 'Images or GLB models' : 'Images'
+    ? t('upload.kindsAny')
+    : modelsOnly ? t('upload.kindsModels') : tokenInfo.kinds.includes('model') ? t('upload.kindsImagesModels') : t('upload.kindsImages')
 
   // Main upload UI
   return (
     <div style={styles.container}>
       <div style={styles.card}>
-        <h1 style={styles.title}>Virvi Upload</h1>
+        <h1 style={styles.title}>{t('upload.title')}</h1>
         <p style={styles.subtitle}>
           {remaining > 0
-            ? `${remaining} upload${remaining !== 1 ? 's' : ''} remaining`
-            : 'Upload limit reached'}
+            ? (remaining === 1 ? t('upload.remainingOne', { count: remaining }) : t('upload.remainingMany', { count: remaining }))
+            : t('upload.limitReached')}
         </p>
 
         {remaining > 0 && (
           <>
             <label style={styles.uploadButton}>
-              {uploading ? 'Uploading...' : 'Choose Files'}
+              {uploading ? t('upload.uploadingBtn') : t('upload.chooseFiles')}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -197,7 +218,7 @@ export default function CompanionUploadClient() {
 
         {rows.length > 0 && (
           <div style={styles.uploadList}>
-            <h2 style={styles.listTitle}>Uploads</h2>
+            <h2 style={styles.listTitle}>{t('upload.listTitle')}</h2>
             {rows.map((r) => (
               <div key={r.key} style={styles.uploadItem}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -217,7 +238,7 @@ export default function CompanionUploadClient() {
         )}
 
         <p style={styles.footer}>
-          Uploads appear in the Scene Library panel in your HUD.
+          {t('upload.footer')}
         </p>
       </div>
     </div>

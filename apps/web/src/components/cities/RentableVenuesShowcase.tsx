@@ -7,11 +7,12 @@ import { eventLiveHref, eventOverviewHref } from '@/lib/command-center'
 import {
   defaultBookingWindow,
   formatSlotRange,
-  placeKindLabel,
   validateBookingWindow,
   type PublicVenue,
   type SceneLivePlace,
+  type ScenePlaceKind,
 } from '@/lib/virvi-city'
+import { useI18n } from '@/lib/i18n/context'
 import { ArrowUpRightIcon, CalendarIcon, CheckIcon } from '@/components/icons'
 import { Badge, Skeleton } from '@/components/ui'
 import { ReportContentButton } from '@/components/ReportContentButton'
@@ -43,15 +44,16 @@ export function RentableVenuesShowcase({
   showcaseName?: string
   onBooked?: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [venues, setVenues] = useState<PublicVenue[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [bookingVenueId, setBookingVenueId] = useState<string>(initialVenueId)
 
   // Booking form state
-  const [title, setTitle] = useState(() => (showcaseName ? `${showcaseName} Showcase` : ''))
+  const [title, setTitle] = useState(() => (showcaseName ? t('cities.showcaseDefaultTitle', { name: showcaseName }) : ''))
   const [description, setDescription] = useState(() =>
-    showcaseName ? `Live multi-platform showcase of ${showcaseName} in Virvi City.` : '',
+    showcaseName ? t('cities.showcaseDefaultDesc', { name: showcaseName }) : '',
   )
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
@@ -67,6 +69,15 @@ export function RentableVenuesShowcase({
     endsAt: string
     eventId: string | null
   } | null>(null)
+
+  const placeLabel = (kind: ScenePlaceKind): string => {
+    switch (kind) {
+      case 'dcl_world': return t('cities.placeDclWorld')
+      case 'dcl_parcels': return t('cities.placeDclParcels')
+      case 'hyperfy': return t('cities.placeHyperfy')
+      case 'ar': return t('cities.placeAr')
+    }
+  }
 
   const loadVenues = useCallback(async () => {
     setError(null)
@@ -89,10 +100,10 @@ export function RentableVenuesShowcase({
         }
       }
     } catch {
-      setError("Couldn't load rentable spaces right now.")
+      setError(t('cities.loadError'))
       setVenues([])
     }
-  }, [initialVenueId, mode, showcaseName])
+  }, [initialVenueId, mode, showcaseName, t])
 
   useEffect(() => {
     void loadVenues()
@@ -105,7 +116,7 @@ export function RentableVenuesShowcase({
     const win = defaultBookingWindow(new Date(), venue.rules.minHours)
     setStartsAt(win.startsAt)
     setEndsAt(win.endsAt)
-    if (!title && showcaseName) setTitle(`${showcaseName} Showcase`)
+    if (!title && showcaseName) setTitle(t('cities.showcaseDefaultTitle', { name: showcaseName }))
   }
 
   const activeVenue = venues?.find((v) => v.id === bookingVenueId) ?? null
@@ -124,7 +135,13 @@ export function RentableVenuesShowcase({
       bookedSlots: activeVenue.upcomingBooked,
     })
     if (localErr) {
-      setFormError(localErr)
+      if (localErr.startsWith('Add a title')) setFormError(t('cities.valNeedTitle'))
+      else if (localErr.startsWith('Choose a valid')) setFormError(t('cities.valInvalidTimes'))
+      else if (localErr.startsWith('End time')) setFormError(t('cities.valEndBeforeStart'))
+      else if (localErr.startsWith('That time slot')) setFormError(t('cities.valEnded'))
+      else if (localErr.startsWith('Bookings here')) setFormError(t('cities.valDuration', { min: activeVenue.rules.minHours, max: activeVenue.rules.maxHours }))
+      else if (localErr.startsWith('That window overlaps')) setFormError(t('cities.valOverlap'))
+      else setFormError(localErr)
       return
     }
     setSubmitting(true)
@@ -148,19 +165,19 @@ export function RentableVenuesShowcase({
       await loadVenues()
       onBooked?.()
     } catch (err: any) {
-      setFormError(err?.body?.error || err?.message || "Couldn't complete booking.")
+      setFormError(err?.body?.error || err?.message || t('cities.bookingErrorFallback'))
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <section aria-label="Rentable spaces in Virvi City" className="space-y-4">
+    <section aria-label={t('cities.rentableAria')} className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 className="text-xl font-semibold text-white">Rentable Spaces</h2>
+          <h2 className="text-xl font-semibold text-white">{t('cities.rentableTitle')}</h2>
           <p className="mt-1 text-sm text-gray-400">
-            Book a ready-to-use multi-platform venue with time-bounded host access, preset controls, streaming, and What&apos;s On listing — no land required.
+            {t('cities.rentableLead')}
           </p>
         </div>
       </div>
@@ -171,16 +188,16 @@ export function RentableVenuesShowcase({
         <Skeleton rows={2} className="h-32" />
       ) : venues.length === 0 ? (
         <div className="rounded-lg border border-gray-800 bg-gray-900/70 p-6">
-          <p className="text-sm font-medium text-white">No self-serve spaces are listed yet</p>
+          <p className="text-sm font-medium text-white">{t('cities.emptyTitle')}</p>
           <p className="mt-1 text-sm text-gray-400">
-            Virvi City venues appear here automatically as soon as they are listed. In the meantime, you can deploy your own space or build assets in Design Studio.
+            {t('cities.emptyBody')}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <Link href="/scenes/new" className="rounded-md bg-gray-800 px-3.5 py-2 text-xs font-medium text-white hover:bg-gray-700">
-              Launch a new Space
+              {t('cities.launchSpace')}
             </Link>
             <Link href="/studio" className="rounded-md border border-gray-700 px-3.5 py-2 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white">
-              Open Design Studio
+              {t('cities.openStudio')}
             </Link>
           </div>
         </div>
@@ -207,20 +224,20 @@ export function RentableVenuesShowcase({
                     <div className="flex items-start justify-between gap-2">
                       <h3 className="text-base font-semibold text-white">{v.name}</h3>
                       <Badge tone={v.upcomingBooked.some((b) => b.status === 'live') ? 'warning' : 'success'}>
-                        {v.upcomingBooked.some((b) => b.status === 'live') ? 'In use now' : 'Available'}
+                        {v.upcomingBooked.some((b) => b.status === 'live') ? t('cities.inUseNow') : t('cities.available')}
                       </Badge>
                     </div>
                     {v.description && <p className="text-xs leading-relaxed text-gray-400">{v.description}</p>}
 
                     {v.places && v.places.length > 0 ? (
-                      <ul className="space-y-1.5" aria-label="Places where this venue is live">
+                      <ul className="space-y-1.5" aria-label={t('cities.placesAria')}>
                         {v.places.map((p: SceneLivePlace, i: number) => (
                           <li
                             key={`${p.kind}-${p.label}-${i}`}
                             className="flex items-center justify-between gap-2 rounded-md border border-gray-800/80 bg-gray-950/60 px-2.5 py-1.5 text-xs"
                           >
                             <div className="min-w-0 truncate">
-                              <span className="text-[11px] text-gray-400">{placeKindLabel(p.kind)}: </span>
+                              <span className="text-[11px] text-gray-400">{placeLabel(p.kind)}: </span>
                               <span className="font-medium text-gray-200">{p.label}</span>
                             </div>
                             {p.url && (
@@ -230,7 +247,7 @@ export function RentableVenuesShowcase({
                                 rel="noreferrer"
                                 className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-blue-400 hover:text-blue-300"
                               >
-                                Visit <ArrowUpRightIcon size={11} />
+                                {t('cities.visit')} <ArrowUpRightIcon size={11} />
                               </a>
                             )}
                           </li>
@@ -238,17 +255,17 @@ export function RentableVenuesShowcase({
                       </ul>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
-                        <Badge tone="neutral">Live venue</Badge>
+                        <Badge tone="neutral">{t('cities.liveVenueBadge')}</Badge>
                       </div>
                     )}
 
                     <p className="text-xs text-gray-500">
-                      {v.rules.minHours}–{v.rules.maxHours} hr slots · {v.rules.setupLeadMinutes} min setup lead · {v.timezone}
+                      {t('cities.slotSummary', { min: v.rules.minHours, max: v.rules.maxHours, lead: v.rules.setupLeadMinutes, tz: v.timezone })}
                     </p>
 
                     {v.upcomingBooked.length > 0 && (
                       <div className="rounded-md bg-gray-950/70 px-3 py-2 text-xs">
-                        <p className="mb-1 font-medium text-gray-400">Upcoming reserved slots</p>
+                        <p className="mb-1 font-medium text-gray-400">{t('cities.upcomingReserved')}</p>
                         <ul className="space-y-0.5 text-gray-500">
                           {v.upcomingBooked.slice(0, 3).map((slot) => (
                             <li key={`${slot.startsAt}-${slot.endsAt}`}>
@@ -268,7 +285,7 @@ export function RentableVenuesShowcase({
                         href={`/virvi-cities?venue=${encodeURIComponent(v.id)}`}
                         className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
                       >
-                        <CalendarIcon size={14} /> Book this space
+                        <CalendarIcon size={14} /> {t('cities.bookSpace')}
                       </Link>
                     ) : (
                       <button
@@ -280,10 +297,10 @@ export function RentableVenuesShowcase({
                             : 'bg-gray-800 text-white hover:bg-gray-700'
                         }`}
                       >
-                        <CalendarIcon size={14} /> {isSelected ? 'Booking selected' : 'Book this space'}
+                        <CalendarIcon size={14} /> {isSelected ? t('cities.bookingSelected') : t('cities.bookSpace')}
                       </button>
                     )}
-                    <ReportContentButton targetType="scene" targetId={v.sceneId} label="Report space" />
+                    <ReportContentButton targetType="scene" targetId={v.sceneId} label={t('cities.reportSpace')} />
                   </div>
                 </div>
               </article>
@@ -296,24 +313,24 @@ export function RentableVenuesShowcase({
       {confirmed && (
         <div role="status" className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-5 text-sm">
           <div className="flex items-center gap-2 font-semibold text-emerald-200">
-            <CheckIcon size={16} /> Booked {confirmed.venueName}: {confirmed.bookingTitle}
+            <CheckIcon size={16} /> {t('cities.bookedTitle', { venue: confirmed.venueName, title: confirmed.bookingTitle })}
           </div>
           <p className="mt-1 text-xs text-emerald-100/80">
-            Host access and a dedicated preset clone are provisioned for {formatSlotRange(confirmed.startsAt, confirmed.endsAt, timezone)}.
+            {t('cities.bookedSummary', { range: formatSlotRange(confirmed.startsAt, confirmed.endsAt, timezone) })}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {confirmed.eventId && (
               <>
                 <Link href={eventOverviewHref(confirmed.eventId)} className="inline-flex items-center gap-1 rounded-md bg-emerald-600/30 px-3 py-1.5 text-xs font-medium text-white ring-1 ring-emerald-400/40 hover:bg-emerald-600/45">
-                  Open Event &amp; List on What&apos;s On <ArrowUpRightIcon size={12} />
+                  {t('cities.openEvent')} <ArrowUpRightIcon size={12} />
                 </Link>
                 <Link href={eventLiveHref(confirmed.eventId)} className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-100 hover:bg-gray-800">
-                  Open Live Console <ArrowUpRightIcon size={12} />
+                  {t('cities.openLiveConsole')} <ArrowUpRightIcon size={12} />
                 </Link>
               </>
             )}
             <Link href={`/scenes?id=${encodeURIComponent(confirmed.sceneId)}`} className="inline-flex items-center gap-1 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-100 hover:bg-gray-800">
-              Configure Space &amp; Preset <ArrowUpRightIcon size={12} />
+              {t('cities.configureSpace')} <ArrowUpRightIcon size={12} />
             </Link>
           </div>
         </div>
@@ -324,9 +341,9 @@ export function RentableVenuesShowcase({
         <form onSubmit={submitBooking} className="space-y-4 rounded-lg border border-accent/30 bg-gray-900 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-semibold text-white">Book {activeVenue.name}</h3>
+              <h3 className="text-base font-semibold text-white">{t('cities.bookHeading', { venue: activeVenue.name })}</h3>
               <p className="text-xs text-gray-400">
-                Clones the venue preset for your slot, grants host controls ({activeVenue.rules.setupLeadMinutes} min early setup + {activeVenue.rules.graceMinutes} min wrap-up), and reserves the slot exclusively.
+                {t('cities.bookSub', { lead: activeVenue.rules.setupLeadMinutes, grace: activeVenue.rules.graceMinutes })}
               </p>
             </div>
             <button
@@ -334,43 +351,43 @@ export function RentableVenuesShowcase({
               onClick={() => setBookingVenueId('')}
               className="rounded-md px-2.5 py-1 text-xs text-gray-400 hover:bg-gray-800 hover:text-white"
             >
-              Close
+              {t('cities.close')}
             </button>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block sm:col-span-2">
-              <span className="mb-1 block text-xs text-gray-400">Event / showcase title</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldTitle')}</span>
               <input
                 type="text"
                 maxLength={120}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Rooftop Collection Showcase"
+                placeholder={t('cities.fieldTitlePlaceholder')}
                 className={INPUT}
               />
             </label>
             <label className="block sm:col-span-2">
-              <span className="mb-1 block text-xs text-gray-400">Description (optional)</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldDesc')}</span>
               <input
                 type="text"
                 maxLength={500}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="What visitors can expect during your slot"
+                placeholder={t('cities.fieldDescPlaceholder')}
                 className={INPUT}
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Start time ({timezone})</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldStart', { tz: timezone })}</span>
               <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className={INPUT} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">End time ({timezone})</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldEnd', { tz: timezone })}</span>
               <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className={INPUT} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Timezone</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldTimezone')}</span>
               <input type="text" value={timezone} onChange={(e) => setTimezone(e.target.value)} placeholder={activeVenue.timezone} className={INPUT} />
             </label>
             <label className="flex items-center gap-2 self-end pb-2 text-xs text-gray-300">
@@ -380,7 +397,7 @@ export function RentableVenuesShowcase({
                 onChange={(e) => setCreateEvent(e.target.checked)}
                 className="rounded border-gray-600"
               />
-              <span>Create linked Event (Live Console + What&apos;s On listing)</span>
+              <span>{t('cities.fieldCreateEvent')}</span>
             </label>
           </div>
 
@@ -392,10 +409,10 @@ export function RentableVenuesShowcase({
               disabled={submitting}
               className="clip-corner bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50"
             >
-              {submitting ? 'Reserving slot…' : 'Confirm booking'}
+              {submitting ? t('cities.reserving') : t('cities.confirmBooking')}
             </button>
             <span className="text-xs text-gray-500">
-              Allowed duration: {activeVenue.rules.minHours}–{activeVenue.rules.maxHours} hours.
+              {t('cities.allowedDuration', { min: activeVenue.rules.minHours, max: activeVenue.rules.maxHours })}
             </span>
           </div>
         </form>

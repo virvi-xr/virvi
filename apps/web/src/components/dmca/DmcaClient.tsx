@@ -2,11 +2,10 @@
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import {
   DEFAULT_DMCA_POLICY,
-  dmcaStatusLabel,
   parseInfringingUrls,
-  strikeSummary,
   type DmcaPolicyInfo,
   type MyDmcaNotice,
 } from '@/lib/dmca'
@@ -15,6 +14,7 @@ const link = 'text-blue-400 underline underline-offset-2 hover:text-blue-300'
 const fieldClass = 'mt-1 w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
 export default function DmcaClient() {
+  const { t } = useI18n()
   const api = useApi()
   const { user } = useAuth()
   const [policy, setPolicy] = useState<DmcaPolicyInfo>(DEFAULT_DMCA_POLICY)
@@ -51,6 +51,28 @@ export default function DmcaClient() {
   const [counterError, setCounterError] = useState<string | null>(null)
   const [counterReceipt, setCounterReceipt] = useState<{ caseNumber: string } | null>(null)
 
+  const localizedDmcaStatus = (status: string): string => {
+    switch (status) {
+      case 'open': return t('dmca.statusOpen')
+      case 'upheld': return t('dmca.statusUpheld')
+      case 'dismissed': return t('dmca.statusDismissed')
+      case 'counter_noticed': return t('dmca.statusCounterNoticed')
+      case 'restored': return t('dmca.statusRestored')
+      case 'pending': return t('dmca.statusPending')
+      case 'forwarded': return t('dmca.statusForwarded')
+      case 'rejected': return t('dmca.statusRejected')
+      default: return status
+    }
+  }
+
+  const localizedStrikeSummary = (activeStrikes: number, threshold = 3): string => {
+    if (activeStrikes <= 0) return t('dmca.strikesNone')
+    if (activeStrikes >= threshold) return t('dmca.strikesReached', { active: activeStrikes, threshold })
+    return activeStrikes === 1
+      ? t('dmca.strikesOne', { active: activeStrikes, threshold })
+      : t('dmca.strikesMany', { active: activeStrikes, threshold })
+  }
+
   useEffect(() => {
     api.getDmcaPolicy().then((r) => setPolicy(r.policy)).catch(() => {})
   }, [api])
@@ -69,7 +91,7 @@ export default function DmcaClient() {
     setNoticeReceipt(null)
     const infringingUrls = parseInfringingUrls(infringingUrlsRaw)
     if (infringingUrls.length === 0) {
-      setNoticeError('Enter at least one allegedly infringing URL on Virvi.')
+      setNoticeError(t('dmca.errNeedUrl'))
       return
     }
     setSubmittingNotice(true)
@@ -95,7 +117,7 @@ export default function DmcaClient() {
       setPerjuryConfirmed(false)
       setSignature('')
     } catch (err: any) {
-      setNoticeError(err?.body?.message ?? err?.message ?? 'Could not submit DMCA notice. Check all required fields.')
+      setNoticeError(err?.body?.message ?? err?.message ?? t('dmca.errSubmitNotice'))
     } finally {
       setSubmittingNotice(false)
     }
@@ -129,51 +151,63 @@ export default function DmcaClient() {
         api.getMyDmcaNotices().then(setMyNotices).catch(() => {})
       }
     } catch (err: any) {
-      setCounterError(err?.body?.message ?? err?.message ?? 'Could not submit counter-notice.')
+      setCounterError(err?.body?.message ?? err?.message ?? t('dmca.errSubmitCounter'))
     } finally {
       setSubmittingCounter(false)
     }
   }
 
   return (
-    <div className="space-y-10">
+    <article className="mx-auto max-w-3xl text-gray-300">
+      <a href="/" className="text-sm text-gray-400 hover:text-white">{t('dmca.back')}</a>
+      <h1 className="mt-6 text-3xl font-semibold tracking-tight text-white">{t('dmca.title')}</h1>
+      <p className="mt-2 text-sm text-gray-400">
+        {t('dmca.introBefore')}
+        <a href="/terms/" className={link}>{t('dmca.termsLink')}</a>
+        {t('dmca.introAnd')}
+        <a href="/privacy/" className={link}>{t('dmca.privacyLink')}</a>.
+      </p>
+
+      <div className="mt-8 space-y-10">
       {/* Designated Copyright Agent */}
       <section aria-labelledby="dmca-agent-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 id="dmca-agent-heading" className="text-lg font-semibold text-white">Designated DMCA Copyright Agent</h2>
+        <h2 id="dmca-agent-heading" className="text-lg font-semibold text-white">{t('dmca.agentTitle')}</h2>
         <p className="mt-2 text-sm text-gray-300">
-          Written takedown notices and counter-notices under 17 U.S.C. § 512 may be submitted using the forms below or sent directly to Virvi&apos;s Designated Copyright Agent:
+          {t('dmca.agentLead')}
         </p>
         <dl className="mt-3 space-y-1 text-sm text-gray-200">
-          <div><dt className="inline text-gray-400">Agent: </dt><dd className="inline">{policy.agentName}, {policy.organization}</dd></div>
-          <div><dt className="inline text-gray-400">Email: </dt><dd className="inline"><a href={`mailto:${policy.email}`} className={link}>{policy.email}</a></dd></div>
-          {policy.phone && <div><dt className="inline text-gray-400">Phone: </dt><dd className="inline">{policy.phone}</dd></div>}
-          <div><dt className="inline text-gray-400">Mail: </dt><dd className="inline">{policy.address}</dd></div>
+          <div><dt className="inline text-gray-400">{t('dmca.agentLabel')}</dt><dd className="inline">{policy.agentName}, {policy.organization}</dd></div>
+          <div><dt className="inline text-gray-400">{t('dmca.emailLabel')}</dt><dd className="inline"><a href={`mailto:${policy.email}`} className={link}>{policy.email}</a></dd></div>
+          {policy.phone && <div><dt className="inline text-gray-400">{t('dmca.phoneLabel')}</dt><dd className="inline">{policy.phone}</dd></div>}
+          <div><dt className="inline text-gray-400">{t('dmca.mailLabel')}</dt><dd className="inline">{policy.address}</dd></div>
           {policy.registrationNumber && (
-            <div><dt className="inline text-gray-400">US Copyright Office Registration: </dt><dd className="inline">{policy.registrationNumber}</dd></div>
+            <div><dt className="inline text-gray-400">{t('dmca.regLabel')}</dt><dd className="inline">{policy.registrationNumber}</dd></div>
           )}
         </dl>
       </section>
 
       {/* Repeat-Infringer Policy */}
       <section aria-labelledby="repeat-infringer-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 id="repeat-infringer-heading" className="text-lg font-semibold text-white">Repeat-Infringer Policy</h2>
+        <h2 id="repeat-infringer-heading" className="text-lg font-semibold text-white">{t('dmca.repeatTitle')}</h2>
         <p className="mt-2 text-sm text-gray-300 leading-relaxed">
-          In accordance with 17 U.S.C. § 512(i), Virvi maintains a repeat-infringer policy. Each upheld DMCA takedown notice linked to an account records one active copyright strike. Accounts that accumulate <strong>{policy.strikeThreshold} active strikes</strong> are automatically suspended. If content is restored following a valid counter-notice or withdrawal by the claimant, the corresponding strike is cleared.
+          {t('dmca.repeatBefore')}
+          <strong>{t('dmca.repeatStrong', { count: policy.strikeThreshold })}</strong>
+          {t('dmca.repeatAfter')}
         </p>
       </section>
 
       {/* Signed-in user's DMCA status & notices */}
       {myNotices && (
         <section aria-labelledby="my-dmca-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-          <h2 id="my-dmca-heading" className="text-lg font-semibold text-white">Your Account Copyright Standing</h2>
-          <p className="mt-1 text-sm text-gray-300">{strikeSummary(myNotices.activeStrikes, myNotices.strikeThreshold)}</p>
+          <h2 id="my-dmca-heading" className="text-lg font-semibold text-white">{t('dmca.standingTitle')}</h2>
+          <p className="mt-1 text-sm text-gray-300">{localizedStrikeSummary(myNotices.activeStrikes, myNotices.strikeThreshold)}</p>
           {myNotices.notices.length > 0 && (
             <ul className="mt-3 space-y-2 text-sm">
               {myNotices.notices.map((n) => (
                 <li key={n.id} className="rounded-md border border-gray-800 bg-gray-950 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-white">{n.caseNumber}</span>
-                    <span className="text-xs text-gray-400">{dmcaStatusLabel(n.status)}</span>
+                    <span className="text-xs text-gray-400">{localizedDmcaStatus(n.status)}</span>
                   </div>
                   {n.status === 'upheld' && (
                     <button
@@ -184,7 +218,7 @@ export default function DmcaClient() {
                       }}
                       className="mt-2 rounded-md border border-gray-700 px-3 py-1 text-xs text-gray-200 hover:border-gray-500 hover:text-white"
                     >
-                      File counter-notice for {n.caseNumber}
+                      {t('dmca.fileCounterFor', { caseNumber: n.caseNumber })}
                     </button>
                   )}
                 </li>
@@ -196,15 +230,15 @@ export default function DmcaClient() {
 
       {/* Takedown Request Form (§ 512(c)(3)) */}
       <section id="takedown" aria-labelledby="takedown-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 id="takedown-heading" className="text-lg font-semibold text-white">File a DMCA Takedown Notice</h2>
+        <h2 id="takedown-heading" className="text-lg font-semibold text-white">{t('dmca.takedownTitle')}</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Complete all required fields below under 17 U.S.C. § 512(c)(3). Knowingly making a material misrepresentation may expose you to liability for damages under 17 U.S.C. § 512(f).
+          {t('dmca.takedownLead')}
         </p>
 
         {noticeReceipt && (
           <div role="status" className="mt-4 rounded-md border border-emerald-700 bg-emerald-950/50 p-4 text-sm text-emerald-100">
-            <p className="font-medium">DMCA notice received — Case <span className="font-mono">{noticeReceipt.caseNumber}</span></p>
-            <p className="mt-1 text-emerald-200/80">Our moderation team will review your notice promptly and follow up by email.</p>
+            <p className="font-medium">{t('dmca.noticeReceived')}<span className="font-mono">{noticeReceipt.caseNumber}</span></p>
+            <p className="mt-1 text-emerald-200/80">{t('dmca.noticeReceivedSub')}</p>
           </div>
         )}
         {noticeError && <p role="alert" className="mt-4 text-sm text-red-300">{noticeError}</p>}
@@ -212,82 +246,83 @@ export default function DmcaClient() {
         <form onSubmit={submitNotice} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="dmca-claimant-name" className="block text-xs text-gray-300">Full legal name *</label>
+              <label htmlFor="dmca-claimant-name" className="block text-xs text-gray-300">{t('dmca.fieldFullName')}</label>
               <input id="dmca-claimant-name" required value={claimantName} onChange={(e) => setClaimantName(e.target.value)} className={fieldClass} />
             </div>
             <div>
-              <label htmlFor="dmca-claimant-org" className="block text-xs text-gray-300">Organization or rights holder (optional)</label>
+              <label htmlFor="dmca-claimant-org" className="block text-xs text-gray-300">{t('dmca.fieldOrg')}</label>
               <input id="dmca-claimant-org" value={claimantOrganization} onChange={(e) => setClaimantOrganization(e.target.value)} className={fieldClass} />
             </div>
             <div>
-              <label htmlFor="dmca-claimant-email" className="block text-xs text-gray-300">Email address *</label>
+              <label htmlFor="dmca-claimant-email" className="block text-xs text-gray-300">{t('dmca.fieldEmail')}</label>
               <input id="dmca-claimant-email" type="email" required value={claimantEmail} onChange={(e) => setClaimantEmail(e.target.value)} className={fieldClass} />
             </div>
             <div>
-              <label htmlFor="dmca-claimant-phone" className="block text-xs text-gray-300">Phone number (optional)</label>
+              <label htmlFor="dmca-claimant-phone" className="block text-xs text-gray-300">{t('dmca.fieldPhone')}</label>
               <input id="dmca-claimant-phone" type="tel" value={claimantPhone} onChange={(e) => setClaimantPhone(e.target.value)} className={fieldClass} />
             </div>
           </div>
 
           <div>
-            <label htmlFor="dmca-claimant-address" className="block text-xs text-gray-300">Physical mailing address *</label>
-            <input id="dmca-claimant-address" required value={claimantAddress} onChange={(e) => setClaimantAddress(e.target.value)} placeholder="Street, City, State/Province, Postal Code, Country" className={fieldClass} />
+            <label htmlFor="dmca-claimant-address" className="block text-xs text-gray-300">{t('dmca.fieldAddress')}</label>
+            <input id="dmca-claimant-address" required value={claimantAddress} onChange={(e) => setClaimantAddress(e.target.value)} placeholder={t('dmca.fieldAddressPlaceholder')} className={fieldClass} />
           </div>
 
           <div>
-            <label htmlFor="dmca-work-desc" className="block text-xs text-gray-300">Description of the copyrighted work claimed to be infringed *</label>
+            <label htmlFor="dmca-work-desc" className="block text-xs text-gray-300">{t('dmca.fieldWorkDesc')}</label>
             <textarea id="dmca-work-desc" required rows={3} value={workDescription} onChange={(e) => setWorkDescription(e.target.value)} className={fieldClass} />
           </div>
 
           <div>
-            <label htmlFor="dmca-work-url" className="block text-xs text-gray-300">URL of the original copyrighted work (optional)</label>
+            <label htmlFor="dmca-work-url" className="block text-xs text-gray-300">{t('dmca.fieldWorkUrl')}</label>
             <input id="dmca-work-url" type="url" value={workUrl} onChange={(e) => setWorkUrl(e.target.value)} placeholder="https://..." className={fieldClass} />
           </div>
 
           <div>
-            <label htmlFor="dmca-infringing-urls" className="block text-xs text-gray-300">Allegedly infringing URL(s) on Virvi (one per line, up to 20) *</label>
+            <label htmlFor="dmca-infringing-urls" className="block text-xs text-gray-300">{t('dmca.fieldInfringingUrls')}</label>
             <textarea id="dmca-infringing-urls" required rows={3} value={infringingUrlsRaw} onChange={(e) => setInfringingUrlsRaw(e.target.value)} placeholder="https://virvi.io/..." className={fieldClass} />
           </div>
 
           <div className="space-y-2 text-sm text-gray-300">
             <label className="flex items-start gap-2">
               <input type="checkbox" checked={goodFaithConfirmed} onChange={(e) => setGoodFaithConfirmed(e.target.checked)} className="mt-1" />
-              <span>I have a good-faith belief that use of the material in the manner complained of is not authorized by the copyright owner, its agent, or the law.</span>
+              <span>{t('dmca.checkGoodFaith')}</span>
             </label>
             <label className="flex items-start gap-2">
               <input type="checkbox" checked={perjuryConfirmed} onChange={(e) => setPerjuryConfirmed(e.target.checked)} className="mt-1" />
-              <span>I swear, under penalty of perjury, that the information in this notice is accurate and that I am the copyright owner or authorized to act on behalf of the owner of an exclusive right that is allegedly infringed.</span>
+              <span>{t('dmca.checkPerjury')}</span>
             </label>
           </div>
 
           <div>
-            <label htmlFor="dmca-signature" className="block text-xs text-gray-300">Electronic signature (type your full legal name) *</label>
+            <label htmlFor="dmca-signature" className="block text-xs text-gray-300">{t('dmca.fieldSignature')}</label>
             <input id="dmca-signature" required value={signature} onChange={(e) => setSignature(e.target.value)} className={fieldClass} />
           </div>
 
           <button type="submit" disabled={submittingNotice} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-            {submittingNotice ? 'Submitting…' : 'Submit DMCA Takedown Notice'}
+            {submittingNotice ? t('dmca.submitting') : t('dmca.submitNoticeBtn')}
           </button>
         </form>
       </section>
 
       {/* Counter-Notice Form (§ 512(g)(3)) */}
       <section id="counter-notice" aria-labelledby="counter-notice-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 id="counter-notice-heading" className="text-lg font-semibold text-white">File a DMCA Counter-Notice</h2>
+        <h2 id="counter-notice-heading" className="text-lg font-semibold text-white">{t('dmca.counterTitle')}</h2>
         <p className="mt-1 text-sm text-gray-400">
-          If your content was removed under a DMCA notice and you believe it was removed by mistake or misidentification, sign in to your affected Virvi account and submit a statutory counter-notice under 17 U.S.C. § 512(g)(3). Once forwarded to the original claimant, content is eligible for restoration after {policy.counterRestoreDays} days unless the claimant notifies us of a court action.
+          {t('dmca.counterLead', { days: policy.counterRestoreDays })}
         </p>
 
         {!user || user.trial ? (
           <p className="mt-4 text-sm text-gray-300">
-            <a href="/signin/?next=/dmca/#counter-notice" className={link}>Sign in to your Virvi account</a> to file a counter-notice for a removal on your account.
+            <a href="/signin/?next=/dmca/#counter-notice" className={link}>{t('dmca.counterSignInLink')}</a>
+            {t('dmca.counterSignInAfter')}
           </p>
         ) : (
           <>
             {counterReceipt && (
               <div role="status" className="mt-4 rounded-md border border-emerald-700 bg-emerald-950/50 p-4 text-sm text-emerald-100">
-                <p className="font-medium">Counter-notice received for Case <span className="font-mono">{counterReceipt.caseNumber}</span></p>
-                <p className="mt-1 text-emerald-200/80">Our team will review it and forward a copy to the original claimant.</p>
+                <p className="font-medium">{t('dmca.counterReceived')}<span className="font-mono">{counterReceipt.caseNumber}</span></p>
+                <p className="mt-1 text-emerald-200/80">{t('dmca.counterReceivedSub')}</p>
               </div>
             )}
             {counterError && <p role="alert" className="mt-4 text-sm text-red-300">{counterError}</p>}
@@ -295,61 +330,62 @@ export default function DmcaClient() {
             <form onSubmit={submitCounter} className="mt-4 space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="dmca-counter-case" className="block text-xs text-gray-300">DMCA Case Number *</label>
+                  <label htmlFor="dmca-counter-case" className="block text-xs text-gray-300">{t('dmca.fieldCaseNumber')}</label>
                   <input id="dmca-counter-case" required value={caseNumber} onChange={(e) => setCaseNumber(e.target.value)} placeholder="DMCA-2026-XXXXXX" className={fieldClass} />
                 </div>
                 <div>
-                  <label htmlFor="dmca-resp-name" className="block text-xs text-gray-300">Full legal name *</label>
+                  <label htmlFor="dmca-resp-name" className="block text-xs text-gray-300">{t('dmca.fieldFullName')}</label>
                   <input id="dmca-resp-name" required value={respondentName} onChange={(e) => setRespondentName(e.target.value)} className={fieldClass} />
                 </div>
                 <div>
-                  <label htmlFor="dmca-resp-email" className="block text-xs text-gray-300">Email address *</label>
+                  <label htmlFor="dmca-resp-email" className="block text-xs text-gray-300">{t('dmca.fieldEmail')}</label>
                   <input id="dmca-resp-email" type="email" required value={respondentEmail} onChange={(e) => setRespondentEmail(e.target.value)} className={fieldClass} />
                 </div>
                 <div>
-                  <label htmlFor="dmca-resp-phone" className="block text-xs text-gray-300">Phone number (optional)</label>
+                  <label htmlFor="dmca-resp-phone" className="block text-xs text-gray-300">{t('dmca.fieldPhone')}</label>
                   <input id="dmca-resp-phone" type="tel" value={respondentPhone} onChange={(e) => setRespondentPhone(e.target.value)} className={fieldClass} />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="dmca-resp-address" className="block text-xs text-gray-300">Physical mailing address *</label>
-                <input id="dmca-resp-address" required value={respondentAddress} onChange={(e) => setRespondentAddress(e.target.value)} placeholder="Street, City, State/Province, Postal Code, Country" className={fieldClass} />
+                <label htmlFor="dmca-resp-address" className="block text-xs text-gray-300">{t('dmca.fieldAddress')}</label>
+                <input id="dmca-resp-address" required value={respondentAddress} onChange={(e) => setRespondentAddress(e.target.value)} placeholder={t('dmca.fieldAddressPlaceholder')} className={fieldClass} />
               </div>
 
               <div>
-                <label htmlFor="dmca-removed-desc" className="block text-xs text-gray-300">Identification of removed material and where it appeared *</label>
+                <label htmlFor="dmca-removed-desc" className="block text-xs text-gray-300">{t('dmca.fieldRemovedDesc')}</label>
                 <textarea id="dmca-removed-desc" required rows={2} value={removedMaterialDescription} onChange={(e) => setRemovedMaterialDescription(e.target.value)} className={fieldClass} />
               </div>
 
               <div>
-                <label htmlFor="dmca-counter-reason" className="block text-xs text-gray-300">Why you believe the removal was a mistake or misidentification *</label>
+                <label htmlFor="dmca-counter-reason" className="block text-xs text-gray-300">{t('dmca.fieldCounterReason')}</label>
                 <textarea id="dmca-counter-reason" required rows={3} value={goodFaithStatement} onChange={(e) => setGoodFaithStatement(e.target.value)} className={fieldClass} />
               </div>
 
               <div className="space-y-2 text-sm text-gray-300">
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={counterPerjuryConfirmed} onChange={(e) => setCounterPerjuryConfirmed(e.target.checked)} className="mt-1" />
-                  <span>I swear, under penalty of perjury, that I have a good-faith belief that the material was removed or disabled as a result of mistake or misidentification.</span>
+                  <span>{t('dmca.checkCounterPerjury')}</span>
                 </label>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={jurisdictionConsent} onChange={(e) => setJurisdictionConsent(e.target.checked)} className="mt-1" />
-                  <span>I consent to the jurisdiction of the Federal District Court for the judicial district in which my address is located (or the Middle District of Florida if outside the United States), and I will accept service of process from the person who provided the original notification or their agent.</span>
+                  <span>{t('dmca.checkJurisdiction')}</span>
                 </label>
               </div>
 
               <div>
-                <label htmlFor="dmca-counter-sig" className="block text-xs text-gray-300">Electronic signature (type your full legal name) *</label>
+                <label htmlFor="dmca-counter-sig" className="block text-xs text-gray-300">{t('dmca.fieldSignature')}</label>
                 <input id="dmca-counter-sig" required value={counterSignature} onChange={(e) => setCounterSignature(e.target.value)} className={fieldClass} />
               </div>
 
               <button type="submit" disabled={submittingCounter} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-                {submittingCounter ? 'Submitting…' : 'Submit Counter-Notice'}
+                {submittingCounter ? t('dmca.submitting') : t('dmca.submitCounterBtn')}
               </button>
             </form>
           </>
         )}
       </section>
-    </div>
+      </div>
+    </article>
   )
 }

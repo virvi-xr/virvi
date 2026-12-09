@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 import { signinPath } from '@/lib/landing-route'
+import { useI18n } from '@/lib/i18n/context'
 import { CheckIcon, CopyIcon } from '@/components/icons'
 import { Badge } from '@/components/ui'
 
@@ -28,9 +29,25 @@ function formatCountdown(remainingSec: number): string {
  *   countdown timer (with amber/red wrap-up warnings), and real-time stage cues/chat from sound & lighting crew.
  */
 export default function OpenMicBackstageClient() {
+  const { t, locale } = useI18n()
   const params = useParams()
   const { user, loading: authLoading } = useAuth()
   const api = useApi()
+
+  const statusLabel = (s: string): string => {
+    switch (s) {
+      case 'scheduled': return t('openMic.status.scheduled')
+      case 'soundcheck': return t('openMic.status.soundcheck')
+      case 'live': return t('openMic.status.live')
+      case 'ended': return t('openMic.status.ended')
+      case 'queued': return t('openMic.status.queued')
+      case 'waitlist': return t('openMic.status.waitlist')
+      case 'on_deck': return t('openMic.status.on_deck')
+      case 'done': return t('openMic.status.done')
+      case 'cancelled': return t('openMic.status.cancelled')
+      default: return s
+    }
+  }
 
   // Static export renders `/open-mic/_`, so read the real UUID from window.location.pathname
   const [sessionId, setSessionId] = useState<string>('')
@@ -67,7 +84,7 @@ export default function OpenMicBackstageClient() {
       const payload = signedInAccount
         ? await api.getOpenMicBackstage(sessionId)
         : await fetch(`${API_URL}/api/open-mic/sessions/${encodeURIComponent(sessionId)}/public`).then(async (r) => {
-            if (!r.ok) throw new Error('Open Mic session not found.')
+            if (!r.ok) throw new Error(t('openMic.notFound'))
             return r.json()
           })
       setData(payload)
@@ -79,9 +96,9 @@ export default function OpenMicBackstageClient() {
         )
       }
     } catch (err: any) {
-      setError(err?.body?.message || err?.message || 'Open Mic session not found.')
+      setError(err?.body?.message || err?.message || t('openMic.notFound'))
     }
-  }, [api, sessionId, signedInAccount])
+  }, [api, sessionId, signedInAccount, t])
 
   useEffect(() => {
     if (authLoading || !sessionId || sessionId === '_') return
@@ -95,8 +112,8 @@ export default function OpenMicBackstageClient() {
   }, [stageName, user?.displayName])
 
   useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 500)
-    return () => clearInterval(t)
+    const tmr = setInterval(() => setNowMs(Date.now()), 500)
+    return () => clearInterval(tmr)
   }, [])
 
   const copyValue = (key: string, val: string) => {
@@ -118,7 +135,7 @@ export default function OpenMicBackstageClient() {
       })
       await load()
     } catch (err: any) {
-      setFormError(err?.body?.message || err?.message || "Couldn't sign up right now.")
+      setFormError(err?.body?.message || err?.message || t('openMic.signUpError'))
     } finally {
       setSigningUp(false)
     }
@@ -131,7 +148,7 @@ export default function OpenMicBackstageClient() {
       await api.cancelOpenMicSlot(sessionId)
       await load()
     } catch (err: any) {
-      setFormError(err?.body?.message || err?.message || "Couldn't cancel your slot.")
+      setFormError(err?.body?.message || err?.message || t('openMic.dropError'))
     }
   }
 
@@ -154,9 +171,9 @@ export default function OpenMicBackstageClient() {
     return (
       <main className="mx-auto flex min-h-screen max-w-2xl items-center justify-center px-4 py-12">
         <div className="w-full rounded-xl border border-gray-800 bg-gray-900 p-6 text-center">
-          <h1 className="text-lg font-semibold text-white">Open Mic</h1>
+          <h1 className="text-lg font-semibold text-white">{t('openMic.title')}</h1>
           <p className="mt-2 text-sm text-gray-400">{error}</p>
-          <Link href="/" className="mt-4 inline-block text-sm text-blue-400 hover:text-blue-300">Back to Virvi</Link>
+          <Link href="/" className="mt-4 inline-block text-sm text-blue-400 hover:text-blue-300">{t('openMic.backToVirvi')}</Link>
         </div>
       </main>
     )
@@ -165,7 +182,7 @@ export default function OpenMicBackstageClient() {
   if (!data) {
     return (
       <main className="flex min-h-screen items-center justify-center">
-        <p className="text-sm text-gray-400">Loading Open Mic…</p>
+        <p className="text-sm text-gray-400">{t('openMic.loading')}</p>
       </main>
     )
   }
@@ -185,15 +202,20 @@ export default function OpenMicBackstageClient() {
     <main className="mx-auto min-h-screen max-w-3xl space-y-6 px-4 py-10">
       <header className="space-y-2 rounded-xl border border-gray-800 bg-gray-900 p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-accent">{session.sceneName} · Open Mic</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-accent">{session.sceneName} · {t('openMic.title')}</p>
           <Badge tone={session.status === 'live' ? 'warning' : session.status === 'soundcheck' ? 'info' : 'neutral'}>
-            {session.status}
+            {statusLabel(session.status)}
           </Badge>
         </div>
         <h1 className="text-2xl font-bold text-white">{session.title}</h1>
         {session.description && <p className="text-sm text-gray-300">{session.description}</p>}
         <p className="text-xs text-gray-400">
-          {new Date(session.startsAt).toLocaleString()} ({session.timezone}) · Sets: {session.minSetMinutes}–{session.maxSetMinutes} min
+          {t('openMic.headerMeta', {
+            date: new Date(session.startsAt).toLocaleString(locale),
+            tz: session.timezone,
+            min: session.minSetMinutes,
+            max: session.maxSetMinutes,
+          })}
         </p>
       </header>
 
@@ -210,7 +232,7 @@ export default function OpenMicBackstageClient() {
           }`}
         >
           <p className="text-xs font-semibold uppercase tracking-widest text-emerald-300">
-            {isMeLive ? "YOU'RE LIVE ON STAGE" : 'LIVE ON STAGE NOW'}
+            {isMeLive ? t('openMic.youAreLive') : t('openMic.liveOnStage')}
           </p>
           <p className="mt-1 text-xl font-bold text-white">
             {activeSlot.stageName}
@@ -222,10 +244,10 @@ export default function OpenMicBackstageClient() {
             {formatCountdown(activeRemainingSec)}
           </p>
           {activeSlot.pausedRemainingSeconds !== null && (
-            <p className="mt-1 text-xs font-medium uppercase tracking-wider text-amber-300">Timer paused by crew</p>
+            <p className="mt-1 text-xs font-medium uppercase tracking-wider text-amber-300">{t('openMic.pausedByCrew')}</p>
           )}
           {activeRemainingSec < 0 && (
-            <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-red-300">Overtime — please wrap up</p>
+            <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-red-300">{t('openMic.overtime')}</p>
           )}
         </section>
       )}
@@ -235,22 +257,23 @@ export default function OpenMicBackstageClient() {
         <section className="space-y-4 rounded-xl border border-accent/40 bg-gray-900 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-white">Your Backstage Pass — {mySlot.stageName}</h2>
+              <h2 className="text-base font-semibold text-white">{t('openMic.backstageTitle', { name: mySlot.stageName })}</h2>
               <p className="text-xs text-gray-400">
-                Position #{mySlot.position} · Requested set: {mySlot.requestedMinutes} min · Status: <span className="font-medium text-white">{mySlot.status}</span>
+                {t('openMic.backstageMeta', { pos: mySlot.position, minutes: mySlot.requestedMinutes })}
+                <span className="font-medium text-white">{statusLabel(mySlot.status)}</span>
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {mySlot.soundcheckPassed && <Badge tone="success">Soundcheck Passed ✓</Badge>}
+              {mySlot.soundcheckPassed && <Badge tone="success">{t('openMic.soundcheckPassed')}</Badge>}
               {['queued', 'waitlist', 'on_deck'].includes(mySlot.status) && (
                 confirmDrop ? (
                   <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={handleDropSlot} className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white">Confirm drop</button>
-                    <button type="button" onClick={() => setConfirmDrop(false)} className="rounded bg-gray-800 px-2.5 py-1 text-xs text-gray-300">Keep slot</button>
+                    <button type="button" onClick={handleDropSlot} className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white">{t('openMic.confirmDrop')}</button>
+                    <button type="button" onClick={() => setConfirmDrop(false)} className="rounded bg-gray-800 px-2.5 py-1 text-xs text-gray-300">{t('openMic.keepSlot')}</button>
                   </div>
                 ) : (
                   <button type="button" onClick={() => setConfirmDrop(true)} className="rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-red-500 hover:text-red-300">
-                    Drop slot
+                    {t('openMic.dropSlot')}
                   </button>
                 )
               )}
@@ -260,54 +283,54 @@ export default function OpenMicBackstageClient() {
           {mySlot.streaming ? (
             <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-950/70 p-4 text-xs">
               <div className="flex items-center justify-between">
-                <p className="font-semibold text-white">Private Soundcheck &amp; Stream Key</p>
+                <p className="font-semibold text-white">{t('openMic.privateKeyTitle')}</p>
                 <Badge tone={mySlot.ingestStatus === 'offline' ? 'neutral' : 'success'}>
-                  Ingest: {mySlot.ingestStatus}
+                  {t('openMic.ingestStatus', { status: mySlot.ingestStatus })}
                 </Badge>
               </div>
               <p className="text-gray-400">
-                Connect OBS or your streaming app now to test audio &amp; video privately before going live on stage.
+                {t('openMic.obsHint')}
               </p>
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 rounded bg-gray-900 px-3 py-2">
-                  <span className="truncate font-mono text-gray-200">RTMP: {mySlot.streaming.rtmpServerUrl}</span>
+                  <span className="truncate font-mono text-gray-200">{t('openMic.rtmpLabel')} {mySlot.streaming.rtmpServerUrl}</span>
                   <button type="button" onClick={() => copyValue('rtmp', mySlot.streaming.rtmpServerUrl)} className="inline-flex shrink-0 items-center gap-1 text-blue-400 hover:text-blue-300">
-                    {copiedField === 'rtmp' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} Copy
+                    {copiedField === 'rtmp' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} {t('openMic.copy')}
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded bg-gray-900 px-3 py-2">
                   <span className="truncate font-mono text-gray-200">
-                    Key: {showKey ? mySlot.streaming.streamKey : '••••••••••••••••••••••••'}
+                    {t('openMic.keyLabel')} {showKey ? mySlot.streaming.streamKey : '••••••••••••••••••••••••'}
                   </span>
                   <div className="flex shrink-0 items-center gap-2">
                     <button type="button" onClick={() => setShowKey((v) => !v)} className="text-gray-400 hover:text-white">
-                      {showKey ? 'Hide' : 'Reveal'}
+                      {showKey ? t('openMic.hide') : t('openMic.reveal')}
                     </button>
                     <button type="button" onClick={() => copyValue('key', mySlot.streaming.streamKey)} className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300">
-                      {copiedField === 'key' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} Copy
+                      {copiedField === 'key' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} {t('openMic.copy')}
                     </button>
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded bg-gray-900 px-3 py-2">
-                  <span className="truncate font-mono text-gray-300">Soundcheck HLS: {mySlot.streaming.previewPlaylistUrl}</span>
+                  <span className="truncate font-mono text-gray-300">{t('openMic.hlsLabel')} {mySlot.streaming.previewPlaylistUrl}</span>
                   <button type="button" onClick={() => copyValue('hls', mySlot.streaming.previewPlaylistUrl)} className="inline-flex shrink-0 items-center gap-1 text-blue-400 hover:text-blue-300">
-                    {copiedField === 'hls' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} Copy
+                    {copiedField === 'hls' ? <CheckIcon size={12} /> : <CopyIcon size={12} />} {t('openMic.copy')}
                   </button>
                 </div>
               </div>
             </div>
           ) : (
             <p className="rounded-lg border border-gray-800 bg-gray-950/60 p-3.5 text-xs text-gray-400">
-              Your private RTMP stream key and soundcheck preview link will appear here automatically once the pre-show soundcheck window opens or crew moves you on deck.
+              {t('openMic.pendingKeyHint')}
             </p>
           )}
 
           {/* Backstage Crew Cues & Chat */}
           <div className="space-y-2 border-t border-gray-800 pt-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Backstage Sound &amp; Stage Crew Comms</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('openMic.commsTitle')}</h3>
             <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-md border border-gray-800 bg-gray-950/70 p-3 text-xs">
               {messages.length === 0 ? (
-                <p className="text-gray-500">Crew cues and soundcheck messages will appear here.</p>
+                <p className="text-gray-500">{t('openMic.commsEmpty')}</p>
               ) : (
                 messages.map((m: any) => (
                   <div
@@ -323,43 +346,43 @@ export default function OpenMicBackstageClient() {
             <form onSubmit={handleReply} className="flex gap-2">
               <input
                 type="text"
-                aria-label="Message to sound and lighting crew"
+                aria-label={t('openMic.commsAria')}
                 maxLength={500}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
-                placeholder="Message sound / lighting crew…"
+                placeholder={t('openMic.commsPlaceholder')}
                 className={INPUT}
               />
               <button type="submit" disabled={sendingMsg || !replyText.trim()} className="shrink-0 rounded-md bg-gray-800 px-4 py-2 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40">
-                Send
+                {t('openMic.send')}
               </button>
             </form>
           </div>
         </section>
       ) : (
         <section className="rounded-xl border border-gray-800 bg-gray-900 p-6">
-          <h2 className="text-base font-semibold text-white">Sign up to perform</h2>
+          <h2 className="text-base font-semibold text-white">{t('openMic.signUpTitle')}</h2>
           {!session.signupOpen ? (
-            <p className="mt-2 text-sm text-amber-300">{session.signupReason || 'Sign-ups are currently closed.'}</p>
+            <p className="mt-2 text-sm text-amber-300">{session.signupReason || t('openMic.signUpsClosed')}</p>
           ) : !signedInAccount ? (
             <div className="mt-3 space-y-3">
-              <p className="text-sm text-gray-400">Sign in with your Virvi account to claim a slot and receive your private soundcheck stream key.</p>
+              <p className="text-sm text-gray-400">{t('openMic.signInHint')}</p>
               <Link
                 href={signinPath(`/open-mic/${sessionId}`)}
                 className="inline-block rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                Sign in to join lineup
+                {t('openMic.signInCta')}
               </Link>
             </div>
           ) : (
             <form onSubmit={handleSignUp} className="mt-4 space-y-3">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Stage name</span>
-                  <input type="text" required maxLength={80} value={stageName} onChange={(e) => setStageName(e.target.value)} placeholder="Your artist / performer name" className={INPUT} />
+                  <span className="mb-1 block text-xs text-gray-400">{t('openMic.stageNameLabel')}</span>
+                  <input type="text" required maxLength={80} value={stageName} onChange={(e) => setStageName(e.target.value)} placeholder={t('openMic.stageNamePlaceholder')} className={INPUT} />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Set length ({session.minSetMinutes}–{session.maxSetMinutes} min)</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('openMic.setLengthLabel', { min: session.minSetMinutes, max: session.maxSetMinutes })}</span>
                   <input
                     type="number"
                     min={session.minSetMinutes}
@@ -370,13 +393,13 @@ export default function OpenMicBackstageClient() {
                   />
                 </label>
                 <label className="block sm:col-span-2">
-                  <span className="mb-1 block text-xs text-gray-400">Set title / genre (optional)</span>
-                  <input type="text" maxLength={120} value={setTitle} onChange={(e) => setSetTitle(e.target.value)} placeholder="e.g. Live Synth Improv" className={INPUT} />
+                  <span className="mb-1 block text-xs text-gray-400">{t('openMic.setTitleLabel')}</span>
+                  <input type="text" maxLength={120} value={setTitle} onChange={(e) => setSetTitle(e.target.value)} placeholder={t('openMic.setTitlePlaceholder')} className={INPUT} />
                 </label>
               </div>
               {formError && <p role="alert" className="text-sm text-amber-300">{formError}</p>}
               <button type="submit" disabled={signingUp} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
-                {signingUp ? 'Joining lineup…' : 'Join Open Mic Lineup'}
+                {signingUp ? t('openMic.joiningBtn') : t('openMic.joinBtn')}
               </button>
             </form>
           )}
@@ -385,9 +408,9 @@ export default function OpenMicBackstageClient() {
 
       {/* Public Lineup */}
       <section className="rounded-xl border border-gray-800 bg-gray-900 p-6">
-        <h2 className="text-base font-semibold text-white">Lineup ({lineup.length})</h2>
+        <h2 className="text-base font-semibold text-white">{t('openMic.lineupTitle', { count: lineup.length })}</h2>
         {lineup.length === 0 ? (
-          <p className="mt-2 text-sm text-gray-400">No performers in the lineup yet — be the first to sign up!</p>
+          <p className="mt-2 text-sm text-gray-400">{t('openMic.lineupEmpty')}</p>
         ) : (
           <ol className="mt-3 divide-y divide-gray-800 rounded-md border border-gray-800 bg-gray-950/60">
             {lineup.map((slot: any, idx: number) => (
@@ -400,7 +423,7 @@ export default function OpenMicBackstageClient() {
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-gray-500">{slot.requestedMinutes} min</span>
                   <Badge tone={slot.status === 'live' ? 'warning' : slot.status === 'on_deck' ? 'info' : 'neutral'}>
-                    {slot.status}
+                    {statusLabel(slot.status)}
                   </Badge>
                 </div>
               </li>

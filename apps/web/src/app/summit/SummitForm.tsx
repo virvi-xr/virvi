@@ -1,31 +1,35 @@
 'use client'
 import { useEffect, useState } from 'react'
 import type { SummitInterest, SummitJoinAs } from '@virvixr/shared'
-import { EMPTY_SUMMIT_FORM, SUMMIT_TRACKS, signupFromForm, submitSummitSignup, summitDoneLine, summitRefFromSearch, type SummitFormState } from '@/lib/summit'
+import { EMPTY_SUMMIT_FORM, SUMMIT_TRACKS, signupFromForm, submitSummitSignup, summitRefFromSearch, type SummitFormState } from '@/lib/summit'
 import { siteLinks } from '@/lib/site'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 
 const inputClass = 'w-full rounded-lg bg-gray-800 px-4 py-2 text-white outline-none focus:ring-2 focus:ring-accent'
 const labelClass = 'mb-1 block text-sm text-gray-400'
 const choiceClass = 'flex cursor-pointer items-start gap-3 rounded-lg border border-gray-800 bg-gray-900 p-3 has-[:checked]:border-accent'
 
-const JOIN_CHOICES: { value: SummitJoinAs; label: string; hint: string }[] = [
-  { value: 'online', label: 'Online', hint: 'The stream and the Virvi worlds' },
-  { value: 'in_person', label: 'In person', hint: 'Ask for a place in the studio in Melbourne, Florida' },
-  { value: 'watch_party', label: 'Host a watch party', hint: 'We’ll send you a host kit' },
-]
-
 /** "You’re on the list." and what happens next. */
 export function SummitDone({ joinAs }: { joinAs: SummitJoinAs }) {
+  const { t } = useI18n()
+  const doneLine =
+    joinAs === 'in_person'
+      ? t('summit.doneInPerson')
+      : joinAs === 'watch_party'
+        ? t('summit.doneWatchParty')
+        : t('summit.doneOnline')
   return (
     <div role="status">
-      <h3 className="text-2xl font-semibold text-white">You’re on the list.</h3>
-      <p className="mt-2 text-gray-300">{summitDoneLine(joinAs)}</p>
+      <h3 className="text-2xl font-semibold text-white">{t('summit.doneTitle')}</h3>
+      <p className="mt-2 text-gray-300">{doneLine}</p>
     </div>
   )
 }
 
 /** The Summit sign-up form, at #sign-up. */
 export function SummitForm() {
+  const { t } = useI18n()
   const [form, setForm] = useState<SummitFormState>(EMPTY_SUMMIT_FORM)
   const [consent, setConsent] = useState(false)
   const [ref, setRef] = useState<string | undefined>(undefined)
@@ -33,6 +37,12 @@ export function SummitForm() {
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState<SummitJoinAs | null>(null)
   const { privacy } = siteLinks()
+
+  const joinChoices: { value: SummitJoinAs; label: string; hint: string }[] = [
+    { value: 'online', label: t('summit.wayOnlineTitle'), hint: t('summit.joinOnlineHint') },
+    { value: 'in_person', label: t('summit.wayInPersonTitle'), hint: t('summit.joinInPersonHint') },
+    { value: 'watch_party', label: t('summit.wayWatchPartyTitle'), hint: t('summit.joinWatchPartyHint') },
+  ]
 
   // A static export: the ?ref= is read in the browser
   useEffect(() => setRef(summitRefFromSearch(window.location.search)), [])
@@ -52,7 +62,7 @@ export function SummitForm() {
       setDone(joinAs)
     } catch (err) {
       // Keep everything they typed so they can try again
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+      setError(err instanceof Error ? err.message : t('summit.errGeneric'))
     } finally {
       setSubmitting(false)
     }
@@ -61,27 +71,27 @@ export function SummitForm() {
   return (
     <section id="sign-up" aria-labelledby="summit-sign-up" className="mx-auto max-w-6xl scroll-mt-6 px-4 py-12 sm:px-6">
       <div className="relative corner-notch mx-auto max-w-2xl rounded-xl border border-blue-700 bg-gray-900 p-6 sm:p-8">
-        <p className="text-sm font-medium uppercase tracking-wider text-accent">Sign up</p>
-        <h2 id="summit-sign-up" className="mt-2 text-3xl font-semibold tracking-tight text-white">Save your spot</h2>
+        <p className="text-sm font-medium uppercase tracking-wider text-accent">{t('summit.formEyebrow')}</p>
+        <h2 id="summit-sign-up" className="mt-2 text-3xl font-semibold tracking-tight text-white">{t('summit.formTitle')}</h2>
         {done ? (
           <div className="mt-6"><SummitDone joinAs={done} /></div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-6 space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="su-email" className={labelClass}>Email</label>
+                <label htmlFor="su-email" className={labelClass}>{t('summit.fieldEmail')}</label>
                 <input id="su-email" type="email" required autoComplete="email" maxLength={254} value={form.email} onChange={set('email')} className={inputClass} />
               </div>
               <div>
-                <label htmlFor="su-name" className={labelClass}>Name</label>
+                <label htmlFor="su-name" className={labelClass}>{t('summit.fieldName')}</label>
                 <input id="su-name" type="text" required autoComplete="name" maxLength={200} value={form.name} onChange={set('name')} className={inputClass} />
               </div>
             </div>
 
             <fieldset>
-              <legend className={labelClass}>How will you join?</legend>
+              <legend className={labelClass}>{t('summit.fieldHow')}</legend>
               <div className="grid gap-2">
-                {JOIN_CHOICES.map((c) => (
+                {joinChoices.map((c) => (
                   <label key={c.value} className={choiceClass}>
                     <input
                       type="radio"
@@ -103,35 +113,35 @@ export function SummitForm() {
 
             {form.joinAs === 'in_person' && (
               <div>
-                <label htmlFor="su-party" className={labelClass}>How many of you, including you?</label>
+                <label htmlFor="su-party" className={labelClass}>{t('summit.fieldParty')}</label>
                 <select id="su-party" value={form.partySize} onChange={set('partySize')} className={`${inputClass} sm:w-40`}>
                   {[1, 2, 3, 4].map((n) => <option key={n} value={String(n)}>{n}</option>)}
                 </select>
-                <p className="mt-1 text-xs text-gray-500">The room is limited. We’ll email you to confirm, with the full address.</p>
+                <p className="mt-1 text-xs text-gray-500">{t('summit.fieldPartyHint')}</p>
               </div>
             )}
 
             {form.joinAs === 'watch_party' && (
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="su-city" className={labelClass}>City</label>
+                  <label htmlFor="su-city" className={labelClass}>{t('summit.fieldCity')}</label>
                   <input id="su-city" type="text" required maxLength={200} value={form.city} onChange={set('city')} className={inputClass} />
                 </div>
                 <div>
-                  <label htmlFor="su-guests" className={labelClass}>Expected guests (optional)</label>
+                  <label htmlFor="su-guests" className={labelClass}>{t('summit.fieldGuests')}</label>
                   <input id="su-guests" type="number" inputMode="numeric" min={1} max={500} step={1} value={form.expectedGuests} onChange={set('expectedGuests')} className={inputClass} />
                 </div>
               </div>
             )}
 
             <fieldset>
-              <legend className={labelClass}>What are you most interested in? (optional)</legend>
+              <legend className={labelClass}>{t('summit.fieldInterests')}</legend>
               <div className="grid gap-4 sm:grid-cols-2">
-                {SUMMIT_TRACKS.map((t) => (
-                  <div key={t.id}>
-                    <p className="mb-2 text-sm font-medium text-white">{`${t.name} · ${t.shortDay}`}</p>
+                {SUMMIT_TRACKS.map((tr) => (
+                  <div key={tr.id}>
+                    <p className="mb-2 text-sm font-medium text-white">{`${t(`summit.track.${tr.id}.name` as MessageKey)} · ${t(`summit.track.${tr.id}.shortDay` as MessageKey)}`}</p>
                     <div className="grid gap-2">
-                      {t.offerings.map((o) => (
+                      {tr.offerings.map((o) => (
                         <label key={o.id} className="flex cursor-pointer items-center gap-3 text-gray-300">
                           <input
                             type="checkbox"
@@ -165,14 +175,14 @@ export function SummitForm() {
             <label className="flex cursor-pointer items-start gap-3 text-sm text-gray-300">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 accent-cyan-400" />
               <span>
-                Email me about the Virvi Summit. You can unsubscribe at any time.{' '}
-                <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Privacy</a>
+                {t('summit.consentBefore')}
+                <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('summit.privacy')}</a>
               </span>
             </label>
 
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
             <button type="submit" disabled={submitting} className="clip-corner w-full bg-accent py-3 font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
-              {submitting ? 'Sending…' : 'Sign up'}
+              {submitting ? t('summit.sending') : t('summit.signUp')}
             </button>
           </form>
         )}

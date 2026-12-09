@@ -8,10 +8,10 @@ import { BrandMark } from '@/components/BrandMark'
 import { TermsCheckbox } from '@/components/TermsCheckbox'
 import { getBrowserWallet, useAuth } from '@/lib/auth'
 import { API_URL } from '@/lib/config'
+import { useI18n } from '@/lib/i18n/context'
 import { startOAuth } from '@/lib/oauth-start'
 import {
   fetchWelcomeBackPreview,
-  formatDurationLabel,
   normalizeCodeInput,
   WELCOME_BACK_DETAILS,
   welcomeBackErrorMessage,
@@ -23,6 +23,7 @@ import {
 type AuthMode = 'register' | 'login'
 
 export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKind?: WelcomeBackInviteKind } = {}) {
+  const { t, locale } = useI18n()
   const { user, token, loading: authLoading, register, login, loginWithWallet, oauthUrl } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -76,7 +77,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
     async (rawCode: string, authToken?: string | null) => {
       const normalized = normalizeCodeInput(rawCode)
       if (!normalized) {
-        setLookupError('Enter the personal code from your invitation card.')
+        setLookupError(t('welcomeBack.errMissingCode'))
         return
       }
       setLookupLoading(true)
@@ -161,7 +162,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
       await executeRedeem(invite.code, freshToken)
       setRsvpEmail((prev) => prev || email.trim())
     } catch (err: any) {
-      setRedeemError(err?.message || 'Could not complete redemption. Please try again.')
+      setRedeemError(err?.message || t('welcomeBack.errRedeemFallback'))
     } finally {
       setRedeemBusy(false)
     }
@@ -174,7 +175,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
     try {
       await executeRedeem(invite.code, token)
     } catch (err: any) {
-      setRedeemError(err?.message || 'Could not redeem code.')
+      setRedeemError(err?.message || t('welcomeBack.errRedeemCodeFallback'))
     } finally {
       setRedeemBusy(false)
     }
@@ -188,7 +189,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
       const freshToken = await loginWithWallet()
       await executeRedeem(invite.code, freshToken)
     } catch (err: any) {
-      setRedeemError(err?.code === 4001 ? 'Wallet sign-in cancelled' : err?.message || 'Wallet sign-in failed')
+      setRedeemError(err?.code === 4001 ? t('welcomeBack.errWalletCancelled') : err?.message || t('welcomeBack.errWalletFailed'))
     } finally {
       setRedeemBusy(false)
     }
@@ -212,7 +213,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
         },
       })
     } catch (err: any) {
-      setRedeemError(err?.message || 'Could not start sign-in')
+      setRedeemError(err?.message || t('welcomeBack.errStartSignIn'))
       setRedeemBusy(false)
     }
   }
@@ -241,13 +242,19 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
       if (body?.invite) setInvite(body.invite)
       setRsvpSaved(true)
     } catch (err: any) {
-      setRsvpError(err?.message || 'Could not save your RSVP. Please try again.')
+      setRsvpError(err?.message || t('welcomeBack.errRsvpFallback'))
     } finally {
       setRsvpBusy(false)
     }
   }
 
-  const durationText = formatDurationLabel(invite?.durationMonths ?? WELCOME_BACK_DETAILS.defaultDurationMonths)
+  const months = invite?.durationMonths ?? WELCOME_BACK_DETAILS.defaultDurationMonths
+  const durationText =
+    months % 12 === 0
+      ? months / 12 === 1
+        ? t('welcomeBack.durationYearOne', { count: 1 })
+        : t('welcomeBack.durationYearMany', { count: months / 12 })
+      : t('welcomeBack.durationMonths', { count: months })
   const travelUsd = invite?.travelReimbursementUsd ?? WELCOME_BACK_DETAILS.defaultTravelUsd
   const tierLabel = invite?.tierLabel ?? 'Scale'
   const canRedeem = invite?.status === 'active'
@@ -255,6 +262,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
   const effectiveKind: WelcomeBackInviteKind = invite?.inviteKind ?? defaultKind
   const isVipGuest = effectiveKind === 'vip_invite'
   const showTravelPerk = invite ? travelUsd > 0 : !isVipGuest || travelUsd > 0
+  const legacyBrand = 'VLM'
 
   return (
     <div className="min-h-screen bg-gray-950 text-gray-100">
@@ -269,12 +277,12 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
           <BrandMark textClass="text-xl font-bold" />
         </Link>
         <div className="flex items-center gap-4 text-sm text-gray-400">
-          <Link href="/summit" className="hover:text-white">Virvi Summit</Link>
-          <Link href="/continuity" className="hover:text-white">Continuity Policy</Link>
-          <Link href="/transparency" className="hover:text-white">Transparency</Link>
+          <Link href="/summit" className="hover:text-white">{t('welcomeBack.navSummit')}</Link>
+          <Link href="/continuity" className="hover:text-white">{t('welcomeBack.navContinuity')}</Link>
+          <Link href="/transparency" className="hover:text-white">{t('welcomeBack.navTransparency')}</Link>
           {signedInAccount && (
             <Link href="/scenes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-1.5 text-gray-200 hover:border-gray-700">
-              Dashboard →
+              {t('welcomeBack.navDashboard')}
             </Link>
           )}
         </div>
@@ -291,11 +299,11 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
               }`}
             >
-              {isVipGuest ? 'FOUNDER VIP INVITATION · VIRVI' : 'FORMER VLM CLIENT · PERSONAL INVITATION'}
+              {isVipGuest ? t('welcomeBack.badgeVip') : t('welcomeBack.badgeFormer', { legacy: legacyBrand })}
             </span>
             {invite && (
               <span className="rounded-full border border-violet-500/40 bg-violet-500/10 px-3 py-1 font-mono text-xs text-violet-200">
-                CODE: {invite.code}
+                {t('welcomeBack.codePill', { code: invite.code })}
               </span>
             )}
           </div>
@@ -303,11 +311,11 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
             {isVipGuest
               ? invite
-                ? `Hey ${invite.recipientName} — you’re personally invited to Virvi.`
-                : 'You’re personally invited to Virvi.'
+                ? t('welcomeBack.titleVipNamed', { name: invite.recipientName })
+                : t('welcomeBack.titleVip')
               : invite
-                ? `Hey ${invite.recipientName} — I owe you an apology.`
-                : 'I owe you an apology — and a fresh start.'}
+                ? t('welcomeBack.titleFormerNamed', { name: invite.recipientName })
+                : t('welcomeBack.titleFormer')}
           </h1>
           {invite?.recipientOrg && (
             <p className="mt-1 text-base text-violet-300">{invite.recipientOrg}</p>
@@ -323,37 +331,32 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
             {isVipGuest ? (
               <>
                 <p>
-                  We spent the last year building <strong className="text-white">Virvi</strong> from scratch as an
-                  open-source platform for creators, studios, and event hosts — uniting virtual spaces, cross-world
-                  sync, AI Design Studio, live events, BEATs, and non-custodial revenue-sharing contracts in one place.
+                  {t('welcomeBack.vipP1Before')}<strong className="text-white">Virvi</strong>{t('welcomeBack.vipP1After')}
                 </p>
                 <p>
-                  Everything is engineered so you <strong className="text-white">always own your work</strong>:
-                  owner-controlled daily backups, open recovery tooling (<code className="text-violet-300">virvi-recover</code>),
-                  verifiable public builds at <Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>,
-                  and full GPL-3.0 self-hosting whenever you want to run it yourself.
+                  {t('welcomeBack.vipP2Before')}<strong className="text-white">{t('welcomeBack.vipP2Strong')}</strong>
+                  {t('welcomeBack.vipP2Mid')}<code className="text-violet-300">virvi-recover</code>
+                  {t('welcomeBack.vipP2Mid2')}<Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>
+                  {t('welcomeBack.vipP2After')}
                 </p>
                 <p>
-                  I&apos;d love to welcome you in early with complimentary access — and host you face-to-face at our
-                  Launch Summit in Florida to show you everything live and hear what you&apos;re building next.
+                  {t('welcomeBack.vipP3')}
                 </p>
               </>
             ) : (
               <>
                 <p>
-                  In 2025, VLM disappeared suddenly without warning. You trusted us with your events, your spaces, and your
-                  community — and going dark like that was completely unacceptable. No excuses.
+                  {t('welcomeBack.formerP1', { legacy: legacyBrand })}
                 </p>
                 <p>
-                  We spent the last year rebuilding everything from scratch as <strong className="text-white">Virvi</strong>,
-                  engineered specifically so you can <strong className="text-white">never get locked out again</strong>:
-                  every scene has owner-controlled daily backups, open recovery tooling (<code className="text-violet-300">virvi-recover</code>),
-                  verifiable public builds at <Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>,
-                  and full GPL-3.0 self-hosting if you ever want to run it yourself.
+                  {t('welcomeBack.formerP2Before')}<strong className="text-white">Virvi</strong>
+                  {t('welcomeBack.formerP2Mid')}<strong className="text-white">{t('welcomeBack.formerP2Strong')}</strong>
+                  {t('welcomeBack.formerP2Mid2')}<code className="text-violet-300">virvi-recover</code>
+                  {t('welcomeBack.formerP2Mid3')}<Link href="/transparency" className="text-violet-300 underline hover:text-violet-200">/transparency</Link>
+                  {t('welcomeBack.formerP2After')}
                 </p>
                 <p>
-                  Words alone don&apos;t earn back trust. Below is my way of making it right — whether you want to jump right
-                  back in, or meet face-to-face in Florida so I can apologize in person and show you what we built.
+                  {t('welcomeBack.formerP3')}
                 </p>
               </>
             )}
@@ -363,7 +366,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
             <p className="text-base font-semibold text-white">{WELCOME_BACK_DETAILS.founderName}</p>
             <p className="text-sm italic text-amber-300/90">{WELCOME_BACK_DETAILS.founderAlias}</p>
             <p className="text-xs text-gray-400">
-              {WELCOME_BACK_DETAILS.founderRole} ·{' '}
+              {t('welcomeBack.founderRole')} ·{' '}
               <a href={`mailto:${WELCOME_BACK_DETAILS.contactEmail}`} className="underline hover:text-gray-200">
                 {WELCOME_BACK_DETAILS.contactEmail}
               </a>
@@ -375,35 +378,32 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
         <section className={`grid gap-4 ${showTravelPerk ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           <div className="rounded-xl border border-violet-500/35 bg-gray-900/80 p-5">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-violet-300">
-              {durationText} Free
+              {t('welcomeBack.perkFreeEyebrow', { duration: durationText })}
             </p>
-            <h2 className="mt-2 text-lg font-bold text-white">Virvi {tierLabel} Plan</h2>
+            <h2 className="mt-2 text-lg font-bold text-white">{t('welcomeBack.perkPlanTitle', { tier: tierLabel })}</h2>
             <p className="mt-1.5 text-sm text-gray-400">
-              Our highest self-serve tier — 500 GB storage, 10 hosted worlds, unlimited deploys &amp; streams, cross-world
-              broadcast, and 100 Design Studio prompts/day. $0, no credit card needed.
+              {t('welcomeBack.perkPlanBody')}
             </p>
           </div>
 
           <div className="rounded-xl border border-amber-500/35 bg-gray-900/80 p-5">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
-              Confirmed VIP Seat
+              {t('welcomeBack.perkVipEyebrow')}
             </p>
-            <h2 className="mt-2 text-lg font-bold text-white">Virvi Launch Summit</h2>
+            <h2 className="mt-2 text-lg font-bold text-white">{t('welcomeBack.perkSummitTitle')}</h2>
             <p className="mt-1.5 text-sm text-gray-400">
-              {WELCOME_BACK_DETAILS.summitDates} at {WELCOME_BACK_DETAILS.summitLocation}. Skip the waitlist — your
-              in-person VIP spot is automatically confirmed when you RSVP.
+              {t('welcomeBack.perkSummitBody', { dates: WELCOME_BACK_DETAILS.summitDates, location: WELCOME_BACK_DETAILS.summitLocation })}
             </p>
           </div>
 
           {showTravelPerk && (
             <div className="rounded-xl border border-amber-500/35 bg-gray-900/80 p-5">
               <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
-                On Us
+                {t('welcomeBack.perkTravelEyebrow')}
               </p>
-              <h2 className="mt-2 text-lg font-bold text-white">${travelUsd} Travel Reimbursement</h2>
+              <h2 className="mt-2 text-lg font-bold text-white">{t('welcomeBack.perkTravelTitle', { amount: travelUsd })}</h2>
               <p className="mt-1.5 text-sm text-gray-400">
-                Put it toward flights, hotel, or train to Melbourne, FL. Just check the travel box when you RSVP and
-                we&apos;ll reach out directly to coordinate.
+                {t('welcomeBack.perkTravelBody')}
               </p>
             </div>
           )}
@@ -412,9 +412,9 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
         {/* Code Lookup Box (shown when no code loaded or user wants to enter another code) */}
         {(!invite || lookupError) && (
           <section className="rounded-2xl border border-gray-800 bg-gray-900/80 p-6 sm:p-8">
-            <h2 className="text-xl font-semibold text-white">Enter your personal invite code</h2>
+            <h2 className="text-xl font-semibold text-white">{t('welcomeBack.enterCodeTitle')}</h2>
             <p className="mt-1 text-sm text-gray-400">
-              You&apos;ll find your code on the card Steven sent you (e.g.{' '}
+              {t('welcomeBack.enterCodeSubBefore')}
               <code className="text-amber-300">{isVipGuest ? 'VIP-ALEX-7K9P' : 'WB-ALEX-7K9P'}</code>).
             </p>
             <form
@@ -426,7 +426,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
             >
               <input
                 type="text"
-                aria-label="Personal invite code"
+                aria-label={t('welcomeBack.enterCodeAria')}
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
                 placeholder={isVipGuest ? 'VIP-YOURNAME-XXXX' : 'WB-YOURNAME-XXXX'}
@@ -438,7 +438,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                 disabled={lookupLoading}
                 className="rounded-lg bg-violet-600 px-6 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
               >
-                {lookupLoading ? 'Checking…' : 'Unlock Invitation'}
+                {lookupLoading ? t('welcomeBack.checkingBtn') : t('welcomeBack.unlockBtn')}
               </button>
             </form>
             {lookupError && (
@@ -454,15 +454,15 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
           <section className="rounded-2xl border border-amber-800/60 bg-amber-950/30 p-6 sm:p-8">
             <h2 className="text-xl font-semibold text-amber-200">
               {invite.status === 'redeemed'
-                ? 'This code has already been redeemed'
+                ? t('welcomeBack.statusRedeemedTitle')
                 : invite.status === 'revoked'
-                  ? 'This invite code is no longer active'
-                  : 'This invite code has expired'}
+                  ? t('welcomeBack.statusRevokedTitle')
+                  : t('welcomeBack.statusExpiredTitle')}
             </h2>
             <p className="mt-2 text-sm text-gray-300">
               {invite.status === 'redeemed'
-                ? 'If you redeemed this on your own account, sign in below to view or update your Summit VIP RSVP. Otherwise, email steven@livication.com and we’ll sort it out right away.'
-                : 'Email steven@livication.com anytime and I’ll send you a fresh code immediately.'}
+                ? t('welcomeBack.statusRedeemedBody')
+                : t('welcomeBack.statusInactiveBody')}
             </p>
             {invite.status === 'redeemed' && !signedInAccount && (
               <div className="mt-4">
@@ -470,7 +470,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   href={`/signin?next=${encodeURIComponent(`/welcome-back?code=${invite.code}`)}`}
                   className="inline-flex rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-500"
                 >
-                  Sign in to your account
+                  {t('welcomeBack.signInToAccount')}
                 </Link>
               </div>
             )}
@@ -484,12 +484,12 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
               <div>
                 <h2 className="text-2xl font-bold text-white">
                   {signedInAccount
-                    ? `Claim ${durationText} of Virvi ${tierLabel}`
-                    : `Create your Virvi account & redeem`}
+                    ? t('welcomeBack.claimTitleSignedIn', { duration: durationText, tier: tierLabel })
+                    : t('welcomeBack.claimTitleNew')}
                 </h2>
                 <p className="mt-1 text-sm text-gray-400">
-                  Code <code className="font-mono text-amber-300">{invite.code}</code> will activate {durationText} of Virvi{' '}
-                  {tierLabel} immediately — no credit card required.
+                  {t('welcomeBack.claimSubBefore')}<code className="font-mono text-amber-300">{invite.code}</code>
+                  {t('welcomeBack.claimSubAfter', { duration: durationText, tier: tierLabel })}
                 </p>
               </div>
               {!signedInAccount && (
@@ -501,7 +501,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   }}
                   className="text-sm text-violet-300 underline hover:text-violet-200"
                 >
-                  {authMode === 'register' ? 'Already have a Virvi account? Sign in' : 'Need a new account? Create one'}
+                  {authMode === 'register' ? t('welcomeBack.switchToLogin') : t('welcomeBack.switchToRegister')}
                 </button>
               )}
             </div>
@@ -515,7 +515,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
             {signedInAccount ? (
               <div className="mt-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-gray-800 bg-gray-950/70 p-5">
                 <div>
-                  <p className="text-sm text-gray-400">Signed in as</p>
+                  <p className="text-sm text-gray-400">{t('welcomeBack.signedInAs')}</p>
                   <p className="text-base font-semibold text-white">
                     {user?.displayName} {user?.email ? <span className="font-normal text-gray-400">({user.email})</span> : null}
                   </p>
@@ -526,7 +526,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   onClick={handleSignedInRedeem}
                   className="rounded-lg bg-violet-600 px-6 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
                 >
-                  {redeemBusy ? 'Activating your plan…' : `Redeem ${durationText} of Virvi ${tierLabel}`}
+                  {redeemBusy ? t('welcomeBack.activatingBtn') : t('welcomeBack.redeemBtn', { duration: durationText, tier: tierLabel })}
                 </button>
               </div>
             ) : (
@@ -535,7 +535,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   <div className="grid gap-4 sm:grid-cols-2">
                     {authMode === 'register' && (
                       <div className="sm:col-span-2">
-                        <label htmlFor="wb-name" className="mb-1 block text-sm text-gray-300">Display Name</label>
+                        <label htmlFor="wb-name" className="mb-1 block text-sm text-gray-300">{t('welcomeBack.fieldName')}</label>
                         <input
                           id="wb-name"
                           type="text"
@@ -548,7 +548,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                       </div>
                     )}
                     <div>
-                      <label htmlFor="wb-email" className="mb-1 block text-sm text-gray-300">Email</label>
+                      <label htmlFor="wb-email" className="mb-1 block text-sm text-gray-300">{t('welcomeBack.fieldEmail')}</label>
                       <input
                         id="wb-email"
                         type="email"
@@ -559,7 +559,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                       />
                     </div>
                     <div>
-                      <label htmlFor="wb-password" className="mb-1 block text-sm text-gray-300">Password</label>
+                      <label htmlFor="wb-password" className="mb-1 block text-sm text-gray-300">{t('welcomeBack.fieldPassword')}</label>
                       <input
                         id="wb-password"
                         type="password"
@@ -582,17 +582,17 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                     className="w-full rounded-lg bg-violet-600 px-6 py-3 text-base font-semibold text-white hover:bg-violet-500 disabled:opacity-50"
                   >
                     {redeemBusy
-                      ? 'Creating account & activating Scale…'
+                      ? t('welcomeBack.submittingCreate')
                       : authMode === 'register'
-                        ? `Create Account & Claim ${durationText} Free`
-                        : `Sign In & Claim ${durationText} Free`}
+                        ? t('welcomeBack.submitRegister', { duration: durationText })
+                        : t('welcomeBack.submitLogin', { duration: durationText })}
                   </button>
                 </form>
 
                 {(providers.google || providers.discord || providers.apple || hasWallet) && (
                   <div className="border-t border-gray-800 pt-4">
                     <p className="mb-3 text-center text-xs uppercase tracking-wider text-gray-500">
-                      Or continue with
+                      {t('welcomeBack.orContinueWith')}
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                       {providers.google && (
@@ -632,7 +632,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                           onClick={handleWalletAndRedeem}
                           className="rounded-lg border border-orange-500/40 bg-orange-950/30 px-4 py-2 text-sm text-orange-200 hover:border-orange-400"
                         >
-                          Browser Wallet
+                          {t('welcomeBack.browserWallet')}
                         </button>
                       )}
                     </div>
@@ -648,25 +648,30 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
           <section className="space-y-6">
             <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-6 sm:p-8">
               <p className="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                Activated
+                {t('welcomeBack.activatedEyebrow')}
               </p>
               <h2 className="mt-1 text-2xl font-bold text-white">
-                Welcome back, {invite.recipientName} — Virvi {redeemDone?.tierLabel ?? tierLabel} is live on your account.
+                {t('welcomeBack.activatedTitle', { name: invite.recipientName, tier: redeemDone?.tierLabel ?? tierLabel })}
               </h2>
               <p className="mt-2 text-sm text-gray-300">
-                Your {durationText.toLowerCase()} of complimentary {redeemDone?.tierLabel ?? tierLabel} access is active now
                 {redeemDone?.currentPeriodEnd
-                  ? ` through ${new Date(redeemDone.currentPeriodEnd).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}`
-                  : ''}
-                .
+                  ? t('welcomeBack.activatedBodyThrough', {
+                      duration: durationText.toLowerCase(),
+                      tier: redeemDone?.tierLabel ?? tierLabel,
+                      date: new Date(redeemDone.currentPeriodEnd).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' }),
+                    })
+                  : t('welcomeBack.activatedBody', {
+                      duration: durationText.toLowerCase(),
+                      tier: redeemDone?.tierLabel ?? tierLabel,
+                    })}
               </p>
               {redeemDone?.hasStripeSubscription && (
                 <p className="mt-2 text-sm text-amber-200">
-                  It looks like you already had a paid Stripe subscription on this account — email{' '}
+                  {t('welcomeBack.stripeNoticeBefore')}
                   <a href={`mailto:${WELCOME_BACK_DETAILS.contactEmail}`} className="underline">
                     {WELCOME_BACK_DETAILS.contactEmail}
-                  </a>{' '}
-                  and we&apos;ll pause or refund your Stripe billing right away.
+                  </a>
+                  {t('welcomeBack.stripeNoticeAfter')}
                 </p>
               )}
               <div className="mt-5 flex flex-wrap gap-3">
@@ -675,13 +680,13 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   onClick={() => router.push('/scenes')}
                   className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-500"
                 >
-                  Open Creator Workspace →
+                  {t('welcomeBack.openWorkspace')}
                 </button>
                 <Link
                   href="/settings?tab=billing"
                   className="rounded-lg border border-gray-700 bg-gray-900 px-5 py-2.5 text-sm text-gray-200 hover:border-gray-500"
                 >
-                  View Plan in Settings
+                  {t('welcomeBack.viewPlanSettings')}
                 </Link>
               </div>
             </div>
@@ -691,33 +696,32 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
-                      VIP Invitation · {WELCOME_BACK_DETAILS.summitDates}
+                      {t('welcomeBack.rsvpEyebrow', { dates: WELCOME_BACK_DETAILS.summitDates })}
                     </p>
                     <h3 className="mt-1 text-xl font-bold text-white">
-                      RSVP for the Virvi Launch Summit ({WELCOME_BACK_DETAILS.summitLocation})
+                      {t('welcomeBack.rsvpTitle', { location: WELCOME_BACK_DETAILS.summitLocation })}
                     </h3>
                   </div>
                   {rsvpSaved && (
                     <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
-                      RSVP Saved
+                      {t('welcomeBack.rsvpSavedPill')}
                     </span>
                   )}
                 </div>
 
                 <p className="mt-2 text-sm text-gray-400">
-                  Let us know if you can make it out to Melbourne, FL — your VIP seat is automatically confirmed
                   {travelUsd > 0
-                    ? `, and we’ll reach out directly once you RSVP to coordinate your $${travelUsd} travel reimbursement.`
-                    : '.'}
+                    ? t('welcomeBack.rsvpIntroTravel', { amount: travelUsd })
+                    : t('welcomeBack.rsvpIntroBase')}
                 </p>
 
                 <form onSubmit={handleRsvpSubmit} className="mt-5 space-y-4">
                   <div className="grid gap-3 sm:grid-cols-3">
                     {(
                       [
-                        ['in_person', 'In Person (VIP)', 'Confirmed seat in Melbourne, FL'],
-                        ['online', 'Joining Online', 'Live across Virvi worlds & stream'],
-                        ['declined', 'Can’t Make It', 'Keep my 2-year Scale plan only'],
+                        ['in_person', t('welcomeBack.rsvpInPersonTitle'), t('welcomeBack.rsvpInPersonSub')],
+                        ['online', t('welcomeBack.rsvpOnlineTitle'), t('welcomeBack.rsvpOnlineSub')],
+                        ['declined', t('welcomeBack.rsvpDeclinedTitle'), t('welcomeBack.rsvpDeclinedSub')],
                       ] as const
                     ).map(([value, title, sub]) => (
                       <button
@@ -740,7 +744,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                     <div className="grid gap-4 rounded-xl border border-gray-800 bg-gray-950/60 p-4 sm:grid-cols-2">
                       <div>
                         <label htmlFor="wb-party" className="mb-1 block text-sm text-gray-300">
-                          Party size (1–4)
+                          {t('welcomeBack.rsvpPartyLabel')}
                         </label>
                         <select
                           id="wb-party"
@@ -750,7 +754,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                         >
                           {[1, 2, 3, 4].map((n) => (
                             <option key={n} value={n}>
-                              {n} {n === 1 ? 'person (just me)' : 'people'}
+                              {n === 1 ? t('welcomeBack.rsvpPartyOne', { count: n }) : t('welcomeBack.rsvpPartyMany', { count: n })}
                             </option>
                           ))}
                         </select>
@@ -765,9 +769,9 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                             className="mt-1 h-4 w-4 rounded border-gray-600 bg-gray-900 accent-amber-400"
                           />
                           <span className="text-sm text-gray-200">
-                            <strong className="text-amber-300">Include my ${travelUsd} travel reimbursement</strong>
+                            <strong className="text-amber-300">{t('welcomeBack.rsvpTravelTitle', { amount: travelUsd })}</strong>
                             <span className="block text-xs text-gray-400">
-                              We&apos;ll reach out directly after you RSVP to arrange flights/hotel reimbursement.
+                              {t('welcomeBack.rsvpTravelSub')}
                             </span>
                           </span>
                         </label>
@@ -778,7 +782,7 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                   {rsvpChoice !== 'declined' && (
                     <div>
                       <label htmlFor="wb-contact-email" className="mb-1 block text-sm text-gray-300">
-                        Best email for VIP Summit &amp; travel details
+                        {t('welcomeBack.rsvpEmailLabel')}
                       </label>
                       <input
                         id="wb-contact-email"
@@ -802,15 +806,15 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
                       disabled={rsvpBusy}
                       className="rounded-lg bg-amber-500 px-5 py-2.5 text-sm font-semibold text-gray-950 hover:bg-amber-400 disabled:opacity-50"
                     >
-                      {rsvpBusy ? 'Saving RSVP…' : rsvpSaved ? 'Update VIP RSVP' : 'Confirm VIP RSVP'}
+                      {rsvpBusy ? t('welcomeBack.rsvpSaving') : rsvpSaved ? t('welcomeBack.rsvpUpdateBtn') : t('welcomeBack.rsvpConfirmBtn')}
                     </button>
                     {rsvpSaved && (
                       <p className="text-sm text-emerald-300">
-                        Got it! We&apos;ll reach out directly with your VIP details — or email{' '}
+                        {t('welcomeBack.rsvpDoneBefore')}
                         <a href={`mailto:${WELCOME_BACK_DETAILS.contactEmail}`} className="underline">
                           {WELCOME_BACK_DETAILS.contactEmail}
-                        </a>{' '}
-                        anytime.
+                        </a>
+                        {t('welcomeBack.rsvpDoneAfter')}
                       </p>
                     )}
                   </div>
