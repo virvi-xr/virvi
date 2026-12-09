@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { hyperfyPairings, hyperfyWorlds, openMicSessions, openMicSlots, sceneElements, scenes, users } from '../src/db/schema.js'
+import { events, eventSceneLinks, hyperfyPairings, hyperfyWorlds, openMicSeries, openMicSessions, openMicSlots, sceneElements, scenes, users } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, randomWallet, testApp, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue } from '../src/venues/service.js'
@@ -667,5 +667,91 @@ describe('LIV-288: Open Mic for Venues & Scenes', () => {
         })
       ).statusCode,
     ).toBe(404)
+  })
+
+  it('deletes an Open Mic series together with its sessions and auto-created calendar events, and cleans up event on single-session cancel', async () => {
+    const owner = await createUser({ displayName: 'The Silt Host' })
+    const stranger = await createUser({ displayName: 'Random Visitor' })
+    const { scene } = await createScene(owner, 'The Silt')
+
+    // Create two weekly series on the same scene (reproducing the dual-series situation)
+    const dupRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/open-mic/series`,
+      headers: as(owner),
+      payload: {
+        title: 'The Silt Open Mic',
+        frequency: 'weekly',
+        startsAt: new Date(Date.now() + 24 * H).toISOString(),
+        durationMinutes: 120,
+      },
+    })
+    expect(dupRes.statusCode).toBe(201)
+    const dupSeriesId = dupRes.json().series.id as string
+    const dupEventIds = (dupRes.json().sessions as Array<{ eventId: string }>).map((s) => s.eventId)
+    expect(dupEventIds).toHaveLength(4)
+
+    const keepRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/open-mic/series`,
+      headers: as(owner),
+      payload: {
+        title: 'Open Mic @ The Silt',
+        description: 'Anything welcome!',
+        frequency: 'weekly',
+        startsAt: new Date(Date.now() + 72 * H).toISOString(),
+        durationMinutes: 120,
+      },
+    })
+    expect(keepRes.statusCode).toBe(201)
+    const keepSeriesId = keepRes.json().series.id as string
+    const keepSessions = keepRes.json().sessions as Array<{ id: string; eventId: string }>
+    expect(keepSessions).toHaveLength(4)
+
+    // Stranger cannot delete the series
+    const forbidden = await app.inject({
+      method: 'DELETE',
+      url: `/api/open-mic/series/${dupSeriesId}`,
+      headers: as(stranger),
+    })
+    expect(forbidden.statusCode).toBe(403)
+
+    // Owner deletes the duplicate series -> removes its 4 sessions and 4 auto-created events, leaving keepSeries intact
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: `/api/open-mic/series/${dupSeriesId}`,
+      headers: as(owner),
+    })
+    expect(delRes.statusCode).toBe(200)
+    expect(delRes.json()).toEqual({
+      deleted: true,
+      seriesId: dupSeriesId,
+      deletedSessions: 4,
+      deletedEvents: 4,
+    })
+
+    const remainingSeries = await db.select().from(openMicSeries).where(eq(openMicSeries.sceneId, scene.id))
+    expect(remainingSeries.map((s) => s.id)).toEqual([keepSeriesId])
+    const remainingSessions = await db.select().from(openMicSessions).where(eq(openMicSessions.sceneId, scene.id))
+    expect(remainingSessions).toHaveLength(4)
+    const remainingLinks = await db.select().from(eventSceneLinks).where(eq(eventSceneLinks.sceneId, scene.id))
+    expect(remainingLinks).toHaveLength(4)
+    const allEvents = await db.select().from(events)
+    expect(allEvents.map((e) => e.id).sort()).toEqual(keepSessions.map((s) => s.eventId).sort())
+
+    // Cancelling one occurrence in the kept series cleans up its linked calendar event without touching the other 3
+    const cancelRes = await app.inject({
+      method: 'POST',
+      url: `/api/open-mic/sessions/${keepSessions[0].id}/status`,
+      headers: as(owner),
+      payload: { status: 'cancelled' },
+    })
+    expect(cancelRes.statusCode).toBe(200)
+    expect(cancelRes.json().session.status).toBe('cancelled')
+    expect(cancelRes.json().session.eventId).toBeNull()
+
+    const eventsAfterCancel = await db.select().from(events)
+    expect(eventsAfterCancel).toHaveLength(3)
+    expect(eventsAfterCancel.some((e) => e.id === keepSessions[0].eventId)).toBe(false)
   })
 })

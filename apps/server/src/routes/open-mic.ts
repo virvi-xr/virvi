@@ -12,9 +12,10 @@
  *   POST   /api/open-mic/sessions/:sessionId/messages  — Send backstage chat (performer/crew) or 1-click stage cue (crew)
  *
  * Organizer & Stage Crew (host / cohost / sound / vj / lighting):
- *   GET   /api/scenes/:sceneId/open-mic                       — List series & upcoming sessions for scene
- *   POST  /api/scenes/:sceneId/open-mic/series                — Create one-off or recurring Open Mic series
- *   PATCH /api/open-mic/series/:seriesId                      — Update series settings
+ *   GET    /api/scenes/:sceneId/open-mic                      — List series & upcoming sessions for scene
+ *   POST   /api/scenes/:sceneId/open-mic/series               — Create one-off or recurring Open Mic series
+ *   PATCH  /api/open-mic/series/:seriesId                     — Update series settings
+ *   DELETE /api/open-mic/series/:seriesId                     — Delete series, its sessions, and linked auto-created events
  *   GET   /api/open-mic/sessions/:sessionId/console           — Full crew console (all slots, preview URLs, ingest status)
  *   POST  /api/open-mic/sessions/:sessionId/slots/:slotId/soundcheck — Toggle Soundcheck Passed / move on-deck + mint key
  *   POST  /api/open-mic/sessions/:sessionId/slots/:slotId/go-live    — Cut performer live to stage + start countdown
@@ -37,6 +38,7 @@ import {
   controlLiveTimer,
   createOpenMicSeries,
   cutSlotLive,
+  deleteOpenMicSeries,
   getActiveSceneOpenMic,
   getCrewConsole,
   getPerformerBackstage,
@@ -198,6 +200,30 @@ export default async function openMicRoutes(app: FastifyInstance) {
           const updated = await updateOpenMicSeries(series.id, (request.body ?? {}) as Record<string, unknown>)
           void publishOpenMicChanged(series.sceneId)
           return reply.send({ series: updated })
+        } catch (err) {
+          return fail(reply, err)
+        }
+      },
+    )
+
+    authed.delete<{ Params: { seriesId: string } }>(
+      '/api/open-mic/series/:seriesId',
+      seriesScope,
+      async (request, reply) => {
+        try {
+          if (!isUuid(request.params.seriesId)) return reply.status(404).send({ error: 'series_not_found' })
+          const [series] = await db.select().from(openMicSeries).where(eq(openMicSeries.id, request.params.seriesId)).limit(1)
+          if (!series) return reply.status(404).send({ error: 'series_not_found' })
+          const access = await getSceneAccess(actorFromClaims(request.user), series.sceneId)
+          if (!isFullAccess(access)) return reply.status(403).send({ error: 'forbidden', message: 'Scene owner or co-host required.' })
+          const deleted = await deleteOpenMicSeries(series.id)
+          void publishOpenMicChanged(series.sceneId)
+          return reply.send({
+            deleted: deleted.deleted,
+            seriesId: deleted.seriesId,
+            deletedSessions: deleted.deletedSessions,
+            deletedEvents: deleted.deletedEvents,
+          })
         } catch (err) {
           return fail(reply, err)
         }

@@ -339,6 +339,16 @@ export const SCENE_EDITOR_PANELS_EN_MESSAGES = {
   'sceneEd.omDescOpt': 'Description (optional)',
   'sceneEd.omDescPlaceholder': 'Rules, genres welcome, or vibe for performers',
   'sceneEd.omLockSignups': 'Lock sign-ups once the show starts (uncheck to allow walk-ups during the show)',
+  'sceneEd.omCreateEvents': 'Also publish these shows to your Virvi Events calendar',
+  'sceneEd.omSeriesHeading': 'Scheduled Series ({count})',
+  'sceneEd.omSeriesSessionsCount': '{count} scheduled shows',
+  'sceneEd.omDeleteSeries': 'Delete series',
+  'sceneEd.omDeleteSeriesPrompt':
+    'Delete "{title}" and remove all {count} shows and linked calendar events for this series?',
+  'sceneEd.omErrDeleteSeries': "Couldn't delete Open Mic series.",
+  'sceneEd.omCancelShow': 'Cancel Show',
+  'sceneEd.omCancelShowPrompt':
+    'Cancel "{title}" and remove its linked calendar event?',
   'sceneEd.omCreating': 'Creating…',
   'sceneEd.omCreateBtn': 'Create Open Mic',
   'sceneEd.omEmpty': 'No Open Mic nights scheduled on this scene yet.',

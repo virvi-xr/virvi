@@ -341,6 +341,16 @@ export const SCENE_EDITOR_PANELS_ES_MESSAGES = {
   'sceneEd.omDescOpt': 'Descripción (opcional)',
   'sceneEd.omDescPlaceholder': 'Reglas, géneros bienvenidos o ambiente para los artistas',
   'sceneEd.omLockSignups': 'Cerrar inscripciones al empezar el show (desmarca para permitir inscripciones durante el show)',
+  'sceneEd.omCreateEvents': 'Publicar también estos shows en tu calendario de Eventos de Virvi',
+  'sceneEd.omSeriesHeading': 'Series programadas ({count})',
+  'sceneEd.omSeriesSessionsCount': '{count} shows programados',
+  'sceneEd.omDeleteSeries': 'Eliminar serie',
+  'sceneEd.omDeleteSeriesPrompt':
+    '¿Eliminar "{title}" y quitar los {count} shows y eventos de calendario vinculados a esta serie?',
+  'sceneEd.omErrDeleteSeries': 'No se pudo eliminar la serie de Micrófono abierto.',
+  'sceneEd.omCancelShow': 'Cancelar show',
+  'sceneEd.omCancelShowPrompt':
+    '¿Cancelar "{title}" y quitar su evento de calendario vinculado?',
   'sceneEd.omCreating': 'Creando…',
   'sceneEd.omCreateBtn': 'Crear Micrófono abierto',
   'sceneEd.omEmpty': 'Aún no hay noches de Micrófono abierto programadas en esta escena.',

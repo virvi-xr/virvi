@@ -913,6 +913,7 @@ const CASES: Case[] = [
   { route: 'GET /api/scenes/:sceneId/open-mic', url: (f) => `/api/scenes/${f.scene.id}/open-mic` },
   { route: 'POST /api/scenes/:sceneId/open-mic/series', url: (f) => `/api/scenes/${f.scene.id}/open-mic/series`, body: () => ({ title: 'Pwned Series', startsAt: new Date(Date.now() + 2 * H).toISOString() }) },
   { route: 'PATCH /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}`, body: () => ({ title: 'Pwned' }) },
+  { route: 'DELETE /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}` },
   { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
   { route: 'POST /api/open-mic/sessions/:sessionId/messages', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/messages`, body: () => ({ body: 'pwned' }) },
   { route: 'GET /api/open-mic/sessions/:sessionId/console', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/console` },

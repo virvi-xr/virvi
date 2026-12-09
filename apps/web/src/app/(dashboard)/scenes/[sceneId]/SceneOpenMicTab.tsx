@@ -10,7 +10,7 @@ import { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { ArrowUpRightIcon, CheckIcon, CopyIcon } from '@/components/icons'
-import { Badge } from '@/components/ui'
+import { Badge, ConfirmAction } from '@/components/ui'
 
 const INPUT =
   'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -57,6 +57,7 @@ function formatCountdown(remainingSec: number): string {
 export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; sceneName: string }) {
   const { t } = useI18n()
   const api = useApi()
+  const [series, setSeries] = useState<any[]>([])
   const [sessions, setSessions] = useState<any[]>([])
   const [videoScreens, setVideoScreens] = useState<Array<{ id: string; name: string }>>([])
   const [loading, setLoading] = useState(true)
@@ -64,6 +65,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
   const [showCreate, setShowCreate] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [deletingSeriesId, setDeletingSeriesId] = useState<string | null>(null)
 
   // Create form state
   const [title, setTitle] = useState(`${sceneName} Open Mic`)
@@ -74,6 +76,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
   const [durationMinutes, setDurationMinutes] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.durationMinutes)
   const [signupOpensHoursBefore, setSignupOpensHoursBefore] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.signupOpensHoursBefore)
   const [signupClosesAtStart, setSignupClosesAtStart] = useState(false)
+  const [createEvents, setCreateEvents] = useState(true)
   const [minSetMinutes, setMinSetMinutes] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.minSetMinutes)
   const [maxSetMinutes, setMaxSetMinutes] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.maxSetMinutes)
   const [bufferMinutes] = useState<number>(DEFAULT_OPEN_MIC_CONFIG.bufferMinutes)
@@ -95,18 +98,21 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
     setError(null)
     try {
       const data = await api.listSceneOpenMic(sceneId)
-      setSessions(data.sessions ?? [])
+      const nextSessions = data.sessions ?? []
+      setSeries(data.series ?? [])
+      setSessions(nextSessions)
       setVideoScreens(data.videoScreens ?? [])
-      if (!activeSessionId && data.sessions?.length > 0) {
-        const next = data.sessions.find((s: any) => s.status === 'live' || s.status === 'soundcheck') ?? data.sessions[0]
-        if (next) setActiveSessionId(next.id)
-      }
+      setActiveSessionId((prev) => {
+        if (prev && nextSessions.some((s: any) => s.id === prev)) return prev
+        const next = nextSessions.find((s: any) => s.status === 'live' || s.status === 'soundcheck') ?? nextSessions[0]
+        return next ? next.id : null
+      })
     } catch (err: any) {
       setError(err?.body?.message || err?.message || t('sceneEd.omErrLoad'))
     } finally {
       setLoading(false)
     }
-  }, [activeSessionId, api, sceneId, t])
+  }, [api, sceneId, t])
 
   useEffect(() => {
     void loadList()
@@ -158,6 +164,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
         bufferMinutes,
         maxSlots,
         targetElementId: targetElementId || undefined,
+        createEvents,
       })
       setShowCreate(false)
       if (res.sessions?.[0]?.id) setActiveSessionId(res.sessions[0].id)
@@ -166,6 +173,23 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
       setCreateError(err?.body?.message || err?.message || t('sceneEd.omErrCreate'))
     } finally {
       setCreating(false)
+    }
+  }
+
+  const handleDeleteSeries = async (seriesId: string) => {
+    if (deletingSeriesId) return
+    setDeletingSeriesId(seriesId)
+    setError(null)
+    try {
+      await api.deleteOpenMicSeries(seriesId)
+      if (consoleData?.session?.seriesId === seriesId) {
+        setConsoleData(null)
+      }
+      await loadList()
+    } catch (err: any) {
+      setError(err?.body?.message || err?.message || t('sceneEd.omErrDeleteSeries'))
+    } finally {
+      setDeletingSeriesId(null)
     }
   }
 
@@ -325,12 +349,56 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
               <input type="checkbox" checked={signupClosesAtStart} onChange={(e) => setSignupClosesAtStart(e.target.checked)} className="rounded border-gray-600" />
               {t('sceneEd.omLockSignups')}
             </label>
+            <label className="flex items-center gap-2 text-xs text-gray-300 sm:col-span-2">
+              <input type="checkbox" checked={createEvents} onChange={(e) => setCreateEvents(e.target.checked)} className="rounded border-gray-600" />
+              {t('sceneEd.omCreateEvents')}
+            </label>
           </div>
           {createError && <p role="alert" className="text-sm text-amber-300">{createError}</p>}
           <button type="submit" disabled={creating} className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
             {creating ? t('sceneEd.omCreating') : t('sceneEd.omCreateBtn')}
           </button>
         </form>
+      )}
+
+      {/* Scheduled series management */}
+      {series.length > 0 && (
+        <div className="space-y-2 rounded-lg border border-gray-800 bg-gray-900/70 p-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+            {t('sceneEd.omSeriesHeading', { count: series.length })}
+          </h3>
+          <div className="divide-y divide-gray-800">
+            {series.map((ser) => {
+              const serSessionCount = sessions.filter((s) => s.seriesId === ser.id).length
+              const freqLabel =
+                ser.frequency === 'once'
+                  ? t('sceneEd.omFreqOnce')
+                  : ser.frequency === 'biweekly'
+                    ? t('sceneEd.omFreqBiweekly')
+                    : ser.frequency === 'monthly'
+                      ? t('sceneEd.omFreqMonthly')
+                      : t('sceneEd.omFreqWeekly')
+              return (
+                <div key={ser.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-white">{ser.title}</p>
+                    <p className="text-xs text-gray-400">
+                      {freqLabel} · {t('sceneEd.omSeriesSessionsCount', { count: serSessionCount })}
+                    </p>
+                  </div>
+                  <ConfirmAction
+                    prompt={t('sceneEd.omDeleteSeriesPrompt', { title: ser.title, count: serSessionCount })}
+                    confirmLabel={t('sceneEd.omDeleteSeries')}
+                    disabled={deletingSeriesId === ser.id}
+                    onConfirm={() => void handleDeleteSeries(ser.id)}
+                  >
+                    {t('sceneEd.omDeleteSeries')}
+                  </ConfirmAction>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       )}
 
       {/* Session selector */}
@@ -341,7 +409,7 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {sessions.slice(0, 6).map((s) => {
+            {sessions.slice(0, 24).map((s) => {
               const selected = activeSessionId === s.id
               return (
                 <div
@@ -413,6 +481,17 @@ export function SceneOpenMicTab({ sceneId, sceneName }: { sceneId: string; scene
                       {st === 'soundcheck' ? t('sceneEd.omOpenSoundcheck') : st === 'live' ? t('sceneEd.omMarkLive') : t('sceneEd.omEndShow')}
                     </button>
                   ))}
+                  {consoleData.session.status !== 'ended' && consoleData.session.status !== 'cancelled' && (
+                    <ConfirmAction
+                      prompt={t('sceneEd.omCancelShowPrompt', { title: consoleData.session.title })}
+                      confirmLabel={t('sceneEd.omCancelShow')}
+                      disabled={busyAction !== null}
+                      onConfirm={() => runCrewAction('status:cancelled', () => api.setOpenMicSessionStatus(activeSessionId, 'cancelled'))}
+                      className="rounded-md border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:border-red-700"
+                    >
+                      {t('sceneEd.omCancelShow')}
+                    </ConfirmAction>
+                  )}
                 </div>
               </div>
 

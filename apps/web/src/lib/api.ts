@@ -1655,6 +1655,14 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify(data),
       }),
+    deleteOpenMicSeries: (seriesId: string) =>
+      apiFetch<{ deleted: boolean; seriesId: string; deletedSessions: number; deletedEvents: number }>(
+        `/api/open-mic/series/${encodeURIComponent(seriesId)}`,
+        {
+          method: 'DELETE',
+          userAction: true,
+        },
+      ),
     getOpenMicConsole: (sessionId: string) =>
       apiFetch<any>(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/console`),
     getOpenMicBackstage: (sessionId: string) =>

@@ -367,6 +367,43 @@ export async function updateOpenMicSeries(
   return updated
 }
 
+/**
+ * Deletes an Open Mic series together with all of its sessions (and cascaded slots/messages)
+ * plus any Virvi Events rows auto-created for those sessions.
+ */
+export async function deleteOpenMicSeries(seriesId: string) {
+  if (!isUuid(seriesId)) throw new OpenMicError(404, 'series_not_found', 'Open Mic series not found')
+  const [existing] = await db.select().from(openMicSeries).where(eq(openMicSeries.id, seriesId)).limit(1)
+  if (!existing) throw new OpenMicError(404, 'series_not_found', 'Open Mic series not found')
+
+  const result = await db.transaction(async (tx) => {
+    const sessionRows = await tx
+      .select({ id: openMicSessions.id, eventId: openMicSessions.eventId })
+      .from(openMicSessions)
+      .where(eq(openMicSessions.seriesId, seriesId))
+
+    const eventIds = [...new Set(sessionRows.map((s) => s.eventId).filter((id): id is string => Boolean(id)))]
+
+    if (sessionRows.length > 0) {
+      await tx.delete(openMicSessions).where(eq(openMicSessions.seriesId, seriesId))
+    }
+    if (eventIds.length > 0) {
+      await tx.delete(events).where(inArray(events.id, eventIds))
+    }
+    await tx.delete(openMicSeries).where(eq(openMicSeries.id, seriesId))
+
+    return {
+      deleted: true as const,
+      seriesId,
+      sceneId: existing.sceneId,
+      deletedSessions: sessionRows.length,
+      deletedEvents: eventIds.length,
+    }
+  })
+
+  return result
+}
+
 /** True when a session is in its active pre-show/soundcheck/live window where stream keys may be issued. */
 export function isSoundcheckWindowOpen(session: Pick<typeof openMicSessions.$inferSelect, 'status' | 'startsAt' | 'endsAt'>, now = new Date()): boolean {
   if (session.status === 'ended' || session.status === 'cancelled') return false
@@ -1029,10 +1066,15 @@ export async function setSessionStatus(sessionId: string, status: unknown, now =
     .set({
       status: status as OpenMicSessionStatus,
       ...(status === 'ended' || status === 'cancelled' ? { activeSlotId: null } : {}),
+      ...(status === 'cancelled' ? { eventId: null } : {}),
       updatedAt: now,
     })
     .where(eq(openMicSessions.id, session.id))
     .returning()
+
+  if (status === 'cancelled' && session.eventId) {
+    await db.delete(events).where(eq(events.id, session.eventId))
+  }
 
   if (status === 'ended' || status === 'cancelled') {
     await db

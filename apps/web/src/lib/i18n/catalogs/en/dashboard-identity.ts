@@ -328,7 +328,7 @@ export const DASHBOARD_IDENTITY_EN_MESSAGES = {
   'identity.pmPqTitle': 'Quantum-Safe Protection',
   'identity.pmPqActive': 'Active',
   'identity.pmPqOptional': 'Optional · Recommended',
-  'identity.pmPqPrivateBadge': 'Private · Only You Can Unlock',
+  'identity.pmPqPrivateBadge': 'Extra Quantum-Safe Layer',
   'identity.pmPqDescActive':
     'Your identity is already protected with a quantum-safe key. Every proof you sign is automatically future-proof against quantum computers. You can add an extra backup key below if you want.',
   'identity.pmPqDescInactive':

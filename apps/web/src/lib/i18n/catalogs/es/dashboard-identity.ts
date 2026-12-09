@@ -345,7 +345,7 @@ export const DASHBOARD_IDENTITY_ES_MESSAGES: Record<DashboardIdentityMessageKey,
   'identity.pmPqTitle': 'Protección poscuántica',
   'identity.pmPqActive': 'Activa',
   'identity.pmPqOptional': 'Opcional · Recomendada',
-  'identity.pmPqPrivateBadge': 'Privada · Solo tú puedes desbloquearla',
+  'identity.pmPqPrivateBadge': 'Capa extra poscuántica',
   'identity.pmPqDescActive':
     'Tu identidad ya está protegida con una clave poscuántica. Cada prueba que firmes queda automáticamente protegida frente a computadoras cuánticas futuras. Puedes agregar una clave de respaldo extra abajo si lo deseas.',
   'identity.pmPqDescInactive':
