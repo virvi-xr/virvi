@@ -29,6 +29,7 @@ export async function resolveVerifiedWalletUser(wallet: string, displayName: str
   if (await walletSignInBlocked(w)) throw new WalletBlockedError()
   const existing = await findWalletMethod(w)
   if (existing && isVerified(existing)) {
+    if (existing.user.suspendedAt) return existing.user
     // updated_at marks the wallet the account last signed in with (the wall of fame names that one)
     await db.update(userAuthMethods).set({ updatedAt: new Date() }).where(eq(userAuthMethods.id, existing.id))
     await claimWalletInvites(existing.user.id, w)

@@ -1,9 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { DCL_HUD_LATEST, localModelFile, validateSceneRef, type AnalyticsSceneRef } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { analyticsScenes, assetLibraryItems, mediaAssets, sceneElements, scenes } from '../db/schema.js'
-import { isSceneDeleted } from '../scenes/live.js'
+import { analyticsScenes, assetLibraryItems, mediaAssets, sceneElements, scenes, userAuthMethods, users } from '../db/schema.js'
 import { hasDclAuthHeaders, verifyDclSignedFetch } from '../middleware/dcl-auth.js'
 import { WalletBlockedError, walletSignInBlocked } from '../auth/wallet-blocks.js'
 import { resolveAnalyticsScene } from '../analytics/registry.js'
@@ -66,6 +65,35 @@ async function hostShort(sceneId: string): Promise<string> {
   return w ? short(w) : 'someone else'
 }
 
+/** True when a scene is missing, soft-deleted, or owned by a suspended account. */
+async function isSceneUnavailable(sceneId: string): Promise<boolean> {
+  const [live] = await db
+    .select({ id: scenes.id })
+    .from(scenes)
+    .innerJoin(users, eq(users.id, scenes.ownerId))
+    .where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), isNull(users.suspendedAt)))
+    .limit(1)
+  return !live
+}
+
+/** True when this verified wallet belongs to a suspended Virvi account. */
+async function isWalletSuspended(wallet: string): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: userAuthMethods.userId })
+    .from(userAuthMethods)
+    .innerJoin(users, eq(users.id, userAuthMethods.userId))
+    .where(
+      and(
+        eq(userAuthMethods.type, 'wallet'),
+        eq(userAuthMethods.identifier, wallet.toLowerCase()),
+        sql`${userAuthMethods.metadata}->>'verified' = 'true'`,
+        isNotNull(users.suspendedAt),
+      ),
+    )
+    .limit(1)
+  return !!row
+}
+
 /** Signed-fetch routes (no JWT): the in-world HUD asks what to show, and sets the location up. */
 export default async function setupRoutes(app: FastifyInstance) {
   app.post<{ Body: { scene?: unknown } }>('/api/setup/status', async (request, reply) => {
@@ -73,6 +101,7 @@ export default async function setupRoutes(app: FastifyInstance) {
     const ref = validateSceneRef(request.body?.scene)
     const wallet = await signer(request)
     if (wallet && (await walletSignInBlocked(wallet))) return reply.status(403).send({ error: 'wallet_blocked' })
+    if (wallet && (await isWalletSuspended(wallet))) return reply.status(403).send({ error: 'account_suspended' })
     if (!ref || !wallet || previewBlocked(ref)) return reply.send({ state: 'none' })
     if (!checkRequesterLimits(limiter, { requesterKey: `w:${wallet}`, verified: true, eventCount: 1 }).ok) {
       return reply.status(429).send({ error: 'rate_limited' })
@@ -80,8 +109,8 @@ export default async function setupRoutes(app: FastifyInstance) {
     try {
       const { resolved, scene, setup } = await locate(ref, wallet)
       if (!scene) return reply.send({ state: !resolved.ok && resolved.status === 503 ? 'unavailable' : 'none' })
-      // Set up for a deleted scene (LIV-83): nothing to show or join until it's restored
-      if (setup && (await isSceneDeleted(setup.virviSceneId))) return reply.send({ state: 'none' })
+      // Set up for a deleted scene or suspended owner: nothing to show or join until restored
+      if (setup && (await isSceneUnavailable(setup.virviSceneId))) return reply.send({ state: 'none' })
       if (setup) {
         const { role, editAreas } = await roleOf(setup.virviSceneId, wallet)
         // LIV-13: the newest published HUD, so the HUD can tell people who work on the scene that it's behind
@@ -111,6 +140,7 @@ export default async function setupRoutes(app: FastifyInstance) {
     const wallet = await signer(request)
     if (!wallet) return reply.status(401).send({ error: 'signed_request_required' })
     if (await walletSignInBlocked(wallet)) return reply.status(403).send({ error: 'wallet_blocked' })
+    if (await isWalletSuspended(wallet)) return reply.status(403).send({ error: 'account_suspended' })
     const ref = validateSceneRef(request.body?.scene)
     if (!ref) return reply.status(400).send({ error: 'scene is required' })
     if (previewBlocked(ref)) return reply.status(403).send({ error: 'not_eligible' })
@@ -162,8 +192,8 @@ export default async function setupRoutes(app: FastifyInstance) {
     }
     const analytics = await db.query.analyticsScenes.findFirst({ where: eq(analyticsScenes.locationKey, key) })
     const setup = analytics ? await getActiveSetup(analytics.id) : null
-    // A location set up for a deleted scene (LIV-83) shows nothing, as if it weren't set up
-    if (!setup || (await isSceneDeleted(setup.virviSceneId))) {
+    // A location set up for a deleted scene or suspended owner shows nothing, as if it weren't set up
+    if (!setup || (await isSceneUnavailable(setup.virviSceneId))) {
       reply.status(404).send({ error: 'not_set_up' })
       return null
     }

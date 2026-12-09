@@ -199,6 +199,7 @@ export async function setUpLocation(scene: AnalyticsSceneRow, wallet: string, no
   const w = wallet.toLowerCase()
   if (await getActiveSetup(scene.id)) throw new SetupError(409, 'already_set_up')
   const user = await resolveVerifiedWalletUser(w, `${w.slice(0, 6)}…${w.slice(-4)}`, 'account')
+  if (user.suspendedAt) throw new SetupError(403, 'account_suspended')
   try {
     return await db.transaction(async (tx) => {
       const { sceneId } = await insertSceneWithDefaultPreset(tx, user.id, scene.title || scene.locationKey)

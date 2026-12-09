@@ -1,6 +1,6 @@
 import { DCL_HUD_LATEST } from '@virvixr/shared'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { count } from 'drizzle-orm'
+import { count, eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { locationSetups, sceneRoles, scenes, users } from '../src/db/schema.js'
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
@@ -8,7 +8,7 @@ import { clearRegistryCache } from '../src/analytics/registry.js'
 import { setSetupLimiter } from '../src/routes/setup.js'
 import { TokenBucketLimiter } from '../src/analytics/limiter.js'
 import { resetDb } from './helpers/db.js'
-import { testApp } from './helpers/factories.js'
+import { createUser, testApp } from './helpers/factories.js'
 import { config } from '../src/config.js'
 import { FakeDclDirectory } from './helpers/fake-dcl.js'
 
@@ -139,5 +139,36 @@ describe('setup routes', () => {
     dir.calls = 0
     expect((await status(OP)).json()).toMatchObject({ state: 'member', role: 'host' })
     expect(dir.calls).toBe(0)
+  })
+
+  it('blocks suspended wallets from setting up locations and hides setups owned by suspended accounts', async () => {
+    const suspended = await createUser({ wallet: OWNER })
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, suspended.id))
+
+    const stRes = await status(OWNER)
+    expect(stRes.statusCode).toBe(403)
+    expect(stRes.json().error).toBe('account_suspended')
+
+    const setRes = await setup(OWNER)
+    expect(setRes.statusCode).toBe(403)
+    expect(setRes.json().error).toBe('account_suspended')
+    expect((await db.select({ n: count() }).from(scenes))[0].n).toBe(0)
+
+    // Operator sets up the location, then gets suspended -> public lookups and status hide the scene
+    const opSetup = await setup(OP)
+    expect(opSetup.statusCode).toBe(200)
+    const { sceneId } = opSetup.json()
+    expect((await app.inject({ method: 'GET', url: '/api/setup/scene?location=gc:1,1' })).statusCode).toBe(200)
+
+    const [sceneRow] = await db.select({ ownerId: scenes.ownerId }).from(scenes).where(eq(scenes.id, sceneId))
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, sceneRow.ownerId))
+
+    expect((await status(VISITOR)).json()).toEqual({ state: 'none' })
+    expect((await app.inject({ method: 'GET', url: '/api/setup/scene?location=gc:1,1' })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: '/api/setup/models?location=gc:1,1' })).statusCode).toBe(404)
+
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, sceneRow.ownerId))
+    setSetupLimiter(new TokenBucketLimiter())
+    expect((await app.inject({ method: 'GET', url: '/api/setup/scene?location=gc:1,1' })).json()).toEqual({ sceneId })
   })
 })
