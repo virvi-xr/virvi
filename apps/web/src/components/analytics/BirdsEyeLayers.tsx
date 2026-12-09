@@ -7,6 +7,7 @@ import type { MapLayers } from './ParcelMap'
 import type { PlacedIcon, PlacedModel } from '@/lib/analytics/layout'
 import { iconFor } from '@/lib/analytics/icons'
 import { hasWebGL } from '@/lib/webgl'
+import { useI18n } from '@/lib/i18n/context'
 
 // three.js: loaded only for a linked scene with models.
 const BirdsEyeModels = dynamic(() => import('./BirdsEyeModels'), { ssr: false })
@@ -14,6 +15,7 @@ const BirdsEyeModels = dynamic(() => import('./BirdsEyeModels'), { ssr: false })
 type NameHover = { name: string; left: number; top: number }
 
 export function useBirdsEyeLayers(placed: { models: PlacedModel[]; icons: PlacedIcon[] } | null): MapLayers | undefined {
+  const { t } = useI18n()
   const [webgl, setWebgl] = useState(false)
   useEffect(() => setWebgl(hasWebGL()), [])
   const [hover, setHover] = useState<NameHover | null>(null)
@@ -36,8 +38,11 @@ export function useBirdsEyeLayers(placed: { models: PlacedModel[]; icons: Placed
   return {
     points,
     heatOpacity: models.length ? 0.8 : 1,
-    summary: `the scene's layout from above: ${models.length} model${models.length === 1 ? '' : 's'} and ${icons.length} other element${icons.length === 1 ? '' : 's'}`,
-    caption: <span>Hover a model or icon for its name</span>,
+    summary: t('analytics.birdsEyeSummary', {
+      models: models.length === 1 ? t('analytics.modelOne') : t('analytics.modelMany', { count: models.length }),
+      elements: icons.length === 1 ? t('analytics.elementOne') : t('analytics.elementMany', { count: icons.length }),
+    }),
+    caption: <span>{t('analytics.birdsEyeCaption')}</span>,
     onLeave: () => setHover(null),
     canvas: (g) => renderable.length > 0 && <BirdsEyeModels bounds={g.bounds} models={renderable} onDrawn={onDrawn} onHover={onModelHover} />,
     belowHeat: (g) => models.filter((m) => !drawn.has(m.id)).map((m) => (

@@ -1,5 +1,7 @@
+'use client'
 import type { ReactNode } from 'react'
 import { Skeleton } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 export type SectionState = 'loading' | 'error' | 'empty' | 'ready'
 
@@ -10,6 +12,7 @@ export function Section({ title, action, state, onRetry, children }: {
   onRetry: () => void
   children?: ReactNode
 }) {
+  const { t } = useI18n()
   return (
     <section className="rounded-lg border border-gray-800 bg-gray-900 p-4" aria-busy={state === 'loading'}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -19,13 +22,13 @@ export function Section({ title, action, state, onRetry, children }: {
       {state === 'loading' && <Skeleton rows={2} className="h-12" />}
       {state === 'error' && (
         <p className="text-sm text-gray-400" role="alert">
-          Couldn&apos;t load —{' '}
+          {t('analytics.sectionLoadError')}{' '}
           <button type="button" onClick={onRetry} className="text-blue-400 hover:text-blue-300 underline-offset-2 underline underline-offset-2">
-            Retry
+            {t('analytics.retry')}
           </button>
         </p>
       )}
-      {state === 'empty' && <p className="text-sm text-gray-400">No visits recorded yet</p>}
+      {state === 'empty' && <p className="text-sm text-gray-400">{t('analytics.emptyNote')}</p>}
       {state === 'ready' && children}
     </section>
   )

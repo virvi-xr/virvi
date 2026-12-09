@@ -23,6 +23,7 @@ import { useWorldSigning, type SigningDestination } from '@/components/dcl/useWo
 import { DownloadLiveButton } from '@/components/dcl/DownloadLiveButton'
 import { DownloadBackupButton } from '@/components/dcl/DownloadBackupButton'
 import { ParcelGrantCard } from '@/components/dcl/ParcelGrantCard'
+import { useI18n } from '@/lib/i18n/context'
 import { SceneThumbnail } from '../scenes/[sceneId]/SceneThumbnail'
 
 const secondary = 'rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50'
@@ -42,6 +43,7 @@ type Sending = { step: 'zipping'; files: number } | { step: 'uploading' }
 type Prepared = { deploymentId: string; payload: string }
 
 function ImportContent() {
+  const { t } = useI18n()
   const { token, user, loginWithWallet } = useAuth()
   const api = useApi()
   const router = useRouter()
@@ -85,7 +87,7 @@ function ImportContent() {
   const upload = async (zip: Blob) => {
     if (zip.size > maxBytes) {
       setSending(null)
-      setUploadError({ message: `The zip is larger than ${maxBytes / 1024 / 1024} MB. Remove large files the scene doesn't use, then try again.`, importId: null })
+      setUploadError({ message: t('import.zipTooBig', { maxMb: maxBytes / 1024 / 1024 }), importId: null })
       // A trial's cap: the sheet offers an account, which takes larger zips
       if (trial && zip.size <= SCENE_IMPORT_MAX_BYTES) openSignUp({ action: 'import_larger', ctx: {} }).catch(() => {})
       return
@@ -114,7 +116,7 @@ function ImportContent() {
     const pathOf = (f: File) => f.webkitRelativePath || f.name
     const kept = scenePathMap(files.map(pathOf))
     if (![...kept.values()].includes('scene.json')) {
-      setUploadError({ message: "There's no scene.json in that folder. Pick the scene's own folder, the one with scene.json in it.", importId: null })
+      setUploadError({ message: t('import.noSceneJson'), importId: null })
       return
     }
     // node_modules/ and the like are never read, let alone uploaded
@@ -130,7 +132,7 @@ function ImportContent() {
       await upload(new Blob([zip as BlobPart], { type: 'application/zip' }))
     } catch {
       setSending(null)
-      setUploadError({ message: "The folder couldn't be read. Try again, or zip it yourself and choose the .zip.", importId: null })
+      setUploadError({ message: t('import.folderUnreadable'), importId: null })
     }
   }
 
@@ -213,16 +215,16 @@ function ImportContent() {
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Import']}
-        title="Import a scene"
-        subtitle="Bring a scene you made in the Creator Hub or with the SDK7. Virvi builds it with Virvi added, then deploys it to the World or the Genesis City parcels named in its scene.json."
+        crumbs={[t('library.crumbWorkspace'), { label: t('publish.crumbSpaces'), href: '/scenes' }, t('import.crumb')]}
+        title={t('import.title')}
+        subtitle={t('import.subtitle')}
       />
 
       {id && !view && !watchError && <Skeleton rows={1} />}
       {watchError && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <p className={errorBox} role="alert">{watchError}</p>
-          <button type="button" onClick={() => setWatchKey((k) => k + 1)} className={secondary}>Check again</button>
+          <button type="button" onClick={() => setWatchKey((k) => k + 1)} className={secondary}>{t('import.checkAgain')}</button>
         </div>
       )}
 
@@ -232,13 +234,15 @@ function ImportContent() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <a href={jumpInUrl(view.location)} target="_blank" rel="noreferrer" className="truncate text-base font-medium text-white hover:text-blue-300">{placeLabel(view.location)}</a>
-                <p className="text-gray-400">{view.kind === 'creator-hub' ? 'Creator Hub scene' : 'SDK7 scene'}</p>
+                <p className="text-gray-400">{view.kind === 'creator-hub' ? t('import.kindCreatorHub') : t('import.kindSdk7')}</p>
               </div>
               <PhaseBadge phase={phase!} />
             </div>
           ) : (
             <p className="text-base font-medium text-white">
-              {sending?.step === 'zipping' ? `Zipping ${sending.files} ${sending.files === 1 ? 'file' : 'files'}…` : 'Uploading your scene…'}
+              {sending?.step === 'zipping'
+                ? (sending.files === 1 ? t('import.zippingOne') : t('import.zippingMany', { count: sending.files }))
+                : t('import.uploading')}
             </p>
           )}
 
@@ -248,23 +252,22 @@ function ImportContent() {
             <ImportThumbnail view={view} trial={trial} onChanged={() => api.getSceneImport(view.id).then((x) => setView(x.import)).catch(() => {})} />
           )}
 
-          {phase === 'uploading' && view && <p className="text-gray-400">Your scene is uploaded. Its build starts in a moment.</p>}
-          {phase === 'building' && <p className="text-gray-400">Virvi is building your scene. This usually takes a minute or two.</p>}
+          {phase === 'uploading' && view && <p className="text-gray-400">{t('import.uploadedWaitingBuild')}</p>}
+          {phase === 'building' && <p className="text-gray-400">{t('import.buildingNote')}</p>}
 
           {phase === 'ready' && view && (
             <>
               {view.errorMessage && view.errorMessage !== actionError && <p className={errorBox} role="alert">{view.errorMessage}</p>}
               {trialDeploy ? (
-                <p className="text-gray-400">Your scene is built. {DEPLOY_LINE}</p>
+                <p className="text-gray-400">{t('import.builtTrial', { deployLine: DEPLOY_LINE })}</p>
               ) : (
                 <p className="text-gray-400">
-                  Your scene is built. Deploy it to {placeLabel(view.location)}: unless Virvi deploys there for you, you sign once with{' '}
-                  {signerPhrase(view.location)}. It goes live a minute or so later.
+                  {t('import.builtReady', { place: placeLabel(view.location), signer: signerPhrase(view.location) })}
                 </p>
               )}
               {moveNotice && <p className={infoBox} role="status">{moveNotice}</p>}
               <PrimaryButton type="button" onClick={deploy} disabled={busy !== null}>
-                {busy === 'connect' ? 'Check your wallet…' : busy === 'deploy' ? 'Preparing the deploy…' : trialDeploy ? 'Connect your wallet and deploy' : moveNotice ? 'Continue and deploy' : 'Deploy'}
+                {busy === 'connect' ? t('import.btnCheckWallet') : busy === 'deploy' ? t('import.btnPreparing') : trialDeploy ? t('import.btnConnectAndDeploy') : moveNotice ? t('import.btnContinueAndDeploy') : t('import.btnDeploy')}
               </PrimaryButton>
               {busy === 'connect' && <p className={infoBox} role="status">{WALLET_PROMPT}</p>}
             </>
@@ -272,35 +275,35 @@ function ImportContent() {
 
           {phase === 'sign' && view && (canSign ? (
             <>
-              <p className="text-gray-400">The deploy is ready. Sign it with {signerPhrase(view.location)} within the next few minutes.</p>
+              <p className="text-gray-400">{t('import.signReady', { signer: signerPhrase(view.location) })}</p>
               {dest?.signers === null && <p className={infoBox}>{SIGNERS_UNKNOWN_NOTE}</p>}
               <PrimaryButton type="button" onClick={sign} disabled={busy !== null}>
-                {busy === 'sign' ? 'Signing…' : 'Sign the deploy'}
+                {busy === 'sign' ? t('import.btnSigning') : t('import.btnSignDeploy')}
               </PrimaryButton>
             </>
           ) : (
             <p className="text-gray-400">
-              This deploy is waiting for a signature from an earlier visit. You can start it again here once that request runs out, within a few minutes.
+              {t('import.signWaitingEarlier')}
             </p>
           ))}
           {signing.asking && view && (
-            <p className={infoBox} role="status">Check your wallet: sign once with {signerPhrase(view.location)}.</p>
+            <p className={infoBox} role="status">{t('import.checkWalletSign', { signer: signerPhrase(view.location) })}</p>
           )}
 
           {moved && phase !== 'ready' && <p className={infoBox}>{moved}</p>}
-          {phase === 'deploying' && <p className="text-gray-400">Deploying to Decentraland. It is usually live within a minute.</p>}
+          {phase === 'deploying' && <p className="text-gray-400">{t('import.deployingDcl')}</p>}
 
           {phase === 'live' && view && (
             <>
-              <p className="text-base font-medium text-green-200">Live in {placeLabel(view.location)}.</p>
+              <p className="text-base font-medium text-green-200">{t('import.liveIn', { place: placeLabel(view.location) })}</p>
               <div className="flex flex-wrap items-center gap-3">
                 <a href={jumpInUrl(view.location)} target="_blank" rel="noreferrer"
                   className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover">
-                  Jump in
+                  {t('publish.jumpIn')}
                 </a>
                 {view.deploymentId && <DownloadLiveButton deploymentId={view.deploymentId} className={secondary} />}
                 <DownloadBackupButton sceneId={view.sceneId} className={secondary} />
-                <Link href={`/sync?scene=${view.sceneId}`} className="text-blue-400 hover:text-blue-300">Open Sync</Link>
+                <Link href={`/sync?scene=${view.sceneId}`} className="text-blue-400 hover:text-blue-300">{t('publish.openSync')}</Link>
               </div>
             </>
           )}
@@ -337,6 +340,7 @@ function ImportContent() {
 
 /** LIV-89: the thumbnail the import picked up from scene.json (or why not), with Replace opening LIV-88's upload. */
 function ImportThumbnail({ view, trial, onChanged }: { view: SceneImportView; trial: boolean; onChanged: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [replacing, setReplacing] = useState(false)
   const shown = importThumbnailShown(view)
@@ -346,13 +350,13 @@ function ImportThumbnail({ view, trial, onChanged }: { view: SceneImportView; tr
       <div className="space-y-2">
         <SceneThumbnail sceneId={view.sceneId} url={shown.url} source={view.thumbnail.source} openPicker api={api}
           onChange={() => { setReplacing(false); onChanged() }} />
-        <button type="button" onClick={() => setReplacing(false)} className="text-sm text-gray-400 hover:text-gray-200">Close</button>
+        <button type="button" onClick={() => setReplacing(false)} className="text-sm text-gray-400 hover:text-gray-200">{t('import.close')}</button>
       </div>
     )
   }
   return (
     <div className="flex flex-wrap items-start gap-3">
-      {shown.url && <img src={shown.url} alt="Scene thumbnail" className="h-20 max-w-[160px] shrink-0 rounded border border-gray-700 object-contain" />}
+      {shown.url && <img src={shown.url} alt={t('import.sceneThumbnailAlt')} className="h-20 max-w-[160px] shrink-0 rounded border border-gray-700 object-contain" />}
       <div className="min-w-0 space-y-1.5">
         <p className="text-gray-200">{shown.label}</p>
         {shown.note && <p className="text-gray-400">{shown.note}</p>}
@@ -360,7 +364,7 @@ function ImportThumbnail({ view, trial, onChanged }: { view: SceneImportView; tr
           // Setting a thumbnail is account-only (PUT /api/scenes/:id/thumbnail)
           <button type="button" onClick={() => openSignUp({ action: 'nav:scene/settings', ctx: { label: 'a custom thumbnail' } }).catch(() => {})}
             className={`${secondary} inline-flex items-center gap-1.5`}>
-            <LockIcon size={13} /> {shown.action}<span className="sr-only">(needs a free account)</span>
+            <LockIcon size={13} /> {shown.action}<span className="sr-only">{t('import.needsFreeAccountSr')}</span>
           </button>
         ) : (
           <button type="button" onClick={() => setReplacing(true)} className={secondary}>{shown.action}</button>
@@ -377,6 +381,7 @@ function PhaseBadge({ phase }: { phase: NonNullable<ReturnType<typeof importPhas
 
 /** The creator's last 10 imports, so one left building or waiting for its deploy can be picked up again. */
 function RecentImports() {
+  const { t } = useI18n()
   const api = useApi()
   const { token } = useAuth()
   const [views, setViews] = useState<SceneImportView[] | null>(null)
@@ -391,7 +396,7 @@ function RecentImports() {
   if (!views?.length) return null
   return (
     <div className="space-y-2 text-sm">
-      <p className="text-base font-medium text-white">Your recent imports</p>
+      <p className="text-base font-medium text-white">{t('import.recentTitle')}</p>
       <ul className="divide-y divide-gray-800 rounded-lg border border-gray-800 bg-gray-900">
         {recentImports(views, new Date()).map((i) => (
           <li key={i.id}>
@@ -411,6 +416,7 @@ function RecentImports() {
 
 /** The scene folder (the folder picker) or its .zip. */
 function Picker({ onFolder, onZip, again, maxMb, note }: { onFolder: (f: File[]) => void; onZip: (f: File[]) => void; again: boolean; maxMb: number; note: string | null }) {
+  const { t } = useI18n()
   const folder = useRef<HTMLInputElement>(null)
   // React has no prop for the folder picker's attribute
   useEffect(() => { folder.current?.setAttribute('webkitdirectory', '') }, [])
@@ -423,20 +429,19 @@ function Picker({ onFolder, onZip, again, maxMb, note }: { onFolder: (f: File[])
   return (
     <div className="space-y-4 rounded-lg border border-dashed border-gray-700 bg-gray-900 p-5 text-sm">
       <div>
-        <p className="text-base font-medium text-white">{again ? 'Upload again' : 'Choose your scene'}</p>
+        <p className="text-base font-medium text-white">{again ? t('import.uploadAgain') : t('import.chooseYourScene')}</p>
         <p className="mt-1 text-gray-400">
-          Pick the scene&apos;s folder, the one with scene.json in it, or a .zip of it (up to {maxMb} MB). Virvi zips the folder here
-          and leaves node_modules, bin and .git on your computer.
+          {t('import.pickerBody', { maxMb })}
         </p>
         {note && <p className="mt-2 text-amber-200/80">{note}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className={again ? `${secondary} cursor-pointer` : 'clip-corner inline-flex cursor-pointer items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover'}>
-          Choose the scene folder
+          {t('import.chooseFolder')}
           <input ref={folder} type="file" multiple className="sr-only" onChange={(e) => picked(e, onFolder)} />
         </label>
         <label className={`${secondary} cursor-pointer`}>
-          Choose a .zip
+          {t('import.chooseZip')}
           <input type="file" accept=".zip,application/zip" className="sr-only" onChange={(e) => picked(e, onZip)} />
         </label>
       </div>
@@ -446,6 +451,7 @@ function Picker({ onFolder, onZip, again, maxMb, note }: { onFolder: (f: File[])
 
 /** The whole build log in a scrollable box; `onDemand` waits for a click (an upload that failed after making its import). */
 function BuildLog({ importId, tail, onDemand = false }: { importId: string; tail: string | null; onDemand?: boolean }) {
+  const { t } = useI18n()
   const api = useApi()
   const [wanted, setWanted] = useState(!onDemand)
   const [log, setLog] = useState<string | null>(null)
@@ -462,12 +468,12 @@ function BuildLog({ importId, tail, onDemand = false }: { importId: string; tail
     return () => { cancelled = true }
   }, [importId, wanted])
 
-  if (!wanted) return <button type="button" onClick={() => setWanted(true)} className={secondary}>Show the build log</button>
-  if (state === 'loading') return <p className="text-gray-500">Loading the build log…</p>
-  if (state === 'none' || !log) return onDemand ? <p className="text-gray-500">There is no build log for this upload.</p> : null
+  if (!wanted) return <button type="button" onClick={() => setWanted(true)} className={secondary}>{t('import.showBuildLog')}</button>
+  if (state === 'loading') return <p className="text-gray-500">{t('import.loadingBuildLog')}</p>
+  if (state === 'none' || !log) return onDemand ? <p className="text-gray-500">{t('import.noBuildLog')}</p> : null
   return (
     <div className="space-y-1.5">
-      <p className="text-xs text-gray-500">Build log</p>
+      <p className="text-xs text-gray-500">{t('import.buildLogTitle')}</p>
       <pre className="max-h-96 overflow-auto whitespace-pre rounded-md border border-gray-800 bg-gray-950 p-3 font-mono text-xs leading-relaxed text-gray-300">{log}</pre>
     </div>
   )

@@ -14,6 +14,7 @@ import { cellBox, cellValue, colourStep, floorOf, HEAT_COLOURS, LIVE_COLOUR, typ
 import type { PlacedModel } from '@/lib/analytics/layout'
 import { MODEL_TURN } from '@/lib/scene-transform'
 import { formatDuration } from '@/lib/analytics/labels'
+import { useI18n } from '@/lib/i18n/context'
 import { full } from './format'
 
 export interface Heatmap3DProps {
@@ -49,9 +50,10 @@ class Boundary extends Component<{ onError?: () => void; fallback?: ReactNode; c
   }
 }
 
-const fmt = (v: number, metric: HeatMetric) => (metric === 'dwell' ? formatDuration(v) : `${full(v)} visit${v === 1 ? '' : 's'}`)
-
 export default function Heatmap3D(props: Heatmap3DProps) {
+  const { t } = useI18n()
+  const fmt = (val: number, m: HeatMetric) =>
+    m === 'dwell' ? formatDuration(val) : (val === 1 ? t('analytics.visitOne', { count: full(val) }) : t('analytics.visitMany', { count: full(val) }))
   const { parcels, baseParcel, cells, live, models, onFailed } = props
   const { ground: bounds, camera: view } = useMemo(
     () => view3d(parcels, baseParcel, cells, live ?? [], models.flatMap((m) => m.footprint)),
@@ -90,14 +92,18 @@ export default function Heatmap3D(props: Heatmap3DProps) {
           style={{ left: hover.left, top: hover.top, transform: hover.left > width / 2 ? 'translate(calc(-100% - 12px), -100%)' : 'translate(12px, -100%)' }}
         >
           <p className="text-sm font-semibold text-white">{fmt(cellValue(hover.cell, props.metric), props.metric)}</p>
-          <p className="text-gray-400">{props.metric === 'dwell' ? `${full(hover.cell.visits)} visit${hover.cell.visits === 1 ? '' : 's'}` : `${formatDuration(hover.cell.dwellSec)} spent`}</p>
+          <p className="text-gray-400">
+            {props.metric === 'dwell'
+              ? (hover.cell.visits === 1 ? t('analytics.visitOne', { count: full(hover.cell.visits) }) : t('analytics.visitMany', { count: full(hover.cell.visits) }))
+              : t('analytics.spentSuffix', { duration: formatDuration(hover.cell.dwellSec) })}
+          </p>
           <p className="text-gray-400">x {hover.cell.x} m, z {hover.cell.z} m</p>
-          {hover.cell.cellY === null && <p className="text-gray-400">Height not recorded</p>}
-          {hover.cell.partlyHeightless && <p className="text-gray-400">Includes days with no height recorded</p>}
+          {hover.cell.cellY === null && <p className="text-gray-400">{t('analytics.heightNotRecorded')}</p>}
+          {hover.cell.partlyHeightless && <p className="text-gray-400">{t('analytics.partlyHeightless')}</p>}
         </div>
       )}
       <p className="pointer-events-none absolute bottom-2 left-3 rounded bg-gray-950/80 px-2 py-1 text-xs text-gray-400">
-        Drag to orbit, scroll to zoom, right-drag to pan
+        {t('analytics.orbitHint')}
       </p>
     </div>
   )

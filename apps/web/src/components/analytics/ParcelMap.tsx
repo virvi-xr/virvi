@@ -4,11 +4,10 @@ import type { HeatCell, LiveData } from '@/lib/analytics/types'
 import { mapBounds, parcelRects, toSvg, type MapBounds } from '@/lib/analytics/parcel-map'
 import { cellValue, colourStep, HEAT_STEPS, maxOf, type HeatMetric } from '@/lib/analytics/heat-scale'
 import { formatDuration } from '@/lib/analytics/labels'
+import { useI18n } from '@/lib/i18n/context'
 import { full } from './format'
 
 const W = 480
-
-const fmt = (v: number, metric: HeatMetric) => (metric === 'dwell' ? formatDuration(v) : `${full(v)} visit${v === 1 ? '' : 's'}`)
 
 /** The map's frame, for layers drawn on it: SVG units are W wide, `k` per metre. */
 export interface MapGeometry { W: number; height: number; k: number; bounds: MapBounds; px: (x: number) => number; py: (z: number) => number }
@@ -37,6 +36,9 @@ export interface MapLayers {
 export function ParcelMap({ parcels, baseParcel, cells, metric = 'dwell', live, layers }: {
   parcels: string[]; baseParcel: string | null; cells?: HeatCell[]; metric?: HeatMetric; live?: LiveData['positions']; layers?: MapLayers
 }) {
+  const { t } = useI18n()
+  const fmt = (val: number, m: HeatMetric) =>
+    m === 'dwell' ? formatDuration(val) : (val === 1 ? t('analytics.visitOne', { count: full(val) }) : t('analytics.visitMany', { count: full(val) }))
   const [hover, setHover] = useState<number | null>(null)
   const heat = useMemo(() => (cells ?? []).filter((c) => cellValue(c, metric) > 0), [cells, metric])
   const dots = live ?? []
@@ -47,14 +49,16 @@ export function ParcelMap({ parcels, baseParcel, cells, metric = 'dwell', live, 
   const tiles = parcelRects(parcels, baseParcel)
   const max = maxOf(heat, (c) => cellValue(c, metric))
   const h = hover !== null ? heat[hover] : null
-  const metricLabel = metric === 'dwell' ? 'Time spent' : 'Visits'
+  const metricLabel = metric === 'dwell' ? t('analytics.timeSpentLabel') : t('analytics.metricVisits')
+  const metricLower = metric === 'dwell' ? t('analytics.metricTimeSpentLower') : t('analytics.metricVisitsLower')
   const tileFont = Math.max(8, Math.min(12, (k * 16) / 5))
+  const tileCount = tiles.length || 1
 
   const summary = [
-    `Map of ${tiles.length || 1} parcel tile${tiles.length === 1 ? '' : 's'}`,
+    tileCount === 1 ? t('analytics.mapTileOne') : t('analytics.mapTileMany', { count: tileCount }),
     layers?.summary,
-    cells && `${heat.length} heat cells by ${metricLabel.toLowerCase()}${max ? `, max ${fmt(max, metric)}` : ''}`,
-    live && `${dots.length} visitor${dots.length === 1 ? '' : 's'} here now`,
+    cells && t('analytics.mapHeatSummary', { count: heat.length, metric: metricLower, max: max ? t('analytics.maxPrefix', { value: fmt(max, metric) }) : '' }),
+    live && (dots.length === 1 ? t('analytics.mapVisitorOne') : t('analytics.mapVisitorMany', { count: dots.length })),
   ].filter(Boolean).join('; ')
 
   return (
@@ -110,7 +114,11 @@ export function ParcelMap({ parcels, baseParcel, cells, metric = 'dwell', live, 
             }}
           >
             <p className="text-sm font-semibold text-white">{fmt(cellValue(h, metric), metric)}</p>
-            <p className="text-gray-400">{metric === 'dwell' ? `${full(h.visits)} visit${h.visits === 1 ? '' : 's'}` : `${formatDuration(h.dwellSec)} spent`}</p>
+            <p className="text-gray-400">
+              {metric === 'dwell'
+                ? (h.visits === 1 ? t('analytics.visitOne', { count: full(h.visits) }) : t('analytics.visitMany', { count: full(h.visits) }))
+                : t('analytics.spentSuffix', { duration: formatDuration(h.dwellSec) })}
+            </p>
             <p className="text-gray-400">x {h.x} m, z {h.z} m</p>
           </div>
         )}
@@ -120,17 +128,17 @@ export function ParcelMap({ parcels, baseParcel, cells, metric = 'dwell', live, 
         <figcaption className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-400">
           {cells && (
             <span className="flex items-center gap-1.5">
-              {metricLabel}: less
+              {t('analytics.scaleLess', { metric: metricLabel })}
               {Array.from({ length: HEAT_STEPS }, (_, i) => (
                 <span key={i} aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: `var(--heat-${i})` }} />
               ))}
-              more
+              {t('analytics.scaleMore')}
             </span>
           )}
           {live && (
             <span className="flex items-center gap-1.5">
               <span aria-hidden="true" className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--chart-2)' }} />
-              Visitor now
+              {t('analytics.visitorNow')}
             </span>
           )}
           {layers?.caption}

@@ -7,6 +7,7 @@ import { dashboardHref, resolveView } from '@/lib/analytics/view'
 import { LocationList } from './LocationList'
 import { Dashboard, NoAccess } from './Dashboard'
 import { PageHeader, Skeleton } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 export default function AnalyticsPage() {
   return (
@@ -17,6 +18,7 @@ export default function AnalyticsPage() {
 }
 
 function AnalyticsContent() {
+  const { t } = useI18n()
   // `useApi()` returns a new object each render; read it through a ref so the load runs once.
   const apiNow = useApi()
   const api = useRef(apiNow)
@@ -46,10 +48,10 @@ function AnalyticsContent() {
   if (failed) {
     return (
       <div className="mx-auto max-w-7xl">
-        <PageHeader crumbs={['Workspace', 'Analytics']} title="Analytics" />
+        <PageHeader crumbs={[t('library.crumbWorkspace'), t('analytics.title')]} title={t('analytics.title')} />
         <p className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm text-gray-400" role="alert">
-          Couldn&apos;t load your scenes —{' '}
-          <button type="button" onClick={load} className="text-blue-400 hover:text-blue-300 underline underline-offset-2">Retry</button>
+          {t('analytics.loadScenesError')}{' '}
+          <button type="button" onClick={load} className="text-blue-400 hover:text-blue-300 underline underline-offset-2">{t('analytics.retry')}</button>
         </p>
       </div>
     )

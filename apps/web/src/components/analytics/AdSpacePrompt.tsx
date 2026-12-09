@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui'
 import { full } from '@/components/analytics/format'
 import type { LayoutItem } from '@/lib/analytics/types'
 import { adSpacePromptDismissKey, adSpaceSetupHref, shouldShowAdSpacePrompt } from '@/lib/conversion-bridges'
+import { useI18n } from '@/lib/i18n/context'
 
 /**
  * Non-intrusive, dismissible Monetization bridge (IA-3 / LIV-262):
@@ -27,6 +28,7 @@ export function AdSpacePrompt({
   layoutStatus: 'loading' | 'error' | 'ready'
   layout: LayoutItem[] | null | undefined
 }) {
+  const { t } = useI18n()
   // Start hidden until localStorage is checked on the client so dismissed prompts never flash.
   const [dismissed, setDismissed] = useState(true)
 
@@ -65,16 +67,16 @@ export function AdSpacePrompt({
 
   return (
     <aside
-      aria-label="Ad Spaces suggestion"
+      aria-label={t('analytics.adPromptAria')}
       className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-800 bg-gray-900/90 px-4 py-3.5"
     >
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm font-medium text-white">Turn visitor traffic into Ad Spaces</p>
-          <Badge tone="info">Partner · Early Access</Badge>
+          <p className="text-sm font-medium text-white">{t('analytics.adPromptTitle')}</p>
+          <Badge tone="info">{t('analytics.adPromptBadge')}</Badge>
         </div>
         <p className="text-xs leading-relaxed text-gray-400">
-          This space reached {full(uniqueVisitors)} visitors and doesn&apos;t have an Ad Space placed yet. Add one in your space so Virvi&apos;s team can connect partner campaigns while self-serve campaigns are in development.
+          {t('analytics.adPromptBody', { count: full(uniqueVisitors) })}
         </p>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -82,7 +84,7 @@ export function AdSpacePrompt({
           href={adSpaceSetupHref(virviSceneId)}
           className="inline-flex items-center gap-1 rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-gray-700"
         >
-          Add an Ad Space
+          {t('analytics.adPromptCta')}
           <ArrowUpRightIcon size={13} />
         </Link>
         <button
@@ -90,7 +92,7 @@ export function AdSpacePrompt({
           onClick={dismiss}
           className="rounded-md px-2.5 py-1.5 text-xs text-gray-400 transition-colors hover:bg-gray-800 hover:text-white"
         >
-          Dismiss
+          {t('analytics.adPromptDismiss')}
         </button>
       </div>
     </aside>

@@ -15,12 +15,18 @@ import { TimeSeriesChart } from '@/components/analytics/TimeSeriesChart'
 import { BarList } from '@/components/analytics/BarList'
 import { ParcelMap } from '@/components/analytics/ParcelMap'
 import { Toggle } from '@/components/analytics/Toggle'
+import { useI18n } from '@/lib/i18n/context'
 import dynamic from 'next/dynamic'
+
+function HeatmapLoading() {
+  const { t } = useI18n()
+  return <div className="mx-auto aspect-square w-full max-w-xl animate-pulse rounded-lg bg-gray-950" aria-label={t('analytics.loadingHeatmap')} />
+}
 
 // The heatmap's views (bird's-eye layout, 3D) load with the heatmap's data, so the page's first load doesn't grow.
 const HeatmapPanel = dynamic(() => import('@/components/analytics/HeatmapPanel').then((m) => m.HeatmapPanel), {
   ssr: false,
-  loading: () => <div className="mx-auto aspect-square w-full max-w-xl animate-pulse rounded-lg bg-gray-950" aria-label="Loading the heatmap" />,
+  loading: () => <HeatmapLoading />,
 })
 import { Section, type SectionState } from '@/components/analytics/Section'
 import { full } from '@/components/analytics/format'
@@ -30,7 +36,6 @@ import { screenRows, type ScreenRow } from '@/lib/analytics/screens'
 
 const LIVE_MS = 15_000
 const LIVE_ERROR_MS = 60_000
-const EMPTY_NOTE = 'No visits recorded yet'
 const ignore = () => {}
 
 type Api = ReturnType<typeof useApi>
@@ -38,12 +43,13 @@ type Series = 'uniqueVisitors' | 'sessions' | 'peakConcurrency'
 type Req<T> = { status: 'loading' | 'error' | 'ready'; data?: T }
 
 export function NoAccess() {
+  const { t } = useI18n()
   return (
     <div className="mx-auto max-w-7xl">
-      <PageHeader crumbs={['Workspace', 'Analytics']} title="Analytics" />
+      <PageHeader crumbs={[t('library.crumbWorkspace'), t('analytics.title')]} title={t('analytics.title')} />
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-sm text-gray-300">
-        <p>You don&apos;t have access to this scene&apos;s analytics.</p>
-        <Link href="/analytics/" className="mt-3 inline-block text-blue-400 hover:text-blue-300 underline underline-offset-2">See the scenes you can view</Link>
+        <p>{t('analytics.noAccess')}</p>
+        <Link href="/analytics/" className="mt-3 inline-block text-blue-400 hover:text-blue-300 underline underline-offset-2">{t('analytics.seeScenesLink')}</Link>
       </div>
     </div>
   )
@@ -135,6 +141,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
   showAllLink: boolean
   onWalletVisibility?: (on: boolean) => void
 }) {
+  const { t, locale } = useI18n()
   const apiRef = useLatest(useApi())
   const id = location.id
   const [noAccess, setNoAccess] = useState(false)
@@ -169,7 +176,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
   if (noAccess) return <NoAccess />
 
   const s = summary.data
-  const tenure = tenureLabel(location)
+  const tenure = tenureLabel(location, t, locale)
   const title = location.title || location.locationKey
   const sumState: SectionState = summary.status === 'ready' ? (s && s.sessions > 0 ? 'ready' : 'empty') : summary.status
 
@@ -177,36 +184,36 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
     <div className="mx-auto max-w-7xl space-y-4">
       {/* 1. Header */}
       <PageHeader
-        crumbs={['Workspace', showAllLink ? { label: 'Analytics', href: '/analytics/' } : 'Analytics', title]}
+        crumbs={[t('library.crumbWorkspace'), showAllLink ? { label: t('analytics.title'), href: '/analytics/' } : t('analytics.title'), title]}
         title={title}
         subtitle={
           <>
             <p className="break-all text-sm">{location.locationKey}</p>
             {tenure && <p className="mt-1 text-xs text-gray-500">{tenure}</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <span>Data updates hourly</span>
-              {s && <Badge>{Math.round(s.verifiedShare * 100)}% verified wallets</Badge>}
+              <span>{t('analytics.updatesHourly')}</span>
+              {s && <Badge>{t('analytics.verifiedWalletsPct', { pct: Math.round(s.verifiedShare * 100) })}</Badge>}
             </div>
           </>
         }
         actions={
           <div className="flex flex-col items-start gap-2 sm:items-end">
             <Toggle
-              label="Date range"
+              label={t('analytics.dateRangeAria')}
               value={rangeKey}
               onChange={setRangeKey}
-              options={[['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d'], ['custom', 'Custom']]}
+              options={[['24h', t('analytics.range24h')], ['7d', t('analytics.range7d')], ['30d', t('analytics.range30d')], ['custom', t('analytics.rangeCustom')]]}
             />
             {rangeKey === 'custom' && (
               <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label className="sr-only" htmlFor="range-from">Start date</label>
+                <label className="sr-only" htmlFor="range-from">{t('analytics.startDate')}</label>
                 <input
                   id="range-from" type="date" value={custom.from} max={custom.to || undefined}
                   onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))}
                   className="rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-white outline-none [color-scheme:dark] focus:border-blue-400"
                 />
-                <span className="text-gray-500" aria-hidden="true">to</span>
-                <label className="sr-only" htmlFor="range-to">End date</label>
+                <span className="text-gray-500" aria-hidden="true">{t('analytics.dateTo')}</span>
+                <label className="sr-only" htmlFor="range-to">{t('analytics.endDate')}</label>
                 <input
                   id="range-to" type="date" value={custom.to} min={custom.from || undefined}
                   onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))}
@@ -222,16 +229,16 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
       {/* 2. Summary cards */}
       {summary.status === 'error' ? (
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm text-gray-400" role="alert">
-          Couldn&apos;t load the summary —{' '}
-          <button type="button" onClick={retrySummary} className="text-blue-400 hover:text-blue-300 underline underline-offset-2">Retry</button>
+          {t('analytics.summaryError')}{' '}
+          <button type="button" onClick={retrySummary} className="text-blue-400 hover:text-blue-300 underline underline-offset-2">{t('analytics.retry')}</button>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5" aria-busy={summary.status === 'loading'}>
-          <StatCard label="Visitors" value={s ? full(s.uniqueVisitors) : '…'} />
-          <StatCard label="New / returning" value={s ? `${full(s.newVisitors)} / ${full(s.returningVisitors)}` : '…'} />
-          <StatCard label="Sessions" value={s ? full(s.sessions) : '…'} />
-          <StatCard label="Peak at once" value={s ? full(s.peakConcurrency) : '…'} />
-          <StatCard label="Avg. time" value={s ? formatDuration(s.dwellAvgSec) : '…'} />
+          <StatCard label={t('analytics.statVisitors')} value={s ? full(s.uniqueVisitors) : '…'} />
+          <StatCard label={t('analytics.statNewReturning')} value={s ? `${full(s.newVisitors)} / ${full(s.returningVisitors)}` : '…'} />
+          <StatCard label={t('analytics.statSessions')} value={s ? full(s.sessions) : '…'} />
+          <StatCard label={t('analytics.statPeak')} value={s ? full(s.peakConcurrency) : '…'} />
+          <StatCard label={t('analytics.statAvgTime')} value={s ? formatDuration(s.dwellAvgSec) : '…'} />
         </div>
       )}
 
@@ -247,16 +254,16 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
 
       {/* 3. Visitors over time */}
       <Section
-        title="Visitors over time"
+        title={t('analytics.visitorsOverTime')}
         state={series.status}
         onRetry={retrySeries}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Toggle
-              label="Series"
+              label={t('analytics.seriesAria')}
               value={chartSeries}
               onChange={setChartSeries}
-              options={[['uniqueVisitors', 'Visitors'], ['sessions', 'Sessions'], ['peakConcurrency', 'Peak at once']]}
+              options={[['uniqueVisitors', t('analytics.statVisitors')], ['sessions', t('analytics.statSessions')], ['peakConcurrency', t('analytics.statPeak')]]}
             />
             {series.data && series.data.points.length > 0 && (
               <button
@@ -264,7 +271,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
                 onClick={() => downloadText(timeseriesCsv(series.data!.points, series.data!.q.bucket), csvFileName(title, series.data!.q.from, series.data!.q.to))}
                 className="rounded-md border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:border-gray-500 hover:text-white"
               >
-                Download CSV
+                {t('analytics.downloadCsv')}
               </button>
             )}
           </div>
@@ -272,7 +279,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
       >
         {series.data && (
           <>
-            {series.data.points.length === 0 && <Note>{EMPTY_NOTE}</Note>}
+            {series.data.points.length === 0 && <Note>{t('analytics.emptyNote')}</Note>}
             <TimeSeriesChart
               points={series.data.points}
               series={chartSeries}
@@ -286,12 +293,12 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
 
       {/* 4. Here now (current tenure only) */}
       {!ended && (
-        <Section title="Here now" state={live.state} onRetry={live.retry}>
+        <Section title={t('analytics.hereNow')} state={live.state} onRetry={live.retry}>
           {live.data && (
             <>
               <p className="mb-3 text-sm text-gray-300">
-                <span className="text-2xl font-semibold text-white tabular-nums">{full(live.data.count)}</span> here now
-                {live.failed && <span className="ml-2 text-xs text-gray-500">(couldn&apos;t refresh — retrying in a minute)</span>}
+                <span className="text-2xl font-semibold text-white tabular-nums">{full(live.data.count)}</span> {t('analytics.hereNowSuffix')}
+                {live.failed && <span className="ml-2 text-xs text-gray-500">{t('analytics.liveRefreshFailed')}</span>}
               </p>
               <div className="mx-auto max-w-xl">
                 <ParcelMap parcels={location.parcels} baseParcel={location.baseParcel} live={live.data.positions} />
@@ -303,14 +310,14 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
 
       {/* 5. Heatmap */}
       <Section
-        title="Heatmap"
+        title={t('analytics.heatmap')}
         state={heat.status}
         onRetry={retryHeat}
-        action={<Toggle label="Heatmap metric" value={heatMetric} onChange={setHeatMetric} options={[['dwell', 'Dwell'], ['visits', 'Visits']]} />}
+        action={<Toggle label={t('analytics.heatmapMetricAria')} value={heatMetric} onChange={setHeatMetric} options={[['dwell', t('analytics.metricDwell')], ['visits', t('analytics.metricVisits')]]} />}
       >
         {heat.data && (
           <>
-            {heat.data.cells.length === 0 && <Note>{EMPTY_NOTE}</Note>}
+            {heat.data.cells.length === 0 && <Note>{t('analytics.emptyNote')}</Note>}
             <HeatmapPanel
               parcels={location.parcels}
               baseParcel={location.baseParcel}
@@ -325,23 +332,23 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
       </Section>
 
       {/* 6. Breakdowns */}
-      <Section title="Breakdowns" state={sumState} onRetry={retrySummary}>
+      <Section title={t('analytics.breakdowns')} state={sumState} onRetry={retrySummary}>
         {s && (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            <BarList title="Interactions" counts={s.interactions} />
-            <BarList title="Emotes" counts={s.emotes} labels={s.emoteLabels} />
-            <BarList title="Countries" counts={s.countries} />
-            <BarList title="Platforms" counts={s.platforms} />
+            <BarList title={t('analytics.interactions')} counts={s.interactions} />
+            <BarList title={t('analytics.emotes')} counts={s.emotes} labels={s.emoteLabels} />
+            <BarList title={t('analytics.countries')} counts={s.countries} />
+            <BarList title={t('analytics.platforms')} counts={s.platforms} />
           </div>
         )}
       </Section>
 
       {/* 6b. Screens: plays and watch time per video screen (LIV-38) */}
-      <Section title="Screens and sounds" state={sumState} onRetry={retrySummary}>
+      <Section title={t('analytics.screensAndSounds')} state={sumState} onRetry={retrySummary}>
         {s && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="lg:col-span-2"><Screens rows={screenRows(s.videos)} /></div>
-            <BarList title="Sounds played" counts={s.sounds ?? {}} />
+            <BarList title={t('analytics.soundsPlayed')} counts={s.sounds ?? {}} />
           </div>
         )}
       </Section>
@@ -358,6 +365,7 @@ export function Dashboard({ location, showAllLink, onWalletVisibility }: {
 }
 
 function Sessions({ apiRef, id, onNoAccess }: { apiRef: { current: Api }; id: string; onNoAccess: () => void }) {
+  const { t, locale } = useI18n()
   const [first, retry] = useRequest(id, () => apiRef.current.getAnalyticsSessions(id), onNoAccess)
   const [more, setMore] = useState<AnalyticsSession[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
@@ -389,35 +397,35 @@ function Sessions({ apiRef, id, onNoAccess }: { apiRef: { current: Api }; id: st
   const state: SectionState = first.status === 'ready' ? (rows.length ? 'ready' : 'empty') : first.status
 
   return (
-    <Section title="Recent visits" state={state} onRetry={retry}>
-      <TableScroll label="Recent visits">
+    <Section title={t('analytics.recentVisits')} state={state} onRetry={retry}>
+      <TableScroll label={t('analytics.recentVisits')}>
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className={tableHead}>
             <tr className="border-b border-gray-800">
-              <th scope="col" className="py-2 pr-4">Started (local)</th>
-              <th scope="col" className="py-2 pr-4">Duration</th>
-              <th scope="col" className="py-2 pr-4">Visitor</th>
-              <th scope="col" className="py-2 pr-4">Platform</th>
-              <th scope="col" className="py-2 pr-4">Country</th>
-              <th scope="col" className="py-2">Returning</th>
+              <th scope="col" className="py-2 pr-4">{t('analytics.colStarted')}</th>
+              <th scope="col" className="py-2 pr-4">{t('analytics.colDuration')}</th>
+              <th scope="col" className="py-2 pr-4">{t('analytics.colVisitor')}</th>
+              <th scope="col" className="py-2 pr-4">{t('analytics.colPlatform')}</th>
+              <th scope="col" className="py-2 pr-4">{t('analytics.colCountry')}</th>
+              <th scope="col" className="py-2">{t('analytics.colReturning')}</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="border-b border-gray-800/60 last:border-0">
                 <td className="whitespace-nowrap py-2 pr-4 text-gray-300">
-                  {new Date(r.startedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                  {new Date(r.startedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}
                 </td>
                 <td className="whitespace-nowrap py-2 pr-4 tabular-nums text-gray-300">{formatDuration(r.durationSec)}</td>
                 <td className="py-2 pr-4 text-gray-100">
                   <span className={r.walletAddress && !r.displayName ? 'font-mono text-xs' : undefined} title={r.walletAddress ?? undefined}>
                     {visitorLabel(r)}
                   </span>
-                  {r.verified && <span className="ml-2 rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-gray-400">verified</span>}
+                  {r.verified && <span className="ml-2 rounded bg-gray-800 px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-gray-400">{t('analytics.verifiedBadge')}</span>}
                 </td>
                 <td className="py-2 pr-4 text-gray-300">{r.platform ?? '—'}</td>
                 <td className="py-2 pr-4 text-gray-300">{r.country ?? '—'}</td>
-                <td className="py-2 text-gray-300">{r.isReturning ? 'Yes' : 'No'}</td>
+                <td className="py-2 text-gray-300">{r.isReturning ? t('analytics.yes') : t('analytics.no')}</td>
               </tr>
             ))}
           </tbody>
@@ -431,9 +439,9 @@ function Sessions({ apiRef, id, onNoAccess }: { apiRef: { current: Api }; id: st
             disabled={loadingMore}
             className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-white hover:bg-gray-700 disabled:opacity-50"
           >
-            {loadingMore ? 'Loading…' : 'Load more'}
+            {loadingMore ? t('analytics.loading') : t('analytics.loadMore')}
           </button>
-          {moreFailed && <span className="text-sm text-gray-400" role="alert">Couldn&apos;t load more — try again</span>}
+          {moreFailed && <span className="text-sm text-gray-400" role="alert">{t('analytics.loadMoreFailed')}</span>}
         </div>
       )}
     </Section>
@@ -443,6 +451,7 @@ function Sessions({ apiRef, id, onNoAccess }: { apiRef: { current: Api }; id: st
 function WalletSetting({ apiRef, id, initial, onSaved }: {
   apiRef: { current: Api }; id: string; initial: boolean; onSaved?: (on: boolean) => void
 }) {
+  const { t } = useI18n()
   const [on, setOn] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -464,7 +473,7 @@ function WalletSetting({ apiRef, id, initial, onSaved }: {
   }
 
   return (
-    <Section title="Settings" state="ready" onRetry={() => {}}>
+    <Section title={t('analytics.settings')} state="ready" onRetry={() => {}}>
       <label className="flex items-start gap-3">
         <input
           type="checkbox"
@@ -474,13 +483,13 @@ function WalletSetting({ apiRef, id, initial, onSaved }: {
           className="mt-0.5 h-4 w-4 shrink-0 accent-blue-600"
         />
         <span>
-          <span className="block text-sm text-white">Record visitor wallets and names</span>
+          <span className="block text-sm text-white">{t('analytics.recordWalletsTitle')}</span>
           <span className="mt-1 block text-sm text-gray-400">
-            Applies to new visits. Visitors see a notice while this is on. Turning it off removes stored wallets and names.
+            {t('analytics.recordWalletsBody')}
           </span>
         </span>
       </label>
-      {failed && <p className="mt-2 text-sm text-red-400" role="alert">Couldn&apos;t save the setting — try again</p>}
+      {failed && <p className="mt-2 text-sm text-red-400" role="alert">{t('analytics.settingSaveError')}</p>}
     </Section>
   )
 }
@@ -488,11 +497,12 @@ function WalletSetting({ apiRef, id, initial, onSaved }: {
 /** Saves text as a .csv in the browser's downloads. */
 
 function Screens({ rows }: { rows: ScreenRow[] }) {
-  if (!rows.length) return <p className="text-sm text-gray-400">No video plays in this range.</p>
+  const { t } = useI18n()
+  if (!rows.length) return <p className="text-sm text-gray-400">{t('analytics.noVideoPlays')}</p>
   return (
-    <TableScroll label="Video plays by screen">
+    <TableScroll label={t('analytics.videoPlaysLabel')}>
       <table className="w-full text-sm">
-        <thead><tr className="text-left text-xs text-gray-400"><th className="py-2 font-normal">Screen</th><th className="py-2 text-right font-normal">Plays</th><th className="py-2 text-right font-normal">Watched</th><th className="py-2 text-right font-normal">Per play</th></tr></thead>
+        <thead><tr className="text-left text-xs text-gray-400"><th className="py-2 font-normal">{t('analytics.colScreen')}</th><th className="py-2 text-right font-normal">{t('analytics.colPlays')}</th><th className="py-2 text-right font-normal">{t('analytics.colWatched')}</th><th className="py-2 text-right font-normal">{t('analytics.colPerPlay')}</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.name} className="border-t border-gray-800">
