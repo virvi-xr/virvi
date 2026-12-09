@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientErrorEvent } from '@virvixr/shared'
 import { reporter, RELEASE } from '@/lib/errors/reporter'
 import { checkScreenshotFile, ReportDraft, type ReportResult } from '@/lib/errors/capture'
+import { useI18n } from '@/lib/i18n/context'
 
 /**
  * The Report form (LIV-66 §4), used by crash screens, the report toast and the help menu's Report a bug: one required
@@ -10,6 +11,7 @@ import { checkScreenshotFile, ReportDraft, type ReportResult } from '@/lib/error
  * what Submit posts. Nothing leaves the page until Submit, and only then with the session.
  */
 export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientErrorEvent | null; onCancel?: () => void; onSent?: (r: ReportResult) => void }) {
+  const { t } = useI18n()
   const draft = useMemo(() => {
     const { route, breadcrumbs } = reporter.context()
     return new ReportDraft({ lastError, route, breadcrumbs, release: RELEASE, send: (body) => reporter.report(body) })
@@ -45,7 +47,7 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
       setShotUrl(URL.createObjectURL(file))
       refresh()
     }
-    reader.onerror = () => setShotError("That image couldn't be read. Try another.")
+    reader.onerror = () => setShotError(t('report.screenshotReadError'))
     reader.readAsDataURL(file)
   }
   const removeShot = () => {
@@ -67,7 +69,7 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
       onSent?.(r)
     } catch (err) {
       const code = (err as { code?: string }).code ?? ''
-      setFailure(code.startsWith('screenshot_') ? "We couldn't use that screenshot. Remove it or pick another, then send again." : "That didn't send. Try again in a moment.")
+      setFailure(code.startsWith('screenshot_') ? t('report.screenshotSendError') : t('report.sendError'))
       setState('failed')
     }
   }
@@ -75,9 +77,9 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
   if (state === 'sent') {
     return (
       <div role="status" className="space-y-1 text-sm">
-        <p className="font-medium text-emerald-300">Thanks — we've got it.</p>
+        <p className="font-medium text-emerald-300">{t('report.sentTitle')}</p>
         <p className="text-gray-400">
-          {result?.screenshot === 'not_kept' ? "We couldn't keep your screenshot today, but your report is in." : 'The team reads every report.'}
+          {result?.screenshot === 'not_kept' ? t('report.sentNoShot') : t('report.sentBody')}
         </p>
       </div>
     )
@@ -86,7 +88,7 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
   return (
     <form onSubmit={submit} className="space-y-3">
       <label className="block text-sm text-gray-300">
-        What were you trying to do?
+        {t('report.question')}
         <textarea
           required
           autoFocus
@@ -100,15 +102,15 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
       {draft.hasError && (
         <label className="flex items-center gap-2 text-xs text-gray-400">
           <input type="checkbox" checked={draft.includeError} onChange={(e) => { draft.includeError = e.target.checked; refresh() }} />
-          Include the last error on this page
+          {t('report.includeError')}
         </label>
       )}
       <div className="text-sm text-gray-300">
-        <p>Screenshot <span className="text-gray-500">(optional; PNG, JPEG or WebP, up to 2 MB)</span></p>
+        <p>{t('report.screenshot')} <span className="text-gray-500">{t('report.screenshotHint')}</span></p>
         {shotUrl ? (
           <div className="mt-1 flex items-start gap-3">
-            <img src={shotUrl} alt="Your screenshot" className="max-h-32 rounded border border-gray-800" />
-            <button type="button" onClick={removeShot} className="text-xs text-gray-400 underline hover:text-white">Remove</button>
+            <img src={shotUrl} alt={t('report.screenshotAlt')} className="max-h-32 rounded border border-gray-800" />
+            <button type="button" onClick={removeShot} className="text-xs text-gray-400 underline hover:text-white">{t('common.remove')}</button>
           </div>
         ) : (
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => pick(e.target.files?.[0])}
@@ -117,16 +119,16 @@ export function ReportForm({ lastError, onCancel, onSent }: { lastError: ClientE
         {shotError && <p className="mt-1 text-xs text-red-400">{shotError}</p>}
       </div>
       <div>
-        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">What we'll send</p>
-        <pre aria-label="What we'll send" className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md border border-gray-800 bg-gray-950 p-2 font-mono text-[11px] text-gray-400">{draft.preview()}</pre>
-        <p className="mt-1 text-xs text-gray-500">Nothing is sent until you press Submit. If you're signed in, it's sent with your account so we can follow up.</p>
+        <p className="text-xs font-medium uppercase tracking-wider text-gray-500">{t('report.previewHeading')}</p>
+        <pre aria-label={t('report.previewHeading')} className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md border border-gray-800 bg-gray-950 p-2 font-mono text-[11px] text-gray-400">{draft.preview()}</pre>
+        <p className="mt-1 text-xs text-gray-500">{t('report.previewNote')}</p>
       </div>
       {state === 'failed' && failure && <p className="text-sm text-red-400">{failure}</p>}
       <div className="flex gap-2">
         <button type="submit" disabled={!draft.ready || state === 'sending'} className="clip-corner bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
-          {state === 'sending' ? 'Sending…' : 'Submit'}
+          {state === 'sending' ? t('common.sending') : t('common.submit')}
         </button>
-        {onCancel && <button type="button" onClick={onCancel} className="rounded-md px-3 py-2 text-sm text-gray-400 hover:text-white">Cancel</button>}
+        {onCancel && <button type="button" onClick={onCancel} className="rounded-md px-3 py-2 text-sm text-gray-400 hover:text-white">{t('common.cancel')}</button>}
       </div>
     </form>
   )

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { API_URL } from '@/lib/config'
 import { runHandoff, type AccountLabel } from '@/lib/handoff'
+import { useI18n } from '@/lib/i18n/context'
 
 type Choice = { them: AccountLabel; stored: AccountLabel; resolve: (pick: 'them' | 'stay') => void }
 
@@ -16,6 +17,7 @@ function Account({ a }: { a: AccountLabel }) {
 }
 
 export default function HandoffPage() {
+  const { t } = useI18n()
   const started = useRef(false)
   const [choice, setChoice] = useState<Choice | null>(null)
 
@@ -51,21 +53,21 @@ export default function HandoffPage() {
       {choice ? (
         <div className="max-w-sm space-y-4 text-center">
           <div className="text-gray-200">
-            <p>This link signs you in as:</p>
+            <p>{t('auth.handoff.linkSignsInAs')}</p>
             <div className="mt-2 rounded-lg border border-gray-700 px-3 py-2"><Account a={choice.them} /></div>
           </div>
           <div className="flex flex-col gap-2">
             <button type="button" className="w-full rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700" onClick={() => pick('them')}>
-              Continue as them
+              {t('auth.handoff.continueAsThem')}
             </button>
             <button type="button" className="w-full rounded-lg border border-gray-600 px-4 py-2 font-medium text-gray-200 hover:bg-gray-800" onClick={() => pick('stay')}>
-              <span className="block">Stay signed in as</span>
+              <span className="block">{t('auth.handoff.staySignedInAs')}</span>
               <Account a={choice.stored} />
             </button>
           </div>
         </div>
       ) : (
-        <p className="text-gray-400">Signing you in...</p>
+        <p className="text-gray-400">{t('auth.signingIn')}</p>
       )}
     </div>
   )

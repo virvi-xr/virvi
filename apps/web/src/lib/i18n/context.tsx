@@ -14,7 +14,7 @@ import {
 } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
-import { translate, type MessageKey } from './messages'
+import { isLocaleCatalogLoaded, loadLocaleCatalog, translate, type MessageKey } from './messages'
 
 export const LOCALE_STORAGE_KEY = 'virvi.locale'
 
@@ -27,6 +27,8 @@ export interface I18nContextValue {
   dir: TextDirection
   /** Resolved browser default locale (used to label the "Automatic" option). */
   browserLocale: VirviLocale
+  /** Whether any extended lazy catalog for the active locale has finished loading. */
+  catalogReady: boolean
   /** Persist a locale override (`null` returns to automatic browser detection). */
   setLocale: (next: VirviLocale | null) => Promise<void>
   /** Translate a message key with optional `{placeholder}` interpolation. */
@@ -42,6 +44,7 @@ const DEFAULT_VALUE: I18nContextValue = {
   preference: null,
   dir: 'ltr',
   browserLocale: 'en',
+  catalogReady: true,
   setLocale: async () => {},
   t: (key, vars) => translate('en', key, vars),
   formatDate: (input, options) => formatLocaleDate(input, 'en', options),
@@ -82,6 +85,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   // Start at 'en' during SSR/initial hydration to guarantee zero hydration mismatch on static export.
   const [preference, setPreference] = useState<VirviLocale | null>(null)
   const [browserLocale, setBrowserLocale] = useState<VirviLocale>('en')
+  const [catalogVersion, setCatalogVersion] = useState(0)
 
   useEffect(() => {
     setBrowserLocale(detectBrowserLocale())
@@ -111,6 +115,18 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   const locale: VirviLocale = preference ?? browserLocale
   const dir: TextDirection = localeDir(locale)
 
+  // Lazily load extended catalogs (e.g. full Spanish catalog) on demand without inflating the default English bundle.
+  useEffect(() => {
+    if (isLocaleCatalogLoaded(locale)) return
+    let cancelled = false
+    loadLocaleCatalog(locale)
+      .then(() => {
+        if (!cancelled) setCatalogVersion((v) => v + 1)
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [locale])
+
   useEffect(() => {
     if (typeof document === 'undefined') return
     document.documentElement.lang = locale
@@ -126,18 +142,23 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     }
   }, [api, canPersistAccount])
 
+  const catalogReady = isLocaleCatalogLoaded(locale)
+
   const value = useMemo<I18nContextValue>(() => ({
     locale,
     preference,
     dir,
     browserLocale,
+    catalogReady,
     setLocale,
     t: (key, vars) => translate(locale, key, vars),
     formatDate: (input, options) => formatLocaleDate(input, locale, options),
     formatDateTime: (input, options) => formatLocaleDateTime(input, locale, options),
     formatNumber: (v, options) => formatLocaleNumber(v, locale, options),
     formatCurrencyCents: (cents, currency) => formatLocaleCurrencyCents(cents, locale, currency),
-  }), [locale, preference, dir, browserLocale, setLocale])
+    // catalogVersion ensures consumers re-render once a lazy locale catalog resolves
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [locale, preference, dir, browserLocale, catalogReady, setLocale, catalogVersion])
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }

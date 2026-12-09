@@ -1,18 +1,21 @@
+'use client'
+import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
 import { TRY_OPTIONS } from '@/lib/try-options'
 
 /** A night plaza with a billboard in each of the four ad shapes; the 16:9 one carries the visitor's brand. */
 function BillboardScene() {
+  const { t } = useI18n()
   // Each billboard: x, width, height (from its shape), posts below it, all standing on the same ground line at y=150
   const boards = [
-    { x: 14, w: 112, h: 63, label: 'Your brand here', lit: true, shape: '16:9' },
+    { x: 14, w: 112, h: 63, label: t('landing.hero.billboardLabel'), lit: true, shape: '16:9' },
     { x: 146, w: 52, h: 52, shape: '1:1' },
     { x: 218, w: 34, h: 60, shape: '9:16' },
     { x: 272, w: 30, h: 75, shape: '2:5' },
   ]
   return (
     <figure className="mt-8">
-      <svg viewBox="0 0 316 172" className="w-full max-w-md" role="img" aria-label="Billboards in a virtual plaza, one showing your brand">
+      <svg viewBox="0 0 316 172" className="w-full max-w-md" role="img" aria-label={t('landing.hero.billboardAria')}>
         <defs>
           <radialGradient id="lp-sky" cx="0.3" cy="1" r="0.8">
             <stop offset="0" stopColor="#0e7490" stopOpacity="0.45" />
@@ -40,41 +43,40 @@ function BillboardScene() {
           )
         })}
       </svg>
-      <figcaption className="sr-only">Ads come in four shapes: 16:9, 1:1, 9:16 and 2:5.</figcaption>
+      <figcaption className="sr-only">{t('landing.hero.billboardCaption')}</figcaption>
     </figure>
   )
 }
 
 export function Doors({ onAdvertise }: { onAdvertise: () => void }) {
+  const { t } = useI18n()
   return (
     <section className="mx-auto grid max-w-6xl gap-5 px-4 pb-10 pt-10 sm:px-6 md:grid-cols-2 md:items-start md:pt-16">
       <div className="relative corner-notch overflow-hidden rounded-xl border border-blue-700 bg-gradient-to-br from-blue-950 via-gray-900 to-gray-900 p-6 sm:p-10">
-        <p className="mb-4 text-sm font-medium text-blue-300">For brands and creators</p>
+        <p className="mb-4 text-sm font-medium text-blue-300">{t('landing.hero.brandsEyebrow')}</p>
         <h1 className="max-w-xl text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-5xl">
-          Put your brand where people actually hang out in the metaverse
+          {t('landing.hero.brandsTitle')}
         </h1>
         <p className="mt-5 max-w-lg text-base leading-relaxed text-gray-300">
-          Image and video ads on screens and billboards inside live Decentraland scenes. Advertising is in early access: we set up each
-          campaign with you and report what it delivered. No wallet or Decentraland account needed.
+          {t('landing.hero.brandsBody')}
         </p>
         <button
           type="button"
           onClick={onAdvertise}
           className="clip-corner mt-8 bg-accent px-7 py-4 text-base font-semibold text-accent-ink hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-300"
         >
-          Advertise with Virvi →
+          {t('landing.hero.advertiseCta')}
         </button>
         <BillboardScene />
       </div>
 
       <div className="relative corner-notch overflow-hidden rounded-xl border border-violet-600 bg-gradient-to-br from-violet-950 via-gray-900 to-gray-900 p-6 sm:p-10">
-        <p className="mb-4 text-sm font-medium text-violet-300">For builders and venue owners</p>
-        <h2 className="text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-5xl">Build it, then run it live</h2>
+        <p className="mb-4 text-sm font-medium text-violet-300">{t('landing.hero.buildersEyebrow')}</p>
+        <h2 className="text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-5xl">{t('landing.hero.buildersTitle')}</h2>
         <p className="mt-5 text-base leading-relaxed text-gray-300">
-          Make wearables, emotes and buildings with an AI agent, lay out scenes in 3D, and change screens, streams and events live without
-          redeploying. Then turn your screens into ad spaces and earn from the campaigns we place in them.
+          {t('landing.hero.buildersBody')}
         </p>
-        <p className="mt-6 text-sm font-semibold text-white">Try it now. No account or wallet needed.</p>
+        <p className="mt-6 text-sm font-semibold text-white">{t('landing.hero.tryPrompt')}</p>
         <div className="mt-3 grid gap-3">
           {TRY_OPTIONS.map((o) => (
             <a
@@ -83,15 +85,15 @@ export function Doors({ onAdvertise }: { onAdvertise: () => void }) {
               className="group block rounded-lg border border-gray-700 bg-gray-950/70 p-4 hover:border-violet-400 hover:bg-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300"
             >
               <span className="flex items-center justify-between gap-3">
-                <span className="text-lg font-semibold text-white">{o.title}</span>
-                <span className="shrink-0 text-sm font-semibold text-violet-300 group-hover:text-violet-200">{o.cta} →</span>
+                <span className="text-lg font-semibold text-white">{t(`try.option.${o.key}.title`)}</span>
+                <span className="shrink-0 text-sm font-semibold text-violet-300 group-hover:text-violet-200">{t(`try.option.${o.key}.cta`)} →</span>
               </span>
-              <span className="mt-1 block text-sm leading-relaxed text-gray-400">{o.blurb}</span>
+              <span className="mt-1 block text-sm leading-relaxed text-gray-400">{t(`try.option.${o.key}.blurb`)}</span>
             </a>
           ))}
         </div>
         <a href={signinPath(null, 'register')} className="mt-6 inline-block text-sm font-medium text-gray-300 underline-offset-4 hover:text-white hover:underline">
-          Or create a free account →
+          {t('landing.hero.createAccountCta')}
         </a>
       </div>
     </section>

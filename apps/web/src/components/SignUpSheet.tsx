@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getBrowserWallet, useAuth } from '@/lib/auth'
 import { API_URL } from '@/lib/config'
+import { useI18n } from '@/lib/i18n/context'
 import { blockedCopy, signUpButtons, dismissSignUp, resolveSignUp, signUpAutoDismiss, subscribeSignUp, SIGN_IN_UNLOCKS, type SignUpRequest } from '@/lib/trial'
 import { TERMS_VERSION } from '@virvixr/shared'
 import { TermsCheckbox } from '@/components/TermsCheckbox'
@@ -25,6 +26,7 @@ function titleWithEmphasis(title: string, emphasis?: string) {
 
 /** One sheet for the whole app (mounted in the root layout). It opens only for a trial session, when an account-only action was refused. */
 export function SignUpSheet() {
+  const { t } = useI18n()
   const { user, login, register, loginWithWallet, oauthUrl } = useAuth()
   const [req, setReq] = useState<SignUpRequest | null>(null)
   const [tab, setTab] = useState<'create' | 'signin'>('create')
@@ -67,7 +69,7 @@ export function SignUpSheet() {
     try {
       resolveSignUp(await go())
     } catch (err: any) {
-      setError(err?.code === 4001 ? 'Wallet sign-in cancelled' : err?.message || 'Something went wrong')
+      setError(err?.code === 4001 ? t('trial.sheet.walletCancelled') : err?.message || t('common.somethingWentWrong'))
     } finally {
       submitting.current = false
       setBusy(false)
@@ -91,35 +93,43 @@ export function SignUpSheet() {
       } catch {}
       window.location.href = url
     } catch (err: any) {
-      setError(err?.message || 'Something went wrong')
+      setError(err?.message || t('common.somethingWentWrong'))
       setBusy(false)
     }
   }
 
+  const providerLabel = (id: 'wallet' | 'google' | 'discord' | 'apple', fallback: string) => {
+    if (id === 'wallet') return t('signin.wallet')
+    if (id === 'google') return t('signin.google')
+    if (id === 'discord') return t('signin.discord')
+    if (id === 'apple') return t('signin.apple')
+    return fallback
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center" onClick={dismissSignUp}>
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Create a free account" className="w-full max-w-md rounded-xl bg-gray-900 p-6" onClick={e => e.stopPropagation()}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('trial.sheet.aria')} className="w-full max-w-md rounded-xl bg-gray-900 p-6" onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-4">
           <h2 className="text-lg font-semibold">{titleWithEmphasis(copy.title, copy.emphasis)}</h2>
-          <button type="button" onClick={dismissSignUp} aria-label="Close" className="text-gray-400 hover:text-white">✕</button>
+          <button type="button" onClick={dismissSignUp} aria-label={t('common.close')} className="text-gray-400 hover:text-white">✕</button>
         </div>
         <p className="mt-1 text-sm text-gray-400">{tab === 'signin' ? SIGN_IN_UNLOCKS : copy.unlocks}</p>
 
-        <div className="mt-4 flex gap-2 text-sm" role="tablist" aria-label="Account" onKeyDown={rovingKeys}>
-          {([['create', 'Create account'], ['signin', 'Sign in']] as const).map(([id, label], i) => (
+        <div className="mt-4 flex gap-2 text-sm" role="tablist" aria-label={t('trial.sheet.tabsAria')} onKeyDown={rovingKeys}>
+          {([['create', t('trial.sheet.tabCreate')], ['signin', t('auth.signIn')]] as const).map(([id, label], i) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={rovingTabIndex(tab === id, i, true)} onClick={() => { setTab(id); setError('') }}
               className={`rounded-lg px-3 py-1 ${tab === id ? 'bg-gray-700 text-white' : 'text-gray-400 hover:text-white'}`}>{label}</button>
           ))}
         </div>
 
         <form onSubmit={submit} className="mt-4 space-y-3">
-          {tab === 'create' && <input aria-label="Display name" placeholder="Display name" className={input} value={displayName} onChange={e => setDisplayName(e.target.value)} required />}
-          <input type="email" aria-label="Email" placeholder="Email" className={input} value={email} onChange={e => setEmail(e.target.value)} required />
-          <input type="password" aria-label="Password" placeholder="Password" className={input} value={password} onChange={e => setPassword(e.target.value)} required />
+          {tab === 'create' && <input aria-label={t('settings.displayName')} placeholder={t('settings.displayName')} className={input} value={displayName} onChange={e => setDisplayName(e.target.value)} required />}
+          <input type="email" aria-label={t('signin.email')} placeholder={t('signin.email')} className={input} value={email} onChange={e => setEmail(e.target.value)} required />
+          <input type="password" aria-label={t('signin.password')} placeholder={t('signin.password')} className={input} value={password} onChange={e => setPassword(e.target.value)} required />
           {tab === 'create' && <TermsCheckbox checked={agreed} onChange={setAgreed} />}
           {error && <p className="text-sm text-red-400">{error}</p>}
           <button type="submit" disabled={busy || (tab === 'create' && !agreed)} className="w-full rounded-lg bg-blue-600 py-2 font-medium hover:bg-blue-700 disabled:opacity-50">
-            {busy ? '...' : tab === 'create' ? 'Create account' : 'Sign in'}
+            {busy ? '...' : tab === 'create' ? t('signin.submitRegister') : t('signin.submitLogin')}
           </button>
         </form>
 
@@ -128,7 +138,7 @@ export function SignUpSheet() {
             {buttons.map((b) => (
               <button key={b.id} type="button" disabled={busy}
                 onClick={() => (b.id === 'wallet' ? run(() => loginWithWallet(req.action)) : oauth(b.id))}
-                className={`block w-full rounded-lg py-2 text-center font-medium disabled:opacity-50 ${BUTTON_STYLE[b.id]}`}>{b.label}</button>
+                className={`block w-full rounded-lg py-2 text-center font-medium disabled:opacity-50 ${BUTTON_STYLE[b.id]}`}>{providerLabel(b.id, b.label)}</button>
             ))}
           </div>
         )}

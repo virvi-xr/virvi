@@ -11,9 +11,25 @@ import {
   normalizeLocale,
   resolveLocale,
 } from '@virvixr/shared'
-import { EN_MESSAGES, MESSAGES, translate, type MessageKey } from './messages'
+import {
+  CORE_EN_MESSAGES,
+  CORE_MESSAGES,
+  EN_MESSAGES,
+  EXTENDED_EN_MESSAGES,
+  FULL_PARITY_LOCALES,
+  isLocaleCatalogLoaded,
+  loadLocaleCatalog,
+  translate,
+  type CoreMessageKey,
+  type ExtendedMessageKey,
+  type MessageKey,
+} from './messages'
 
-describe('LIV-28: Multi-language support (9 metaverse languages)', () => {
+function extractPlaceholders(template: string): string[] {
+  return [...new Set([...template.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort()
+}
+
+describe('LIV-28 & LIV-296: Multi-language support and modular Spanish catalog', () => {
   it('supports all 9 required metaverse languages with native names and direction metadata', () => {
     expect(SUPPORTED_LOCALES).toEqual(['en', 'ja', 'es', 'pt-BR', 'ko', 'zh-CN', 'ru', 'fr', 'de'])
     expect(LOCALE_LIST).toHaveLength(9)
@@ -24,19 +40,59 @@ describe('LIV-28: Multi-language support (9 metaverse languages)', () => {
     }
   })
 
-  it('has 100% non-empty translation key parity across all 9 language catalogs', () => {
-    const enKeys = Object.keys(EN_MESSAGES) as MessageKey[]
-    expect(enKeys.length).toBeGreaterThan(40)
+  it('has 100% non-empty core shell parity and placeholder parity across all 9 locales', () => {
+    const coreKeys = Object.keys(CORE_EN_MESSAGES) as CoreMessageKey[]
+    expect(coreKeys.length).toBeGreaterThan(40)
 
     for (const locale of SUPPORTED_LOCALES) {
-      const catalog = MESSAGES[locale]
+      const catalog = CORE_MESSAGES[locale]
       expect(catalog).toBeDefined()
-      expect(Object.keys(catalog).sort()).toEqual([...enKeys].sort())
-      for (const key of enKeys) {
+      expect(Object.keys(catalog).sort()).toEqual([...coreKeys].sort())
+      for (const key of coreKeys) {
         expect(typeof catalog[key]).toBe('string')
         expect(catalog[key].trim().length).toBeGreaterThan(0)
+        expect(extractPlaceholders(catalog[key])).toEqual(extractPlaceholders(CORE_EN_MESSAGES[key]))
       }
     }
+  })
+
+  it('has zero key collisions between core and extended catalogs', () => {
+    const coreSet = new Set(Object.keys(CORE_EN_MESSAGES))
+    for (const key of Object.keys(EXTENDED_EN_MESSAGES)) {
+      expect(coreSet.has(key)).toBe(false)
+    }
+  })
+
+  it('lazily loads extended catalogs and enforces 100% key and placeholder parity for full-parity locales (es)', async () => {
+    const extendedKeys = Object.keys(EXTENDED_EN_MESSAGES) as ExtendedMessageKey[]
+    expect(extendedKeys.length).toBeGreaterThan(50)
+
+    for (const locale of FULL_PARITY_LOCALES) {
+      if (locale === 'en') continue
+      const catalog = await loadLocaleCatalog(locale)
+      expect(isLocaleCatalogLoaded(locale)).toBe(true)
+      expect(Object.keys(catalog).sort()).toEqual([...extendedKeys].sort())
+
+      for (const key of extendedKeys) {
+        const value = catalog[key]
+        expect(typeof value).toBe('string')
+        expect(value!.trim().length).toBeGreaterThan(0)
+        expect(extractPlaceholders(value!)).toEqual(extractPlaceholders(EXTENDED_EN_MESSAGES[key]))
+      }
+    }
+
+    // Verify translate() serves Spanish extended strings once loaded
+    expect(translate('es', 'landing.closing.title')).toBe('¿Listo para construir?')
+    expect(translate('es', 'landing.measure.levelLabel', { n: 2 })).toBe('Nivel 2')
+    expect(translate('es', 'auth.verify.okBody', { email: 'ada@virvi.io' })).toBe(
+      'ada@virvi.io quedó confirmado para tu cuenta de Virvi.',
+    )
+  })
+
+  it('gracefully falls back to English for partial locales on extended keys', () => {
+    const key: MessageKey = 'landing.closing.title'
+    expect(translate('ja', key)).toBe(EN_MESSAGES[key])
+    expect(translate('fr', 'landing.measure.levelLabel', { n: 3 })).toBe('Level 3')
   })
 
   it('normalizes and resolves BCP-47 tags accurately with English fallback', () => {

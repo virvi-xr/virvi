@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
+import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
 import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from '@/lib/oauth'
 
@@ -15,6 +16,7 @@ type Client = { clientId: string; name: string; redirectUris: string[] }
  * registered address, Deny sends it access_denied.
  */
 export default function OAuthAuthorizePage() {
+  const { t } = useI18n()
   const { user, loading, scenePass } = useAuth()
   const api = useApi()
   const router = useRouter()
@@ -41,11 +43,11 @@ export default function OAuthAuthorizePage() {
     fetch(`${API_URL}/api/oauth/clients/${encodeURIComponent(req.value.clientId)}`)
       .then(async (r) => { if (!r.ok) throw new Error('unknown'); return (await r.json()) as Client })
       .then((c) => {
-        if (!c.redirectUris.includes(req.value.redirectUri)) setError("This app's sign-in link sends you somewhere it didn't register, so Virvi won't connect it.")
+        if (!c.redirectUris.includes(req.value.redirectUri)) setError(t('oauth.unregisteredRedirect'))
         else setClient(c)
       })
-      .catch(() => setError("Virvi doesn't know this app. Start connecting again from the app."))
-  }, [req])
+      .catch(() => setError(t('oauth.unknownApp')))
+  }, [req, t])
 
   const loadScenes = () => {
     if (scenes) return
@@ -54,7 +56,7 @@ export default function OAuthAuthorizePage() {
 
   const allow = async () => {
     if (!req?.ok || !client) return
-    if (limit && chosen.length === 0) return setError('Choose at least one scene, or let the app use all of them.')
+    if (limit && chosen.length === 0) return setError(t('oauth.chooseScene'))
     setBusy(true)
     setError(null)
     try {
@@ -62,50 +64,51 @@ export default function OAuthAuthorizePage() {
         clientId: client.clientId, redirectUri: req.value.redirectUri, codeChallenge: req.value.codeChallenge, codeChallengeMethod: 'S256',
         state: req.value.state, access, ...(limit ? { sceneIds: chosen } : {}),
       })
-      if (!isSafeOAuthRedirectUri(redirect)) throw new Error('Refused unsafe redirect URL.')
+      if (!isSafeOAuthRedirectUri(redirect)) throw new Error(t('oauth.unsafeRedirect'))
       window.location.href = redirect
     } catch (err: any) {
-      setError(err?.message ?? "Couldn't connect the app. Try again.")
+      setError(err?.message ?? t('oauth.connectFailed'))
       setBusy(false)
     }
   }
 
-  if (loading || !user || search === null) return <div className="flex h-screen items-center justify-center"><p className="text-gray-400">Loading...</p></div>
+  if (loading || !user || search === null) return <div className="flex h-screen items-center justify-center"><p className="text-gray-400">{t('common.loading')}</p></div>
   const account = !user.trial && !scenePass
 
   return (
     <main className="mx-auto flex min-h-screen max-w-lg items-center px-4 py-10">
       <div className="w-full rounded-xl border border-gray-800 bg-gray-900 p-6">
-        <h1 className="mb-1 text-lg font-semibold text-gray-100">{client ? `Connect ${client.name} to Virvi` : 'Connect an app to Virvi'}</h1>
+        <h1 className="mb-1 text-lg font-semibold text-gray-100">{client ? t('oauth.titleNamed', { name: client.name }) : t('oauth.titleGeneric')}</h1>
         {req && !req.ok && <p role="alert" className="mt-3 text-sm text-red-300">{req.error}</p>}
-        {!account && <p role="alert" className="mt-3 text-sm text-red-300">Sign in with a full Virvi account to connect an app.</p>}
+        {!account && <p role="alert" className="mt-3 text-sm text-red-300">{t('oauth.fullAccountRequired')}</p>}
         {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
         {req?.ok && client && account && (
           <>
             <p className="mb-4 text-sm text-gray-300">
-              {client.name} wants to use your Virvi account ({user.displayName || user.email}) through Virvi&apos;s MCP server, and will send you back to <span className="font-mono text-gray-100">{redirectHost(req.value.redirectUri)}</span>. Only connect apps you trust.
+              {t('oauth.consentIntro', { app: client.name, account: user.displayName || user.email || '' })}{' '}
+              <span className="font-mono text-gray-100">{redirectHost(req.value.redirectUri)}</span>. {t('oauth.onlyTrust')}
             </p>
             <fieldset className="mb-4 space-y-2">
-              <legend className="mb-1 text-sm font-medium text-gray-200">What it can do</legend>
+              <legend className="mb-1 text-sm font-medium text-gray-200">{t('oauth.legend')}</legend>
               <label className="flex items-start gap-2 text-sm text-gray-300">
                 <input type="radio" name="access" checked={access === 'read'} onChange={() => setAccess('read')} className="mt-1" />
-                <span><span className="text-gray-100">Read only:</span> see your scenes, events, media and analytics, and change nothing.</span>
+                <span><span className="text-gray-100">{t('oauth.readOnlyLabel')}</span> {t('oauth.readOnlyDesc')}</span>
               </label>
               <label className="flex items-start gap-2 text-sm text-gray-300">
                 <input type="radio" name="access" checked={access === 'full'} onChange={() => setAccess('full')} className="mt-1" />
-                <span><span className="text-gray-100">Full access:</span> also change scenes, presets, items, schedules and events, as you can. Paying, publishing, raffles and inviting people stay with you in the dashboard.</span>
+                <span><span className="text-gray-100">{t('oauth.fullAccessLabel')}</span> {t('oauth.fullAccessDesc')}</span>
               </label>
             </fieldset>
             <label className="mb-2 flex items-center gap-2 text-sm text-gray-300">
               <input type="checkbox" checked={limit} onChange={(e) => { setLimit(e.target.checked); if (e.target.checked) loadScenes() }} />
-              Only some scenes (it then can&apos;t see anything else)
+              {t('oauth.limitScenes')}
             </label>
             {limit && (
-              scenes === null ? <p className="mb-3 text-xs text-gray-400">Loading your scenes…</p>
-              : scenes.length === 0 ? <p className="mb-3 text-xs text-gray-400">You have no scenes yet.</p>
+              scenes === null ? <p className="mb-3 text-xs text-gray-400">{t('oauth.loadingScenes')}</p>
+              : scenes.length === 0 ? <p className="mb-3 text-xs text-gray-400">{t('oauth.noScenes')}</p>
               : (
                 <fieldset className="mb-3 flex flex-wrap gap-x-4 gap-y-1">
-                  <legend className="sr-only">Scenes the app can use</legend>
+                  <legend className="sr-only">{t('oauth.scenesLegend')}</legend>
                   {scenes.map((s) => (
                     <label key={s.id} className="flex items-center gap-1.5 text-sm text-gray-300">
                       <input type="checkbox" checked={chosen.includes(s.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, s.id] : chosen.filter((x) => x !== s.id))} />
@@ -115,10 +118,10 @@ export default function OAuthAuthorizePage() {
                 </fieldset>
               )
             )}
-            <p className="mb-4 text-xs text-gray-400">The connection lasts 90 days. It shows in Settings → API Keys, with what the app did, and deleting it there cuts the app off.</p>
+            <p className="mb-4 text-xs text-gray-400">{t('oauth.durationNote')}</p>
             <div className="flex gap-3">
-              <button type="button" disabled={busy} onClick={allow} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">Allow</button>
-              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Deny</button>
+              <button type="button" disabled={busy} onClick={allow} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('oauth.allow')}</button>
+              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
             </div>
           </>
         )}

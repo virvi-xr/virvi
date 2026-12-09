@@ -1,8 +1,10 @@
 'use client'
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useState, Suspense } from 'react'
+import { useI18n } from '@/lib/i18n/context'
 
 function InviteHandler() {
+  const { t } = useI18n()
   const searchParams = useSearchParams()
   const token = searchParams.get('token')
   const [status, setStatus] = useState<'loading' | 'accepted' | 'login-required' | 'error'>('loading')
@@ -11,7 +13,7 @@ function InviteHandler() {
   useEffect(() => {
     if (!token) {
       setStatus('error')
-      setError('Invalid or missing invite token.')
+      setError(t('auth.invite.invalidToken'))
       return
     }
 
@@ -53,20 +55,20 @@ function InviteHandler() {
           setStatus('accepted')
         } else {
           const data = await res.json()
-          setError(data.error || 'Failed to accept invite.')
+          setError(data.error || t('auth.invite.failed'))
           setStatus('error')
         }
       })
       .catch(() => {
-        setError('Network error. Please try again.')
+        setError(t('common.networkError'))
         setStatus('error')
       })
-  }, [token])
+  }, [token, t])
 
   if (status === 'loading') {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <p className="text-gray-400">Accepting invite...</p>
+        <p className="text-gray-400">{t('auth.invite.accepting')}</p>
       </div>
     )
   }
@@ -75,13 +77,13 @@ function InviteHandler() {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <div className="w-full max-w-md rounded-xl bg-gray-900 p-8 text-center">
-          <h2 className="mb-4 text-xl font-semibold text-white">Invite accepted</h2>
-          <p className="mb-6 text-gray-400">You have been added to the organization.</p>
+          <h2 className="mb-4 text-xl font-semibold text-white">{t('auth.invite.acceptedTitle')}</h2>
+          <p className="mb-6 text-gray-400">{t('auth.invite.acceptedBody')}</p>
           <a
             href="/scenes"
             className="inline-block rounded-lg bg-blue-600 px-6 py-2 text-white hover:bg-blue-700"
           >
-            Go to dashboard
+            {t('auth.goToDashboard')}
           </a>
         </div>
       </div>
@@ -92,15 +94,15 @@ function InviteHandler() {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <div className="w-full max-w-md rounded-xl bg-gray-900 p-8 text-center">
-          <h2 className="mb-4 text-xl font-semibold text-white">You have been invited</h2>
+          <h2 className="mb-4 text-xl font-semibold text-white">{t('auth.invite.loginTitle')}</h2>
           <p className="mb-6 text-gray-400">
-            Log in or create an account to accept this invite. The invite will be applied automatically after you sign in.
+            {t('auth.invite.loginBody')}
           </p>
           <a
             href="/signin/"
             className="inline-block rounded-lg bg-blue-600 px-6 py-2 text-white hover:bg-blue-700"
           >
-            Go to login
+            {t('auth.goToLogin')}
           </a>
         </div>
       </div>
@@ -110,22 +112,25 @@ function InviteHandler() {
   return (
     <div className="flex min-h-screen items-center justify-center">
       <div className="w-full max-w-md rounded-xl bg-gray-900 p-8 text-center">
-        <p className="mb-4 text-red-400">{error || 'Something went wrong.'}</p>
-        <a href="/signin/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Back to login</a>
+        <p className="mb-4 text-red-400">{error || t('common.somethingWentWrong')}</p>
+        <a href="/signin/" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('auth.backToLogin')}</a>
       </div>
+    </div>
+  )
+}
+
+function InviteFallback() {
+  const { t } = useI18n()
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <p className="text-gray-400">{t('common.loading')}</p>
     </div>
   )
 }
 
 export default function InvitePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center">
-          <p className="text-gray-400">Loading...</p>
-        </div>
-      }
-    >
+    <Suspense fallback={<InviteFallback />}>
       <InviteHandler />
     </Suspense>
   )

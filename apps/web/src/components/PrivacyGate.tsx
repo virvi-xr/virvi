@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import type { PrivacyDecision } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { privacyDecisionError, privacyPromptOpen, setPrivacyStatus, usePrivacyStatus } from '@/lib/privacy'
 import { useDialog } from '@/lib/use-dialog'
 
@@ -12,6 +13,7 @@ import { useDialog } from '@/lib/use-dialog'
  * (offline, an error) never locks the dashboard.
  */
 export function PrivacyGate({ userId, onSignOut }: { userId: string; onSignOut: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const status = usePrivacyStatus(userId, () => api.getPrivacyStatus())
   const [busy, setBusy] = useState<PrivacyDecision | null>(null)
@@ -36,22 +38,22 @@ export function PrivacyGate({ userId, onSignOut }: { userId: string; onSignOut: 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4">
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="privacy-gate-title" className="w-full max-w-md rounded-xl bg-gray-900 p-6">
-        <h2 id="privacy-gate-title" className="text-lg font-semibold text-white">Your privacy at Virvi</h2>
+        <h2 id="privacy-gate-title" className="text-lg font-semibold text-white">{t('privacy.gate.title')}</h2>
         <p className="mt-2 text-sm text-gray-400">
-          Virvi stores your account details and what you build, to run the service (see the{' '}
-          <a href="/privacy/" target="_blank" rel="noopener" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Privacy Policy</a>).
-          With your OK, Virvi also records errors in your browser and the pages you visited just before them, to fix bugs faster.
+          {t('privacy.gate.bodyBeforeLink')}{' '}
+          <a href="/privacy/" target="_blank" rel="noopener" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('terms.privacyLink')}</a>
+          {t('privacy.gate.bodyAfterLink')}
         </p>
         {error && <p className="mt-3 text-sm text-red-400" role="alert">{error}</p>}
         <div className="mt-5 flex items-center justify-end gap-3">
-          <button type="button" onClick={onSignOut} className="mr-auto text-sm text-gray-400 hover:text-white">Sign out</button>
+          <button type="button" onClick={onSignOut} className="mr-auto text-sm text-gray-400 hover:text-white">{t('auth.signOut')}</button>
           <button type="button" onClick={() => decide('decline')} disabled={!!busy}
             className="rounded-lg border border-gray-700 px-4 py-2 text-sm font-medium text-gray-200 hover:border-gray-500 disabled:opacity-50">
-            {busy === 'decline' ? '...' : 'Decline'}
+            {busy === 'decline' ? '...' : t('privacy.gate.decline')}
           </button>
           <button type="button" onClick={() => decide('accept')} disabled={!!busy}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-            {busy === 'accept' ? '...' : 'Accept'}
+            {busy === 'accept' ? '...' : t('privacy.gate.accept')}
           </button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
 import { submitAdvertiserLead } from '@/lib/advertiser-leads'
+import { useI18n } from '@/lib/i18n/context'
 import { siteLinks } from '@/lib/site'
 import { useDialog } from '@/lib/use-dialog'
 
@@ -10,6 +11,7 @@ const inputClass = 'w-full rounded-lg bg-gray-800 px-4 py-2 text-white outline-n
 
 /** Advertiser early-access sign-up, shown as a modal from "Advertise with Virvi". */
 export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
   const [form, setForm] = useState(EMPTY)
   const [consent, setConsent] = useState(false)
   const [error, setError] = useState('')
@@ -27,7 +29,7 @@ export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!consent) {
-      setError('Please tick the box so we can email you about advertising on Virvi.')
+      setError(t('earlyAccess.consentRequired'))
       return
     }
     setError('')
@@ -55,38 +57,38 @@ export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () 
         className="relative corner-notch max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-blue-700 bg-gray-900 p-6 sm:p-8"
         onClick={(e) => e.stopPropagation()}
       >
-        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-4 top-4 text-gray-500 hover:text-white">✕</button>
-        <p className="mb-2 text-sm font-medium text-blue-300">Early access</p>
-        <h2 id="early-access-title" className="mb-2 text-2xl font-bold">Advertise with Virvi</h2>
+        <button type="button" onClick={onClose} aria-label={t('common.close')} className="absolute right-4 top-4 text-gray-500 hover:text-white">✕</button>
+        <p className="mb-2 text-sm font-medium text-blue-300">{t('earlyAccess.eyebrow')}</p>
+        <h2 id="early-access-title" className="mb-2 text-2xl font-bold">{t('earlyAccess.title')}</h2>
         {done ? (
           <>
-            <p className="mb-6 text-gray-300">Thanks — we'll be in touch soon.</p>
-            <button type="button" onClick={onClose} className="rounded-lg border border-gray-700 px-4 py-2 font-medium hover:bg-gray-800">Close</button>
+            <p className="mb-6 text-gray-300">{t('earlyAccess.done')}</p>
+            <button type="button" onClick={onClose} className="rounded-lg border border-gray-700 px-4 py-2 font-medium hover:bg-gray-800">{t('common.close')}</button>
           </>
         ) : (
           <>
-            <p className="mb-6 text-sm text-gray-400">Tell us what you'd like to advertise. We'll set up your first campaign with you.</p>
+            <p className="mb-6 text-sm text-gray-400">{t('earlyAccess.intro')}</p>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label htmlFor="ea-email" className="mb-1 block text-sm text-gray-400">Email</label>
+                <label htmlFor="ea-email" className="mb-1 block text-sm text-gray-400">{t('earlyAccess.email')}</label>
                 <input id="ea-email" data-autofocus type="email" required value={form.email} onChange={set('email')} className={inputClass} />
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="ea-name" className="mb-1 block text-sm text-gray-400">Name</label>
+                  <label htmlFor="ea-name" className="mb-1 block text-sm text-gray-400">{t('earlyAccess.name')}</label>
                   <input id="ea-name" type="text" maxLength={200} value={form.name} onChange={set('name')} className={inputClass} />
                 </div>
                 <div>
-                  <label htmlFor="ea-company" className="mb-1 block text-sm text-gray-400">Company or project</label>
+                  <label htmlFor="ea-company" className="mb-1 block text-sm text-gray-400">{t('earlyAccess.company')}</label>
                   <input id="ea-company" type="text" maxLength={200} value={form.company} onChange={set('company')} className={inputClass} />
                 </div>
               </div>
               <div>
-                <label htmlFor="ea-website" className="mb-1 block text-sm text-gray-400">Website</label>
-                <input id="ea-website" type="text" inputMode="url" maxLength={200} placeholder="brand.com" value={form.website} onChange={set('website')} className={inputClass} />
+                <label htmlFor="ea-website" className="mb-1 block text-sm text-gray-400">{t('earlyAccess.website')}</label>
+                <input id="ea-website" type="text" inputMode="url" maxLength={200} placeholder={t('earlyAccess.websitePlaceholder')} value={form.website} onChange={set('website')} className={inputClass} />
               </div>
               <div>
-                <label htmlFor="ea-message" className="mb-1 block text-sm text-gray-400">What would you like to advertise?</label>
+                <label htmlFor="ea-message" className="mb-1 block text-sm text-gray-400">{t('earlyAccess.message')}</label>
                 <textarea id="ea-message" rows={3} maxLength={2000} value={form.message} onChange={set('message')} className={inputClass} />
               </div>
               {/* Honeypot: hidden from people, filled by bots */}
@@ -110,13 +112,13 @@ export function EarlyAccessForm({ open, onClose }: { open: boolean; onClose: () 
                   className="mt-0.5 h-4 w-4 rounded border-gray-600 bg-gray-800 accent-blue-500"
                 />
                 <span>
-                  I agree that Virvi may email me about advertising early access. We&apos;ll only use this to contact you about your inquiry.
-                  {privacy && <> <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">Privacy</a></>}
+                  {t('earlyAccess.consent')}
+                  {privacy && <> <a href={privacy} target="_blank" rel="noopener noreferrer" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('landing.privacy')}</a></>}
                 </span>
               </label>
               {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
               <button type="submit" disabled={submitting || !consent} className="clip-corner w-full bg-accent py-3 font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">
-                {submitting ? 'Sending…' : 'Request early access'}
+                {submitting ? t('common.sending') : t('earlyAccess.submit')}
               </button>
             </form>
           </>

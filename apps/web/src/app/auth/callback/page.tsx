@@ -6,9 +6,11 @@ import { noteMovedHeadsets, takeTrialHandover } from '@/lib/trial'
 import { tokenUserId } from '@/lib/session'
 import { adoptDraft } from '@/lib/wizard/draft'
 import { callbackBackToLogin, callbackErrorMessage, takeOAuthState } from '@/lib/auth-callback'
+import { useI18n } from '@/lib/i18n/context'
 import { useEffect, useState, Suspense } from 'react'
 
 function CallbackHandler() {
+  const { t } = useI18n()
   const searchParams = useSearchParams()
   const [error, setError] = useState<string | null>(null)
   const [backHref, setBackHref] = useState('/signin/')
@@ -85,7 +87,7 @@ function CallbackHandler() {
         <div className="w-full max-w-md rounded-xl bg-gray-900 p-8 text-center">
           <p className="mb-4 text-red-400">{error}</p>
           <a href={backHref} className="text-blue-400 underline underline-offset-2 hover:text-blue-300">
-            Back to login
+            {t('auth.backToLogin')}
           </a>
         </div>
       </div>
@@ -94,20 +96,23 @@ function CallbackHandler() {
 
   return (
     <div className="flex min-h-screen items-center justify-center">
-      <p className="text-gray-400">Signing you in...</p>
+      <p className="text-gray-400">{t('auth.signingIn')}</p>
+    </div>
+  )
+}
+
+function CallbackFallback() {
+  const { t } = useI18n()
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <p className="text-gray-400">{t('auth.signingIn')}</p>
     </div>
   )
 }
 
 export default function AuthCallbackPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center">
-          <p className="text-gray-400">Signing you in...</p>
-        </div>
-      }
-    >
+    <Suspense fallback={<CallbackFallback />}>
       <CallbackHandler />
     </Suspense>
   )
