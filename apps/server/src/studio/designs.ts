@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import type { StudioVertexSelection } from '@virvixr/shared'
+import type { StudioVertexEdit, StudioVertexSelection } from '@virvixr/shared'
 import { listUploads, publicUpload, uploadPaths } from './uploads.js'
 import { db } from '../db/connection.js'
 import { studioDesigns, studioFinalizeCredits, studioJobs, studioPayments, studioMessages, studioPieces, studioRenders, studioRevisions, users } from '../db/schema.js'
@@ -634,6 +634,81 @@ export async function queuePrompt(
   if (!input.byAdminId && !trialPrompt) inBackground(checkStudioPromptMeterNotice(senderId, now))
   // Support stepped in with a prompt: the design's help request (if one is open) is answered
   if (input.byAdminId) await resolveHelp({ designId: design.id }, input.byAdminId, now)
+  return { ok: true, jobId }
+}
+
+export const EDIT_LIMITS = { timeoutSec: 300, maxTurns: 0, costCeilingUsd: 0 }
+
+/**
+ * Queues a free manual vertex edit job (LIV-179 Phase 2, wearables only).
+ * Stored as `studioJobs.type = 'prompt'` with `counted: false` and `payload.type = 'edit'` so the database's
+ * one-open-prompt unique index guarantees mutual exclusion with agent prompts and concurrent collaborators,
+ * while applying the result creates a normal revision with renders, checks, ratings, and finalize flow.
+ */
+export async function queueVertexEdit(
+  design: Design,
+  input: { vertexEdit: StudioVertexEdit; senderId: string; byAdminId?: string },
+  now: Date,
+): Promise<{ ok: true; jobId: string } | ({ ok: false } & Refusal)> {
+  let jobId: string
+  let senderName: string | null = null
+  const { vertexEdit, senderId } = input
+  const support = input.byAdminId ?? null
+  try {
+    jobId = await db.transaction(async (tx) => {
+      const [d] = await tx.select().from(studioDesigns).where(eq(studioDesigns.id, design.id)).for('update')
+      if (d.archivedAt) throw new Refused({ status: 409, body: { error: 'archived', code: 'archived' } })
+      if (d.kind !== 'wearable') {
+        throw new Refused({ status: 400, body: { error: 'manual vertex edits are only supported on wearable designs', code: 'invalid_vertex_edit' } })
+      }
+      const [open] = await tx.select({ id: studioJobs.id }).from(studioJobs)
+        .where(and(eq(studioJobs.designId, d.id), eq(studioJobs.type, 'prompt'), inArray(studioJobs.status, ['queued', 'taken'])))
+      if (open) throw new Refused({ status: 409, body: { error: 'busy', code: 'busy' } })
+
+      const [piece] = await tx.select({ id: studioPieces.id, latestRevisionId: studioPieces.latestRevisionId })
+        .from(studioPieces)
+        .where(and(eq(studioPieces.designId, d.id), eq(studioPieces.category, vertexEdit.category)))
+      if (!piece?.latestRevisionId) {
+        throw new Refused({ status: 404, body: { error: 'piece_not_found', code: 'piece_not_found' } })
+      }
+
+      if (!support) {
+        const [u] = await tx.select({ displayName: users.displayName }).from(users).where(eq(users.id, senderId))
+        senderName = u?.displayName ?? null
+      }
+
+      const text = `Manual vertex edit on ${vertexEdit.category} (${vertexEdit.bodyShape}): ${vertexEdit.deltas.length} ${vertexEdit.deltas.length === 1 ? 'vertex' : 'vertices'}`
+      await tx.insert(studioMessages).values({ designId: d.id, role: 'user', text, userId: senderId, byAdminId: support })
+
+      const [job] = await tx.insert(studioJobs).values({
+        designId: d.id,
+        type: 'prompt',
+        payload: {
+          type: 'edit',
+          kind: 'wearable',
+          agent: null,
+          model: null,
+          prompt: null,
+          selectedSlots: null,
+          limits: EDIT_LIMITS,
+          render: null,
+          vertexEdit,
+        },
+        counted: false,
+        userId: senderId,
+        byAdminId: support,
+      }).returning({ id: studioJobs.id })
+
+      await tx.update(studioDesigns).set({ status: 'building', lastJobAt: now }).where(eq(studioDesigns.id, d.id))
+      return job.id
+    })
+  } catch (err) {
+    if (err instanceof Refused) return { ok: false, ...err.r }
+    if ((err as { code?: string }).code === '23505') return { ok: false, status: 409, body: { error: 'busy', code: 'busy' } }
+    throw err
+  }
+  await publishStudio(design.id, { type: 'job', jobId, status: 'queued', senderName })
+  await startWorker(design.id, jobId, now)
   return { ok: true, jobId }
 }
 

@@ -630,6 +630,7 @@ const CASES: Case[] = [
   { route: 'PATCH /api/studio/designs/:id', url: (f) => `/api/studio/designs/${f.design.id}`, body: () => ({ name: 'pwned', archived: true }) },
   { route: 'PUT /api/studio/designs/:id/wall', url: (f) => `/api/studio/designs/${f.design.id}/wall`, body: () => ({ shown: true }) },
   { route: 'POST /api/studio/designs/:id/prompts', url: (f) => `/api/studio/designs/${f.design.id}/prompts`, body: () => ({ text: 'pwned', ideaId: 'bucket-hat-palm' }) },
+  { route: 'POST /api/studio/designs/:id/vertex-edits', url: (f) => `/api/studio/designs/${f.design.id}/vertex-edits`, body: () => ({ category: 'hat', bodyShape: 'male', object: 'Cap', deltas: [{ index: 0, delta: [0, 0.01, 0] }] }) },
   { route: 'POST /api/studio/designs/:id/help', url: (f) => `/api/studio/designs/${f.design.id}/help`, body: () => ({ text: 'pwned' }) },
   { route: 'POST /api/studio/designs/:id/support-notes', url: (f) => `/api/studio/designs/${f.design.id}/support-notes`, body: () => ({ text: 'pwned' }) },
   { route: 'POST /api/studio/designs/:id/team-messages', url: (f) => `/api/studio/designs/${f.design.id}/team-messages`, body: () => ({ text: 'pwned' }) },

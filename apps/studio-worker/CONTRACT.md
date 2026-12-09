@@ -98,9 +98,10 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
 }
 ```
 
-- `type`: `"prompt"` runs the agent; `"render"` renders a view of the current pieces; `"finalize"` builds the
-  package of a paid revision of each listed piece, from that revision's own files (read with `inputs`, never the
-  workspace), and saves no workspace.
+- `type`: `"prompt"` runs the agent; `"edit"` applies a free manual vertex edit (`vertexEdit`) to a wearable piece's
+  GLB in rest pose, checks, renders, and saves a normal revision (no agent runs, `costUsd: 0`); `"render"` renders a
+  view of the current pieces; `"finalize"` builds the package of a paid revision of each listed piece, from that
+  revision's own files (read with `inputs`, never the workspace), and saves no workspace.
 - `kind`: `"wearable"` or `"emote"`.
 - `agent`: `"claude"`, `"codex"` or `"grok"`; `model`: the model id the agent runs (`claude-opus-5-5`, `gpt-6.1-sol`,
   `grok-4.7`). Both are null on a render or finalize job.
@@ -164,6 +165,11 @@ second, the camera still, at most 72 frames (a longer emote's `fps` is lower), a
   [contract paths]}]}`. `files` are the paid revision's files (its GLBs, `piece.json` and checker report). Virvi may add
   fields of its own (such as `sourceJobId`); the worker ignores them. `limits` is `{"timeoutSec": 1800, "maxTurns": 0,
   "costCeilingUsd": 0}`: no agent runs.
+- `vertexEdit`, on an edit job (`"type": "edit"`, wearables only, LIV-179 Phase 2): `{"category": str, "bodyShape":
+  "male"|"female", "revision"?: int, "object": str, "mirrorX"?: bool, "deltas": [{"index": int, "delta": [dx, dy, dz]}]}`.
+  Applies the vertex displacements in rest pose directly to the piece's GLB (preserving all original textures, UVs,
+  materials, skins, and weights while keeping seam/hard-normal split copies aligned), runs the wearable checker,
+  renders, uploads the new revision + clay preview, and saves the workspace with `costUsd: 0`. No agent runs.
 
 Switching agent between prompts is allowed: the new agent is given the conversation it missed.
 

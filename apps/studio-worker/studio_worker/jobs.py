@@ -32,6 +32,7 @@ from .instructions import closing, uploads_text
 from .pieces import Piece, UnsafeFile, collect, glbs_by_shape, glbs_exported, glbs_outside, new_hashes, read_declined, read_regular, read_switch
 from .preview_mesh import PreviewMeshError, build_clay_preview_glb
 from .selection import write_selection
+from .vertex_edit import VertexEditError, apply_vertex_deltas_to_glb, sanitize_vertex_edit
 from .workspace import load_state, pack, prompt_with_context, save_state, state_dir, unpack
 
 SOUND_TYPES = {'.mp3': 'audio/mpeg', '.ogg': 'audio/ogg'}
@@ -65,6 +66,8 @@ def run_job(job: dict, client: Api, design: Path, render_fn: Callable = renderer
     try:
         if job.get('type') == 'render':
             _render_job(job, client, Path(design), render_fn, result)
+        elif job.get('type') == 'edit':
+            _edit_job(job, client, Path(design), render_fn, result)
         elif job.get('type') == 'finalize':
             with tempfile.TemporaryDirectory(prefix='studio-final-') as stage:
                 finalize_job(job, client, render_fn, tools or Tools.real(), result, Path(stage))
@@ -376,6 +379,121 @@ def _clipping_text(design, kind, agent, fix) -> str:
     return (f"\nFrames of the clipping are in review/clipping/{fix['emote']}/: {opener} before you change anything, "
             f"and after your fix run studio-preview {folders} --emote {fix['emote']} --body {fix['bodyShape']} "
             f"--outfit {fix['outfit']} and open those frames to check it.")
+
+
+def _edit_job(job, client, design, render_fn, result):
+    """Applies a free manual vertex edit (LIV-179 Phase 2) directly to a wearable piece's GLB in rest pose,
+    runs the wearable checker, renders views, uploads piece + clay preview, and saves the workspace."""
+    job_id = job['jobId']
+    kind = job.get('kind', 'wearable')
+    if kind != 'wearable':
+        result['error'] = 'manual vertex edits are only supported on wearable designs'
+        return
+    edit = sanitize_vertex_edit(job.get('vertexEdit'))
+    if not edit:
+        result['error'] = 'invalid vertexEdit payload'
+        return
+    category, body_shape = edit['category'], edit['bodyShape']
+    piece_dir = design / 'out' / category
+    if os.path.islink(design / 'out') or os.path.islink(piece_dir) or not piece_dir.is_dir():
+        result['error'] = f'no piece folder out/{category}/'
+        return
+    glbs = sorted(g for g in piece_dir.iterdir() if g.suffix.lower() == '.glb' and not g.is_symlink())
+    if not glbs:
+        result['error'] = f'no GLB in out/{category}/'
+        return
+    exact = next((g for g in glbs if g.name.lower().endswith(f'_{body_shape}.glb')), None)
+    unisex = next((g for g in glbs if not re.search(r'_(male|female)\.glb$', g.name, re.I)), None)
+    target_glb = exact or unisex
+    if target_glb is None:
+        result['error'] = f'no {body_shape} GLB in out/{category}/'
+        return
+
+    _phase(client, job_id, 'building')
+    _send(client, job_id, {'type': 'progress', 'text': f'Applying manual vertex edit to {category} ({body_shape})...'})
+    state_path = state_dir(design)
+    state = load_state(state_path)
+    saved = copy.deepcopy(state)
+    original_glb = target_glb.read_bytes()
+    piece_json_path = piece_dir / 'piece.json'
+    original_piece_json = piece_json_path.read_bytes() if piece_json_path.is_file() and not piece_json_path.is_symlink() else None
+    try:
+        updated_glb, moved = apply_vertex_deltas_to_glb(original_glb, edit['deltas'], target_object=edit['object'])
+    except VertexEditError as e:
+        result['error'] = f'vertex edit failed: {e}'
+        return
+
+    target_glb.write_bytes(updated_glb)
+    if original_piece_json is not None:
+        try:
+            meta = json.loads(original_piece_json.decode('utf-8'))
+            if isinstance(meta, dict):
+                meta['changeKind'] = 'design'
+                piece_json_path.write_text(json.dumps(meta, indent=2))
+        except Exception:
+            pass
+
+    _phase(client, job_id, 'checking')
+    with tempfile.TemporaryDirectory(prefix='studio-stage-') as stage:
+        pieces, _, error = collect(design, 'wearable', state.hashes, stage=Path(stage))
+        changed = [p for p in pieces if p.changed]
+        if error or not changed:
+            target_glb.write_bytes(original_glb)
+            if original_piece_json is not None:
+                piece_json_path.write_bytes(original_piece_json)
+            result['error'] = error or 'manual vertex edit produced no change'
+            return
+
+        _phase(client, job_id, 'rendering')
+        renders, fps, render_errors, uploaded = {}, {}, [], set()
+        for p in changed:
+            counts, rates, problem = {}, {}, None
+            for view in _prompt_views('wearable', p):
+                count, rate, problem = _render_and_upload(client, job_id, p, view, render_fn)
+                if problem and view['mode'] == 'orbit':
+                    print(f'[worker] {p.category}: Inspect ring not rendered: {problem[-300:]}', file=sys.stderr)
+                    problem = None
+                    continue
+                if problem:
+                    break
+                counts.update(count)
+                rates.update(rate)
+            if problem:
+                render_errors.append(f'{p.category}: {problem}')
+                continue
+            _upload_piece(client, job_id, p)
+            renders[p.category] = counts
+            fps[p.category] = rates
+            uploaded.add(p.category)
+
+        if render_errors or not uploaded:
+            target_glb.write_bytes(original_glb)
+            if original_piece_json is not None:
+                piece_json_path.write_bytes(original_piece_json)
+            result['error'] = '; '.join(render_errors) or 'render failed after manual edit'
+            return
+
+        _phase(client, job_id, 'saving')
+        reply = f'Applied manual vertex edit to {category} ({moved} vertices updated).'
+        state.messages += [{'role': 'agent', 'agent': 'studio', 'text': reply}]
+        state.hashes.update({c: h for c, h in new_hashes(pieces).items() if c in uploaded})
+        save_state(state_path, state)
+        try:
+            client.put_workspace(pack(design, state_path))
+        except ApiError as e:
+            save_state(state_path, saved)
+            target_glb.write_bytes(original_glb)
+            if original_piece_json is not None:
+                piece_json_path.write_bytes(original_piece_json)
+            result.update(outcome='error', error=f'workspace save failed: {e}')
+            return
+
+        result.update(
+            outcome='ok',
+            costUsd=0.0,
+            reply=reply,
+            pieces=[_piece_result(p, renders.get(p.category), p.category in uploaded, fps.get(p.category)) for p in pieces],
+        )
 
 
 def _render_job(job, client, design, render_fn, result):

@@ -311,3 +311,267 @@ export function computeSelectionGeometry(
 
   return { bounds, centroid, ...(normal ? { normal } : {}) };
 }
+
+// ── Phase 2: Manual vertex edits (move / rotate / scale, soft falloff, mirror symmetry) ──
+
+export const STUDIO_VERTEX_EDIT_MAX_DELTAS = 50_000;
+export const STUDIO_VERTEX_EDIT_MAX_DELTA_METERS = 5.0;
+
+export type StudioTransformMode = 'translate' | 'rotate' | 'scale';
+
+export interface StudioVertexDelta {
+  index: number;
+  delta: StudioVec3;
+}
+
+export interface StudioVertexEdit {
+  category: StudioSelectionWearableCategory;
+  bodyShape: StudioSelectionBodyShape;
+  revision?: number;
+  object: string;
+  mirrorX?: boolean;
+  deltas: StudioVertexDelta[];
+}
+
+export type StudioVertexEditValidationResult =
+  | { ok: true; value: StudioVertexEdit }
+  | { ok: false; error: string };
+
+/**
+ * Validates and normalizes a manual vertex edit payload (LIV-179 Phase 2).
+ * Rejects duplicate indices, out-of-range coordinates, or empty/zero-only edits.
+ */
+export function validateStudioVertexEdit(raw: unknown): StudioVertexEditValidationResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'vertex edit must be an object' };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.category !== 'string' || !STUDIO_SELECTION_CATEGORY_RE.test(obj.category) || !WEARABLE_CATEGORY_SET.has(obj.category)) {
+    return { ok: false, error: 'category must be a wearable category' };
+  }
+  if (obj.bodyShape !== 'male' && obj.bodyShape !== 'female') {
+    return { ok: false, error: 'bodyShape must be male or female' };
+  }
+  let revision: number | undefined;
+  if (obj.revision !== undefined && obj.revision !== null) {
+    if (typeof obj.revision !== 'number' || !Number.isInteger(obj.revision) || obj.revision < 1 || obj.revision > 100_000) {
+      return { ok: false, error: 'revision must be a positive integer' };
+    }
+    revision = obj.revision;
+  }
+  if (typeof obj.object !== 'string' || !STUDIO_SELECTION_OBJECT_RE.test(obj.object)) {
+    return { ok: false, error: 'object must be a valid mesh object name (1-80 safe characters)' };
+  }
+  let mirrorX: boolean | undefined;
+  if (obj.mirrorX !== undefined && obj.mirrorX !== null) {
+    if (typeof obj.mirrorX !== 'boolean') {
+      return { ok: false, error: 'mirrorX must be a boolean' };
+    }
+    mirrorX = obj.mirrorX;
+  }
+  if (!Array.isArray(obj.deltas) || obj.deltas.length === 0) {
+    return { ok: false, error: 'deltas must be a non-empty array' };
+  }
+  if (obj.deltas.length > STUDIO_VERTEX_EDIT_MAX_DELTAS) {
+    return { ok: false, error: `deltas must contain at most ${STUDIO_VERTEX_EDIT_MAX_DELTAS} vertex changes` };
+  }
+
+  const seen = new Set<number>();
+  const cleaned: StudioVertexDelta[] = [];
+  for (let i = 0; i < obj.deltas.length; i++) {
+    const entry = obj.deltas[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { ok: false, error: `deltas[${i}] must be an object` };
+    }
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.index !== 'number' || !Number.isInteger(rec.index) || rec.index < 0 || rec.index > STUDIO_SELECTION_MAX_VERTEX_INDEX) {
+      return { ok: false, error: `deltas[${i}].index must be a non-negative integer` };
+    }
+    if (seen.has(rec.index)) {
+      return { ok: false, error: `duplicate vertex index ${rec.index} in deltas` };
+    }
+    seen.add(rec.index);
+
+    const delta = parseVec3(rec.delta, `deltas[${i}].delta`, STUDIO_VERTEX_EDIT_MAX_DELTA_METERS);
+    if (typeof delta === 'string') return { ok: false, error: delta };
+    if (Math.hypot(delta[0], delta[1], delta[2]) >= 1e-6) {
+      cleaned.push({ index: rec.index, delta });
+    }
+  }
+
+  if (cleaned.length === 0) {
+    return { ok: false, error: 'deltas must move at least one vertex' };
+  }
+
+  cleaned.sort((a, b) => a.index - b.index);
+  return {
+    ok: true,
+    value: {
+      category: obj.category as StudioSelectionWearableCategory,
+      bodyShape: obj.bodyShape,
+      object: obj.object,
+      deltas: cleaned,
+      ...(revision !== undefined ? { revision } : {}),
+      ...(mirrorX !== undefined ? { mirrorX } : {}),
+    },
+  };
+}
+
+/** Smooth cosine proportional-editing falloff weight in [0, 1]. */
+export function smoothFalloffWeight(distance: number, radius: number): number {
+  if (!(radius > 0)) return distance <= 0 ? 1 : 0;
+  if (distance <= 0) return 1;
+  if (distance >= radius) return 0;
+  return 0.5 * (1 + Math.cos((Math.PI * distance) / radius));
+}
+
+function rotateVec3EulerXYZ(v: StudioVec3, euler: StudioVec3): StudioVec3 {
+  const [rx, ry, rz] = euler;
+  // Rotate around X
+  let y1 = v[1] * Math.cos(rx) - v[2] * Math.sin(rx);
+  let z1 = v[1] * Math.sin(rx) + v[2] * Math.cos(rx);
+  let x1 = v[0];
+  // Rotate around Y
+  const x2 = x1 * Math.cos(ry) + z1 * Math.sin(ry);
+  const z2 = -x1 * Math.sin(ry) + z1 * Math.cos(ry);
+  const y2 = y1;
+  // Rotate around Z
+  const x3 = x2 * Math.cos(rz) - y2 * Math.sin(rz);
+  const y3 = x2 * Math.sin(rz) + y2 * Math.cos(rz);
+  return [x3, y3, z2];
+}
+
+/**
+ * Computes per-Blender-vertex displacement deltas for a translate/rotate/scale gizmo
+ * transform with optional smooth proportional falloff and X-axis mirror symmetry.
+ */
+export function computeSoftTransformDeltas(params: {
+  positions: ArrayLike<number>;
+  blenderIndexAttr: ArrayLike<number>;
+  selectedBlenderIndices: ReadonlySet<number>;
+  pivot: StudioVec3;
+  mode: StudioTransformMode;
+  translation?: StudioVec3;
+  rotationEuler?: StudioVec3;
+  scale?: StudioVec3;
+  falloffRadius?: number;
+  mirrorX?: boolean;
+  mirrorTolerance?: number;
+}): StudioVertexDelta[] {
+  const {
+    positions,
+    blenderIndexAttr,
+    selectedBlenderIndices,
+    pivot,
+    mode,
+    translation = [0, 0, 0],
+    rotationEuler = [0, 0, 0],
+    scale = [1, 1, 1],
+    falloffRadius = 0,
+    mirrorX = false,
+    mirrorTolerance = 0.015,
+  } = params;
+
+  if (selectedBlenderIndices.size === 0) return [];
+  const count = Math.min(Math.floor(positions.length / 3), blenderIndexAttr.length);
+  if (count <= 0) return [];
+
+  // Deduplicate to one canonical position per Blender vertex index
+  const uniqueVerts = new Map<number, StudioVec3>();
+  for (let i = 0; i < count; i++) {
+    const raw = blenderIndexAttr[i];
+    if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+    const bIdx = Math.round(raw);
+    if (bIdx < 0 || uniqueVerts.has(bIdx)) continue;
+    uniqueVerts.set(bIdx, [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]]);
+  }
+
+  const selectedCoords: StudioVec3[] = [];
+  for (const idx of selectedBlenderIndices) {
+    const pos = uniqueVerts.get(idx);
+    if (pos) selectedCoords.push(pos);
+  }
+  if (selectedCoords.length === 0) return [];
+
+  const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+  const deltaFor = (pos: StudioVec3, weight: number): StudioVec3 => {
+    const rel: StudioVec3 = [pos[0] - pivot[0], pos[1] - pivot[1], pos[2] - pivot[2]];
+    let targetRel: StudioVec3 = rel;
+    if (mode === 'translate') {
+      targetRel = [rel[0] + translation[0], rel[1] + translation[1], rel[2] + translation[2]];
+    } else if (mode === 'rotate') {
+      targetRel = rotateVec3EulerXYZ(rel, rotationEuler);
+    } else if (mode === 'scale') {
+      targetRel = [rel[0] * scale[0], rel[1] * scale[1], rel[2] * scale[2]];
+    }
+    return [
+      round6((targetRel[0] - rel[0]) * weight),
+      round6((targetRel[1] - rel[1]) * weight),
+      round6((targetRel[2] - rel[2]) * weight),
+    ];
+  };
+
+  const outMap = new Map<number, StudioVec3>();
+  const rSq = falloffRadius > 0 ? falloffRadius * falloffRadius : 0;
+
+  for (const [bIdx, pos] of uniqueVerts) {
+    let weight = 0;
+    if (selectedBlenderIndices.has(bIdx)) {
+      weight = 1;
+    } else if (falloffRadius > 0) {
+      let minDistSq = rSq;
+      for (let j = 0; j < selectedCoords.length; j++) {
+        const sc = selectedCoords[j];
+        const dx = pos[0] - sc[0];
+        const dy = pos[1] - sc[1];
+        const dz = pos[2] - sc[2];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < minDistSq) minDistSq = d2;
+      }
+      if (minDistSq < rSq) {
+        weight = smoothFalloffWeight(Math.sqrt(minDistSq), falloffRadius);
+      }
+    }
+    if (weight <= 0) continue;
+    const d = deltaFor(pos, weight);
+    if (Math.hypot(d[0], d[1], d[2]) >= 1e-6) {
+      outMap.set(bIdx, d);
+    }
+  }
+
+  // Optional X-axis mirror symmetry: mirror deltas onto opposing (-x, y, z) vertices not already directly edited
+  if (mirrorX && outMap.size > 0) {
+    const tolSq = mirrorTolerance * mirrorTolerance;
+    const directEntries = Array.from(outMap.entries());
+    for (const [srcIdx, srcDelta] of directEntries) {
+      const srcPos = uniqueVerts.get(srcIdx);
+      if (!srcPos) continue;
+      // Skip centerline vertices sitting on X = 0
+      if (Math.abs(srcPos[0]) < mirrorTolerance * 0.5) continue;
+      const targetX = -srcPos[0];
+      const targetY = srcPos[1];
+      const targetZ = srcPos[2];
+      let bestIdx = -1;
+      let bestDistSq = tolSq;
+      for (const [candIdx, candPos] of uniqueVerts) {
+        if (candIdx === srcIdx || outMap.has(candIdx)) continue;
+        const dx = candPos[0] - targetX;
+        const dy = candPos[1] - targetY;
+        const dz = candPos[2] - targetZ;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= bestDistSq) {
+          bestDistSq = d2;
+          bestIdx = candIdx;
+        }
+      }
+      if (bestIdx >= 0) {
+        outMap.set(bestIdx, [round6(-srcDelta[0]), srcDelta[1], srcDelta[2]]);
+      }
+    }
+  }
+
+  return Array.from(outMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, delta]) => ({ index, delta }));
+}
