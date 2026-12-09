@@ -7,23 +7,25 @@ import { useApi } from '@/lib/api'
 import { signupsCsv } from '@/lib/summit'
 import { PageHeader, PrimaryButton, Skeleton } from '@/components/ui'
 import { AdminSummit } from '@/components/summit/AdminSummit'
+import { useI18n } from '@/lib/i18n/context'
 
 /** Admin: Virvi Launch Summit sign-ups from virvi.io/summit, with in-person confirmations and a CSV export. */
 export default function AdminSummitPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [data, setData] = useState<AdminSummitSignups | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
-  const load = () => api.getAdminSummitSignups().then(setData, (e) => setError(e?.message ?? 'Something went wrong'))
+  const load = () => api.getAdminSummitSignups().then(setData, (e) => setError(e?.message ?? t('admin.somethingWrong')))
 
   useEffect(() => {
     if (user?.role !== 'admin') return
     load()
   }, [user?.role])
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   const decide = async (id: string, status: SummitInPersonStatus) => {
     setError(null)
@@ -32,7 +34,7 @@ export default function AdminSummitPage() {
       await api.setAdminSummitInPerson(id, status)
       await load() // the totals change too
     } catch (e: any) {
-      setError(e?.message ?? 'Something went wrong')
+      setError(e?.message ?? t('admin.somethingWrong'))
     } finally {
       setBusyId(null)
     }
@@ -51,11 +53,11 @@ export default function AdminSummitPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['System', { label: 'Admin', href: '/admin' }, 'Summit']}
-        title="Summit sign-ups"
+        crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkSummit')]}
+        title={t('admin.summitTitle')}
         count={data ? String(data.signups.length) : undefined}
-        subtitle="People who signed up for the Virvi Launch Summit at virvi.io/summit. Each agreed to get Summit emails."
-        actions={data?.signups.length ? <PrimaryButton onClick={exportCsv}>Export CSV</PrimaryButton> : undefined}
+        subtitle={t('admin.summitSubtitle')}
+        actions={data?.signups.length ? <PrimaryButton onClick={exportCsv}>{t('admin.exportCsv')}</PrimaryButton> : undefined}
       />
       {error && <p role="alert" className="mb-4 text-sm text-red-400">{error}</p>}
       {!data ? <Skeleton rows={3} className="h-12" /> : <AdminSummit signups={data.signups} totals={data.totals} onDecide={decide} busyId={busyId} />}

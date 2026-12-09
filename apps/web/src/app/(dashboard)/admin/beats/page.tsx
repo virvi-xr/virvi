@@ -8,11 +8,13 @@ import { useApi } from '@/lib/api'
 import { PageHeader, Skeleton } from '@/components/ui'
 import { AdminBeatsView } from '@/components/beats/AdminBeats'
 import { BEATS_OFF, adminError, clearPause, giveUp, loadAdminBeats, retryFailed, type AdminBeatsOverview } from '@/lib/admin-beats'
+import { useI18n } from '@/lib/i18n/context'
 
 /** Admin: the BEAT minters, claims and transactions (LIV-11). */
 export default function AdminBeatsPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [data, setData] = useState<AdminBeatsOverview | 'off' | null>(null)
   const [error, setError] = useState<{ message: string; code: string | null } | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -21,7 +23,7 @@ export default function AdminBeatsPage() {
   const load = useCallback(() => { loadAdminBeats(api).then(setData, (e) => setError(adminError(e))) }, [api])
   useEffect(() => { if (user?.role === 'admin') load() }, [user?.role, load])
 
-  if (user?.role !== 'admin') return <p className="text-gray-400">Admin access required.</p>
+  if (user?.role !== 'admin') return <p className="text-gray-400">{t('admin.accessRequired')}</p>
 
   const run = async (act: () => Promise<string | void>) => {
     setBusy(true); setError(null); setNote(null)
@@ -31,13 +33,13 @@ export default function AdminBeatsPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-4">
-      <PageHeader crumbs={['System', { label: 'Admin', href: '/admin' }, 'BEATs']} title="BEATs"
-        subtitle={<p className="max-w-2xl">The minter wallet on each chain, claims waiting to be minted, and the latest transactions.</p>}
-        actions={<Link href="/admin/beats/reissue" className="rounded-md border border-gray-700 px-3 py-1.5 text-sm hover:border-gray-500">Reissue requests</Link>} />
+      <PageHeader crumbs={[t('admin.crumbSystem'), { label: t('admin.crumbAdmin'), href: '/admin' }, t('admin.linkBeats')]} title={t('admin.linkBeats')}
+        subtitle={<p className="max-w-2xl">{t('admin.beatsSubtitle')}</p>}
+        actions={<Link href="/admin/beats/reissue" className="rounded-md border border-gray-700 px-3 py-1.5 text-sm hover:border-gray-500">{t('admin.beatsReissueLink')}</Link>} />
       {error && (
         <div role="alert" className="text-sm text-red-400">
           <p>{error.message}</p>
-          {error.code && <p className="text-xs text-gray-400">Code: {error.code}</p>}
+          {error.code && <p className="text-xs text-gray-400">{t('admin.codeLabel', { code: error.code })}</p>}
         </div>
       )}
       {note && <p role="status" className="text-sm text-gray-300">{note}</p>}

@@ -1,16 +1,12 @@
+'use client'
 import { SUMMIT_NO_SOURCE, type AdminSummitSignup, type AdminSummitTotals, type SummitInPersonStatus } from '@virvixr/shared'
 import { StatCard } from '@/components/analytics/StatCard'
 import { tableHeadBand, TableScroll } from '@/components/ui'
 import { JOIN_AS_LABELS, SUMMIT_OFFERINGS } from '@/lib/summit'
+import { useI18n } from '@/lib/i18n/context'
 
 const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
 const offeringName = (id: string) => SUMMIT_OFFERINGS.find((o) => o.id === id)?.name ?? id
-
-function details(s: AdminSummitSignup): string {
-  if (s.joinAs === 'in_person') return `Party of ${s.partySize ?? 1} · ${s.inPersonStatus ?? 'requested'}`
-  if (s.joinAs === 'watch_party') return s.expectedGuests ? `${s.city} · ${s.expectedGuests} guests` : (s.city ?? '—')
-  return '—'
-}
 
 const button = 'rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-50'
 
@@ -21,48 +17,54 @@ export function AdminSummit({ signups, totals, onDecide, busyId }: {
   onDecide: (id: string, status: SummitInPersonStatus) => void
   busyId: string | null
 }) {
+  const { t } = useI18n()
+  const details = (s: AdminSummitSignup): string => {
+    if (s.joinAs === 'in_person') return t('admin.summitPartyOf', { size: s.partySize ?? 1, status: s.inPersonStatus ?? 'requested' })
+    if (s.joinAs === 'watch_party') return s.expectedGuests ? t('admin.summitWatchGuests', { city: s.city ?? '', guests: s.expectedGuests }) : (s.city ?? '—')
+    return '—'
+  }
   const sources = Object.entries(totals.bySource).sort((a, b) => b[1] - a[1])
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-        <StatCard label="Online" value={String(totals.byJoinAs.online)} />
-        <StatCard label="In person" value={String(totals.byJoinAs.in_person)} hint={`${totals.byJoinAs.in_person} requests · ${totals.inPersonPeople} people`} />
-        <StatCard label="Watch parties" value={String(totals.byJoinAs.watch_party)} />
+        <StatCard label={t('admin.summitOnline')} value={String(totals.byJoinAs.online)} />
+        <StatCard label={t('admin.summitInPerson')} value={String(totals.byJoinAs.in_person)} hint={t('admin.summitInPersonHint', { requests: totals.byJoinAs.in_person, people: totals.inPersonPeople })} />
+        <StatCard label={t('admin.summitWatchParties')} value={String(totals.byJoinAs.watch_party)} />
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <p className="text-sm text-gray-400">By interest</p>
+          <p className="text-sm text-gray-400">{t('admin.summitByInterest')}</p>
           <ul className="mt-2 grid grid-cols-2 gap-1 text-sm text-gray-200">
             {SUMMIT_OFFERINGS.map((o) => <li key={o.id}>{`${o.name}: ${totals.byInterest[o.id]}`}</li>)}
           </ul>
         </div>
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <p className="text-sm text-gray-400">By source</p>
+          <p className="text-sm text-gray-400">{t('admin.summitBySource')}</p>
           {sources.length === 0 ? (
             <p className="mt-2 text-sm text-gray-500">—</p>
           ) : (
             <ul className="mt-2 grid grid-cols-2 gap-1 text-sm text-gray-200">
-              {sources.map(([k, n]) => <li key={k}>{`${k === SUMMIT_NO_SOURCE ? 'No ref' : k}: ${n}`}</li>)}
+              {sources.map(([k, n]) => <li key={k}>{`${k === SUMMIT_NO_SOURCE ? t('admin.summitNoRef') : k}: ${n}`}</li>)}
             </ul>
           )}
         </div>
       </div>
 
       {signups.length === 0 ? (
-        <p className="text-gray-400">No one has signed up yet.</p>
+        <p className="text-gray-400">{t('admin.summitEmpty')}</p>
       ) : (
-        <TableScroll label="Summit sign-ups" className="rounded-lg border border-gray-800">
+        <TableScroll label={t('admin.summitTitle')} className="rounded-lg border border-gray-800">
           <table className="w-full text-sm">
             <thead className={tableHeadBand}>
               <tr>
-                <th className="p-2">Name</th>
-                <th className="p-2">Email</th>
-                <th className="p-2">How</th>
-                <th className="p-2">Details</th>
-                <th className="p-2">Interests</th>
-                <th className="p-2">Source</th>
-                <th className="p-2">Signed up</th>
-                <th className="p-2"><span className="sr-only">In-person place</span></th>
+                <th className="p-2">{t('admin.name')}</th>
+                <th className="p-2">{t('admin.email')}</th>
+                <th className="p-2">{t('admin.summitColHow')}</th>
+                <th className="p-2">{t('admin.summitColDetails')}</th>
+                <th className="p-2">{t('admin.summitColInterests')}</th>
+                <th className="p-2">{t('admin.summitColSource')}</th>
+                <th className="p-2">{t('admin.summitColSignedUp')}</th>
+                <th className="p-2"><span className="sr-only">{t('admin.summitColInPersonSr')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -79,10 +81,10 @@ export function AdminSummit({ signups, totals, onDecide, busyId }: {
                     {s.joinAs === 'in_person' && (
                       <span className="flex gap-2">
                         {s.inPersonStatus !== 'confirmed' && (
-                          <button type="button" disabled={busyId === s.id} onClick={() => onDecide(s.id, 'confirmed')} className={`${button} border-accent text-accent hover:bg-gray-800`}>Confirm</button>
+                          <button type="button" disabled={busyId === s.id} onClick={() => onDecide(s.id, 'confirmed')} className={`${button} border-accent text-accent hover:bg-gray-800`}>{t('admin.summitConfirm')}</button>
                         )}
                         {s.inPersonStatus !== 'declined' && (
-                          <button type="button" disabled={busyId === s.id} onClick={() => onDecide(s.id, 'declined')} className={`${button} border-gray-700 text-gray-300 hover:bg-gray-800`}>Decline</button>
+                          <button type="button" disabled={busyId === s.id} onClick={() => onDecide(s.id, 'declined')} className={`${button} border-gray-700 text-gray-300 hover:bg-gray-800`}>{t('admin.summitDecline')}</button>
                         )}
                       </span>
                     )}

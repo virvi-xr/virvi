@@ -8,9 +8,11 @@ import { useApi } from '@/lib/api'
 import { PLATFORM_CATEGORY_LABELS, type MetaversePlatform } from '@/lib/event-locations'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { ConfirmAction } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 
 export default function PlatformsReview() {
   const api = useApi()
+  const { t } = useI18n()
   const apiRef = useRef(api)
   apiRef.current = api
   const [pending, setPending] = useState<MetaversePlatform[] | null>(null)
@@ -23,9 +25,9 @@ export default function PlatformsReview() {
       setPending(platforms.filter((p) => !p.verified))
       setError(null)
     } catch (e: any) {
-      setError(e?.message ?? 'Could not load world submissions')
+      setError(e?.message ?? t('admin.platLoadErr'))
     }
-  }, [])
+  }, [t])
 
   useEffect(() => { void load() }, [load])
 
@@ -36,7 +38,7 @@ export default function PlatformsReview() {
       await api.updatePlatform(id, { verified: true })
       await load()
     } catch (e: any) {
-      setError(e?.body?.message ?? 'Could not approve world')
+      setError(e?.body?.message ?? t('admin.platApproveErr'))
     } finally {
       setBusyId(null)
     }
@@ -49,7 +51,7 @@ export default function PlatformsReview() {
       await api.deletePlatform(id)
       await load()
     } catch (e: any) {
-      setError(e?.body?.message ?? 'Could not remove world')
+      setError(e?.body?.message ?? t('admin.platRemoveErr'))
     } finally {
       setBusyId(null)
     }
@@ -57,12 +59,12 @@ export default function PlatformsReview() {
 
   return (
     <section className="mt-8 rounded-lg border border-gray-800 bg-gray-900 p-5" aria-labelledby="platforms-review-heading">
-      <h2 id="platforms-review-heading" className="text-sm font-medium text-white">Submitted worlds &amp; metaverses</h2>
+      <h2 id="platforms-review-heading" className="text-sm font-medium text-white">{t('admin.platHeading')}</h2>
       <p className="mt-1 text-xs text-gray-400">
-        Community-added worlds are usable by their submitter immediately. Approving one promotes it into the global World / Metaverse dropdown for everyone.
+        {t('admin.platDesc')}
       </p>
       {error && <p role="alert" className="mt-2 text-sm text-red-300">{error}</p>}
-      {pending && pending.length === 0 && <p className="mt-3 text-sm text-gray-400">No pending world submissions.</p>}
+      {pending && pending.length === 0 && <p className="mt-3 text-sm text-gray-400">{t('admin.platEmpty')}</p>}
       <ul className="mt-3 space-y-3">
         {pending?.map((p) => {
           const href = safeHttpUrl(p.homepageUrl)
@@ -83,7 +85,7 @@ export default function PlatformsReview() {
                     {href}
                   </a>
                 )}
-                {p.joinHint && <p className="text-xs text-gray-500">Hint: {p.joinHint}</p>}
+                {p.joinHint && <p className="text-xs text-gray-500">{t('admin.platHint', { hint: p.joinHint })}</p>}
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -92,17 +94,17 @@ export default function PlatformsReview() {
                   onClick={() => void approve(p.id)}
                   className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  Approve globally
+                  {t('admin.platApproveGlobally')}
                 </button>
                 <ConfirmAction
-                  prompt={`Delete "${p.name}" submission?`}
-                  confirmLabel="Delete"
+                  prompt={t('admin.platDeletePrompt', { name: p.name })}
+                  confirmLabel={t('admin.delete')}
                   danger
                   disabled={busyId === p.id}
                   onConfirm={() => void remove(p.id)}
                   className="rounded-md border border-red-800/60 px-3 py-1.5 text-xs text-red-300 hover:bg-red-950/40 disabled:opacity-50"
                 >
-                  Reject
+                  {t('admin.reject')}
                 </ConfirmAction>
               </div>
             </li>

@@ -15,6 +15,7 @@ import Moderation from './Moderation'
 import DmcaQueue from './DmcaQueue'
 import OnboardingFunnel from './OnboardingFunnel'
 import { adminPrivacyLabel, adminTermsLabel } from '@/lib/privacy'
+import { useI18n } from '@/lib/i18n/context'
 import CommunityStreamsReview from './CommunityStreamsReview'
 import PlatformsReview from './PlatformsReview'
 
@@ -40,6 +41,7 @@ function formatBytes(bytes: number): string {
 export default function AdminPage() {
   const { user } = useAuth()
   const api = useApi()
+  const { t } = useI18n()
   const [tab, setTab] = useState<Tab>('users')
   const [stats, setStats] = useState<Stats | null>(null)
   const [statsLoading, setStatsLoading] = useState(true)
@@ -104,7 +106,7 @@ export default function AdminPage() {
   if (user?.role !== 'admin') {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-gray-400">Access denied. Admin role required.</p>
+        <p className="text-gray-400">{t('admin.accessDenied')}</p>
       </div>
     )
   }
@@ -117,7 +119,7 @@ export default function AdminPage() {
         prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)),
       )
     } catch (err) {
-      setActionError(`Failed to update role: ${(err as Error).message}`)
+      setActionError(t('admin.errUpdateRole', { msg: (err as Error).message }))
     }
   }
 
@@ -127,7 +129,7 @@ export default function AdminPage() {
       await api.setAdminArReportStatus(id, status)
       setReports((prev) => prev.filter((r) => r.id !== id))
     } catch (err) {
-      setActionError(`Failed to update report: ${(err as Error).message}`)
+      setActionError(t('admin.errUpdateReport', { msg: (err as Error).message }))
     }
   }
 
@@ -143,7 +145,7 @@ export default function AdminPage() {
       setUsersTotal((prev) => prev - 1)
       refreshStats()
     } catch (err) {
-      setActionError(`Failed to delete user ${displayName}: ${(err as Error).message}`)
+      setActionError(t('admin.errDeleteUser', { name: displayName, msg: (err as Error).message }))
     }
   }
 
@@ -155,7 +157,7 @@ export default function AdminPage() {
       setOrgsTotal((prev) => prev - 1)
       refreshStats()
     } catch (err) {
-      setActionError(`Failed to delete organization ${name}: ${(err as Error).message}`)
+      setActionError(t('admin.errDeleteOrg', { name, msg: (err as Error).message }))
     }
   }
 
@@ -173,23 +175,23 @@ export default function AdminPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
-        crumbs={['System', 'Admin']}
-        title="Admin Dashboard"
-        subtitle="Platform stats, users and the catalog."
+        crumbs={[t('admin.crumbSystem'), t('admin.crumbAdmin')]}
+        title={t('admin.title')}
+        subtitle={t('admin.subtitle')}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link href="/admin/costs" className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200 hover:border-emerald-400">Monthly Costs</Link>
-            <Link href="/admin/ads" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Ads</Link>
-            <Link href="/admin/advertisers" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Advertisers</Link>
-            <Link href="/admin/beats" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">BEATs</Link>
-            <Link href="/admin/catalog" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Catalog packs</Link>
-            <Link href="/admin/errors" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Errors</Link>
-            <Link href="/admin/status" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Status page</Link>
-            <Link href="/admin/summit" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Summit</Link>
-            <Link href="/admin/app-launch" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">AR launch list</Link>
-            <Link href="/admin/welcome-back" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 hover:border-amber-400">Welcome Back</Link>
-            <Link href="/admin/studio" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Studio flags</Link>
-            <Link href="/admin/studio/gift-codes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Gift codes</Link>
+            <Link href="/admin/costs" className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200 hover:border-emerald-400">{t('admin.linkCosts')}</Link>
+            <Link href="/admin/ads" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkAds')}</Link>
+            <Link href="/admin/advertisers" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkAdvertisers')}</Link>
+            <Link href="/admin/beats" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkBeats')}</Link>
+            <Link href="/admin/catalog" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkCatalog')}</Link>
+            <Link href="/admin/errors" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkErrors')}</Link>
+            <Link href="/admin/status" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkStatus')}</Link>
+            <Link href="/admin/summit" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkSummit')}</Link>
+            <Link href="/admin/app-launch" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkAppLaunch')}</Link>
+            <Link href="/admin/welcome-back" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 hover:border-amber-400">{t('admin.linkWelcomeBack')}</Link>
+            <Link href="/admin/studio" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkStudioFlags')}</Link>
+            <Link href="/admin/studio/gift-codes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkGiftCodes')}</Link>
           </div>
         }
       />
@@ -202,10 +204,10 @@ export default function AdminPage() {
           <div className="col-span-full"><Skeleton rows={1} /></div>
         ) : stats ? (
           <>
-            <StatCard label="Total Users" value={String(stats.totalUsers)} hint={stats.trialGuests ? `+ ${stats.trialGuests} trial guests` : undefined} />
-            <StatCard label="Total Organizations" value={String(stats.totalOrgs)} />
-            <StatCard label="Total Scenes" value={String(stats.totalScenes)} />
-            <StatCard label="Storage Used" value={formatBytes(stats.totalStorageBytes)} />
+            <StatCard label={t('admin.statUsers')} value={String(stats.totalUsers)} hint={stats.trialGuests ? t('admin.statTrialGuests', { count: stats.trialGuests }) : undefined} />
+            <StatCard label={t('admin.statOrgs')} value={String(stats.totalOrgs)} />
+            <StatCard label={t('admin.statScenes')} value={String(stats.totalScenes)} />
+            <StatCard label={t('admin.statStorage')} value={formatBytes(stats.totalStorageBytes)} />
           </>
         ) : null}
       </div>
@@ -213,26 +215,26 @@ export default function AdminPage() {
       {/* Space reports */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Space reports</h2>
+          <h2 className="text-lg font-semibold">{t('admin.spaceReportsTitle')}</h2>
           <label className="flex items-center gap-2 text-sm text-gray-400">
             <input type="checkbox" checked={reportsResolved} onChange={(e) => setReportsResolved(e.target.checked)} />
-            Show resolved
+            {t('admin.showResolved')}
           </label>
         </div>
         {reportsLoading ? (
           <Skeleton rows={1} className="h-12" />
         ) : reports.length === 0 ? (
-          <p className="text-sm text-gray-400">{reportsResolved ? 'No resolved reports.' : 'No open reports.'}</p>
+          <p className="text-sm text-gray-400">{reportsResolved ? t('admin.noResolvedReports') : t('admin.noOpenReports')}</p>
         ) : (
-          <TableScroll label="Space reports">
+          <TableScroll label={t('admin.spaceReportsTitle')}>
             <table className="w-full text-sm text-left">
               <thead className={`${tableHead} border-b border-gray-800`}>
                 <tr>
-                  <th className="px-3 py-2">Time</th>
-                  <th className="px-3 py-2">Space</th>
-                  <th className="px-3 py-2">Scene</th>
-                  <th className="px-3 py-2">Reason</th>
-                  <th className="px-3 py-2">Platform</th>
+                  <th className="px-3 py-2">{t('admin.time')}</th>
+                  <th className="px-3 py-2">{t('admin.colSpace')}</th>
+                  <th className="px-3 py-2">{t('admin.scene')}</th>
+                  <th className="px-3 py-2">{t('admin.reason')}</th>
+                  <th className="px-3 py-2">{t('admin.platform')}</th>
                   <th className="px-3 py-2" />
                 </tr>
               </thead>
@@ -251,7 +253,7 @@ export default function AdminPage() {
                         onClick={() => handleReportStatus(r.id, reportsResolved ? 'open' : 'resolved')}
                         className="rounded-md border border-gray-700 px-3 py-1 text-xs hover:border-gray-500"
                       >
-                        {reportsResolved ? 'Reopen' : 'Resolved'}
+                        {reportsResolved ? t('admin.reopen') : t('admin.resolved')}
                       </button>
                     </td>
                   </tr>
@@ -271,7 +273,7 @@ export default function AdminPage() {
       <OnboardingFunnel />
 
       {/* Tabs */}
-      <div role="tablist" aria-label="Admin sections" onKeyDown={rovingKeys} className="flex gap-2 border-b border-gray-700 pb-0">
+      <div role="tablist" aria-label={t('admin.sectionsAria')} onKeyDown={rovingKeys} className="flex gap-2 border-b border-gray-700 pb-0">
         <button
           type="button"
           role="tab"
@@ -286,7 +288,7 @@ export default function AdminPage() {
               : 'border-transparent text-gray-400 hover:text-white'
           }`}
         >
-          Users
+          {t('admin.tabUsers')}
         </button>
         <button
           type="button"
@@ -302,7 +304,7 @@ export default function AdminPage() {
               : 'border-transparent text-gray-400 hover:text-white'
           }`}
         >
-          Organizations
+          {t('admin.tabOrgs')}
         </button>
       </div>
 
@@ -310,9 +312,9 @@ export default function AdminPage() {
       {tab === 'users' && (
         <div role="tabpanel" id="admin-panel-users" aria-labelledby="admin-tab-users" className="space-y-4">
           <form onSubmit={handleUsersSearch} className="flex gap-2">
-            <input aria-label="Search by name or email"
+            <input aria-label={t('admin.searchUsersAria')}
               type="text"
-              placeholder="Search by name or email..."
+              placeholder={t('admin.searchUsersPlaceholder')}
               value={usersSearchInput}
               onChange={(e) => setUsersSearchInput(e.target.value)}
               className="flex-1 rounded-md bg-gray-800 border border-gray-700 px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-gray-500"
@@ -321,7 +323,7 @@ export default function AdminPage() {
               type="submit"
               className="rounded-md bg-gray-700 px-4 py-2 text-sm text-white hover:bg-gray-600"
             >
-              Search
+              {t('admin.search')}
             </button>
           </form>
 
@@ -329,16 +331,16 @@ export default function AdminPage() {
             <Skeleton rows={2} className="h-12" />
           ) : (
             <>
-              <TableScroll label="Users">
+              <TableScroll label={t('admin.tabUsers')}>
                 <table className="w-full text-sm text-left">
                   <thead className={`${tableHead} border-b border-gray-800`}>
                     <tr>
-                      <th className="px-3 py-2">Name</th>
-                      <th className="px-3 py-2">Email</th>
-                      <th className="px-3 py-2">Role</th>
-                      <th className="px-3 py-2">Created</th>
-                      <th className="px-3 py-2">Terms · Privacy</th>
-                      <th className="px-3 py-2">Actions</th>
+                      <th className="px-3 py-2">{t('admin.name')}</th>
+                      <th className="px-3 py-2">{t('admin.email')}</th>
+                      <th className="px-3 py-2">{t('admin.role')}</th>
+                      <th className="px-3 py-2">{t('admin.created')}</th>
+                      <th className="px-3 py-2">{t('admin.colTermsPrivacy')}</th>
+                      <th className="px-3 py-2">{t('admin.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -347,7 +349,7 @@ export default function AdminPage() {
                         <td className="px-3 py-2 text-white">{u.displayName}</td>
                         <td className="px-3 py-2 text-gray-300">{u.email || '-'}</td>
                         <td className="px-3 py-2">
-                          <select aria-label={`Role for ${u.displayName}`}
+                          <select aria-label={t('admin.roleForAria', { name: u.displayName })}
                             value={u.role}
                             onChange={(e) => handleRoleChange(u.id, e.target.value)}
                             className="bg-gray-700 border border-gray-600 text-white text-xs rounded px-2 py-1 focus:outline-none"
@@ -366,14 +368,14 @@ export default function AdminPage() {
                         </td>
                         <td className="px-3 py-2">
                           <ConfirmAction
-                            prompt={`Delete user "${u.displayName}"? This cannot be undone.`}
-                            confirmLabel="Delete"
+                            prompt={t('admin.deleteUserPrompt', { name: u.displayName })}
+                            confirmLabel={t('admin.delete')}
                             onConfirm={() => handleDeleteUser(u.id, u.displayName)}
                             className="text-red-400 hover:text-red-300 text-xs"
                             disabled={u.id === user?.id}
-                            title={u.id === user?.id ? 'Cannot delete yourself' : 'Delete user'}
+                            title={u.id === user?.id ? t('admin.cannotDeleteSelf') : t('admin.deleteUserTitle')}
                           >
-                            Delete
+                            {t('admin.delete')}
                           </ConfirmAction>
                           <UserModeration u={u} self={u.id === user?.id} onChange={(patch) => setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, ...patch } : x)))} />
                         </td>
@@ -382,7 +384,7 @@ export default function AdminPage() {
                     {users.length === 0 && (
                       <tr>
                         <td colSpan={6} className="px-3 py-8 text-center text-gray-500">
-                          No users found.
+                          {t('admin.noUsers')}
                         </td>
                       </tr>
                     )}
@@ -394,8 +396,7 @@ export default function AdminPage() {
               {usersTotal > PAGE_SIZE && (
                 <div className="flex items-center justify-between text-sm text-gray-400">
                   <span>
-                    Showing {usersOffset + 1}-{Math.min(usersOffset + PAGE_SIZE, usersTotal)} of{' '}
-                    {usersTotal}
+                    {t('admin.showingRange', { from: usersOffset + 1, to: Math.min(usersOffset + PAGE_SIZE, usersTotal), total: usersTotal })}
                   </span>
                   <div className="flex gap-2">
                     <button
@@ -403,17 +404,17 @@ export default function AdminPage() {
                       disabled={usersOffset === 0}
                       className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Prev
+                      {t('admin.prev')}
                     </button>
                     <span className="px-2 py-1">
-                      Page {currentUsersPage} of {totalUsersPages}
+                      {t('admin.pageOf', { page: currentUsersPage, total: totalUsersPages })}
                     </span>
                     <button
                       onClick={() => setUsersOffset((prev) => prev + PAGE_SIZE)}
                       disabled={usersOffset + PAGE_SIZE >= usersTotal}
                       className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Next
+                      {t('admin.next')}
                     </button>
                   </div>
                 </div>
@@ -430,16 +431,16 @@ export default function AdminPage() {
             <Skeleton rows={2} className="h-12" />
           ) : (
             <>
-              <TableScroll label="Organizations">
+              <TableScroll label={t('admin.tabOrgs')}>
                 <table className="w-full text-sm text-left">
                   <thead className={`${tableHead} border-b border-gray-800`}>
                     <tr>
-                      <th className="px-3 py-2">Name</th>
-                      <th className="px-3 py-2">Slug</th>
-                      <th className="px-3 py-2">Members</th>
-                      <th className="px-3 py-2">Scenes</th>
-                      <th className="px-3 py-2">Created</th>
-                      <th className="px-3 py-2">Actions</th>
+                      <th className="px-3 py-2">{t('admin.name')}</th>
+                      <th className="px-3 py-2">{t('admin.colSlug')}</th>
+                      <th className="px-3 py-2">{t('admin.colMembers')}</th>
+                      <th className="px-3 py-2">{t('admin.colScenes')}</th>
+                      <th className="px-3 py-2">{t('admin.created')}</th>
+                      <th className="px-3 py-2">{t('admin.actions')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -454,12 +455,12 @@ export default function AdminPage() {
                         </td>
                         <td className="px-3 py-2">
                           <ConfirmAction
-                            prompt={`Delete organization "${o.name}"? This cannot be undone.`}
-                            confirmLabel="Delete"
+                            prompt={t('admin.deleteOrgPrompt', { name: o.name })}
+                            confirmLabel={t('admin.delete')}
                             onConfirm={() => handleDeleteOrg(o.id, o.name)}
                             className="text-red-400 hover:text-red-300 text-xs"
                           >
-                            Delete
+                            {t('admin.delete')}
                           </ConfirmAction>
                         </td>
                       </tr>
@@ -467,7 +468,7 @@ export default function AdminPage() {
                     {orgs.length === 0 && (
                       <tr>
                         <td colSpan={6} className="px-3 py-8 text-center text-gray-500">
-                          No organizations found.
+                          {t('admin.noOrgs')}
                         </td>
                       </tr>
                     )}
@@ -479,8 +480,7 @@ export default function AdminPage() {
               {orgsTotal > PAGE_SIZE && (
                 <div className="flex items-center justify-between text-sm text-gray-400">
                   <span>
-                    Showing {orgsOffset + 1}-{Math.min(orgsOffset + PAGE_SIZE, orgsTotal)} of{' '}
-                    {orgsTotal}
+                    {t('admin.showingRange', { from: orgsOffset + 1, to: Math.min(orgsOffset + PAGE_SIZE, orgsTotal), total: orgsTotal })}
                   </span>
                   <div className="flex gap-2">
                     <button
@@ -488,17 +488,17 @@ export default function AdminPage() {
                       disabled={orgsOffset === 0}
                       className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Prev
+                      {t('admin.prev')}
                     </button>
                     <span className="px-2 py-1">
-                      Page {currentOrgsPage} of {totalOrgsPages}
+                      {t('admin.pageOf', { page: currentOrgsPage, total: totalOrgsPages })}
                     </span>
                     <button
                       onClick={() => setOrgsOffset((prev) => prev + PAGE_SIZE)}
                       disabled={orgsOffset + PAGE_SIZE >= orgsTotal}
                       className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Next
+                      {t('admin.next')}
                     </button>
                   </div>
                 </div>

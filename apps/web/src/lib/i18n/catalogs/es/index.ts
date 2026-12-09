@@ -1,6 +1,7 @@
 import type { ExtendedMessageKey } from '../en'
 import { AUTH_ES_MESSAGES } from './auth'
 import { COMMUNITY_PUBLIC_ES_MESSAGES } from './community-public'
+import { DASHBOARD_ADMIN_ES_MESSAGES } from './dashboard-admin'
 import { DASHBOARD_ANALYTICS_ES_MESSAGES } from './dashboard-analytics'
 import { DASHBOARD_ASSISTANT_ES_MESSAGES } from './dashboard-assistant'
 import { DASHBOARD_BEATS_ES_MESSAGES } from './dashboard-beats'
@@ -51,4 +52,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...DASHBOARD_IDENTITY_ES_MESSAGES,
   ...DASHBOARD_CONTRACTS_ES_MESSAGES,
   ...DASHBOARD_SETTINGS_ES_MESSAGES,
+  ...DASHBOARD_ADMIN_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>
