@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { assetLibraryItems, mediaAssets, scenes } from '../db/schema.js'
 import { config } from '../config.js'
-import { getSubscription } from '../integrations/stripe.js'
+import { entitlements } from '../billing/entitlements.js'
 import { StoreMediaError } from './store.js'
 
 /**
@@ -36,8 +36,8 @@ export async function assertStorageQuota(
   opts: { quotaMessage?: string; quotaStatus?: number } = {},
 ): Promise<void> {
   if (config.allFeaturesUnlocked) return
-  const sub = await getSubscription(ownerId)
-  const storageLimit = sub.limits.storageBytes
+  const ent = await entitlements(ownerId)
+  const storageLimit = ent.limits.storageBytes
   const usedBytes = await storageUsedBytes(ownerId)
 
   if (addBytes > 0 && usedBytes + addBytes > storageLimit) {
@@ -45,11 +45,11 @@ export async function assertStorageQuota(
       error: 'storage_limit_reached',
       message:
         opts.quotaMessage ??
-        `Your ${sub.tier} plan allows up to ${Math.round(storageLimit / 1024 / 1024)} MB of storage. This upload would exceed your quota.`,
+        `Your ${ent.tier} plan allows up to ${Math.round(storageLimit / 1024 / 1024)} MB of storage. This upload would exceed your quota.`,
       currentUsageBytes: usedBytes,
       uploadSizeBytes: addBytes,
       limitBytes: storageLimit,
-      tier: sub.tier,
+      tier: ent.tier,
     })
   }
 }

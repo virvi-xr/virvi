@@ -18,6 +18,7 @@ import { authenticate } from '../middleware/auth.js'
 import { config } from '../config.js'
 import { storageUsedBytes } from '../media/quota.js'
 import { verifyWebhookEvent } from '../billing/webhook-verify.js'
+import { limitsForTier } from '../billing/entitlements.js'
 import { recordJobFailure } from '../errors/record.js'
 import {
   createCheckoutSession,
@@ -28,7 +29,6 @@ import {
   PAID_TIERS,
   planPrices,
   priceIdFor,
-  TIER_LIMITS,
   type PaidTier,
 } from '../integrations/stripe.js'
 
@@ -105,7 +105,7 @@ export default async function billingRoutes(app: FastifyInstance) {
         billingEnabled: true,
         plans: (['free', ...PAID_TIERS, 'enterprise'] as const).map((tier) => ({
           tier,
-          limits: limitsForJson(TIER_LIMITS[tier]),
+          limits: limitsForJson(limitsForTier(tier)),
           price: tier === 'free' || tier === 'enterprise' ? null : prices[tier],
           available: tier === 'free' || tier === 'enterprise' || !!priceIdFor(tier),
         })),

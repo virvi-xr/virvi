@@ -10,6 +10,16 @@ import { db } from '../db/connection.js'
 import { subscriptions, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { isUuid } from '../auth/scene-from.js'
+import {
+  ALL_TIERS,
+  cataloguePriceId,
+  normalizeTier,
+  type SubscriptionTier,
+  type TierLimits,
+} from '../billing/catalogue.js'
+import { computeEntitlements, limitsForTier } from '../billing/entitlements.js'
+
+export type { SubscriptionTier, TierLimits }
 
 // ---------------------------------------------------------------------------
 // Stripe client (lazy-loaded to avoid crash when key is missing)
@@ -49,125 +59,12 @@ export async function getStripe(): Promise<any> {
 }
 
 // ---------------------------------------------------------------------------
-// Tier Definitions
+// Tier Definitions (sourced from billing/catalogue.ts via entitlements)
 // ---------------------------------------------------------------------------
 
-export type SubscriptionTier = 'free' | 'creator' | 'pro' | 'studio' | 'enterprise'
-
-export interface TierLimits {
-  scenes: number
-  storageBytes: number
-  deploymentsPerMonth: number
-  customAssetUploads: number
-  hyperfyInstances: number
-  streamMinutes: number
-  apiKeys: number
-  analyticsRetentionDays: number
-  /** The analytics heatmap's 3D view and floor heights (LIV-85); free plans get the 2D bird's-eye view. */
-  analyticsHeatmap3d: boolean
-  recording: boolean
-  crossWorldBroadcast: boolean
-  customDomain: boolean
-  // Design Studio: prompts a day, the hidden daily spend that stops prompts, and designs open (not archived) at once
-  studioPromptsPerDay: number
-  studioDailyCostCeilingUsd: number
-  /** Hidden: the most a plan's included Studio use may cost us in a UTC calendar month. Gifted and bought prompts still run past it. */
-  studioMonthlyCostCeilingUsd: number
-  studioOpenDesigns: number
-}
-
-export const TIER_LIMITS: Record<SubscriptionTier, TierLimits> = {
-  free: {
-    scenes: Infinity, // no plan limits scenes: the wizard and imports are open to everyone
-    storageBytes: 500 * 1024 * 1024, // 500 MB
-    deploymentsPerMonth: 0,
-    customAssetUploads: 0,
-    hyperfyInstances: 1, // one hosted world, so the wizard's Hyperfy option works for everyone
-    streamMinutes: 0,
-    apiKeys: 0,
-    analyticsRetentionDays: 7,
-    analyticsHeatmap3d: false,
-    recording: false,
-    crossWorldBroadcast: false,
-    customDomain: false,
-    studioPromptsPerDay: 3,
-    studioDailyCostCeilingUsd: 6,
-    studioMonthlyCostCeilingUsd: 10,
-    studioOpenDesigns: 1,
-  },
-  creator: {
-    scenes: Infinity,
-    storageBytes: 10 * 1024 * 1024 * 1024, // 10 GB
-    deploymentsPerMonth: 10,
-    customAssetUploads: 50,
-    hyperfyInstances: 1,
-    streamMinutes: 1000,
-    apiKeys: 1,
-    analyticsRetentionDays: 30,
-    analyticsHeatmap3d: true,
-    recording: false,
-    crossWorldBroadcast: false,
-    customDomain: false,
-    studioPromptsPerDay: 15,
-    studioDailyCostCeilingUsd: 30,
-    studioMonthlyCostCeilingUsd: 15,
-    studioOpenDesigns: Infinity,
-  },
-  pro: {
-    scenes: Infinity,
-    storageBytes: 50 * 1024 * 1024 * 1024, // 50 GB
-    deploymentsPerMonth: 50,
-    customAssetUploads: 500,
-    hyperfyInstances: 3,
-    streamMinutes: 5000,
-    apiKeys: 5,
-    analyticsRetentionDays: 90,
-    analyticsHeatmap3d: true,
-    recording: true,
-    crossWorldBroadcast: false,
-    customDomain: true,
-    studioPromptsPerDay: 40,
-    studioDailyCostCeilingUsd: 75,
-    studioMonthlyCostCeilingUsd: 40,
-    studioOpenDesigns: Infinity,
-  },
-  studio: {
-    scenes: Infinity,
-    storageBytes: 500 * 1024 * 1024 * 1024, // 500 GB
-    deploymentsPerMonth: Infinity,
-    customAssetUploads: Infinity,
-    hyperfyInstances: 10,
-    streamMinutes: Infinity,
-    apiKeys: Infinity,
-    analyticsRetentionDays: 365,
-    analyticsHeatmap3d: true,
-    recording: true,
-    crossWorldBroadcast: true,
-    customDomain: true,
-    studioPromptsPerDay: 100,
-    studioDailyCostCeilingUsd: 200,
-    studioMonthlyCostCeilingUsd: 120,
-    studioOpenDesigns: Infinity,
-  },
-  enterprise: {
-    scenes: Infinity,
-    storageBytes: Infinity,
-    deploymentsPerMonth: Infinity,
-    customAssetUploads: Infinity,
-    hyperfyInstances: Infinity,
-    streamMinutes: Infinity,
-    apiKeys: Infinity,
-    analyticsRetentionDays: Infinity,
-    analyticsHeatmap3d: true,
-    recording: true,
-    crossWorldBroadcast: true,
-    customDomain: true,
-    studioPromptsPerDay: 300,
-    studioDailyCostCeilingUsd: 600,
-    studioMonthlyCostCeilingUsd: 1000,
-    studioOpenDesigns: Infinity,
-  },
-}
+export const TIER_LIMITS: Record<SubscriptionTier, TierLimits> = Object.fromEntries(
+  ALL_TIERS.map((tier) => [tier, limitsForTier(tier)]),
+) as Record<SubscriptionTier, TierLimits>
 
 // ---------------------------------------------------------------------------
 // Price ID → Tier mapping (configured via env or hardcoded for your Stripe products)
@@ -179,7 +76,7 @@ export type PaidTier = typeof PAID_TIERS[number]
 
 /** A plan's Stripe price id, from STRIPE_PRICE_<PLAN>; null when it isn't set, so the plan can't be bought yet. */
 export function priceIdFor(tier: PaidTier): string | null {
-  return process.env[`STRIPE_PRICE_${tier.toUpperCase()}`]?.trim() || null
+  return cataloguePriceId(`tier:${tier}`)
 }
 
 function tierFromPriceId(priceId: string): SubscriptionTier {
@@ -244,28 +141,34 @@ export async function getSubscription(userId: string) {
   })
 
   if (!sub) {
+    const ent = computeEntitlements({ tier: 'free', status: 'active' })
     return {
-      tier: 'free' as SubscriptionTier,
+      tier: ent.tier,
       status: 'active' as const,
-      limits: TIER_LIMITS.free,
+      limits: ent.limits,
+      features: ent.features,
     }
   }
 
   // Complimentary grants (no Stripe subscription) expire cleanly at currentPeriodEnd.
   if (!sub.stripeSubscriptionId && sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() <= Date.now()) {
+    const ent = computeEntitlements({ tier: 'free', status: 'canceled' })
     return {
       ...sub,
-      tier: 'free' as SubscriptionTier,
+      tier: ent.tier,
       status: 'canceled' as const,
-      limits: TIER_LIMITS.free,
+      limits: ent.limits,
+      features: ent.features,
     }
   }
 
-  const safeTier = Object.hasOwn(TIER_LIMITS, sub.tier) ? (sub.tier as SubscriptionTier) : 'free'
+  const safeTier = normalizeTier(sub.tier)
+  const ent = computeEntitlements({ tier: safeTier, status: sub.status })
   return {
     ...sub,
     tier: safeTier,
-    limits: TIER_LIMITS[safeTier],
+    limits: ent.limits,
+    features: ent.features,
   }
 }
 
@@ -273,7 +176,7 @@ export async function getSubscription(userId: string) {
  * Get tier limits for a given tier name.
  */
 export function getTierLimits(tier: string): TierLimits {
-  return Object.hasOwn(TIER_LIMITS, tier) ? TIER_LIMITS[tier as SubscriptionTier] : TIER_LIMITS.free
+  return limitsForTier(tier)
 }
 
 // ---------------------------------------------------------------------------

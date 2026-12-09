@@ -15,7 +15,8 @@ import {
 } from '../db/schema.js'
 import { config } from '../config.js'
 import { HEATMAP_BAND_M, HEATMAP_BAND_SLACK_M, feetOffsetM, groundClamped } from '@virvixr/shared'
-import { getSubscription, type TierLimits } from '../integrations/stripe.js'
+import { entitlements } from '../billing/entitlements.js'
+import type { TierLimits } from '../billing/catalogue.js'
 import type { AnalyticsSceneRow } from './registry.js'
 import { purgeWalletChallenges } from './claims.js'
 import { purgeAuthHandoffCodes } from '../routes/auth-handoff.js'
@@ -244,11 +245,11 @@ export async function runRollups(now = new Date()): Promise<{ hours: number; day
   return { hours: todo.length, days: dayCount }
 }
 
-/** A Virvi scene's plan: its owner's subscription limits; null when the scene is gone. */
+/** A Virvi scene's plan: its owner's resolved entitlement limits; null when the scene is gone. */
 export async function planLimitsForScene(virviSceneId: string): Promise<TierLimits | null> {
   const host = await db.query.scenes.findFirst({ where: eq(scenes.id, virviSceneId), columns: { ownerId: true } })
   if (!host) return null
-  return (await getSubscription(host.ownerId)).limits
+  return (await entitlements(host.ownerId)).limits
 }
 
 /**

@@ -1,10 +1,12 @@
 /**
- * Feature Gate Middleware
+ * Feature Gate Middleware (flag-based via billing/entitlements.ts, LIV-174).
  *
- * Controls access to premium features based on deployment mode and subscription tier.
+ * Controls access to premium features based on deployment mode and the user's resolved
+ * entitlement feature flags rather than legacy tier rank.
  *
  * - single/scalable mode (no Stripe): all features unlocked — middleware is a no-op
- * - cloud mode (with Stripe): checks user subscription tier against required tier
+ * - cloud mode (with Stripe): checks `entitlements(userId).features[feature]` and names the
+ *   add-on (plus legacy tier) that unlocks the feature in 403 responses.
  *
  * Self-hosters get everything for free. The hosted virvi.io service gates premium
  * features behind subscriptions.
@@ -12,32 +14,12 @@
 
 import type { FastifyRequest, FastifyReply } from 'fastify'
 import { config } from '../config.js'
-import { getSubscription } from '../integrations/stripe.js'
+import { FEATURE_UNLOCK, type GatedFeature } from '../billing/catalogue.js'
+import { entitlements } from '../billing/entitlements.js'
 
-/** Known features that can be gated. */
-export type GatedFeature =
-  | 'streaming'
-  | 'deployment'
-  | 'cross_world_broadcast'
-  | 'analytics_export'
-  | 'custom_domain'
-  | 'api_keys'
-  | 'recording'
-  | 'hud_editing'
+export type { GatedFeature }
 
-/** Minimum tier required for each feature. */
-const FEATURE_TIERS: Record<GatedFeature, string> = {
-  streaming: 'creator',
-  deployment: 'free', // the wizard (including Hyperfy worlds) is open to everyone
-  cross_world_broadcast: 'studio',
-  analytics_export: 'pro',
-  custom_domain: 'pro',
-  api_keys: 'creator',
-  recording: 'pro',
-  hud_editing: 'creator',
-}
-
-/** Tier hierarchy — higher index means higher tier. */
+/** Tier hierarchy — kept for legacy comparisons; feature gates check flags directly. */
 const TIER_RANK: Record<string, number> = {
   free: 0,
   creator: 1,
@@ -47,7 +29,7 @@ const TIER_RANK: Record<string, number> = {
 }
 
 /**
- * Create a Fastify preHandler that gates a route behind a feature.
+ * Create a Fastify preHandler that gates a route behind an entitlement feature flag.
  * When billing is disabled (self-hosted), this is a no-op.
  */
 export function requireFeature(feature: GatedFeature) {
@@ -58,20 +40,16 @@ export function requireFeature(feature: GatedFeature) {
     // Admins always bypass feature gates
     if (request.user.role === 'admin') return
 
-    // Query the user's actual subscription tier from the database
-    const sub = await getSubscription(request.user.id)
-    const userTier = sub.tier || 'free'
-    const requiredTier = FEATURE_TIERS[feature] || 'pro'
-
-    const userRank = TIER_RANK[userTier] ?? 0
-    const requiredRank = TIER_RANK[requiredTier] ?? 0
-
-    if (userRank < requiredRank) {
+    const ent = await entitlements(request.user.id)
+    if (!ent.features[feature]) {
+      const unlock = FEATURE_UNLOCK[feature]
       return reply.status(403).send({
         error: 'upgrade_required',
         feature,
-        currentTier: userTier,
-        requiredTier,
+        currentTier: ent.tier,
+        requiredTier: unlock.legacyTier,
+        requiredAddon: unlock.addonKey,
+        requiredAddonLabel: unlock.addonLabel,
       })
     }
   }

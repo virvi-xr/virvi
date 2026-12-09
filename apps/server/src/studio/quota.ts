@@ -2,7 +2,7 @@ import { and, eq, gte, lt, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { studioPromptCredits, studioUsageDays, studioTrialSpendDays, users } from '../db/schema.js'
 import { config } from '../config.js'
-import { getSubscription } from '../integrations/stripe.js'
+import { entitlements } from '../billing/entitlements.js'
 import { giveBackToDesignPool, spendFromDesignPool } from './pool.js'
 
 /**
@@ -64,13 +64,13 @@ async function limitsFor(userId: string, exec: Exec = db) {
   if (config.studioFree) {
     return { trial: false, plan: 'self_hosted', allowance: config.studioSelfHostedPromptsPerDay, ceiling: config.studioSelfHostedDailyCostUsd ?? Infinity, monthCeiling: Infinity }
   }
-  const sub = await getSubscription(userId)
+  const ent = await entitlements(userId)
   return {
     trial: false,
-    plan: sub.tier as string,
-    allowance: sub.limits.studioPromptsPerDay,
-    ceiling: sub.limits.studioDailyCostCeilingUsd,
-    monthCeiling: sub.limits.studioMonthlyCostCeilingUsd,
+    plan: ent.tier as string,
+    allowance: ent.limits.studioPromptsPerDay,
+    ceiling: ent.limits.studioDailyCostCeilingUsd,
+    monthCeiling: ent.limits.studioMonthlyCostCeilingUsd,
   }
 }
 
