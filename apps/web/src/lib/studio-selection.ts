@@ -1,19 +1,24 @@
 import {
   STUDIO_SELECTION_MAX_INDICES,
+  STUDIO_VERTEX_EDIT_MAX_DELTA_METERS,
   computeSelectionGeometry,
   expandBlenderVerticesToBrowser,
   mapBrowserVerticesToBlender,
   validateStudioSelection,
+  validateStudioVertexEdit,
   type StudioSelectionWearableCategory,
+  type StudioVec3,
+  type StudioVertexDelta,
+  type StudioVertexEdit,
   type StudioVertexSelection,
 } from '@virvixr/shared'
 
 /**
- * Pure vertex selection helpers for the Design Studio 3D clay editor (LIV-179 Phase 1).
- * Kept free of React and WebGL so every selection tool and seam-mapping behavior tests cleanly in Node.
+ * Pure vertex selection and manual edit helpers for the Design Studio 3D clay editor (LIV-179 Phases 1 & 2).
+ * Kept free of React and WebGL so every selection tool, seam-mapping, and undo/redo operation tests cleanly in Node.
  */
 
-export type VertexSelectionTool = 'orbit' | 'click' | 'brush' | 'box'
+export type VertexSelectionTool = 'orbit' | 'click' | 'brush' | 'box' | 'move' | 'rotate' | 'scale'
 export type VertexSelectionMode = 'add' | 'remove' | 'replace'
 
 export interface ScreenBox {
@@ -148,6 +153,124 @@ export function buildPromptSelection(params: {
     object: params.object,
     blenderIndices,
     ...(geo ? { bounds: geo.bounds, centroid: geo.centroid, ...(geo.normal ? { normal: geo.normal } : {}) } : {}),
+  })
+  return validated.ok ? validated.value : null
+}
+
+// ── Phase 2: Manual vertex edit cumulative delta map, undo/redo history, and live buffer deformation ──
+
+export type VertexDeltaMap = ReadonlyMap<number, StudioVec3>
+
+export interface VertexEditHistory {
+  past: VertexDeltaMap[]
+  present: VertexDeltaMap
+  future: VertexDeltaMap[]
+}
+
+export const MAX_VERTEX_UNDO_STEPS = 50
+
+export function createVertexEditHistory(): VertexEditHistory {
+  return { past: [], present: new Map(), future: [] }
+}
+
+const clampDelta = (v: number) =>
+  Math.round(Math.max(-STUDIO_VERTEX_EDIT_MAX_DELTA_METERS, Math.min(STUDIO_VERTEX_EDIT_MAX_DELTA_METERS, v)) * 1e6) / 1e6
+
+/** Merges incremental per-Blender-vertex deltas onto an existing cumulative delta map. */
+export function mergeVertexDeltas(
+  base: VertexDeltaMap,
+  stepDeltas: readonly StudioVertexDelta[],
+): Map<number, StudioVec3> {
+  const next = new Map<number, StudioVec3>(base)
+  for (const { index, delta } of stepDeltas) {
+    const prev = next.get(index) ?? [0, 0, 0]
+    const merged: StudioVec3 = [
+      clampDelta(prev[0] + delta[0]),
+      clampDelta(prev[1] + delta[1]),
+      clampDelta(prev[2] + delta[2]),
+    ]
+    if (Math.hypot(merged[0], merged[1], merged[2]) < 1e-6) {
+      next.delete(index)
+    } else {
+      next.set(index, merged)
+    }
+  }
+  return next
+}
+
+export function pushVertexEditStep(
+  history: VertexEditHistory,
+  stepDeltas: readonly StudioVertexDelta[],
+): VertexEditHistory {
+  if (stepDeltas.length === 0) return history
+  const nextPresent = mergeVertexDeltas(history.present, stepDeltas)
+  const past = [...history.past, history.present].slice(-MAX_VERTEX_UNDO_STEPS)
+  return { past, present: nextPresent, future: [] }
+}
+
+export function undoVertexEdit(history: VertexEditHistory): VertexEditHistory {
+  if (history.past.length === 0) return history
+  const previous = history.past[history.past.length - 1]
+  return {
+    past: history.past.slice(0, -1),
+    present: previous,
+    future: [history.present, ...history.future].slice(0, MAX_VERTEX_UNDO_STEPS),
+  }
+}
+
+export function redoVertexEdit(history: VertexEditHistory): VertexEditHistory {
+  if (history.future.length === 0) return history
+  const next = history.future[0]
+  return {
+    past: [...history.past, history.present].slice(-MAX_VERTEX_UNDO_STEPS),
+    present: next,
+    future: history.future.slice(1),
+  }
+}
+
+/**
+ * Applies a cumulative Blender-vertex delta map onto rest-pose browser positions, moving every
+ * UV-seam / hard-normal split copy of each Blender vertex by the exact same delta.
+ */
+export function applyDeltaMapToPositions(
+  restPositions: Float32Array,
+  blenderIndexAttr: ArrayLike<number>,
+  deltas: VertexDeltaMap,
+): Float32Array {
+  const out = new Float32Array(restPositions)
+  if (deltas.size === 0) return out
+  const count = Math.min(Math.floor(restPositions.length / 3), blenderIndexAttr.length)
+  for (let i = 0; i < count; i++) {
+    const bIdx = Math.round(blenderIndexAttr[i])
+    const d = deltas.get(bIdx)
+    if (!d) continue
+    out[i * 3] = restPositions[i * 3] + d[0]
+    out[i * 3 + 1] = restPositions[i * 3 + 1] + d[1]
+    out[i * 3 + 2] = restPositions[i * 3 + 2] + d[2]
+  }
+  return out
+}
+
+/** Converts cumulative manual vertex deltas into a validated `StudioVertexEdit` payload ready for the server. */
+export function buildVertexEditPayload(params: {
+  category: string
+  bodyShape: 'male' | 'female'
+  revision?: number
+  object: string
+  mirrorX?: boolean
+  deltas: VertexDeltaMap
+}): StudioVertexEdit | null {
+  if (params.deltas.size === 0) return null
+  const deltas: StudioVertexDelta[] = Array.from(params.deltas.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([index, delta]) => ({ index, delta }))
+  const validated = validateStudioVertexEdit({
+    category: params.category as StudioSelectionWearableCategory,
+    bodyShape: params.bodyShape,
+    ...(params.revision ? { revision: params.revision } : {}),
+    object: params.object,
+    ...(params.mirrorX !== undefined ? { mirrorX: params.mirrorX } : {}),
+    deltas,
   })
   return validated.ok ? validated.value : null
 }

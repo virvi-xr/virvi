@@ -214,6 +214,7 @@ export default function Preview({ designId, detail, category, onSelect, onChange
         ) : stage === 'inspect' ? (
           selectingVertices && kind === 'wearable' && piece?.previewMeshes?.[inspectShape] ? (
             <VertexSelectorStage
+              designId={designId}
               meshUrl={piece.previewMeshes[inspectShape]!}
               category={piece.category}
               bodyShape={inspectShape}

@@ -1769,6 +1769,9 @@ function useRealApi() {
     studioPromptIdeas: (id: string, query: string) => apiFetch<PromptIdeas>(`/api/studio/designs/${id}/prompt-ideas?${query}`),
     sendStudioPrompt: (id: string, body: { text?: string; selectedSlots?: string[]; continue?: boolean; fixChecks?: boolean; ideaId?: string; selection?: import('@virvixr/shared').StudioVertexSelection }) =>
       apiFetch<{ jobId: string }>(`/api/studio/designs/${id}/prompts`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
+    /** Free manual vertex edit on a wearable piece (LIV-179 Phase 2). */
+    submitStudioVertexEdit: (id: string, body: import('@virvixr/shared').StudioVertexEdit) =>
+      apiFetch<{ jobId: string }>(`/api/studio/designs/${id}/vertex-edits`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),
     /** Virvi support's note to the people on a design: starts no agent (support only). */
     askStudioHelp: (id: string, text: string) =>
       apiFetch<{ help: { id: string } }>(`/api/studio/designs/${id}/help`, { method: 'POST', userAction: true, body: JSON.stringify({ text }) }),

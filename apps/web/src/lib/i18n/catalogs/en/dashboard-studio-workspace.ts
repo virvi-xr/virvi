@@ -145,6 +145,17 @@ export const DASHBOARD_STUDIO_WORKSPACE_EN_MESSAGES = {
   'studioWs.vertexClayNotice': 'Untextured clay view · textures stay private until finalized.',
   'studioWs.vertexAttachedChip': '{count} vertices selected · {piece} ({shape})',
   'studioWs.vertexRemoveChip': 'Remove vertex selection',
+  'studioWs.vertexToolMove': 'Move',
+  'studioWs.vertexToolRotate': 'Rotate',
+  'studioWs.vertexToolScale': 'Scale',
+  'studioWs.vertexFalloffRadius': 'Soft falloff',
+  'studioWs.vertexMirrorX': 'Mirror X',
+  'studioWs.vertexUndo': 'Undo',
+  'studioWs.vertexRedo': 'Redo',
+  'studioWs.vertexResetEdits': 'Reset edits',
+  'studioWs.vertexSaveFree': 'Save edit (free)',
+  'studioWs.vertexSavingEdit': 'Saving edit…',
+  'studioWs.vertexEditedCount': '{count} vertices moved (free revision)',
 } as const
 
 export type DashboardStudioWorkspaceMessageKey = keyof typeof DASHBOARD_STUDIO_WORKSPACE_EN_MESSAGES

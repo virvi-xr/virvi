@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyDeltaMapToPositions,
   applyVertexSelection,
   buildPromptSelection,
+  buildVertexEditPayload,
+  createVertexEditHistory,
   findNearestVertex,
+  pushVertexEditStep,
+  redoVertexEdit,
   selectVerticesInBox,
   selectVerticesInBrush,
+  undoVertexEdit,
 } from './studio-selection'
 
 describe('studio-selection (LIV-179 Phase 1B browser vertex selection logic)', () => {
@@ -79,5 +85,45 @@ describe('studio-selection (LIV-179 Phase 1B browser vertex selection logic)', (
       positions,
       blenderIndexAttr: blenderAttr,
     })).toBeNull()
+  })
+
+  it('tracks manual vertex edit deltas with undo/redo, seam-aligned deformation, and validated payload', () => {
+    let h = createVertexEditHistory()
+    h = pushVertexEditStep(h, [{ index: 1, delta: [0, 0.1, 0] }])
+    h = pushVertexEditStep(h, [{ index: 1, delta: [0, 0.05, 0.2] }])
+    expect(h.present.get(1)).toEqual([0, 0.15, 0.2])
+
+    // Both seam copies (browser 1 and browser 3) deform identically
+    const deformed = applyDeltaMapToPositions(positions, blenderAttr, h.present)
+    expect(deformed[3]).toBeCloseTo(1, 5)
+    expect(deformed[4]).toBeCloseTo(0.15, 5)
+    expect(deformed[5]).toBeCloseTo(0.2, 5)
+    expect(deformed[9]).toBeCloseTo(1, 5)
+    expect(deformed[10]).toBeCloseTo(0.15, 5)
+    expect(deformed[11]).toBeCloseTo(0.2, 5)
+
+    // Undo and redo restore exact snapshots
+    h = undoVertexEdit(h)
+    expect(h.present.get(1)).toEqual([0, 0.1, 0])
+    h = redoVertexEdit(h)
+    expect(h.present.get(1)).toEqual([0, 0.15, 0.2])
+
+    // Builds valid server payload
+    const payload = buildVertexEditPayload({
+      category: 'hat',
+      bodyShape: 'male',
+      revision: 2,
+      object: 'Cap_Brim',
+      mirrorX: true,
+      deltas: h.present,
+    })
+    expect(payload).toEqual({
+      category: 'hat',
+      bodyShape: 'male',
+      revision: 2,
+      object: 'Cap_Brim',
+      mirrorX: true,
+      deltas: [{ index: 1, delta: [0, 0.15, 0.2] }],
+    })
   })
 })
