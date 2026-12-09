@@ -670,6 +670,43 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify(metadata ? { filename, contentType, data, metadata } : { filename, contentType, data }),
       }),
+    getAiMediaConfig: () =>
+      apiFetch<{
+        imageEnabled: boolean
+        videoEnabled: boolean
+        imageProvider: string | null
+        imageModel: string | null
+        videoProvider: string | null
+        videoModel: string | null
+        presets: Array<{ id: 'screen' | 'billboard' | 'beat' | 'vertical' | 'texture'; aspectRatio: string; width: number; height: number; supportsVideo: boolean }>
+        pricing: { imageCents: number; videoCents: number; maxVariants: number; trialVideoAllowed: boolean }
+        account: { trial: boolean; isAdmin: boolean; creditCents: number; used: number; limit: number; remaining: number }
+      }>('/api/media/generate/config'),
+    generateAiMedia: (data: {
+      kind?: 'image' | 'video'
+      prompt: string
+      preset?: 'screen' | 'billboard' | 'beat' | 'vertical' | 'texture'
+      style?: string
+      count?: number
+      referenceAssetId?: string
+      autoSave?: boolean
+    }) =>
+      apiFetch<{
+        generation: { id: string; kind: 'image' | 'video'; preset: string; prompt: string; provider: string; model: string; costCents: number; chargedCents: number; generatedAt: string }
+        creditCents: number
+        candidates: Array<{ id: string; contentType: string; width: number; height: number; sizeBytes: number; dataUrl: string }>
+        savedAssets: any[]
+      }>('/api/media/generate', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    saveAiMediaCandidates: (generationId: string, candidateIds?: string[]) =>
+      apiFetch<{ assets: any[] }>(`/api/media/generate/${encodeURIComponent(generationId)}/save`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(candidateIds ? { candidateIds } : {}),
+      }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
     /** Discover (LIV-90): events on other platforms, and the calendars behind them. */

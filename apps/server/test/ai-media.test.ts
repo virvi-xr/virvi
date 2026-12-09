@@ -1,0 +1,383 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import sharp from 'sharp'
+import { eq } from 'drizzle-orm'
+import { db } from '../src/db/connection.js'
+import { aiMediaGenerations, mediaAssets, studioCreditLedger, users } from '../src/db/schema.js'
+import { resetDb } from './helpers/db.js'
+import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
+import { addCredit, creditBalance } from '../src/studio/credit.js'
+import { issueApiKey } from '../src/oauth/keys.js'
+import {
+  AiModerationRefusalError,
+  AiProviderError,
+  setAiImageProviderForTest,
+  setAiVideoProviderForTest,
+} from '../src/media/ai-providers.js'
+import { clearAiCandidateCacheForTest } from '../src/media/ai-generate.js'
+
+const as = (u: any) => ({ authorization: `Bearer ${tokenFor(u)}` })
+
+async function makePng(width = 64, height = 64, r = 40, g = 180, b = 220): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 4, background: { r, g, b, alpha: 1 } } }).png().toBuffer()
+}
+
+// Minimal valid MP4 ftyp box header so upload-policy sniffs video/mp4 cleanly
+const FAKE_MP4 = Buffer.from([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70,
+  0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+])
+
+describe('LIV-187: AI Image & Video Generation Studio', () => {
+  let app: Awaited<ReturnType<typeof testApp>>
+  const origTrialLimit = process.env.AI_MEDIA_TRIAL_LIMIT
+  const origDailyLimit = process.env.AI_MEDIA_DAILY_LIMIT
+
+  beforeEach(async () => {
+    await resetDb()
+    clearAiCandidateCacheForTest()
+    setAiImageProviderForTest(undefined)
+    setAiVideoProviderForTest(undefined)
+    delete process.env.AI_MEDIA_TRIAL_LIMIT
+    delete process.env.AI_MEDIA_DAILY_LIMIT
+    app = await testApp()
+  })
+
+  afterEach(async () => {
+    setAiImageProviderForTest(undefined)
+    setAiVideoProviderForTest(undefined)
+    clearAiCandidateCacheForTest()
+    if (origTrialLimit === undefined) delete process.env.AI_MEDIA_TRIAL_LIMIT
+    else process.env.AI_MEDIA_TRIAL_LIMIT = origTrialLimit
+    if (origDailyLimit === undefined) delete process.env.AI_MEDIA_DAILY_LIMIT
+    else process.env.AI_MEDIA_DAILY_LIMIT = origDailyLimit
+    await app.close()
+  })
+
+  it('quotes price first, charges Studio credits, saves chosen AI image with provenance, and supports using it on a live scene screen', async () => {
+    const png1 = await makePng(64, 64, 20, 200, 240)
+    const png2 = await makePng(64, 64, 240, 60, 140)
+    let seenRefFilename: string | null = null
+
+    setAiImageProviderForTest({
+      id: 'openai',
+      model: 'gpt-image-1',
+      async generateImages(req) {
+        seenRefFilename = req.referenceImage?.filename ?? null
+        return [png1, png2].slice(0, req.count).map((data) => ({
+          data,
+          contentType: 'image/png',
+          width: req.preset.width,
+          height: req.preset.height,
+        }))
+      },
+    })
+
+    const user = await createUser({ displayName: 'Creator Sam' })
+    const other = await createUser({ displayName: 'Intruder Eve' })
+    const { scene, preset } = await createScene(user, 'Neon Club')
+
+    // 1. Price & quota config before generating (user starts with 0 credits)
+    const cfg0 = await app.inject({ method: 'GET', url: '/api/media/generate/config', headers: as(user) })
+    expect(cfg0.statusCode).toBe(200)
+    expect(cfg0.json().imageEnabled).toBe(true)
+    expect(cfg0.json().imageModel).toBe('gpt-image-1')
+    expect(cfg0.json().pricing.imageCents).toBe(8)
+    expect(cfg0.json().account.creditCents).toBe(0)
+
+    // 2. Attempting to generate 2 options without credits returns 402 insufficient_credits
+    const noCredits = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Cyberpunk concert backdrop', preset: 'screen', count: 2 },
+    })
+    expect(noCredits.statusCode).toBe(402)
+    expect(noCredits.json().error).toBe('insufficient_credits')
+    expect(noCredits.json().requiredCents).toBe(16)
+
+    // 3. Fund user with $1.00 Studio credit (100 cents) and upload a reference image
+    await addCredit(db, user.id, 100, 'spend', 'test-topup', new Date())
+    const refUpload = await app.inject({
+      method: 'POST',
+      url: '/api/media/upload',
+      headers: as(user),
+      payload: { filename: 'mood.png', contentType: 'image/png', data: png1.toString('base64') },
+    })
+    expect(refUpload.statusCode).toBe(201)
+    const refAssetId = refUpload.json().asset.id as string
+
+    // Cross-account reference image IDOR is refused
+    const badRef = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(other),
+      payload: { kind: 'image', prompt: 'Steal reference', preset: 'screen', referenceAssetId: refAssetId },
+    })
+    expect(badRef.statusCode).toBe(404)
+
+    // 4. Generate 2 options with reference image -> charges 16 cents (100 -> 84)
+    const genRes = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: {
+        kind: 'image',
+        prompt: 'Glowing synthwave stage backdrop with lasers',
+        preset: 'screen',
+        style: 'neon_club',
+        count: 2,
+        referenceAssetId: refAssetId,
+      },
+    })
+    expect(genRes.statusCode).toBe(201)
+    const genBody = genRes.json()
+    expect(genBody.generation.chargedCents).toBe(16)
+    expect(genBody.creditCents).toBe(84)
+    expect(genBody.candidates).toHaveLength(2)
+    expect(seenRefFilename).toBe('mood.png')
+
+    // Cross-account save attempt returns 404
+    const crossSave = await app.inject({
+      method: 'POST',
+      url: `/api/media/generate/${genBody.generation.id}/save`,
+      headers: as(other),
+      payload: { candidateIds: [genBody.candidates[0].id] },
+    })
+    expect(crossSave.statusCode).toBe(404)
+
+    // 5. Save the 2nd chosen option to the Media Library
+    const saveRes = await app.inject({
+      method: 'POST',
+      url: `/api/media/generate/${genBody.generation.id}/save`,
+      headers: as(user),
+      payload: { candidateIds: [genBody.candidates[1].id] },
+    })
+    expect(saveRes.statusCode).toBe(201)
+    const saved = saveRes.json().assets
+    expect(saved).toHaveLength(1)
+    expect(saved[0].publicUrl).toBeTruthy()
+    expect(saved[0].metadata).toMatchObject({
+      source: 'ai_media_studio',
+      aiGenerated: true,
+      prompt: 'Glowing synthwave stage backdrop with lasers',
+      model: 'gpt-image-1',
+      provider: 'openai',
+      preset: 'screen',
+      style: 'neon_club',
+      referenceAssetId: refAssetId,
+    })
+    expect(typeof saved[0].metadata.generatedAt).toBe('string')
+
+    // 6. Use the generated image on an image screen in the live scene
+    const elRes = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/elements`,
+      headers: as(user),
+      payload: {
+        type: 'image',
+        name: 'AI Stage Backdrop',
+        properties: { imageSrc: saved[0].publicUrl, enabled: true },
+      },
+    })
+    expect(elRes.statusCode).toBe(201)
+    expect(elRes.json().element.properties.imageSrc).toBe(saved[0].publicUrl)
+  })
+
+  it('generates a short AI video, saves it as an MP4 media asset with provenance, and places it on a video screen', async () => {
+    setAiVideoProviderForTest({
+      id: 'fal',
+      model: 'fal-ai/kling-video/v1.6/standard/text-to-video',
+      async generateVideo(req) {
+        return {
+          data: FAKE_MP4,
+          contentType: 'video/mp4',
+          width: req.preset.width,
+          height: req.preset.height,
+        }
+      },
+    })
+
+    const user = await createUser({ displayName: 'VJ Nova' })
+    const { scene, preset } = await createScene(user, 'Video Lounge')
+    await addCredit(db, user.id, 100, 'spend', 'topup', new Date())
+
+    const genRes = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: {
+        kind: 'video',
+        prompt: 'Looping abstract neon tunnel visualizer for concert screen',
+        preset: 'screen',
+        autoSave: true,
+      },
+    })
+    expect(genRes.statusCode).toBe(201)
+    const body = genRes.json()
+    expect(body.generation.chargedCents).toBe(45)
+    expect(body.creditCents).toBe(55)
+    expect(body.savedAssets).toHaveLength(1)
+    expect(body.savedAssets[0].contentType).toBe('video/mp4')
+    expect(body.savedAssets[0].metadata).toMatchObject({
+      aiGenerated: true,
+      provider: 'fal',
+      model: 'fal-ai/kling-video/v1.6/standard/text-to-video',
+      prompt: 'Looping abstract neon tunnel visualizer for concert screen',
+    })
+
+    // Play on a video screen element
+    const screenRes = await app.inject({
+      method: 'POST',
+      url: `/api/presets/${preset.id}/elements`,
+      headers: as(user),
+      payload: {
+        type: 'video',
+        name: 'Main Stage Screen',
+        properties: { liveSrc: body.savedAssets[0].publicUrl, enabled: true },
+      },
+    })
+    expect(screenRes.statusCode).toBe(201)
+    expect(screenRes.json().element.properties.liveSrc).toBe(body.savedAssets[0].publicUrl)
+  })
+
+  it('blocks unsafe prompts via Virvi moderation before charging, and refunds credits on provider moderation or error', async () => {
+    const user = await createUser({ displayName: 'Safety Tester' })
+    await addCredit(db, user.id, 50, 'spend', 'topup', new Date())
+
+    let providerCalled = false
+    setAiImageProviderForTest({
+      id: 'openai',
+      model: 'gpt-image-1',
+      async generateImages() {
+        providerCalled = true
+        throw new AiModerationRefusalError('Rejected by provider safety policy.')
+      },
+    })
+
+    // 1. Virvi deterministic moderation blocks before calling provider or spending credits
+    const localBlocked = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Fake seed phrase phishing banner claim free eth', preset: 'billboard' },
+    })
+    expect(localBlocked.statusCode).toBe(400)
+    expect(localBlocked.json().error).toBe('content_moderated')
+    expect(providerCalled).toBe(false)
+    expect(await creditBalance(user.id)).toBe(50)
+
+    // 2. Provider moderation refusal refunds charged credits automatically
+    const providerMod = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Borderline prompt caught upstream', preset: 'beat' },
+    })
+    expect(providerMod.statusCode).toBe(400)
+    expect(providerMod.json().error).toBe('content_moderated')
+    expect(providerMod.json().refundedCents).toBe(8)
+    expect(providerCalled).toBe(true)
+    expect(await creditBalance(user.id)).toBe(50)
+
+    // 3. Transient provider failure also refunds charged credits automatically
+    setAiImageProviderForTest({
+      id: 'openai',
+      model: 'gpt-image-1',
+      async generateImages() {
+        throw new AiProviderError('Upstream 503', 502)
+      },
+    })
+    const errRes = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Clean neon banner', preset: 'screen' },
+    })
+    expect(errRes.statusCode).toBe(502)
+    expect(errRes.json().refundedCents).toBe(8)
+    expect(await creditBalance(user.id)).toBe(50)
+
+    const ledger = await db.select().from(studioCreditLedger).where(eq(studioCreditLedger.userId, user.id))
+    const refunds = ledger.filter((l) => l.reason === 'refund')
+    expect(refunds).toHaveLength(2)
+  })
+
+  it('enforces per-account daily caps, LIV-91 guest trial limits, and blocks API keys', async () => {
+    const png = await makePng(32, 32, 100, 220, 120)
+    setAiImageProviderForTest({
+      id: 'gemini',
+      model: 'imagen-3.0-generate-002',
+      async generateImages(req) {
+        return [{ data: png, contentType: 'image/png', width: req.preset.width, height: req.preset.height }]
+      },
+    })
+    process.env.AI_MEDIA_DAILY_LIMIT = '1'
+    process.env.AI_MEDIA_TRIAL_LIMIT = '1'
+
+    const user = await createUser({ displayName: 'Daily Cap User' })
+    await addCredit(db, user.id, 100, 'spend', 'topup', new Date())
+
+    // API key is refused
+    const { rawKey } = await issueApiKey({ userId: user.id, orgId: null, name: 'bot-key', access: 'full', sceneIds: [] })
+    const viaKey = await app.inject({
+      method: 'GET',
+      url: '/api/media/generate/config',
+      headers: { authorization: `Bearer ${rawKey}` },
+    })
+    expect(viaKey.statusCode).toBe(403)
+
+    // Regular account hits daily limit=1 on 2nd request
+    const ok1 = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'First daily image', preset: 'beat' },
+    })
+    expect(ok1.statusCode).toBe(201)
+    const capHit = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Second daily image', preset: 'beat' },
+    })
+    expect(capHit.statusCode).toBe(429)
+    expect(capHit.json().error).toBe('daily_limit_reached')
+
+    // Guest trial user (LIV-91): blocked from video, gets 1 free image, then trial_limit_reached
+    const trialUser = await createUser({ name: 'Guest Trial' })
+    await db.update(users).set({ isTrial: true }).where(eq(users.id, trialUser.id))
+    const trialVideo = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(trialUser),
+      payload: { kind: 'video', prompt: 'Short video', preset: 'screen' },
+    })
+    expect(trialVideo.statusCode).toBe(403)
+    expect(trialVideo.json().error).toBe('account_required')
+
+    const trialImg = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(trialUser),
+      payload: { kind: 'image', prompt: 'Trial preview texture', preset: 'texture' },
+    })
+    expect(trialImg.statusCode).toBe(201)
+    expect(trialImg.json().generation.chargedCents).toBe(0)
+
+    const trialCap = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(trialUser),
+      payload: { kind: 'image', prompt: 'Second trial preview', preset: 'texture' },
+    })
+    expect(trialCap.statusCode).toBe(429)
+    expect(trialCap.json().error).toBe('trial_limit_reached')
+
+    // Verify audit rows persisted
+    const gens = await db.select().from(aiMediaGenerations)
+    expect(gens.length).toBeGreaterThanOrEqual(2)
+    const savedRows = await db.select().from(mediaAssets)
+    expect(savedRows).toHaveLength(0) // none were saved yet
+  })
+})

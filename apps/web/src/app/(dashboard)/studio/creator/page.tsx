@@ -6,7 +6,9 @@ import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { PageHeader, PrimaryButton } from '@/components/ui'
+import { SparkleIcon } from '@/components/icons'
 import { StudioTabs } from '@/components/studio/StudioTabs'
+import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
 import {
   buildAccessibleAltText,
   buildCreatorFilename,
@@ -79,6 +81,7 @@ export default function StudioCreatorPage() {
   const [selectedScreenId, setSelectedScreenId] = useState<string>('')
   const [selectedBgUrl, setSelectedBgUrl] = useState<string>('')
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null)
+  const [showAiBg, setShowAiBg] = useState(false)
   const [timeZone, setTimeZone] = useState<string>(() => {
     try {
       return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -559,20 +562,58 @@ export default function StudioCreatorPage() {
               </label>
             </div>
 
-            {mediaImages.length > 0 && (
-              <label className="block text-xs text-gray-400">
-                {t('creator.bgArtwork')}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-gray-400">{t('creator.bgArtwork')}</span>
+                <button
+                  type="button"
+                  onClick={() => setShowAiBg(true)}
+                  className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/20"
+                >
+                  <SparkleIcon size={12} /> {t('aiMedia.openBgBtn')}
+                </button>
+              </div>
+              {mediaImages.length > 0 && (
                 <select
+                  aria-label={t('creator.bgArtwork')}
                   value={selectedBgUrl}
                   onChange={(e) => setSelectedBgUrl(e.target.value)}
-                  className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
+                  className="w-full rounded border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
                 >
                   <option value="">{t('creator.proceduralBackdrop')}</option>
                   {mediaImages.map((m) => (
                     <option key={m.id} value={m.publicUrl}>{m.filename}</option>
                   ))}
                 </select>
-              </label>
+              )}
+            </div>
+            {showAiBg && (
+              <AiMediaGenerateDialog
+                onClose={() => setShowAiBg(false)}
+                allowVideo={false}
+                defaultPreset={
+                  spec.presetId === 'beat_artwork'
+                    ? 'beat'
+                    : spec.presetId === 'billboard_ad'
+                      ? 'billboard'
+                      : 'screen'
+                }
+                initialPrompt={spec.aiPrompt || spec.title}
+                referenceImages={mediaImages}
+                saveLabelMode="use"
+                onSaved={(savedAssets, meta) => {
+                  const first = savedAssets[0]
+                  if (first?.publicUrl) {
+                    setMediaImages((prev) => [
+                      { id: first.id, filename: first.filename, publicUrl: first.publicUrl },
+                      ...prev.filter((m) => m.id !== first.id),
+                    ])
+                    setSelectedBgUrl(first.publicUrl)
+                    setSpec((prev) => ({ ...prev, aiGenerated: true, aiPrompt: meta.prompt, aiModel: meta.model }))
+                    setNotice(t('aiMedia.savedNotice'))
+                  }
+                }}
+              />
             )}
 
             <div className="space-y-2 pt-1">

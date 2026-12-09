@@ -1,7 +1,8 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
-import { CubeIcon, PaperclipIcon, PauseIcon, SpeakerIcon, XSmallIcon } from '@/components/icons'
+import { CubeIcon, PaperclipIcon, PauseIcon, SparkleIcon, SpeakerIcon, XSmallIcon } from '@/components/icons'
+import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
 import { accountRequired } from '@/lib/trial'
 import { formatBytesShort, refusalMessage, uploadHint, uploadProblem, UPLOAD_ACCEPT, type StudioUpload } from '@/lib/studio'
 import { useI18n } from '@/lib/i18n/context'
@@ -20,6 +21,7 @@ export default function Uploads({ designId, kind, uploads, disabled, dropped, on
   const input = useRef<HTMLInputElement>(null)
   const [sending, setSending] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [showAiTexture, setShowAiTexture] = useState(false)
 
   const add = async (files: File[]) => {
     setError(null)
@@ -85,10 +87,33 @@ export default function Uploads({ designId, kind, uploads, disabled, dropped, on
           className="flex items-center gap-1.5 rounded-md border border-gray-800 px-2 py-1 text-gray-300 hover:bg-white/[0.04] disabled:opacity-40">
           <PaperclipIcon size={14} /> {t('studioTools.attachFiles')}
         </button>
+        <button type="button" onClick={() => setShowAiTexture(true)} disabled={disabled}
+          className="flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-accent hover:bg-accent/20 disabled:opacity-40">
+          <SparkleIcon size={13} /> {t('aiMedia.openTextureBtn')}
+        </button>
         <span>{uploadHint(kind)}</span>
         <input ref={input} type="file" multiple accept={UPLOAD_ACCEPT} className="hidden"
           onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; if (files.length) add(files) }} />
       </div>}
+      {showAiTexture && (
+        <AiMediaGenerateDialog
+          onClose={() => setShowAiTexture(false)}
+          defaultPreset="texture"
+          allowVideo={false}
+          saveLabelMode="use"
+          onSaved={async (savedAssets, meta) => {
+            const files: File[] = []
+            for (let i = 0; i < meta.candidates.length; i++) {
+              const cand = meta.candidates[i]
+              const res = await fetch(cand.dataUrl)
+              const blob = await res.blob()
+              const name = savedAssets[i]?.filename || `ai-texture-${i + 1}.png`
+              files.push(new File([blob], name, { type: cand.contentType || 'image/png' }))
+            }
+            if (files.length > 0) await add(files)
+          }}
+        />
+      )}
       {error && <p className="mt-1 text-xs text-amber-300" role="alert">{error}</p>}
     </div>
   )

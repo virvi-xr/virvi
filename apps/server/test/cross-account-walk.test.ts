@@ -914,6 +914,8 @@ const CASES: Case[] = [
   { route: 'POST /api/scenes/:sceneId/open-mic/series', url: (f) => `/api/scenes/${f.scene.id}/open-mic/series`, body: () => ({ title: 'Pwned Series', startsAt: new Date(Date.now() + 2 * H).toISOString() }) },
   { route: 'PATCH /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}`, body: () => ({ title: 'Pwned' }) },
   { route: 'DELETE /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}` },
+  // AI Media Studio (LIV-187): A cannot save B's generated media preview candidates
+  { route: 'POST /api/media/generate/:generationId/save', url: () => `/api/media/generate/${AD_ID}/save`, body: () => ({}) },
   { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
   { route: 'POST /api/open-mic/sessions/:sessionId/messages', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/messages`, body: () => ({ body: 'pwned' }) },
   { route: 'GET /api/open-mic/sessions/:sessionId/console', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/console` },
@@ -1180,6 +1182,7 @@ describe('cross-account route walk', () => {
       'GET /api/wizard/catalog', 'GET /api/wizard/options', 'GET /api/room-scans', 'GET /api/hyperfy/slots', 'GET /api/assets', 'GET /api/assets/categories',
       'POST /api/imports', 'GET /api/imports', 'GET /api/ar/devices', 'GET /api/scenes/deleted', 'GET /api/studio/defaults',
       'GET /api/notifications', 'GET /api/notifications/unread-count', 'GET /api/assistant/status',
+      'GET /api/media/generate/config', 'POST /api/media/generate',
     ])
     const cases = CASES.filter((c) => trialRoutes.has(c.route))
     expect(new Set(cases.map((c) => c.route)).size).toBe(trialRoutes.size - own.size)

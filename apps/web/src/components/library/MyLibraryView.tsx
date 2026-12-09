@@ -17,8 +17,9 @@ import {
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
-import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, TrashIcon, UploadIcon } from '@/components/icons'
+import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, SparkleIcon, TrashIcon, UploadIcon } from '@/components/icons'
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
+import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
 import { RoomAssetDialog } from '@/app/(dashboard)/assets/RoomAssetDialog'
 
 const VIEW_KEY = 'virvi.library.mine.view'
@@ -98,6 +99,7 @@ export function MyLibraryView({
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [showRoomAsset, setShowRoomAsset] = useState(false)
+  const [showAiGenerate, setShowAiGenerate] = useState(false)
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -287,6 +289,13 @@ export function MyLibraryView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setShowAiGenerate(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-3 py-2 text-sm font-medium text-accent hover:bg-accent/20"
+            >
+              <SparkleIcon size={15} /> {t('aiMedia.openBtn')}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowRoomAsset(true)}
               className="rounded-md border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:border-gray-600 hover:bg-white/[0.04]"
             >
@@ -316,6 +325,23 @@ export function MyLibraryView({
           </div>
         )}
       </div>
+
+      {showAiGenerate && (
+        <AiMediaGenerateDialog
+          onClose={() => setShowAiGenerate(false)}
+          referenceImages={media
+            .filter((a) => typeof a.contentType === 'string' && a.contentType.startsWith('image/'))
+            .slice(0, 40)
+            .map((a) => ({ id: a.id, filename: a.filename, publicUrl: a.publicUrl }))}
+          onSaved={(savedAssets) => {
+            if (savedAssets.length > 0) {
+              setMedia((prev) => [...savedAssets, ...prev])
+              setUploadStatus(t('aiMedia.savedNotice'))
+              refreshUsage()
+            }
+          }}
+        />
+      )}
 
       {showRoomAsset && (
         <RoomAssetDialog
@@ -383,6 +409,13 @@ export function MyLibraryView({
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> {t('library.uploadFiles')}</PrimaryButton>
+                <button
+                  type="button"
+                  onClick={() => setShowAiGenerate(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-accent/40 bg-accent/10 px-4 py-2 text-sm font-medium text-accent hover:bg-accent/20"
+                >
+                  <SparkleIcon size={15} /> {t('aiMedia.openBtn')}
+                </button>
                 <button type="button" onClick={onBrowseCatalog} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
                   {t('library.browseCatalog')}
                 </button>
@@ -448,11 +481,14 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
   const video = kind === 'video'
   const length = formatDuration(asset.metadata?.duration)
   const details = [formatBytes(asset.sizeBytes), length].filter(Boolean).join(' · ')
+  const isAi = asset.metadata?.aiGenerated === true
+  const aiModel = typeof asset.metadata?.model === 'string' ? asset.metadata.model : ''
+  const aiPrompt = typeof asset.metadata?.prompt === 'string' ? asset.metadata.prompt : ''
   return (
     <article className="corner-notch relative flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
       <div className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
         {kind === 'image' && asset.publicUrl ? (
-          <img src={asset.publicUrl} alt="" className="h-full w-full object-cover" />
+          <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" />
         ) : (
           <div className="flex flex-col items-center text-gray-500">
             {isGlbAsset(asset) ? <CubeIcon size={40} strokeWidth={1.2} /> : <MediaIcon size={40} strokeWidth={1.2} />}
@@ -460,10 +496,23 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
           </div>
         )}
         <span className="absolute left-3 top-3 rounded border border-gray-600 bg-gray-950/75 px-2 py-0.5 font-mono text-[11px] text-gray-200">{typeBadge(asset)}</span>
+        {isAi && (
+          <span
+            title={aiPrompt ? `${t('aiMedia.provenanceTitle', { model: aiModel || 'AI' })}\n${aiPrompt}` : t('aiMedia.provenanceTitle', { model: aiModel || 'AI' })}
+            className="absolute right-3 top-3 inline-flex items-center gap-1 rounded border border-violet-400/50 bg-violet-950/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-violet-200"
+          >
+            <SparkleIcon size={10} /> {t('aiMedia.badge')}
+          </span>
+        )}
       </div>
       <div className="flex-1 p-3.5">
         <p className="truncate text-sm font-semibold text-white" title={asset.filename}>{asset.filename}</p>
         <p className="mt-0.5 text-xs text-gray-400">{details}</p>
+        {isAi && aiModel && (
+          <p className="mt-1 truncate text-[11px] text-violet-300/90" title={aiPrompt || aiModel}>
+            {t('aiMedia.provenanceLine', { model: aiModel })}
+          </p>
+        )}
         {video && (
           <button type="button" onClick={() => setCaptionsOpen((o) => !o)} aria-expanded={captionsOpen}
             className="mt-2 text-xs text-blue-300 underline underline-offset-2">
@@ -492,15 +541,27 @@ function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: b
   const kind = mediaKind(asset)
   const video = kind === 'video'
   const length = formatDuration(asset.metadata?.duration)
+  const isAi = asset.metadata?.aiGenerated === true
+  const aiModel = typeof asset.metadata?.model === 'string' ? asset.metadata.model : ''
+  const aiPrompt = typeof asset.metadata?.prompt === 'string' ? asset.metadata.prompt : ''
   return (
     <div className={first ? '' : 'border-t border-gray-800'}>
       <div className="flex items-center gap-4 px-4 py-3">
         <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded bg-gray-800/60 text-gray-500">
-          {kind === 'image' && asset.publicUrl ? <img src={asset.publicUrl} alt="" className="h-full w-full object-cover" /> : <MediaIcon size={20} />}
+          {kind === 'image' && asset.publicUrl ? <img src={asset.publicUrl} alt={asset.metadata?.altText || ''} className="h-full w-full object-cover" /> : <MediaIcon size={20} />}
         </div>
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-white" title={asset.filename}>{asset.filename}</p>
-          <p className="truncate text-xs text-gray-500">{[formatBytes(asset.sizeBytes), asset.contentType, length].filter(Boolean).join(' · ')}</p>
+          <p className="flex items-center gap-2">
+            <span className="truncate font-medium text-white" title={asset.filename}>{asset.filename}</span>
+            {isAi && (
+              <span title={aiPrompt || aiModel}>
+                <Badge tone="violet">{t('aiMedia.badge')}</Badge>
+              </span>
+            )}
+          </p>
+          <p className="truncate text-xs text-gray-500">
+            {[formatBytes(asset.sizeBytes), asset.contentType, length, isAi && aiModel ? t('aiMedia.provenanceLine', { model: aiModel }) : null].filter(Boolean).join(' · ')}
+          </p>
         </div>
         <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
         <RowMenu label={t('library.actionsFor', { name: asset.filename })} items={[

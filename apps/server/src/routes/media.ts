@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { beats, mediaAssets } from '../db/schema.js'
@@ -9,6 +9,7 @@ import { createStorage } from '../storage/index.js'
 import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.js'
 import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { addCaption, CaptionError, captionsOf, deleteCaption, deleteCaptionFiles } from '../media/captions.js'
+import { AiMediaError, generateAiMedia, getAiMediaConfig, saveAiMediaCandidates } from '../media/ai-generate.js'
 
 export { USE_ASSET_LIBRARY }
 
@@ -49,6 +50,80 @@ export default async function mediaRoutes(app: FastifyInstance) {
     if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'private, no-store')
     return payload
   })
+
+  /** AI media generation requires a signed-in account or guest trial session (blocks API keys & scene passes). */
+  const requireAiMediaCaller = async (request: FastifyRequest, reply: FastifyReply) => {
+    const u = request.user
+    if (!u || u.viaApiKey || u.readOnlyKey || (u.kind !== 'account' && u.kind !== 'trial') || u.via) {
+      return reply.status(403).send({
+        error: 'account_session_required',
+        message: 'AI media generation requires a signed-in Virvi dashboard session.',
+      })
+    }
+  }
+
+  // GET /api/media/generate/config — Pricing, provider availability, presets & per-account quota (LIV-187)
+  app.get(
+    '/api/media/generate/config',
+    { preHandler: requireAiMediaCaller, config: { trial: true, rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const isAdmin = await isAdminRequest(request)
+      const cfg = await getAiMediaConfig(request.user.id, { isAdmin })
+      return reply.send(cfg)
+    },
+  )
+
+  // POST /api/media/generate — Generate AI image(s) or short video preview options (LIV-187)
+  app.post<{ Body: Record<string, unknown> }>(
+    '/api/media/generate',
+    { preHandler: requireAiMediaCaller, config: { trial: true, rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const isAdmin = await isAdminRequest(request)
+        const b = (request.body ?? {}) as Record<string, unknown>
+        const result = await generateAiMedia(
+          request.user.id,
+          {
+            kind: b.kind,
+            prompt: b.prompt,
+            preset: b.preset,
+            style: b.style,
+            count: b.count,
+            referenceAssetId: b.referenceAssetId,
+            autoSave: b.autoSave,
+          },
+          { isAdmin },
+        )
+        return reply.status(201).send(result)
+      } catch (e) {
+        if (e instanceof AiMediaError) {
+          return reply.status(e.status).send({ error: e.code, message: e.message, ...(e.extra ?? {}) })
+        }
+        throw e
+      }
+    },
+  )
+
+  // POST /api/media/generate/:generationId/save — Persist selected AI preview option(s) into Media Library (LIV-187)
+  app.post<{ Params: { generationId: string }; Body: { candidateIds?: unknown } }>(
+    '/api/media/generate/:generationId/save',
+    { preHandler: requireAiMediaCaller, config: { trial: true, rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const result = await saveAiMediaCandidates(
+          request.user.id,
+          request.params.generationId,
+          request.body?.candidateIds,
+        )
+        return reply.status(201).send(result)
+      } catch (e) {
+        if (e instanceof AiMediaError) {
+          return reply.status(e.status).send({ error: e.code, message: e.message, ...(e.extra ?? {}) })
+        }
+        throw e
+      }
+    },
+  )
 
   // POST /api/media/upload — Upload a file
   // Accepts multipart/form-data with a 'file' field

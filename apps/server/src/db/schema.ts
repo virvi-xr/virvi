@@ -5300,3 +5300,31 @@ export const proofWelcomeDropIdentifiers = pgTable('proof_welcome_drop_identifie
   identUq: uniqueIndex('proof_welcome_drop_identifiers_uq').on(t.chain, t.contractAddress, t.kind, t.identifier),
   entryIdx: index('proof_welcome_drop_identifiers_entry_idx').on(t.entryId),
 }))
+
+/**
+ * AI Media Studio generation audit log & quota ledger (LIV-187).
+ * Tracks every image/video generation request per account for daily/trial caps, credit reconciliation,
+ * moderation auditing, and provenance traceability to saved `media_assets` rows.
+ */
+export const aiMediaGenerations = pgTable('ai_media_generations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'image' | 'video'>().notNull().default('image'),
+  preset: text('preset').notNull().default('screen'),
+  prompt: text('prompt').notNull(),
+  style: text('style'),
+  referenceAssetId: uuid('reference_asset_id').references(() => mediaAssets.id, { onDelete: 'set null' }),
+  provider: text('provider').notNull(),
+  model: text('model').notNull(),
+  variantCount: integer('variant_count').notNull().default(1),
+  costCents: integer('cost_cents').notNull().default(0),
+  chargedCents: integer('charged_cents').notNull().default(0),
+  refundedCents: integer('refunded_cents').notNull().default(0),
+  status: text('status').$type<'pending' | 'succeeded' | 'failed' | 'moderated'>().notNull().default('pending'),
+  error: text('error'),
+  savedAssetIds: jsonb('saved_asset_ids').$type<string[]>().notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+}, (t) => ({
+  userCreatedIdx: index('ai_media_generations_user_created_idx').on(t.userId, t.createdAt),
+}))

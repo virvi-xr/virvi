@@ -196,6 +196,38 @@ export interface BuildAppOptions {
   logStream?: { write(msg: string): void }
 }
 
+/**
+ * Next.js static export (`output: 'export'` + `trailingSlash: true`) fetches `<route>/index.txt`
+ * with `RSC: 1` for client-side navigation. When an open tab from an earlier deploy clicks a
+ * `<Link>`, Next.js detects the build-ID mismatch and falls back to `doMpaNavigation(res.url)`,
+ * sending the browser directly to `/<route>/index.txt` (e.g. `https://virvi.io/proof/index.txt`).
+ * Redirect browser document navigations cleanly back to `/<route>/` (stripping `_rsc`), while
+ * leaving real Next.js `RSC: 1` flight fetches untouched.
+ */
+export function rscBrowserRedirectTarget(
+  rawUrl: string,
+  headers: Record<string, string | string[] | undefined>,
+): string | null {
+  if (headers.rsc === '1') return null
+  const dest = typeof headers['sec-fetch-dest'] === 'string' ? headers['sec-fetch-dest'] : ''
+  const accept = typeof headers.accept === 'string' ? headers.accept : ''
+  if (dest !== 'document' && !accept.includes('text/html')) return null
+
+  const qIdx = rawUrl.indexOf('?')
+  const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
+  if (pathname.startsWith('/api/') || pathname.startsWith('/docs/')) return null
+  if (!/\/index\.txt\/?$/.test(pathname)) return null
+
+  const cleanPath = pathname.replace(/\/index\.txt\/?$/, '/')
+  if (!cleanPath.startsWith('/') || cleanPath.startsWith('//')) return null
+
+  if (qIdx === -1) return cleanPath
+  const params = new URLSearchParams(rawUrl.slice(qIdx + 1))
+  params.delete('_rsc')
+  const qs = params.toString()
+  return qs ? `${cleanPath}?${qs}` : cleanPath
+}
+
 export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger === false ? false : { level: config.logLevel, serializers: { req: serializeReq }, ...(opts.logStream ? { stream: opts.logStream } : {}) },
@@ -548,6 +580,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     })
   })
 
+  // Redirect accidental browser navigations to Next.js static-export RSC files (e.g. /proof/index.txt -> /proof/)
+  app.addHook('onRequest', async (request, reply) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return
+    const target = rscBrowserRedirectTarget(request.url, request.headers)
+    if (target) return reply.redirect(target, 302)
+  })
+
   // ── Docs (/docs, plus /llms.txt for agents) ───────────────────────────
   const docsServed = await registerDocsSite(app, config.docsDir, config.webAppUrl)
   console.log(`[virvi-server] Docs ${docsServed ? `served at /docs from ${resolve(config.docsDir)}` : `not built (${resolve(config.docsDir)})`}`)
@@ -598,7 +637,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     const studioPage = (request: { params: unknown }, reply: { sendFile: (f: string) => unknown }) => {
       const id = (request.params as { designId?: string }).designId
       return reply.sendFile(!id || id === 'index.html' ? 'studio/index.html' : id === 'index.txt' ? 'studio/index.txt'
-        : id === 'checkout' ? 'studio/checkout/index.html' : 'studio/_/index.html')
+        : id === 'checkout' ? 'studio/checkout/index.html'
+        : id === 'creator' ? 'studio/creator/index.html' : 'studio/_/index.html')
     }
     app.get('/studio/:designId', studioPage)
     app.get('/studio/:designId/', studioPage)

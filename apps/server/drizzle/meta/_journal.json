@@ -113,6 +113,13 @@
       "when": 1796821326577,
       "tag": "0015_misty_pete_wisdom",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796857454749,
+      "tag": "0016_mute_scarlet_spider",
+      "breakpoints": true
     }
   ]
 }
