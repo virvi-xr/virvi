@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { COMMUNITY_CONSENT_VERSION, outsideStreamProblem, ratingAllowed } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { communityStreams, moderationActions, notifications, streamingServers } from '../src/db/schema.js'
+import { communityStreams, moderationActions, notifications, streamingServers, users } from '../src/db/schema.js'
 import { setHlsProbe } from '../src/streaming/community.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, testApp, tokenFor, type TestUser } from './helpers/factories.js'
@@ -122,5 +122,17 @@ describe('community streams', () => {
     expect((await app.inject({ method: 'POST', url: '/api/community-streams', headers: apiHeaders, payload: { name: 'Leak' } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'PATCH', url: `/api/community-streams/${id}`, headers: apiHeaders, payload: { name: 'Leak' } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'POST', url: `/api/community-streams/${id}/withdraw`, headers: apiHeaders })).statusCode).toBe(403)
+  })
+
+  it('hides approved community streams from browsing while their creator is suspended', async () => {
+    const id = (await submit({ kind: 'virvi', streamingServerId: serverId })).json().stream.id
+    await review(id, 'approve')
+    expect((await browse()).map((s: any) => s.id)).toEqual([id])
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, creator.id))
+    expect(await browse()).toEqual([])
+
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, creator.id))
+    expect((await browse()).map((s: any) => s.id)).toEqual([id])
   })
 })

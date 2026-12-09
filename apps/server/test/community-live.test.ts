@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { COMMUNITY_CONSENT_VERSION } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { analyticsScenes, analyticsSessions, communityStreams, hyperfyPairings, hyperfyWorlds, locationSetups } from '../src/db/schema.js'
+import { analyticsScenes, analyticsSessions, communityStreams, hyperfyPairings, hyperfyWorlds, locationSetups, users } from '../src/db/schema.js'
 import { issueHyperfyPass } from '../src/auth/scene-pass.js'
 import { checkOutside, readPlaylist, setPlaylistFetch, sweepOutsideStreams, UNREACHABLE_DAYS } from '../src/streaming/community-live.js'
 import { setHlsProbe } from '../src/streaming/community.js'
@@ -141,5 +141,26 @@ describe('outside streams, rating limits and where streams are shown', () => {
     // Off air: nobody is watching it anywhere
     await db.update(communityStreams).set({ outsideLive: false, outsideDownSince: new Date(Date.now() - 600_000) })
     expect((await mine()).watching).toEqual({ venues: 0, people: 0 })
+  })
+
+  it('skips suspended creators when resolving screen fallbacks and sweeping outside streams', async () => {
+    const suspendedCreator = await createUser()
+    const activeCreator = await createUser()
+    const host = await createUser()
+    const bad = await outside(suspendedCreator.id, { name: 'Suspended Stream', url: 'https://cdn.example/suspended.m3u8', outsideLive: true, outsideLiveSince: new Date(Date.now() - 600_000) })
+    const good = await outside(activeCreator.id, { name: 'Active Stream', url: 'https://cdn.example/active.m3u8', outsideLive: true, outsideLiveSince: new Date(Date.now() - 600_000) })
+    const { scene, preset } = await createScene(host)
+    await createElement(preset.id, { type: 'video', name: 'Screen', properties: { enableLiveStream: true, liveSrc: '', offType: 1, fallbackStreams: [bad.id, good.id] } })
+    const shown = async () => ((await sceneSnapshot(scene.id))!.scene as any).videos[0]
+
+    expect(await shown()).toMatchObject({ isLive: true, liveSrc: 'https://cdn.example/suspended.m3u8', streamSource: { kind: 'community', id: bad.id } })
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, suspendedCreator.id))
+    expect(await shown()).toMatchObject({ isLive: true, liveSrc: 'https://cdn.example/active.m3u8', streamSource: { kind: 'community', id: good.id } })
+
+    const fetched: string[] = []
+    setPlaylistFetch(async (url) => { fetched.push(url); return media(99) })
+    await sweepOutsideStreams()
+    expect(fetched).toEqual(['https://cdn.example/active.m3u8'])
   })
 })

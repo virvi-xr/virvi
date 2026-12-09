@@ -264,8 +264,8 @@ export async function watchingNow(ids: string[], now = Date.now()): Promise<Map<
 /** Approved streams venues can pick (up to `maxRating`, when given), live ones first. */
 export async function listCommunityStreams(maxRating?: CommunityRating): Promise<CommunityStreamListing[]> {
   const rows = (await db.select({ s: communityStreams, creator: users.displayName }).from(communityStreams)
-    .leftJoin(users, eq(users.id, communityStreams.ownerId))
-    .where(eq(communityStreams.status, 'approved')).orderBy(communityStreams.name))
+    .innerJoin(users, eq(users.id, communityStreams.ownerId))
+    .where(and(eq(communityStreams.status, 'approved'), isNull(users.suspendedAt))).orderBy(communityStreams.name))
     .filter((r) => !maxRating || ratingAllowed(r.s.rating, maxRating))
   const live = await liveIds(rows.map((r) => r.s))
   return rows

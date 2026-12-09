@@ -1,6 +1,6 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { communityStreams } from '../db/schema.js'
+import { communityStreams, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { publishStreamStatus } from '../realtime/bus.js'
 import { sendEmail } from '../services/email.js'
@@ -56,7 +56,10 @@ export async function checkOutside(url: string, prevSeq: string | null): Promise
 
 /** One pass over the approved outside streams. Returns the ids whose liveness changed. */
 export async function sweepOutsideStreams(now = new Date()): Promise<string[]> {
-  const rows = await db.select().from(communityStreams).where(and(eq(communityStreams.kind, 'outside'), eq(communityStreams.status, 'approved')))
+  const rows = (await db.select({ s: communityStreams }).from(communityStreams)
+    .innerJoin(users, eq(users.id, communityStreams.ownerId))
+    .where(and(eq(communityStreams.kind, 'outside'), eq(communityStreams.status, 'approved'), isNull(users.suspendedAt))))
+    .map((r) => r.s)
   const changed: string[] = []
   for (const r of rows) {
     if (!r.url) continue

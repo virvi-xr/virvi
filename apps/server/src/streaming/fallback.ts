@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { communityStreams, sceneElements, scenes, streamingServers, streamingSessions } from '../db/schema.js'
+import { communityStreams, sceneElements, scenes, streamingServers, streamingSessions, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { publishSceneTouched } from '../realtime/bus.js'
 import { normalizeUrl } from './live-status.js'
@@ -58,7 +58,9 @@ export async function resolveScreenStreams(videos: Video[], now = Date.now(), ma
     id: communityStreams.id, name: communityStreams.name, serverId: communityStreams.streamingServerId, rating: communityStreams.rating,
     kind: communityStreams.kind, url: communityStreams.url, outsideLive: communityStreams.outsideLive,
     outsideLiveSince: communityStreams.outsideLiveSince, outsideDownSince: communityStreams.outsideDownSince,
-  }).from(communityStreams).where(and(inArray(communityStreams.id, ids), eq(communityStreams.status, 'approved'))))
+  }).from(communityStreams)
+    .innerJoin(users, eq(users.id, communityStreams.ownerId))
+    .where(and(inArray(communityStreams.id, ids), eq(communityStreams.status, 'approved'), isNull(users.suspendedAt))))
     .filter((r) => ratingAllowed(r.rating, maxRating))
   const community = new Map(rows.map((r) => [r.id, r]))
   // The screens' own Virvi streams, by playback URL, to hold one that just dropped

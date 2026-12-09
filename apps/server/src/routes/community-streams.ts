@@ -50,7 +50,7 @@ export default async function communityStreamRoutes(app: FastifyInstance) {
         return fail(reply, e)
       }
     })
-    r.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/community-streams/:id', { preHandler: [requireDashboardSession] }, async (request, reply) => {
+    r.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/community-streams/:id', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (request, reply) => {
       try {
         return reply.send({ stream: await editCommunityStream(request.user, request.params.id, request.body ?? {}) })
       } catch (e) {
