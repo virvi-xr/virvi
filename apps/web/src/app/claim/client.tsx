@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { BEAT_CODE_CONSENT_VERSION, beatCodeConsentText } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
 import { claimCodeMessage, TICKET_KEY } from '@/lib/beat-claim-code'
 
@@ -17,6 +18,7 @@ const store = {
 
 /** virvi.io/claim (LIV-181): the door's code becomes a 15-minute ticket, kept here across sign-in, then a claim. */
 export default function ClaimWithCode() {
+  const { t: tr } = useI18n()
   const code = useSearchParams().get('c')
   const router = useRouter()
   const api = useApi()
@@ -57,8 +59,8 @@ export default function ClaimWithCode() {
   const short = (w: string) => `${w.slice(0, 6)}…${w.slice(-4)}`
   return (
     <main className="mx-auto min-h-screen max-w-md bg-gray-950 px-4 py-10 text-gray-100">
-      <h1 className="text-2xl font-semibold text-white">Claim your BEAT</h1>
-      {!t && !error && <p className="mt-4 text-sm text-gray-400">Loading…</p>}
+      <h1 className="text-2xl font-semibold text-white">{tr('claim.title')}</h1>
+      {!t && !error && <p className="mt-4 text-sm text-gray-400">{tr('common.loading')}</p>}
       {error && <p role="alert" className="mt-4 rounded-md border border-red-500/50 bg-red-950/40 px-4 py-3 text-sm text-red-200">{error}</p>}
       {t && !done && (
         <section className="mt-6 space-y-4">
@@ -71,8 +73,8 @@ export default function ClaimWithCode() {
           </div>
           {!loading && !user ? (
             <div className="space-y-2">
-              <p className="text-sm text-gray-300">Sign in with a wallet or a Virvi account to claim it. This page keeps your place for 15 minutes.</p>
-              <button type="button" onClick={() => router.push(signinPath('/claim/'))} className="w-full rounded-md bg-blue-600 px-4 py-3 text-base font-medium text-white hover:bg-blue-500">Sign in to claim</button>
+              <p className="text-sm text-gray-300">{tr('claim.signInHint')}</p>
+              <button type="button" onClick={() => router.push(signinPath('/claim/'))} className="w-full rounded-md bg-blue-600 px-4 py-3 text-base font-medium text-white hover:bg-blue-500">{tr('claim.signInCta')}</button>
             </div>
           ) : user ? (
             <div className="space-y-4">
@@ -82,14 +84,14 @@ export default function ClaimWithCode() {
               </label>
               {wallets && (
                 <div>
-                  <label htmlFor="claim-wallet" className="mb-1 block text-sm text-gray-300">Which wallet gets it?</label>
+                  <label htmlFor="claim-wallet" className="mb-1 block text-sm text-gray-300">{tr('claim.whichWallet')}</label>
                   <select id="claim-wallet" value={wallet} onChange={(e) => setWallet(e.target.value)} className="w-full rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white">
                     {wallets.map((w) => <option key={w} value={w}>{short(w)}</option>)}
                   </select>
                 </div>
               )}
               <button type="button" disabled={!agreed || busy} onClick={claim} className="w-full rounded-md bg-blue-600 px-4 py-3 text-base font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-                {busy ? 'Claiming…' : 'Claim'}
+                {busy ? tr('claim.claiming') : tr('claim.submit')}
               </button>
             </div>
           ) : null}
@@ -97,10 +99,10 @@ export default function ClaimWithCode() {
       )}
       {done && (
         <section role="status" className="mt-6 rounded-xl border-2 border-emerald-500 bg-emerald-950 p-5 text-emerald-100">
-          <p className="text-2xl font-bold">Claimed</p>
+          <p className="text-2xl font-bold">{tr('claim.doneTitle')}</p>
           <p className="mt-1 text-sm">{done.wallet
-            ? `Your BEAT is on its way to ${short(done.wallet)}. It can take a few minutes to arrive.`
-            : 'Your BEAT is saved. Link a wallet to your account in Settings and it will be sent there.'}</p>
+            ? tr('claim.doneWallet', { wallet: short(done.wallet) })
+            : tr('claim.doneSaved')}</p>
         </section>
       )}
     </main>

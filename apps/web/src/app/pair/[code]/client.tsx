@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { formatPairingCode } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
 import { approvalPrompt, pairingCodeFromPath, pairingErrorMessage } from '@/lib/pairing'
 
@@ -13,6 +14,7 @@ type Phase = 'loading' | 'ready' | 'approving' | 'done' | 'error'
 
 /** Opened from the link or QR in a Hyperfy world: shows who is asking and lets a signed-in user approve. */
 export default function PairClient() {
+  const { t } = useI18n()
   const { user, loading: authLoading, scenePass, token } = useAuth()
   const api = useApi()
   const router = useRouter()
@@ -34,7 +36,7 @@ export default function PairClient() {
   useEffect(() => {
     if (code === undefined || authLoading || !user || scenePass) return
     if (code === null) {
-      setError("That code doesn't exist.")
+      setError(t('pair.codeNotFound'))
       setPhase('error')
       return
     }
@@ -62,9 +64,9 @@ export default function PairClient() {
   return (
     <main className="mx-auto flex min-h-screen max-w-md items-center px-4">
       <div className="w-full rounded-xl border border-gray-800 bg-gray-900 p-6">
-        <h1 className="text-lg font-semibold text-gray-100 mb-1">Link a Hyperfy world</h1>
+        <h1 className="text-lg font-semibold text-gray-100 mb-1">{t('pair.hyperfy.title')}</h1>
         {code && <p className="mb-4 font-mono text-sm text-gray-400">{formatPairingCode(code)}</p>}
-        {phase === 'loading' && <p className="text-sm text-gray-500">Loading...</p>}
+        {phase === 'loading' && <p className="text-sm text-gray-500">{t('common.loading')}</p>}
         {phase === 'error' && (
           <div className="rounded-lg bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>
         )}
@@ -77,15 +79,15 @@ export default function PairClient() {
               disabled={phase === 'approving'}
               className="rounded-lg bg-orange-700 px-4 py-2 text-sm font-medium text-white hover:bg-orange-800 disabled:opacity-50 transition-colors"
             >
-              {phase === 'approving' ? 'Approving...' : 'Approve'}
+              {phase === 'approving' ? t('pair.approving') : t('pair.approve')}
             </button>
           </>
         )}
         {phase === 'done' && (
           <>
-            <p className="mb-3 text-sm text-green-300">Approved. You can go back to the world.</p>
+            <p className="mb-3 text-sm text-green-300">{t('pair.hyperfy.done')}</p>
             <p className="text-xs text-gray-500">
-              Manage linked sessions in <Link className="underline" href="/settings/">Settings</Link>.
+              {t('pair.manageSessionsBefore')} <Link className="underline" href="/settings/">{t('nav.settings')}</Link>.
             </p>
           </>
         )}

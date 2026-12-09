@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { PrimaryButton } from '@/components/ui'
 
 type SlPairingInfo = Awaited<ReturnType<ReturnType<typeof useApi>['getSlPairingForCode']>>['pairing']
@@ -17,6 +18,7 @@ function readCodeFromPath(): string {
 
 /** Approval page for pairing a Second Life in-world Virvi HUD to a Virvi scene (LIV-199). */
 export default function SlPairClient() {
+  const { t } = useI18n()
   const { user, loading: authLoading } = useAuth()
   const api = useApi()
   const [code, setCode] = useState('')
@@ -40,7 +42,7 @@ export default function SlPairClient() {
         if (res.pairing.approved) setApproved(true)
       })
       .catch((err: any) => {
-        if (live) setError(err?.message ?? 'This pairing code is invalid or expired.')
+        if (live) setError(err?.message ?? t('pair.sl.invalidCode'))
       })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -54,7 +56,7 @@ export default function SlPairClient() {
       await api.approveSlPairing(code)
       setApproved(true)
     } catch (err: any) {
-      setError(err?.message ?? 'Could not approve Second Life HUD pairing.')
+      setError(err?.message ?? t('pair.sl.approveFailed'))
     } finally {
       setBusy(false)
     }
@@ -63,19 +65,19 @@ export default function SlPairClient() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-gray-950 px-4 py-12">
       <div className="w-full max-w-md rounded-xl border border-gray-800 bg-gray-900 p-6 shadow-xl">
-        <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">Second Life HUD</p>
-        <h1 className="mt-1 text-xl font-semibold text-white">Pair Second Life HUD</h1>
+        <p className="text-xs font-semibold uppercase tracking-wider text-blue-400">{t('pair.sl.eyebrow')}</p>
+        <h1 className="mt-1 text-xl font-semibold text-white">{t('pair.sl.title')}</h1>
 
         {authLoading ? (
-          <p className="mt-4 text-sm text-gray-400">Checking your Virvi session…</p>
+          <p className="mt-4 text-sm text-gray-400">{t('pair.sl.checkingSession')}</p>
         ) : !user || user.trial ? (
           <div className="mt-4 space-y-3 text-sm text-gray-300">
-            <p>Sign in to your Virvi account to approve pairing code <strong className="text-white">{code || '—'}</strong>.</p>
+            <p>{t('pair.sl.signInPrompt')} <strong className="text-white">{code || '—'}</strong>.</p>
             <Link
               href={`/signin?next=${encodeURIComponent(`/pair/sl/${code}`)}`}
               className="inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500"
             >
-              Sign in to Virvi
+              {t('pair.sl.signInCta')}
             </Link>
           </div>
         ) : error ? (
@@ -83,29 +85,27 @@ export default function SlPairClient() {
             {error}
           </div>
         ) : !info ? (
-          <p className="mt-4 text-sm text-gray-400">Loading pairing details…</p>
+          <p className="mt-4 text-sm text-gray-400">{t('pair.sl.loadingDetails')}</p>
         ) : approved ? (
           <div role="status" className="mt-4 space-y-3 rounded-lg border border-emerald-700/60 bg-emerald-950/30 p-4 text-sm text-emerald-200">
-            <p className="font-medium text-white">Second Life HUD paired!</p>
-            <p>
-              <strong>{info.avatarName}</strong> can now manage <strong>{info.sceneName}</strong> ({info.role ?? 'editor'}) from inside Second Life. You can close this tab and return to Second Life.
-            </p>
+            <p className="font-medium text-white">{t('pair.sl.doneTitle')}</p>
+            <p>{t('pair.sl.doneBody', { avatar: info.avatarName, scene: info.sceneName, role: info.role ?? 'editor' })}</p>
           </div>
         ) : (
           <div className="mt-4 space-y-4 text-sm text-gray-300">
             <div className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-1">
-              <p><span className="text-gray-500">Scene:</span> <strong className="text-white">{info.sceneName}</strong></p>
-              <p><span className="text-gray-500">SL Resident:</span> <strong className="text-white">{info.avatarName}</strong></p>
+              <p><span className="text-gray-500">{t('pair.sl.sceneLabel')}</span> <strong className="text-white">{info.sceneName}</strong></p>
+              <p><span className="text-gray-500">{t('pair.sl.residentLabel')}</span> <strong className="text-white">{info.avatarName}</strong></p>
               <p className="font-mono text-xs text-gray-500">{info.avatarKey}</p>
-              <p><span className="text-gray-500">Access level:</span> <strong className="text-white">{info.role ?? 'No edit access'}</strong></p>
+              <p><span className="text-gray-500">{t('pair.sl.accessLabel')}</span> <strong className="text-white">{info.role ?? t('pair.sl.noAccess')}</strong></p>
             </div>
             {!info.canApprove ? (
               <p role="alert" className="text-xs text-amber-300">
-                Your account does not have host, co-host, or editor access to this scene.
+                {t('pair.sl.cannotApprove')}
               </p>
             ) : (
               <PrimaryButton type="button" disabled={busy} onClick={approve} className="w-full justify-center">
-                {busy ? 'Approving…' : 'Approve Second Life HUD'}
+                {busy ? t('pair.approving') : t('pair.sl.approveCta')}
               </PrimaryButton>
             )}
           </div>

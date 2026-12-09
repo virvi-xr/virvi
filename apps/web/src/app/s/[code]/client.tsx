@@ -4,10 +4,12 @@ import { useEffect, useState } from 'react'
 import type { ArMarkerLookup } from '@virvixr/shared'
 import { API_URL } from '@/lib/config'
 import { shareUrl, spaceCodeFromPath } from '@/lib/ar'
+import { useI18n } from '@/lib/i18n/context'
 
 type State = { status: 'loading' } | { status: 'closed' } | { status: 'open'; code: string; space: ArMarkerLookup }
 
 export default function SpaceClient() {
+  const { t } = useI18n()
   const [state, setState] = useState<State>({ status: 'loading' })
 
   // The static export has one page for every code, so the code comes from the address bar.
@@ -31,7 +33,7 @@ export default function SpaceClient() {
   if (state.status === 'loading') {
     return (
       <div style={styles.container}>
-        <div style={styles.card}><p style={styles.hint}>Looking up this space...</p></div>
+        <div style={styles.card}><p style={styles.hint}>{t('spaceShare.loading')}</p></div>
       </div>
     )
   }
@@ -39,7 +41,7 @@ export default function SpaceClient() {
   if (state.status === 'closed') {
     return (
       <div style={styles.container}>
-        <div style={styles.card}><h1 style={styles.title}>This space isn&apos;t open yet.</h1></div>
+        <div style={styles.card}><h1 style={styles.title}>{t('spaceShare.closed')}</h1></div>
       </div>
     )
   }
@@ -51,13 +53,17 @@ export default function SpaceClient() {
         <h1 style={styles.title}>{space.spaceName}</h1>
         {space.whereText && (
           <>
-            <h2 style={styles.label}>Where to find the ARC</h2>
+            <h2 style={styles.label}>{t('spaceShare.whereLabel')}</h2>
             <p style={styles.body}>{space.whereText}</p>
           </>
         )}
-        <p style={styles.body}>Look at the ARC when you get there</p>
-        <a href={shareUrl(code)} style={styles.button}>Open in the Virvi app on Quest</a>
-        <p style={styles.hint}>No app yet? <a href="/ar/" style={styles.link}>Get the Virvi apps</a> for Quest, Vision Pro and iPhone.</p>
+        <p style={styles.body}>{t('spaceShare.lookAtArc')}</p>
+        <a href={shareUrl(code)} style={styles.button}>{t('spaceShare.openQuest')}</a>
+        <p style={styles.hint}>
+          {t('spaceShare.noAppBefore')}{' '}
+          <a href="/ar/" style={styles.link}>{t('spaceShare.getApps')}</a>{' '}
+          {t('spaceShare.noAppAfter')}
+        </p>
       </div>
     </div>
   )

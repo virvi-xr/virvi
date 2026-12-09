@@ -1,7 +1,9 @@
 'use client'
 // Virvi AR on each platform, as cards, from AR_APPS (packages/shared/src/ar-apps.ts): virvi.io/ar and the dashboard's AR tab.
 import { useEffect, useState } from 'react'
-import { AR_APPS, arAppLink, arAppStatusLabel, arAppsForDevice, type ArApp, type ArAppStatus } from '@virvixr/shared'
+import { AR_APPS, arAppLink, arAppsForDevice, type ArApp, type ArAppStatus } from '@virvixr/shared'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 
 const BADGE: Record<ArAppStatus, string> = {
   store: 'border-accent/60 text-accent',
@@ -10,16 +12,24 @@ const BADGE: Record<ArAppStatus, string> = {
   coming: 'border-gray-700 text-gray-400',
 }
 
+const STATUS_KEYS: Record<ArAppStatus, MessageKey> = {
+  store: 'ar.status.store',
+  preview: 'ar.status.preview',
+  prototype: 'ar.status.prototype',
+  coming: 'ar.status.coming',
+}
+
 export function ArAppCard({ app }: { app: ArApp }) {
+  const { t } = useI18n()
   const link = arAppLink(app)
   return (
     <li className="flex min-w-0 flex-col rounded-lg border border-gray-800 bg-gray-900 p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-white">{app.name} for {app.platform}</h3>
+          <h3 className="text-lg font-semibold text-white">{t('ar.cardTitle', { name: app.name, platform: app.platform })}</h3>
           <p className="text-sm text-gray-400">{app.device}</p>
         </div>
-        <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${BADGE[app.status]}`}>{arAppStatusLabel(app.status)}</span>
+        <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${BADGE[app.status]}`}>{t(STATUS_KEYS[app.status])}</span>
       </div>
       <p className="mt-3 flex-1 text-gray-300">{app.role}.</p>
       <p className="mt-4">
