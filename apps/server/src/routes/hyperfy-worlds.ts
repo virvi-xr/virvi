@@ -43,6 +43,7 @@ const APP_HYP = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../pa
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_NAME = 100
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 
 const hasFullAccess = async (request: FastifyRequest, sceneId: string) =>
   UUID.test(sceneId) && isFullAccess(await getSceneAccess(actorFromClaims(request.user), sceneId))
@@ -125,11 +126,12 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
     '/api/hyperfy/worlds',
     { preHandler: createPreHandler, config: { rateLimit: { max: 20, timeWindow: '1 hour' } } },
     async (request, reply) => {
-      const sceneId = String(request.body?.sceneId ?? '')
-      const name = String(request.body?.name ?? '').trim()
+      const sceneId = typeof request.body?.sceneId === 'string' ? request.body.sceneId : ''
+      const rawName = typeof request.body?.name === 'string' ? request.body.name : ''
+      const name = rawName.trim()
       const kind = request.body?.kind ?? 'self'
       const endsAt = request.body?.endsAt === undefined ? null : parseEndsAt(request.body.endsAt)
-      if (!name || name.length > MAX_NAME) return reply.status(400).send({ error: 'name is required (up to 100 characters)' })
+      if (!name || name.length > MAX_NAME || CONTROL_CHAR_RE.test(rawName)) return reply.status(400).send({ error: 'name is required (up to 100 characters)' })
       if (kind !== 'self' && kind !== 'hosted') return reply.status(400).send({ error: "kind must be 'self' or 'hosted'" })
       if (!(await hasFullAccess(request, sceneId))) return reply.status(404).send({ error: 'Scene not found' })
 
@@ -183,8 +185,9 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
 
       let name: string | undefined
       if (body.name !== undefined) {
-        name = typeof body.name === 'string' ? body.name.trim() : ''
-        if (!name || name.length > MAX_NAME) {
+        const rawName = typeof body.name === 'string' ? body.name : ''
+        name = rawName.trim()
+        if (!name || name.length > MAX_NAME || CONTROL_CHAR_RE.test(rawName)) {
           return reply.status(400).send({ error: 'bad_name', message: `A Hyperfy world name is required (up to ${MAX_NAME} characters)` })
         }
       }

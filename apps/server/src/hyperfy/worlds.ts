@@ -2,7 +2,8 @@ import { randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { HYPERFY_APP_VERSION, HYPERFY_FEED, compareHudVersions, parseHudVersion, type HyperfyWorldSummary } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { hyperfyWorlds } from '../db/schema.js'
+import { hyperfyWorlds, scenes } from '../db/schema.js'
+import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 
 export type HyperfyWorldRow = typeof hyperfyWorlds.$inferSelect
 
@@ -18,10 +19,18 @@ export function createWorldKey(): { raw: string; hash: string; prefix: string } 
 
 export async function findWorldByKey(raw: string): Promise<HyperfyWorldRow | null> {
   if (!raw.startsWith(HYPERFY_FEED.keyPrefix)) return null
-  const [row] = await db.select().from(hyperfyWorlds).where(eq(hyperfyWorlds.keyHash, hashWorldKey(raw)))
+  const [row] = await db
+    .select({ world: hyperfyWorlds, sceneOwnerId: scenes.ownerId })
+    .from(hyperfyWorlds)
+    .innerJoin(scenes, eq(scenes.id, hyperfyWorlds.sceneId))
+    .where(eq(hyperfyWorlds.keyHash, hashWorldKey(raw)))
+    .limit(1)
   // An ended or failed hosted world no longer serves its feed: a failed one's cleanup may have left its machine
   // running. Self-run worlds are always 'running'.
-  return row && row.status !== 'ended' && row.status !== 'failed' ? row : null
+  if (!row || row.world.status === 'ended' || row.world.status === 'failed') return null
+  await freshSuspensions()
+  if (isSuspended(row.world.ownerId) || isSuspended(row.sceneOwnerId)) return null
+  return row.world
 }
 
 /** A random 32-byte world secret (hex). A hosted world's server holds it in VIRVI_WORLD_SECRET; only its hash is stored. */

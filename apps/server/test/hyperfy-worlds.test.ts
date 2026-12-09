@@ -9,6 +9,7 @@ import { worldDbName } from '../src/hyperfy/worlds-db.js'
 import type { HostingDeps } from '../src/hyperfy/hosting.js'
 import { config } from '../src/config.js'
 import { findWorldByKey } from '../src/hyperfy/worlds.js'
+import { noteSuspension } from '../src/auth/suspensions.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -631,6 +632,35 @@ describe('hosted Hyperfy world routes', () => {
       expect(rotateRes.statusCode).toBe(200)
       expect(rotateRes.headers['cache-control']).toBe('no-store')
       expect(rotateRes.headers['pragma']).toBe('no-cache')
+    })
+
+    it('rejects control characters/non-strings in world names and invalidates world keys when the owner is suspended', async () => {
+      const badCreate = await call(owner, 'POST', '/api/hyperfy/worlds', { sceneId, name: 'Bad\nWorld' })
+      expect(badCreate.statusCode).toBe(400)
+      const objName = await call(owner, 'POST', '/api/hyperfy/worlds', { sceneId, name: { evil: true } })
+      expect(objName.statusCode).toBe(400)
+
+      const created = await call(owner, 'POST', '/api/hyperfy/worlds', { sceneId, name: 'Valid World' })
+      expect(created.statusCode).toBe(201)
+      const { world, key } = created.json()
+
+      const badRename = await call(owner, 'PATCH', `/api/hyperfy/worlds/${world.id}`, { name: 'Line\rBreak' })
+      expect(badRename.statusCode).toBe(400)
+
+      expect(await findWorldByKey(key)).not.toBeNull()
+      await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, owner.id))
+      noteSuspension(owner.id, true)
+      try {
+        expect(await findWorldByKey(key)).toBeNull()
+        const feedRes = await app.inject({
+          method: 'GET',
+          url: '/api/hyperfy/feed',
+          headers: { authorization: `Bearer ${key}` },
+        })
+        expect(feedRes.statusCode).toBe(401)
+      } finally {
+        noteSuspension(owner.id, false)
+      }
     })
   })
 })
