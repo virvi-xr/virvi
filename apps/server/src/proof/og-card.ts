@@ -1,4 +1,4 @@
-import sharp from 'sharp'
+import sharp, { type OverlayOptions } from 'sharp'
 import { lstatSync, readFileSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -326,7 +326,7 @@ export async function renderProofOgCardPng(input: ProofOgCardInput): Promise<Buf
     },
   })
 
-  const composites: sharp.OverlayOptions[] = []
+  const composites: OverlayOptions[] = []
 
   // 1. Banner (real uploaded banner or crisp dark gradient mesh)
   if (bannerBuf) {

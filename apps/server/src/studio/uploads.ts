@@ -3,7 +3,7 @@ import { db } from '../db/connection.js'
 import { studioUploads } from '../db/schema.js'
 import { getStudioStore, uploadKey } from './store.js'
 import type { Design } from './designs.js'
-import sharp from 'sharp'
+import sharp, { type FormatEnum, type Metadata } from 'sharp'
 
 /**
  * Files the owner gives the agent: images (a logo for a shirt, a texture, a reference photo), 3D files and sounds (an
@@ -118,7 +118,7 @@ export async function prepareUpload(b: Buffer, name: string): Promise<Prepared |
     if (!isSafeSvg(b)) return null
   }
   const opts = { failOn: 'error' as const, limitInputPixels: MAX_INPUT_PIXELS }
-  let meta: sharp.Metadata
+  let meta: Metadata
   try {
     meta = await sharp(b, { failOn: 'error' }).metadata() // the header only: nothing is decoded yet
   } catch {
@@ -145,7 +145,7 @@ export async function prepareUpload(b: Buffer, name: string): Promise<Prepared |
     if (keep[meta.format] && single) {
       const [contentType, e] = keep[meta.format]
       if (!big) return { kind: 'image', contentType, ext: e, body: b }
-      const body = await sharp(b, opts).rotate().resize(fit).toFormat(meta.format as keyof sharp.FormatEnum).toBuffer()
+      const body = await sharp(b, opts).rotate().resize(fit).toFormat(meta.format as keyof FormatEnum).toBuffer()
       return { kind: 'image', contentType, ext: e, body }
     }
     // An animation's first frame; TIFF, AVIF and the rest as PNG

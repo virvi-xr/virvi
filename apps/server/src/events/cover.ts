@@ -5,7 +5,7 @@
  * Also supports picking an existing image from the user's Media Library (without duplicating storage).
  */
 import { createHash } from 'node:crypto'
-import sharp from 'sharp'
+import sharp, { type Metadata } from 'sharp'
 import { eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { events, mediaAssets } from '../db/schema.js'
@@ -88,7 +88,7 @@ export async function processEventCover(
   const kind = magic(input)
   if (!kind) throw new EventCoverError('unsupported_type')
 
-  let meta: sharp.Metadata
+  let meta: Metadata
   try {
     meta = await sharp(input, { failOn: 'error', limitInputPixels: false }).metadata()
   } catch {

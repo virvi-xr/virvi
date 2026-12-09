@@ -5,7 +5,7 @@
  * by Virvi: the scene's files already carry it.
  */
 import { createHash } from 'node:crypto'
-import sharp from 'sharp'
+import sharp, { type Metadata } from 'sharp'
 import { and, eq } from 'drizzle-orm'
 import {
   SCENE_THUMBNAIL_MAX, SCENE_THUMBNAIL_MAX_BYTES, SCENE_THUMBNAIL_MIN, isThumbnailShape,
@@ -96,7 +96,7 @@ export async function processSceneThumbnail(input: Buffer, rules: ThumbnailRules
   if (input.length > SCENE_THUMBNAIL_MAX_BYTES) throw new ThumbnailError('too_large')
   const kind = magic(input)
   if (!kind) throw new ThumbnailError('unsupported_type')
-  let meta: sharp.Metadata
+  let meta: Metadata
   try {
     // The header only (nothing is decoded); the pixel cap is checked just below, so it can say why
     meta = await sharp(input, { failOn: 'error', limitInputPixels: false }).metadata()
