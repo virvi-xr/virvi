@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { Badge } from '@/components/ui'
 import { ArrowUpRightIcon, PlusIcon } from '@/components/icons'
 import { safeHttpUrl } from '@/lib/safe-url'
@@ -36,6 +37,7 @@ export function EventLocationsCard({
   api: ReturnType<typeof useApi>
   onChanged?: () => void
 }) {
+  const { t } = useI18n()
   const [bundle, setBundle] = useState<EventLocationsBundle>(
     initialBundle ?? { derived: [], explicit: [], hiddenDerived: [] },
   )
@@ -93,7 +95,7 @@ export function EventLocationsCard({
     [selectedSlug, dclMode, dclValue],
   )
 
-  const persist = async (nextExplicit: ExplicitLocationDraft[], nextHidden: string[], msg = 'Places saved.') => {
+  const persist = async (nextExplicit: ExplicitLocationDraft[], nextHidden: string[], msg = t('eventLoc.saved')) => {
     setBusy(true)
     setError('')
     setStatus('')
@@ -115,7 +117,7 @@ export function EventLocationsCard({
       onChanged?.()
       return true
     } catch (err: any) {
-      setError(err?.body?.message ?? 'Could not save event places.')
+      setError(err?.body?.message ?? t('eventLoc.saveErr'))
       return false
     } finally {
       setBusy(false)
@@ -146,7 +148,7 @@ export function EventLocationsCard({
     if (selectedSlug === 'decentraland') {
       const parsed = buildDclPlayUrlFromInput(dclMode, dclValue)
       if (parsed.error || !parsed.joinUrl) {
-        setError(parsed.error ?? 'Enter a Decentraland parcel or World name.')
+        setError(parsed.error ?? t('eventLoc.errDcl'))
         return
       }
       joinUrl = parsed.joinUrl
@@ -154,13 +156,13 @@ export function EventLocationsCard({
       if (!label) label = parsed.label ?? ''
     } else if (selectedSlug === 'virvi-ar' || selectedPlatform?.category === 'physical') {
       if (!label && !joinUrl) {
-        setError('Enter a venue name, city, or map link.')
+        setError(t('eventLoc.errPhysical'))
         return
       }
       metadata = { kind: 'physical', address: label || undefined }
     } else {
       if (!joinUrl || !joinUrl.startsWith('https://')) {
-        setError('Enter a join link starting with https://.')
+        setError(t('eventLoc.errHttps'))
         return
       }
       metadata = { kind: selectedSlug === 'secondlife' ? 'slurl' : 'url' }
@@ -182,7 +184,7 @@ export function EventLocationsCard({
       },
     ]
 
-    const ok = await persist(next, bundle.hiddenDerived, 'Location added.')
+    const ok = await persist(next, bundle.hiddenDerived, t('eventLoc.added'))
     if (ok) {
       setDclValue('')
       setLocLabel('')
@@ -194,25 +196,25 @@ export function EventLocationsCard({
   const handleRemoveExplicit = async (idx: number) => {
     const next = explicitAsDrafts().filter((_, i) => i !== idx)
     if (next.length > 0 && !next.some((l) => l.isPrimary)) next[0].isPrimary = true
-    await persist(next, bundle.hiddenDerived, 'Location removed.')
+    await persist(next, bundle.hiddenDerived, t('eventLoc.removed'))
   }
 
   const handleSetPrimary = async (idx: number) => {
     const next = explicitAsDrafts().map((l, i) => ({ ...l, isPrimary: i === idx }))
-    await persist(next, bundle.hiddenDerived, 'Primary location updated.')
+    await persist(next, bundle.hiddenDerived, t('eventLoc.primaryUpdated'))
   }
 
   const handleToggleDerived = async (sourceKey: string) => {
     const set = new Set(bundle.hiddenDerived)
     if (set.has(sourceKey)) set.delete(sourceKey)
     else set.add(sourceKey)
-    await persist(explicitAsDrafts(), [...set], 'Linked scene visibility updated.')
+    await persist(explicitAsDrafts(), [...set], t('eventLoc.visibilityUpdated'))
   }
 
   const handleCreateCustomWorld = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newWorldName.trim() || !newWorldUrl.trim()) {
-      setError('World name and https:// homepage URL are required.')
+      setError(t('eventLoc.errNewWorldReq'))
       return
     }
     setCreatingWorld(true)
@@ -231,9 +233,9 @@ export function EventLocationsCard({
       setNewWorldUrl('')
       setNewWorldHint('')
       setShowNewWorld(false)
-      setStatus(`Added "${platform.name}" — it is ready to use on your events now (and submitted for the global catalog).`)
+      setStatus(t('eventLoc.worldAdded', { name: platform.name }))
     } catch (err: any) {
-      setError(err?.body?.message ?? 'Could not add that world.')
+      setError(err?.body?.message ?? t('eventLoc.errNewWorld'))
     } finally {
       setCreatingWorld(false)
     }
@@ -246,14 +248,17 @@ export function EventLocationsCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id="event-locations-heading" className="text-lg font-semibold">Where It Takes Place</h2>
+            <h2 id="event-locations-heading" className="text-lg font-semibold">{t('eventLoc.title')}</h2>
             <Badge tone={totalActive > 0 ? 'success' : 'neutral'}>
-              {totalActive === 0 ? 'No places yet' : `${totalActive} ${totalActive === 1 ? 'place' : 'places'}`}
+              {totalActive === 0
+                ? t('eventLoc.noPlacesBadge')
+                : totalActive === 1
+                  ? t('eventLoc.placeOne', { count: totalActive })
+                  : t('eventLoc.placeMany', { count: totalActive })}
             </Badge>
           </div>
           <p className="mt-1 text-sm text-gray-400">
-            Host in one or many worlds (Decentraland, Hyperfy, VRChat, Second Life, Spatial, livestreams, or IRL) —
-            with or without a linked Virvi scene. Linked scenes automatically add their live deployments below.
+            {t('eventLoc.subtitle')}
           </p>
         </div>
         {!showAdd && (
@@ -262,7 +267,7 @@ export function EventLocationsCard({
             onClick={() => { setShowAdd(true); setError(''); setStatus('') }}
             className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
           >
-            <PlusIcon size={15} /> Add Location
+            <PlusIcon size={15} /> {t('eventLoc.addLocationBtn')}
           </button>
         )}
       </div>
@@ -270,7 +275,7 @@ export function EventLocationsCard({
       {/* Auto-derived locations from linked Virvi scenes */}
       {bundle.derived.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">From Linked Virvi Scenes</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('eventLoc.derivedTitle')}</h3>
           <ul className="space-y-2">
             {bundle.derived.map((d) => {
               const href = safeHttpUrl(d.joinUrl)
@@ -288,7 +293,7 @@ export function EventLocationsCard({
                       />
                       <span className="font-medium text-white">{d.platformName}</span>
                       <span className="text-gray-300">{d.label}</span>
-                      <Badge tone="info">From linked scene: {d.sceneName}</Badge>
+                      <Badge tone="info">{t('eventLoc.fromLinkedScene', { name: d.sceneName })}</Badge>
                     </div>
                     {href && (
                       <a
@@ -307,7 +312,7 @@ export function EventLocationsCard({
                     onClick={() => void handleToggleDerived(d.sourceKey)}
                     className="rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-500 disabled:opacity-50"
                   >
-                    {d.hidden ? 'Show on event' : 'Hide'}
+                    {d.hidden ? t('eventLoc.showOnEvent') : t('eventLoc.hide')}
                   </button>
                 </li>
               )
@@ -319,7 +324,7 @@ export function EventLocationsCard({
       {/* Explicit / manual locations */}
       {bundle.explicit.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">Added Locations</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('eventLoc.addedTitle')}</h3>
           <ul className="space-y-2">
             {bundle.explicit.map((loc, idx) => {
               const href = safeHttpUrl(loc.joinUrl)
@@ -337,7 +342,7 @@ export function EventLocationsCard({
                       />
                       <span className="font-medium text-white">{loc.platformName}</span>
                       {loc.label && <span className="text-gray-300">{loc.label}</span>}
-                      {loc.isPrimary && <Badge tone="success">Primary</Badge>}
+                      {loc.isPrimary && <Badge tone="success">{t('eventLoc.primaryBadge')}</Badge>}
                     </div>
                     {href && (
                       <a
@@ -358,7 +363,7 @@ export function EventLocationsCard({
                         onClick={() => void handleSetPrimary(idx)}
                         className="rounded border border-gray-700 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-500 disabled:opacity-50"
                       >
-                        Make primary
+                        {t('eventLoc.makePrimary')}
                       </button>
                     )}
                     <button
@@ -367,7 +372,7 @@ export function EventLocationsCard({
                       onClick={() => void handleRemoveExplicit(idx)}
                       className="text-xs text-red-400 hover:text-red-300 disabled:opacity-50"
                     >
-                      Remove
+                      {t('eventLoc.remove')}
                     </button>
                   </div>
                 </li>
@@ -379,7 +384,7 @@ export function EventLocationsCard({
 
       {bundle.derived.length === 0 && bundle.explicit.length === 0 && !showAdd && (
         <p className="text-sm text-gray-500">
-          No locations yet. Click <span className="text-gray-300">Add Location</span> to pick any virtual world, livestream, or physical venue — or link a Virvi scene below.
+          {t('eventLoc.emptyBefore')}<span className="text-gray-300">{t('eventLoc.addLocationBtn')}</span>{t('eventLoc.emptyAfter')}
         </p>
       )}
 
@@ -387,34 +392,34 @@ export function EventLocationsCard({
       {showAdd && (
         <form onSubmit={handleAddLocation} className="space-y-3 rounded-md border border-gray-800 bg-gray-950/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">Add a Location</h3>
+            <h3 className="text-sm font-semibold text-white">{t('eventLoc.addHeading')}</h3>
             <button
               type="button"
               onClick={() => setShowNewWorld((v) => !v)}
               className="text-xs font-medium text-blue-300 hover:text-blue-200"
             >
-              {showNewWorld ? 'Close custom world form' : '+ Add a world / metaverse'}
+              {showNewWorld ? t('eventLoc.closeCustomWorld') : t('eventLoc.addCustomWorldBtn')}
             </button>
           </div>
 
           {showNewWorld ? (
             <div className="space-y-3 rounded-md border border-blue-900/50 bg-blue-950/20 p-3">
               <p className="text-xs text-blue-200">
-                Don&apos;t see your metaverse or world? Add it here — it&apos;s immediately usable on your events and submitted to join Virvi&apos;s global catalog.
+                {t('eventLoc.customWorldHint')}
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">World / Metaverse Name</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.worldNameLabel')}</span>
                   <input
                     type="text"
                     value={newWorldName}
                     onChange={(e) => setNewWorldName(e.target.value)}
-                    placeholder="e.g. HyperRealm"
+                    placeholder={t('eventLoc.worldNamePlaceholder')}
                     className={field}
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Homepage URL (https://)</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.homepageLabel')}</span>
                   <input
                     type="url"
                     value={newWorldUrl}
@@ -426,7 +431,7 @@ export function EventLocationsCard({
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Category</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.categoryLabel')}</span>
                   <select
                     value={newWorldCategory}
                     onChange={(e) => setNewWorldCategory(e.target.value as MetaversePlatformCategory)}
@@ -438,7 +443,7 @@ export function EventLocationsCard({
                   </select>
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Join link example (optional)</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.joinHintLabel')}</span>
                   <input
                     type="text"
                     value={newWorldHint}
@@ -455,14 +460,14 @@ export function EventLocationsCard({
                   onClick={(e) => void handleCreateCustomWorld(e)}
                   className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {creatingWorld ? 'Adding world…' : 'Save & Select World'}
+                  {creatingWorld ? t('eventLoc.addingWorld') : t('eventLoc.saveSelectWorld')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowNewWorld(false)}
                   className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
@@ -470,19 +475,19 @@ export function EventLocationsCard({
             <>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Search worlds</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.searchWorldsLabel')}</span>
                   <input
                     type="search"
                     value={worldQuery}
                     onChange={(e) => setWorldQuery(e.target.value)}
-                    placeholder="Filter Decentraland, VRChat, Spatial, Twitch…"
+                    placeholder={t('eventLoc.searchWorldsPlaceholder')}
                     className={field}
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">World / Metaverse</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.worldSelectLabel')}</span>
                   <select
-                    aria-label="World or Metaverse"
+                    aria-label={t('eventLoc.worldSelectAria')}
                     value={selectedSlug}
                     onChange={(e) => setSelectedSlug(e.target.value)}
                     disabled={loadingPlatforms}
@@ -492,7 +497,7 @@ export function EventLocationsCard({
                       <optgroup key={group.category} label={group.label}>
                         {group.items.map((p) => (
                           <option key={p.slug} value={p.slug}>
-                            {p.name}{p.verified ? '' : ' (Custom)'}
+                            {p.name}{p.verified ? '' : t('eventLoc.customSuffix')}
                           </option>
                         ))}
                       </optgroup>
@@ -509,20 +514,20 @@ export function EventLocationsCard({
                       onClick={() => setDclMode('parcels')}
                       className={`rounded-md border px-3 py-1.5 font-medium ${dclMode === 'parcels' ? 'border-blue-500 bg-blue-600/20 text-blue-200' : 'border-gray-700 text-gray-400 hover:text-white'}`}
                     >
-                      Genesis City Parcel (x,y)
+                      {t('eventLoc.dclParcelsBtn')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setDclMode('world')}
                       className={`rounded-md border px-3 py-1.5 font-medium ${dclMode === 'world' ? 'border-blue-500 bg-blue-600/20 text-blue-200' : 'border-gray-700 text-gray-400 hover:text-white'}`}
                     >
-                      Decentraland World (name.dcl.eth)
+                      {t('eventLoc.dclWorldBtn')}
                     </button>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block">
                       <span className="mb-1 block text-xs text-gray-400">
-                        {dclMode === 'world' ? 'World Name' : 'Parcel Coordinates'}
+                        {dclMode === 'world' ? t('eventLoc.dclWorldName') : t('eventLoc.dclParcelCoords')}
                       </span>
                       <input
                         type="text"
@@ -533,36 +538,36 @@ export function EventLocationsCard({
                       />
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-xs text-gray-400">Place Label (optional)</span>
+                      <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.placeLabelOpt')}</span>
                       <input
                         type="text"
                         value={locLabel}
                         onChange={(e) => setLocLabel(e.target.value)}
-                        placeholder="e.g. Main Stage"
+                        placeholder={t('eventLoc.placeLabelPlaceholder')}
                         className={field}
                       />
                     </label>
                   </div>
                   {dclPreview?.joinUrl && (
                     <p className="text-xs text-emerald-300">
-                      Join link: <span className="font-mono">{dclPreview.joinUrl}</span>
+                      {t('eventLoc.joinLinkPrefix')} <span className="font-mono">{dclPreview.joinUrl}</span>
                     </p>
                   )}
                 </div>
               ) : selectedSlug === 'virvi-ar' || selectedPlatform?.category === 'physical' ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block">
-                    <span className="mb-1 block text-xs text-gray-400">Venue Name / City</span>
+                    <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.venueCityLabel')}</span>
                     <input
                       type="text"
                       value={locLabel}
                       onChange={(e) => setLocLabel(e.target.value)}
-                      placeholder="e.g. Neon Warehouse, Austin TX"
+                      placeholder={t('eventLoc.venueCityPlaceholder')}
                       className={field}
                     />
                   </label>
                   <label className="block">
-                    <span className="mb-1 block text-xs text-gray-400">Map Link (optional, https://)</span>
+                    <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.mapLinkLabel')}</span>
                     <input
                       type="url"
                       value={locUrl}
@@ -575,7 +580,7 @@ export function EventLocationsCard({
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block">
-                    <span className="mb-1 block text-xs text-gray-400">Join URL (https://)</span>
+                    <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.joinUrlLabel')}</span>
                     <input
                       type="url"
                       value={locUrl}
@@ -585,12 +590,12 @@ export function EventLocationsCard({
                     />
                   </label>
                   <label className="block">
-                    <span className="mb-1 block text-xs text-gray-400">Place / Room Name (optional)</span>
+                    <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.roomNameLabel')}</span>
                     <input
                       type="text"
                       value={locLabel}
                       onChange={(e) => setLocLabel(e.target.value)}
-                      placeholder="e.g. Main Stage, Room #42"
+                      placeholder={t('eventLoc.roomNamePlaceholder')}
                       className={field}
                     />
                   </label>
@@ -603,7 +608,7 @@ export function EventLocationsCard({
                   disabled={busy}
                   className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {busy ? 'Saving…' : 'Save Location'}
+                  {busy ? t('eventLoc.saving') : t('eventLoc.saveLocation')}
                 </button>
                 <button
                   type="button"
@@ -611,7 +616,7 @@ export function EventLocationsCard({
                   onClick={() => { setShowAdd(false); setError('') }}
                   className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </div>
             </>

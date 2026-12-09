@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { useCommandCenterRoom, type CommandCenterStatus, type CommandCenterWorld } from '@/lib/colyseus'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { ArrowUpRightIcon } from '@/components/icons'
@@ -25,6 +26,7 @@ export function EventLiveConsole({
   onLinkSpace?: () => void
 }) {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const [restStatus, setRestStatus] = useState<{
     event?: any
@@ -88,14 +90,17 @@ export function EventLiveConsole({
           <span className="flex items-center gap-1.5 text-xs font-medium">
             <span className={`inline-block h-2 w-2 rounded-full ${wsConnected ? 'animate-pulse bg-emerald-400' : 'bg-gray-500'}`} />
             <span className={wsConnected ? 'text-emerald-300' : 'text-gray-400'}>
-              {wsConnected ? 'Live connection' : 'REST polling'}
+              {wsConnected ? t('liveConsole.liveConn') : t('liveConsole.restPoll')}
             </span>
           </span>
           <span className="text-gray-300">
-            <strong className="font-semibold text-white tabular-nums">{aggregate.totalVisitors}</strong> live visitor{aggregate.totalVisitors === 1 ? '' : 's'}
+            <strong className="font-semibold text-white tabular-nums">{aggregate.totalVisitors}</strong>{' '}
+            {aggregate.totalVisitors === 1 ? t('liveConsole.visitorOne') : t('liveConsole.visitorMany')}
           </span>
           <span className="text-gray-400">
-            {aggregate.worldCount} space{aggregate.worldCount === 1 ? '' : 's'} · {aggregate.deployedCount} deployed
+            {aggregate.worldCount === 1
+              ? t('liveConsole.spaceOne', { count: aggregate.worldCount, deployed: aggregate.deployedCount })
+              : t('liveConsole.spaceMany', { count: aggregate.worldCount, deployed: aggregate.deployedCount })}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -104,20 +109,20 @@ export function EventLiveConsole({
             onClick={() => setVerifyOpen(true)}
             className="rounded-md border border-blue-700 bg-blue-950/60 px-2.5 py-1 font-medium text-blue-200 hover:bg-blue-900/70 hover:text-white"
           >
-            Verify Host / VIP
+            {t('liveConsole.verifyHostBtn')}
           </button>
           <button
             type="button"
             onClick={() => void fetchStatus()}
             className="rounded-md border border-gray-700 px-2.5 py-1 text-gray-300 hover:border-gray-500 hover:text-white"
           >
-            Refresh
+            {t('liveConsole.refreshBtn')}
           </button>
           <Link
             href="/streaming"
             className="inline-flex items-center gap-1 rounded-md border border-gray-700 px-2.5 py-1 text-gray-200 hover:border-gray-500 hover:text-white"
           >
-            Streams &amp; Fallbacks <ArrowUpRightIcon size={12} />
+            {t('liveConsole.streamsBtn')} <ArrowUpRightIcon size={12} />
           </Link>
         </div>
       </div>
@@ -125,24 +130,28 @@ export function EventLiveConsole({
       <VerifyCollaboratorModal
         open={verifyOpen}
         onClose={() => setVerifyOpen(false)}
-        contextLabel={restStatus?.event?.name ? `Event Live Stage: ${restStatus.event.name}` : `Event Live Stage (${eventId})`}
+        contextLabel={
+          restStatus?.event?.name
+            ? t('liveConsole.verifyContextNamed', { name: restStatus.event.name })
+            : t('liveConsole.verifyContextId', { id: eventId })
+        }
         platform="virvi-events"
-        defaultDescription="Confirming DJ, speaker, or VIP identity before granting live stage or stream access"
+        defaultDescription={t('liveConsole.verifyDefaultDesc')}
         onVerified={(summary) => appendActivity(formatHostVerificationLine(summary))}
       />
 
       {/* Linked spaces grid */}
       {worlds.length === 0 ? (
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 text-center">
-          <p className="text-sm text-gray-400">No spaces linked to this event yet.</p>
-          <p className="mt-1 text-xs text-gray-500">Link one or more spaces in the Overview tab to monitor live visitors and broadcast across Decentraland, Hyperfy, and Virvi AR.</p>
+          <p className="text-sm text-gray-400">{t('liveConsole.noSpacesTitle')}</p>
+          <p className="mt-1 text-xs text-gray-500">{t('liveConsole.noSpacesSub')}</p>
           {onLinkSpace && (
             <button
               type="button"
               onClick={onLinkSpace}
               className="mt-3 rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
             >
-              Link a space in Overview
+              {t('liveConsole.linkSpaceBtn')}
             </button>
           )}
         </div>
@@ -166,9 +175,9 @@ export function EventLiveConsole({
 
       {/* Activity feed */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="mb-3 text-sm font-semibold text-white">Activity Feed</h2>
+        <h2 className="mb-3 text-sm font-semibold text-white">{t('liveConsole.activityTitle')}</h2>
         {activityLog.length === 0 ? (
-          <p className="text-xs text-gray-500">No live actions sent yet. Notices, preset switches, and element toggles appear here.</p>
+          <p className="text-xs text-gray-500">{t('liveConsole.activityEmpty')}</p>
         ) : (
           <div className="max-h-60 space-y-1 overflow-y-auto">
             {activityLog.map((entry, i) => (
@@ -187,6 +196,7 @@ export function EventLiveConsole({
 }
 
 function WorldCard({ world }: { world: CommandCenterWorld }) {
+  const { t } = useI18n()
   const isDeployed = world.deploymentStatus === 'deployed'
   return (
     <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
@@ -200,18 +210,18 @@ function WorldCard({ world }: { world: CommandCenterWorld }) {
           </Link>
           <PlatformBadge platform={world.platform} className="mt-1" />
         </div>
-        <Badge tone={isDeployed ? 'success' : 'neutral'}>{world.deploymentStatus || 'Unpublished'}</Badge>
+        <Badge tone={isDeployed ? 'success' : 'neutral'}>{world.deploymentStatus || t('liveConsole.unpublished')}</Badge>
       </div>
 
       <div className="grid grid-cols-2 gap-2 text-xs">
         <div className="rounded-md bg-gray-950/80 px-3 py-2">
-          <span className="block text-gray-500">Live visitors</span>
+          <span className="block text-gray-500">{t('liveConsole.liveVisitorsLabel')}</span>
           <span className="text-lg font-bold text-white tabular-nums">{world.visitorCount}</span>
         </div>
         <div className="rounded-md bg-gray-950/80 px-3 py-2">
-          <span className="block text-gray-500">Active preset</span>
+          <span className="block text-gray-500">{t('liveConsole.activePresetLabel')}</span>
           <span className="mt-1 block truncate font-medium text-gray-200">
-            {world.activePresetName || (world.activePreset ? 'Active' : 'None')}
+            {world.activePresetName || (world.activePreset ? t('liveConsole.presetActive') : t('liveConsole.presetNone'))}
           </span>
         </div>
       </div>
@@ -234,6 +244,7 @@ function BroadcastControls({
   onActivity: (msg: string) => void
   onDispatched: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [activeTab, setActiveTab] = useState<ActionTab>('message')
   const [targetScope, setTargetScope] = useState<string>('all')
@@ -268,12 +279,12 @@ function BroadcastControls({
         }
       }
       for (const [name, count] of names.entries()) {
-        if (count > 1) out.push({ value: `name:${name}`, label: `${name} (all ${count} matching spaces)` })
+        if (count > 1) out.push({ value: `name:${name}`, label: t('liveConsole.allMatchingSpaces', { name, count }) })
       }
     }
     for (const w of scopedWorlds) {
       for (const p of w.presets ?? []) {
-        const activeMark = w.activePreset === p.id ? ' · active' : ''
+        const activeMark = w.activePreset === p.id ? t('liveConsole.activeMark') : ''
         out.push({
           value: `id:${p.id}`,
           label: scopedWorlds.length > 1 ? `${w.sceneName} — ${p.name}${activeMark}` : `${p.name}${activeMark}`,
@@ -282,14 +293,14 @@ function BroadcastControls({
       }
     }
     return out
-  }, [scopedWorlds])
+  }, [scopedWorlds, t])
 
   // Build element choices from active presets of scoped spaces
   const elementChoices = useMemo(() => {
     const out: Array<{ value: string; label: string; enabled: boolean; sceneId?: string }> = []
     for (const w of scopedWorlds) {
       for (const el of w.elements ?? []) {
-        const state = el.enabled ? 'On' : 'Off'
+        const state = el.enabled ? t('liveConsole.stateOn') : t('liveConsole.stateOff')
         out.push({
           value: `id:${el.id}`,
           label: scopedWorlds.length > 1
@@ -301,7 +312,7 @@ function BroadcastControls({
       }
     }
     return out
-  }, [scopedWorlds])
+  }, [scopedWorlds, t])
 
   const dispatch = useCallback(async (action: Record<string, unknown>, description: string, target: string[] | 'all') => {
     setSending(true)
@@ -311,14 +322,14 @@ function BroadcastControls({
       } else {
         await api.broadcastToEvent(eventId, { action, targetScenes: target })
       }
-      onActivity(`Sent: ${description}`)
+      onActivity(t('liveConsole.sentLog', { desc: description }))
       onDispatched()
     } catch {
-      onActivity(`Failed: ${description}`)
+      onActivity(t('liveConsole.failedLog', { desc: description }))
     } finally {
       setSending(false)
     }
-  }, [wsConnected, sendBroadcast, api, eventId, onActivity, onDispatched])
+  }, [wsConnected, sendBroadcast, api, eventId, onActivity, onDispatched, t])
 
   const targetScenes: string[] | 'all' = targetScope === 'all' ? 'all' : [targetScope]
 
@@ -327,7 +338,7 @@ function BroadcastControls({
     if (!msgText.trim()) return
     await dispatch(
       { type: 'show_message', text: msgText.trim(), color: msgColor, fontSize: parseInt(msgFontSize, 10) || 24 },
-      `Notice: "${msgText.trim()}"`,
+      t('liveConsole.noticeLog', { text: msgText.trim() }),
       targetScenes,
     )
     setMsgText('')
@@ -339,11 +350,11 @@ function BroadcastControls({
     const choice = presetChoices.find((c) => c.value === presetPick)
     if (presetPick.startsWith('name:')) {
       const presetName = presetPick.slice(5)
-      await dispatch({ type: 'switch_preset', presetName }, `Switch preset "${presetName}"`, targetScenes)
+      await dispatch({ type: 'switch_preset', presetName }, t('liveConsole.switchPresetLog', { name: presetName }), targetScenes)
     } else if (presetPick.startsWith('id:')) {
       const presetId = presetPick.slice(3)
       const target = choice?.sceneId ? [choice.sceneId] : targetScenes
-      await dispatch({ type: 'switch_preset', presetId }, `Switch preset: ${choice?.label ?? presetId}`, target)
+      await dispatch({ type: 'switch_preset', presetId }, t('liveConsole.switchPresetIdLog', { label: choice?.label ?? presetId }), target)
     }
   }
 
@@ -355,15 +366,15 @@ function BroadcastControls({
     const target = choice?.sceneId ? [choice.sceneId] : targetScenes
     await dispatch(
       { type: 'toggle_element', elementId, enabled: elementEnabled },
-      `${elementEnabled ? 'Enable' : 'Disable'} ${choice?.label ?? elementId}`,
+      `${elementEnabled ? t('liveConsole.enableVerb') : t('liveConsole.disableVerb')} ${choice?.label ?? elementId}`,
       target,
     )
   }
 
   const tabs: Array<{ key: ActionTab; label: string }> = [
-    { key: 'message', label: 'In-World Notice' },
-    { key: 'preset', label: 'Switch Preset' },
-    { key: 'element', label: 'Toggle Element' },
+    { key: 'message', label: t('liveConsole.tabMessage') },
+    { key: 'preset', label: t('liveConsole.tabPreset') },
+    { key: 'element', label: t('liveConsole.tabElement') },
   ]
 
   const inputClass = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -372,17 +383,17 @@ function BroadcastControls({
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white">Live Broadcast Controls</h2>
-          <p className="text-xs text-gray-400">Reaches Decentraland, Hyperfy, and Virvi AR rooms live (plus connected HTTP webhooks).</p>
+          <h2 className="text-base font-semibold text-white">{t('liveConsole.controlsTitle')}</h2>
+          <p className="text-xs text-gray-400">{t('liveConsole.controlsSub')}</p>
         </div>
         {worlds.length > 1 && (
           <select
-            aria-label="Target spaces"
+            aria-label={t('liveConsole.targetSpacesAria')}
             value={targetScope}
             onChange={(e) => { setTargetScope(e.target.value); setPresetPick(''); setElementPick('') }}
             className="rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-200 outline-none focus:border-blue-400"
           >
-            <option value="all">All linked spaces ({worlds.length})</option>
+            <option value="all">{t('liveConsole.allLinkedSpaces', { count: worlds.length })}</option>
             {worlds.map((w) => (
               <option key={w.sceneId} value={w.sceneId}>{w.sceneName}</option>
             ))}
@@ -390,7 +401,7 @@ function BroadcastControls({
         )}
       </div>
 
-      <div className="mb-4 flex gap-1 border-b border-gray-800 pb-2" role="tablist" aria-label="Broadcast action" onKeyDown={rovingKeys}>
+      <div className="mb-4 flex gap-1 border-b border-gray-800 pb-2" role="tablist" aria-label={t('liveConsole.broadcastActionAria')} onKeyDown={rovingKeys}>
         {tabs.map((tab, i) => (
           <button
             key={tab.key}
@@ -411,17 +422,17 @@ function BroadcastControls({
       {activeTab === 'message' && (
         <form onSubmit={handleSendMessage} className="space-y-3">
           <input
-            aria-label="Announcement message"
+            aria-label={t('liveConsole.announcementAria')}
             type="text"
             maxLength={500}
             value={msgText}
             onChange={(e) => setMsgText(e.target.value)}
-            placeholder="Announce something to everyone in-world..."
+            placeholder={t('liveConsole.announcementPlaceholder')}
             className={inputClass}
           />
           <div className="flex flex-wrap items-end gap-3">
             <div>
-              <label className="mb-1 block text-xs text-gray-400" htmlFor="live-msg-color">Color</label>
+              <label className="mb-1 block text-xs text-gray-400" htmlFor="live-msg-color">{t('liveConsole.colorLabel')}</label>
               <input
                 id="live-msg-color"
                 type="color"
@@ -431,7 +442,7 @@ function BroadcastControls({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-gray-400" htmlFor="live-msg-size">Font size</label>
+              <label className="mb-1 block text-xs text-gray-400" htmlFor="live-msg-size">{t('liveConsole.fontSizeLabel')}</label>
               <input
                 id="live-msg-size"
                 type="number"
@@ -447,7 +458,7 @@ function BroadcastControls({
               disabled={sending || !msgText.trim() || worlds.length === 0}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {sending ? 'Sending…' : 'Send Notice'}
+              {sending ? t('liveConsole.sendingBtn') : t('liveConsole.sendNoticeBtn')}
             </button>
           </div>
         </form>
@@ -456,16 +467,16 @@ function BroadcastControls({
       {activeTab === 'preset' && (
         <form onSubmit={handleSwitchPreset} className="space-y-3">
           {presetChoices.length === 0 ? (
-            <p className="text-sm text-gray-500">No presets found on this event&apos;s linked spaces yet.</p>
+            <p className="text-sm text-gray-500">{t('liveConsole.noPresets')}</p>
           ) : (
             <>
               <select
-                aria-label="Select preset to activate"
+                aria-label={t('liveConsole.selectPresetAria')}
                 value={presetPick}
                 onChange={(e) => setPresetPick(e.target.value)}
                 className={inputClass}
               >
-                <option value="">Choose a preset…</option>
+                <option value="">{t('liveConsole.choosePreset')}</option>
                 {presetChoices.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
@@ -475,7 +486,7 @@ function BroadcastControls({
                 disabled={sending || !presetPick}
                 className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                {sending ? 'Switching…' : 'Switch Preset Live'}
+                {sending ? t('liveConsole.switchingBtn') : t('liveConsole.switchPresetBtn')}
               </button>
             </>
           )}
@@ -485,11 +496,11 @@ function BroadcastControls({
       {activeTab === 'element' && (
         <form onSubmit={handleToggleElement} className="space-y-3">
           {elementChoices.length === 0 ? (
-            <p className="text-sm text-gray-500">No elements found on the active preset of your linked spaces.</p>
+            <p className="text-sm text-gray-500">{t('liveConsole.noElements')}</p>
           ) : (
             <>
               <select
-                aria-label="Select element to toggle"
+                aria-label={t('liveConsole.selectElementAria')}
                 value={elementPick}
                 onChange={(e) => {
                   setElementPick(e.target.value)
@@ -498,7 +509,7 @@ function BroadcastControls({
                 }}
                 className={inputClass}
               >
-                <option value="">Choose an element…</option>
+                <option value="">{t('liveConsole.chooseElement')}</option>
                 {elementChoices.map((c) => (
                   <option key={c.value} value={c.value}>{c.label}</option>
                 ))}
@@ -510,14 +521,18 @@ function BroadcastControls({
                   onChange={(e) => setElementEnabled(e.target.checked)}
                   className="rounded border-gray-600"
                 />
-                <span>{elementEnabled ? 'Turn element ON' : 'Turn element OFF'}</span>
+                <span>{elementEnabled ? t('liveConsole.turnOn') : t('liveConsole.turnOff')}</span>
               </label>
               <button
                 type="submit"
                 disabled={sending || !elementPick}
                 className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                {sending ? 'Updating…' : `${elementEnabled ? 'Enable' : 'Disable'} Element Live`}
+                {sending
+                  ? t('liveConsole.updatingBtn')
+                  : elementEnabled
+                    ? t('liveConsole.enableElementBtn')
+                    : t('liveConsole.disableElementBtn')}
               </button>
             </>
           )}

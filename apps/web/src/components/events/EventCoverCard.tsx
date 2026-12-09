@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { fileToBase64, type useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { Badge, ConfirmAction } from '@/components/ui'
 import { MediaPicker } from '@/components/MediaPicker'
 import {
@@ -89,6 +90,7 @@ export function EventCoverCard({
   api: ReturnType<typeof useApi>
   onUpdated: (updatedEvent: any) => void
 }) {
+  const { t } = useI18n()
   const [picked, setPicked] = useState<Picked | null>(null)
   const [pos, setPos] = useState<CoverCropPosition>(COVER_CENTRED)
   const [showLibrary, setShowLibrary] = useState<'primary' | 'vertical' | null>(null)
@@ -122,13 +124,18 @@ export function EventCoverCard({
       const img = await loadImage(objectUrl)
       if (coverSourceTooSmall(img.naturalWidth, img.naturalHeight)) {
         URL.revokeObjectURL(objectUrl)
-        return setError(`Use an image at least ${EVENT_COVER_MIN.width} × ${EVENT_COVER_MIN.height} px (${EVENT_COVER_RECOMMENDED.width} × ${EVENT_COVER_RECOMMENDED.height} px recommended).`)
+        return setError(t('eventCover.errTooSmall', {
+          minW: EVENT_COVER_MIN.width,
+          minH: EVENT_COVER_MIN.height,
+          recW: EVENT_COVER_RECOMMENDED.width,
+          recH: EVENT_COVER_RECOMMENDED.height,
+        }))
       }
       setPos(COVER_CENTRED)
       setPicked({ img, type: file.type, objectUrl })
     } catch {
       URL.revokeObjectURL(objectUrl)
-      setError("That image couldn't be read. Try a PNG, JPEG, or WebP file.")
+      setError(t('eventCover.errUnreadable'))
     }
   }
 
@@ -210,12 +217,11 @@ export function EventCoverCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 id="event-cover-heading" className="text-lg font-semibold">Cover Picture</h2>
+            <h2 id="event-cover-heading" className="text-lg font-semibold">{t('eventCover.title')}</h2>
             <Badge tone="info">2:1 · {EVENT_COVER_RECOMMENDED.width} × {EVENT_COVER_RECOMMENDED.height} px</Badge>
           </div>
           <p className="mt-1 text-sm text-gray-400">
-            Used on What&apos;s On, link previews, and Decentraland&apos;s Event Calendar without awkward cropping.
-            Upload a PNG, JPEG, or WebP (up to 10 MB) or pick from My Library.
+            {t('eventCover.subtitle')}
           </p>
         </div>
       </div>
@@ -225,7 +231,7 @@ export function EventCoverCard({
         type="file"
         accept="image/png,image/jpeg,image/webp"
         className="hidden"
-        aria-label="Upload event cover image"
+        aria-label={t('eventCover.uploadCoverAria')}
         onChange={(e) => void choosePrimaryFile(e.target.files?.[0])}
       />
       <input
@@ -233,7 +239,7 @@ export function EventCoverCard({
         type="file"
         accept="image/png,image/jpeg,image/webp"
         className="hidden"
-        aria-label="Upload vertical event poster"
+        aria-label={t('eventCover.uploadVerticalAria')}
         onChange={(e) => void uploadVerticalFile(e.target.files?.[0])}
       />
 
@@ -244,16 +250,16 @@ export function EventCoverCard({
             width={PREVIEW.width}
             height={PREVIEW.height}
             className="aspect-[2/1] w-full max-w-[520px] rounded-md border border-gray-700 bg-gray-950"
-            aria-label="Cropped 2:1 event cover preview"
+            aria-label={t('eventCover.previewAria')}
           />
           {outSize && (
             <p className="text-xs text-gray-400">
-              Saving at {outSize.width} × {outSize.height} px (2:1 Decentraland-compatible).
+              {t('eventCover.savingAt', { w: outSize.width, h: outSize.height })}
             </p>
           )}
           <div className="grid max-w-[520px] gap-2 text-xs text-gray-400">
             <label className="grid gap-1">
-              Zoom
+              {t('eventCover.zoom')}
               <input
                 type="range"
                 className={slider}
@@ -266,7 +272,7 @@ export function EventCoverCard({
               />
             </label>
             <label className="grid gap-1">
-              Left to right
+              {t('eventCover.leftToRight')}
               <input
                 type="range"
                 className={slider}
@@ -279,7 +285,7 @@ export function EventCoverCard({
               />
             </label>
             <label className="grid gap-1">
-              Top to bottom
+              {t('eventCover.topToBottom')}
               <input
                 type="range"
                 className={slider}
@@ -299,7 +305,7 @@ export function EventCoverCard({
               onClick={() => void saveCroppedPrimary()}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {busy ? 'Saving cover…' : 'Save Cover'}
+              {busy ? t('eventCover.savingBtn') : t('eventCover.saveBtn')}
             </button>
             <button
               type="button"
@@ -307,7 +313,7 @@ export function EventCoverCard({
               onClick={() => setPicked(null)}
               className="rounded-md bg-gray-800 px-4 py-2 text-sm text-gray-200 hover:bg-gray-700"
             >
-              Cancel
+              {t('eventCover.cancel')}
             </button>
           </div>
         </div>
@@ -318,20 +324,20 @@ export function EventCoverCard({
               <div className="relative aspect-[2/1] w-full max-w-[520px] overflow-hidden rounded-md border border-gray-800 bg-gray-950">
                 <img
                   src={imageUrl}
-                  alt="Event cover"
+                  alt={t('eventCover.coverAlt')}
                   className="h-full w-full object-cover"
                 />
               </div>
               {imageWidth && imageHeight && (
                 <p className="text-xs text-gray-400">
-                  Saved at {imageWidth} × {imageHeight} px (2:1).
+                  {t('eventCover.savedAt', { w: imageWidth, h: imageHeight })}
                 </p>
               )}
             </div>
           ) : (
             <div className="flex aspect-[2/1] w-full max-w-[520px] flex-col items-center justify-center rounded-md border border-dashed border-gray-700 bg-gray-950/50 p-4 text-center">
-              <p className="text-sm font-medium text-gray-300">No cover picture yet</p>
-              <p className="mt-1 text-xs text-gray-500">Recommended: {EVENT_COVER_RECOMMENDED.width} × {EVENT_COVER_RECOMMENDED.height} px (2:1 landscape)</p>
+              <p className="text-sm font-medium text-gray-300">{t('eventCover.emptyTitle')}</p>
+              <p className="mt-1 text-xs text-gray-500">{t('eventCover.emptyHint', { w: EVENT_COVER_RECOMMENDED.width, h: EVENT_COVER_RECOMMENDED.height })}</p>
             </div>
           )}
 
@@ -342,7 +348,7 @@ export function EventCoverCard({
               onClick={() => fileRef.current?.click()}
               className="rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              {imageUrl ? 'Upload New Cover' : 'Upload Cover'}
+              {imageUrl ? t('eventCover.uploadNewBtn') : t('eventCover.uploadBtn')}
             </button>
             <button
               type="button"
@@ -350,18 +356,18 @@ export function EventCoverCard({
               onClick={() => setShowLibrary('primary')}
               className="rounded-md border border-gray-700 px-3.5 py-2 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-50"
             >
-              Pick from My Library
+              {t('eventCover.pickLibrary')}
             </button>
             {imageUrl && (
               <ConfirmAction
-                prompt="Remove cover picture?"
-                confirmLabel="Remove"
+                prompt={t('eventCover.removePrompt')}
+                confirmLabel={t('eventCover.remove')}
                 danger
                 disabled={busy}
                 onConfirm={() => void removeCover('primary')}
                 className="rounded-md border border-red-800/60 px-3 py-2 text-sm text-red-300 hover:bg-red-950/40 disabled:opacity-50"
               >
-                Remove
+                {t('eventCover.remove')}
               </ConfirmAction>
             )}
           </div>
@@ -375,17 +381,17 @@ export function EventCoverCard({
           onClick={() => setShowVertical((v) => !v)}
           className="text-xs font-medium text-gray-400 hover:text-gray-200"
         >
-          {showVertical ? 'Hide vertical poster option' : '+ Add optional vertical poster (for portrait mobile cards)'}
+          {showVertical ? t('eventCover.hideVertical') : t('eventCover.addVertical')}
         </button>
         {showVertical && (
           <div className="mt-3 space-y-2">
             <p className="text-xs text-gray-400">
-              Optional portrait artwork. When omitted, Virvi uses your 2:1 cover automatically.
+              {t('eventCover.verticalHint')}
             </p>
             {imageVerticalUrl && (
               <img
                 src={imageVerticalUrl}
-                alt="Vertical event poster"
+                alt={t('eventCover.verticalAlt')}
                 className="h-44 w-auto rounded-md border border-gray-800 object-cover"
               />
             )}
@@ -396,7 +402,7 @@ export function EventCoverCard({
                 onClick={() => verticalFileRef.current?.click()}
                 className="rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-500 disabled:opacity-50"
               >
-                {imageVerticalUrl ? 'Replace Vertical Poster' : 'Upload Vertical Poster'}
+                {imageVerticalUrl ? t('eventCover.replaceVertical') : t('eventCover.uploadVertical')}
               </button>
               <button
                 type="button"
@@ -404,18 +410,18 @@ export function EventCoverCard({
                 onClick={() => setShowLibrary('vertical')}
                 className="rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-500 disabled:opacity-50"
               >
-                Pick from My Library
+                {t('eventCover.pickLibrary')}
               </button>
               {imageVerticalUrl && (
                 <ConfirmAction
-                  prompt="Remove vertical poster?"
-                  confirmLabel="Remove"
+                  prompt={t('eventCover.removeVerticalPrompt')}
+                  confirmLabel={t('eventCover.remove')}
                   danger
                   disabled={busy}
                   onConfirm={() => void removeCover('vertical')}
                   className="rounded-md border border-red-800/60 px-3 py-1.5 text-xs text-red-300 hover:bg-red-950/40 disabled:opacity-50"
                 >
-                  Remove vertical
+                  {t('eventCover.removeVerticalBtn')}
                 </ConfirmAction>
               )}
             </div>

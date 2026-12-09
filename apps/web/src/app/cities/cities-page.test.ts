@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { CITIES } from '@virvixr/shared'
 import { CityList } from '@/components/cities/CityList'
+import { translate } from '@/lib/i18n/messages'
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -38,6 +39,7 @@ describe('CityList', () => {
 describe('the pages', () => {
   it('have their own title and the dashboard header', () => {
     expect(source('./page.tsx')).toMatch(/title: '[^']*Cities[^']*'/)
-    expect(source('../(dashboard)/virvi-cities/page.tsx')).toContain('title="Cities"')
+    expect(source('../(dashboard)/virvi-cities/page.tsx')).toContain("title={t('virviCities.title')}")
+    expect(translate('en', 'virviCities.title')).toBe('Cities')
   })
 })
