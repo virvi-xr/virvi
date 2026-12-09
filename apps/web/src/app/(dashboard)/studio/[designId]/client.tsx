@@ -52,6 +52,11 @@ export default function StudioDesignPage() {
   const [selected, setSelected] = useState<string[] | null>(null)
   // A 👍's "Finalize this": open Finalize with that revision's pieces ticked
   const [finalizeWith, setFinalizeWith] = useState<{ categories: string[]; n: number } | null>(null)
+  // An annotated screenshot's prompt starter, appended into Conversation's box
+  const [promptAppend, setPromptAppend] = useState<{ note: string; n: number } | null>(null)
+  const onAnnotated = useCallback((note: string) => {
+    setPromptAppend((prev) => ({ note, n: (prev?.n ?? 0) + 1 }))
+  }, [])
   const [wornSet, setWornSet] = useState<{ key: string; set: StudioSet } | null>(null)
   const [showPeople, setShowPeople] = useState(false)
   const [showPool, setShowPool] = useState(false)
@@ -222,9 +227,11 @@ export default function StudioDesignPage() {
       )}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Conversation designId={designId} detail={detail} usage={usage} events={events} onChanged={reload}
-          quote={quote} onFinalize={(categories) => setFinalizeWith((prev) => ({ categories, n: (prev?.n ?? 0) + 1 }))} />
+          quote={quote} onFinalize={(categories) => setFinalizeWith((prev) => ({ categories, n: (prev?.n ?? 0) + 1 }))}
+          promptAppend={promptAppend} />
         <Preview designId={designId} detail={detail} category={category} onSelect={setCategory} onChanged={reload}
           step={step} onStep={setStep} emoteTarget={emoteTarget} worn={worn} viewOnly={!controls.act}
+          onAnnotated={onAnnotated}
           finalizeStep={detail.design.kind === 'scene'
             ? <p className="p-4 text-sm text-gray-300">{detail.support
               ? 'Each piece finalized goes into the owner’s Library, private to them, ready to place in a space.'

@@ -1,12 +1,14 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { PencilIcon } from '@/components/icons'
 import { Badge, type Tone } from '@/components/ui'
+import { AnnotateCanvas, AnnotateToolbar, useAnnotateSession } from '@/components/studio/AnnotateOverlay'
 import {
   checkedEmotes, emoteSoundOf, emoteState, refusalMessage, setViewKey, OWN_EMOTE,
   type EmoteState, type RenderView, type StudioDetail,
 } from '@/lib/studio'
-import SpinStage from './SpinStage'
+import SpinStage, { type SpinFrameInfo } from './SpinStage'
 
 const SHAPES = [['male', 'Male'], ['female', 'Female']] as const
 const OUTFITS = [['default', 'Default'], ['outfit-2', 'Outfit 2'], ['outfit-3', 'Outfit 3']] as const
@@ -30,10 +32,10 @@ export const WORN_NOTE = 'Showing the pieces you’re finalizing, with any you�
  * `categories`: Finalize's selection, when only some pieces are ticked. `detail.set` is then that selection's (the
  * chosen and finalized pieces worn together), and every view, check and clipping report is for it.
  */
-type Props = { designId: string; detail: StudioDetail; target: EmoteTarget | null; onChanged: () => Promise<void>; categories?: string[] | null; viewOnly?: boolean }
+type Props = { designId: string; detail: StudioDetail; target: EmoteTarget | null; onChanged: () => Promise<void>; categories?: string[] | null; viewOnly?: boolean; onAnnotated?: (note: string) => void }
 
 /** Emotes: every piece worn together, one emote at a time, and the person says whether it looks fine or clips. */
-export default function EmotesStep({ designId, detail, target, onChanged, categories = null, viewOnly = false }: Props) {
+export default function EmotesStep({ designId, detail, target, onChanged, categories = null, viewOnly = false, onAnnotated }: Props) {
   const api = useApi()
   const kind = detail.design.kind
   const emotes = checkedEmotes(kind)
@@ -43,6 +45,13 @@ export default function EmotesStep({ designId, detail, target, onChanged, catego
   const [asking, setAsking] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [annotating, setAnnotating] = useState(false)
+  const [activeFrame, setActiveFrame] = useState<SpinFrameInfo | null>(null)
+  const closeAnnotate = useCallback(() => setAnnotating(false), [])
+
+  useEffect(() => {
+    setAnnotating(false)
+  }, [emote, bodyShape, outfit])
 
   useEffect(() => {
     if (target) { setEmote(target.emote); setBodyShape(target.bodyShape) }
@@ -93,6 +102,22 @@ export default function EmotesStep({ designId, detail, target, onChanged, catego
   const busy = detail.activeJob?.type === 'prompt'
   const ready = shown?.status === 'ready' && urls.length > 0
   const fixes = detail.set.freeFixesLeft[emote] ?? 0
+  const annotateFrameUrl = ready ? (activeFrame?.url ?? urls[0] ?? null) : null
+  const annotateContext = useMemo(() => ({
+    subject: kind === 'emote' ? detail.design.name : emoteName(emote),
+    view: `${bodyShape}, ${outfit}`,
+    frame: activeFrame?.frame,
+    totalFrames: activeFrame?.total ?? urls.length,
+  }), [kind, detail.design.name, emote, bodyShape, outfit, activeFrame, urls.length])
+  const annotate = useAnnotateSession({
+    active: annotating,
+    designId,
+    frameUrl: annotateFrameUrl,
+    context: annotateContext,
+    onChanged,
+    onAttached: onAnnotated,
+    onClose: closeAnnotate,
+  })
   const toggle = (on: boolean, label: string, onClick: () => void) => (
     <button key={label} type="button" aria-pressed={on} onClick={onClick}
       className={`rounded px-2.5 py-1 text-sm ${on ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}>{label}</button>
@@ -118,7 +143,12 @@ export default function EmotesStep({ designId, detail, target, onChanged, catego
         {!hasPieces ? (
           <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400">The agent hasn’t built anything yet. Describe what you want on the left.</p>
         ) : ready ? (
-          <SpinStage view={key} urls={urls} loop fps={shown!.fps ?? undefined} sound={emoteSoundOf(detail)} label={`${emoteName(emote)}, ${bodyShape}, ${categories ? 'the pieces you’re finalizing worn' : 'every piece worn'}`} />
+          <>
+            <SpinStage view={key} urls={urls} loop fps={shown!.fps ?? undefined} sound={emoteSoundOf(detail)}
+              paused={annotating} onFrameChange={setActiveFrame}
+              label={`${emoteName(emote)}, ${bodyShape}, ${categories ? 'the pieces you’re finalizing worn' : 'every piece worn'}`} />
+            {annotating && <AnnotateCanvas session={annotate} />}
+          </>
         ) : shown?.status === 'ready' ? (
           <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-400" aria-live="polite">Loading…</p>
         ) : shown?.status === 'failed' ? (
@@ -133,11 +163,20 @@ export default function EmotesStep({ designId, detail, target, onChanged, catego
         )}
       </div>
       <div className="space-y-3 border-t border-gray-800 p-3">
+        {annotating && <AnnotateToolbar session={annotate} onCancel={closeAnnotate} />}
         {categories && <p className="text-xs text-gray-400">{WORN_NOTE}</p>}
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Avatar">
-          {SHAPES.map(([s, label]) => toggle(bodyShape === s, label, () => { setBodyShape(s); setError(null) }))}
-          <span className="mx-1 h-4 w-px bg-gray-800" aria-hidden="true" />
-          {OUTFITS.map(([o, label]) => toggle(outfit === o, label, () => { setOutfit(o); setError(null) }))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Avatar">
+            {SHAPES.map(([s, label]) => toggle(bodyShape === s, label, () => { setBodyShape(s); setError(null) }))}
+            <span className="mx-1 h-4 w-px bg-gray-800" aria-hidden="true" />
+            {OUTFITS.map(([o, label]) => toggle(outfit === o, label, () => { setOutfit(o); setError(null) }))}
+          </div>
+          {!viewOnly && annotateFrameUrl && !annotating && (
+            <button type="button" onClick={() => setAnnotating(true)}
+              className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
+              <PencilIcon size={14} /> Annotate frame
+            </button>
+          )}
         </div>
         {viewOnly ? null : state === 'fixing' ? (
           <p className="text-sm text-blue-200" aria-live="polite">Being fixed… The agent is looking at frames of this emote. It renders again when it’s done.</p>

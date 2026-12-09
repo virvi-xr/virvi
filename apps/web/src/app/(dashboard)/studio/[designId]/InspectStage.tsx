@@ -4,11 +4,18 @@ import { EYE_LEVEL_ROW, ORBIT_COLS, orbitDrag, orbitFrame } from '@/lib/studio'
 
 const ROWS = 7
 
+export type InspectFrameInfo = { url: string; frame: number; row: number; col: number; total: number }
+
 /**
  * Inspect: the piece alone, turned any way. Drag sideways to turn it round, up and down to look from above or below;
  * the arrow keys move one step. Until the whole sphere has rendered, tipping stops at the eye-level ring.
  */
-export default function InspectStage({ urls, label, note, onRetry }: { urls: string[]; label: string; note: 'loading' | 'retry' | null; onRetry: () => void }) {
+export default function InspectStage({
+  urls, label, note, onRetry, onFrameChange,
+}: {
+  urls: string[]; label: string; note: 'loading' | 'retry' | null; onRetry: () => void
+  onFrameChange?: (info: InspectFrameInfo) => void
+}) {
   const [pos, setPos] = useState({ row: EYE_LEVEL_ROW, col: 0 })
   const drag = useRef<{ x: number; y: number; start: { row: number; col: number }; width: number; height: number } | null>(null)
 
@@ -18,6 +25,12 @@ export default function InspectStage({ urls, label, note, onRetry }: { urls: str
   }, [urls.join('\n')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = orbitFrame(pos.row, pos.col, urls.length)
+  const onFrameRef = useRef(onFrameChange)
+  onFrameRef.current = onFrameChange
+  useEffect(() => {
+    const url = urls[frame]
+    if (url) onFrameRef.current?.({ url, frame, row: pos.row, col: pos.col, total: urls.length })
+  }, [urls, frame, pos.row, pos.col])
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId)
     drag.current = { x: e.clientX, y: e.clientY, start: pos, width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight }

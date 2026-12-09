@@ -26,6 +26,7 @@ import Markdown from '@/components/Markdown'
 import Uploads from './Uploads'
 import WaitSteps from './WaitSteps'
 import { createWarmer, waitSteps } from '@/lib/studio-wait'
+import { appendAnnotationNote } from '@/lib/studio-annotate'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 
 
@@ -36,10 +37,12 @@ type Props = {
   designId: string; detail: StudioDetail; usage: StudioUsage | null; events: StudioEvent[]; onChanged: () => Promise<void>
   /** For a 👍's "Finalize this": the quote, and opening Finalize with these pieces ticked. */
   quote?: Quote | null; onFinalize?: (categories: string[]) => void
+  /** Appends a starter line into the prompt box (e.g. after attaching an annotated frame). */
+  promptAppend?: { note: string; n: number } | null
 }
 
 /** The left column: the agent picker, the conversation, and the message box. */
-export default function Conversation({ designId, detail, usage, events, onChanged, quote = null, onFinalize }: Props) {
+export default function Conversation({ designId, detail, usage, events, onChanged, quote = null, onFinalize, promptAppend = null }: Props) {
   const api = useApi()
   const meId = useAuth().user?.id ?? null
   const [text, setText] = useState('')
@@ -80,6 +83,19 @@ export default function Conversation({ designId, detail, usage, events, onChange
     setText(unsent.text)
     if (unsent.refusal) setRefusal({ text: unsent.refusal })
   }, [designId])
+
+  // From an annotated screenshot on the stage: append a note referencing the uploaded PNG and focus the box
+  useEffect(() => {
+    if (!promptAppend?.note) return
+    setText((prev) => appendAnnotationNote(prev, promptAppend.note))
+    warm()
+    const box = document.getElementById('studio-prompt') as HTMLTextAreaElement | null
+    if (box) {
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box.focus({ preventScroll: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [promptAppend?.n])
 
   const composer = composerState(detail, usage, new Date())
   const controls = designControls(detail)

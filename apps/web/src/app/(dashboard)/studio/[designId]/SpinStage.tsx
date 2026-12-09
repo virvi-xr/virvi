@@ -13,21 +13,31 @@ function preload(urls: string[]): Promise<void> {
   }))).then(() => undefined)
 }
 
+export type SpinFrameInfo = { url: string; frame: number; total: number }
+
 /**
  * A rendered view on the stage: drag to turn it (one stage width is one full turn); `loop` also plays it at `fps`
  * (12 unless given), for an animation. The frames shown stay until the next view's frames have all loaded. `sound`:
  * an emote's sound, played with the loop (back to its start each time round, quiet while dragged), with a mute toggle.
  */
-export default function SpinStage({ view, urls, loop, label, fps = LOOP_FPS, sound = null }: { view: string; urls: string[]; loop: boolean; label: string; fps?: number; sound?: string | null }) {
+export default function SpinStage({
+  view, urls, loop, label, fps = LOOP_FPS, sound = null, paused = false, onFrameChange,
+}: {
+  view: string; urls: string[]; loop: boolean; label: string; fps?: number; sound?: string | null
+  paused?: boolean
+  onFrameChange?: (info: SpinFrameInfo) => void
+}) {
   const [shown, setShown] = useState<string[]>([])
   const [frame, setFrame] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [userPaused, setUserPaused] = useState(false)
   const drag = useRef<{ x: number; start: number; width: number } | null>(null)
   const shownView = useRef<string | null>(null)
   const audio = useRef<HTMLAudioElement | null>(null)
   const [soundOn, setSoundOn] = useState(true)
   const [dragging, setDragging] = useState(false)
-  const playing = !!sound && soundOn && loop && !loading && shown.length > 1 && !dragging
+  const isPaused = paused || userPaused
+  const playing = !!sound && soundOn && loop && !isPaused && !loading && shown.length > 1 && !dragging
   const key = urls.join('\n')
 
   useEffect(() => {
@@ -36,7 +46,10 @@ export default function SpinStage({ view, urls, loop, label, fps = LOOP_FPS, sou
     preload(urls).then(() => {
       if (cancelled) return
       // Fresh URLs for the same view (a refresh) keep the frame; a new view starts at the front
-      if (shownView.current !== view) setFrame(0)
+      if (shownView.current !== view) {
+        setFrame(0)
+        setUserPaused(false)
+      }
       shownView.current = view
       setShown(urls)
       setLoading(false)
@@ -46,12 +59,19 @@ export default function SpinStage({ view, urls, loop, label, fps = LOOP_FPS, sou
   }, [key])
 
   useEffect(() => {
-    if (!loop || shown.length < 2) return
+    if (!loop || isPaused || shown.length < 2) return
     const t = setInterval(() => {
       if (!drag.current) setFrame((f) => (f + 1) % shown.length)
     }, 1000 / fps)
     return () => clearInterval(t)
-  }, [loop, shown.length, fps])
+  }, [loop, isPaused, shown.length, fps])
+
+  const onFrameRef = useRef(onFrameChange)
+  onFrameRef.current = onFrameChange
+  useEffect(() => {
+    const url = shown[frame]
+    if (url) onFrameRef.current?.({ url, frame, total: shown.length })
+  }, [shown, frame])
 
   // The sound follows the frames: it starts where they are, and goes back to its start when they loop
   useEffect(() => {
@@ -97,15 +117,24 @@ export default function SpinStage({ view, urls, loop, label, fps = LOOP_FPS, sou
         // eslint-disable-next-line @next/next/no-img-element
         <img src={shown[frame]} alt="" draggable={false} className="pointer-events-none h-full w-full object-contain" />
       )}
-      {sound && (
-        <>
-          <audio ref={audio} src={sound} loop preload="auto" />
-          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => setSoundOn((on) => !on)}
-            aria-pressed={soundOn} aria-label={soundOn ? 'Mute the emote’s sound' : 'Play the emote’s sound'}
-            className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-200 hover:text-white">
-            {soundOn ? '🔊 Sound on' : '🔇 Muted'}
-          </button>
-        </>
+      {sound && <audio ref={audio} src={sound} loop preload="auto" />}
+      {!paused && (sound || (loop && shown.length > 1)) && (
+        <div className="absolute bottom-2 left-2 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
+          {loop && shown.length > 1 && (
+            <button type="button" onClick={() => setUserPaused((p) => !p)}
+              aria-pressed={userPaused} aria-label={userPaused ? 'Play animation' : 'Pause animation'}
+              className="rounded bg-black/60 px-2 py-0.5 text-xs text-gray-200 hover:text-white">
+              {userPaused ? '▶ Play' : '⏸ Pause'}
+            </button>
+          )}
+          {sound && (
+            <button type="button" onClick={() => setSoundOn((on) => !on)}
+              aria-pressed={soundOn} aria-label={soundOn ? 'Mute the emote’s sound' : 'Play the emote’s sound'}
+              className="rounded bg-black/60 px-2 py-0.5 text-xs text-gray-200 hover:text-white">
+              {soundOn ? '🔊 Sound on' : '🔇 Muted'}
+            </button>
+          )}
+        </div>
       )}
       {loading && (
         <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300">Loading…</span>

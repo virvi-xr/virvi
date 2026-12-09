@@ -1,15 +1,17 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { PencilIcon } from '@/components/icons'
 import { Badge, type Tone } from '@/components/ui'
+import { AnnotateCanvas, AnnotateToolbar, useAnnotateSession } from '@/components/studio/AnnotateOverlay'
 import {
   ORBIT_FRAMES, categoryLabel, inspectNote, orbitKeyFor, pieceLabel, pieceTabStatus, refusalMessage, relativeTime, showsEmoteCheck, shownStep, stageFor, stageState, stepsFor,
   triangleWarning, viewButtonRendering, viewKey, wornDetail,
   type RenderView, type Step, type StudioDetail, type StudioPiece, type WornState,
 } from '@/lib/studio'
-import SpinStage from './SpinStage'
+import SpinStage, { type SpinFrameInfo } from './SpinStage'
 import Steps from './Steps'
-import InspectStage from './InspectStage'
+import InspectStage, { type InspectFrameInfo } from './InspectStage'
 import EmotesStep, { NONE_TICKED, type EmoteTarget } from './EmotesStep'
 import TourStep from './TourStep'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
@@ -41,6 +43,8 @@ type Props = {
   worn?: WornState
   /** A viewer (LIV-159): what is rendered, never a render asked for, and no Finalize step. */
   viewOnly?: boolean
+  /** Called with a prompt starter after an annotated screenshot is attached (LIV-179 Phase 0). */
+  onAnnotated?: (note: string) => void
   children?: React.ReactNode
 }
 
@@ -49,7 +53,7 @@ type Props = {
  * buttons; Inspect turns one piece alone any way; Emotes plays every piece worn. The finalize strip and paid revisions
  * sit under it.
  */
-export default function Preview({ designId, detail, category, onSelect, onChanged, step: picked, onStep, emoteTarget, finalizeStep, worn = null, viewOnly = false, children }: Props) {
+export default function Preview({ designId, detail, category, onSelect, onChanged, step: picked, onStep, emoteTarget, finalizeStep, worn = null, viewOnly = false, onAnnotated, children }: Props) {
   const api = useApi()
   const kind = detail.design.kind
   const categories = detail.pieces.map((p) => p.category)
@@ -67,6 +71,15 @@ export default function Preview({ designId, detail, category, onSelect, onChange
   const [inspectShape, setInspectShape] = useState<'male' | 'female'>('male')
   const [inspectAsked, setInspectAsked] = useState<string | null>(null)
   const inspect = piece?.renders[orbitKeyFor(kind, inspectShape)]
+  const [annotating, setAnnotating] = useState(false)
+  const [spinFrame, setSpinFrame] = useState<SpinFrameInfo | null>(null)
+  const [inspectFrame, setInspectFrame] = useState<InspectFrameInfo | null>(null)
+  const closeAnnotate = useCallback(() => setAnnotating(false), [])
+
+  // Close annotation mode whenever the active stage, piece, or render variant changes
+  useEffect(() => {
+    setAnnotating(false)
+  }, [step, stage, piece?.category, view.bodyShape, view.outfit, view.emote, inspectShape])
 
   // Inspect asks for the rest of the sphere when it isn't there, once per piece revision and body shape
   useEffect(() => {
@@ -89,6 +102,35 @@ export default function Preview({ designId, detail, category, onSelect, onChange
   }
   const key = viewKey(kind, view)
   const spin = stageState(piece, key, pending)
+
+  const annotateFrameUrl = stage === 'inspect'
+    ? (inspect?.status === 'ready' ? (inspectFrame?.url ?? inspect.urls[0] ?? null) : null)
+    : (spin.kind === 'frames' ? (spinFrame?.url ?? spin.urls[0] ?? null) : null)
+  const annotateContext = useMemo(() => {
+    const subject = piece ? (kind === 'scene' ? pieceLabel(piece.category) : piece.name) : detail.design.name
+    if (stage === 'inspect') {
+      return {
+        subject,
+        view: kind === 'scene' ? 'inspect' : `inspect, ${inspectShape}`,
+        orbit: inspectFrame ? { row: inspectFrame.row, col: inspectFrame.col } : undefined,
+      }
+    }
+    return {
+      subject,
+      view: kind === 'scene' ? 'scale' : `${view.bodyShape}, ${view.outfit}${view.emote ? `, ${view.emote}` : ''}`,
+      frame: spinFrame?.frame,
+      totalFrames: spinFrame?.total,
+    }
+  }, [piece, kind, detail.design.name, stage, inspectShape, inspectFrame, view.bodyShape, view.outfit, view.emote, spinFrame])
+  const annotate = useAnnotateSession({
+    active: annotating,
+    designId,
+    frameUrl: annotateFrameUrl,
+    context: annotateContext,
+    onChanged,
+    onAttached: onAnnotated,
+    onClose: closeAnnotate,
+  })
 
   // `pending` covers the request in flight; after it the design's own `queued` status says the view is rendering,
   // and the room's job event re-reads the design when it is done
@@ -146,10 +188,10 @@ export default function Preview({ designId, detail, category, onSelect, onChange
             // Never the whole set while a selection waits: a check would land on the wrong pieces
             <p className="p-8 text-center text-sm text-gray-400" aria-live="polite">{worn === 'none' ? NONE_TICKED : 'Loading the emotes for the pieces you ticked…'}</p>
           ) : (
-            <EmotesStep designId={designId} detail={wornDetail(detail, worn)} target={emoteTarget} onChanged={onChanged} categories={worn?.categories ?? null} viewOnly={viewOnly} />
+            <EmotesStep designId={designId} detail={wornDetail(detail, worn)} target={emoteTarget} onChanged={onChanged} categories={worn?.categories ?? null} viewOnly={viewOnly} onAnnotated={onAnnotated} />
           )
         ) : step === 'tour' ? (
-          <TourStep designId={designId} detail={detail} onChanged={onChanged} viewOnly={viewOnly} />
+          <TourStep designId={designId} detail={detail} onChanged={onChanged} viewOnly={viewOnly} onAnnotated={onAnnotated} />
         ) : step === 'finalize' ? (
           finalizeStep
         ) : stage === 'inspect' ? (
@@ -158,8 +200,11 @@ export default function Preview({ designId, detail, category, onSelect, onChange
               {!piece ? (
                 <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400">The agent hasn’t built anything yet. Describe what you want on the left.</p>
               ) : inspect?.status === 'ready' && inspect.urls.length > 0 ? (
-                <InspectStage key={`${piece.category}/${inspectShape}`} urls={inspect.urls} label={`${piece.name} on its own, ${inspectShape}`}
-                  note={inspectNote(inspect)} onRetry={() => setInspectAsked(null)} />
+                <>
+                  <InspectStage key={`${piece.category}/${inspectShape}`} urls={inspect.urls} label={`${piece.name} on its own, ${inspectShape}`}
+                    note={inspectNote(inspect)} onRetry={() => setInspectAsked(null)} onFrameChange={setInspectFrame} />
+                  {annotating && <AnnotateCanvas session={annotate} />}
+                </>
               ) : viewOnly && inspect?.status !== 'queued' ? (
                 <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400">This view hasn’t been rendered yet.</p>
               ) : inspect?.status === 'failed' ? (
@@ -172,21 +217,34 @@ export default function Preview({ designId, detail, category, onSelect, onChange
               )}
             </div>
             <div className="space-y-2 border-t border-gray-800 p-3">
+              {annotating && <AnnotateToolbar session={annotate} onCancel={closeAnnotate} />}
               <p className="text-xs text-gray-500">Drag sideways to turn it, up or down to look from above or underneath.</p>
-              {kind !== 'scene' && <div className="flex flex-wrap gap-1" role="group" aria-label="Body shape">
-                {SHAPES.map(([s, label]) => (
-                  <button key={s} type="button" aria-pressed={inspectShape === s} onClick={() => setInspectShape(s)}
-                    className={`rounded px-2.5 py-1 text-sm ${inspectShape === s ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}>{label}</button>
-                ))}
-              </div>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {kind !== 'scene' ? <div className="flex flex-wrap gap-1" role="group" aria-label="Body shape">
+                  {SHAPES.map(([s, label]) => (
+                    <button key={s} type="button" aria-pressed={inspectShape === s} onClick={() => setInspectShape(s)}
+                      className={`rounded px-2.5 py-1 text-sm ${inspectShape === s ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}>{label}</button>
+                  ))}
+                </div> : <span />}
+                {!viewOnly && annotateFrameUrl && !annotating && (
+                  <button type="button" onClick={() => setAnnotating(true)}
+                    className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
+                    <PencilIcon size={14} /> Annotate frame
+                  </button>
+                )}
+              </div>
               {error && <p className="text-sm text-amber-300" role="alert">{error}</p>}
             </div>
           </>
         ) : (<>
         <div className="relative mx-auto aspect-square w-full max-w-[560px] bg-gray-950">
           {spin.kind === 'frames' ? (
-            <SpinStage view={`${piece!.category}/${key}`} urls={spin.urls} loop={kind === 'emote' || !!view.emote} fps={spin.fps ?? undefined}
-              label={`${piece!.name}, ${view.bodyShape}${view.emote ? `, ${view.emote}` : ''}`} />
+            <>
+              <SpinStage view={`${piece!.category}/${key}`} urls={spin.urls} loop={kind === 'emote' || !!view.emote} fps={spin.fps ?? undefined}
+                paused={annotating} onFrameChange={setSpinFrame}
+                label={`${piece!.name}, ${view.bodyShape}${view.emote ? `, ${view.emote}` : ''}`} />
+              {annotating && <AnnotateCanvas session={annotate} />}
+            </>
           ) : spin.kind === 'rendering' ? (
             <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-400" aria-live="polite">Rendering this view…</p>
           ) : (
@@ -199,21 +257,30 @@ export default function Preview({ designId, detail, category, onSelect, onChange
         </div>
 
         <div className="space-y-2 border-t border-gray-800 p-3">
+          {annotating && <AnnotateToolbar session={annotate} onCancel={closeAnnotate} />}
           {piece?.revision && (
             <p className="text-xs text-gray-500">
               Revision {piece.revision.number}
               {spin.kind === 'frames' && ` · rendered ${relativeTime(spin.renderedAt, new Date())}`}
             </p>
           )}
-          {kind === 'scene' ? (
-            <p className="text-xs text-gray-500">Beside a 1.8 m figure, so you can see its size. Drag to turn it.</p>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Avatar">
-              {SHAPES.map(([bodyShape, label]) => button(label, 'bodyShape', bodyShape))}
-              <span className="mx-1 h-4 w-px bg-gray-800" aria-hidden="true" />
-              {OUTFITS.map(([outfit, label]) => button(label, 'outfit', outfit))}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {kind === 'scene' ? (
+              <p className="text-xs text-gray-500">Beside a 1.8 m figure, so you can see its size. Drag to turn it.</p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Avatar">
+                {SHAPES.map(([bodyShape, label]) => button(label, 'bodyShape', bodyShape))}
+                <span className="mx-1 h-4 w-px bg-gray-800" aria-hidden="true" />
+                {OUTFITS.map(([outfit, label]) => button(label, 'outfit', outfit))}
+              </div>
+            )}
+            {!viewOnly && annotateFrameUrl && !annotating && (
+              <button type="button" onClick={() => setAnnotating(true)}
+                className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
+                <PencilIcon size={14} /> Annotate frame
+              </button>
+            )}
+          </div>
           {error && <p className="text-sm text-amber-300" role="alert">{error}</p>}
         </div>
         </>)}
