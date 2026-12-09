@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { openSignUp } from '@/lib/trial'
 import { PrimaryButton } from '@/components/ui'
 import {
@@ -43,6 +44,7 @@ type Props = {
 
 /** The left column: the agent picker, the conversation, and the message box. */
 export default function Conversation({ designId, detail, usage, events, onChanged, quote = null, onFinalize, promptAppend = null }: Props) {
+  const { t } = useI18n()
   const api = useApi()
   const meId = useAuth().user?.id ?? null
   const [text, setText] = useState('')
@@ -191,7 +193,7 @@ export default function Conversation({ designId, detail, usage, events, onChange
   }
 
   return (
-    <section aria-label="Conversation"
+    <section aria-label={t('studioTools.conversationAria')}
       className={`flex min-w-0 flex-col rounded-lg border bg-gray-900 ${dragging ? 'border-blue-400' : 'border-gray-800'}`}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) }}
@@ -206,26 +208,26 @@ export default function Conversation({ designId, detail, usage, events, onChange
             {helping.show && !helping.open && !asking && (
               <button type="button" onClick={() => setAsking(true)}
                 className="rounded-md border border-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:border-gray-700 hover:text-white">
-                Help
+                {t('studioTools.helpBtn')}
               </button>
             )}
           </div>
           {helping.show && asking && !helping.open && <AskHelpForm designId={designId} onCancel={() => setAsking(false)} onSent={async () => { setAsking(false); await onChanged() }} />}
           {helping.open && (
             <p className="mt-2 text-sm text-emerald-300" role="status">
-              {detail.support ? 'They asked for help. Your reply here, a note or a prompt, resolves it.' : HELP_WAITING}
+              {detail.support ? t('studioTools.supportHelpOpen') : HELP_WAITING}
             </p>
           )}
         </div>
       )}
 
       {/* A log: new messages are read out; focusable so the keyboard can scroll it (LIV-42) */}
-      <div ref={listRef} role="log" aria-label="Messages" tabIndex={0} className="flex max-h-[60vh] min-h-64 flex-1 flex-col gap-3 overflow-y-auto p-4">
+      <div ref={listRef} role="log" aria-label={t('studioTools.messagesAria')} tabIndex={0} className="flex max-h-[60vh] min-h-64 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {detail.messages.length === 0 && !active && (
           <p className="m-auto max-w-sm text-center text-sm text-gray-500">
             {detail.design.kind === 'emote'
-              ? 'Describe the emote: the move, its mood, any props or sounds.'
-              : 'Describe the wearable or the set: what it is, its look, the slots it fills.'}
+              ? t('studioTools.emptyEmotePrompt')
+              : t('studioTools.emptyWearablePrompt')}
           </p>
         )}
         {detail.messages.map((m) => {
@@ -249,11 +251,11 @@ export default function Conversation({ designId, detail, usage, events, onChange
           <div className="max-w-[85%] self-start border-l-2 border-dashed border-gray-700 py-1 pl-3 text-sm" aria-live="polite">
             <p className="mb-1 flex items-center gap-2 text-xs text-gray-500">
               <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" aria-hidden="true" />
-              {agentLabel(detail.design.agent)} is working
+              {t('studioTools.agentIsWorking', { agent: agentLabel(detail.design.agent) })}
             </p>
             <div className="italic text-gray-400">
               {steps ? <WaitSteps steps={steps} since={waitSince} typicalSec={detail.typicalFirstReplySec} />
-                : <Markdown text={progressFor(events, active.id) ?? (active.status === 'queued' ? 'Starting the studio…' : 'Working…')} />}
+                : <Markdown text={progressFor(events, active.id) ?? (active.status === 'queued' ? t('studioTools.startingStudio') : t('studioTools.working'))} />}
             </div>
           </div>
         )}
@@ -262,20 +264,20 @@ export default function Conversation({ designId, detail, usage, events, onChange
       <div className="border-t border-gray-800 p-3">
         <Uploads designId={designId} kind={detail.design.kind} uploads={detail.uploads ?? []} disabled={composer.mode === 'archived' || composer.mode === 'paused'} dropped={dropped} onChanged={onChanged} readOnly={!controls.uploads} onAttach={warm} />
         {detail.support && (
-          <div role="radiogroup" aria-label="Send to" onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
-            {(['agent', 'people'] as const).map((t, i) => (
-              <button key={t} type="button" role="radio" aria-checked={to === t} tabIndex={rovingTabIndex(to === t, i, true)} onClick={() => setTo(t)}
-                className={`rounded px-3 py-1 ${to === t ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
-                {supportTargets(detail.support!)[t]}
+          <div role="radiogroup" aria-label={t('studioTools.sendToAria')} onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
+            {(['agent', 'people'] as const).map((tKey, i) => (
+              <button key={tKey} type="button" role="radio" aria-checked={to === tKey} tabIndex={rovingTabIndex(to === tKey, i, true)} onClick={() => setTo(tKey)}
+                className={`rounded px-3 py-1 ${to === tKey ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
+                {supportTargets(detail.support!)[tKey]}
               </button>
             ))}
           </div>
         )}
         {teamSwitch && (
-          <div role="radiogroup" aria-label="Send to" onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
-            {([['agent', 'To the agent'], ['team', 'To the team']] as const).map(([t, label], i) => (
-              <button key={t} type="button" role="radio" aria-checked={teamTarget === t} tabIndex={rovingTabIndex(teamTarget === t, i, true)} onClick={() => setTeamTarget(t)}
-                className={`rounded px-3 py-1 ${teamTarget === t ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
+          <div role="radiogroup" aria-label={t('studioTools.sendToAria')} onKeyDown={rovingKeys} className="mb-2 inline-flex rounded-md border border-gray-800 p-0.5 text-sm">
+            {([['agent', t('studioTools.toAgent')], ['team', t('studioTools.toTeam')]] as const).map(([tKey, label], i) => (
+              <button key={tKey} type="button" role="radio" aria-checked={teamTarget === tKey} tabIndex={rovingTabIndex(teamTarget === tKey, i, true)} onClick={() => setTeamTarget(tKey)}
+                className={`rounded px-3 py-1 ${teamTarget === tKey ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}>
                 {label}
               </button>
             ))}
@@ -288,13 +290,13 @@ export default function Conversation({ designId, detail, usage, events, onChange
         {failing.length > 0 && !active && controls.act && (
           <button type="button" disabled={sending} onClick={() => send({ fixChecks: true })}
             className="mb-2 rounded-md border border-amber-500/40 px-3 py-1.5 text-sm text-amber-200 hover:bg-amber-500/10 disabled:opacity-50">
-            Fix the checker failures (free)
+            {t('studioTools.fixCheckerFree')}
           </button>
         )}
         {composer.mode === 'continue' && (
           <div className="mb-2 flex flex-wrap items-center gap-3 text-sm text-gray-400">
-            <span>The agent paused before finishing. Continuing doesn’t use a prompt.</span>
-            <PrimaryButton type="button" disabled={sending} onClick={() => send({ continue: true })}>Continue</PrimaryButton>
+            <span>{t('studioTools.agentPausedNote')}</span>
+            <PrimaryButton type="button" disabled={sending} onClick={() => send({ continue: true })}>{t('studioWs.continue')}</PrimaryButton>
           </div>
         )}
         {composer.mode === 'out' && usage?.trial ? (
@@ -314,12 +316,12 @@ export default function Conversation({ designId, detail, usage, events, onChange
                 onUse={(prompt) => { setText(prompt.slice(0, MAX_PROMPT)); dispatchIdea({ type: 'replaced' }); setChipsInWords(firstPrompt); dispatchHelp({ type: 'dismiss' }); document.getElementById('studio-prompt')?.focus() }}
                 onDismiss={() => dispatchHelp({ type: 'dismiss' })} />
             )}
-            <label htmlFor="studio-prompt" className="sr-only">Message the agent</label>
+            <label htmlFor="studio-prompt" className="sr-only">{t('studioTools.messageAgentSr')}</label>
             <textarea id="studio-prompt" value={text} rows={3} maxLength={MAX_PROMPT}
               disabled={composer.mode === 'busy'}
               onChange={(e) => { setText(e.target.value); dispatchIdea({ type: 'typed', text: e.target.value }); warm() }}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
-              placeholder={busyLine ?? (detail.support ? 'Message the agent as Virvi support' : 'Describe what you want, or what to change')}
+              placeholder={busyLine ?? (detail.support ? t('studioTools.placeholderSupport') : t('studioTools.placeholderUser'))}
               className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400 disabled:opacity-60" />
             <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-gray-500">
@@ -328,7 +330,7 @@ export default function Conversation({ designId, detail, usage, events, onChange
               </div>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 {canHelp && <ImproveButton disabled={!canImprove(text, canSend(composer.mode) && !sending, help)} onClick={() => askHelp()} />}
-                <PrimaryButton type="submit" disabled={!canSend(composer.mode) || sending || !text.trim()}>Send</PrimaryButton>
+                <PrimaryButton type="submit" disabled={!canSend(composer.mode) || sending || !text.trim()}>{t('studioTools.send')}</PrimaryButton>
               </div>
             </div>
             {firstPrompt && helpsWith(kind) && (
@@ -379,17 +381,18 @@ function Message({ m, label, viewers, raw, children }: { m: StudioMessage; label
  * prompts. Support replies in this conversation.
  */
 function AskHelpForm({ designId, onCancel, onSent }: { designId: string; onCancel: () => void; onSent: () => Promise<void> }) {
+  const { t } = useI18n()
   const api = useApi()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submit = async () => {
-    const t = text.trim()
-    if (!t || sending) return
+    const tStr = text.trim()
+    if (!tStr || sending) return
     setSending(true)
     setError(null)
     try {
-      await api.askStudioHelp(designId, t)
+      await api.askStudioHelp(designId, tStr)
       setText('')
       await onSent()
     } catch (err) {
@@ -400,16 +403,16 @@ function AskHelpForm({ designId, onCancel, onSent }: { designId: string; onCance
   }
   return (
     <form className="mt-3" onSubmit={(e) => { e.preventDefault(); submit() }}>
-      <label htmlFor="studio-help" className="mb-1 block text-sm text-gray-300">What do you need help with?</label>
+      <label htmlFor="studio-help" className="mb-1 block text-sm text-gray-300">{t('studioTools.needHelpWith')}</label>
       {error && <p className="mb-2 text-sm text-amber-300" role="alert">{error}</p>}
       <textarea id="studio-help" value={text} rows={3} maxLength={HELP_MAX} autoFocus onChange={(e) => setText(e.target.value)}
-        placeholder="A question the agent couldn’t answer, or what you’d like changed in the design"
+        placeholder={t('studioTools.helpPlaceholder')}
         className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-emerald-400" />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-gray-500">Virvi support replies here and you get a notification. It’s free and doesn’t use a prompt.</p>
+        <p className="text-xs text-gray-500">{t('studioTools.helpHint')}</p>
         <div className="flex gap-2">
-          <button type="button" onClick={onCancel} className="rounded-md px-3 py-1.5 text-sm text-gray-400 hover:text-white">Cancel</button>
-          <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Ask Virvi support'}</PrimaryButton>
+          <button type="button" onClick={onCancel} className="rounded-md px-3 py-1.5 text-sm text-gray-400 hover:text-white">{t('studio.cancel')}</button>
+          <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? t('studioTools.sending') : t('studioTools.askVirviSupport')}</PrimaryButton>
         </div>
       </div>
     </form>
@@ -421,17 +424,18 @@ function AskHelpForm({ designId, onCancel, onSent }: { designId: string; onCance
  * can be sent while the agent works. The agent reads it with the next prompt.
  */
 function NoteForm({ designId, onChanged }: { designId: string; onChanged: () => Promise<void> }) {
+  const { t } = useI18n()
   const api = useApi()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submit = async () => {
-    const t = text.trim()
-    if (!t || sending) return
+    const tStr = text.trim()
+    if (!tStr || sending) return
     setSending(true)
     setError(null)
     try {
-      await api.sendStudioSupportNote(designId, t)
+      await api.sendStudioSupportNote(designId, tStr)
       setText('')
       await onChanged()
     } catch (err) {
@@ -443,14 +447,14 @@ function NoteForm({ designId, onChanged }: { designId: string; onChanged: () => 
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit() }}>
       {error && <p className="mb-2 text-sm text-amber-300" role="alert">{error}</p>}
-      <label htmlFor="studio-note" className="sr-only">Message the people on this design</label>
+      <label htmlFor="studio-note" className="sr-only">{t('studioTools.messagePeopleSr')}</label>
       <textarea id="studio-note" value={text} rows={3} maxLength={MAX_PROMPT} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
-        placeholder="Write to them as Virvi support. The agent doesn’t run."
+        placeholder={t('studioTools.notePlaceholder')}
         className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-emerald-400" />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-gray-500">They see it and get a notification. The agent reads it with the next prompt.</p>
-        <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</PrimaryButton>
+        <p className="text-xs text-gray-500">{t('studioTools.noteHint')}</p>
+        <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? t('studioTools.sending') : t('studioTools.send')}</PrimaryButton>
       </div>
     </form>
   )
@@ -461,17 +465,18 @@ function NoteForm({ designId, onChanged }: { designId: string; onChanged: () => 
  * stays open while the agent works. The agent reads messages since its last reply on the next prompt.
  */
 function TeamChatForm({ designId, onChanged }: { designId: string; onChanged: () => Promise<void> }) {
+  const { t } = useI18n()
   const api = useApi()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const submit = async () => {
-    const t = text.trim()
-    if (!t || sending) return
+    const tStr = text.trim()
+    if (!tStr || sending) return
     setSending(true)
     setError(null)
     try {
-      await api.sendStudioTeamMessage(designId, t)
+      await api.sendStudioTeamMessage(designId, tStr)
       setText('')
       await onChanged()
     } catch (err) {
@@ -483,20 +488,21 @@ function TeamChatForm({ designId, onChanged }: { designId: string; onChanged: ()
   return (
     <form onSubmit={(e) => { e.preventDefault(); submit() }}>
       {error && <p className="mb-2 text-sm text-amber-300" role="alert">{error}</p>}
-      <label htmlFor="studio-team" className="sr-only">Message the team</label>
+      <label htmlFor="studio-team" className="sr-only">{t('studioTools.messageTeamSr')}</label>
       <textarea id="studio-team" value={text} rows={3} maxLength={TEAM_CHAT_MAX} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
-        placeholder="Message the people on this design. The agent doesn’t run."
+        placeholder={t('studioTools.teamPlaceholder')}
         className="w-full resize-y rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400" />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-gray-500">{TEAM_CHAT_NOTE}</p>
-        <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? 'Sending…' : 'Send'}</PrimaryButton>
+        <PrimaryButton type="submit" disabled={sending || !text.trim()}>{sending ? t('studioTools.sending') : t('studioTools.send')}</PrimaryButton>
       </div>
     </form>
   )
 }
 
 function ProposalPicker({ proposal, raw, disabled, onBuild }: { proposal: StudioProposal; raw: boolean; disabled: boolean; onBuild: (slots: string[]) => void }) {
+  const { t } = useI18n()
   const [ticked, setTicked] = useState(() => initialTicks(proposal))
   const sel = slotSelection(proposal, ticked)
   const toggle = (c: string) => setTicked((prev) => {
@@ -507,34 +513,36 @@ function ProposalPicker({ proposal, raw, disabled, onBuild }: { proposal: Studio
   })
   return (
     <fieldset className="mt-3 space-y-1.5">
-      <legend className="mb-1 text-xs text-gray-500">Which pieces should the agent build?</legend>
+      <legend className="mb-1 text-xs text-gray-500">{t('studioTools.whichPiecesBuild')}</legend>
       {proposal.slots.map((s) => (
         <label key={s.category} className="flex cursor-pointer items-start gap-2">
           <input type="checkbox" className="mt-0.5" checked={ticked.has(s.category)} onChange={() => toggle(s.category)} />
           <span>
             <span className="capitalize">{categoryLabel(s.category)}</span>
-            {s.recommended && <span className="ml-2 text-xs text-emerald-300">recommended</span>}
+            {s.recommended && <span className="ml-2 text-xs text-emerald-300">{t('studioTools.recommended')}</span>}
             {s.reason && <span className="block text-xs text-gray-500">{raw ? s.reason : customerReply(s.reason)}</span>}
           </span>
         </label>
       ))}
-      <PrimaryButton type="button" className="mt-2" disabled={disabled || !sel.canBuild} onClick={() => onBuild(sel.slots)}>Build these</PrimaryButton>
+      <PrimaryButton type="button" className="mt-2" disabled={disabled || !sel.canBuild} onClick={() => onBuild(sel.slots)}>{t('studioTools.buildThese')}</PrimaryButton>
     </fieldset>
   )
 }
 
 function RefusalLine({ refusal, usage, onFix }: { refusal: Refusal; usage: StudioUsage | null; onFix: () => void }) {
+  const { t } = useI18n()
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-300" role="alert">
       <span>{refusal.text}</span>
-      {refusal.action === 'settings' && <Link href="/settings" className="underline">Settings</Link>}
-      {refusal.action === 'fix' && <button type="button" onClick={onFix} className="underline">Fix it</button>}
+      {refusal.action === 'settings' && <Link href="/settings" className="underline">{t('studio.settings')}</Link>}
+      {refusal.action === 'fix' && <button type="button" onClick={onFix} className="underline">{t('studioTools.fixIt')}</button>}
       {refusal.action === 'topup' && usage && <TopupButton usage={usage} />}
     </div>
   )
 }
 
 function TopupButton({ usage, onRefusal }: { usage: StudioUsage; onRefusal?: (r: Refusal) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState(false)
   const buy = async () => {
@@ -556,23 +564,24 @@ function TopupButton({ usage, onRefusal }: { usage: StudioUsage; onRefusal?: (r:
   }
   return (
     <PrimaryButton type="button" className="mt-2" disabled={busy} onClick={buy}>
-      Buy {usage.topup.prompts} prompts for {formatCents(usage.topup.cents)}
+      {t('studioTools.buyPromptsBtn', { prompts: usage.topup.prompts, price: formatCents(usage.topup.cents) })}
     </PrimaryButton>
   )
 }
 
 /** A trial with no free prompts left: the design stays, and an account keeps it going. */
 function OutOfPrompts({ detail }: { detail: StudioDetail }) {
+  const { t } = useI18n()
   const image = latestRenderUrl(detail)
   const signUp = () => { openSignUp({ action: 'more_prompts', ctx: trialCtx(detail) }).catch(() => {}) }
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-950 p-4 text-sm">
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      {image && <img src={image} alt={`${detail.design.name}, latest render`} className="mb-3 max-h-48 w-full rounded-md bg-gray-900 object-contain" />}
-      <p className="text-gray-200">Create a free account to keep designing. You'll get your daily prompts (3 a day on Free), and everything you made stays here.</p>
+      {image && <img src={image} alt={t('studioTools.latestRenderAlt', { name: detail.design.name })} className="mb-3 max-h-48 w-full rounded-md bg-gray-900 object-contain" />}
+      <p className="text-gray-200">{t('studioTools.outOfPromptsTrial')}</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <PrimaryButton type="button" onClick={signUp}>Create account</PrimaryButton>
-        <a href="/#features" className="text-blue-300 underline">See plans</a>
+        <PrimaryButton type="button" onClick={signUp}>{t('studio.createAccount')}</PrimaryButton>
+        <a href="/#features" className="text-blue-300 underline">{t('studioTools.seePlans')}</a>
       </div>
     </div>
   )

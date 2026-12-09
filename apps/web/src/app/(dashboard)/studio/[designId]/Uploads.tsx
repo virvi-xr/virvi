@@ -4,6 +4,7 @@ import { useApi } from '@/lib/api'
 import { CubeIcon, PaperclipIcon, PauseIcon, SpeakerIcon, XSmallIcon } from '@/components/icons'
 import { accountRequired } from '@/lib/trial'
 import { formatBytesShort, refusalMessage, uploadHint, uploadProblem, UPLOAD_ACCEPT, type StudioUpload } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 
 type Props = { designId: string; kind: string; uploads: StudioUpload[]; disabled: boolean; dropped: File[] | null; onChanged: () => Promise<void>; readOnly?: boolean
   /** Called as files start uploading. */
@@ -14,6 +15,7 @@ type Props = { designId: string; kind: string; uploads: StudioUpload[]; disabled
  * gets all of them; the message says what to do with each. `readOnly` (Virvi support): see them, nothing else.
  */
 export default function Uploads({ designId, kind, uploads, disabled, dropped, onChanged, readOnly = false, onAttach }: Props) {
+  const { t } = useI18n()
   const api = useApi()
   const input = useRef<HTMLInputElement>(null)
   const [sending, setSending] = useState<string[]>([])
@@ -59,21 +61,21 @@ export default function Uploads({ designId, kind, uploads, disabled, dropped, on
   return (
     <div className="mb-2">
       {(uploads.length > 0 || sending.length > 0) && (
-        <ul className="mb-2 flex flex-wrap gap-2" aria-label="Files for the agent">
+        <ul className="mb-2 flex flex-wrap gap-2" aria-label={t('studioTools.filesForAgentAria')}>
           {uploads.map((u) => (
             <li key={u.id} className="flex items-center gap-2 rounded-md border border-gray-800 bg-gray-950 py-1 pl-1 pr-2 text-xs">
               <Thumb designId={designId} upload={u} />
               <span className="max-w-40 truncate font-mono" title={u.name}>{u.name}</span>
               <span className="text-gray-500">{formatBytesShort(u.size)}</span>
               {!readOnly && (
-                <button type="button" onClick={() => remove(u)} disabled={disabled} aria-label={`Remove ${u.name}`}
+                <button type="button" onClick={() => remove(u)} disabled={disabled} aria-label={t('studioTools.removeFileAria', { name: u.name })}
                   className="text-gray-500 hover:text-white disabled:opacity-40"><XSmallIcon size={14} /></button>
               )}
             </li>
           ))}
           {sending.map((n) => (
             <li key={`sending-${n}`} className="flex items-center gap-2 rounded-md border border-dashed border-gray-700 px-2 py-1 text-xs text-gray-400">
-              Uploading {n}…
+              {t('studioTools.uploadingFile', { name: n })}
             </li>
           ))}
         </ul>
@@ -81,7 +83,7 @@ export default function Uploads({ designId, kind, uploads, disabled, dropped, on
       {!readOnly && <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
         <button type="button" onClick={() => input.current?.click()} disabled={disabled}
           className="flex items-center gap-1.5 rounded-md border border-gray-800 px-2 py-1 text-gray-300 hover:bg-white/[0.04] disabled:opacity-40">
-          <PaperclipIcon size={14} /> Attach files
+          <PaperclipIcon size={14} /> {t('studioTools.attachFiles')}
         </button>
         <span>{uploadHint(kind)}</span>
         <input ref={input} type="file" multiple accept={UPLOAD_ACCEPT} className="hidden"
@@ -100,6 +102,7 @@ function Thumb({ designId, upload }: { designId: string; upload: StudioUpload })
 
 /** Plays a sound upload, fetched through the authenticated route on the first press. */
 function SoundButton({ designId, upload }: { designId: string; upload: StudioUpload }) {
+  const { t } = useI18n()
   const api = useApi()
   const audio = useRef<HTMLAudioElement | null>(null)
   const objectUrl = useRef<string | null>(null)
@@ -125,7 +128,7 @@ function SoundButton({ designId, upload }: { designId: string; upload: StudioUpl
     }
   }
   return (
-    <button type="button" onClick={toggle} aria-label={`${playing ? 'Pause' : 'Play'} ${upload.name}`}
+    <button type="button" onClick={toggle} aria-label={playing ? t('studioTools.pauseAudioAria', { name: upload.name }) : t('studioTools.playAudioAria', { name: upload.name })}
       className="flex h-7 w-7 items-center justify-center rounded bg-gray-800 text-gray-300 hover:text-white">
       {playing ? <PauseIcon size={16} /> : <SpeakerIcon size={16} />}
     </button>

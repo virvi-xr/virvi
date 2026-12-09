@@ -6,10 +6,10 @@ import type { StudioDetail, StudioMember } from '@/lib/studio'
 import {
   INVITE_ROLES, inviteExpiry, inviteTarget, invitee, peopleRefusal, resendDone, roleLabel, shortWallet, type InviteRole, type InviteTarget, type StudioInvite,
 } from '@/lib/studio-people'
+import { useI18n } from '@/lib/i18n/context'
 
 type Props = { designId: string; detail: StudioDetail; meId: string | null; onChanged: () => Promise<void>; onClose: () => void }
 
-const nameOf = (m: Pick<StudioMember, 'displayName'>) => m.displayName?.trim() || 'Someone'
 const small = 'rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700 disabled:opacity-50'
 
 /**
@@ -17,6 +17,8 @@ const small = 'rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700 disa
  * copies, resends or cancels pending invites; everyone else sees who is on the design and can leave it.
  */
 export default function People({ designId, detail, meId, onChanged, onClose }: Props) {
+  const { t } = useI18n()
+  const nameOf = (m: Pick<StudioMember, 'displayName'>) => m.displayName?.trim() || t('studioTools.someone')
   const api = useApi()
   const owner = detail.role === 'owner'
   const [members, setMembers] = useState<StudioMember[]>(detail.members ?? [])
@@ -74,31 +76,31 @@ export default function People({ designId, detail, meId, onChanged, onClose }: P
   return (
     <section aria-labelledby="people-heading" className="mb-6 rounded-lg border border-gray-800 bg-gray-900">
       <div className="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
-        <h2 id="people-heading" className="font-semibold">People</h2>
-        <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">Close</button>
+        <h2 id="people-heading" className="font-semibold">{t('studioWs.people')}</h2>
+        <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">{t('studio.close')}</button>
       </div>
 
       {owner && <InviteForm busy={busy} onInvite={(to, role) => run(() => api.inviteToStudioDesign(designId, to, role),
-        `Invited ${'wallet' in to ? shortWallet(to.wallet) : to.email}.`, 'wallet' in to ? 'wallet' : 'email')} />}
+        t('studioTools.invitedStatus', { target: 'wallet' in to ? shortWallet(to.wallet) : to.email }), 'wallet' in to ? 'wallet' : 'email')} />}
       {status && <p className="px-4 pt-3 text-sm text-emerald-300" role="status">{status}</p>}
       {error && <p className="px-4 pt-3 text-sm text-amber-300" role="alert">{error}</p>}
 
-      <ul className="divide-y divide-gray-800" aria-label="On this design">
+      <ul className="divide-y divide-gray-800" aria-label={t('studioTools.onThisDesignAria')}>
         {members.map((m) => (
           <li key={m.userId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
             <div className="min-w-0">
-              <p className="truncate font-medium">{nameOf(m)}{m.userId === meId && <span className="ml-2 text-xs text-gray-500">You</span>}</p>
+              <p className="truncate font-medium">{nameOf(m)}{m.userId === meId && <span className="ml-2 text-xs text-gray-500">{t('studioTools.youBadge')}</span>}</p>
               {(!owner || m.role === 'owner') && <p className="text-xs text-gray-500">{roleLabel(m.role)}</p>}
             </div>
             {owner && m.role !== 'owner' && (
               <div className="flex flex-wrap items-center gap-2">
-                <SelectField label={`${nameOf(m)}’s role`} value={m.role} className="w-40"
+                <SelectField label={t('studioTools.membersRoleAria', { name: nameOf(m) })} value={m.role} className="w-40"
                   onChange={(role) => run(() => api.setStudioMemberRole(designId, m.userId, role as InviteRole))}>
                   {INVITE_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                 </SelectField>
-                <ConfirmAction prompt={`Remove ${nameOf(m)}?`} confirmLabel="Remove" disabled={busy} className={small}
-                  onConfirm={() => run(() => api.removeStudioMember(designId, m.userId), `Removed ${nameOf(m)}.`)}>
-                  Remove
+                <ConfirmAction prompt={t('studioTools.removePrompt', { name: nameOf(m) })} confirmLabel={t('studioTools.remove')} disabled={busy} className={small}
+                  onConfirm={() => run(() => api.removeStudioMember(designId, m.userId), t('studioTools.removedStatus', { name: nameOf(m) }))}>
+                  {t('studioTools.remove')}
                 </ConfirmAction>
               </div>
             )}
@@ -108,7 +110,7 @@ export default function People({ designId, detail, meId, onChanged, onClose }: P
 
       {owner && invites.length > 0 && (
         <div className="border-t border-gray-800">
-          <h3 className="px-4 pt-3 text-xs font-medium uppercase tracking-wide text-gray-400">Pending invites</h3>
+          <h3 className="px-4 pt-3 text-xs font-medium uppercase tracking-wide text-gray-400">{t('studioTools.pendingInvites')}</h3>
           <ul className="divide-y divide-gray-800">
             {invites.map((i) => (
               <PendingInvite key={i.id} invite={i} busy={busy}
@@ -121,8 +123,8 @@ export default function People({ designId, detail, meId, onChanged, onClose }: P
 
       {!owner && meId && (
         <div className="border-t border-gray-800 px-4 py-3">
-          <ConfirmAction prompt="Leave this design? You keep the packages finalized while you were on it." confirmLabel="Leave" disabled={busy} className={small} onConfirm={leave}>
-            Leave this design
+          <ConfirmAction prompt={t('studioTools.leavePrompt')} confirmLabel={t('studioTools.leaveConfirm')} disabled={busy} className={small} onConfirm={leave}>
+            {t('studioTools.leaveDesign')}
           </ConfirmAction>
         </div>
       )}
@@ -131,6 +133,7 @@ export default function People({ designId, detail, meId, onChanged, onClose }: P
 }
 
 function InviteForm({ busy, onInvite }: { busy: boolean; onInvite: (to: InviteTarget, role: InviteRole) => Promise<boolean> }) {
+  const { t } = useI18n()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<InviteRole>('collaborator')
   const submit = async (e: React.FormEvent) => {
@@ -142,20 +145,21 @@ function InviteForm({ busy, onInvite }: { busy: boolean; onInvite: (to: InviteTa
   return (
     <form onSubmit={submit} className="flex flex-wrap items-end gap-2 border-b border-gray-800 px-4 py-3">
       <label className="min-w-0 flex-1 basis-56">
-        <span className="mb-1 block text-xs text-gray-400">Email or wallet address</span>
+        <span className="mb-1 block text-xs text-gray-400">{t('studioTools.emailOrWallet')}</span>
         <input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="off"
-          autoCapitalize="none" spellCheck={false} placeholder="name@example.com or 0x…"
+          autoCapitalize="none" spellCheck={false} placeholder={t('studioTools.emailOrWalletPlaceholder')}
           className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400" />
       </label>
-      <SelectField label="Role" value={role} onChange={(r) => setRole(r as InviteRole)} className="w-40">
+      <SelectField label={t('studioTools.roleLabel')} value={role} onChange={(r) => setRole(r as InviteRole)} className="w-40">
         {INVITE_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
       </SelectField>
-      <PrimaryButton type="submit" disabled={busy || !email.trim()}>Invite</PrimaryButton>
+      <PrimaryButton type="submit" disabled={busy || !email.trim()}>{t('studioTools.inviteBtn')}</PrimaryButton>
     </form>
   )
 }
 
 function PendingInvite({ invite, busy, onResend, onCancel }: { invite: StudioInvite; busy: boolean; onResend: () => void; onCancel: () => void }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const [showLink, setShowLink] = useState(false)
   const who = invitee(invite)
@@ -177,13 +181,13 @@ function PendingInvite({ invite, busy, onResend, onCancel }: { invite: StudioInv
           <p className="text-xs text-gray-500">{roleLabel(invite.role)} · {inviteExpiry(invite.expiresAt, new Date())}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {invite.link && <button type="button" onClick={copy} className={small}>{copied ? 'Copied' : 'Copy link'}</button>}
-          <button type="button" disabled={busy} onClick={onResend} className={small}>Resend</button>
-          <button type="button" disabled={busy} onClick={onCancel} className={small}>Cancel</button>
+          {invite.link && <button type="button" onClick={copy} className={small}>{copied ? t('studioTools.copied') : t('studioTools.copyLink')}</button>}
+          <button type="button" disabled={busy} onClick={onResend} className={small}>{t('studioTools.resend')}</button>
+          <button type="button" disabled={busy} onClick={onCancel} className={small}>{t('studio.cancel')}</button>
         </div>
       </div>
       {showLink && invite.link && (
-        <input readOnly value={invite.link} aria-label={`Invite link for ${who.label}`} onFocus={(e) => e.currentTarget.select()}
+        <input readOnly value={invite.link} aria-label={t('studioTools.inviteLinkForAria', { who: who.label })} onFocus={(e) => e.currentTarget.select()}
           className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 font-mono text-xs text-gray-300" />
       )}
     </li>

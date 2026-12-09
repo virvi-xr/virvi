@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { PageHeader, PrimaryButton } from '@/components/ui'
 import { StudioTabs } from '@/components/studio/StudioTabs'
 import {
@@ -41,10 +43,10 @@ const TIMEZONES = [
   'America/Sao_Paulo',
 ] as const
 
-const LAYOUTS: { id: CreatorLayoutId; label: string }[] = [
-  { id: 'spotlight', label: 'Spotlight (Centered)' },
-  { id: 'editorial', label: 'Editorial Split' },
-  { id: 'frame', label: 'Poster Frame' },
+const LAYOUTS: { id: CreatorLayoutId; labelKey: MessageKey }[] = [
+  { id: 'spotlight', labelKey: 'creator.layoutSpotlight' },
+  { id: 'editorial', labelKey: 'creator.layoutEditorial' },
+  { id: 'frame', labelKey: 'creator.layoutFrame' },
 ]
 
 interface VideoScreenOption {
@@ -65,6 +67,7 @@ interface MediaBgOption {
  * and scenes with live editable Virvi-typeset copy.
  */
 export default function StudioCreatorPage() {
+  const { t } = useI18n()
   const api = useApi()
   const { token, user } = useAuth()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -254,7 +257,7 @@ export default function StudioCreatorPage() {
     const ev = events.find((e) => e.id === eventId)
     if (!ev) return
     setSpec((prev) => ({ ...prev, ...prefillFromEvent(ev, timeZone, user?.displayName) }))
-    setNotice(`Filled details from "${ev.name}".`)
+    setNotice(t('creator.filledFromEvent', { name: ev.name }))
   }
 
   const applyScene = (sceneId: string) => {
@@ -271,7 +274,7 @@ export default function StudioCreatorPage() {
     if (sc.thumbnailUrl && spec.styleId === 'match_scene') {
       setSelectedBgUrl(sc.thumbnailUrl)
     }
-    setNotice(`Connected to scene "${sc.name}".`)
+    setNotice(t('creator.connectedScene', { name: sc.name }))
   }
 
   const applySlateVariant = (variant: CreatorSlateVariant) => {
@@ -299,9 +302,9 @@ export default function StudioCreatorPage() {
     try {
       const { exported, filename, metadata } = renderForSize(spec.sizeId)
       const res = await api.uploadMedia(filename, exported.contentType, exported.base64, metadata)
-      setNotice(`Saved "${res.asset?.filename ?? filename}" (${Math.round(exported.bytes / 1024)} KB) to your Media Library.`)
+      setNotice(t('creator.savedMedia', { filename: res.asset?.filename ?? filename, kb: Math.round(exported.bytes / 1024) }))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not save to Media Library')
+      setError(e?.message ?? t('creator.errSaveMedia'))
     } finally {
       setBusyAction(null)
     }
@@ -317,9 +320,9 @@ export default function StudioCreatorPage() {
         const { exported, filename, metadata } = renderForSize(s.id)
         await api.uploadMedia(filename, exported.contentType, exported.base64, metadata)
       }
-      setNotice('Saved all 3 flyer sizes (Square, Portrait, and Story) to your Media Library.')
+      setNotice(t('creator.savedAllFlyers'))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not save all flyer sizes')
+      setError(e?.message ?? t('creator.errSaveAllFlyers'))
     } finally {
       setBusyAction(null)
     }
@@ -327,7 +330,7 @@ export default function StudioCreatorPage() {
 
   const handleSetSceneThumbnail = async () => {
     if (!spec.sceneId) {
-      setError('Pick a scene first to set its thumbnail.')
+      setError(t('creator.errPickSceneThumb'))
       return
     }
     setBusyAction('thumbnail')
@@ -336,9 +339,9 @@ export default function StudioCreatorPage() {
     try {
       const { exported } = renderForSize('thumb_16_9')
       await api.setSceneThumbnail(spec.sceneId, exported.base64)
-      setNotice('Updated your scene thumbnail.')
+      setNotice(t('creator.updatedSceneThumb'))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not update scene thumbnail')
+      setError(e?.message ?? t('creator.errUpdateSceneThumb'))
     } finally {
       setBusyAction(null)
     }
@@ -347,7 +350,7 @@ export default function StudioCreatorPage() {
   const handleSetScreenOffImage = async () => {
     const screen = screens.find((s) => s.id === selectedScreenId)
     if (!screen) {
-      setError('Pick a scene with a video screen first.')
+      setError(t('creator.errPickScreen'))
       return
     }
     setBusyAction('screen_off')
@@ -361,9 +364,9 @@ export default function StudioCreatorPage() {
       await api.updateElement(screen.id, {
         properties: { ...screen.properties, offImageSrc: publicUrl, offType: 1 },
       })
-      setNotice(`Saved slate and set it as the off-image on "${screen.name}".`)
+      setNotice(t('creator.savedScreenOff', { name: screen.name }))
     } catch (e: any) {
-      setError(e?.message ?? 'Could not set screen off-image')
+      setError(e?.message ?? t('creator.errScreenOff'))
     } finally {
       setBusyAction(null)
     }
@@ -375,16 +378,16 @@ export default function StudioCreatorPage() {
     link.href = exported.dataUrl
     link.download = filename
     link.click()
-    setNotice(`Downloaded "${filename}" (${Math.round(exported.bytes / 1024)} KB).`)
+    setNotice(t('creator.downloaded', { filename, kb: Math.round(exported.bytes / 1024) }))
   }
 
   return (
     <div className="mx-auto max-w-7xl">
       <StudioTabs active="creator" />
       <PageHeader
-        crumbs={['Workspace', { label: 'Design Studio', href: '/studio' }, 'Creator']}
-        title="Studio Creator"
-        subtitle="Make event flyers, Decentraland posters, scene thumbnails, BEAT artwork, and stream slates from presets that already know your events and scenes."
+        crumbs={[t('library.crumbWorkspace'), { label: t('studio.navAria'), href: '/studio' }, t('creator.crumb')]}
+        title={t('creator.title')}
+        subtitle={t('creator.subtitle')}
       />
 
       {error && (
@@ -403,7 +406,7 @@ export default function StudioCreatorPage() {
         <div className="space-y-5 lg:col-span-5">
           {/* 1. Preset & Size */}
           <section className="rounded-xl border border-gray-800 bg-gray-900 p-4 space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">1. Preset &amp; Size</h2>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('creator.step1')}</h2>
             <div className="grid grid-cols-2 gap-2">
               {CREATOR_PRESETS.map((p) => (
                 <button
@@ -417,13 +420,13 @@ export default function StudioCreatorPage() {
                   }`}
                 >
                   <span className="block font-medium">{p.label}</span>
-                  <span className="mt-0.5 block text-[11px] text-gray-400">{p.sizes.length} {p.sizes.length === 1 ? 'size' : 'sizes'}</span>
+                  <span className="mt-0.5 block text-[11px] text-gray-400">{p.sizes.length === 1 ? t('creator.sizeOne') : t('creator.sizeMany', { count: p.sizes.length })}</span>
                 </button>
               ))}
             </div>
             <p className="text-xs text-gray-400">{preset.description}</p>
             <label className="block text-xs text-gray-400">
-              Output size
+              {t('creator.outputSize')}
               <select
                 value={spec.sizeId}
                 onChange={(e) => setSpec((prev) => ({ ...prev, sizeId: e.target.value }))}
@@ -452,29 +455,29 @@ export default function StudioCreatorPage() {
 
           {/* 2. Auto-fill from Virvi Event or Scene */}
           <section className="rounded-xl border border-gray-800 bg-gray-900 p-4 space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">2. Auto-Fill From Your Virvi Data</h2>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('creator.step2')}</h2>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-xs text-gray-400">
-                Virvi event
+                {t('creator.virviEvent')}
                 <select
                   value={spec.eventId ?? ''}
                   onChange={(e) => applyEvent(e.target.value)}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-sm text-white"
                 >
-                  <option value="">None (manual copy)</option>
+                  <option value="">{t('creator.noneManual')}</option>
                   {events.map((ev) => (
                     <option key={ev.id} value={ev.id}>{ev.name}</option>
                   ))}
                 </select>
               </label>
               <label className="block text-xs text-gray-400">
-                Virvi scene
+                {t('creator.virviScene')}
                 <select
                   value={spec.sceneId ?? ''}
                   onChange={(e) => applyScene(e.target.value)}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-sm text-white"
                 >
-                  <option value="">None</option>
+                  <option value="">{t('creator.none')}</option>
                   {scenes.map((sc) => (
                     <option key={sc.id} value={sc.id}>{sc.name}</option>
                   ))}
@@ -482,7 +485,7 @@ export default function StudioCreatorPage() {
               </label>
             </div>
             <label className="block text-xs text-gray-400">
-              Time zone for event dates
+              {t('creator.eventTimezone')}
               <select
                 value={timeZone}
                 onChange={(e) => {
@@ -503,7 +506,7 @@ export default function StudioCreatorPage() {
 
           {/* 3. Style, Layout & Typeset Copy */}
           <section className="rounded-xl border border-gray-800 bg-gray-900 p-4 space-y-3">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">3. Style &amp; Editable Copy</h2>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('creator.step3')}</h2>
             <div className="flex flex-wrap gap-1.5">
               {CREATOR_STYLES.map((st) => (
                 <button
@@ -523,30 +526,30 @@ export default function StudioCreatorPage() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block text-xs text-gray-400">
-                Layout
+                {t('creator.layout')}
                 <select
                   value={spec.layoutId}
                   onChange={(e) => setSpec((prev) => ({ ...prev, layoutId: e.target.value as CreatorLayoutId }))}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2 py-1.5 text-xs text-white"
                 >
-                  {LAYOUTS.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                  {LAYOUTS.map((l) => <option key={l.id} value={l.id}>{t(l.labelKey)}</option>)}
                 </select>
               </label>
               <label className="block text-xs text-gray-400">
-                Typography
+                {t('creator.typography')}
                 <select
                   value={spec.fontChoice}
                   onChange={(e) => setSpec((prev) => ({ ...prev, fontChoice: e.target.value as CreatorSpec['fontChoice'] }))}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2 py-1.5 text-xs text-white"
                 >
-                  <option value="sans">Clean Sans</option>
-                  <option value="display">Bold Display</option>
-                  <option value="serif">Gallery Serif</option>
-                  <option value="mono">Arcade Mono</option>
+                  <option value="sans">{t('creator.fontSans')}</option>
+                  <option value="display">{t('creator.fontDisplay')}</option>
+                  <option value="serif">{t('creator.fontSerif')}</option>
+                  <option value="mono">{t('creator.fontMono')}</option>
                 </select>
               </label>
               <label className="block text-xs text-gray-400">
-                Accent colour
+                {t('creator.accentColor')}
                 <input
                   type="color"
                   value={spec.accentColor}
@@ -558,13 +561,13 @@ export default function StudioCreatorPage() {
 
             {mediaImages.length > 0 && (
               <label className="block text-xs text-gray-400">
-                Background artwork (optional from Media Library)
+                {t('creator.bgArtwork')}
                 <select
                   value={selectedBgUrl}
                   onChange={(e) => setSelectedBgUrl(e.target.value)}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
                 >
-                  <option value="">Procedural style backdrop</option>
+                  <option value="">{t('creator.proceduralBackdrop')}</option>
                   {mediaImages.map((m) => (
                     <option key={m.id} value={m.publicUrl}>{m.filename}</option>
                   ))}
@@ -574,7 +577,7 @@ export default function StudioCreatorPage() {
 
             <div className="space-y-2 pt-1">
               <label className="block text-xs text-gray-400">
-                Eyebrow badge
+                {t('creator.eyebrowBadge')}
                 <input
                   type="text"
                   value={spec.eyebrow}
@@ -583,7 +586,7 @@ export default function StudioCreatorPage() {
                 />
               </label>
               <label className="block text-xs text-gray-400">
-                Headline
+                {t('creator.headline')}
                 <input
                   type="text"
                   value={spec.title}
@@ -592,7 +595,7 @@ export default function StudioCreatorPage() {
                 />
               </label>
               <label className="block text-xs text-gray-400">
-                Subtitle
+                {t('creator.subtitleField')}
                 <input
                   type="text"
                   value={spec.subtitle}
@@ -602,7 +605,7 @@ export default function StudioCreatorPage() {
               </label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <label className="block text-xs text-gray-400">
-                  Date &amp; time
+                  {t('creator.dateAndTime')}
                   <input
                     type="text"
                     value={spec.dateLine}
@@ -611,7 +614,7 @@ export default function StudioCreatorPage() {
                   />
                 </label>
                 <label className="block text-xs text-gray-400">
-                  Location
+                  {t('creator.location')}
                   <input
                     type="text"
                     value={spec.locationLine}
@@ -621,7 +624,7 @@ export default function StudioCreatorPage() {
                 </label>
               </div>
               <label className="block text-xs text-gray-400">
-                Host / credit
+                {t('creator.hostCredit')}
                 <input
                   type="text"
                   value={spec.hostLine}
@@ -630,10 +633,10 @@ export default function StudioCreatorPage() {
                 />
               </label>
               <label className="block text-xs text-gray-400">
-                Art direction prompt (saved with AI provenance metadata)
+                {t('creator.artDirectionPrompt')}
                 <input
                   type="text"
-                  placeholder="e.g. Neon cyber club stage backdrop for Friday showcase"
+                  placeholder={t('creator.artDirectionPlaceholder')}
                   value={spec.aiPrompt}
                   onChange={(e) => setSpec((prev) => ({ ...prev, aiPrompt: e.target.value }))}
                   className="mt-1 w-full rounded border border-gray-800 bg-gray-950 px-3 py-1.5 text-sm text-white"
@@ -664,7 +667,7 @@ export default function StudioCreatorPage() {
                     DCL ≤500 KB
                   </span>
                 )}
-                <span className="rounded bg-purple-950/70 px-2 py-0.5 text-purple-200">AI Provenance</span>
+                <span className="rounded bg-purple-950/70 px-2 py-0.5 text-purple-200">{t('creator.aiProvenanceBadge')}</span>
               </div>
             </div>
 
@@ -679,7 +682,7 @@ export default function StudioCreatorPage() {
             {/* Primary Save / Apply Actions */}
             <div className="flex flex-wrap items-center gap-2">
               <PrimaryButton type="button" disabled={!!busyAction} onClick={handleSaveToMedia}>
-                {busyAction === 'save' ? 'Saving...' : 'Save to Media Library'}
+                {busyAction === 'save' ? t('creator.saving') : t('creator.saveToMedia')}
               </PrimaryButton>
               {spec.presetId === 'event_flyer' && (
                 <button
@@ -688,7 +691,7 @@ export default function StudioCreatorPage() {
                   onClick={handleSaveAllFlyerSizes}
                   className="rounded-md border border-blue-600/60 bg-blue-950/40 px-3 py-2 text-sm font-medium text-blue-200 hover:bg-blue-900/50 disabled:opacity-50"
                 >
-                  {busyAction === 'save_all' ? 'Saving 3 sizes...' : 'Save all 3 flyer sizes'}
+                  {busyAction === 'save_all' ? t('creator.saving3Sizes') : t('creator.saveAll3Sizes')}
                 </button>
               )}
               {spec.presetId === 'scene_thumbnail' && (
@@ -698,7 +701,7 @@ export default function StudioCreatorPage() {
                   onClick={handleSetSceneThumbnail}
                   className="rounded-md border border-emerald-600/60 bg-emerald-950/40 px-3 py-2 text-sm font-medium text-emerald-200 hover:bg-emerald-900/50 disabled:opacity-50"
                 >
-                  {busyAction === 'thumbnail' ? 'Updating...' : 'Set as scene thumbnail'}
+                  {busyAction === 'thumbnail' ? t('creator.updating') : t('creator.setAsSceneThumb')}
                 </button>
               )}
               <button
@@ -707,22 +710,22 @@ export default function StudioCreatorPage() {
                 onClick={handleDownload}
                 className="rounded-md border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-50"
               >
-                Download {size.format.toUpperCase()}
+                {t('creator.downloadFormat', { format: size.format.toUpperCase() })}
               </button>
             </div>
 
             {/* One-click Video Screen Off-Image picker for Screen Slates */}
             {spec.presetId === 'screen_slate' && (
               <div className="rounded-lg border border-gray-800 bg-gray-950 p-3 space-y-2">
-                <p className="text-xs font-medium text-gray-300">Use immediately as a video screen off-image</p>
+                <p className="text-xs font-medium text-gray-300">{t('creator.useAsOffImageTitle')}</p>
                 {!spec.sceneId ? (
-                  <p className="text-xs text-gray-500">Pick one of your Virvi scenes on the left to choose a video screen.</p>
+                  <p className="text-xs text-gray-500">{t('creator.pickSceneForScreen')}</p>
                 ) : screens.length === 0 ? (
-                  <p className="text-xs text-gray-500">No video screens found in the active preset of this scene yet.</p>
+                  <p className="text-xs text-gray-500">{t('creator.noScreensInPreset')}</p>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
                     <select
-                      aria-label="Target video screen"
+                      aria-label={t('creator.targetScreenAria')}
                       value={selectedScreenId}
                       onChange={(e) => setSelectedScreenId(e.target.value)}
                       className="rounded border border-gray-800 bg-gray-900 px-3 py-1.5 text-sm text-white"
@@ -737,7 +740,7 @@ export default function StudioCreatorPage() {
                       onClick={handleSetScreenOffImage}
                       className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                     >
-                      {busyAction === 'screen_off' ? 'Applying...' : 'Set as screen off-image'}
+                      {busyAction === 'screen_off' ? t('creator.applying') : t('creator.setAsScreenOff')}
                     </button>
                   </div>
                 )}
@@ -746,9 +749,9 @@ export default function StudioCreatorPage() {
 
             {/* Accessible Alt Text & Provenance Summary */}
             <div className="rounded-lg border border-gray-800 bg-gray-950/70 p-3 text-xs text-gray-400 space-y-1">
-              <p><strong className="text-gray-300">Accessible alt text:</strong> {altText}</p>
+              <p><strong className="text-gray-300">{t('creator.altTextLabel')}</strong> {altText}</p>
               <p>
-                <strong className="text-gray-300">Provenance:</strong> Labelled <span className="text-purple-300">AI / Studio Creator</span> ({spec.aiModel}) in your Media Library so every asset keeps its prompt, dimensions, and alt text.
+                <strong className="text-gray-300">{t('creator.provenanceLabel')}</strong> {t('creator.provenanceBodyBefore')} <span className="text-purple-300">{t('creator.provenanceBadgeText')}</span> {t('creator.provenanceBodyAfter', { model: spec.aiModel })}
               </p>
             </div>
           </section>

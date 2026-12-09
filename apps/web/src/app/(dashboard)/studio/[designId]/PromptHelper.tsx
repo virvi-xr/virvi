@@ -8,16 +8,18 @@ import {
   GUIDE, MOVE_KINDS, MOVE_LABELS, PLAYBACKS, PLAYBACK_LABELS, SLOT_GROUPS, guideTicks, pickOpen, readGuideFolded, slotChipLabel, toggleSlot,
   writeGuideFolded, type EmoteChoice, type HelpKind, type HelpState, type SlotChoice,
 } from '@/lib/studio-prompt'
+import { useI18n } from '@/lib/i18n/context'
 
 const chip = (on: boolean) =>
   `rounded-full border px-2.5 py-1 text-xs first-letter:uppercase transition-colors disabled:opacity-40 ${on ? 'border-blue-400 bg-blue-500/15 text-blue-100' : 'border-gray-800 text-gray-300 hover:bg-white/[0.04]'}`
 
 /** "What are you making?" before a wearable's first message: the slots go with it; the last two leave them to the agent. */
 export function SlotChips({ choice, onChange, disabled }: { choice: SlotChoice; onChange: (c: SlotChoice) => void; disabled: boolean }) {
+  const { t } = useI18n()
   const ticked = (s: string) => choice.mode === 'slots' && choice.slots.includes(s)
   return (
     <fieldset className="mb-3 min-w-0">
-      <legend className="mb-1.5 text-xs text-gray-400">What are you making?</legend>
+      <legend className="mb-1.5 text-xs text-gray-400">{t('studio.whatMaking')}</legend>
       <div className="space-y-1.5">
         {SLOT_GROUPS.map((g) => (
           <div key={g.label} className="flex flex-wrap items-center gap-1.5">
@@ -30,8 +32,8 @@ export function SlotChips({ choice, onChange, disabled }: { choice: SlotChoice; 
           </div>
         ))}
         <div className="flex flex-wrap gap-1.5 pt-0.5">
-          <button type="button" aria-pressed={choice.mode === 'outfit'} disabled={disabled} onClick={() => onChange(pickOpen(choice, 'outfit'))} className={chip(choice.mode === 'outfit')}>A full outfit</button>
-          <button type="button" aria-pressed={choice.mode === 'unsure'} disabled={disabled} onClick={() => onChange(pickOpen(choice, 'unsure'))} className={chip(choice.mode === 'unsure')}>Not sure, suggest some</button>
+          <button type="button" aria-pressed={choice.mode === 'outfit'} disabled={disabled} onClick={() => onChange(pickOpen(choice, 'outfit'))} className={chip(choice.mode === 'outfit')}>{t('studioTools.fullOutfit')}</button>
+          <button type="button" aria-pressed={choice.mode === 'unsure'} disabled={disabled} onClick={() => onChange(pickOpen(choice, 'unsure'))} className={chip(choice.mode === 'unsure')}>{t('studioTools.notSureSuggest')}</button>
         </div>
       </div>
     </fieldset>
@@ -40,9 +42,10 @@ export function SlotChips({ choice, onChange, disabled }: { choice: SlotChoice; 
 
 /** Before an emote's first message: the kind of move, and whether it loops. Both go into the message's words. */
 export function EmoteChips({ choice, onChange, disabled }: { choice: EmoteChoice; onChange: (c: EmoteChoice) => void; disabled: boolean }) {
+  const { t } = useI18n()
   return (
     <fieldset className="mb-3 min-w-0">
-      <legend className="mb-1.5 text-xs text-gray-400">What kind of move?</legend>
+      <legend className="mb-1.5 text-xs text-gray-400">{t('studioTools.whatKindMove')}</legend>
       <div className="flex flex-wrap gap-1.5">
         {MOVE_KINDS.map((m) => (
           <button key={m} type="button" aria-pressed={choice.move === m} disabled={disabled}
@@ -66,6 +69,7 @@ export function EmoteChips({ choice, onChange, disabled }: { choice: EmoteChoice
 export function PromptGuide({ designId, kind, chips, draft, slots, hasUploads, onExample }: {
   designId: string; kind: HelpKind; chips: IdeaChips; draft: string; slots?: string[]; hasUploads: boolean; onExample: (idea: PromptIdea) => void
 }) {
+  const { t } = useI18n()
   // Open on the server render; the viewer's choice is read once the page is in the browser
   const [folded, setFolded] = useState(false)
   useEffect(() => {
@@ -124,7 +128,7 @@ export function PromptGuide({ designId, kind, chips, draft, slots, hasUploads, o
     <div className="mt-3 rounded-md border border-gray-800 bg-gray-950/60 text-sm">
       <button type="button" onClick={toggle} aria-expanded={!folded} aria-controls="studio-prompt-guide"
         className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-gray-400 hover:text-gray-200">
-        <span>What makes a good prompt</span>
+        <span>{t('studioTools.goodPromptTitle')}</span>
         <ChevronDownIcon size={14} className={`shrink-0 transition-transform ${folded ? '' : 'rotate-180'}`} />
       </button>
       {!folded && (
@@ -139,7 +143,7 @@ export function PromptGuide({ designId, kind, chips, draft, slots, hasUploads, o
                   </span>
                   <span className="min-w-0">
                     <span className={on ? 'text-gray-200' : 'text-gray-400'}>{item.label}</span>
-                    <span className="sr-only">{on ? ' (covered)' : ''}</span>
+                    <span className="sr-only">{on ? t('studioTools.coveredSr') : ''}</span>
                     <span className="block text-xs text-gray-500">{item.example}</span>
                   </span>
                 </li>
@@ -149,9 +153,9 @@ export function PromptGuide({ designId, kind, chips, draft, slots, hasUploads, o
           {!failed && !!ideas?.length && (
             <>
               <div className="mb-1.5 mt-3 flex items-center justify-between gap-2">
-                <p className="text-xs text-gray-500">Try one of these</p>
+                <p className="text-xs text-gray-500">{t('studioTools.tryOneOfThese')}</p>
                 <button type="button" onClick={() => fetchIdeas()} disabled={loading}
-                  className="shrink-0 text-xs text-blue-300 underline hover:text-blue-200 disabled:opacity-50">More ideas</button>
+                  className="shrink-0 text-xs text-blue-300 underline hover:text-blue-200 disabled:opacity-50">{t('studioTools.moreIdeas')}</button>
               </div>
               <div className="flex flex-col gap-1.5" aria-busy={loading}>
                 {ideas.map((i) => (
@@ -169,11 +173,12 @@ export function PromptGuide({ designId, kind, chips, draft, slots, hasUploads, o
 
 /** The button beside Send. */
 export function ImproveButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  const { t } = useI18n()
   return (
     <button type="button" disabled={disabled} onClick={onClick}
       className="inline-flex items-center gap-1.5 rounded-md border border-gray-800 px-3 py-2 text-sm text-gray-300 hover:bg-white/[0.04] disabled:opacity-40">
       <SparkleIcon size={14} />
-      Improve my prompt
+      {t('studioTools.improveMyPrompt')}
     </button>
   )
 }
@@ -182,12 +187,13 @@ export function ImproveButton({ disabled, onClick }: { disabled: boolean; onClic
 export function HelpPanel({ state, onEdit, onAnswer, onUse, onDismiss }: {
   state: HelpState; onEdit: (prompt: string) => void; onAnswer: (id: string, option: string) => void; onUse: (prompt: string) => void; onDismiss: () => void
 }) {
+  const { t } = useI18n()
   if (state.status === 'idle') return null
   if (state.status === 'error') {
     return (
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-amber-300" role="alert">
         <span>{state.message}</span>
-        <button type="button" onClick={onDismiss} className="underline">Dismiss</button>
+        <button type="button" onClick={onDismiss} className="underline">{t('studioTools.dismiss')}</button>
       </div>
     )
   }
@@ -195,17 +201,17 @@ export function HelpPanel({ state, onEdit, onAnswer, onUse, onDismiss }: {
   const answers = state.answers
   const loading = state.status === 'loading'
   return (
-    <section aria-label="Suggested prompt" aria-busy={loading} className="mb-3 rounded-lg border border-blue-500/30 bg-gray-950 p-3 text-sm">
+    <section aria-label={t('studioTools.suggestedPromptAria')} aria-busy={loading} className="mb-3 rounded-lg border border-blue-500/30 bg-gray-950 p-3 text-sm">
       {loading && (
         <p className="mb-2 flex items-center gap-2 text-xs text-gray-400" aria-live="polite">
           <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-blue-400" aria-hidden="true" />
-          Improving your prompt…
+          {t('studioTools.improvingPrompt')}
         </p>
       )}
       {shown?.note && <p className="mb-2 text-amber-300">{shown.note}</p>}
       {state.status === 'ready' && state.help.prompt && (
         <>
-          <label htmlFor="studio-prompt-suggestion" className="mb-1 block text-xs text-gray-500">Suggested prompt (you can edit it)</label>
+          <label htmlFor="studio-prompt-suggestion" className="mb-1 block text-xs text-gray-500">{t('studioTools.suggestedPromptLabel')}</label>
           <textarea id="studio-prompt-suggestion" value={state.prompt} rows={4} onChange={(e) => onEdit(e.target.value)}
             className="w-full resize-y rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-white outline-none focus:border-blue-400" />
         </>
@@ -222,9 +228,9 @@ export function HelpPanel({ state, onEdit, onAnswer, onUse, onDismiss }: {
       ))}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         {state.status === 'ready' && state.help.prompt && (
-          <PrimaryButton type="button" disabled={!state.prompt.trim()} onClick={() => onUse(state.prompt)}>Use this</PrimaryButton>
+          <PrimaryButton type="button" disabled={!state.prompt.trim()} onClick={() => onUse(state.prompt)}>{t('studioTools.useThis')}</PrimaryButton>
         )}
-        <button type="button" onClick={onDismiss} className="text-sm text-gray-400 underline hover:text-gray-200">Dismiss</button>
+        <button type="button" onClick={onDismiss} className="text-sm text-gray-400 underline hover:text-gray-200">{t('studioTools.dismiss')}</button>
       </div>
     </section>
   )

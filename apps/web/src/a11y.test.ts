@@ -204,6 +204,6 @@ describe('keyboard (LIV-42)', () => {
 
   it('the Studio conversation is a log new replies are read from, and the keyboard can scroll it', () => {
     const s = readFileSync(join(SRC, 'app/(dashboard)/studio/[designId]/Conversation.tsx'), 'utf8')
-    expect(s).toMatch(/role="log" aria-label="Messages" tabIndex=\{0\}/)
+    expect(s).toMatch(/role="log" aria-label=("Messages"|\{t\('studioTools\.messagesAria'\)\}) tabIndex=\{0\}/)
   })
 })

@@ -16,6 +16,7 @@ import {
   type PoolKind,
   type StudioPoolState,
 } from '@/lib/studio-pool'
+import { useI18n } from '@/lib/i18n/context'
 
 type Props = {
   designId: string
@@ -29,6 +30,7 @@ type Props = {
 const small = 'rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700 disabled:opacity-50'
 
 export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged, onClose }: Props) {
+  const { t, locale } = useI18n()
   const api = useApi()
   const canWork = detail.role === 'owner' || detail.role === 'collaborator'
   const archived = !!detail.design.archivedAt
@@ -62,7 +64,7 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
     e.preventDefault()
     const n = Number.parseInt(amount, 10)
     if (!Number.isInteger(n) || n < 1) {
-      setError('Enter a whole number of prompts.')
+      setError(t('studioTools.poolWholeNumberError'))
       return
     }
     setBusy(true)
@@ -71,7 +73,11 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
     try {
       const next = await api.addStudioPool(designId, kind, n)
       setPool(next)
-      setStatus(`Added ${n} ${kind === 'gift' ? 'gifted' : 'bought'} ${n === 1 ? 'prompt' : 'prompts'} to this design.`)
+      setStatus(
+        kind === 'gift'
+          ? (n === 1 ? t('studioTools.poolAddedGiftedOne') : t('studioTools.poolAddedGiftedMany', { count: n }))
+          : (n === 1 ? t('studioTools.poolAddedBoughtOne') : t('studioTools.poolAddedBoughtMany', { count: n })),
+      )
       await onChanged()
     } catch (err) {
       setError(poolRefusal(err as never))
@@ -87,7 +93,7 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
     try {
       const next = await api.takeBackStudioPool(designId, contributionId ? { contributionId } : {})
       setPool(next)
-      setStatus(`Returned ${next.returned} ${next.returned === 1 ? 'prompt' : 'prompts'} to your balance.`)
+      setStatus(next.returned === 1 ? t('studioTools.poolReturnedOne') : t('studioTools.poolReturnedMany', { count: next.returned }))
       await onChanged()
     } catch (err) {
       setError(poolRefusal(err as never))
@@ -106,35 +112,35 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
     <section aria-labelledby="pool-heading" className="mb-6 rounded-lg border border-gray-800 bg-gray-900">
       <div className="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-3">
         <div>
-          <h2 id="pool-heading" className="font-semibold">Shared prompt pool</h2>
+          <h2 id="pool-heading" className="font-semibold">{t('studioTools.poolTitle')}</h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            Your daily allowance runs first, then this design&apos;s pool, then your own gifted and bought prompts.
+            {t('studioTools.poolSubtitle')}
           </p>
         </div>
-        <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">Close</button>
+        <button type="button" onClick={onClose} className="text-sm text-gray-400 hover:text-white">{t('studio.close')}</button>
       </div>
 
       {pool && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-800 px-4 py-3 text-sm">
           <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
             <span className="font-medium text-white">
-              {pool.totalRemaining} {pool.totalRemaining === 1 ? 'prompt' : 'prompts'} left
+              {pool.totalRemaining === 1 ? t('studioTools.poolLeftOne') : t('studioTools.poolLeftMany', { count: pool.totalRemaining })}
             </span>
             {pool.totalRemaining > 0 && (
               <span className="text-xs text-gray-400">
-                {pool.giftedRemaining} gifted · {pool.creditRemaining} bought
+                {t('studioTools.poolBreakdown', { gifted: pool.giftedRemaining, bought: pool.creditRemaining })}
               </span>
             )}
           </div>
           {canWork && myOpenCount > 0 && (
             <ConfirmAction
-              prompt={`Take back all ${myOpenCount} of your unspent prompts from this pool?`}
-              confirmLabel="Take back"
+              prompt={t('studioTools.poolTakeBackAllPrompt', { count: myOpenCount })}
+              confirmLabel={t('studioTools.poolTakeBack')}
               disabled={busy}
               className={small}
               onConfirm={() => void takeBack()}
             >
-              Take back all ({myOpenCount})
+              {t('studioTools.poolTakeBackAll', { count: myOpenCount })}
             </ConfirmAction>
           )}
         </div>
@@ -143,16 +149,16 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
       {canWork && !archived && pool && (
         <form onSubmit={add} className="flex flex-wrap items-end gap-2 border-b border-gray-800 px-4 py-3">
           <SelectField
-            label="Prompt type"
+            label={t('studioTools.poolPromptType')}
             value={kind}
             onChange={(v) => setKind(v as PoolKind)}
             className="w-52"
           >
-            <option value="gift">Gifted prompts ({pool.myCredits.gifted} available)</option>
-            <option value="credit">Bought prompts ({pool.myCredits.balance} available)</option>
+            <option value="gift">{t('studioTools.poolGiftedOption', { count: pool.myCredits.gifted })}</option>
+            <option value="credit">{t('studioTools.poolBoughtOption', { count: pool.myCredits.balance })}</option>
           </SelectField>
           <label className="w-28">
-            <span className="mb-1 block text-xs text-gray-400">Prompts</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('studioTools.poolPromptsLabel')}</span>
             <input
               type="number"
               min={1}
@@ -163,11 +169,11 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
             />
           </label>
           <PrimaryButton type="submit" disabled={busy || availableForKind < 1}>
-            Add to pool
+            {t('studioTools.poolAddBtn')}
           </PrimaryButton>
           {pool.myCredits.gifted === 0 && pool.myCredits.balance === 0 && (
             <p className="w-full text-xs text-gray-400">
-              Only gifted or bought prompts can be pooled. Your daily allowance resets each day and cannot be pooled.
+              {t('studioTools.poolOnlyGiftedBought')}
             </p>
           )}
         </form>
@@ -179,9 +185,9 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
       {pool && (
         <div className="divide-y divide-gray-800 text-sm">
           <div className="px-4 py-3">
-            <h3 className="text-xs font-medium uppercase tracking-wide text-gray-400">In the pool</h3>
+            <h3 className="text-xs font-medium uppercase tracking-wide text-gray-400">{t('studioTools.poolInPool')}</h3>
             {openContribs.length === 0 ? (
-              <p className="mt-2 text-gray-400">No prompts in this design&apos;s pool yet.</p>
+              <p className="mt-2 text-gray-400">{t('studioTools.poolEmpty')}</p>
             ) : (
               <ul className="mt-2 divide-y divide-gray-800/80">
                 {openContribs.map((c) => (
@@ -189,21 +195,21 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
                     <div className="min-w-0">
                       <p className="font-medium text-gray-100">
                         {poolPersonName(c.displayName)}
-                        {c.userId === meId && <span className="ml-2 text-xs text-gray-500">You</span>}
+                        {c.userId === meId && <span className="ml-2 text-xs text-gray-500">{t('studioTools.youBadge')}</span>}
                       </p>
                       <p className="text-xs text-gray-400">
-                        {c.remaining} of {c.amount} left · {poolKindLabel(c.kind)}
+                        {t('studioTools.poolContribLeft', { remaining: c.remaining, total: c.amount, kind: poolKindLabel(c.kind) })}
                       </p>
                     </div>
                     {canWork && c.userId === meId && (
                       <ConfirmAction
-                        prompt={`Take back ${c.remaining} unspent ${c.remaining === 1 ? 'prompt' : 'prompts'}?`}
-                        confirmLabel="Take back"
+                        prompt={c.remaining === 1 ? t('studioTools.poolTakeBackOnePrompt') : t('studioTools.poolTakeBackManyPrompt', { count: c.remaining })}
+                        confirmLabel={t('studioTools.poolTakeBack')}
                         disabled={busy}
                         className={small}
                         onConfirm={() => void takeBack(c.id)}
                       >
-                        Take back
+                        {t('studioTools.poolTakeBack')}
                       </ConfirmAction>
                     )}
                   </li>
@@ -214,12 +220,12 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
 
           {pool.usageByMember.length > 0 && (
             <div className="px-4 py-3">
-              <h3 className="text-xs font-medium uppercase tracking-wide text-gray-400">Used from pool</h3>
+              <h3 className="text-xs font-medium uppercase tracking-wide text-gray-400">{t('studioTools.poolUsedFromPool')}</h3>
               <ul className="mt-2 space-y-1 text-gray-300">
                 {pool.usageByMember.map((u, idx) => (
                   <li key={u.userId ?? idx} className="flex items-center justify-between text-xs">
-                    <span>{poolPersonName(u.displayName)}{u.userId === meId ? ' (You)' : ''}</span>
-                    <span className="text-gray-400">{u.used} {u.used === 1 ? 'prompt' : 'prompts'}</span>
+                    <span>{poolPersonName(u.displayName)}{u.userId === meId ? t('studioTools.poolYouParen') : ''}</span>
+                    <span className="text-gray-400">{u.used === 1 ? t('studioTools.poolUsedOne') : t('studioTools.poolUsedMany', { count: u.used })}</span>
                   </li>
                 ))}
               </ul>
@@ -233,7 +239,7 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
                 onClick={() => setShowLedger((v) => !v)}
                 className="text-xs font-medium text-gray-400 hover:text-gray-200"
               >
-                {showLedger ? 'Hide pool history' : `Pool history (${pool.ledger.length})`}
+                {showLedger ? t('studioTools.poolHideHistory') : t('studioTools.poolShowHistory', { count: pool.ledger.length })}
               </button>
               {showLedger && (
                 <ol className="mt-2 space-y-1.5 text-xs text-gray-300">
@@ -241,7 +247,7 @@ export default function Pool({ designId, detail, meId, refreshKey = 0, onChanged
                     <li key={row.id} className="flex flex-wrap justify-between gap-2">
                       <span>{poolLedgerLine(row)}</span>
                       <time className="text-gray-500" dateTime={row.createdAt}>
-                        {new Date(row.createdAt).toLocaleString()}
+                        {new Date(row.createdAt).toLocaleString(locale)}
                       </time>
                     </li>
                   ))}
