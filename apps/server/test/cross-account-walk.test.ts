@@ -924,6 +924,10 @@ const CASES: Case[] = [
   // Unified content moderation reports (LIV-34): admin-only resolution
   { route: 'POST /api/admin/content-reports/:id/resolve', url: () => `/api/admin/content-reports/${AD_ID}/resolve`, body: () => ({ decision: 'dismiss' }) },
   { route: 'POST /api/admin/proof/welcome-drop/:id/block', url: () => `/api/admin/proof/welcome-drop/${AD_ID}/block`, body: () => ({ reason: 'pwned' }) },
+  { route: 'GET /api/scenes/:sceneId/packs', url: (f) => `/api/scenes/${f.scene.id}/packs` },
+  { route: 'POST /api/scenes/:sceneId/packs', url: (f) => `/api/scenes/${f.scene.id}/packs`, body: () => ({ packId: 'dcl-boardgame-kit', variantId: 'chess' }) },
+  { route: 'PATCH /api/scenes/:sceneId/packs/:elementId', url: (f) => `/api/scenes/${f.scene.id}/packs/${AD_ID}`, body: () => ({ enabled: false }) },
+  { route: 'DELETE /api/scenes/:sceneId/packs/:elementId', url: (f) => `/api/scenes/${f.scene.id}/packs/${AD_ID}` },
   // Resonite worlds (LIV-210): scoped to full scene access
   { route: 'PATCH /api/resonite/worlds/:id', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}`, body: () => ({ name: 'pwned' }) },
   { route: 'POST /api/resonite/worlds/:id/rotate-key', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}/rotate-key` },
