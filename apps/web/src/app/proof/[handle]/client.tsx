@@ -6,18 +6,20 @@ import { useRouter } from 'next/navigation'
 import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import { SendKarmaForm } from '@/components/trust/SendKarmaForm'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import {
-  attestationLabel,
-  bindingKindLabel,
   createLiveChallenge,
   evaluateTrustBook,
-  eventLabel,
   fetchPublicProfile,
   pinIdentity,
   publicManifestDownloadUrl,
-  storageClassLabel,
   unpinIdentity,
+  type BindingKind,
+  type CredentialAttestationType,
+  type CredentialStorageClass,
   type PinnedIdentity,
+  type PublicProofEvent,
   type PublicProofProfile,
   type TrustBookAlert,
 } from '@/lib/proof'
@@ -30,7 +32,9 @@ import {
   fetchTrustProfile,
   trustTierBadgeClasses,
   type MyTrustOverview,
+  type TrustGiftCategory,
   type TrustProfileData,
+  type TrustTierId,
 } from '@/lib/trust'
 
 function extractHandleFromLocation(): string {
@@ -47,6 +51,7 @@ function extractHandleFromLocation(): string {
 }
 
 export default function ProofProfileClient() {
+  const { t, locale } = useI18n()
   const router = useRouter()
   const { user, token } = useAuth()
   const [lookupKey, setLookupKey] = useState('')
@@ -71,12 +76,42 @@ export default function ProofProfileClient() {
   const [creatingChallenge, setCreatingChallenge] = useState(false)
   const [challengeError, setChallengeError] = useState<string | null>(null)
 
+  const localizedTier = (tier: TrustTierId, fallback: string) => t(`trust.tier.${tier}` as MessageKey) || fallback
+  const localizedCat = (cat: TrustGiftCategory | undefined, fallback: string) =>
+    cat ? (t(`trust.cat.${cat}` as MessageKey) || fallback) : fallback
+  const localizedStorage = (sc: CredentialStorageClass) =>
+    sc === 'device_bound'
+      ? t('proofEnum.storage.device_bound')
+      : sc === 'synced'
+        ? t('proofEnum.storage.synced')
+        : t('proofEnum.storage.unknown')
+  const localizedAttestation = (att: CredentialAttestationType) => {
+    switch (att) {
+      case 'hardware_verified': return t('proofEnum.att.hardware_verified')
+      case 'basic': return t('proofEnum.att.basic')
+      case 'self': return t('proofEnum.att.self')
+      case 'none': return t('proofEnum.att.none')
+      default: return t('proofEnum.att.unknown')
+    }
+  }
+  const localizedBindingKind = (kind: BindingKind) => t(`proofEnum.bind.${kind}` as MessageKey)
+  const localizedEvent = (evType: PublicProofEvent['eventType']) => t(`proofEnum.ev.${evType}` as MessageKey)
+  const localizedBindingStatus = (status: string) => {
+    switch (status) {
+      case 'active': return t('proofProfile.bindingStatus.active')
+      case 'compromised': return t('proofProfile.bindingStatus.compromised')
+      case 'disputed': return t('proofProfile.bindingStatus.disputed')
+      case 'revoked': return t('proofProfile.bindingStatus.revoked')
+      default: return status
+    }
+  }
+
   useEffect(() => {
     const key = extractHandleFromLocation()
     setLookupKey(key)
     if (!key) {
       setLoading(false)
-      setError('No identity handle or URN specified.')
+      setError(t('proofProfile.errNoHandle'))
       return
     }
     let cancelled = false
@@ -109,7 +144,7 @@ export default function ProofProfileClient() {
       })
       .catch((err) => {
         if (cancelled) return
-        setError(err instanceof Error ? err.message : 'Unable to load identity profile')
+        setError(err instanceof Error ? err.message : t('proofProfile.errLoad'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -117,6 +152,7 @@ export default function ProofProfileClient() {
     return () => {
       cancelled = true
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -198,7 +234,7 @@ export default function ProofProfileClient() {
       })
       router.push(`/proof/challenge/${encodeURIComponent(created.challengeCode)}/`)
     } catch (err) {
-      setChallengeError(err instanceof Error ? err.message : 'Unable to create live challenge')
+      setChallengeError(err instanceof Error ? err.message : t('proofProfile.errCreateChallenge'))
       setCreatingChallenge(false)
     }
   }
@@ -221,34 +257,34 @@ export default function ProofProfileClient() {
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
-            ← Virvi Proof
+            {t('proof.nav.back')}
           </Link>
           <Link
             href="/proof/manage/"
             className="text-sm font-medium text-blue-400 hover:text-blue-300"
           >
-            Manage your identity
+            {t('proof.nav.manage')}
           </Link>
         </div>
 
         {loading && (
           <div className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-8 text-center text-sm text-gray-400">
-            Loading cryptographic identity profile…
+            {t('proofProfile.loading')}
           </div>
         )}
 
         {!loading && error && (
           <div className="mt-8 rounded-2xl border border-red-900/60 bg-red-950/30 p-8">
-            <h1 className="text-xl font-semibold text-white">Identity not found</h1>
+            <h1 className="text-xl font-semibold text-white">{t('proofProfile.notFoundTitle')}</h1>
             <p className="mt-2 text-sm text-red-200">{error}</p>
             {lookupKey && (
-              <p className="mt-2 font-mono text-xs text-gray-400">Looked up: {lookupKey}</p>
+              <p className="mt-2 font-mono text-xs text-gray-400">{t('proofProfile.lookedUp', { key: lookupKey })}</p>
             )}
             <Link
               href="/proof/"
               className="mt-5 inline-block rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-white hover:bg-gray-700"
             >
-              Search another handle or ID
+              {t('proofProfile.searchAnother')}
             </Link>
           </div>
         )}
@@ -267,7 +303,7 @@ export default function ProofProfileClient() {
                     }`}
                   >
                     <strong className="font-semibold">
-                      {alert.severity === 'critical' ? 'Trust Book Alert: ' : 'Trust Book Notice: '}
+                      {alert.severity === 'critical' ? t('proofProfile.alertCritical') : t('proofProfile.alertNotice')}
                     </strong>
                     {alert.message}
                   </div>
@@ -299,25 +335,26 @@ export default function ProofProfileClient() {
                           : 'bg-red-950 text-red-300 border border-red-800'
                       }`}
                     >
-                      {profile.continuity.chainValid ? 'SHA-384 Log Verified' : 'Log Integrity Warning'}
+                      {profile.continuity.chainValid ? t('proofProfile.logVerified') : t('proofProfile.logWarning')}
                     </span>
                     {typeof profile.continuity.independentFactorCount === 'number' && (
                       <span className="rounded-full border border-blue-800 bg-blue-950/60 px-2.5 py-0.5 text-xs font-medium text-blue-200">
-                        {profile.continuity.independentFactorCount} Independent Factor
-                        {profile.continuity.independentFactorCount === 1 ? '' : 's'}
+                        {profile.continuity.independentFactorCount === 1
+                          ? t('proofProfile.factorOne', { count: profile.continuity.independentFactorCount })
+                          : t('proofProfile.factorMany', { count: profile.continuity.independentFactorCount })}
                       </span>
                     )}
                     {profile.continuity.postQuantumReady && (
                       <span
-                        title="Protected with NIST FIPS 204 ML-DSA post-quantum signatures"
+                        title={t('proofProfile.pqTooltip')}
                         className="rounded-full border border-purple-700 bg-purple-950/70 px-2.5 py-0.5 text-xs font-semibold text-purple-200"
                       >
-                        Quantum-Safe
+                        {t('proofProfile.pqBadge')}
                       </span>
                     )}
                     {profile.continuity.hasOfflineRecoveryKit && (
                       <span className="rounded-full border border-purple-800 bg-purple-950/60 px-2.5 py-0.5 text-xs font-medium text-purple-200">
-                        Offline Recovery Root Key
+                        {t('proofProfile.recoveryBadge')}
                       </span>
                     )}
                   </div>
@@ -327,12 +364,14 @@ export default function ProofProfileClient() {
                     </p>
                   )}
                   <p className="mt-3 text-xs text-gray-400">
-                    Established {new Date(profile.identity.createdAt).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
+                    {t('proofProfile.established', {
+                      date: new Date(profile.identity.createdAt).toLocaleDateString(locale, {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      }),
                     })}{' '}
-                    · Issuer <code className="text-gray-300">{profile.issuer}</code> · RP ID{' '}
+                    · {t('proofProfile.issuer')} <code className="text-gray-300">{profile.issuer}</code> · {t('proofProfile.rpId')}{' '}
                     <code className="text-gray-300">{profile.rpId}</code>
                   </p>
                 </div>
@@ -347,13 +386,13 @@ export default function ProofProfileClient() {
                         : 'border-gray-700 bg-gray-800 text-white hover:bg-gray-700'
                     }`}
                   >
-                    {pinned ? '✓ Pinned in Browser' : 'Pin Persistent ID'}
+                    {pinned ? t('proofProfile.pinnedBtn') : t('proofProfile.pinBtn')}
                   </button>
                   <a
                     href={publicManifestDownloadUrl(profile.identity.handle)}
                     className="rounded-lg border border-blue-700 bg-blue-950/60 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
                   >
-                    Download Public Key Manifest (JSON)
+                    {t('proofProfile.downloadManifest')}
                   </a>
                 </div>
               </div>
@@ -361,7 +400,7 @@ export default function ProofProfileClient() {
               <dl className="mt-6 grid gap-3 rounded-xl border border-gray-800 bg-gray-950/80 p-4 sm:grid-cols-2">
                 <div>
                   <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
-                    Persistent Identity Identifier (Immutable)
+                    {t('proofProfile.dtUrn')}
                   </dt>
                   <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-white">
                     <span className="break-all">{profile.identity.urn}</span>
@@ -370,13 +409,13 @@ export default function ProofProfileClient() {
                       onClick={() => copyValue('urn', profile.identity.urn)}
                       className="shrink-0 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
                     >
-                      {copiedField === 'urn' ? 'Copied' : 'Copy'}
+                      {copiedField === 'urn' ? t('proofProfile.copied') : t('proofProfile.copy')}
                     </button>
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium uppercase tracking-wide text-gray-400">
-                    Genesis Fingerprint (SHA-384)
+                    {t('proofProfile.dtGenesis')}
                   </dt>
                   <dd className="mt-1 flex items-center justify-between gap-2 font-mono text-xs text-blue-300">
                     <span title={profile.identity.genesisFingerprint}>
@@ -387,7 +426,7 @@ export default function ProofProfileClient() {
                       onClick={() => copyValue('fp', profile.identity.genesisFingerprint)}
                       className="shrink-0 rounded bg-gray-800 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-700"
                     >
-                      {copiedField === 'fp' ? 'Copied' : 'Copy full SHA-384'}
+                      {copiedField === 'fp' ? t('proofProfile.copied') : t('proofProfile.copyFullSha')}
                     </button>
                   </dd>
                 </div>
@@ -399,12 +438,12 @@ export default function ProofProfileClient() {
                   className="mt-4 rounded-xl border-2 border-red-700 bg-red-950/60 p-4 text-xs text-red-100"
                 >
                   <p className="font-bold uppercase tracking-wide text-red-200">
-                    Active Time-Delayed Recovery Hold ({profile.pendingRecoveryHold.holdHours}h)
+                    {t('proofProfile.holdTitle', { hours: profile.pendingRecoveryHold.holdHours })}
                   </p>
                   <p className="mt-1">
-                    A domain-independent Offline Recovery Kit initiated recovery for this identity. Completion is held
-                    until <strong>{new Date(profile.pendingRecoveryHold.executableAt).toLocaleString()}</strong> so any
-                    existing authorized credential can freeze it if unauthorized. Exercise extra caution until resolved.
+                    {t('proofProfile.holdBodyBefore')}
+                    <strong>{new Date(profile.pendingRecoveryHold.executableAt).toLocaleString(locale)}</strong>
+                    {t('proofProfile.holdBodyAfter')}
                   </p>
                 </div>
               )}
@@ -413,35 +452,35 @@ export default function ProofProfileClient() {
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-white">Request Live Identity Proof</h2>
+                    <h2 className="text-sm font-semibold text-white">{t('proofProfile.liveCtaTitle')}</h2>
                     <button
                       type="button"
                       onClick={() => setShowChallengeForm((v) => !v)}
                       className="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
                     >
-                      {showChallengeForm ? 'Close' : 'Start Live Challenge'}
+                      {showChallengeForm ? t('reputation.closeBtn') : t('proofProfile.liveCtaStart')}
                     </button>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                    Recommended for active conversations — no Virvi account required. Generate a single-use 256-bit
-                    challenge bound to your conversation so{' '}
-                    <strong className="text-gray-200">@{profile.identity.handle}</strong> can prove live key control.
+                    {t('proofProfile.liveCtaBodyBefore')}
+                    <strong className="text-gray-200">@{profile.identity.handle}</strong>
+                    {t('proofProfile.liveCtaBodyAfter')}
                   </p>
                 </div>
                 <div className="rounded-xl border border-blue-900/60 bg-blue-950/20 p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-white">Verify an Existing Proof</h2>
+                    <h2 className="text-sm font-semibold text-white">{t('proofProfile.verifyCtaTitle')}</h2>
                     <Link
                       href="/proof/verify/"
                       className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
                     >
-                      Open Verifier
+                      {t('proofProfile.verifyCtaBtn')}
                     </Link>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-gray-400">
-                    Paste or upload a signed <code className="text-blue-300">.virviproof.json</code> artifact to
-                    independently verify its WebAuthn signature in your browser (or 100% offline with the downloaded
-                    manifest).
+                    {t('proofProfile.verifyCtaBodyBefore')}
+                    <code className="text-blue-300">.virviproof.json</code>
+                    {t('proofProfile.verifyCtaBodyAfter')}
                   </p>
                 </div>
               </div>
@@ -452,8 +491,9 @@ export default function ProofProfileClient() {
                   className="mt-4 space-y-3 rounded-xl border border-emerald-800/70 bg-gray-950/80 p-4"
                 >
                   <p className="text-xs text-gray-300">
-                    Fill in your conversation context so <strong>@{profile.identity.handle}</strong> sees exactly who
-                    is asking and where (anti-relay protection).
+                    {t('proofProfile.challengeIntroBefore')}
+                    <strong>@{profile.identity.handle}</strong>
+                    {t('proofProfile.challengeIntroAfter')}
                   </p>
                   {challengeError && (
                     <p role="alert" className="text-xs text-red-400">
@@ -463,7 +503,7 @@ export default function ProofProfileClient() {
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div>
                       <label htmlFor="live-recipient" className="block text-xs text-gray-300">
-                        Your Name / Handle
+                        {t('proofProfile.challengeNameLabel')}
                       </label>
                       <input
                         id="live-recipient"
@@ -471,13 +511,13 @@ export default function ProofProfileClient() {
                         maxLength={160}
                         value={challengeRecipient}
                         onChange={(e) => setChallengeRecipient(e.target.value)}
-                        placeholder="e.g. @alice"
+                        placeholder={t('proofProfile.challengeNamePlaceholder')}
                         className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                       />
                     </div>
                     <div>
                       <label htmlFor="live-platform" className="block text-xs text-gray-300">
-                        Platform
+                        {t('proofProfile.challengePlatformLabel')}
                       </label>
                       <input
                         id="live-platform"
@@ -485,13 +525,13 @@ export default function ProofProfileClient() {
                         maxLength={64}
                         value={challengePlatform}
                         onChange={(e) => setChallengePlatform(e.target.value)}
-                        placeholder="Discord, Decentraland, Call…"
+                        placeholder={t('proofProfile.challengePlatformPlaceholder')}
                         className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                       />
                     </div>
                     <div>
                       <label htmlFor="live-ttl" className="block text-xs text-gray-300">
-                        Challenge Expiry
+                        {t('proofProfile.challengeExpiryLabel')}
                       </label>
                       <select
                         id="live-ttl"
@@ -499,15 +539,15 @@ export default function ProofProfileClient() {
                         onChange={(e) => setChallengeTtl(e.target.value)}
                         className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                       >
-                        <option value="180">3 minutes</option>
-                        <option value="300">5 minutes (default)</option>
-                        <option value="600">10 minutes</option>
+                        <option value="180">{t('proofProfile.challengeTtl3')}</option>
+                        <option value="300">{t('proofProfile.challengeTtl5')}</option>
+                        <option value="600">{t('proofProfile.challengeTtl10')}</option>
                       </select>
                     </div>
                   </div>
                   <div>
                     <label htmlFor="live-desc" className="block text-xs text-gray-300">
-                      Conversation Context (cryptographically bound to the proof)
+                      {t('proofProfile.challengeContextLabel')}
                     </label>
                     <input
                       id="live-desc"
@@ -515,7 +555,7 @@ export default function ProofProfileClient() {
                       maxLength={240}
                       value={challengeDescription}
                       onChange={(e) => setChallengeDescription(e.target.value)}
-                      placeholder="e.g. Confirming identity in our Discord DM before transfer"
+                      placeholder={t('proofProfile.challengeContextPlaceholder')}
                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                     />
                   </div>
@@ -527,7 +567,7 @@ export default function ProofProfileClient() {
                         onChange={(e) => setChallengeRequirePq(e.target.checked)}
                         className="rounded border-purple-600"
                       />
-                      Require Quantum-Safe proof (Virvi Proof v2)
+                      {t('proofProfile.challengeRequirePq')}
                     </label>
                   )}
                   <button
@@ -535,7 +575,7 @@ export default function ProofProfileClient() {
                     disabled={creatingChallenge}
                     className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    {creatingChallenge ? 'Creating 256-bit challenge…' : 'Generate Live Challenge Link'}
+                    {creatingChallenge ? t('proofProfile.challengeCreating') : t('proofProfile.challengeSubmit')}
                   </button>
                 </form>
               )}
@@ -552,17 +592,16 @@ export default function ProofProfileClient() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 id="profile-reputation-heading" className="text-lg font-semibold text-white">
-                        Community Reputation (Dharma &amp; Karma)
+                        {t('proofProfile.repTitle')}
                       </h2>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${trustTierBadgeClasses(trustProfile.tier.tier)}`}
                       >
-                        {trustProfile.tier.label}
+                        {localizedTier(trustProfile.tier.tier, trustProfile.tier.label)}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-gray-400">
-                      Peer-earned cross-world trust anchored to this cryptographic identity. Dharma cannot be spent on
-                      yourself; Karma gently decays and recycles 50% back into Dharma.
+                      {t('proofProfile.repSub')}
                     </p>
                   </div>
 
@@ -573,7 +612,7 @@ export default function ProofProfileClient() {
                         onClick={() => setShowSendKarma((v) => !v)}
                         className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                       >
-                        {showSendKarma ? 'Close Send Karma' : 'Send Karma'}
+                        {showSendKarma ? t('proofProfile.closeSendKarma') : t('reputation.sendKarmaBtn')}
                       </button>
                     )}
                     {!token && (
@@ -581,7 +620,7 @@ export default function ProofProfileClient() {
                         href={`/signin/?next=${encodeURIComponent(`/proof/${profile.identity.handle}/`)}`}
                         className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 hover:text-white"
                       >
-                        Sign in to Send Karma
+                        {t('proofProfile.signInToSendKarma')}
                       </Link>
                     )}
                     {token && !viewerIdentity && myTrust !== null && (
@@ -589,14 +628,14 @@ export default function ProofProfileClient() {
                         href="/proof/manage/"
                         className="rounded-lg border border-blue-800 bg-blue-950/60 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-900/60"
                       >
-                        Claim Free Proof to Send Karma
+                        {t('proofProfile.claimProofToSendKarma')}
                       </Link>
                     )}
                     <Link
                       href="/trust/reputation/"
                       className="text-xs font-medium text-blue-300 underline underline-offset-2 hover:text-white"
                     >
-                      Leaderboard &amp; Rules →
+                      {t('proofProfile.leaderboardLink')}
                     </Link>
                   </div>
                 </div>
@@ -617,36 +656,48 @@ export default function ProofProfileClient() {
                       {trustProfile.karma.toFixed(2)}
                     </dd>
                     <dd className="mt-0.5 text-[11px] text-gray-400">
-                      {trustProfile.lifetimeKarmaEarned.toFixed(2)} lifetime
+                      {t('proofProfile.lifetimeSub', { amount: trustProfile.lifetimeKarmaEarned.toFixed(2) })}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Unique Endorsers</dt>
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('proofProfile.uniqueEndorsers')}</dt>
                     <dd className="mt-1 font-mono text-xl font-bold text-white">
                       {trustProfile.uniqueEndorsersCount}
                     </dd>
                     <dd className="mt-0.5 text-[11px] text-gray-400">
-                      {trustProfile.giftsReceivedCount} gift{trustProfile.giftsReceivedCount === 1 ? '' : 's'} received
+                      {trustProfile.giftsReceivedCount === 1
+                        ? t('proofProfile.giftsReceivedOne', { count: trustProfile.giftsReceivedCount })
+                        : t('proofProfile.giftsReceivedMany', { count: trustProfile.giftsReceivedCount })}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Dharma Budget</dt>
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('proofProfile.dharmaBudget')}</dt>
                     <dd className="mt-1 font-mono text-xl font-bold text-blue-300">
                       {trustProfile.dharma.toFixed(2)}
                       <span className="text-xs font-normal text-gray-400"> / {trustProfile.maxDharma}</span>
                     </dd>
                     <dd className="mt-0.5 text-[11px] text-gray-400">
-                      {trustProfile.giftsSentCount} recognition{trustProfile.giftsSentCount === 1 ? '' : 's'} sent
+                      {trustProfile.giftsSentCount === 1
+                        ? t('proofProfile.recognitionsSentOne', { count: trustProfile.giftsSentCount })
+                        : t('proofProfile.recognitionsSentMany', { count: trustProfile.giftsSentCount })}
                     </dd>
                   </div>
                   <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">Verified Signals</dt>
+                    <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('proofProfile.verifiedSignals')}</dt>
                     <dd className="mt-1 font-mono text-xl font-bold text-purple-300">
                       {trustProfile.signals.verifiedSignalsCount}
                     </dd>
                     <dd className="mt-0.5 text-[11px] text-gray-400">
-                      {trustProfile.signals.deployedSpacesCount} space{trustProfile.signals.deployedSpacesCount === 1 ? '' : 's'} ·{' '}
-                      {trustProfile.signals.hostedEventsCount} event{trustProfile.signals.hostedEventsCount === 1 ? '' : 's'}
+                      {t('proofProfile.spacesEventsSummary', {
+                        spaces:
+                          trustProfile.signals.deployedSpacesCount === 1
+                            ? t('proofProfile.spaceOne', { count: trustProfile.signals.deployedSpacesCount })
+                            : t('proofProfile.spaceMany', { count: trustProfile.signals.deployedSpacesCount }),
+                        events:
+                          trustProfile.signals.hostedEventsCount === 1
+                            ? t('proofProfile.eventOne', { count: trustProfile.signals.hostedEventsCount })
+                            : t('proofProfile.eventMany', { count: trustProfile.signals.hostedEventsCount }),
+                      })}
                     </dd>
                   </div>
                 </dl>
@@ -655,7 +706,7 @@ export default function ProofProfileClient() {
                   trustProfile.signals.dclTrustBadges.some((b) => b.earned) && (
                     <div className="mt-4">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-                        Verified Decentraland Trust Badges
+                        {t('proofProfile.dclBadgesTitle')}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-2">
                         {trustProfile.signals.dclTrustBadges
@@ -714,7 +765,7 @@ export default function ProofProfileClient() {
                 {receivedGifts.length > 0 && (
                   <div className="mt-5 border-t border-gray-800 pt-4">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                      Recent Community Recognition
+                      {t('reputation.recentTitle')}
                     </h3>
                     <ul className="mt-2.5 space-y-2">
                       {receivedGifts.slice(0, 5).map((entry) => (
@@ -732,17 +783,17 @@ export default function ProofProfileClient() {
                                   @{entry.from.handle}
                                 </Link>
                               ) : (
-                                <span className="font-semibold text-gray-300">Community</span>
+                                <span className="font-semibold text-gray-300">{t('proofProfile.communityFallback')}</span>
                               )}
                               <span className="rounded bg-emerald-950 px-2 py-0.5 font-mono text-[11px] text-emerald-300 border border-emerald-800/80">
                                 +{entry.karmaAmount.toFixed(2)} Karma
                               </span>
                               <span className="rounded bg-gray-800 px-2 py-0.5 text-[11px] text-gray-300">
-                                {entry.categoryLabel}
+                                {localizedCat(entry.category, entry.categoryLabel)}
                               </span>
                             </div>
                             <span className="text-[11px] text-gray-400">
-                              {new Date(entry.createdAt).toLocaleDateString()}
+                              {new Date(entry.createdAt).toLocaleDateString(locale)}
                             </span>
                           </div>
                           {entry.reason && (
@@ -760,19 +811,20 @@ export default function ProofProfileClient() {
             <section className="mt-8">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h2 className="text-lg font-semibold text-white">
-                  Active Public Signing Keys ({activeCreds.length})
+                  {t('proofProfile.activeKeysTitle', { count: activeCreds.length })}
                 </h2>
                 <p className="text-xs text-gray-400">
-                  {profile.continuity.deviceBoundCredentialCount} device-bound ·{' '}
-                  {profile.continuity.syncedCredentialCount} synced passkey
+                  {t('proofProfile.activeKeysSummary', {
+                    device: profile.continuity.deviceBoundCredentialCount,
+                    synced: profile.continuity.syncedCredentialCount,
+                  })}
                   {(profile.continuity.activePqCredentialCount ?? 0) > 0
-                    ? ` · ${profile.continuity.activePqCredentialCount} post-quantum ML-DSA`
+                    ? t('proofProfile.activeKeysPqSuffix', { count: profile.continuity.activePqCredentialCount ?? 0 })
                     : ''}
                 </p>
               </div>
               <p className="mt-1 text-xs text-gray-400">
-                Storage class is derived strictly from WebAuthn authenticator flags (BE/BS). Two devices sharing a
-                synced passkey are not treated as independent security factors.
+                {t('proofProfile.storageNote')}
               </p>
 
               <div className="mt-4 space-y-3">
@@ -790,12 +842,12 @@ export default function ProofProfileClient() {
                         <span className="font-semibold text-white">{c.label}</span>
                         {c.isGenesis && (
                           <span className="rounded bg-blue-950 px-2 py-0.5 text-[11px] font-medium text-blue-300 border border-blue-800">
-                            Genesis Key
+                            {t('proofProfile.genesisKey')}
                           </span>
                         )}
                         {isPq ? (
                           <span className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[11px] font-semibold text-purple-200">
-                            Post-Quantum (FIPS 204)
+                            {t('proofProfile.pqBadgeKey')}
                           </span>
                         ) : (
                           <span
@@ -805,7 +857,7 @@ export default function ProofProfileClient() {
                                 : 'bg-amber-950 text-amber-300 border border-amber-800'
                             }`}
                           >
-                            {storageClassLabel(c.storageClass)}
+                            {localizedStorage(c.storageClass)}
                           </span>
                         )}
                         <span className="rounded bg-gray-800 px-2 py-0.5 font-mono text-[11px] text-gray-300">
@@ -819,18 +871,18 @@ export default function ProofProfileClient() {
                       >
                         {expandedKeyId === c.id
                           ? isPq
-                            ? 'Hide Public Key'
-                            : 'Hide JWK'
+                            ? t('proofProfile.hidePublicKey')
+                            : t('proofProfile.hideJwk')
                           : isPq
-                            ? 'Inspect Public Key'
-                            : 'Inspect JWK'}
+                            ? t('proofProfile.inspectPublicKey')
+                            : t('proofProfile.inspectJwk')}
                       </button>
                     </div>
                     <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-gray-400">
-                      <span>Ref: {c.reference}</span>
-                      <span>Key FP: {c.shortKeyFingerprint}</span>
-                      <span>{isPq ? 'NIST FIPS 204 ML-DSA' : attestationLabel(c.attestationType)}</span>
-                      <span>Added {new Date(c.createdAt).toLocaleDateString()}</span>
+                      <span>{t('proofProfile.refLabel', { ref: c.reference })}</span>
+                      <span>{t('proofProfile.keyFpLabel', { fp: c.shortKeyFingerprint })}</span>
+                      <span>{isPq ? 'NIST FIPS 204 ML-DSA' : localizedAttestation(c.attestationType)}</span>
+                      <span>{t('proofProfile.addedDate', { date: new Date(c.createdAt).toLocaleDateString(locale) })}</span>
                     </div>
                     {expandedKeyId === c.id && c.publicKeyJwk && (
                       <pre className="mt-3 overflow-x-auto rounded-lg border border-gray-800 bg-gray-950 p-3 font-mono text-[11px] text-gray-300">
@@ -860,7 +912,7 @@ export default function ProofProfileClient() {
             {revokedCreds.length > 0 && (
               <section className="mt-8">
                 <h2 className="text-lg font-semibold text-white">
-                  Revoked Credentials ({revokedCreds.length})
+                  {t('proofProfile.revokedTitle', { count: revokedCreds.length })}
                 </h2>
                 <div className="mt-3 space-y-2">
                   {revokedCreds.map((c) => (
@@ -871,13 +923,13 @@ export default function ProofProfileClient() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-gray-300 line-through">{c.label}</span>
                         <span className="rounded bg-red-950 px-2 py-0.5 text-[11px] text-red-300 border border-red-900">
-                          Revoked
+                          {t('proofProfile.revokedBadge')}
                         </span>
                         <span className="font-mono text-xs">{c.shortKeyFingerprint}</span>
                       </div>
                       <p className="mt-1 text-xs">
-                        Revoked {c.revokedAt ? new Date(c.revokedAt).toLocaleString() : '—'}
-                        {c.revokeReason ? ` · Reason: ${c.revokeReason}` : ''}
+                        {t('proofProfile.revokedAt', { date: c.revokedAt ? new Date(c.revokedAt).toLocaleString(locale) : '—' })}
+                        {c.revokeReason ? t('proofProfile.revokeReason', { reason: c.revokeReason }) : ''}
                       </p>
                     </div>
                   ))}
@@ -889,11 +941,10 @@ export default function ProofProfileClient() {
             {visibleBindings.length > 0 && (
               <section className="mt-8">
                 <h2 className="text-lg font-semibold text-white">
-                  External Account Bindings ({visibleBindings.length})
+                  {t('proofProfile.bindingsTitle', { count: visibleBindings.length })}
                 </h2>
                 <p className="mt-1 text-xs text-gray-400">
-                  External accounts are associated with — never controlling — this persistent identity. A compromised
-                  wallet or social account cannot sign proofs or alter Virvi Proof credentials.
+                  {t('proofProfile.bindingsSub')}
                 </p>
                 <div className="mt-3 space-y-2.5">
                   {visibleBindings.map((b) => (
@@ -911,7 +962,7 @@ export default function ProofProfileClient() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-white">{bindingKindLabel(b.kind)}</span>
+                          <span className="font-semibold text-white">{localizedBindingKind(b.kind)}</span>
                           <span className="font-mono text-blue-300 break-all">{b.displayLabel}</span>
                           <span
                             className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
@@ -924,35 +975,36 @@ export default function ProofProfileClient() {
                                     : 'bg-gray-800 text-gray-400'
                             }`}
                           >
-                            {b.status}
+                            {localizedBindingStatus(b.status)}
                           </span>
                           {b.anchorsGenesisFingerprint && b.status === 'active' && (
                             <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] font-medium text-blue-200 border border-blue-800">
-                              Genesis Fingerprint Anchored Out-of-Band
+                              {t('proofProfile.genesisAnchored')}
                             </span>
                           )}
                         </div>
                         <span className="text-[11px] text-gray-400">
-                          Verified {new Date(b.verifiedAt).toLocaleDateString()}
+                          {t('proofProfile.verifiedDate', { date: new Date(b.verifiedAt).toLocaleDateString(locale) })}
                         </span>
                       </div>
 
                       {b.status === 'compromised' && (
                         <p className="mt-2 leading-relaxed text-red-200">
-                          <strong>Authenticated Compromised Account Report</strong> (signed by this identity&apos;s
-                          enrolled Virvi Proof key on{' '}
-                          {b.compromisedAt ? new Date(b.compromisedAt).toLocaleString() : '—'} — controller report, not
-                          independently adjudicated theft): {b.compromiseNote}
+                          <strong>{t('proofProfile.compromisedReportLead')}</strong>
+                          {t('proofProfile.compromisedReportBody', {
+                            date: b.compromisedAt ? new Date(b.compromisedAt).toLocaleString(locale) : '—',
+                            note: b.compromiseNote ?? '',
+                          })}
                         </p>
                       )}
                       {b.status === 'disputed' && b.disputeReason && (
                         <p className="mt-2 leading-relaxed text-amber-200">
-                          <strong>Disputed Claim:</strong> {b.disputeReason}
+                          <strong>{t('proofProfile.disputedClaimLead')}</strong> {b.disputeReason}
                         </p>
                       )}
                       {b.status === 'revoked' && (
                         <p className="mt-1.5 text-gray-400">
-                          Unbound {b.revokedAt ? new Date(b.revokedAt).toLocaleString() : '—'}
+                          {t('proofProfile.unboundAt', { date: b.revokedAt ? new Date(b.revokedAt).toLocaleString(locale) : '—' })}
                           {b.compromiseNote ? ` · ${b.compromiseNote}` : ''}
                         </p>
                       )}
@@ -964,13 +1016,13 @@ export default function ProofProfileClient() {
 
             {/* Community Peer Attestations (Specific Signed Claims — Not a Score) */}
             {receivedAttestations.length > 0 && (
-              <section className="mt-8" aria-label="Signed Community Peer Attestations">
+              <section className="mt-8" aria-label={t('proofProfile.attestationsAria')}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-lg font-semibold text-white">
-                    Signed Peer Attestations ({receivedAttestations.length})
+                    {t('proofProfile.attestationsTitle', { count: receivedAttestations.length })}
                   </h2>
                   <span className="text-xs text-indigo-300">
-                    Specific revocable vouches · Never a social-credit score
+                    {t('proofProfile.attestationsSub')}
                   </span>
                 </div>
                 <div className="mt-3 space-y-2.5">
@@ -992,17 +1044,17 @@ export default function ProofProfileClient() {
                               @{att.attesterHandle}
                             </Link>
                           ) : (
-                            <span className="font-mono text-gray-300">{att.attesterIdentity ?? 'Unknown attester'}</span>
+                            <span className="font-mono text-gray-300">{att.attesterIdentity ?? t('proofProfile.unknownAttester')}</span>
                           )}
                         </div>
                         <span className="text-gray-400">
-                          {new Date(att.issuedAt).toLocaleDateString()}
-                          {att.expiresAt ? ` · Expires ${new Date(att.expiresAt).toLocaleDateString()}` : ''}
+                          {new Date(att.issuedAt).toLocaleDateString(locale)}
+                          {att.expiresAt ? t('proofProfile.expiresDate', { date: new Date(att.expiresAt).toLocaleDateString(locale) }) : ''}
                         </span>
                       </div>
                       <p className="mt-2 text-sm text-gray-100">&ldquo;{att.statement}&rdquo;</p>
                       {att.context && (
-                        <p className="mt-1 text-[11px] text-gray-400">Context: {att.context}</p>
+                        <p className="mt-1 text-[11px] text-gray-400">{t('proofProfile.contextLabel', { context: att.context })}</p>
                       )}
                     </div>
                   ))}
@@ -1014,10 +1066,10 @@ export default function ProofProfileClient() {
             <section className="mt-8">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-white">
-                  Identity Continuity Log ({profile.continuityLog.length})
+                  {t('proofProfile.logTitle', { count: profile.continuityLog.length })}
                 </h2>
                 <span className="font-mono text-xs text-gray-400">
-                  Append-only · {profile.continuity.hashAlgorithm} hash chain
+                  {t('proofProfile.logChainMeta', { algo: profile.continuity.hashAlgorithm })}
                 </span>
               </div>
               <ol className="mt-3 space-y-2">
@@ -1028,16 +1080,16 @@ export default function ProofProfileClient() {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-white">
-                        #{ev.seq} · {eventLabel(ev.eventType)}
+                        #{ev.seq} · {localizedEvent(ev.eventType)}
                       </span>
                       <span className="text-gray-400">
-                        {new Date(ev.occurredAt).toLocaleString()}
+                        {new Date(ev.occurredAt).toLocaleString(locale)}
                       </span>
                     </div>
                     <div className="mt-2 font-mono text-[11px] text-gray-400 break-all">
-                      <div>Event SHA-384: {ev.eventHash.slice(0, 32)}…</div>
+                      <div>{t('proofProfile.eventSha', { hash: ev.eventHash.slice(0, 32) })}</div>
                       {ev.prevEventHash && (
-                        <div>Prev SHA-384: {ev.prevEventHash.slice(0, 32)}…</div>
+                        <div>{t('proofProfile.prevSha', { hash: ev.prevEventHash.slice(0, 32) })}</div>
                       )}
                     </div>
                   </li>
@@ -1049,18 +1101,17 @@ export default function ProofProfileClient() {
             <aside className="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-900/70 bg-emerald-950/20 px-6 py-5">
               <div>
                 <p className="text-sm font-semibold text-white">
-                  Virvi Proof is free for everyone.
+                  {t('proofProfile.freeTitle')}
                 </p>
                 <p className="mt-0.5 text-xs text-gray-400">
-                  Claim your own persistent cryptographic identity with passkeys or a YubiKey — no paid plan, wallet, or
-                  extra hardware required.
+                  {t('proofProfile.freeBody')}
                 </p>
               </div>
               <Link
                 href="/proof/manage/"
                 className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
               >
-                Create your free Virvi Proof →
+                {t('proofProfile.freeCta')}
               </Link>
             </aside>
           </>

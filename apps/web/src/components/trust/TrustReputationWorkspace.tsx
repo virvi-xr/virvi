@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { ShieldIcon } from '@/components/icons'
 import { SendKarmaForm } from '@/components/trust/SendKarmaForm'
 import {
@@ -12,11 +14,14 @@ import {
   syncMyTrustContributions,
   trustTierBadgeClasses,
   type MyTrustOverview,
+  type TrustGiftCategory,
   type TrustLeaderboardEntry,
   type TrustStatsData,
+  type TrustTierId,
 } from '@/lib/trust'
 
 export default function TrustReputationWorkspace() {
+  const { t, locale } = useI18n()
   const { user, token } = useAuth()
   const [stats, setStats] = useState<TrustStatsData | null>(null)
   const [entries, setEntries] = useState<TrustLeaderboardEntry[]>([])
@@ -27,6 +32,17 @@ export default function TrustReputationWorkspace() {
   const [giftTarget, setGiftTarget] = useState<TrustLeaderboardEntry | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const tierLabel = (tier: TrustTierId, fallback: string) => {
+    const key = `trust.tier.${tier}` as MessageKey
+    return t(key) || fallback
+  }
+
+  const categoryLabel = (cat: TrustGiftCategory | undefined, fallback: string) => {
+    if (!cat) return fallback
+    const key = `trust.cat.${cat}` as MessageKey
+    return t(key) || fallback
+  }
 
   const loadAll = useCallback(
     async (queryText = '') => {
@@ -41,12 +57,12 @@ export default function TrustReputationWorkspace() {
           setMyTrust(null)
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load Virvi Trust reputation data')
+        setError(err instanceof Error ? err.message : t('reputation.errLoad'))
       } finally {
         setLoading(false)
       }
     },
-    [token, user],
+    [token, user, t],
   )
 
   useEffect(() => {
@@ -63,14 +79,16 @@ export default function TrustReputationWorkspace() {
       setMyTrust(updated)
       if (updated.newlyAwardedCount > 0) {
         setNotice(
-          `Credited +${updated.newlyAwardedDharma.toFixed(2)} Dharma across ${updated.newlyAwardedCount} newly verified contribution${updated.newlyAwardedCount === 1 ? '' : 's'}!`,
+          updated.newlyAwardedCount === 1
+            ? t('reputation.syncCreditedOne', { dharma: updated.newlyAwardedDharma.toFixed(2), count: updated.newlyAwardedCount })
+            : t('reputation.syncCreditedMany', { dharma: updated.newlyAwardedDharma.toFixed(2), count: updated.newlyAwardedCount }),
         )
       } else {
-        setNotice('All verified contributions are already up to date.')
+        setNotice(t('reputation.syncUpToDate'))
       }
       await loadAll(search)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sync contributions')
+      setError(err instanceof Error ? err.message : t('reputation.errSync'))
     } finally {
       setSyncing(false)
     }
@@ -84,17 +102,17 @@ export default function TrustReputationWorkspace() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
           <Link href="/trust/" className="hover:text-white">
-            ← Virvi Trust
+            {t('reputation.navTrust')}
           </Link>
           <Link href="/proof/" className="hover:text-white">
-            Virvi Proof
+            {t('reputation.navProof')}
           </Link>
         </div>
         <Link
           href={user && !user.trial ? '/identity?tab=reputation' : '/proof/manage/'}
           className="rounded-lg border border-blue-800 bg-blue-950/50 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
         >
-          {user && !user.trial ? 'Open Personal Reputation Dashboard' : 'Manage Virvi Proof Identity'}
+          {user && !user.trial ? t('reputation.openDashboard') : t('reputation.manageProof')}
         </Link>
       </div>
 
@@ -102,41 +120,42 @@ export default function TrustReputationWorkspace() {
       <header className="mt-6 rounded-2xl border border-gray-800 bg-gray-900/70 p-6 sm:p-8">
         <div className="flex flex-wrap items-center gap-2">
           <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.2em] text-accent">
-            <ShieldIcon size={15} /> Virvi Trust Reputation
+            <ShieldIcon size={15} /> {t('reputation.eyebrow')}
           </p>
           <span className="rounded-full border border-emerald-800 bg-emerald-950/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-            Cross-Metaverse &amp; AR
+            {t('reputation.badge')}
           </span>
         </div>
         <h1 className="mt-3 text-3xl font-bold tracking-tight text-white sm:text-4xl">
-          Dharma &amp; Karma for the Open Metaverse
+          {t('reputation.title')}
         </h1>
           <p className="mt-3 max-w-3xl text-sm leading-relaxed text-gray-300">
-            Inspired by Decentraland Trust and expanded across every world Virvi supports (Decentraland, Hyperfy, AR,
-            and live events). Earn <strong className="text-white">Dharma</strong> (your giving budget) from verified
-            contributions — like deploying Spaces, hosting events in deployed Spaces, claiming BEATs, and anchoring your{' '}
-            <strong className="text-white">Virvi Proof</strong> identity — then gift it to recognize others as{' '}
+            {t('reputation.leadBeforeDharma')}
+            <strong className="text-white">Dharma</strong>
+            {t('reputation.leadMidProof')}
+            <strong className="text-white">Virvi Proof</strong>
+            {t('reputation.leadMidKarma')}
             <strong className="text-white">Karma</strong>.
           </p>
 
           {stats && (
             <dl className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                <dt className="text-[11px] uppercase tracking-wide text-gray-400">Proof Identities</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('reputation.statIdentities')}</dt>
                 <dd className="mt-1 font-mono text-xl font-bold text-white">{stats.totals.identities}</dd>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                <dt className="text-[11px] uppercase tracking-wide text-gray-400">Karma Gifts Sent</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('reputation.statGifts')}</dt>
                 <dd className="mt-1 font-mono text-xl font-bold text-emerald-300">{stats.totals.karmaGifts}</dd>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                <dt className="text-[11px] uppercase tracking-wide text-gray-400">Karma Circulated</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('reputation.statCirculated')}</dt>
                 <dd className="mt-1 font-mono text-xl font-bold text-blue-300">
                   {stats.totals.lifetimeKarmaCirculated.toFixed(2)}
                 </dd>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-3.5">
-                <dt className="text-[11px] uppercase tracking-wide text-gray-400">Contribution Awards</dt>
+                <dt className="text-[11px] uppercase tracking-wide text-gray-400">{t('reputation.statAwards')}</dt>
                 <dd className="mt-1 font-mono text-xl font-bold text-purple-300">
                   {stats.totals.contributionAwards}
                 </dd>
@@ -164,15 +183,14 @@ export default function TrustReputationWorkspace() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 id="trust-explainer-heading" className="text-lg font-semibold text-white">
-                How Virvi Trust Works in 2 Minutes
+                {t('reputation.videoTitle')}
               </h2>
               <p className="mt-0.5 text-xs text-gray-400">
-                A quick walkthrough of Virvi Proof identity, Dharma &amp; Karma, Proof of Contribution, and sybil
-                protections.
+                {t('reputation.videoSub')}
               </p>
             </div>
             <span className="rounded-full border border-cyan-800/80 bg-cyan-950/60 px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-200">
-              1:58 · HD Video
+              {t('reputation.videoBadge')}
             </span>
           </div>
           <div className="mt-4 overflow-hidden rounded-xl border border-gray-800 bg-gray-950">
@@ -181,7 +199,7 @@ export default function TrustReputationWorkspace() {
               playsInline
               preload="metadata"
               poster="/videos/virvi-trust-reputation-poster.webp"
-              aria-label="Virvi Trust Reputation 2-minute explainer video"
+              aria-label={t('reputation.videoAria')}
               className="aspect-video w-full bg-gray-950"
             >
               <source src="/videos/virvi-trust-reputation-explainer.mp4" type="video/mp4" />
@@ -191,9 +209,9 @@ export default function TrustReputationWorkspace() {
                 srcLang="en"
                 label="English"
               />
-              Your browser does not support embedded video.{' '}
+              {t('reputation.videoFallback')}{' '}
               <a href="/videos/virvi-trust-reputation-explainer.mp4" className="text-blue-300 underline">
-                Download the explainer MP4
+                {t('reputation.videoDownload')}
               </a>
               .
             </video>
@@ -204,7 +222,7 @@ export default function TrustReputationWorkspace() {
         <section aria-labelledby="my-trust-heading" className="mt-8 rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 id="my-trust-heading" className="text-lg font-semibold text-white">
-              Your Dharma &amp; Karma
+              {t('reputation.mineTitle')}
             </h2>
             {myTrust?.hasIdentity && myTrust.profile && (
               <div className="flex flex-wrap items-center gap-2">
@@ -213,7 +231,7 @@ export default function TrustReputationWorkspace() {
                     myTrust.profile.tier.tier,
                   )}`}
                 >
-                  {myTrust.profile.tier.label}
+                  {tierLabel(myTrust.profile.tier.tier, myTrust.profile.tier.label)}
                 </span>
                 <button
                   type="button"
@@ -221,7 +239,7 @@ export default function TrustReputationWorkspace() {
                   onClick={handleSyncContributions}
                   className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                 >
-                  {syncing ? 'Checking contributions…' : 'Sync Contribution Awards'}
+                  {syncing ? t('reputation.syncing') : t('reputation.syncBtn')}
                 </button>
               </div>
             )}
@@ -230,27 +248,29 @@ export default function TrustReputationWorkspace() {
           {!user || user.trial ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-800 bg-gray-950/60 p-4 text-sm text-gray-300">
               <p>
-                Sign in and claim a free <strong className="text-white">Virvi Proof</strong> identity to earn Dharma
-                from your Spaces, Events, and BEATs and recognize other community members with Karma.
+                {t('reputation.signedOutBefore')}
+                <strong className="text-white">Virvi Proof</strong>
+                {t('reputation.signedOutAfter')}
               </p>
               <Link
                 href="/proof/manage/"
                 className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
               >
-                Get Started Free →
+                {t('reputation.getStarted')}
               </Link>
             </div>
           ) : !myTrust?.hasIdentity || !myTrust.profile ? (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-blue-900/70 bg-blue-950/20 p-4 text-sm text-gray-300">
               <p>
-                Create your free <strong className="text-white">Virvi Proof</strong> cryptographic identity to unlock
-                your Dharma &amp; Karma balance.
+                {t('reputation.noIdentityBefore')}
+                <strong className="text-white">Virvi Proof</strong>
+                {t('reputation.noIdentityAfter')}
               </p>
               <Link
                 href="/proof/manage/"
                 className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
               >
-                Create Free Virvi Proof →
+                {t('reputation.createProof')}
               </Link>
             </div>
           ) : (
@@ -258,9 +278,9 @@ export default function TrustReputationWorkspace() {
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-xs font-medium uppercase tracking-wide text-blue-300">Dharma (To Give)</span>
+                    <span className="text-xs font-medium uppercase tracking-wide text-blue-300">{t('reputation.dharmaLabel')}</span>
                     <span className="font-mono text-xs text-gray-400">
-                      Cap {myTrust.profile.maxDharma.toFixed(1)}
+                      {t('reputation.dharmaCap', { max: myTrust.profile.maxDharma.toFixed(1) })}
                     </span>
                   </div>
                   <p className="mt-1 font-mono text-2xl font-bold text-white">{myTrust.profile.dharma.toFixed(2)}</p>
@@ -273,39 +293,47 @@ export default function TrustReputationWorkspace() {
                     />
                   </div>
                   <p className="mt-1.5 text-[11px] text-gray-400">
-                    Cannot be spent on yourself · Gift to recognize others
+                    {t('reputation.dharmaHint')}
                   </p>
                 </div>
 
                 <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                  <span className="text-xs font-medium uppercase tracking-wide text-emerald-300">Karma (Earned)</span>
+                  <span className="text-xs font-medium uppercase tracking-wide text-emerald-300">{t('reputation.karmaLabel')}</span>
                   <p className="mt-1 font-mono text-2xl font-bold text-white">{myTrust.profile.karma.toFixed(2)}</p>
                   <p className="mt-2 text-[11px] text-gray-400">
-                    Lifetime earned: <strong className="text-gray-200">{myTrust.profile.lifetimeKarmaEarned.toFixed(2)}</strong>
+                    {t('reputation.lifetimeEarned')} <strong className="text-gray-200">{myTrust.profile.lifetimeKarmaEarned.toFixed(2)}</strong>
                   </p>
                   <p className="mt-0.5 text-[11px] text-gray-400">
-                    50% of decayed Karma recycles back into your Dharma
+                    {t('reputation.recycleHint')}
                   </p>
                 </div>
 
                 <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4">
-                  <span className="text-xs font-medium uppercase tracking-wide text-purple-300">Community Reach</span>
+                  <span className="text-xs font-medium uppercase tracking-wide text-purple-300">{t('reputation.reachLabel')}</span>
                   <p className="mt-1 font-mono text-2xl font-bold text-white">
                     {myTrust.profile.uniqueEndorsersCount}{' '}
                     <span className="text-sm font-normal text-gray-400">
-                      endorser{myTrust.profile.uniqueEndorsersCount === 1 ? '' : 's'}
+                      {myTrust.profile.uniqueEndorsersCount === 1 ? t('reputation.endorserOne') : t('reputation.endorserMany')}
                     </span>
                   </p>
                   <p className="mt-2 text-[11px] text-gray-400">
-                    {myTrust.profile.giftsReceivedCount} received · {myTrust.profile.giftsSentCount} sent ·{' '}
-                    {myTrust.profile.signals.verifiedSignalsCount} verified signal
-                    {myTrust.profile.signals.verifiedSignalsCount === 1 ? '' : 's'}
+                    {myTrust.profile.signals.verifiedSignalsCount === 1
+                      ? t('reputation.reachMetaOne', {
+                          received: myTrust.profile.giftsReceivedCount,
+                          sent: myTrust.profile.giftsSentCount,
+                          signals: myTrust.profile.signals.verifiedSignalsCount,
+                        })
+                      : t('reputation.reachMetaMany', {
+                          received: myTrust.profile.giftsReceivedCount,
+                          sent: myTrust.profile.giftsSentCount,
+                          signals: myTrust.profile.signals.verifiedSignalsCount,
+                        })}
                   </p>
                   <Link
                     href={`/proof/${encodeURIComponent(myTrust.profile.identity.handle)}/`}
                     className="mt-1 inline-block text-[11px] text-blue-300 underline underline-offset-2 hover:text-white"
                   >
-                    View your public @{myTrust.profile.identity.handle} profile
+                    {t('reputation.viewPublicProfile', { handle: myTrust.profile.identity.handle })}
                   </Link>
                 </div>
               </div>
@@ -313,7 +341,7 @@ export default function TrustReputationWorkspace() {
               {/* Verified Signals & Proof-of-Contribution Checklist */}
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                  Verified Signals &amp; Proof-of-Contribution Dharma
+                  {t('reputation.signalsTitle')}
                 </h3>
                 <ul className="mt-2 grid gap-2 sm:grid-cols-2">
                   {myTrust.profile.signals.highlights.map((h) => (
@@ -334,7 +362,7 @@ export default function TrustReputationWorkspace() {
                               : 'bg-gray-800 text-gray-400'
                           }`}
                         >
-                          {h.verified ? 'Verified' : 'Available'}
+                          {h.verified ? t('reputation.signalVerified') : t('reputation.signalAvailable')}
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] opacity-90">{h.detail}</p>
@@ -351,23 +379,22 @@ export default function TrustReputationWorkspace() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 id="leaderboard-heading" className="text-lg font-semibold text-white">
-                Community Reputation Directory
+                {t('reputation.directoryTitle')}
               </h2>
               <p className="mt-0.5 text-xs text-gray-400">
-                Ranked by live decayed Karma and unique community endorsers. Click any member to send Karma or inspect
-                their cryptographic Virvi Proof profile.
+                {t('reputation.directorySub')}
               </p>
             </div>
             <div className="w-full sm:w-64">
               <label htmlFor="trust-search" className="sr-only">
-                Search community members by handle or name
+                {t('reputation.searchLabel')}
               </label>
               <input
                 id="trust-search"
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search @handle or name…"
+                placeholder={t('reputation.searchPlaceholder')}
                 className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
               />
             </div>
@@ -375,11 +402,11 @@ export default function TrustReputationWorkspace() {
 
           {loading ? (
             <div className="mt-4 rounded-xl border border-gray-800 bg-gray-900/40 p-8 text-center text-sm text-gray-400">
-              Loading community reputation scores…
+              {t('reputation.loadingScores')}
             </div>
           ) : entries.length === 0 ? (
             <div className="mt-4 rounded-xl border border-gray-800 bg-gray-900/40 p-8 text-center text-sm text-gray-400">
-              No matching Virvi Proof identities found yet.
+              {t('reputation.emptyResults')}
             </div>
           ) : (
             <div className="mt-4 space-y-2.5">
@@ -420,13 +447,15 @@ export default function TrustReputationWorkspace() {
                                 entry.tier.tier,
                               )}`}
                             >
-                              {entry.tier.label}
+                              {tierLabel(entry.tier.tier, entry.tier.label)}
                             </span>
                           </div>
                           <p className="mt-0.5 text-xs text-gray-400">
                             <strong className="text-emerald-300">{entry.karma.toFixed(2)} Karma</strong> ·{' '}
-                            {entry.uniqueEndorsersCount} endorser{entry.uniqueEndorsersCount === 1 ? '' : 's'} ·{' '}
-                            <span className="text-blue-300">{entry.dharma.toFixed(2)} Dharma</span>
+                            {entry.uniqueEndorsersCount === 1
+                              ? t('reputation.entryEndorserOne', { count: entry.uniqueEndorsersCount })
+                              : t('reputation.entryEndorserMany', { count: entry.uniqueEndorsersCount })}{' '}
+                            · <span className="text-blue-300">{entry.dharma.toFixed(2)} Dharma</span>
                           </p>
                         </div>
                       </div>
@@ -436,7 +465,7 @@ export default function TrustReputationWorkspace() {
                           href={`/proof/${encodeURIComponent(entry.handle)}/`}
                           className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700"
                         >
-                          Proof Profile
+                          {t('reputation.proofProfileBtn')}
                         </Link>
                         {token && myTrust?.hasIdentity && myTrust.profile && !isSelf && (
                           <button
@@ -444,7 +473,7 @@ export default function TrustReputationWorkspace() {
                             onClick={() => setGiftTarget(isTarget ? null : entry)}
                             className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
                           >
-                            {isTarget ? 'Close' : 'Send Karma'}
+                            {isTarget ? t('reputation.closeBtn') : t('reputation.sendKarmaBtn')}
                           </button>
                         )}
                       </div>
@@ -479,7 +508,7 @@ export default function TrustReputationWorkspace() {
         {stats && stats.recentGifts.length > 0 && (
           <section aria-labelledby="recent-recognition-heading" className="mt-10">
             <h2 id="recent-recognition-heading" className="text-lg font-semibold text-white">
-              Recent Community Recognition
+              {t('reputation.recentTitle')}
             </h2>
             <ul className="mt-3 space-y-2">
               {stats.recentGifts.map((g) => (
@@ -497,9 +526,9 @@ export default function TrustReputationWorkspace() {
                           @{g.from.handle}
                         </Link>
                       ) : (
-                        <span className="font-semibold text-gray-400">Member</span>
+                        <span className="font-semibold text-gray-400">{t('reputation.memberFallback')}</span>
                       )}
-                      <span className="text-gray-500">recognized</span>
+                      <span className="text-gray-500">{t('reputation.recognizedVerb')}</span>
                       <Link
                         href={`/proof/${encodeURIComponent(g.to.handle)}/`}
                         className="font-semibold text-white hover:text-blue-300"
@@ -510,10 +539,10 @@ export default function TrustReputationWorkspace() {
                         +{g.karmaAmount.toFixed(2)} Karma
                       </span>
                       <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-300">
-                        {g.categoryLabel}
+                        {categoryLabel(g.category, g.categoryLabel)}
                       </span>
                     </div>
-                    <span className="text-[11px] text-gray-500">{new Date(g.createdAt).toLocaleString()}</span>
+                    <span className="text-[11px] text-gray-500">{new Date(g.createdAt).toLocaleString(locale)}</span>
                   </div>
                   {g.reason && <p className="mt-1.5 text-gray-300">&ldquo;{g.reason}&rdquo;</p>}
                 </li>
@@ -529,42 +558,36 @@ export default function TrustReputationWorkspace() {
             className="mt-10 rounded-2xl border border-gray-800 bg-gray-900/50 p-6 text-xs leading-relaxed text-gray-300"
           >
             <h2 id="how-trust-works-heading" className="text-base font-semibold text-white">
-              How Virvi Dharma &amp; Karma Works
+              {t('reputation.howTitle')}
             </h2>
             <div className="mt-4 grid gap-4 md:grid-cols-3">
               <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">
-                <h3 className="text-sm font-semibold text-blue-300">1. Earn Dharma (Giving Budget)</h3>
+                <h3 className="text-sm font-semibold text-blue-300">{t('reputation.how1Title')}</h3>
                 <p className="mt-1.5 text-gray-400">
-                  Once your Virvi Proof identity has at least one verified signal, Dharma accrues gently at{' '}
-                  <strong className="text-gray-200">+{stats.rules.dharmaAccrualPerDay}/day</strong> (up to{' '}
-                  {stats.rules.baseMaxDharma}–{stats.rules.guardianMaxDharma} depending on tier) and via verified
-                  Proof-of-Contribution awards: hosting events in confirmed deployed Spaces (+
-                  {stats.rules.awards.hostedEventInDeployedSpace}), deploying Spaces (+
-                  {stats.rules.awards.deployedSpace}), claiming BEATs (+{stats.rules.awards.beatAttendance}), verified
-                  Decentraland Trust badges (+{stats.rules.awards.dclTrustBadge ?? 0.75} each, credited once per badge),
-                  and securing/anchoring your Virvi Proof identity.
+                  {t('reputation.how1Body', {
+                    perDay: stats.rules.dharmaAccrualPerDay,
+                    baseMax: stats.rules.baseMaxDharma,
+                    guardianMax: stats.rules.guardianMaxDharma,
+                    hostedEvent: stats.rules.awards.hostedEventInDeployedSpace,
+                    deployedSpace: stats.rules.awards.deployedSpace,
+                    beat: stats.rules.awards.beatAttendance,
+                    dclBadge: stats.rules.awards.dclTrustBadge ?? 0.75,
+                  })}
                 </p>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">
-                <h3 className="text-sm font-semibold text-emerald-300">2. Gift Dharma → Peer Karma</h3>
+                <h3 className="text-sm font-semibold text-emerald-300">{t('reputation.how2Title')}</h3>
                 <p className="mt-1.5 text-gray-400">
-                  Dharma can never be spent on yourself. Sending Dharma to another verified member converts it into
-                  their public <strong className="text-gray-200">Karma</strong> with a category tag and note. Repeated
-                  gifts to the same person within {stats.rules.pairwiseWindowDays} days scale down (100% → 75% → 50% →
-                  25%) so broad community trust always outweighs two-account loops.
+                  {t('reputation.how2Body', { days: stats.rules.pairwiseWindowDays })}
                 </p>
               </div>
               <div className="rounded-xl border border-gray-800 bg-gray-950/60 p-4">
-                <h3 className="text-sm font-semibold text-purple-300">3. Freshness &amp; 50% Recycling</h3>
+                <h3 className="text-sm font-semibold text-purple-300">{t('reputation.how3Title')}</h3>
                 <p className="mt-1.5 text-gray-400">
-                  Karma decays gently at{' '}
-                  <strong className="text-gray-200">-{stats.rules.karmaDecayPerDay}/day</strong> so reputation reflects
-                  active community contribution.{' '}
-                  <strong className="text-gray-200">
-                    {Math.round(stats.rules.karmaDecayToDharmaRatio * 100)}% of decayed Karma recycles back into your
-                    own Dharma
-                  </strong>{' '}
-                  so trusted community guardians can keep recognizing emerging builders and hosts.
+                  {t('reputation.how3Body', {
+                    decay: stats.rules.karmaDecayPerDay,
+                    pct: Math.round(stats.rules.karmaDecayToDharmaRatio * 100),
+                  })}
                 </p>
               </div>
             </div>

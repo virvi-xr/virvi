@@ -6,6 +6,7 @@ import { NOTIFICATIONS_ES_MESSAGES } from './notifications'
 import { PROOF_PUBLIC_ES_MESSAGES } from './proof-public'
 import { PUBLIC_ES_MESSAGES } from './public'
 import { TRUST_COMMUNITY_ES_MESSAGES } from './trust-community'
+import { TRUST_PROOF_PROFILE_ES_MESSAGES } from './trust-proof-profile'
 
 export const EXTENDED_ES_MESSAGES = {
   ...PUBLIC_ES_MESSAGES,
@@ -15,4 +16,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...PROOF_PUBLIC_ES_MESSAGES,
   ...COMMUNITY_PUBLIC_ES_MESSAGES,
   ...EVENTS_BEATS_CITIES_ES_MESSAGES,
+  ...TRUST_PROOF_PROFILE_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>
