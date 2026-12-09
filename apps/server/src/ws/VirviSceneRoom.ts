@@ -44,7 +44,8 @@ import { userNoticeTopic, type InWorldNoticeEvent } from '../notifications/notif
 import { withCaptions, withCaptionsVideo } from '../media/captions.js'
 import { applyScreenStream, fallbackIds, resolveScreenStreams, sceneMaxRating, withStreamFallbackVideo, withStreamFallbacks } from '../streaming/fallback.js'
 import { withKioskElement, withKioskPreset } from '../giveaways/kiosk.js'
-import { FRAMEABLE_TYPES, KIOSK_ITEMS_KEY, VideoSourceType, checkFrame, type VenueAccessMessage } from '@virvixr/shared'
+import { FRAMEABLE_TYPES, KIOSK_ITEMS_KEY, VideoSourceType, checkFrame, getInteractivePackVariant, isInteractivePackElementProperties, type VenueAccessMessage } from '@virvixr/shared'
+import { BoardgameTableRegistry, type BoardgameKind } from './boardgames.js'
 import { screenShowingsMessages, SHOWINGS_REFRESH_MS } from '../scenes/showings.js'
 import { hold, holderOf, release, releaseAll, sweepExpired } from './draft-holds.js'
 import { checkParentInstance } from '../scenes/instance-parent.js'
@@ -141,6 +142,8 @@ export class VirviSceneRoom extends Room {
     return true
   }
   private messageChains = new Map<string, Promise<void>>()
+  /** Live multiplayer tabletop matches for `dcl-boardgame-kit` tables in this room (LIV-304). */
+  private boardgames = new BoardgameTableRegistry()
   /** Signed-in scene-pass connections, by session: they count as live presence for BEAT check-ins (beats/live.ts). */
   private beatLive: Map<string, { userId: string; since: number }> = new Map()
   /** Whether the scene has a BEAT in its card window (paid or live): presence is only written while it does (M-9). */
@@ -570,6 +573,121 @@ export class VirviSceneRoom extends Room {
     this.guarded('scene_moderator_crash', (client, message) => {
       this.broadcast('scene_moderator_crash', message, { except: client })
     })
+
+    // ── Interactive Board Game Tables (LIV-304: dcl-boardgame-kit) ────────
+    this.onMessage('boardgame_sync', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      if (elementId) {
+        client.send('boardgame_state', { elementId, table: this.boardgames.viewFor(elementId, client.sessionId) })
+      } else {
+        client.send('boardgame_snapshot', { tables: this.boardgames.snapshotFor(client.sessionId) })
+      }
+    })
+
+    this.onMessage('boardgame_join', async (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      if (!elementId) return
+      const tableMeta = await this.resolveBoardgameElement(elementId)
+      if (!tableMeta) {
+        client.send('boardgame_error', { elementId, error: 'table_not_found' })
+        return
+      }
+      const meta = this.clientMeta.get(client.sessionId)
+      const res = this.boardgames.joinTable(
+        elementId,
+        tableMeta.game,
+        { sessionId: client.sessionId, displayName: meta?.displayName },
+        { forcedJumps: tableMeta.forcedJumps },
+      )
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_leave', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      if (!elementId) return
+      const res = this.boardgames.leaveTable(elementId, client.sessionId)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_move', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      const move = message?.move
+      if (!elementId || !move || typeof move !== 'object') return
+      const res = this.boardgames.applyMove(elementId, client.sessionId, move)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_place_fleet', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      const placements = Array.isArray(message?.placements) ? message.placements : null
+      if (!elementId || !placements) return
+      const res = this.boardgames.placeFleet(elementId, client.sessionId, placements)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_fire', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      const target = message?.target
+      if (!elementId || !target || typeof target !== 'object') return
+      const res = this.boardgames.fireShot(elementId, client.sessionId, target)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_resign', (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      if (!elementId) return
+      const res = this.boardgames.resign(elementId, client.sessionId)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
+
+    this.onMessage('boardgame_reset', async (client, message) => {
+      if (!this.relayLimit.take(client.sessionId, 'boardgame')) return
+      const elementId = typeof message?.elementId === 'string' && isUuid(message.elementId) ? message.elementId : null
+      if (!elementId) return
+      let isStaff = false
+      try {
+        isStaff = hasScope(await this.getAccess(client), 'scene.edit')
+      } catch {
+        isStaff = false
+      }
+      const res = this.boardgames.resetTable(elementId, client.sessionId, isStaff)
+      if (!res.ok) {
+        client.send('boardgame_error', { elementId, error: res.error })
+        return
+      }
+      this.broadcastBoardgame(elementId)
+    })
   }
 
   async onJoin(client: Client, options: JoinOptions) {
@@ -785,6 +903,9 @@ export class VirviSceneRoom extends Room {
     this.issuedHoldKeys.delete(roomKey(client.sessionId))
 
     this.dropBeatLive(client.sessionId)
+    for (const elementId of this.boardgames.handleDisconnect(client.sessionId)) {
+      this.broadcastBoardgame(elementId)
+    }
     this.clientMeta.delete(client.sessionId)
     this.passExpiry.delete(client.sessionId)
     this.linkedPass.delete(client.sessionId)
@@ -817,6 +938,7 @@ export class VirviSceneRoom extends Room {
     this.draftEnds.clear()
     this.draftsInFlight.clear()
     this.dclReports.clear()
+    this.boardgames.clear()
     this.messageChains.clear()
     this.beatLive.clear()
     this.passExpiry.clear()
@@ -828,6 +950,43 @@ export class VirviSceneRoom extends Room {
   }
 
   // ── Internal Helpers ──────────────────────────────────────────────────
+
+  /** Verifies that `elementId` is an active boardgame pack element on this scene's live preset. */
+  private async resolveBoardgameElement(elementId: string): Promise<{ game: BoardgameKind; forcedJumps: boolean } | null> {
+    if (!this.sceneId) return null
+    try {
+      const presetId = await this.getActivePresetId()
+      if (!presetId) return null
+      const el = await db.query.sceneElements.findFirst({
+        where: and(
+          eq(sceneElements.id, elementId),
+          eq(sceneElements.presetId, presetId),
+          eq(sceneElements.type, 'custom'),
+          eq(sceneElements.enabled, true),
+        ),
+        columns: { properties: true },
+      })
+      if (!el || !isInteractivePackElementProperties(el.properties)) return null
+      const found = getInteractivePackVariant(el.properties.interactivePackId, el.properties.variantId)
+      const game = found?.variant.boardgameId
+      if (!game) return null
+      const forcedJumps = el.properties.config?.forcedJumps !== false
+      return { game, forcedJumps }
+    } catch {
+      return null
+    }
+  }
+
+  /** Sends each connected client a viewer-safe boardgame update (preserving Battleship fog of war). */
+  private broadcastBoardgame(elementId: string): void {
+    const clients = (this.clients ?? []) as Client[]
+    for (const c of clients) {
+      c.send('boardgame_state', {
+        elementId,
+        table: this.boardgames.viewFor(elementId, c.sessionId),
+      })
+    }
+  }
 
   private async getAccess(client: Client): Promise<SceneAccess> {
     const passExp = this.passExpiry.get(client.sessionId)
