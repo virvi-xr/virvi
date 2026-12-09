@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { SendKarmaForm } from '@/components/trust/SendKarmaForm'
 import {
   fetchMyTrustOverview,
@@ -30,6 +31,7 @@ function formatShortDate(iso: string): string {
 }
 
 function TierProgressCard({ profile }: { profile: TrustProfileData }) {
+  const { t } = useI18n()
   const { tier, signals, karma, uniqueEndorsersCount } = profile
   const sigCount = signals.verifiedSignalsCount
 
@@ -38,17 +40,17 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
       <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4 flex flex-col justify-between">
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-amber-300">Next Tier</span>
-            <span className="text-[11px] text-gray-400">Verified Member</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-amber-300">{t('identity.repNextTier')}</span>
+            <span className="text-[11px] text-gray-400">{t('identity.repTierVerifiedMember')}</span>
           </div>
-          <p className="mt-1 text-sm font-semibold text-white">Unlock Gifting &amp; Daily Dharma</p>
+          <p className="mt-1 text-sm font-semibold text-white">{t('identity.repUnlockTitle')}</p>
           <p className="mt-1 text-[11px] text-gray-400">
-            Verify any 1 signal (binding, 2nd key, deployed Space, hosted Event, or BEAT) to start accruing +0.50/day.
+            {t('identity.repUnlockDesc')}
           </p>
         </div>
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] text-gray-300">
-            <span>Verified signals</span>
+            <span>{t('identity.repVerifiedSignals')}</span>
             <span className="font-mono">{sigCount} / 1</span>
           </div>
           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-800">
@@ -67,16 +69,16 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
       <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4 flex flex-col justify-between">
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-purple-300">Next Tier</span>
-            <span className="text-[11px] text-gray-400">Cap 10 → 12.5</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-purple-300">{t('identity.repNextTier')}</span>
+            <span className="text-[11px] text-gray-400">{t('identity.repCap10to125')}</span>
           </div>
-          <p className="mt-1 text-sm font-semibold text-white">Verified Contributor</p>
-          <p className="mt-0.5 text-[11px] text-gray-400">Reach either path below to raise your Dharma cap:</p>
+          <p className="mt-1 text-sm font-semibold text-white">{t('identity.repTierContributor')}</p>
+          <p className="mt-0.5 text-[11px] text-gray-400">{t('identity.repEitherPath')}</p>
         </div>
         <div className="mt-2.5 space-y-2 text-[11px]">
           <div>
             <div className="flex items-center justify-between text-gray-300">
-              <span>Path A · Verified signals</span>
+              <span>{t('identity.repPathA')}</span>
               <span className="font-mono">{sigCount} / 3</span>
             </div>
             <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-800">
@@ -84,12 +86,14 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-1 text-gray-400">
-            <span>Path B · Peer trust</span>
+            <span>{t('identity.repPathB')}</span>
             <span className="font-mono">
-              <span className={karmaMet ? 'text-emerald-300' : 'text-gray-300'}>{karma.toFixed(1)}/10 Karma</span>
+              <span className={karmaMet ? 'text-emerald-300' : 'text-gray-300'}>
+                {t('identity.repPathBKarma', { karma: karma.toFixed(1) })}
+              </span>
               {' · '}
               <span className={endorsersMet ? 'text-emerald-300' : 'text-gray-300'}>
-                {uniqueEndorsersCount}/3 endorsers
+                {t('identity.repPathBEndorsers', { count: String(uniqueEndorsersCount) })}
               </span>
             </span>
           </div>
@@ -100,10 +104,10 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
 
   if (tier.tier === 'contributor') {
     const items = [
-      { label: 'Verified signals', current: sigCount, target: 5, met: sigCount >= 5, fmt: `${sigCount}/5` },
-      { label: 'Live Karma', current: karma, target: 25, met: karma >= 25, fmt: `${karma.toFixed(1)}/25` },
+      { label: t('identity.repVerifiedSignals'), current: sigCount, target: 5, met: sigCount >= 5, fmt: `${sigCount}/5` },
+      { label: t('identity.repLiveKarma'), current: karma, target: 25, met: karma >= 25, fmt: `${karma.toFixed(1)}/25` },
       {
-        label: 'Unique endorsers',
+        label: t('identity.repUniqueEndorsers'),
         current: uniqueEndorsersCount,
         target: 5,
         met: uniqueEndorsersCount >= 5,
@@ -114,10 +118,10 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
       <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4 flex flex-col justify-between">
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium uppercase tracking-wide text-purple-300">Next Tier</span>
-            <span className="text-[11px] text-gray-400">Cap 12.5 → 15.0</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-purple-300">{t('identity.repNextTier')}</span>
+            <span className="text-[11px] text-gray-400">{t('identity.repCap125to15')}</span>
           </div>
-          <p className="mt-1 text-sm font-semibold text-white">Community Guardian</p>
+          <p className="mt-1 text-sm font-semibold text-white">{t('identity.repTierGuardian')}</p>
         </div>
         <ul className="mt-2.5 space-y-1.5 text-[11px]">
           {items.map((item) => (
@@ -139,23 +143,24 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
     <div className="rounded-xl border border-purple-900/60 bg-purple-950/20 p-4 flex flex-col justify-between">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium uppercase tracking-wide text-purple-300">Top Tier Active</span>
-          <span className="font-mono text-[11px] text-purple-200">Cap 15.0</span>
+          <span className="text-xs font-medium uppercase tracking-wide text-purple-300">{t('identity.repTopTierActive')}</span>
+          <span className="font-mono text-[11px] text-purple-200">{t('identity.repCap15')}</span>
         </div>
-        <p className="mt-1 text-sm font-semibold text-white">Community Guardian</p>
+        <p className="mt-1 text-sm font-semibold text-white">{t('identity.repTierGuardian')}</p>
         <p className="mt-1 text-[11px] text-gray-300">
-          Maximum Dharma capacity unlocked with {sigCount} verified signals and {uniqueEndorsersCount} unique endorsers.
+          {t('identity.repTopTierDesc', { signals: String(sigCount), endorsers: String(uniqueEndorsersCount) })}
         </p>
       </div>
       <p className="mt-3 text-[11px] text-gray-300">
         {buffer >= 3 ? (
           <span>
-            Karma buffer: <strong className="font-mono text-emerald-300">+{buffer.toFixed(1)}</strong> above the 25.0
-            Guardian floor.
+            {t('identity.repBufferAbove1')}{' '}
+            <strong className="font-mono text-emerald-300">+{buffer.toFixed(1)}</strong>{' '}
+            {t('identity.repBufferAbove2')}
           </span>
         ) : (
           <span className="text-amber-300">
-            Close to the 25.0 Guardian floor ({karma.toFixed(1)} live Karma · -0.10/day decay).
+            {t('identity.repBufferClose', { karma: karma.toFixed(1) })}
           </span>
         )}
       </p>
@@ -164,6 +169,7 @@ function TierProgressCard({ profile }: { profile: TrustProfileData }) {
 }
 
 export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpenProofTab?: () => void }) {
+  const { t } = useI18n()
   const { user, token } = useAuth()
   const [overview, setOverview] = useState<MyTrustOverview | null>(null)
   const [selectedIdentityId, setSelectedIdentityId] = useState<string | undefined>(undefined)
@@ -200,7 +206,12 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
         }
         if (showAutoSyncNotice && data.newlyAwardedCount > 0) {
           setNotice(
-            `Auto-credited +${data.newlyAwardedDharma.toFixed(2)} Dharma across ${data.newlyAwardedCount} newly verified contribution${data.newlyAwardedCount === 1 ? '' : 's'}!`,
+            data.newlyAwardedCount === 1
+              ? t('identity.repAutoCreditedOne', { dharma: data.newlyAwardedDharma.toFixed(2) })
+              : t('identity.repAutoCreditedMany', {
+                  dharma: data.newlyAwardedDharma.toFixed(2),
+                  count: String(data.newlyAwardedCount),
+                }),
           )
         }
         if (!hasPickedTab) {
@@ -213,12 +224,12 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           }
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Unable to load your reputation overview')
+        setError(err instanceof Error ? err.message : t('identity.repLoadErr'))
       } finally {
         setLoading(false)
       }
     },
-    [token, user, hasPickedTab],
+    [token, user, hasPickedTab, t],
   )
 
   useEffect(() => {
@@ -284,13 +295,18 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
       setOverview(updated)
       if (updated.newlyAwardedCount > 0) {
         setNotice(
-          `Credited +${updated.newlyAwardedDharma.toFixed(2)} Dharma across ${updated.newlyAwardedCount} newly verified contribution${updated.newlyAwardedCount === 1 ? '' : 's'}!`,
+          updated.newlyAwardedCount === 1
+            ? t('identity.repSyncedOne', { dharma: updated.newlyAwardedDharma.toFixed(2) })
+            : t('identity.repSyncedMany', {
+                dharma: updated.newlyAwardedDharma.toFixed(2),
+                count: String(updated.newlyAwardedCount),
+              }),
         )
       } else {
-        setNotice('All verified contributions are already up to date.')
+        setNotice(t('identity.repSyncUpToDate'))
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sync contributions')
+      setError(err instanceof Error ? err.message : t('identity.repSyncErr'))
     } finally {
       setSyncing(false)
     }
@@ -336,17 +352,16 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
   if (!user || user.trial) {
     return (
       <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
-        <h2 className="text-lg font-semibold text-white">Sign in to track your Reputation</h2>
+        <h2 className="text-lg font-semibold text-white">{t('identity.repSignInTitle')}</h2>
         <p className="mt-2 max-w-2xl text-sm text-gray-300">
-          Reputation is anchored to your Virvi account and free Virvi Proof handle. Sign in with a full account to earn
-          Dharma from your Spaces, Events, and BEATs and recognize other creators with Karma.
+          {t('identity.repSignInDesc')}
         </p>
         <div className="mt-4 flex flex-wrap gap-2.5">
           <Link
             href="/trust/reputation/"
             className="rounded-lg border border-gray-700 bg-gray-800 px-3.5 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700"
           >
-            How Dharma &amp; Karma Works →
+            {t('identity.repHowItWorks')}
           </Link>
         </div>
       </section>
@@ -356,12 +371,11 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
   if (!overview?.hasIdentity || !overview.profile) {
     return (
       <section className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-blue-950/30 via-gray-900/70 to-gray-900/70 p-6 sm:p-7">
-        <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">Step 1 of 1</p>
-        <h2 className="mt-1.5 text-xl font-semibold text-white">Claim your free Virvi Proof handle to unlock Reputation</h2>
+        <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">{t('identity.repStep1of1')}</p>
+        <h2 className="mt-1.5 text-xl font-semibold text-white">{t('identity.repClaimTitle')}</h2>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-300">
-          Your Reputation lives on your cryptographic <strong className="text-white">Virvi Proof</strong> identity.
-          Creating one takes under a minute and immediately credits Dharma for any Spaces, Events, or BEATs you have
-          already earned.
+          {t('identity.repClaimDesc1')} <strong className="text-white">Virvi Proof</strong>{' '}
+          {t('identity.repClaimDesc2')}
         </p>
         <div className="mt-5 flex flex-wrap items-center gap-3">
           {onOpenProofTab ? (
@@ -370,21 +384,21 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
               onClick={onOpenProofTab}
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
             >
-              Create Free Virvi Proof →
+              {t('identity.repCreateFreeProof')}
             </button>
           ) : (
             <Link
               href="/identity"
               className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500"
             >
-              Create Free Virvi Proof →
+              {t('identity.repCreateFreeProof')}
             </Link>
           )}
           <Link
             href="/trust/reputation/"
             className="rounded-lg border border-gray-700 bg-gray-800/80 px-3.5 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700"
           >
-            How Dharma &amp; Karma Works →
+            {t('identity.repHowItWorks')}
           </Link>
         </div>
       </section>
@@ -420,16 +434,37 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
     switch (key) {
       case 'dcl_badges':
         return quotas.dclTrustBadges
-          ? `${quotas.dclTrustBadges.used}/${quotas.dclTrustBadges.cap} earned · +${quotas.dclTrustBadges.reward} each`
+          ? t('identity.repQuotaBadges', {
+              used: String(quotas.dclTrustBadges.used),
+              cap: String(quotas.dclTrustBadges.cap),
+              reward: String(quotas.dclTrustBadges.reward),
+            })
           : null
       case 'hosted_events':
-        return `${quotas.hostedEventsMonthly.used}/${quotas.hostedEventsMonthly.cap} this month · +${quotas.hostedEventsMonthly.reward} each`
+        return t('identity.repQuotaMonth', {
+          used: String(quotas.hostedEventsMonthly.used),
+          cap: String(quotas.hostedEventsMonthly.cap),
+          reward: String(quotas.hostedEventsMonthly.reward),
+        })
       case 'deployed_spaces':
-        return `${quotas.deployedSpaces.used}/${quotas.deployedSpaces.cap} credited · +${quotas.deployedSpaces.reward} each`
+        return t('identity.repQuotaSpaces', {
+          used: String(quotas.deployedSpaces.used),
+          cap: String(quotas.deployedSpaces.cap),
+          reward: String(quotas.deployedSpaces.reward),
+        })
       case 'beat_attendance':
-        return `${quotas.beatsMonthly.used}/${quotas.beatsMonthly.cap} this month · +${quotas.beatsMonthly.reward} each`
+        return t('identity.repQuotaMonth', {
+          used: String(quotas.beatsMonthly.used),
+          cap: String(quotas.beatsMonthly.cap),
+          reward: String(quotas.beatsMonthly.reward),
+        })
       case 'proof_bindings':
-        return `${quotas.externalBindings.used}/${quotas.externalBindings.cap} bindings · +${quotas.externalBindings.reward}–${quotas.externalBindings.genesisReward ?? 1} each`
+        return t('identity.repQuotaBindings', {
+          used: String(quotas.externalBindings.used),
+          cap: String(quotas.externalBindings.cap),
+          reward: String(quotas.externalBindings.reward),
+          genesis: String(quotas.externalBindings.genesisReward ?? 1),
+        })
       default:
         return null
     }
@@ -437,12 +472,27 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
 
   function renderSignalAction(key: string, verified: boolean) {
     const labelMap: Record<string, { label: string; href?: string; proofTab?: boolean }> = {
-      dcl_badges: { label: verified ? 'Manage wallet bindings' : 'Bind Ethereum wallet', proofTab: true },
-      proof_bindings: { label: verified ? 'Add binding' : 'Bind account', proofTab: true },
-      proof_security: { label: verified ? 'Manage keys' : 'Add 2nd factor', proofTab: true },
-      deployed_spaces: { label: verified ? 'View Spaces' : 'Deploy Space', href: '/scenes' },
-      hosted_events: { label: verified ? 'View Events' : 'Host Event', href: '/events' },
-      beat_attendance: { label: 'Find Events', href: '/whats-on' },
+      dcl_badges: {
+        label: verified ? t('identity.repActManageWallets') : t('identity.repActBindWallet'),
+        proofTab: true,
+      },
+      proof_bindings: {
+        label: verified ? t('identity.repActAddBinding') : t('identity.repActBindAccount'),
+        proofTab: true,
+      },
+      proof_security: {
+        label: verified ? t('identity.repActManageKeys') : t('identity.repActAddSecondFactor'),
+        proofTab: true,
+      },
+      deployed_spaces: {
+        label: verified ? t('identity.repActViewSpaces') : t('identity.repActDeploySpace'),
+        href: '/scenes',
+      },
+      hosted_events: {
+        label: verified ? t('identity.repActViewEvents') : t('identity.repActHostEvent'),
+        href: '/events',
+      },
+      beat_attendance: { label: t('identity.repActFindEvents'), href: '/whats-on' },
     }
     const cfg = labelMap[key]
     if (!cfg) return null
@@ -515,14 +565,21 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                 </span>
                 {standing?.rank != null && (
                   <span className="rounded-full border border-gray-700 bg-gray-800/80 px-2.5 py-0.5 font-mono text-[11px] text-gray-200">
-                    Rank #{standing.rank} of {standing.totalIdentities}
+                    {t('identity.repRank', { rank: String(standing.rank), total: String(standing.totalIdentities) })}
                   </span>
                 )}
               </div>
               <p className="mt-0.5 text-xs text-gray-400">
-                {profile.signals.verifiedSignalsCount} verified signal
-                {profile.signals.verifiedSignalsCount === 1 ? '' : 's'} · {profile.giftsReceivedCount} received ·{' '}
-                {profile.giftsSentCount} sent
+                {profile.signals.verifiedSignalsCount === 1
+                  ? t('identity.repSummaryOne', {
+                      received: String(profile.giftsReceivedCount),
+                      sent: String(profile.giftsSentCount),
+                    })
+                  : t('identity.repSummaryMany', {
+                      signals: String(profile.signals.verifiedSignalsCount),
+                      received: String(profile.giftsReceivedCount),
+                      sent: String(profile.giftsSentCount),
+                    })}
               </p>
             </div>
           </div>
@@ -530,7 +587,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           <div className="flex flex-wrap items-center gap-2">
             {ownedIdentities.length > 1 && (
               <select
-                aria-label="Active Virvi Proof identity"
+                aria-label={t('identity.repSelectIdentityAria')}
                 value={profile.identity.id}
                 onChange={(e) => {
                   setGiftTarget(null)
@@ -550,13 +607,13 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
               onClick={() => handleCopyProfileLink(profile.identity.handle)}
               className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
             >
-              {copiedLink ? 'Link Copied ✓' : 'Copy Profile Link'}
+              {copiedLink ? t('identity.repLinkCopied') : t('identity.repCopyProfileLink')}
             </button>
             <Link
               href={`/proof/${encodeURIComponent(profile.identity.handle)}/`}
               className="rounded-lg border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:border-gray-700 hover:text-white"
             >
-              Public Profile
+              {t('identity.repPublicProfile')}
             </Link>
             <button
               type="button"
@@ -564,7 +621,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
               onClick={handleSync}
               className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
             >
-              {syncing ? 'Syncing…' : 'Sync Awards'}
+              {syncing ? t('identity.repSyncing') : t('identity.repSyncAwards')}
             </button>
           </div>
         </div>
@@ -575,25 +632,31 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           <div className="rounded-xl border border-gray-800 bg-gray-950/70 p-4 flex flex-col justify-between">
             <div>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-medium uppercase tracking-wide text-emerald-300">Karma (Reputation)</span>
+                <span className="text-xs font-medium uppercase tracking-wide text-emerald-300">
+                  {t('identity.repKarmaCardTitle')}
+                </span>
                 <span className="font-mono text-[11px] text-gray-400">
-                  {profile.uniqueEndorsersCount} endorser{profile.uniqueEndorsersCount === 1 ? '' : 's'}
+                  {profile.uniqueEndorsersCount === 1
+                    ? t('identity.repEndorserOne')
+                    : t('identity.repEndorserMany', { count: String(profile.uniqueEndorsersCount) })}
                 </span>
               </div>
               <p className="mt-1 font-mono text-2xl font-bold text-white">{profile.karma.toFixed(2)}</p>
               <p className="mt-1 text-[11px] text-gray-400">
-                Lifetime earned:{' '}
+                {t('identity.repLifetimeEarned')}{' '}
                 <strong className="font-mono text-gray-200">{profile.lifetimeKarmaEarned.toFixed(2)}</strong>
               </p>
             </div>
             <p className="mt-3 text-[11px] text-gray-400">
               {profile.karma > 0 ? (
                 <>
-                  Freshness: <span className="font-mono text-gray-300">-{decayPerDay.toFixed(2)}/day</span> ·{' '}
-                  <span className="font-mono text-blue-300">+{recycledPerDay.toFixed(2)}/day</span> recycles to Dharma
+                  {t('identity.repFreshnessPrefix')}{' '}
+                  <span className="font-mono text-gray-300">-{decayPerDay.toFixed(2)}{t('identity.repPerDay')}</span> ·{' '}
+                  <span className="font-mono text-blue-300">+{recycledPerDay.toFixed(2)}{t('identity.repPerDay')}</span>{' '}
+                  {t('identity.repRecyclesToDharma')}
                 </>
               ) : (
-                <>Earned when others recognize you — share your @{profile.identity.handle} link or host an event.</>
+                <>{t('identity.repKarmaEmpty', { handle: profile.identity.handle })}</>
               )}
             </p>
           </div>
@@ -606,8 +669,12 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           >
             <div>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-medium uppercase tracking-wide text-blue-300">Dharma (To Give)</span>
-                <span className="font-mono text-[11px] text-gray-400">Cap {profile.maxDharma.toFixed(1)}</span>
+                <span className="text-xs font-medium uppercase tracking-wide text-blue-300">
+                  {t('identity.repDharmaCardTitle')}
+                </span>
+                <span className="font-mono text-[11px] text-gray-400">
+                  {t('identity.repCapValue', { cap: profile.maxDharma.toFixed(1) })}
+                </span>
               </div>
               <p className="mt-1 font-mono text-2xl font-bold text-white">{profile.dharma.toFixed(2)}</p>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-800">
@@ -621,23 +688,28 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
             </div>
             <div className="mt-3 text-[11px]">
               {!profile.tier.eligibleToGift ? (
-                <p className="text-amber-300">Paused — verify 1 signal to unlock +{accrualPerDay.toFixed(2)}/day &amp; gifting.</p>
+                <p className="text-amber-300">
+                  {t('identity.repDharmaPaused', { rate: accrualPerDay.toFixed(2) })}
+                </p>
               ) : isAtDharmaCap ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-blue-200">Tank full — accrual paused until you gift.</span>
+                  <span className="text-blue-200">{t('identity.repDharmaFull')}</span>
                   <button
                     type="button"
                     onClick={() => openQuickGift()}
                     className="font-semibold text-blue-300 underline underline-offset-2 hover:text-white"
                   >
-                    Gift now →
+                    {t('identity.repGiftNow')}
                   </button>
                 </div>
               ) : (
                 <p className="text-gray-400">
-                  Accruing <span className="font-mono text-gray-200">+{totalInflowPerDay.toFixed(2)}/day</span>
-                  {recycledPerDay > 0 ? ' (incl. recycled)' : ''} ·{' '}
-                  {daysToFull < 1 ? 'full in <1 day' : `full in ~${Math.ceil(daysToFull)}d`}
+                  {t('identity.repAccruing')}{' '}
+                  <span className="font-mono text-gray-200">+{totalInflowPerDay.toFixed(2)}{t('identity.repPerDay')}</span>
+                  {recycledPerDay > 0 ? t('identity.repInclRecycled') : ''} ·{' '}
+                  {daysToFull < 1
+                    ? t('identity.repFullUnderDay')
+                    : t('identity.repFullInDays', { days: String(Math.ceil(daysToFull)) })}
                 </p>
               )}
             </div>
@@ -656,18 +728,18 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 id="quick-recognize-heading" className="text-sm font-semibold text-white">
-              Recognize a Community Member
+              {t('identity.repRecognizeTitle')}
             </h3>
             <p className="mt-0.5 text-xs text-gray-400">
               {profile.tier.eligibleToGift
-                ? `Send Karma using your ${profile.dharma.toFixed(2)} available Dharma. First gift to someone in 30 days converts at 100%.`
-                : 'Verify at least 1 signal on the right to unlock sending Karma.'}
+                ? t('identity.repRecognizeEligible', { dharma: profile.dharma.toFixed(2) })
+                : t('identity.repRecognizeIneligible')}
             </p>
           </div>
           {profile.tier.eligibleToGift && (
             <div className="w-full sm:w-72">
               <label htmlFor="personal-recognize-search" className="sr-only">
-                Search member by @handle or name to send Karma
+                {t('identity.repSearchAria')}
               </label>
               <input
                 ref={searchInputRef}
@@ -675,7 +747,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                 type="search"
                 value={memberQuery}
                 onChange={(e) => setMemberQuery(e.target.value)}
-                placeholder="Search @handle or name to thank…"
+                placeholder={t('identity.repSearchPlaceholder')}
                 className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -685,7 +757,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
         {/* Quick-pick chips from recent endorsers */}
         {profile.tier.eligibleToGift && !memberQuery.trim() && recentPeers.length > 0 && !giftTarget && (
           <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-[11px] text-gray-400">Recently recognized you:</span>
+            <span className="text-[11px] text-gray-400">{t('identity.repRecentlyRecognized')}</span>
             {recentPeers.map((peer) => (
               <button
                 key={peer.id}
@@ -703,9 +775,11 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
         {profile.tier.eligibleToGift && memberQuery.trim() && (
           <div className="mt-3 rounded-xl border border-gray-800 bg-gray-950/80 p-2">
             {searching ? (
-              <p className="px-2 py-2 text-xs text-gray-400">Searching Virvi Proof members…</p>
+              <p className="px-2 py-2 text-xs text-gray-400">{t('identity.repSearching')}</p>
             ) : searchResults.length === 0 ? (
-              <p className="px-2 py-2 text-xs text-gray-400">No matching members found for &ldquo;{memberQuery.trim()}&rdquo;.</p>
+              <p className="px-2 py-2 text-xs text-gray-400">
+                {t('identity.repNoMatches', { query: memberQuery.trim() })}
+              </p>
             ) : (
               <ul className="divide-y divide-gray-800/80">
                 {searchResults.map((entry) => (
@@ -727,7 +801,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                       }
                       className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
                     >
-                      Select
+                      {t('identity.repSelect')}
                     </button>
                   </li>
                 ))}
@@ -766,7 +840,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
         <section aria-labelledby="personal-activity-heading" className="lg:col-span-7 space-y-5">
           {categories.length > 0 && (
             <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">What You&apos;re Known For</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">{t('identity.repKnownFor')}</h3>
               <div className="mt-3 flex flex-wrap gap-2">
                 {categories.map((cat) => (
                   <div
@@ -785,14 +859,14 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 id="personal-activity-heading" className="text-sm font-semibold text-white">
-                Your Reputation Activity
+                {t('identity.repActivityTitle')}
               </h3>
               <div className="inline-flex rounded-lg border border-gray-800 bg-gray-950 p-0.5 text-xs">
                 {(
                   [
-                    { key: 'received', label: `Received (${received.length})` },
-                    { key: 'sent', label: `Sent (${sent.length})` },
-                    { key: 'awards', label: `Awards (${awards.length})` },
+                    { key: 'received', label: t('identity.repTabReceived', { count: String(received.length) }) },
+                    { key: 'sent', label: t('identity.repTabSent', { count: String(sent.length) }) },
+                    { key: 'awards', label: t('identity.repTabAwards', { count: String(awards.length) }) },
                   ] as Array<{ key: LedgerTab; label: string }>
                 ).map((item) => (
                   <button
@@ -816,28 +890,29 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
               <div className="mt-4 rounded-xl border border-dashed border-gray-800 bg-gray-950/40 p-6 text-center text-xs text-gray-400">
                 {ledgerTab === 'received' && (
                   <>
-                    <p className="text-gray-300">No Karma received yet.</p>
+                    <p className="text-gray-300">{t('identity.repEmptyReceived')}</p>
                     <p className="mt-1">
-                      Share your <span className="font-mono text-gray-200">@{profile.identity.handle}</span> profile link
-                      with collaborators or host an event so peers can recognize your work.
+                      {t('identity.repEmptyReceivedHint1')}{' '}
+                      <span className="font-mono text-gray-200">@{profile.identity.handle}</span>{' '}
+                      {t('identity.repEmptyReceivedHint2')}
                     </p>
                   </>
                 )}
                 {ledgerTab === 'sent' && (
                   <>
-                    <p className="text-gray-300">You haven&apos;t sent Karma to anyone yet.</p>
+                    <p className="text-gray-300">{t('identity.repEmptySent')}</p>
                     <p className="mt-1">
                       {profile.tier.eligibleToGift
-                        ? 'Search for a builder, host, or collaborator above to put your Dharma to work.'
-                        : 'Verify 1 signal on the right to unlock gifting Dharma.'}
+                        ? t('identity.repEmptySentEligible')
+                        : t('identity.repEmptySentIneligible')}
                     </p>
                   </>
                 )}
                 {ledgerTab === 'awards' && (
                   <>
-                    <p className="text-gray-300">No Proof-of-Contribution Dharma awards yet.</p>
+                    <p className="text-gray-300">{t('identity.repEmptyAwards')}</p>
                     <p className="mt-1">
-                      Complete any checklist item on the right and click Sync Awards to credit your Dharma.
+                      {t('identity.repEmptyAwardsHint')}
                     </p>
                   </>
                 )}
@@ -861,7 +936,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                                 @{entry.from.handle}
                               </Link>
                             ) : (
-                              <span className="font-semibold text-gray-300">Community Member</span>
+                              <span className="font-semibold text-gray-300">{t('identity.repCommunityMember')}</span>
                             )}
                             <span className="rounded border border-emerald-800 bg-emerald-950 px-1.5 py-0.5 font-mono text-[11px] text-emerald-300">
                               +{entry.karmaAmount.toFixed(2)} Karma
@@ -874,7 +949,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
 
                         {ledgerTab === 'sent' && (
                           <>
-                            <span className="text-gray-400">To</span>
+                            <span className="text-gray-400">{t('identity.repTo')}</span>
                             <Link
                               href={`/proof/${encodeURIComponent(entry.to.handle)}/`}
                               className="font-semibold text-white hover:text-blue-300"
@@ -924,7 +999,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                               }
                               className="rounded border border-gray-700 bg-gray-800 px-2 py-0.5 text-[11px] font-medium text-gray-200 hover:bg-gray-700 hover:text-white"
                             >
-                              Recognize back
+                              {t('identity.repRecognizeBack')}
                             </button>
                           )}
                       </div>
@@ -947,15 +1022,18 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           {profile.signals.dclTrustBadges && profile.signals.dclTrustBadges.length > 0 && (
             <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-white">Decentraland Trust Badges</h3>
+                <h3 className="text-sm font-semibold text-white">{t('identity.repDclBadgesTitle')}</h3>
                 <span className="font-mono text-xs text-gray-400">
-                  {profile.signals.dclTrustBadgesCount ?? 0}/{profile.signals.dclTrustBadges.length} earned
+                  {t('identity.repDclBadgesEarned', {
+                    earned: String(profile.signals.dclTrustBadgesCount ?? 0),
+                    total: String(profile.signals.dclTrustBadges.length),
+                  })}
                 </span>
               </div>
               <p className="mt-1 text-xs text-gray-400">
-                Original Decentraland Trust badges verified across your linked Ethereum wallets. Each badge credits
-                once (+{(rules?.awards.dclTrustBadge ?? 0.75).toFixed(2)} Dharma) and never stacks across multiple
-                wallets or accounts.
+                {t('identity.repDclBadgesDesc', {
+                  reward: (rules?.awards.dclTrustBadge ?? 0.75).toFixed(2),
+                })}
               </p>
               <ul className="mt-3.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
                 {profile.signals.dclTrustBadges.map((badge) => (
@@ -983,7 +1061,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                               : 'bg-gray-800 text-gray-400'
                           }`}
                         >
-                          {badge.earned ? (badge.tierName || 'Verified') : 'Locked'}
+                          {badge.earned ? (badge.tierName || t('identity.repVerified')) : t('identity.repLocked')}
                         </span>
                       </div>
                       <p className="mt-0.5 truncate text-[11px] text-gray-400">{badge.requirement}</p>
@@ -997,14 +1075,14 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
           <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
             <div className="flex items-center justify-between gap-2">
               <h3 id="earn-signals-heading" className="text-sm font-semibold text-white">
-                Earn Dharma &amp; Verified Signals
+                {t('identity.repEarnTitle')}
               </h3>
               <span className="font-mono text-xs text-gray-400">
-                {profile.signals.verifiedSignalsCount} verified
+                {t('identity.repEarnCount', { count: String(profile.signals.verifiedSignalsCount) })}
               </span>
             </div>
             <p className="mt-1 text-xs text-gray-400">
-              Verified contributions unlock higher tiers and directly refill your Dharma giving budget.
+              {t('identity.repEarnDesc')}
             </p>
 
             <ul className="mt-4 space-y-2.5">
@@ -1031,7 +1109,7 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
                             : 'bg-gray-800 text-gray-300'
                         }`}
                       >
-                        {h.verified ? 'Verified' : 'Available'}
+                        {h.verified ? t('identity.repVerified') : t('identity.repAvailable')}
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-gray-400">{h.detail}</p>
@@ -1047,16 +1125,16 @@ export default function PersonalReputationWorkspace({ onOpenProofTab }: { onOpen
 
           <div className="rounded-xl border border-gray-800/80 bg-gray-900/40 p-4 text-xs text-gray-400 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="font-medium text-gray-200">Community Directory &amp; Explainer</p>
+              <p className="font-medium text-gray-200">{t('identity.repDirTitle')}</p>
               <p className="mt-0.5 text-[11px] text-gray-400">
-                Browse the full leaderboard, watch the 2-minute overview, or review exact rules.
+                {t('identity.repDirDesc')}
               </p>
             </div>
             <Link
               href="/trust/reputation/"
               className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 hover:text-white"
             >
-              Open Public Page →
+              {t('identity.repOpenPublicPage')}
             </Link>
           </div>
         </aside>

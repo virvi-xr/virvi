@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import Link from 'next/link'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { safeHttpUrl } from '@/lib/safe-url'
 import {
   attestationLabel,
@@ -38,6 +39,7 @@ import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
 
 export default function ProofManageWorkspace({ embedded = false }: { embedded?: boolean }) {
+  const { t } = useI18n()
   const { user, token, loading: authLoading } = useAuth()
   const [identities, setIdentities] = useState<ManagedProofIdentity[]>([])
   const [loading, setLoading] = useState(false)
@@ -51,7 +53,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   })
   const [displayName, setDisplayName] = useState('')
   const [bio, setBio] = useState('')
-  const [credentialLabel, setCredentialLabel] = useState('Primary Passkey')
+  const [credentialLabel, setCredentialLabel] = useState(() => t('identity.pmDefaultCredLabel'))
   const [createAuthPref, setCreateAuthPref] = useState<AuthenticatorPreference>('any')
   const [creating, setCreating] = useState(false)
 
@@ -135,11 +137,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       const data = await listMyIdentities(token)
       setIdentities(data.identities)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Virvi Proof identities')
+      setError(err instanceof Error ? err.message : t('identity.pmLoadErr'))
     } finally {
       setLoading(false)
     }
-  }, [token])
+  }, [token, t])
 
   useEffect(() => {
     if (!authLoading && token && user && !user.trial) {
@@ -173,17 +175,17 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         handle: handle.trim(),
         displayName: displayName.trim(),
         bio: bio.trim(),
-        credentialLabel: credentialLabel.trim() || 'Primary Passkey',
+        credentialLabel: credentialLabel.trim() || t('identity.pmDefaultCredLabel'),
         authenticatorPreference: createAuthPref,
       })
       setHandle('')
       setDisplayName('')
       setBio('')
-      setCredentialLabel('Primary Passkey')
-      setNotice(`Identity @${created.identity.handle} created with genesis signing key.`)
+      setCredentialLabel(t('identity.pmDefaultCredLabel'))
+      setNotice(t('identity.pmCreated', { handle: created.identity.handle }))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create identity')
+      setError(err instanceof Error ? err.message : t('identity.pmCreateErr'))
     } finally {
       setCreating(false)
     }
@@ -192,7 +194,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   async function handleEnrollKey(identityId: string) {
     if (!token) return
     const pref = newKeyPrefs[identityId] ?? 'security_key'
-    const defaultLabel = pref === 'security_key' ? 'Hardware Security Key (YubiKey)' : 'Additional Passkey'
+    const defaultLabel = pref === 'security_key' ? t('identity.pmDefaultHwLabel') : t('identity.pmDefaultExtraLabel')
     const label = (newKeyLabels[identityId] || '').trim() || defaultLabel
     setBusyId(identityId)
     setError(null)
@@ -200,10 +202,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     try {
       await enrollAdditionalCredential(token, identityId, label, pref)
       setNewKeyLabels((prev) => ({ ...prev, [identityId]: '' }))
-      setNotice(`Enrolled "${label}" after fresh WebAuthn verification and recorded it in the SHA-384 continuity log.`)
+      setNotice(t('identity.pmEnrolled', { label }))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to enroll credential')
+      setError(err instanceof Error ? err.message : t('identity.pmEnrollErr'))
     } finally {
       setBusyId(null)
     }
@@ -220,20 +222,20 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         token,
         revokeTarget.identityId,
         revokeTarget.credentialId,
-        revokeReason.trim() || 'Revoked by identity controller',
+        revokeReason.trim() || t('identity.secKitRevokeReason'),
         revokeArchive,
       )
       setNotice(
         revokeArchive
-          ? `Revoked and archived "${revokeTarget.label}" (hidden from public profile cards; preserved in manifest.json and the SHA-384 continuity log).`
-          : `Revoked "${revokeTarget.label}" and appended a signed revocation event to the continuity log.`,
+          ? t('identity.pmRevokeArchivedNotice', { label: revokeTarget.label })
+          : t('identity.pmRevokedNotice', { label: revokeTarget.label }),
       )
       setRevokeTarget(null)
       setRevokeReason('')
       setRevokeArchive(false)
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to revoke credential')
+      setError(err instanceof Error ? err.message : t('identity.pmRevokeErr'))
     } finally {
       setBusyId(null)
     }
@@ -253,12 +255,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       await setCredentialArchived(token, identityId, credentialId, archived)
       setNotice(
         archived
-          ? `Archived "${label}" from your public profile cards (still preserved in manifest.json and the SHA-384 continuity log).`
-          : `Restored "${label}" to your public profile's Revoked Credentials section.`,
+          ? t('identity.pmArchivedNotice', { label })
+          : t('identity.pmRestoredNotice', { label }),
       )
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update credential archive state')
+      setError(err instanceof Error ? err.message : t('identity.pmArchiveErr'))
     } finally {
       setBusyId(null)
     }
@@ -278,10 +280,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         bannerUrl: editBannerUrl.trim() || null,
       })
       setEditingId(null)
-      setNotice('Profile, avatar, and banner updated after fresh WebAuthn user verification.')
+      setNotice(t('identity.pmProfileSaved'))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update profile')
+      setError(err instanceof Error ? err.message : t('identity.pmProfileErr'))
     } finally {
       setBusyId(null)
     }
@@ -297,15 +299,20 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     if (!file || !token) return
     setUploadingMedia(kind)
     setError(null)
+    const kindLabel = kind === 'avatar' ? t('identity.pmMediaAvatar') : t('identity.pmMediaBanner')
     try {
       const uploaded = await uploadIdentityMedia(token, identityId, kind, file)
       if (kind === 'avatar') setEditAvatarUrl(uploaded.url)
       else setEditBannerUrl(uploaded.url)
       setNotice(
-        `Uploaded ${kind} (${uploaded.width}×${uploaded.height} WebP, EXIF metadata stripped). Click "Verify Key & Save Profile" below to publish it.`,
+        t('identity.pmUploadedMedia', {
+          kind: kindLabel,
+          width: String(uploaded.width),
+          height: String(uploaded.height),
+        }),
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Unable to upload ${kind}`)
+      setError(err instanceof Error ? err.message : t('identity.pmUploadMediaErr', { kind: kindLabel }))
     } finally {
       setUploadingMedia(null)
     }
@@ -314,7 +321,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
   async function handleEnrollPqKey(identityId: string) {
     if (!token) return
     const algorithm = pqAlg[identityId] ?? 'ML-DSA-65'
-    const label = (pqLabel[identityId] ?? '').trim() || `Quantum-Safe Key (${algorithm})`
+    const label = (pqLabel[identityId] ?? '').trim() || t('identity.pmPqDefaultLabel', { alg: algorithm })
     const wrapMode = pqWrapMode[identityId] ?? 'prf'
     const passphrase = pqPassphrase[identityId] ?? ''
     const storeVaultOnServer = pqStoreOnServer[identityId] ?? true
@@ -333,19 +340,15 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       setPqPassphrase((prev) => ({ ...prev, [identityId]: '' }))
       const unlockMethod =
         res.usedKdf === 'webauthn-prf-hkdf-sha384'
-          ? 'your passkey (1-tap unlock)'
-          : 'your passphrase'
-      setNotice(
-        `Quantum-safe protection is on! "${label}" is locked with ${unlockMethod} — Virvi can never read your private key, and future proofs will automatically be quantum-safe.`,
-      )
+          ? t('identity.pmPqUnlockPasskey')
+          : t('identity.pmPqUnlockPassphrase')
+      setNotice(t('identity.pmPqEnrolled', { label, method: unlockMethod }))
       await refresh()
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to turn on quantum-safe protection'
+      const msg = err instanceof Error ? err.message : t('identity.pmPqEnrollErr')
       if (wrapMode === 'prf' && /PRF/i.test(msg)) {
         setPqWrapMode((prev) => ({ ...prev, [identityId]: 'passphrase' }))
-        setError(
-          "Your browser or passkey doesn't support 1-tap unlock for quantum-safe keys yet. Choose a passphrase below instead, then click the button again.",
-        )
+        setError(t('identity.pmPqPrfFallback'))
       } else {
         setError(msg)
       }
@@ -399,11 +402,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       setQuickPqPassphrase('')
       setNotice(
         issued.proof.version === 2
-          ? `Signed Virvi Proof v2 (${issued.securityLevel === 'hybrid_pq' ? 'Hybrid WebAuthn + FIPS 204 ML-DSA' : 'Post-Quantum FIPS 204 ML-DSA'}) — valid 5 minutes.`
-          : 'Signed Quick Proof v1 (valid 5 minutes) with fresh WebAuthn user verification.',
+          ? issued.securityLevel === 'hybrid_pq'
+            ? t('identity.pmQpSignedV2Hybrid')
+            : t('identity.pmQpSignedV2Pq')
+          : t('identity.pmQpSignedV1'),
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to generate Quick Proof')
+      setError(err instanceof Error ? err.message : t('identity.pmQpErr'))
     } finally {
       setBusyId(null)
     }
@@ -436,14 +441,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     if (linked === '1') {
       setNotice(
         discordUser
-          ? `Discord (@${discordUser}) is now linked to your Virvi account! Choose "Discord (Linked OAuth)" below and click Step-Up & Start Binding to attach it to your Virvi Proof identity.`
-          : 'Discord is now linked to your Virvi account! Choose "Discord (Linked OAuth)" below and click Step-Up & Start Binding.',
+          ? t('identity.pmDiscordLinkedUser', { user: discordUser })
+          : t('identity.pmDiscordLinked'),
       )
     } else if (discordErr) {
       setError(
         discordErr === 'already_linked'
-          ? 'That Discord account is already linked to a different Virvi account.'
-          : `Unable to link Discord (${discordErr}). Please try again.`,
+          ? t('identity.pmDiscordAlreadyLinked')
+          : t('identity.pmDiscordLinkErr', { err: discordErr }),
       )
     }
     if (linked || discordErr) {
@@ -453,7 +458,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       const qs = params.toString()
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     if (!token) return
@@ -473,7 +478,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       const url = await startDiscordOAuthLink(token, '/proof/manage/')
       window.location.href = url
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start Discord OAuth link')
+      setError(err instanceof Error ? err.message : t('identity.pmDiscordOAuthErr'))
       setLinkingDiscord(false)
     }
   }
@@ -498,10 +503,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         instructions: started.instructions,
       })
       setBindProofInput('')
-      setNotice(`WebAuthn verified! Complete the ${bindingKindLabel(started.kind)} proof step below.`)
+      setNotice(t('identity.pmBindStarted', { kind: bindingKindLabel(started.kind) }))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start external binding')
+      setError(err instanceof Error ? err.message : t('identity.pmBindStartErr'))
     } finally {
       setBusyId(null)
     }
@@ -511,7 +516,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     if (!pendingBind || pendingBind.kind !== 'ethereum') return
     const eth = (window as unknown as { ethereum?: { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> } }).ethereum
     if (!eth) {
-      setError('No browser Ethereum wallet detected — sign the SIWE message externally and paste the 0x signature below.')
+      setError(t('identity.pmNoEthWallet'))
       return
     }
     try {
@@ -520,7 +525,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       const sig = (await eth.request({ method: 'personal_sign', params: [msg, accounts[0]] })) as string
       setBindProofInput(sig)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Wallet signing cancelled')
+      setError(err instanceof Error ? err.message : t('identity.pmWalletCancelled'))
     }
   }
 
@@ -545,12 +550,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       setBindProofInput('')
       setNotice(
         res.disputed
-          ? `Recorded DISPUTED binding for ${res.binding.displayLabel}: another established identity already claims or reported this account compromised.`
-          : `Verified and bound ${res.binding.displayLabel} to your Virvi Proof identity.`,
+          ? t('identity.pmBindDisputed', { label: res.binding.displayLabel })
+          : t('identity.pmBindVerified', { label: res.binding.displayLabel }),
       )
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify external account binding')
+      setError(err instanceof Error ? err.message : t('identity.pmBindVerifyErr'))
     } finally {
       setBusyId(null)
     }
@@ -561,7 +566,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     if (!token) return
     const url = (existingXUrl[identityId] ?? '').trim()
     if (!url) {
-      setError('Paste the URL of the public X post containing your Virvi Proof verification token.')
+      setError(t('identity.pmExistingXEmpty'))
       return
     }
     setBusyId(identityId)
@@ -576,12 +581,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       setPendingBind((prev) => (prev?.identityId === identityId && prev.kind === 'x' ? null : prev))
       setNotice(
         res.disputed
-          ? `Recorded DISPUTED binding for ${res.binding.displayLabel}: another established identity already claims or reported this account compromised.`
-          : `Verified and bound ${res.binding.displayLabel} from your existing X post.`,
+          ? t('identity.pmBindDisputed', { label: res.binding.displayLabel })
+          : t('identity.pmExistingXVerified', { label: res.binding.displayLabel }),
       )
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify existing X post')
+      setError(err instanceof Error ? err.message : t('identity.pmExistingXErr'))
     } finally {
       setBusyId(null)
     }
@@ -593,11 +598,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
     setError(null)
     setNotice(null)
     try {
-      await revokeBindingWithStepUp(token, identityId, bindingId, 'Unbound by identity controller')
-      setNotice(`Unbound ${label} after fresh WebAuthn verification (historical record preserved). You can archive it to hide it from your public profile cards.`)
+      await revokeBindingWithStepUp(token, identityId, bindingId, t('identity.pmUnboundReason'))
+      setNotice(t('identity.pmUnboundNotice', { label }))
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to revoke binding')
+      setError(err instanceof Error ? err.message : t('identity.pmUnbindErr'))
     } finally {
       setBusyId(null)
     }
@@ -617,12 +622,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
       await setBindingArchived(token, identityId, bindingId, archived)
       setNotice(
         archived
-          ? `Archived ${label} from your public profile cards (still preserved in manifest.json and the SHA-384 continuity log).`
-          : `Restored ${label} to your public profile's External Account Bindings list.`,
+          ? t('identity.pmBindArchived', { label })
+          : t('identity.pmBindRestored', { label }),
       )
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update binding archive state')
+      setError(err instanceof Error ? err.message : t('identity.pmBindArchiveErr'))
     } finally {
       setBusyId(null)
     }
@@ -639,16 +644,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         token,
         compromiseTarget.identityId,
         compromiseTarget.bindingId,
-        compromiseNote.trim() || 'Controller reported wallet/account compromised',
+        compromiseNote.trim() || t('identity.pmCompromiseFallback'),
         compromiseReissueId.trim() || undefined,
       )
-      setNotice(`Published signed Compromised Account Report for ${compromiseTarget.label}.`)
+      setNotice(t('identity.pmCompromisePublished', { label: compromiseTarget.label }))
       setCompromiseTarget(null)
       setCompromiseNote('')
       setCompromiseReissueId('')
       await refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to publish compromised report')
+      setError(err instanceof Error ? err.message : t('identity.pmCompromiseErr'))
     } finally {
       setBusyId(null)
     }
@@ -661,29 +666,26 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
               <Link href="/proof/" className="hover:text-white">
-                ← Virvi Proof
+                {t('identity.pmBackProof')}
               </Link>
               <Link href="/trust/" className="hover:text-white">
-                Virvi Trust
+                {t('identity.pmLinkTrust')}
               </Link>
             </div>
             <Link href="/settings/" className="text-sm text-gray-400 hover:text-white">
-              Virvi Account Settings
+              {t('identity.pmLinkSettings')}
             </Link>
           </div>
 
           <header className="mt-6">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-3xl font-bold tracking-tight text-white">Manage Virvi Proof Identities</h1>
+              <h1 className="text-3xl font-bold tracking-tight text-white">{t('identity.pmHeaderTitle')}</h1>
               <span className="rounded-full border border-emerald-700/80 bg-emerald-950/70 px-3 py-0.5 text-xs font-semibold text-emerald-300">
-                Free for everyone
+                {t('identity.pmFreeBadge')}
               </span>
             </div>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-gray-400">
-              Virvi Proof is free for everyone — no subscription, wallet, or paid plan required. Create pseudonymous or
-              public identities backed by passkeys or FIDO2 security keys. Your Virvi session lets you view this
-              dashboard, while every sensitive action requires fresh biometric or PIN verification from an enrolled
-              signing key.
+              {t('identity.pmHeaderDesc')}
             </p>
           </header>
         </>
@@ -691,22 +693,21 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
         {authLoading && (
           <div className="mt-8 rounded-xl border border-gray-800 bg-gray-900/50 p-6 text-sm text-gray-400">
-            Checking session…
+            {t('identity.pmCheckingSession')}
           </div>
         )}
 
         {!authLoading && (!user || !token || user.trial) && (
           <div className="mt-8 rounded-xl border border-gray-800 bg-gray-900/70 p-6">
-            <h2 className="text-lg font-semibold text-white">Sign in to manage identities</h2>
+            <h2 className="text-lg font-semibold text-white">{t('identity.pmSignInTitle')}</h2>
             <p className="mt-2 text-sm text-gray-400">
-              Anyone can view public profiles and download key manifests without an account. Sign in to a Virvi account
-              to register or manage your own Virvi Proof identities.
+              {t('identity.pmSignInDesc')}
             </p>
             <Link
               href="/signin/?next=/proof/manage/"
               className="mt-4 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
             >
-              Sign in to Virvi
+              {t('identity.pmSignInCta')}
             </Link>
           </div>
         )}
@@ -733,13 +734,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
             {/* Existing Identities */}
             <section className="mt-8 space-y-6">
               <h2 className="text-lg font-semibold text-white">
-                Your Identities {loading ? '…' : `(${identities.length})`}
+                {t('identity.pmYourIdentities')} {loading ? '…' : `(${identities.length})`}
               </h2>
 
               {!loading && identities.length === 0 && (
                 <div className="rounded-xl border border-gray-800 bg-gray-900/40 p-6 text-sm text-gray-400">
-                  You have not created a Virvi Proof identity yet. Use the form below to register your first persistent
-                  identity with Face ID, Touch ID, Windows Hello, an Android passkey, or a hardware security key.
+                  {t('identity.pmNoIdentities')}
                 </div>
               )}
 
@@ -769,7 +769,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             @{ident.handle}
                           </span>
                           <span className="rounded-full border border-emerald-800 bg-emerald-950 px-2 py-0.5 text-[11px] text-emerald-300">
-                            {ident.chainIntegrity.valid ? 'SHA-384 Chain OK' : 'Chain Warning'}
+                            {ident.chainIntegrity.valid ? t('identity.pmChainOk') : t('identity.pmChainWarn')}
                           </span>
                         </div>
                         {ident.bio && <p className="mt-2 text-sm text-gray-300">{ident.bio}</p>}
@@ -794,19 +794,19 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           }}
                           className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
                         >
-                          {quickOpenId === ident.id ? 'Close Quick Proof' : 'Generate Quick Proof'}
+                          {quickOpenId === ident.id ? t('identity.pmCloseQuickProof') : t('identity.pmGenerateQuickProof')}
                         </button>
                         <Link
                           href={`/proof/${encodeURIComponent(ident.handle)}/`}
                           className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-700"
                         >
-                          View Public Profile
+                          {t('identity.pmViewPublicProfile')}
                         </Link>
                         <a
                           href={publicManifestDownloadUrl(ident.handle)}
                           className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800"
                         >
-                          Manifest JSON
+                          {t('identity.pmManifestJson')}
                         </a>
                         <button
                           type="button"
@@ -823,7 +823,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           }}
                           className="rounded-lg border border-gray-700 bg-gray-950 px-3 py-1.5 text-xs font-medium text-gray-300 hover:bg-gray-800"
                         >
-                          {editingId === ident.id ? 'Cancel Edit' : 'Edit Profile'}
+                          {editingId === ident.id ? t('identity.pmCancelEdit') : t('identity.pmEditProfile')}
                         </button>
                       </div>
                     </div>
@@ -843,22 +843,21 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         className="mt-4 space-y-3 rounded-xl border border-blue-900/70 bg-blue-950/20 p-4"
                       >
                         <div>
-                          <h4 className="text-sm font-semibold text-white">Generate Quick Proof (5-minute validity)</h4>
+                          <h4 className="text-sm font-semibold text-white">{t('identity.pmQpTitle')}</h4>
                           <p className="mt-1 text-xs text-amber-300">
-                            Heads up: Quick Proofs are replayable by anyone holding the artifact during its 5-minute
-                            window. For live conversation confirmation, use a Live Challenge Proof.
+                            {t('identity.pmQpReplayWarn')}
                           </p>
                         </div>
                         {hasPq && (
                           <div className="rounded-lg border border-purple-800/70 bg-purple-950/30 p-3 space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <label htmlFor={`qp-mode-${ident.id}`} className="text-xs font-semibold text-purple-200">
-                                Signature Protection
+                                {t('identity.pmQpSigProtection')}
                               </label>
                               <span className="rounded-full border border-purple-700 bg-purple-900/50 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
                                 {primaryPq.vaultKdf === 'webauthn-prf-hkdf-sha384'
-                                  ? '1-Tap Quantum-Safe Ready'
-                                  : 'Passphrase-Locked'}
+                                  ? t('identity.pmQpOneTapReady')
+                                  : t('identity.pmQpPassphraseLocked')}
                               </span>
                             </div>
                             <select
@@ -868,28 +867,28 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               className="w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
                             >
                               <option value="v2_hybrid">
-                                Quantum-Safe + Passkey — Recommended (v2 · {primaryPq.algorithm})
+                                {t('identity.pmQpModeHybrid', { alg: primaryPq.algorithm })}
                               </option>
                               {primaryPq.vaultKdf !== 'webauthn-prf-hkdf-sha384' && (
                                 <option value="v2_pq">
-                                  Quantum-Safe Key Only (v2 · {primaryPq.algorithm})
+                                  {t('identity.pmQpModePq', { alg: primaryPq.algorithm })}
                                 </option>
                               )}
                               {!policyRequiresPq && (
-                                <option value="v1">Standard Passkey Only (Older v1 format)</option>
+                                <option value="v1">{t('identity.pmQpModeV1')}</option>
                               )}
                             </select>
                             {needsPqPassphrase && (
                               <div>
                                 <label htmlFor={`qp-pq-pass-${ident.id}`} className="block text-[11px] text-purple-200">
-                                  Quantum-Safe Passphrase (unlocks &ldquo;{primaryPq.label}&rdquo; on this device)
+                                  {t('identity.pmQpPassphraseLabel', { label: primaryPq.label })}
                                 </label>
                                 <input
                                   id={`qp-pq-pass-${ident.id}`}
                                   type="password"
                                   value={quickPqPassphrase}
                                   onChange={(e) => setQuickPqPassphrase(e.target.value)}
-                                  placeholder="Enter your quantum-safe passphrase"
+                                  placeholder={t('identity.pmQpPassphrasePlaceholder')}
                                   className="mt-1 w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-1.5 text-xs text-white"
                                 />
                               </div>
@@ -899,7 +898,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div>
                             <label htmlFor={`qp-recipient-${ident.id}`} className="block text-xs text-gray-300">
-                              Optional Recipient
+                              {t('identity.pmQpRecipient')}
                             </label>
                             <input
                               id={`qp-recipient-${ident.id}`}
@@ -907,13 +906,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={160}
                               value={quickRecipient}
                               onChange={(e) => setQuickRecipient(e.target.value)}
-                              placeholder="e.g. @alice on Discord"
+                              placeholder={t('identity.pmQpRecipientPlaceholder')}
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
                           <div>
                             <label htmlFor={`qp-platform-${ident.id}`} className="block text-xs text-gray-300">
-                              Optional Platform
+                              {t('identity.pmQpPlatform')}
                             </label>
                             <input
                               id={`qp-platform-${ident.id}`}
@@ -921,14 +920,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={64}
                               value={quickPlatform}
                               onChange={(e) => setQuickPlatform(e.target.value)}
-                              placeholder="e.g. decentraland, discord, email"
+                              placeholder={t('identity.pmQpPlatformPlaceholder')}
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
                         </div>
                         <div>
                           <label htmlFor={`qp-desc-${ident.id}`} className="block text-xs text-gray-300">
-                            Optional Context Note (cryptographically bound to signature)
+                            {t('identity.pmQpDesc')}
                           </label>
                           <input
                             id={`qp-desc-${ident.id}`}
@@ -936,14 +935,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             maxLength={240}
                             value={quickDescription}
                             onChange={(e) => setQuickDescription(e.target.value)}
-                            placeholder="e.g. Confirming my identity for event partnership"
+                            placeholder={t('identity.pmQpDescPlaceholder')}
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                           />
                         </div>
                         <div className="rounded-lg border border-gray-800 bg-gray-900/60 p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-medium text-gray-200">
-                              Optional Content Authenticity Hash (SHA-256, computed locally in your browser)
+                              {t('identity.pmQpContentTitle')}
                             </span>
                             {quickContent && (
                               <button
@@ -954,14 +953,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 }}
                                 className="text-[11px] text-gray-400 underline hover:text-white"
                               >
-                                Clear attached hash
+                                {t('identity.pmQpClearHash')}
                               </button>
                             )}
                           </div>
                           <div className="grid gap-2 sm:grid-cols-2">
                             <div>
                               <label htmlFor={`qp-file-${ident.id}`} className="block text-[11px] text-gray-400">
-                                Hash any local file (GLB, image, audio, PDF, release — never uploaded)
+                                {t('identity.pmQpFileLabel')}
                               </label>
                               <input
                                 id={`qp-file-${ident.id}`}
@@ -983,7 +982,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             </div>
                             <div>
                               <label htmlFor={`qp-stmt-${ident.id}`} className="block text-[11px] text-gray-400">
-                                Or hash an exact text statement (UTF-8)
+                                {t('identity.pmQpStmtLabel')}
                               </label>
                               <input
                                 id={`qp-stmt-${ident.id}`}
@@ -1004,7 +1003,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     bytes: new TextEncoder().encode(val).byteLength,
                                   })
                                 }}
-                                placeholder="Paste exact announcement or statement…"
+                                placeholder={t('identity.pmQpStmtPlaceholder')}
                                 className="mt-1 w-full rounded border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-white"
                               />
                             </div>
@@ -1012,14 +1011,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           {quickContent && (
                             <div className="rounded border border-emerald-800/70 bg-emerald-950/30 px-2.5 py-2 font-mono text-[11px] text-emerald-200 break-all">
                               <div>
-                                {quickContent.name} ({quickContent.bytes.toLocaleString()} bytes · {quickContent.type})
+                                {quickContent.name} ({t('identity.pmQpBytes', { bytes: quickContent.bytes.toLocaleString(), type: quickContent.type })})
                               </div>
                               <div className="mt-0.5 text-emerald-300">SHA-256: {quickContent.sha256}</div>
                             </div>
                           )}
                           <p className="text-[11px] leading-relaxed text-gray-400">
-                            Content signing proves an authorized credential of your identity signed this exact SHA-256
-                            hash. It does not prove human vs. AI authorship or independently establish copyright.
+                            {t('identity.pmQpContentDisclaimer')}
                           </p>
                         </div>
                         <label className="flex items-center gap-2 text-xs text-gray-300">
@@ -1029,7 +1027,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             onChange={(e) => setQuickCreateShortLink(e.target.checked)}
                             className="rounded border-gray-600"
                           />
-                          Also create an opt-in short verification link (reference only; self-contained #proof= link is always included)
+                          {t('identity.pmQpShortLink')}
                         </label>
                         <button
                           type="submit"
@@ -1038,15 +1036,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         >
                           {isBusy
                             ? effectiveQuickMode === 'v2_hybrid'
-                              ? 'Confirm on your device to sign…'
+                              ? t('identity.pmQpSigningDevice')
                               : effectiveQuickMode === 'v2_pq'
-                                ? 'Signing Quantum-Safe Proof…'
-                                : 'Confirm on your device to sign…'
-                            : effectiveQuickMode === 'v2_hybrid'
-                              ? 'Sign Quantum-Safe Proof'
-                              : effectiveQuickMode === 'v2_pq'
-                                ? 'Sign Quantum-Safe Proof'
-                                : 'Sign Quick Proof'}
+                                ? t('identity.pmQpSigningPq')
+                                : t('identity.pmQpSigningDevice')
+                            : effectiveQuickMode === 'v2_hybrid' || effectiveQuickMode === 'v2_pq'
+                              ? t('identity.pmQpSignPq')
+                              : t('identity.pmQpSignQuick')}
                         </button>
                       </form>
                       )
@@ -1057,10 +1053,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-emerald-300">
                             {quickOutput.securityLevel === 'hybrid_pq' || quickOutput.securityLevel === 'pq_only'
-                              ? 'Quantum-Safe Virvi Proof'
-                              : 'Virvi Proof'}{' '}
-                            Ready (expires{' '}
-                            {new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString()})
+                              ? t('identity.pmQpReadyPq', {
+                                  time: new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString(),
+                                })
+                              : t('identity.pmQpReadyStd', {
+                                  time: new Date(quickOutput.proof.expiresAt * 1000).toLocaleTimeString(),
+                                })}
                           </span>
                           <div className="flex flex-wrap gap-2">
                             <button
@@ -1068,21 +1066,21 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               onClick={() => copyQuickValue('json', JSON.stringify(quickOutput.proof, null, 2))}
                               className="rounded bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-gray-700"
                             >
-                              {copiedQuick === 'json' ? 'Copied JSON' : 'Copy JSON'}
+                              {copiedQuick === 'json' ? t('identity.pmCopiedJson') : t('identity.pmCopyJson')}
                             </button>
                             <button
                               type="button"
                               onClick={() => downloadProofFile(quickOutput.proof)}
                               className="rounded bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-gray-700"
                             >
-                              Download .virviproof.json
+                              {t('identity.pmDownloadProof')}
                             </button>
                             <button
                               type="button"
                               onClick={() => copyQuickValue('frag', quickOutput.fragmentUrl)}
                               className="rounded bg-blue-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-600"
                             >
-                              {copiedQuick === 'frag' ? 'Copied #proof= Link' : 'Copy Self-Contained Link'}
+                              {copiedQuick === 'frag' ? t('identity.pmCopiedFrag') : t('identity.pmCopySelfContained')}
                             </button>
                             {quickOutput.shareUrl && (
                               <button
@@ -1090,7 +1088,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 onClick={() => copyQuickValue('short', quickOutput.shareUrl!)}
                                 className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-600"
                               >
-                                {copiedQuick === 'short' ? 'Copied Short Link' : 'Copy Short Link'}
+                                {copiedQuick === 'short' ? t('identity.pmCopiedShort') : t('identity.pmCopyShort')}
                               </button>
                             )}
                           </div>
@@ -1108,9 +1106,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         className="mt-4 space-y-4 rounded-xl border border-gray-800 bg-gray-950/70 p-4"
                       >
                         <p className="text-xs text-gray-400">
-                          Customize your profile banner, circular avatar, display name, and biography. Uploaded images
-                          are automatically resized to WebP with all EXIF/GPS metadata stripped. Saving requires fresh
-                          biometric/PIN verification from an enrolled signing key.
+                          {t('identity.pmEditProfileDesc')}
                         </p>
 
                         {/* Live Banner + Avatar Circle Preview */}
@@ -1128,11 +1124,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <label htmlFor={`edit-avatar-${ident.id}`} className="text-xs font-medium text-gray-300">
-                                Avatar Circle (400×400)
+                                {t('identity.pmAvatarLabel')}
                               </label>
                               <div className="flex items-center gap-2">
                                 <label className="cursor-pointer rounded border border-blue-700 bg-blue-950/60 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-900/60">
-                                  {uploadingMedia === 'avatar' ? 'Uploading…' : 'Upload Image'}
+                                  {uploadingMedia === 'avatar' ? t('identity.pmUploading') : t('identity.pmUploadImage')}
                                   <input
                                     type="file"
                                     accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
@@ -1147,7 +1143,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     onClick={() => setEditAvatarUrl('')}
                                     className="text-[11px] text-gray-400 hover:text-red-300"
                                   >
-                                    Remove
+                                    {t('identity.pmRemove')}
                                   </button>
                                 )}
                               </div>
@@ -1158,7 +1154,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={1024}
                               value={editAvatarUrl}
                               onChange={(e) => setEditAvatarUrl(e.target.value)}
-                              placeholder="https://... or upload an image"
+                              placeholder={t('identity.pmAvatarPlaceholder')}
                               className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
                             />
                           </div>
@@ -1166,11 +1162,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <label htmlFor={`edit-banner-${ident.id}`} className="text-xs font-medium text-gray-300">
-                                Profile Banner (1500×500)
+                                {t('identity.pmBannerLabel')}
                               </label>
                               <div className="flex items-center gap-2">
                                 <label className="cursor-pointer rounded border border-blue-700 bg-blue-950/60 px-2 py-0.5 text-[11px] font-medium text-blue-200 hover:bg-blue-900/60">
-                                  {uploadingMedia === 'banner' ? 'Uploading…' : 'Upload Image'}
+                                  {uploadingMedia === 'banner' ? t('identity.pmUploading') : t('identity.pmUploadImage')}
                                   <input
                                     type="file"
                                     accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
@@ -1185,7 +1181,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     onClick={() => setEditBannerUrl('')}
                                     className="text-[11px] text-gray-400 hover:text-red-300"
                                   >
-                                    Remove
+                                    {t('identity.pmRemove')}
                                   </button>
                                 )}
                               </div>
@@ -1196,7 +1192,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={1024}
                               value={editBannerUrl}
                               onChange={(e) => setEditBannerUrl(e.target.value)}
-                              placeholder="https://... or upload a banner"
+                              placeholder={t('identity.pmBannerPlaceholder')}
                               className="w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white placeholder-gray-500"
                             />
                           </div>
@@ -1204,7 +1200,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
                         <div>
                           <label htmlFor={`edit-name-${ident.id}`} className="block text-xs font-medium text-gray-300">
-                            Display Name
+                            {t('identity.pmDisplayName')}
                           </label>
                           <input
                             id={`edit-name-${ident.id}`}
@@ -1218,7 +1214,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         </div>
                         <div>
                           <label htmlFor={`edit-bio-${ident.id}`} className="block text-xs font-medium text-gray-300">
-                            Biography
+                            {t('identity.pmBiography')}
                           </label>
                           <textarea
                             id={`edit-bio-${ident.id}`}
@@ -1234,7 +1230,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           disabled={isBusy || uploadingMedia !== null}
                           className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                         >
-                          {isBusy ? 'Verifying with key…' : 'Verify Key & Save Profile'}
+                          {isBusy ? t('identity.pmVerifyingKey') : t('identity.pmVerifySaveProfile')}
                         </button>
                       </form>
                     )}
@@ -1242,15 +1238,20 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                     {/* Enrolled Credentials */}
                     <div className="mt-6">
                       <h4 className="text-sm font-semibold text-white">
-                        Signing Credentials ({activeCreds.length} active
-                        {revokedCreds.length > 0 ? ` · ${revokedCreds.length} revoked` : ''}
-                        {archivedCredCount > 0 ? ` · ${archivedCredCount} archived` : ''})
+                        {t('identity.pmCredsTitle', {
+                          active: String(activeCreds.length),
+                          revoked:
+                            revokedCreds.length > 0
+                              ? t('identity.pmCredsRevokedPart', { count: String(revokedCreds.length) })
+                              : '',
+                          archived:
+                            archivedCredCount > 0
+                              ? t('identity.pmCredsArchivedPart', { count: String(archivedCredCount) })
+                              : '',
+                        })}
                       </h4>
                       <p className="mt-1 text-xs text-gray-400">
-                        Enroll a second independent key (e.g. a hardware security key or separate device-bound key)
-                        before rotating or revoking. Two devices sharing one synced passkey are not independent factors.
-                        Revoked keys can be archived to hide them from your public profile cards while remaining in
-                        manifest.json and the SHA-384 continuity log.
+                        {t('identity.pmCredsDesc')}
                       </p>
 
                       <div className="mt-3 space-y-2">
@@ -1272,23 +1273,23 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 <span className="text-sm font-medium text-white">{c.label}</span>
                                 {c.isGenesis && (
                                   <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
-                                    Genesis
+                                    {t('identity.pmGenesisBadge')}
                                   </span>
                                 )}
                                 {isPq ? (
                                   <>
                                     <span
-                                      title="Protected with NIST FIPS 204 ML-DSA post-quantum cryptography"
+                                      title={t('identity.pmQuantumSafeTooltip')}
                                       className="rounded border border-purple-700 bg-purple-950 px-2 py-0.5 text-[10px] font-semibold text-purple-200"
                                     >
-                                      Quantum-Safe
+                                      {t('identity.pmQuantumSafeBadge')}
                                     </span>
                                     <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
                                       {c.vaultKdf === 'webauthn-prf-hkdf-sha384'
-                                        ? 'Passkey-Locked'
+                                        ? t('identity.pmPasskeyLocked')
                                         : c.vaultKdf === 'pbkdf2-sha384'
-                                          ? 'Passphrase-Locked'
-                                          : 'This Browser Only'}
+                                          ? t('identity.pmQpPassphraseLocked')
+                                          : t('identity.pmBrowserOnly')}
                                     </span>
                                   </>
                                 ) : (
@@ -1301,7 +1302,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 </span>
                               </div>
                               <p className="mt-1 font-mono text-[11px] text-gray-400">
-                                {c.shortKeyFingerprint} · {isPq ? 'Quantum-safe key (stored encrypted)' : attestationLabel(c.attestationType)}
+                                {c.shortKeyFingerprint} · {isPq ? t('identity.pmPqEncryptedNote') : attestationLabel(c.attestationType)}
                               </p>
                             </div>
                             <button
@@ -1309,8 +1310,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               disabled={isBusy || isLastWebAuthn}
                               title={
                                 isLastWebAuthn
-                                  ? 'Enroll another active WebAuthn credential before revoking the last one'
-                                  : 'Revoke this signing credential'
+                                  ? t('identity.pmRevokeLastTitle')
+                                  : t('identity.pmRevokeTitle')
                               }
                               onClick={() => {
                                 setRevokeTarget({ identityId: ident.id, credentialId: c.id, label: c.label })
@@ -1319,7 +1320,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               }}
                               className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-900/50 disabled:cursor-not-allowed disabled:opacity-40"
                             >
-                              {isLastWebAuthn ? 'Last Active Key' : 'Revoke'}
+                              {isLastWebAuthn ? t('identity.pmLastActiveKey') : t('identity.pmRevoke')}
                             </button>
                           </div>
                           )
@@ -1329,8 +1330,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       {revokedCreds.length > 0 && (
                         <details className="mt-3 rounded-xl border border-gray-800/80 bg-gray-950/40">
                           <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-medium text-gray-300 hover:text-white">
-                            Revoked &amp; Archived Keys ({revokedCreds.length}
-                            {archivedCredCount > 0 ? ` · ${archivedCredCount} hidden from public profile` : ''})
+                            {t('identity.pmRevokedDetails', {
+                              count: String(revokedCreds.length),
+                              hidden:
+                                archivedCredCount > 0
+                                  ? t('identity.pmRevokedHiddenPart', { count: String(archivedCredCount) })
+                                  : '',
+                            })}
                           </summary>
                           <div className="space-y-2 border-t border-gray-800/80 p-3">
                             {revokedCreds.map((c) => (
@@ -1345,7 +1351,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     </span>
                                     {c.isGenesis && (
                                       <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
-                                        Genesis
+                                        {t('identity.pmGenesisBadge')}
                                       </span>
                                     )}
                                     <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-300">
@@ -1355,20 +1361,24 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                       {c.algorithm}
                                     </span>
                                     <span className="rounded bg-red-950 px-2 py-0.5 text-[10px] text-red-300 border border-red-900">
-                                      Revoked
+                                      {t('identity.pmRevokedBadge')}
                                     </span>
                                     {c.archivedAt && (
                                       <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
-                                        Archived (Hidden on Profile)
+                                        {t('identity.pmArchivedBadge')}
                                       </span>
                                     )}
                                   </div>
                                   <p className="mt-1 font-mono text-[11px] text-gray-400">
                                     {c.shortKeyFingerprint} · {attestationLabel(c.attestationType)}
-                                    {c.revokedAt ? ` · Revoked ${new Date(c.revokedAt).toLocaleDateString()}` : ''}
+                                    {c.revokedAt
+                                      ? t('identity.pmRevokedDate', { date: new Date(c.revokedAt).toLocaleDateString() })
+                                      : ''}
                                   </p>
                                   {c.revokeReason && (
-                                    <p className="mt-0.5 text-[11px] text-gray-400">Reason: {c.revokeReason}</p>
+                                    <p className="mt-0.5 text-[11px] text-gray-400">
+                                      {t('identity.pmReasonLine', { reason: c.revokeReason })}
+                                    </p>
                                   )}
                                 </div>
                                 <button
@@ -1379,7 +1389,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                   }
                                   className="rounded-lg border border-gray-700 bg-gray-800/80 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                                 >
-                                  {c.archivedAt ? 'Show on Profile' : 'Archive'}
+                                  {c.archivedAt ? t('identity.pmShowOnProfile') : t('identity.pmArchive')}
                                 </button>
                               </div>
                             ))}
@@ -1393,13 +1403,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           className="mt-3 space-y-3 rounded-xl border border-red-900/80 bg-red-950/30 p-4"
                         >
                           <p className="text-xs text-red-200">
-                            Revoking <strong>{revokeTarget.label}</strong> is permanent and recorded in your public
-                            continuity log. To prevent accidental lockout, you must authorize this revocation using{' '}
-                            <strong>one of your OTHER active signing credentials</strong> (not the key being revoked).
+                            {t('identity.pmRevokeConfirm1')} <strong>{revokeTarget.label}</strong>{' '}
+                            {t('identity.pmRevokeConfirm2')}{' '}
+                            <strong>{t('identity.pmRevokeConfirm3')}</strong> {t('identity.pmRevokeConfirm4')}
                           </p>
                           <div>
                             <label htmlFor={`revoke-reason-${ident.id}`} className="block text-xs text-gray-300">
-                              Revocation Reason (publicly logged)
+                              {t('identity.pmRevokeReasonLabel')}
                             </label>
                             <input
                               id={`revoke-reason-${ident.id}`}
@@ -1407,7 +1417,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={240}
                               value={revokeReason}
                               onChange={(e) => setRevokeReason(e.target.value)}
-                              placeholder="e.g. Lost device, routine rotation, compromised key"
+                              placeholder={t('identity.pmRevokeReasonPlaceholder')}
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
@@ -1419,9 +1429,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               className="mt-0.5 rounded border-gray-600 bg-gray-900"
                             />
                             <span>
-                              Archive from public profile cards (recommended for routine rotations or replaced passkeys —
-                              leave unchecked if you want visitors to see this revoked device publicly; preserved in
-                              manifest.json and the SHA-384 continuity log either way)
+                              {t('identity.pmRevokeArchiveLabel')}
                             </span>
                           </label>
                           <div className="flex gap-2">
@@ -1430,14 +1438,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               disabled={isBusy}
                               className="rounded-lg bg-red-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                             >
-                              {isBusy ? 'Verifying…' : 'Verify Key & Permanently Revoke'}
+                              {isBusy ? t('identity.pmVerifying') : t('identity.pmConfirmRevokeBtn')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setRevokeTarget(null)}
                               className="rounded-lg bg-gray-800 px-3.5 py-1.5 text-xs text-gray-300 hover:bg-gray-700"
                             >
-                              Cancel
+                              {t('identity.vcCancel')}
                             </button>
                           </div>
                         </form>
@@ -1450,7 +1458,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             htmlFor={`new-key-type-${ident.id}`}
                             className="block text-xs font-medium text-gray-300"
                           >
-                            Authenticator Type
+                            {t('identity.pmAuthTypeLabel')}
                           </label>
                           <select
                             id={`new-key-type-${ident.id}`}
@@ -1463,9 +1471,9 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             }
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
                           >
-                            <option value="security_key">Hardware Security Key (YubiKey / USB / NFC)</option>
-                            <option value="platform">This Device (Touch ID / Face ID / Hello)</option>
-                            <option value="any">Any Passkey / Password Manager</option>
+                            <option value="security_key">{t('identity.pmAuthSecurityKey')}</option>
+                            <option value="platform">{t('identity.pmAuthPlatform')}</option>
+                            <option value="any">{t('identity.pmAuthAny')}</option>
                           </select>
                         </div>
                         <div>
@@ -1473,7 +1481,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             htmlFor={`new-key-label-${ident.id}`}
                             className="block text-xs font-medium text-gray-300"
                           >
-                            Key Label
+                            {t('identity.pmKeyLabel')}
                           </label>
                           <input
                             id={`new-key-label-${ident.id}`}
@@ -1483,7 +1491,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             onChange={(e) =>
                               setNewKeyLabels((prev) => ({ ...prev, [ident.id]: e.target.value }))
                             }
-                            placeholder="e.g. YubiKey 5C Nano, Work Laptop Touch ID"
+                            placeholder={t('identity.pmKeyLabelPlaceholder')}
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
                           />
                         </div>
@@ -1493,13 +1501,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           onClick={() => handleEnrollKey(ident.id)}
                           className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                         >
-                          {isBusy ? 'Confirm on your device…' : 'Add Key'}
+                          {isBusy ? t('identity.pmConfirmDevice') : t('identity.pmAddKey')}
                         </button>
                       </div>
                       <p className="mt-1.5 text-[11px] text-gray-500">
-                        Tip: Selecting <strong>Hardware Security Key</strong> tells your browser to target plugged-in
-                        USB/NFC keys (like YubiKey) directly instead of password manager extensions, and Virvi assigns a
-                        separate slot so existing passkeys are never overwritten.
+                        {t('identity.pmHwTip1')} <strong>{t('identity.pmHwTip2')}</strong>{' '}
+                        {t('identity.pmHwTip3')}
                       </p>
 
                       {/* Quantum-Safe Protection (Optional Upgrade — FIPS 204 ML-DSA · Virvi Proof v2) */}
@@ -1512,42 +1519,42 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
                                 <h5 className="text-sm font-semibold text-white">
-                                  Quantum-Safe Protection
+                                  {t('identity.pmPqTitle')}
                                 </h5>
                                 <span className="rounded-full border border-purple-800 bg-purple-950/80 px-2 py-0.5 text-[10px] font-medium text-purple-200">
-                                  {hasActivePq ? 'Active' : 'Optional · Recommended'}
+                                  {hasActivePq ? t('identity.pmPqActive') : t('identity.pmPqOptional')}
                                 </span>
                               </div>
                               <span className="rounded-full border border-purple-800/80 bg-purple-950/60 px-2.5 py-0.5 text-[10px] font-medium text-purple-200">
-                                Private · Only You Can Unlock
+                                {t('identity.pmPqPrivateBadge')}
                               </span>
                             </div>
 
                             <p className="mt-1.5 text-xs leading-relaxed text-gray-300">
                               {hasActivePq
-                                ? 'Your identity is already protected with a quantum-safe key. Every proof you sign is automatically future-proof against quantum computers. You can add an extra backup key below if you want.'
-                                : 'Add future-proof protection so nobody — even with a future quantum computer — can forge your Virvi Proof. You only set this up once.'}
+                                ? t('identity.pmPqDescActive')
+                                : t('identity.pmPqDescInactive')}
                             </p>
 
                             {!hasActivePq && (
                               <ol className="mt-2.5 space-y-1 text-xs text-gray-300 list-decimal list-inside">
-                                <li>Click the button below and confirm with Face ID, Touch ID, or your security key.</li>
-                                <li>Your browser creates a private quantum-safe key and locks it so Virvi can never read it.</li>
-                                <li>From then on, signing any proof is automatically quantum-safe — still just one tap.</li>
+                                <li>{t('identity.pmPqStep1')}</li>
+                                <li>{t('identity.pmPqStep2')}</li>
+                                <li>{t('identity.pmPqStep3')}</li>
                               </ol>
                             )}
 
                             {wrapMode === 'passphrase' && (
                               <div className="mt-3">
                                 <label htmlFor={`pq-pass-${ident.id}`} className="block text-xs font-medium text-purple-200">
-                                  Choose a passphrase to lock your quantum-safe key (min 8 characters — never sent to Virvi)
+                                  {t('identity.pmPqChoosePassphrase')}
                                 </label>
                                 <input
                                   id={`pq-pass-${ident.id}`}
                                   type="password"
                                   value={pqPassphrase[ident.id] ?? ''}
                                   onChange={(e) => setPqPassphrase((prev) => ({ ...prev, [ident.id]: e.target.value }))}
-                                  placeholder="Enter a strong passphrase you'll remember"
+                                  placeholder={t('identity.pmPqPassPlaceholder')}
                                   className="mt-1 w-full rounded-lg border border-purple-800/80 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
                                 />
                               </div>
@@ -1561,10 +1568,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50"
                               >
                                 {isBusy
-                                  ? 'Confirm on your device…'
+                                  ? t('identity.pmConfirmDevice')
                                   : hasActivePq
-                                    ? 'Add Another Quantum-Safe Key'
-                                    : 'Turn On Quantum-Safe Protection'}
+                                    ? t('identity.pmPqAddAnother')
+                                    : t('identity.pmPqTurnOn')}
                               </button>
                               <button
                                 type="button"
@@ -1574,7 +1581,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 }
                                 className="text-xs font-medium text-purple-300 hover:text-purple-200 underline-offset-2 hover:underline"
                               >
-                                {advOpen ? 'Hide advanced options' : 'Advanced options & technical details'}
+                                {advOpen ? t('identity.pmPqHideAdvanced') : t('identity.pmPqShowAdvanced')}
                               </button>
                             </div>
 
@@ -1583,7 +1590,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 <div className="grid gap-2.5 sm:grid-cols-3">
                                   <div>
                                     <label htmlFor={`pq-wrap-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                                      How to unlock it
+                                      {t('identity.pmPqHowUnlock')}
                                     </label>
                                     <select
                                       id={`pq-wrap-${ident.id}`}
@@ -1596,13 +1603,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                       }
                                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
                                     >
-                                      <option value="prf">With my passkey (1-tap · Recommended)</option>
-                                      <option value="passphrase">With a passphrase (for older browsers)</option>
+                                      <option value="prf">{t('identity.pmPqOptPrf')}</option>
+                                      <option value="passphrase">{t('identity.pmPqOptPassphrase')}</option>
                                     </select>
                                   </div>
                                   <div>
                                     <label htmlFor={`pq-alg-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                                      Protection strength
+                                      {t('identity.pmPqStrength')}
                                     </label>
                                     <select
                                       id={`pq-alg-${ident.id}`}
@@ -1612,13 +1619,13 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                       }
                                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white"
                                     >
-                                      <option value="ML-DSA-65">Standard · ML-DSA-65 (Recommended)</option>
-                                      <option value="ML-DSA-87">Maximum · ML-DSA-87 (CNSA 2.0)</option>
+                                      <option value="ML-DSA-65">{t('identity.pmPqOpt65')}</option>
+                                      <option value="ML-DSA-87">{t('identity.pmPqOpt87')}</option>
                                     </select>
                                   </div>
                                   <div>
                                     <label htmlFor={`pq-label-${ident.id}`} className="block text-[11px] font-medium text-gray-300">
-                                      Key name (optional)
+                                      {t('identity.pmPqNameOptional')}
                                     </label>
                                     <input
                                       id={`pq-label-${ident.id}`}
@@ -1626,7 +1633,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                       maxLength={80}
                                       value={pqLabel[ident.id] ?? ''}
                                       onChange={(e) => setPqLabel((prev) => ({ ...prev, [ident.id]: e.target.value }))}
-                                      placeholder="e.g. My Laptop Quantum Key"
+                                      placeholder={t('identity.pmPqNamePlaceholder')}
                                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-2.5 py-2 text-xs text-white placeholder-gray-500"
                                     />
                                   </div>
@@ -1641,14 +1648,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     }
                                     className="rounded border-gray-600"
                                   />
-                                  Save an encrypted backup on Virvi so you can sign from other devices (uncheck to keep on this browser only)
+                                  {t('identity.pmPqServerBackup')}
                                 </label>
 
                                 <p className="text-[11px] leading-relaxed text-gray-400">
-                                  <strong>Technical details:</strong> Virvi Proof v2 pairs your passkey with a NIST FIPS 204
-                                  ML-DSA-65 (Level 3) or ML-DSA-87 (CNSA 2.0 Level 5) key. Your 32-byte seed is generated and
-                                  encrypted locally via WebAuthn PRF or PBKDF2-SHA-384 + AES-256-GCM and wiped from memory
-                                  immediately after signing — Virvi only ever sees your public key and optional encrypted backup.
+                                  <strong>{t('identity.pmPqTechLabel')}</strong> {t('identity.pmPqTechBody')}
                                 </p>
                               </div>
                             )}
@@ -1660,12 +1664,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                     {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}
                     <div className="mt-6 border-t border-gray-800 pt-5">
                       <h4 className="text-sm font-semibold text-white">
-                        External Account Bindings ({ident.bindings?.length ?? 0})
+                        {t('identity.pmBindingsTitle', { count: String(ident.bindings?.length ?? 0) })}
                       </h4>
                       <p className="mt-1 text-xs text-gray-400">
-                        Bind an Ethereum wallet (SIWE), domain (DNS TXT or .well-known JSON — anchors your Genesis
-                        Fingerprint out-of-band), GitHub, Discord, or X. External accounts can never hijack or authorize
-                        your Virvi Proof identity.
+                        {t('identity.pmBindingsDesc')}
                       </p>
 
                       {(ident.bindings?.length ?? 0) > 0 && (
@@ -1694,12 +1696,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                   </span>
                                   {b.anchorsGenesisFingerprint && (
                                     <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
-                                      Genesis Anchored
+                                      {t('identity.pmGenesisAnchored')}
                                     </span>
                                   )}
                                   {b.status === 'revoked' && b.archivedAt && (
                                     <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
-                                      Archived (Hidden on Profile)
+                                      {t('identity.pmArchivedBadge')}
                                     </span>
                                   )}
                                 </div>
@@ -1716,7 +1718,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     onClick={() => handleRevokeBinding(ident.id, b.id, b.displayLabel)}
                                     className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
                                   >
-                                    Unbind
+                                    {t('identity.pmUnbind')}
                                   </button>
                                   <button
                                     type="button"
@@ -1733,7 +1735,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     }}
                                     className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
                                   >
-                                    Report Compromised
+                                    {t('identity.pmReportCompromised')}
                                   </button>
                                 </div>
                               )}
@@ -1747,7 +1749,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     }
                                     className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
                                   >
-                                    {b.archivedAt ? 'Show on Profile' : 'Archive'}
+                                    {b.archivedAt ? t('identity.pmShowOnProfile') : t('identity.pmArchive')}
                                   </button>
                                   <button
                                     type="button"
@@ -1764,7 +1766,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     }}
                                     className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
                                   >
-                                    Report Compromised
+                                    {t('identity.pmReportCompromised')}
                                   </button>
                                 </div>
                               )}
@@ -1779,14 +1781,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           className="mt-3 space-y-3 rounded-xl border border-red-800 bg-red-950/30 p-4 text-xs"
                         >
                           <p className="text-red-200">
-                            Publish a signed <strong>Compromised Account Report</strong> for{' '}
-                            <code className="font-mono">{compromiseTarget.label}</code>. Historical association is
-                            preserved, a security incident notice is added to your continuity log, and any future
-                            claim by another identity enters a visible <code>disputed</code> state.
+                            {t('identity.pmCompromiseDesc1')} <strong>{t('identity.pmCompromiseDesc2')}</strong>{' '}
+                            {t('identity.pmCompromiseDesc3')}{' '}
+                            <code className="font-mono">{compromiseTarget.label}</code>
+                            {t('identity.pmCompromiseDesc4')} <code>disputed</code> {t('identity.pmCompromiseDesc5')}
                           </p>
                           <div>
                             <label htmlFor={`comp-note-${ident.id}`} className="block text-gray-300">
-                              Incident Note (publicly visible)
+                              {t('identity.pmIncidentNoteLabel')}
                             </label>
                             <input
                               id={`comp-note-${ident.id}`}
@@ -1794,21 +1796,21 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               maxLength={500}
                               value={compromiseNote}
                               onChange={(e) => setCompromiseNote(e.target.value)}
-                              placeholder="e.g. Wallet private key compromised on Dec 3; do not trust signatures from this address"
+                              placeholder={t('identity.pmIncidentNotePlaceholder')}
                               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white"
                             />
                           </div>
                           {compromiseTarget.kind === 'ethereum' && (
                             <div>
                               <label htmlFor={`comp-reissue-${ident.id}`} className="block text-gray-300">
-                                Optional BEAT Reissue Request ID (attaches this signed report as admin evidence)
+                                {t('identity.pmReissueIdLabel')}
                               </label>
                               <input
                                 id={`comp-reissue-${ident.id}`}
                                 type="text"
                                 value={compromiseReissueId}
                                 onChange={(e) => setCompromiseReissueId(e.target.value)}
-                                placeholder="Optional UUID of your open BEAT reissue request"
+                                placeholder={t('identity.pmReissueIdPlaceholder')}
                                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 font-mono text-xs text-white"
                               />
                             </div>
@@ -1819,14 +1821,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               disabled={isBusy}
                               className="rounded-lg bg-red-600 px-3.5 py-1.5 font-semibold text-white hover:bg-red-500 disabled:opacity-50"
                             >
-                              {isBusy ? 'Verifying key…' : 'Verify Key & Publish Compromised Report'}
+                              {isBusy ? t('identity.pmVerifyingKey') : t('identity.pmVerifyPublishCompromised')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setCompromiseTarget(null)}
                               className="rounded-lg bg-gray-800 px-3.5 py-1.5 text-gray-300 hover:bg-gray-700"
                             >
-                              Cancel
+                              {t('identity.vcCancel')}
                             </button>
                           </div>
                         </form>
@@ -1838,7 +1840,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       >
                         <div>
                           <label htmlFor={`bind-kind-${ident.id}`} className="block text-xs text-gray-300">
-                            Account Type
+                            {t('identity.pmAccountType')}
                           </label>
                           <select
                             id={`bind-kind-${ident.id}`}
@@ -1848,17 +1850,17 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             }
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white"
                           >
-                            <option value="ethereum">Ethereum Wallet (SIWE)</option>
-                            <option value="dns">Domain DNS TXT</option>
-                            <option value="website">Website .well-known</option>
-                            <option value="github">GitHub (Public Gist)</option>
-                            <option value="discord">Discord (Linked OAuth)</option>
-                            <option value="x">X / Twitter Post</option>
+                            <option value="ethereum">{t('identity.pmBindOptEth')}</option>
+                            <option value="dns">{t('identity.pmBindOptDns')}</option>
+                            <option value="website">{t('identity.pmBindOptWebsite')}</option>
+                            <option value="github">{t('identity.pmBindOptGithub')}</option>
+                            <option value="discord">{t('identity.pmBindOptDiscord')}</option>
+                            <option value="x">{t('identity.pmBindOptX')}</option>
                           </select>
                         </div>
                         <div>
                           <label htmlFor={`bind-target-${ident.id}`} className="block text-xs text-gray-300">
-                            Address, Domain, or Username
+                            {t('identity.pmBindTargetLabel')}
                           </label>
                           <input
                             id={`bind-target-${ident.id}`}
@@ -1872,8 +1874,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     (bindKind[ident.id] ?? 'ethereum') === 'website'
                                   ? 'example.com'
                                   : (bindKind[ident.id] ?? 'ethereum') === 'discord'
-                                    ? '(Uses your linked Discord OAuth)'
-                                    : 'username'
+                                    ? t('identity.pmBindTargetDiscordPlaceholder')
+                                    : t('identity.pmBindTargetUserPlaceholder')
                             }
                             className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 font-mono text-xs text-white placeholder-gray-500"
                           />
@@ -1883,7 +1885,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           disabled={isBusy || ((bindKind[ident.id] ?? 'ethereum') === 'discord' && !linkedDiscord)}
                           className="rounded-lg border border-blue-700 bg-blue-950/60 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-900/60 disabled:opacity-50"
                         >
-                          Step-Up &amp; Start Binding
+                          {t('identity.pmStartBindingBtn')}
                         </button>
                       </form>
 
@@ -1891,16 +1893,18 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-900/70 bg-indigo-950/30 px-3.5 py-2.5 text-xs">
                           {linkedDiscord ? (
                             <p className="text-emerald-200">
-                              ✓ Discord linked to your Virvi account as{' '}
+                              {t('identity.pmDiscordConnected1')}{' '}
                               <strong className="font-mono">
                                 {linkedDiscord.username ? `@${linkedDiscord.username}` : linkedDiscord.id}
                               </strong>
-                              . Click <strong>Step-Up &amp; Start Binding</strong> above to bind it to this Virvi Proof identity.
+                              {t('identity.pmDiscordConnected2')}{' '}
+                              <strong>{t('identity.pmDiscordConnected3')}</strong>{' '}
+                              {t('identity.pmDiscordConnected4')}
                             </p>
                           ) : (
                             <>
                               <p className="text-indigo-200">
-                                Connect your Discord account via OAuth first so Virvi can verify ownership, then you&apos;ll return right here to bind it.
+                                {t('identity.pmDiscordNeedOAuth')}
                               </p>
                               {discordOAuthEnabled && (
                                 <button
@@ -1909,7 +1913,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                   onClick={handleLinkDiscordOAuth}
                                   className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                                 >
-                                  {linkingDiscord ? 'Redirecting to Discord…' : 'Link Discord Account via OAuth →'}
+                                  {linkingDiscord ? t('identity.pmDiscordRedirecting') : t('identity.pmDiscordLinkCta')}
                                 </button>
                               )}
                             </>
@@ -1923,10 +1927,10 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       ).length > 0 && (
                         <div className="mt-3 space-y-2 rounded-xl border border-amber-900/60 bg-amber-950/20 p-3.5 text-xs">
                           <p className="font-semibold text-amber-200">
-                            Saved Pending Verifications (no new post or token needed)
+                            {t('identity.pmPendingTitle')}
                           </p>
                           <p className="text-[11px] text-gray-300">
-                            Pick up where you left off after posting on X, creating a GitHub Gist, or publishing a DNS/website record.
+                            {t('identity.pmPendingDesc')}
                           </p>
                           <div className="space-y-2">
                             {(ident.pendingBindings ?? [])
@@ -1940,7 +1944,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     <span className="font-semibold text-white">{bindingKindLabel(pb.kind)}</span>{' '}
                                     <span className="font-mono text-blue-300">{pb.displayLabel}</span>
                                     <span className="ml-2 text-[11px] text-gray-400">
-                                      Expires {new Date(pb.expiresAt).toLocaleDateString()}
+                                      {t('identity.pmPendingExpires', { date: new Date(pb.expiresAt).toLocaleDateString() })}
                                     </span>
                                   </div>
                                   <button
@@ -1958,7 +1962,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     }}
                                     className="rounded-lg bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-500"
                                   >
-                                    Resume &amp; Enter Link
+                                    {t('identity.pmResumeLink')}
                                   </button>
                                 </div>
                               ))}
@@ -1976,8 +1980,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           className="text-xs font-medium text-blue-300 underline underline-offset-2 hover:text-white"
                         >
                           {existingXOpen[ident.id]
-                            ? 'Hide existing X post form'
-                            : 'Already posted your Virvi Proof tweet on X? Paste the link directly →'}
+                            ? t('identity.pmExistingXHide')
+                            : t('identity.pmExistingXShow')}
                         </button>
                         {existingXOpen[ident.id] && (
                           <form
@@ -1985,13 +1989,12 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                             className="mt-2 space-y-2.5 rounded-xl border border-gray-800 bg-gray-950/80 p-3.5 text-xs"
                           >
                             <p className="text-gray-300">
-                              If you already posted a tweet containing a Virvi Proof token generated for{' '}
-                              <code className="text-blue-300">@{ident.handle}</code> within the last 30 days, paste its
-                              URL below — no need to generate a new token or post again.
+                              {t('identity.pmExistingXDesc1')}{' '}
+                              <code className="text-blue-300">@{ident.handle}</code> {t('identity.pmExistingXDesc2')}
                             </p>
                             <div>
                               <label htmlFor={`existing-x-url-${ident.id}`} className="block text-gray-300">
-                                Existing Public X Post URL
+                                {t('identity.pmExistingXLabel')}
                               </label>
                               <input
                                 id={`existing-x-url-${ident.id}`}
@@ -2010,7 +2013,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               disabled={isBusy}
                               className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                             >
-                              {isBusy ? 'Verifying X Post…' : 'Verify & Link Existing X Post'}
+                              {isBusy ? t('identity.pmExistingXVerifying') : t('identity.pmExistingXSubmit')}
                             </button>
                           </form>
                         )}
@@ -2022,7 +2025,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                           className="mt-3 space-y-3 rounded-xl border border-blue-800 bg-blue-950/20 p-4 text-xs"
                         >
                           <p className="font-semibold text-blue-200">
-                            Complete {bindingKindLabel(pendingBind.kind)} verification for{' '}
+                            {t('identity.pmCompleteBindTitle', { kind: bindingKindLabel(pendingBind.kind) })}{' '}
                             <code>{pendingBind.displayLabel}</code>
                           </p>
                           <p className="text-gray-300">{String(pendingBind.instructions.note || '')}</p>
@@ -2037,11 +2040,11 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                 onClick={handleSignSiweInWallet}
                                 className="rounded bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
                               >
-                                Sign SIWE Message with Browser Wallet
+                                {t('identity.pmSignSiweBtn')}
                               </button>
                               <div>
                                 <label htmlFor={`bind-sig-${ident.id}`} className="block text-gray-300">
-                                  Ethereum Signature (0x…)
+                                  {t('identity.pmEthSigLabel')}
                                 </label>
                                 <input
                                   id={`bind-sig-${ident.id}`}
@@ -2073,7 +2076,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               {pendingBind.kind === 'x' && typeof pendingBind.instructions.postTemplate === 'string' ? (
                                 <div className="space-y-2">
                                   <p className="text-[11px] font-medium uppercase tracking-wide text-gray-400">
-                                    Ready-to-Post X Template
+                                    {t('identity.pmXTemplateTitle')}
                                   </p>
                                   <pre className="whitespace-pre-wrap break-words rounded-lg border border-gray-800 bg-gray-950 p-3 font-sans text-xs leading-relaxed text-blue-200">
                                     {pendingBind.instructions.postTemplate}
@@ -2090,7 +2093,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                           rel="noopener noreferrer"
                                           className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-gray-950 hover:bg-gray-200"
                                         >
-                                          Open Pre-Filled Post on X →
+                                          {t('identity.pmOpenPreFilledX')}
                                         </a>
                                       ) : null
                                     })()}
@@ -2105,8 +2108,8 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                       className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
                                     >
                                       {copiedQuick === `x-template-${pendingBind.ceremonyId}`
-                                        ? 'Copied Post Text'
-                                        : 'Copy Post Text'}
+                                        ? t('identity.pmCopiedPostText')
+                                        : t('identity.pmCopyPostText')}
                                     </button>
                                   </div>
                                 </div>
@@ -2126,14 +2129,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                                     className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-700"
                                   >
                                     {copiedQuick === `bind-token-${pendingBind.ceremonyId}`
-                                      ? 'Copied Token'
-                                      : 'Copy Verification Token'}
+                                      ? t('identity.pmCopiedToken')
+                                      : t('identity.pmCopyToken')}
                                   </button>
                                 </div>
                               )}
                               <div>
                                 <label htmlFor={`bind-url-${ident.id}`} className="block text-gray-300">
-                                  {pendingBind.kind === 'github' ? 'Public GitHub Gist URL' : 'Public X Post URL'}
+                                  {pendingBind.kind === 'github' ? t('identity.pmGistUrlLabel') : t('identity.pmXUrlLabel')}
                                 </label>
                                 <input
                                   id={`bind-url-${ident.id}`}
@@ -2158,14 +2161,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                               disabled={isBusy}
                               className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                             >
-                              {isBusy ? 'Verifying…' : 'Verify & Complete Binding'}
+                              {isBusy ? t('identity.pmVerifying') : t('identity.pmCompleteBindingBtn')}
                             </button>
                             <button
                               type="button"
                               onClick={() => setPendingBind(null)}
                               className="rounded-lg bg-gray-800 px-3 py-1.5 text-gray-300 hover:bg-gray-700"
                             >
-                              Cancel
+                              {t('identity.vcCancel')}
                             </button>
                           </div>
                         </form>
@@ -2190,7 +2193,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                     {/* Recent Continuity Events */}
                     <div className="mt-6 border-t border-gray-800 pt-4">
                       <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-                        Recent Continuity Events ({ident.continuityLog.length})
+                        {t('identity.pmRecentEvents', { count: String(ident.continuityLog.length) })}
                       </h4>
                       <ul className="mt-2 space-y-1 text-xs text-gray-400">
                         {ident.continuityLog.slice(-5).reverse().map((ev) => (
@@ -2213,17 +2216,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
             {/* Create New Identity Form */}
             <section className="mt-10 rounded-2xl border border-gray-800 bg-gray-900/60 p-6">
-              <h2 className="text-lg font-semibold text-white">Create a New Virvi Proof Identity</h2>
+              <h2 className="text-lg font-semibold text-white">{t('identity.pmCreateTitle')}</h2>
               <p className="mt-1 text-sm text-gray-400">
-                Pseudonymous identities are supported — legal names are never required. Your browser will prompt you to
-                create a passkey or tap a hardware security key with biometric/PIN verification.
+                {t('identity.pmCreateDesc')}
               </p>
 
               <form onSubmit={handleCreateIdentity} className="mt-5 space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="create-handle" className="block text-xs font-medium text-gray-300">
-                      Unique Handle (ASCII lowercase, 3–32 chars)
+                      {t('identity.pmHandleLabel')}
                     </label>
                     <input
                       id="create-handle"
@@ -2247,16 +2249,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                         }`}
                       >
                         {handleStatus.checking
-                          ? 'Checking availability…'
+                          ? t('identity.pmHandleChecking')
                           : handleStatus.available
-                            ? `Available → virvi.io/proof/${handle.trim().toLowerCase()}`
-                            : handleStatus.reason || 'Unavailable'}
+                            ? t('identity.pmHandleAvailable', { handle: handle.trim().toLowerCase() })
+                            : handleStatus.reason || t('identity.pmHandleUnavailable')}
                       </p>
                     )}
                   </div>
                   <div>
                     <label htmlFor="create-display-name" className="block text-xs font-medium text-gray-300">
-                      Display Name
+                      {t('identity.pmDisplayName')}
                     </label>
                     <input
                       id="create-display-name"
@@ -2273,7 +2275,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
                 <div>
                   <label htmlFor="create-bio" className="block text-xs font-medium text-gray-300">
-                    Optional Biography
+                    {t('identity.pmOptionalBio')}
                   </label>
                   <textarea
                     id="create-bio"
@@ -2281,7 +2283,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                     maxLength={500}
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
-                    placeholder="Builder, creator, or organization context (publicly visible)."
+                    placeholder={t('identity.pmBioPlaceholder')}
                     className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
                   />
                 </div>
@@ -2289,7 +2291,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="create-cred-type" className="block text-xs font-medium text-gray-300">
-                      Genesis Authenticator Type
+                      {t('identity.pmGenesisTypeLabel')}
                     </label>
                     <select
                       id="create-cred-type"
@@ -2297,14 +2299,14 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       onChange={(e) => setCreateAuthPref(e.target.value as AuthenticatorPreference)}
                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white"
                     >
-                      <option value="any">Any Passkey / Security Key (Default)</option>
-                      <option value="security_key">Hardware Security Key (YubiKey / USB / NFC)</option>
-                      <option value="platform">This Device (Touch ID / Face ID / Windows Hello)</option>
+                      <option value="any">{t('identity.pmGenesisOptAny')}</option>
+                      <option value="security_key">{t('identity.pmGenesisOptHw')}</option>
+                      <option value="platform">{t('identity.pmGenesisOptPlatform')}</option>
                     </select>
                   </div>
                   <div>
                     <label htmlFor="create-cred-label" className="block text-xs font-medium text-gray-300">
-                      Initial Signing Key Label
+                      {t('identity.pmInitialKeyLabel')}
                     </label>
                     <input
                       id="create-cred-label"
@@ -2312,7 +2314,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                       maxLength={80}
                       value={credentialLabel}
                       onChange={(e) => setCredentialLabel(e.target.value)}
-                      placeholder="MacBook Touch ID / iPhone Face ID / YubiKey 5C"
+                      placeholder={t('identity.pmInitialKeyPlaceholder')}
                       className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500"
                     />
                   </div>
@@ -2323,7 +2325,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
                   disabled={creating || handleStatus.available === false}
                   className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
                 >
-                  {creating ? 'Registering passkey / security key…' : 'Create Identity & Enroll Genesis Key'}
+                  {creating ? t('identity.pmCreatingBtn') : t('identity.pmCreateSubmitBtn')}
                 </button>
               </form>
             </section>

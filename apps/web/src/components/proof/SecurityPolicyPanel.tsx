@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useI18n } from '@/lib/i18n/context'
 import {
   downloadIdentityExportZip,
   generateAndRegisterOfflineRecoveryKit,
@@ -32,6 +33,7 @@ export default function SecurityPolicyPanel({
   onNotice,
   onReload,
 }: Props) {
+  const { t } = useI18n()
   const policy = identity.policy ?? {
     requireMultiFactorForPolicyChanges: false,
     requireMultiFactorForHighAssurance: false,
@@ -51,7 +53,7 @@ export default function SecurityPolicyPanel({
   const [notifyAlerts, setNotifyAlerts] = useState(policy.notifyOnSecurityEvents)
   const [requirePq, setRequirePq] = useState(Boolean(policy.requirePostQuantumProofs))
 
-  const [kitLabel, setKitLabel] = useState('Offline Paper / Vault Recovery Kit')
+  const [kitLabel, setKitLabel] = useState(() => t('identity.secDefaultKitLabel'))
   const [lastGeneratedKit, setLastGeneratedKit] = useState<OfflineRecoveryKitFile | null>(null)
 
   const [uploadedKitText, setUploadedKitText] = useState('')
@@ -85,10 +87,10 @@ export default function SecurityPolicyPanel({
         notifyOnSecurityEvents: notifyAlerts,
         requirePostQuantumProofs: requirePq,
       })
-      onNotice('Security policy updated and recorded in the SHA-384 continuity log.')
+      onNotice(t('identity.secPolicySaved'))
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to update security policy')
+      onError(err instanceof Error ? err.message : t('identity.secPolicyErr'))
     } finally {
       setBusy(false)
     }
@@ -103,16 +105,14 @@ export default function SecurityPolicyPanel({
       const { kitFile } = await generateAndRegisterOfflineRecoveryKit(
         token,
         identity,
-        kitLabel.trim() || 'Offline Recovery Kit',
+        kitLabel.trim() || t('identity.secFallbackKitLabel'),
       )
       setLastGeneratedKit(kitFile)
       triggerKitDownload(kitFile)
-      onNotice(
-        'Offline Recovery Kit generated locally in your browser and downloaded. Virvi NEVER received your private recovery key — store this file safely offline!',
-      )
+      onNotice(t('identity.secKitGenerated'))
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to generate Offline Recovery Kit')
+      onError(err instanceof Error ? err.message : t('identity.secKitGenErr'))
     } finally {
       setBusy(false)
     }
@@ -123,11 +123,11 @@ export default function SecurityPolicyPanel({
     onError(null)
     onNotice(null)
     try {
-      await revokeRecoveryMethodWithStepUp(token, identity, methodId, 'Revoked by identity controller')
-      onNotice('Offline Recovery Kit revoked and recorded in the continuity log.')
+      await revokeRecoveryMethodWithStepUp(token, identity, methodId, t('identity.secKitRevokeReason'))
+      onNotice(t('identity.secKitRevoked'))
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to revoke Offline Recovery Kit')
+      onError(err instanceof Error ? err.message : t('identity.secKitRevokeErr'))
     } finally {
       setBusy(false)
     }
@@ -136,7 +136,7 @@ export default function SecurityPolicyPanel({
   function handleKitFileUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
-    file.text().then(setUploadedKitText).catch(() => onError('Unable to read recovery kit file'))
+    file.text().then(setUploadedKitText).catch(() => onError(t('identity.secKitReadErr')))
   }
 
   async function handleInitiateRecovery(e: FormEvent) {
@@ -152,17 +152,20 @@ export default function SecurityPolicyPanel({
         !kit.privateKeyJwk ||
         !kit.recoveryMethodId
       ) {
-        throw new Error('File is not a valid virvi-proof-offline-recovery-kit JSON kit')
+        throw new Error(t('identity.secKitInvalid'))
       }
       const res = await initiateTimeDelayedRecoveryWithKit(token, identity.id, kit, recoveryReason)
       setUploadedKitText('')
       setRecoveryReason('')
       onNotice(
-        `Time-delayed recovery initiated (${res.recoveryRequest.holdHours}h security hold until ${new Date(res.recoveryRequest.executableAt).toLocaleString()}). Security alerts were dispatched.`,
+        t('identity.secRecoveryStarted', {
+          hours: String(res.recoveryRequest.holdHours),
+          until: new Date(res.recoveryRequest.executableAt).toLocaleString(),
+        }),
       )
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to initiate recovery')
+      onError(err instanceof Error ? err.message : t('identity.secRecoveryStartErr'))
     } finally {
       setBusy(false)
     }
@@ -177,13 +180,13 @@ export default function SecurityPolicyPanel({
         token,
         identity.id,
         requestId,
-        objectionReason.trim() || 'Frozen by authorized identity controller',
+        objectionReason.trim() || t('identity.secObjectFallback'),
       )
       setObjectionReason('')
-      onNotice('Pending recovery request FROZEN and aborted immediately. Logged to public continuity history.')
+      onNotice(t('identity.secRecoveryFrozen'))
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to freeze recovery request')
+      onError(err instanceof Error ? err.message : t('identity.secRecoveryFreezeErr'))
     } finally {
       setBusy(false)
     }
@@ -199,10 +202,10 @@ export default function SecurityPolicyPanel({
       await publishIncidentNoticeWithStepUp(token, identity.id, incidentTitle.trim(), incidentDesc.trim())
       setIncidentTitle('')
       setIncidentDesc('')
-      onNotice('Signed security incident notice published to your public profile and SHA-384 continuity log.')
+      onNotice(t('identity.secIncidentPublished'))
       await onReload()
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to publish incident notice')
+      onError(err instanceof Error ? err.message : t('identity.secIncidentErr'))
     } finally {
       setBusy(false)
     }
@@ -213,9 +216,9 @@ export default function SecurityPolicyPanel({
     onError(null)
     try {
       await downloadIdentityExportZip(token, identity.id, identity.handle)
-      onNotice('Downloaded self-contained Virvi Proof portability archive (.zip), verifiable offline with @virvixr/proof-verify.')
+      onNotice(t('identity.secExportDownloaded'))
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Unable to download portability archive')
+      onError(err instanceof Error ? err.message : t('identity.secExportErr'))
     } finally {
       setBusy(false)
     }
@@ -228,23 +231,23 @@ export default function SecurityPolicyPanel({
         <section className="rounded-2xl border-2 border-red-600 bg-red-950/50 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold uppercase tracking-wider text-red-200">
-              Active Time-Delayed Recovery Hold ({pendingRecovery.holdHours}h)
+              {t('identity.secHoldTitle', { hours: String(pendingRecovery.holdHours) })}
             </h3>
             <span className="rounded-full border border-red-700 bg-red-900/60 px-2.5 py-0.5 text-[11px] font-semibold text-red-100">
-              Executable after {new Date(pendingRecovery.executableAt).toLocaleString()}
+              {t('identity.secHoldExecutable', { time: new Date(pendingRecovery.executableAt).toLocaleString() })}
             </span>
           </div>
           <p className="mt-2 text-xs text-red-100">
-            Reason: <strong>{pendingRecovery.reason}</strong>. If you did NOT initiate this recovery, freeze and abort it
-            immediately using any existing passkey or hardware security key:
+            {t('identity.secHoldReasonPrefix')} <strong>{pendingRecovery.reason}</strong>
+            {t('identity.secHoldWarning')}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <input
               type="text"
-              aria-label="Reason for freezing pending recovery"
+              aria-label={t('identity.secHoldReasonAria')}
               value={objectionReason}
               onChange={(e) => setObjectionReason(e.target.value)}
-              placeholder="Optional freeze note (e.g. Offline kit was stolen)"
+              placeholder={t('identity.secHoldReasonPlaceholder')}
               className="flex-1 min-w-[220px] rounded-lg border border-red-700 bg-gray-950 px-3 py-1.5 text-xs text-white placeholder-red-300/60"
             />
             <button
@@ -253,7 +256,7 @@ export default function SecurityPolicyPanel({
               onClick={() => handleObjectRecovery(pendingRecovery.id)}
               className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-50"
             >
-              Freeze &amp; Abort Recovery Now
+              {t('identity.secHoldFreezeBtn')}
             </button>
           </div>
         </section>
@@ -263,10 +266,10 @@ export default function SecurityPolicyPanel({
       <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-white">Security Policy &amp; Factor Independence</h3>
+            <h3 className="text-sm font-semibold text-white">{t('identity.secPolicyTitle')}</h3>
             <p className="mt-1 text-xs text-gray-400">
-              Two devices sharing the same synced passkey provider (matching AAGUID) count as <strong>1 factor</strong>,
-              not 2 independent factors.
+              {t('identity.secPolicyDescPrefix')} <strong>{t('identity.secPolicyDescStrong')}</strong>
+              {t('identity.secPolicyDescSuffix')}
             </p>
           </div>
           {factors && (
@@ -277,7 +280,9 @@ export default function SecurityPolicyPanel({
                   : 'border-amber-800 bg-amber-950/60 text-amber-200'
               }`}
             >
-              {factors.independentFactorCount} independent factor{factors.independentFactorCount === 1 ? '' : 's'}
+              {factors.independentFactorCount === 1
+                ? t('identity.secFactorOne', { count: '1' })
+                : t('identity.secFactorMany', { count: String(factors.independentFactorCount) })}
             </span>
           )}
         </div>
@@ -297,7 +302,7 @@ export default function SecurityPolicyPanel({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor={`hold-hours-${identity.id}`} className="block text-xs font-medium text-gray-300">
-                Recovery Security Hold Window (24–168 hours)
+                {t('identity.secHoldWindowLabel')}
               </label>
               <input
                 id={`hold-hours-${identity.id}`}
@@ -318,7 +323,7 @@ export default function SecurityPolicyPanel({
                   onChange={(e) => setMfaPolicy(e.target.checked)}
                   className="rounded border-gray-600"
                 />
-                Require 2 independent signing credentials for policy &amp; recovery changes
+                {t('identity.secMfaPolicy')}
               </label>
               <label className="flex items-center gap-2 text-xs text-gray-200">
                 <input
@@ -328,7 +333,7 @@ export default function SecurityPolicyPanel({
                   onChange={(e) => setMfaHighAssurance(e.target.checked)}
                   className="rounded border-gray-600"
                 />
-                Mark identity as requiring multi-factor high-assurance proofs
+                {t('identity.secMfaHighAssurance')}
               </label>
               <label className="flex items-center gap-2 text-xs text-gray-200">
                 <input
@@ -337,7 +342,7 @@ export default function SecurityPolicyPanel({
                   onChange={(e) => setNotifyAlerts(e.target.checked)}
                   className="rounded border-gray-600"
                 />
-                Send immediate in-app &amp; email security alerts on policy/recovery changes
+                {t('identity.secNotifyAlerts')}
               </label>
               <label className="flex items-center gap-2 text-xs text-purple-200">
                 <input
@@ -347,8 +352,8 @@ export default function SecurityPolicyPanel({
                   onChange={(e) => setRequirePq(e.target.checked)}
                   className="rounded border-purple-600"
                 />
-                Require Post-Quantum (Virvi Proof v2 ML-DSA) for all new Quick Proofs &amp; Live Challenges
-                {!factors?.hasPostQuantumKey && !requirePq ? ' (enroll a PQ key first)' : ''}
+                {t('identity.secRequirePq')}
+                {!factors?.hasPostQuantumKey && !requirePq ? t('identity.secEnrollPqFirst') : ''}
               </label>
             </div>
           </div>
@@ -357,7 +362,7 @@ export default function SecurityPolicyPanel({
             disabled={busy}
             className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
           >
-            Save Security Policy (Requires Fresh UV)
+            {t('identity.secSavePolicy')}
           </button>
         </form>
       </section>
@@ -365,13 +370,13 @@ export default function SecurityPolicyPanel({
       {/* Domain-Independent Offline Recovery Kit */}
       <section className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5">
         <h3 className="text-sm font-semibold text-white">
-          Domain-Independent Offline Recovery Kit (ECDSA P-384 + FIPS 204 ML-DSA-87)
+          {t('identity.secRecoveryTitle')}
         </h3>
         <p className="mt-1 text-xs leading-relaxed text-gray-400">
-          Generated 100% locally in your browser. Virvi stores <strong>only the public key</strong> and binds it to your
-          SHA-384 continuity log. Ordinary email password resets, wallet signatures, or Virvi support tickets can{' '}
-          <strong>never</strong> recover or transfer your identity. Losing all signing credentials{' '}
-          <strong>and</strong> your Offline Recovery Kit permanently ends identity continuity.
+          {t('identity.secRecoveryDesc1')} <strong>{t('identity.secRecoveryDesc2')}</strong>{' '}
+          {t('identity.secRecoveryDesc3')}{' '}
+          <strong>{t('identity.secRecoveryDesc4')}</strong> {t('identity.secRecoveryDesc5')}{' '}
+          <strong>{t('identity.secRecoveryDesc6')}</strong> {t('identity.secRecoveryDesc7')}
         </p>
 
         {recoveryMethods.length > 0 && (
@@ -394,7 +399,7 @@ export default function SecurityPolicyPanel({
                         : 'bg-gray-800 text-gray-400'
                     }`}
                   >
-                    {m.status}
+                    {m.status === 'active' ? t('identity.secStatusActive') : t('identity.secStatusRevoked')}
                   </span>
                   <p className="mt-1 font-mono text-[11px] text-gray-400">
                     SHA-384: {m.shortKeyFingerprint}
@@ -407,7 +412,7 @@ export default function SecurityPolicyPanel({
                     onClick={() => handleRevokeKit(m.id)}
                     className="rounded-lg border border-red-800 px-3 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-950/60 disabled:opacity-50"
                   >
-                    Revoke Kit
+                    {t('identity.secRevokeKit')}
                   </button>
                 )}
               </div>
@@ -418,7 +423,7 @@ export default function SecurityPolicyPanel({
         <form onSubmit={handleGenerateKit} className="mt-4 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
             <label htmlFor={`kit-label-${identity.id}`} className="block text-xs font-medium text-gray-300">
-              Recovery Kit Label
+              {t('identity.secKitLabel')}
             </label>
             <input
               id={`kit-label-${identity.id}`}
@@ -433,19 +438,19 @@ export default function SecurityPolicyPanel({
             disabled={busy}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
-            Generate &amp; Download Offline Recovery Kit
+            {t('identity.secGenerateKit')}
           </button>
         </form>
 
         {lastGeneratedKit && (
           <div className="mt-3 rounded-xl border border-emerald-800 bg-emerald-950/40 p-3 text-xs text-emerald-200">
-            <p className="font-semibold">Offline Recovery Kit downloaded — save it in a fireproof/offline vault.</p>
+            <p className="font-semibold">{t('identity.secKitDownloadedBanner')}</p>
             <button
               type="button"
               onClick={() => triggerKitDownload(lastGeneratedKit)}
               className="mt-2 rounded border border-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-900/50"
             >
-              Download Recovery Kit JSON Again
+              {t('identity.secKitDownloadAgain')}
             </button>
           </div>
         )}
@@ -454,11 +459,11 @@ export default function SecurityPolicyPanel({
         {recoveryMethods.some((m) => m.status === 'active') && !pendingRecovery && (
           <form onSubmit={handleInitiateRecovery} className="mt-5 border-t border-gray-800 pt-4 space-y-3">
             <p className="text-xs font-semibold text-gray-200">
-              Lost Your Passkeys? Initiate Time-Delayed Recovery ({policy.recoveryHoldHours}h Hold)
+              {t('identity.secLostPasskeys', { hours: String(policy.recoveryHoldHours) })}
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <label className="cursor-pointer rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700">
-                Load .json Recovery Kit (Stays Local)
+                {t('identity.secLoadKit')}
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -467,15 +472,15 @@ export default function SecurityPolicyPanel({
                 />
               </label>
               <span className="text-[11px] text-gray-400">
-                {uploadedKitText ? 'Recovery kit loaded locally in memory.' : 'Private key never leaves your browser.'}
+                {uploadedKitText ? t('identity.secKitLoaded') : t('identity.secKitLocalNote')}
               </span>
             </div>
             <input
               type="text"
-              aria-label="Reason for initiating time-delayed recovery"
+              aria-label={t('identity.secRecoveryReasonAria')}
               value={recoveryReason}
               onChange={(e) => setRecoveryReason(e.target.value)}
-              placeholder="Reason (e.g. Lost phone and YubiKey)"
+              placeholder={t('identity.secRecoveryReasonPlaceholder')}
               className="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
             />
             <button
@@ -483,7 +488,7 @@ export default function SecurityPolicyPanel({
               disabled={busy || !uploadedKitText}
               className="rounded-lg border border-amber-700 bg-amber-950/60 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/60 disabled:opacity-50"
             >
-              Sign &amp; Start {policy.recoveryHoldHours}h Recovery Hold
+              {t('identity.secStartRecovery', { hours: String(policy.recoveryHoldHours) })}
             </button>
           </form>
         )}
@@ -492,34 +497,33 @@ export default function SecurityPolicyPanel({
       {/* Signed Incident Notice + Offline Portability Export */}
       <section className="grid gap-4 md:grid-cols-2">
         <form onSubmit={handlePublishIncident} className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-white">Publish Signed Security Incident Notice</h3>
+          <h3 className="text-sm font-semibold text-white">{t('identity.secIncidentTitle')}</h3>
           <p className="text-xs text-gray-400">
-            Warn verifiers about a compromised external account, impersonation attempt, or security event on your public
-            profile.
+            {t('identity.secIncidentDesc')}
           </p>
           <div>
             <label htmlFor={`inc-title-${identity.id}`} className="block text-xs text-gray-300">
-              Incident Headline
+              {t('identity.secIncidentHeadline')}
             </label>
             <input
               id={`inc-title-${identity.id}`}
               type="text"
               value={incidentTitle}
               onChange={(e) => setIncidentTitle(e.target.value)}
-              placeholder="e.g. Discord account compromised — ignore DMs"
+              placeholder={t('identity.secIncidentHeadlinePlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
             />
           </div>
           <div>
             <label htmlFor={`inc-desc-${identity.id}`} className="block text-xs text-gray-300">
-              Details
+              {t('identity.secIncidentDetails')}
             </label>
             <textarea
               id={`inc-desc-${identity.id}`}
               rows={2}
               value={incidentDesc}
               onChange={(e) => setIncidentDesc(e.target.value)}
-              placeholder="Describe what happened and how people should verify you."
+              placeholder={t('identity.secIncidentDetailsPlaceholder')}
               className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-xs text-white placeholder-gray-500"
             />
           </div>
@@ -528,18 +532,16 @@ export default function SecurityPolicyPanel({
             disabled={busy || !incidentTitle.trim() || !incidentDesc.trim()}
             className="rounded-lg border border-amber-700 bg-amber-950/50 px-4 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-900/50 disabled:opacity-50"
           >
-            Publish Incident Notice (Fresh UV)
+            {t('identity.secPublishIncident')}
           </button>
         </form>
 
         <div className="rounded-2xl border border-gray-800 bg-gray-900/60 p-5 flex flex-col justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-white">Identity Portability &amp; Offboarding Export</h3>
+            <h3 className="text-sm font-semibold text-white">{t('identity.secExportTitle')}</h3>
             <p className="mt-1 text-xs leading-relaxed text-gray-400">
-              Download a complete, self-contained <code>.zip</code> archive containing your Public Key Manifest, full
-              SHA-384 continuity log with preserved assertions, external binding history, registered recovery public
-              keys, retained signed proofs, and SHA-384 file checksums — verifiable 100% offline with{' '}
-              <code>@virvixr/proof-verify</code> and zero Virvi API calls.
+              {t('identity.secExportDesc1')} <code>.zip</code> {t('identity.secExportDesc2')}{' '}
+              <code>@virvixr/proof-verify</code> {t('identity.secExportDesc3')}
             </p>
           </div>
           <button
@@ -548,7 +550,7 @@ export default function SecurityPolicyPanel({
             onClick={handleDownloadExport}
             className="mt-4 self-start rounded-lg bg-white px-4 py-2 text-xs font-semibold text-gray-950 hover:bg-gray-200 disabled:opacity-50"
           >
-            Download Portability Archive (.zip)
+            {t('identity.secExportBtn')}
           </button>
         </div>
       </section>

@@ -1,5 +1,7 @@
 'use client'
 
+import { useI18n } from '@/lib/i18n/context'
+
 interface Props {
   displayName: string
   handle: string
@@ -22,6 +24,7 @@ function initialsOf(displayName: string, handle: string): string {
  * and initials monogram fallbacks when no banner or avatar has been set yet).
  */
 export default function ProfileBannerAvatar({ displayName, handle, avatarUrl, bannerUrl, compact = false }: Props) {
+  const { t } = useI18n()
   const bannerHeight = compact ? 'h-28 sm:h-32' : 'h-36 sm:h-48'
   const avatarSize = compact ? 'h-16 w-16 sm:h-20 sm:w-20 text-xl' : 'h-20 w-20 sm:h-24 sm:w-24 text-2xl'
   const avatarOverlap = compact ? '-mt-8 sm:-mt-10' : '-mt-10 sm:-mt-12'
@@ -35,7 +38,7 @@ export default function ProfileBannerAvatar({ displayName, handle, avatarUrl, ba
         {bannerUrl ? (
           <img
             src={bannerUrl}
-            alt={`${displayName} profile banner`}
+            alt={t('identity.bannerAlt', { name: displayName })}
             className="h-full w-full object-cover"
           />
         ) : (
@@ -60,7 +63,7 @@ export default function ProfileBannerAvatar({ displayName, handle, avatarUrl, ba
           {avatarUrl ? (
             <img
               src={avatarUrl}
-              alt={`${displayName} avatar`}
+              alt={t('identity.avatarAlt', { name: displayName })}
               className="h-full w-full object-cover"
             />
           ) : (

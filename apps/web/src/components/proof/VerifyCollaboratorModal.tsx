@@ -12,6 +12,7 @@ import {
   normalizeProofTargetInput,
   type HostVerificationSummary,
 } from '@/lib/proof-host-check'
+import { useI18n } from '@/lib/i18n/context'
 import { useDialog } from '@/lib/use-dialog'
 import VerificationReport from './VerificationReport'
 
@@ -38,12 +39,14 @@ export function VerifyCollaboratorModal({
   onClose,
   contextLabel,
   platform = 'virvi',
-  defaultDescription = 'Confirming live identity before granting host, stage, or space permissions',
+  defaultDescription,
   onVerified,
 }: VerifyCollaboratorModalProps) {
+  const { t } = useI18n()
+  const resolvedDefaultDesc = defaultDescription ?? t('identity.vcDefaultDesc')
   const dialogRef = useDialog(open, onClose)
   const [targetInput, setTargetInput] = useState('')
-  const [note, setNote] = useState(defaultDescription)
+  const [note, setNote] = useState(resolvedDefaultDesc)
   const [requirePq, setRequirePq] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -109,7 +112,7 @@ export function VerifyCollaboratorModal({
     e.preventDefault()
     const target = normalizeProofTargetInput(targetInput)
     if (!target) {
-      setError('Enter the collaborator’s Virvi Proof handle (e.g. alice) or identity URN.')
+      setError(t('identity.vcErrTarget'))
       return
     }
     setSubmitting(true)
@@ -122,13 +125,13 @@ export function VerifyCollaboratorModal({
         purpose: 'host-verification',
         platform,
         recipient: contextLabel,
-        description: note.trim() || defaultDescription,
+        description: note.trim() || resolvedDefaultDesc,
         ttlSeconds: 300,
         requirePostQuantum: requirePq,
       })
       setChallenge(created)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start live challenge')
+      setError(err instanceof Error ? err.message : t('identity.vcErrStart'))
     } finally {
       setSubmitting(false)
     }
@@ -149,7 +152,7 @@ export function VerifyCollaboratorModal({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      setError('Could not copy automatically — select and copy the link below.')
+      setError(t('identity.vcErrCopy'))
     }
   }
 
@@ -169,21 +172,21 @@ export function VerifyCollaboratorModal({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close verification dialog"
+          aria-label={t('identity.vcCloseAria')}
           className="absolute right-4 top-4 rounded px-2 py-1 text-gray-400 hover:bg-gray-800 hover:text-white"
         >
           ✕
         </button>
 
         <p className="text-xs font-semibold uppercase tracking-wider text-blue-300">
-          Virvi Proof Live Verification
+          {t('identity.vcEyebrow')}
         </p>
         <h2 id="verify-collab-title" className="mt-1 text-xl font-bold">
-          Verify Host, VIP, or Collaborator
+          {t('identity.vcTitle')}
         </h2>
         <p className="mt-1 text-xs text-gray-400">
-          Send a single-use cryptographic challenge before granting live stage, stream, or space permissions.
-          Bound context: <span className="text-gray-200">{contextLabel}</span>.
+          {t('identity.vcSubtitle')}{' '}
+          <span className="text-gray-200">{contextLabel}</span>.
         </p>
 
         {error && (
@@ -196,7 +199,7 @@ export function VerifyCollaboratorModal({
           <form onSubmit={handleStart} className="mt-5 space-y-4">
             <div>
               <label htmlFor="vc-target" className="block text-xs font-medium text-gray-300">
-                Virvi Proof Handle, Profile URL, or Identity URN
+                {t('identity.vcTargetLabel')}
               </label>
               <input
                 id="vc-target"
@@ -205,14 +208,14 @@ export function VerifyCollaboratorModal({
                 required
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="e.g. @alice or urn:virvi:identity:…"
+                placeholder={t('identity.vcTargetPlaceholder')}
                 className="mt-1 w-full rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
               />
             </div>
 
             <div>
               <label htmlFor="vc-note" className="block text-xs font-medium text-gray-300">
-                Verification Context Note (shown to signer &amp; bound to signature)
+                {t('identity.vcNoteLabel')}
               </label>
               <input
                 id="vc-note"
@@ -231,7 +234,7 @@ export function VerifyCollaboratorModal({
                 onChange={(e) => setRequirePq(e.target.checked)}
                 className="rounded border-gray-600"
               />
-              Require Post-Quantum Virvi Proof v2 (NIST FIPS 204 ML-DSA)
+              {t('identity.vcRequirePq')}
             </label>
 
             <div className="flex flex-wrap justify-end gap-2 pt-2">
@@ -240,14 +243,14 @@ export function VerifyCollaboratorModal({
                 onClick={onClose}
                 className="rounded-lg border border-gray-700 px-4 py-2 text-xs font-medium text-gray-300 hover:bg-gray-800"
               >
-                Cancel
+                {t('identity.vcCancel')}
               </button>
               <button
                 type="submit"
                 disabled={submitting}
                 className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-50"
               >
-                {submitting ? 'Creating challenge…' : 'Start Live Challenge'}
+                {submitting ? t('identity.vcCreating') : t('identity.vcStart')}
               </button>
             </div>
           </form>
@@ -260,7 +263,7 @@ export function VerifyCollaboratorModal({
                     {challenge.target.displayName} (@{challenge.target.handle})
                   </span>
                   <div className="font-mono text-[11px] text-gray-400">
-                    Genesis: {challenge.target.shortGenesisFingerprint}
+                    {t('identity.vcGenesis', { fp: challenge.target.shortGenesisFingerprint })}
                   </div>
                 </div>
                 <span
@@ -273,18 +276,18 @@ export function VerifyCollaboratorModal({
                   }`}
                 >
                   {challenge.status === 'pending'
-                    ? 'WAITING FOR SIGNATURE…'
+                    ? t('identity.vcStatusPending')
                     : challenge.status === 'fulfilled'
-                      ? 'SIGNED'
-                      : 'EXPIRED'}
+                      ? t('identity.vcStatusSigned')
+                      : t('identity.vcStatusExpired')}
                 </span>
               </div>
 
               {challenge.challengeUrl && challenge.status === 'pending' && (
                 <div className="pt-2 space-y-2">
                   <p className="text-gray-300">
-                    Send this single-use challenge link to <strong>@{challenge.target.handle}</strong> (expires{' '}
-                    {new Date(challenge.expiresAt).toLocaleTimeString()}):
+                    {t('identity.vcSendLinkPrefix')} <strong>@{challenge.target.handle}</strong>{' '}
+                    {t('identity.vcSendLinkExpires', { time: new Date(challenge.expiresAt).toLocaleTimeString() })}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <code className="flex-1 break-all rounded-lg border border-gray-800 bg-gray-950 px-3 py-2 font-mono text-[11px] text-blue-200">
@@ -295,7 +298,7 @@ export function VerifyCollaboratorModal({
                       onClick={copyLink}
                       className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500"
                     >
-                      {copied ? 'Copied!' : 'Copy link'}
+                      {copied ? t('identity.vcCopied') : t('identity.vcCopyLink')}
                     </button>
                   </div>
                 </div>
@@ -321,14 +324,14 @@ export function VerifyCollaboratorModal({
                 onClick={reset}
                 className="rounded-lg border border-gray-700 px-3 py-2 text-xs text-gray-300 hover:bg-gray-800"
               >
-                Verify someone else
+                {t('identity.vcVerifyAnother')}
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded-lg bg-gray-800 px-4 py-2 text-xs font-semibold text-white hover:bg-gray-700"
               >
-                Done
+                {t('identity.vcDone')}
               </button>
             </div>
           </div>

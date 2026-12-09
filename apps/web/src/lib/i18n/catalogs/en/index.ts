@@ -4,6 +4,7 @@ import { DASHBOARD_ANALYTICS_EN_MESSAGES } from './dashboard-analytics'
 import { DASHBOARD_ASSISTANT_EN_MESSAGES } from './dashboard-assistant'
 import { DASHBOARD_BEATS_EN_MESSAGES } from './dashboard-beats'
 import { DASHBOARD_EVENTS_EN_MESSAGES } from './dashboard-events'
+import { DASHBOARD_IDENTITY_EN_MESSAGES } from './dashboard-identity'
 import { DASHBOARD_LIBRARY_EN_MESSAGES } from './dashboard-library'
 import { DASHBOARD_REWARDS_EN_MESSAGES } from './dashboard-rewards'
 import { DASHBOARD_SPACES_EN_MESSAGES } from './dashboard-spaces'
@@ -44,6 +45,7 @@ export const EXTENDED_EN_MESSAGES = {
   ...DASHBOARD_STUDIO_TOOLS_EN_MESSAGES,
   ...DASHBOARD_REWARDS_EN_MESSAGES,
   ...DASHBOARD_BEATS_EN_MESSAGES,
+  ...DASHBOARD_IDENTITY_EN_MESSAGES,
 } as const
 
 export type ExtendedMessageKey = keyof typeof EXTENDED_EN_MESSAGES
