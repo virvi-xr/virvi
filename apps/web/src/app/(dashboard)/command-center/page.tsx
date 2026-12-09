@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { eventLiveHref, initialEventId, isOngoing, isStartingSoon, liveConsoleBannerEvent } from '@/lib/command-center'
 import { ArrowUpRightIcon, CalendarIcon } from '@/components/icons'
 import { Badge, EmptyState, PageHeader, Skeleton } from '@/components/ui'
@@ -24,6 +25,7 @@ export default function CommandCenterRedirectPage() {
 
 function CommandCenterPicker() {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const router = useRouter()
   const linkedEventId = useSearchParams().get('event')
@@ -58,22 +60,22 @@ function CommandCenterPicker() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Events', href: '/events' }, 'Live Console']}
-        title="Live Console"
-        subtitle="Command Center now lives inside each Event. Pick an event below to open its multi-world Live Console."
+        crumbs={[t('eventsPage.crumbWorkspace'), { label: t('eventsPage.crumbEvents'), href: '/events' }, t('cmdCenter.title')]}
+        title={t('cmdCenter.title')}
+        subtitle={t('cmdCenter.subtitle')}
       />
 
       {events.length === 0 ? (
         <EmptyState
           icon={<CalendarIcon size={40} />}
-          title="No events yet"
-          body="Create an event and link your spaces to broadcast notices, switch presets, and monitor live visitors across worlds."
+          title={t('cmdCenter.emptyTitle')}
+          body={t('cmdCenter.emptyBody')}
           action={
             <Link
               href="/events?create=1"
               className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
             >
-              Create Event
+              {t('cmdCenter.createEvent')}
             </Link>
           }
         />
@@ -87,8 +89,8 @@ function CommandCenterPicker() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <p className="truncate text-sm font-medium text-white">{evt.name}</p>
-                    {live && <Badge tone="success">Live now</Badge>}
-                    {!live && soon && <Badge tone="warning">Starting soon</Badge>}
+                    {live && <Badge tone="success">{t('cmdCenter.liveNow')}</Badge>}
+                    {!live && soon && <Badge tone="warning">{t('cmdCenter.startingSoon')}</Badge>}
                   </div>
                   {evt.startTime && (
                     <p className="mt-0.5 text-xs text-gray-400">
@@ -100,7 +102,7 @@ function CommandCenterPicker() {
                   href={eventLiveHref(evt.id)}
                   className="inline-flex items-center gap-1.5 rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-gray-700"
                 >
-                  Open Live Console <ArrowUpRightIcon size={13} />
+                  {t('cmdCenter.openLiveConsole')} <ArrowUpRightIcon size={13} />
                 </Link>
               </li>
             )

@@ -1,6 +1,7 @@
 import { AUTH_EN_MESSAGES } from './auth'
 import { COMMUNITY_PUBLIC_EN_MESSAGES } from './community-public'
 import { DASHBOARD_EVENTS_EN_MESSAGES } from './dashboard-events'
+import { DASHBOARD_SPACES_EN_MESSAGES } from './dashboard-spaces'
 import { DASHBOARD_STREAMING_EN_MESSAGES } from './dashboard-streaming'
 import { EVENTS_BEATS_CITIES_EN_MESSAGES } from './events-beats-cities'
 import { NOTIFICATIONS_EN_MESSAGES } from './notifications'
@@ -20,6 +21,7 @@ export const EXTENDED_EN_MESSAGES = {
   ...TRUST_PROOF_PROFILE_EN_MESSAGES,
   ...DASHBOARD_STREAMING_EN_MESSAGES,
   ...DASHBOARD_EVENTS_EN_MESSAGES,
+  ...DASHBOARD_SPACES_EN_MESSAGES,
 } as const
 
 export type ExtendedMessageKey = keyof typeof EXTENDED_EN_MESSAGES

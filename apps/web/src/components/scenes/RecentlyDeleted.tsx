@@ -3,6 +3,7 @@
 // "Delete forever now" (type the name), and its removals still to finish.
 import { useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { nameMatches, purgeDateText, RESTORE_NOTE, restoredNote, unfinished, type DeletedScene, type Removal } from '@/lib/scene-delete'
 import { RemovalList } from './DeleteSceneDialog'
@@ -16,6 +17,7 @@ function DeletedRow({ scene, first, onRestored, onPurged, onRemoval }: {
   onPurged: () => void
   onRemoval: (r: Removal) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState<null | 'restore' | 'purge'>(null)
   const [purging, setPurging] = useState(false)
@@ -56,27 +58,27 @@ function DeletedRow({ scene, first, onRestored, onPurged, onRemoval }: {
           <p className="truncate font-medium">{scene.name}</p>
           <p className="text-xs text-gray-500">
             {purgeDateText(scene.purgeAt)}
-            {scene.orgDeleted ? ' · Its organization was deleted: restoring makes it your own scene' : scene.orgName ? ` · ${scene.orgName}` : ''}
+            {scene.orgDeleted ? t('sceneDel.orgDeletedNote') : scene.orgName ? ` · ${scene.orgName}` : ''}
           </p>
         </div>
-        <button type="button" onClick={restore} disabled={!!busy} title={RESTORE_NOTE} className={smallButton}>{busy === 'restore' ? 'Restoring…' : 'Restore'}</button>
-        <button type="button" onClick={() => setPurging((p) => !p)} disabled={!!busy} className="rounded-md px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50">Delete forever now</button>
+        <button type="button" onClick={restore} disabled={!!busy} title={RESTORE_NOTE} className={smallButton}>{busy === 'restore' ? t('sceneDel.restoring') : t('sceneDel.restore')}</button>
+        <button type="button" onClick={() => setPurging((p) => !p)} disabled={!!busy} className="rounded-md px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50">{t('sceneDel.deleteForeverNow')}</button>
       </div>
       {purging && (
         <form onSubmit={purge} className="mt-3 flex flex-wrap items-center gap-2 text-sm">
           <label className="flex-1">
-            <span className="mb-1 block text-xs text-gray-400">Type <strong className="text-white">{scene.name}</strong> to delete it for good. This can&apos;t be undone.</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('sceneDel.typeToDeleteBefore')}<strong className="text-white">{scene.name}</strong>{t('sceneDel.typePurgeAfter')}</span>
             <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" spellCheck={false}
               className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 text-sm outline-none focus:border-red-400" />
           </label>
           <button type="submit" disabled={!!busy || !nameMatches(typed, scene.name)} className="self-end rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50">
-            {busy === 'purge' ? 'Deleting…' : 'Delete forever'}
+            {busy === 'purge' ? t('sceneDel.deleting') : t('sceneDel.deleteForeverBtn')}
           </button>
         </form>
       )}
       {todo.length > 0 && (
         <div className="mt-3">
-          <p className="mb-2 text-xs text-gray-400">Still to finish from the delete:</p>
+          <p className="mb-2 text-xs text-gray-400">{t('sceneDel.stillToFinish')}</p>
           <RemovalList sceneId={scene.id} removals={todo} onChange={onRemoval} />
         </div>
       )}
@@ -91,11 +93,12 @@ export function RecentlyDeleted({ scenes, onRestored, onPurged, onRemoval }: {
   onPurged: (id: string) => void
   onRemoval: (sceneId: string, r: Removal) => void
 }) {
+  const { t } = useI18n()
   if (!scenes.length) return null
   return (
     <section className="mt-10" aria-labelledby="recently-deleted">
-      <h2 id="recently-deleted" className="mb-1 text-lg font-semibold">Recently deleted</h2>
-      <p className="mb-3 text-sm text-gray-400">Deleted scenes are kept for 30 days, then removed for good. {RESTORE_NOTE}</p>
+      <h2 id="recently-deleted" className="mb-1 text-lg font-semibold">{t('sceneDel.recentlyDeletedTitle')}</h2>
+      <p className="mb-3 text-sm text-gray-400">{t('sceneDel.recentlyDeletedDesc')}{RESTORE_NOTE}</p>
       <ul className="overflow-hidden rounded-lg border border-gray-800 bg-gray-900">
         {scenes.map((s, i) => (
           <DeletedRow key={s.id} scene={s} first={i === 0}

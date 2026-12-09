@@ -6,6 +6,7 @@ import { safeHttpUrl } from '@/lib/safe-url'
 import { appVersionNote, destroyWorldPrompt, hyperfyErrorMessage, lastSeenLabel, noSlotsLine, removeWorldPrompt, setupSteps, shortDate, slotLine, worldStatusLabel } from '@/lib/hyperfy'
 import type { HyperfyWorldSummary } from '@virvixr/shared'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import Link from 'next/link'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, Suspense } from 'react'
@@ -39,6 +40,7 @@ type Shown =
 
 function HyperfyWorlds({ sceneId }: { sceneId: string }) {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const [worlds, setWorlds] = useState<HyperfyWorldSummary[]>([])
   const [slots, setSlots] = useState<{ used: number; limit: number; hostingAvailable: boolean } | null>(null)
@@ -122,7 +124,7 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
     e.preventDefault()
     if (!hostedName.trim()) return
     if (hostedEnd && new Date(endOfDayUtc(hostedEnd)).getTime() <= Date.now()) {
-      setError('Pick an end date in the future.')
+      setError(t('syncHyperfy.errFutureDate'))
       return
     }
     return run(async () => {
@@ -149,7 +151,7 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
       const { world, key } = await api.rotateHyperfyWorldKey(w.id)
       replaceWorld(world)
       if (hosted) {
-        setNotice(`"${world.name}" restarted with a new key.`)
+        setNotice(t('syncHyperfy.restartedNotice', { name: world.name }))
       } else {
         setShown({ kind: 'key', worldName: world.name, key })
         setCopied(false)
@@ -173,7 +175,7 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
   const saveEndDate = (w: HyperfyWorldSummary, day: string | null) => {
     if (day && new Date(endOfDayUtc(day)).getTime() <= Date.now()) {
-      setError('Pick an end date in the future.')
+      setError(t('syncHyperfy.errFutureDate'))
       return
     }
     return run(async () => {
@@ -217,16 +219,16 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
       : <span>{address}</span>
   }
   const rotatePrompt = (w: HyperfyWorldSummary) => w.kind === 'hosted'
-    ? `Make a new key for "${w.name}"? The world restarts to pick it up.`
-    : `Make a new key for "${w.name}"? The old key stops working right away.`
+    ? t('syncHyperfy.rotateHostedPrompt', { name: w.name })
+    : t('syncHyperfy.rotateSelfPrompt', { name: w.name })
   const actionClass = 'text-blue-400 hover:text-blue-300 disabled:opacity-50'
   const dangerClass = 'text-red-400 hover:text-red-300 disabled:opacity-50'
 
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold">Your Hyperfy worlds</h2>
-        <p className="text-sm text-gray-500">Have Virvi host a world for this scene, or connect one you run yourself. Either way it follows your edits.</p>
+        <h2 className="text-lg font-semibold">{t('syncHyperfy.title')}</h2>
+        <p className="text-sm text-gray-500">{t('syncHyperfy.subtitle')}</p>
       </div>
 
       {error && <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{error}</p>}
@@ -234,38 +236,38 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
       {shown?.kind === 'key' && (
         <div className="space-y-3 rounded-lg border border-blue-500/40 bg-gray-900 p-5">
-          <p className="text-sm font-medium text-blue-400">World key for {shown.worldName}</p>
+          <p className="text-sm font-medium text-blue-400">{t('syncHyperfy.worldKeyFor', { name: shown.worldName })}</p>
           <div className="flex items-center gap-2">
             <code className="min-w-0 flex-1 break-all rounded-md bg-gray-800 px-3 py-2 text-sm text-white">{shown.key}</code>
-            <button onClick={() => copy(shown.key)} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-blue-400 hover:bg-gray-700">{copied ? 'Copied' : 'Copy'}</button>
+            <button onClick={() => copy(shown.key)} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-blue-400 hover:bg-gray-700">{copied ? t('syncHyperfy.copied') : t('syncHyperfy.copy')}</button>
           </div>
-          <p className="text-sm text-yellow-400">You won&apos;t see this key again.</p>
-          <a href={`${API_URL}/api/hyperfy/app.hyp`} className="inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Download Virvi app (.hyp)</a>
+          <p className="text-sm text-yellow-400">{t('syncHyperfy.wontSeeAgain')}</p>
+          <a href={`${API_URL}/api/hyperfy/app.hyp`} className="inline-block rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">{t('syncHyperfy.downloadApp')}</a>
           <ol className="list-decimal space-y-1 pl-5 text-sm text-gray-300">
             {setupSteps(API_URL).map((step) => <li key={step}>{step}</li>)}
           </ol>
-          <button onClick={() => setShown(null)} className="text-sm text-gray-400 hover:text-white">Done</button>
+          <button onClick={() => setShown(null)} className="text-sm text-gray-400 hover:text-white">{t('syncHyperfy.done')}</button>
         </div>
       )}
 
       {shown?.kind === 'created' && (
         <div className="space-y-3 rounded-lg border border-blue-500/40 bg-gray-900 p-5">
-          <p className="text-sm font-medium text-blue-400">{shown.worldName} is being set up</p>
-          <p className="text-sm text-gray-300">Type <code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {shown.adminCode}</code> in the world&apos;s chat to build.</p>
+          <p className="text-sm font-medium text-blue-400">{t('syncHyperfy.settingUp', { name: shown.worldName })}</p>
+          <p className="text-sm text-gray-300">{t('syncHyperfy.adminChatBefore')}<code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {shown.adminCode}</code>{t('syncHyperfy.adminChatAfter')}</p>
           <div>
-            <button onClick={() => copy(shown.adminCode)} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-blue-400 hover:bg-gray-700">{copied ? 'Copied' : 'Copy admin code'}</button>
+            <button onClick={() => copy(shown.adminCode)} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-blue-400 hover:bg-gray-700">{copied ? t('syncHyperfy.copied') : t('syncHyperfy.copyAdminCode')}</button>
           </div>
-          {shown.address && <p className="text-sm text-gray-300">Address: {link(shown.address)}</p>}
-          <p className="text-sm text-gray-400">Setup takes about 2 to 3 minutes. The world shows as Live below when it&apos;s ready.</p>
-          <p className="text-sm text-yellow-400">Save the admin code now. You can show it again later from the world&apos;s row.</p>
-          <button onClick={() => setShown(null)} className="text-sm text-gray-400 hover:text-white">Done</button>
+          {shown.address && <p className="text-sm text-gray-300">{t('syncHyperfy.addressLabel')} {link(shown.address)}</p>}
+          <p className="text-sm text-gray-400">{t('syncHyperfy.setupDuration')}</p>
+          <p className="text-sm text-yellow-400">{t('syncHyperfy.saveAdminCode')}</p>
+          <button onClick={() => setShown(null)} className="text-sm text-gray-400 hover:text-white">{t('syncHyperfy.done')}</button>
         </div>
       )}
 
       {loading ? (
         <Skeleton rows={2} className="h-12" />
       ) : worlds.length === 0 ? (
-        !error && <p className="rounded-lg border border-gray-800 bg-gray-900 py-6 text-center text-sm text-gray-500">No worlds connected to this scene yet.</p>
+        !error && <p className="rounded-lg border border-gray-800 bg-gray-900 py-6 text-center text-sm text-gray-500">{t('syncHyperfy.empty')}</p>
       ) : (
         <div className="space-y-2">
           {worlds.map((w) => w.kind === 'hosted' ? (
@@ -276,26 +278,26 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
                   {w.address && <p className="truncate text-sm">{link(w.address)}</p>}
                   <p className="text-xs text-gray-500">
                     {worldStatusLabel(w, now)}
-                    {w.status !== 'ended' && w.endsAt && ` · Ends ${shortDate(w.endsAt)}`}
+                    {w.status !== 'ended' && w.endsAt && t('syncHyperfy.endsPrefix', { date: shortDate(w.endsAt) })}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-3 text-sm">
                   {w.status !== 'ended' && w.status !== 'failed' && (
-                    <button disabled={busy} onClick={() => setEditing({ id: w.id, day: w.endsAt ? w.endsAt.slice(0, 10) : '' })} className={actionClass}>Edit end date</button>
+                    <button disabled={busy} onClick={() => setEditing({ id: w.id, day: w.endsAt ? w.endsAt.slice(0, 10) : '' })} className={actionClass}>{t('syncHyperfy.editEndDate')}</button>
                   )}
                   {w.status !== 'ended' && w.status !== 'failed' && w.endsAt && (
-                    <button disabled={busy} onClick={() => saveEndDate(w, null)} className={actionClass}>Make permanent</button>
+                    <button disabled={busy} onClick={() => saveEndDate(w, null)} className={actionClass}>{t('syncHyperfy.makePermanent')}</button>
                   )}
-                  {w.status === 'ended' && <button disabled={busy} onClick={() => restore(w)} className={actionClass}>Restore</button>}
-                  {w.status === 'running' && <button disabled={busy} onClick={() => showAdminCode(w)} className={actionClass}>Show admin code</button>}
-                  {w.status === 'running' && <ConfirmAction disabled={busy} danger={false} confirmLabel="New key" prompt={rotatePrompt(w)} onConfirm={() => rotate(w)} className={actionClass}>New key</ConfirmAction>}
-                  <ConfirmAction disabled={busy} confirmLabel="Destroy" prompt={destroyWorldPrompt(w.name)} onConfirm={() => remove(w)} className={dangerClass}>Destroy</ConfirmAction>
+                  {w.status === 'ended' && <button disabled={busy} onClick={() => restore(w)} className={actionClass}>{t('syncHyperfy.restore')}</button>}
+                  {w.status === 'running' && <button disabled={busy} onClick={() => showAdminCode(w)} className={actionClass}>{t('syncHyperfy.showAdminCode')}</button>}
+                  {w.status === 'running' && <ConfirmAction disabled={busy} danger={false} confirmLabel={t('syncHyperfy.newKey')} prompt={rotatePrompt(w)} onConfirm={() => rotate(w)} className={actionClass}>{t('syncHyperfy.newKey')}</ConfirmAction>}
+                  <ConfirmAction disabled={busy} confirmLabel={t('syncHyperfy.destroy')} prompt={destroyWorldPrompt(w.name)} onConfirm={() => remove(w)} className={dangerClass}>{t('syncHyperfy.destroy')}</ConfirmAction>
                 </div>
               </div>
               {editing?.id === w.id && (
                 <div className="flex flex-wrap items-end gap-3">
                   <div>
-                    <label className="mb-1 block text-xs text-gray-400" htmlFor={`end-${w.id}`}>Ends on</label>
+                    <label className="mb-1 block text-xs text-gray-400" htmlFor={`end-${w.id}`}>{t('syncHyperfy.endsOn')}</label>
                     <input
                       id={`end-${w.id}`}
                       type="date"
@@ -304,14 +306,14 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
                       className="rounded-md bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
                     />
                   </div>
-                  <button disabled={busy || !editing.day} onClick={() => saveEndDate(w, editing.day)} className="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">Save</button>
-                  <button onClick={() => setEditing(null)} className="text-sm text-gray-400 hover:text-white">Cancel</button>
+                  <button disabled={busy || !editing.day} onClick={() => saveEndDate(w, editing.day)} className="rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('syncHyperfy.save')}</button>
+                  <button onClick={() => setEditing(null)} className="text-sm text-gray-400 hover:text-white">{t('common.cancel')}</button>
                 </div>
               )}
               {revealed?.id === w.id && (
                 <div className="flex flex-wrap items-center gap-2 text-sm text-gray-300">
-                  <span>Type <code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {revealed.code}</code> in the world&apos;s chat to build.</span>
-                  <button onClick={() => setRevealed(null)} className="text-gray-400 hover:text-white">Hide</button>
+                  <span>{t('syncHyperfy.adminChatBefore')}<code className="rounded bg-gray-800 px-1.5 py-0.5 text-white">/admin {revealed.code}</code>{t('syncHyperfy.adminChatAfter')}</span>
+                  <button onClick={() => setRevealed(null)} className="text-gray-400 hover:text-white">{t('syncHyperfy.hide')}</button>
                 </div>
               )}
             </div>
@@ -319,20 +321,20 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
             <div key={w.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
               <div className="min-w-0">
                 <p className="truncate font-medium">{w.name}</p>
-                <p className="text-xs text-gray-500">Key {w.keyPrefix}… · {lastSeenLabel(w.lastSeenAt, now)}{appVersionNote(w.app).current && ` · ${appVersionNote(w.app).current}`}</p>
+                <p className="text-xs text-gray-500">{t('syncHyperfy.keyPrefix', { prefix: w.keyPrefix })} · {lastSeenLabel(w.lastSeenAt, now)}{appVersionNote(w.app).current && ` · ${appVersionNote(w.app).current}`}</p>
                 {appVersionNote(w.app).behind && (
                   <p className="mt-1 text-xs text-amber-300">
                     {appVersionNote(w.app).behind}{' '}
                     {appMissingNote(w.app) && <>{appMissingNote(w.app)}{' '}</>}
-                    <a href={`${API_URL}/api/hyperfy/app.hyp`} className="text-blue-400 underline hover:text-blue-300">Download Virvi app (.hyp)</a>
+                    <a href={`${API_URL}/api/hyperfy/app.hyp`} className="text-blue-400 underline hover:text-blue-300">{t('syncHyperfy.downloadApp')}</a>
                     {' · '}
-                    <a href={HYPERFY_CHANGELOG_URL} target="_blank" rel="noreferrer" className="text-blue-400 underline hover:text-blue-300">See what changed</a>
+                    <a href={HYPERFY_CHANGELOG_URL} target="_blank" rel="noreferrer" className="text-blue-400 underline hover:text-blue-300">{t('syncHyperfy.seeWhatChanged')}</a>
                   </p>
                 )}
               </div>
               <div className="flex gap-3 text-sm">
-                <ConfirmAction disabled={busy} danger={false} confirmLabel="New key" prompt={rotatePrompt(w)} onConfirm={() => rotate(w)} className={actionClass}>New key</ConfirmAction>
-                <ConfirmAction disabled={busy} confirmLabel="Remove" prompt={removeWorldPrompt(w.name)} onConfirm={() => remove(w)} className={dangerClass}>Remove</ConfirmAction>
+                <ConfirmAction disabled={busy} danger={false} confirmLabel={t('syncHyperfy.newKey')} prompt={rotatePrompt(w)} onConfirm={() => rotate(w)} className={actionClass}>{t('syncHyperfy.newKey')}</ConfirmAction>
+                <ConfirmAction disabled={busy} confirmLabel={t('syncHyperfy.remove')} prompt={removeWorldPrompt(w.name)} onConfirm={() => remove(w)} className={dangerClass}>{t('syncHyperfy.remove')}</ConfirmAction>
               </div>
             </div>
           ))}
@@ -341,28 +343,28 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
       {slots?.hostingAvailable && (
         <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
-          <p className="text-sm font-medium">Create a hosted world</p>
+          <p className="text-sm font-medium">{t('syncHyperfy.createHostedTitle')}</p>
           {slotLine(slots.used, slots.limit) && <p className="text-xs text-gray-400">{slotLine(slots.used, slots.limit)}</p>}
           {noSlotsLeft ? (
             <p className="text-sm text-gray-300">
               {noSlotsLine(slots.limit)}{' '}
-              <Link href="/settings" className="text-blue-400 hover:text-blue-300">See plans</Link>
+              <Link href="/settings" className="text-blue-400 hover:text-blue-300">{t('syncHyperfy.seePlans')}</Link>
             </p>
           ) : (
             <form onSubmit={createHosted} className="flex flex-wrap items-end gap-3">
               <div className="min-w-[12rem] flex-1">
-                <label className="mb-1 block text-xs text-gray-400" htmlFor="hosted-name">World name</label>
+                <label className="mb-1 block text-xs text-gray-400" htmlFor="hosted-name">{t('syncHyperfy.worldNameLabel')}</label>
                 <input
                   id="hosted-name"
                   value={hostedName}
                   onChange={(e) => setHostedName(e.target.value)}
                   maxLength={100}
-                  placeholder="My hosted world"
+                  placeholder={t('syncHyperfy.hostedPlaceholder')}
                   className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-gray-400" htmlFor="hosted-end">Ends on (optional)</label>
+                <label className="mb-1 block text-xs text-gray-400" htmlFor="hosted-end">{t('syncHyperfy.endsOnOpt')}</label>
                 <input
                   id="hosted-end"
                   type="date"
@@ -371,7 +373,7 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
                   className="rounded-md bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
                 />
               </div>
-              <button type="submit" disabled={busy || !hostedName.trim()} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">Create world</button>
+              <button type="submit" disabled={busy || !hostedName.trim()} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('syncHyperfy.createWorldBtn')}</button>
             </form>
           )}
         </div>
@@ -379,16 +381,16 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
       <form onSubmit={connect} className="flex flex-wrap items-end gap-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
         <div className="min-w-[12rem] flex-1">
-          <label className="block text-xs text-gray-400 mb-1">Connect a world you run yourself</label>
-          <input aria-label="Connect a world you run yourself"
+          <label className="block text-xs text-gray-400 mb-1">{t('syncHyperfy.connectSelfLabel')}</label>
+          <input aria-label={t('syncHyperfy.connectSelfLabel')}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={100}
-            placeholder="My Hyperfy world"
+            placeholder={t('syncHyperfy.connectSelfPlaceholder')}
             className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
           />
         </div>
-        <button type="submit" disabled={busy || !name.trim()} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">Connect a world</button>
+        <button type="submit" disabled={busy || !name.trim()} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('syncHyperfy.connectWorldBtn')}</button>
       </form>
     </div>
   )
@@ -407,6 +409,7 @@ interface WorldsState {
 
 function DeployContent() {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -533,20 +536,20 @@ function DeployContent() {
   return (
     <div className="mx-auto max-w-7xl space-y-8">
       <PageHeader
-        crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Sync & Worlds']}
-        title="Sync"
-        subtitle="Publish your scenes to their worlds."
+        crumbs={[t('eventsPage.crumbWorkspace'), { label: t('arApps.crumbSpaces'), href: '/scenes' }, t('syncPage.crumbSync')]}
+        title={t('syncPage.title')}
+        subtitle={t('syncPage.subtitle')}
       />
 
       {/* Scene Selector */}
       <div>
-        <label className="block text-xs text-gray-400 mb-1">Select Scene</label>
-        <select aria-label="Select Scene"
+        <label className="block text-xs text-gray-400 mb-1">{t('syncPage.selectSceneLabel')}</label>
+        <select aria-label={t('syncPage.selectSceneLabel')}
           value={selectedSceneId}
           onChange={(e) => handleSceneChange(e.target.value)}
           className="w-full max-w-md rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
         >
-          <option value="">-- Choose a scene --</option>
+          <option value="">{t('syncPage.chooseSceneOpt')}</option>
           {scenes.map((scene) => (
             <option key={scene.id} value={scene.id}>{scene.name}</option>
           ))}
@@ -555,8 +558,8 @@ function DeployContent() {
 
       {!selectedSceneId && (
         <div className="text-center py-12">
-          <p className="text-gray-500 mb-2">Select a scene to see where it&apos;s deployed.</p>
-          <p className="text-sm text-gray-500">Scenes go live in a Decentraland World, a Hyperfy world, or a Resonite world.</p>
+          <p className="text-gray-500 mb-2">{t('syncPage.emptySelectTitle')}</p>
+          <p className="text-sm text-gray-500">{t('syncPage.emptySelectSub')}</p>
         </div>
       )}
 
@@ -564,8 +567,8 @@ function DeployContent() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold">Decentraland Worlds &amp; Land</h2>
-              <p className="text-sm text-gray-500">Deploy this scene to any Decentraland World you own or to Genesis City LAND parcels.</p>
+              <h2 className="text-lg font-semibold">{t('syncPage.dclHeading')}</h2>
+              <p className="text-sm text-gray-500">{t('syncPage.dclSub')}</p>
             </div>
             {canManageSelectedScene && (
               <button
@@ -573,7 +576,7 @@ function DeployContent() {
                 onClick={() => setShowAddDcl((v) => !v)}
                 className="rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
               >
-                {showAddDcl ? 'Hide deploy form' : '+ Deploy to Decentraland'}
+                {showAddDcl ? t('syncPage.hideDeployForm') : t('syncPage.deployToDcl')}
               </button>
             )}
           </div>
@@ -594,9 +597,9 @@ function DeployContent() {
           ) : worlds.destinations.length === 0 && worlds.adoptable.length === 0 ? (
             !showAddDcl && (
               <div className="rounded-lg border border-gray-800 bg-gray-900 px-6 py-8 text-center text-sm text-gray-400">
-                <p className="text-base font-medium text-white">This scene isn&apos;t deployed to Decentraland yet.</p>
+                <p className="text-base font-medium text-white">{t('syncPage.dclEmptyTitle')}</p>
                 <p className="mt-1 text-gray-400">
-                  Deploy it directly to a Decentraland World you own or onto Genesis City LAND parcels.
+                  {t('syncPage.dclEmptySub')}
                 </p>
                 {canManageSelectedScene && (
                   <div className="mt-4">
@@ -605,13 +608,13 @@ function DeployContent() {
                       onClick={() => setShowAddDcl(true)}
                       className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                     >
-                      Deploy to a World or Land
+                      {t('syncPage.deployWorldOrLand')}
                     </button>
                   </div>
                 )}
                 <p className="mt-3 text-xs text-gray-500">
-                  Or set this scene up in your own Creator Hub project with <code className="text-gray-300">@virvixr/dcl</code>, or{' '}
-                  <Link href="/scenes/new" className="text-blue-400 hover:text-blue-300">create a new scene</Link>.
+                  {t('syncPage.creatorHubBefore')}<code className="text-gray-300">@virvixr/dcl</code>{t('syncPage.creatorHubMid')}
+                  <Link href="/scenes/new" className="text-blue-400 hover:text-blue-300">{t('syncPage.createNewScene')}</Link>{t('syncPage.creatorHubAfter')}
                 </p>
               </div>
             )

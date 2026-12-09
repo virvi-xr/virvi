@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { getBrowserWallet } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { ConfirmAction } from '@/components/ui'
 import {
@@ -17,6 +18,7 @@ const smallButton = 'rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-70
 
 /** Each removal with its state; failed ones get Retry, ones waiting for the owner's wallet get Sign. */
 export function RemovalList({ sceneId, removals, onChange }: { sceneId: string; removals: Removal[]; onChange: (r: Removal) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -34,7 +36,7 @@ export function RemovalList({ sceneId, removals, onChange }: { sceneId: string; 
 
   const sign = (r: Removal) => run(r, async () => {
     const wallet = getBrowserWallet()
-    if (!wallet) throw new Error('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+    if (!wallet) throw new Error(t('sceneDel.noWallet'))
     const first = await api.getRemovalSign(sceneId, r.id)
     const { startSignSession } = await import('@/lib/dcl-sign')
     const session = await startSignSession(wallet, { expectedAddress: expectedSigner(first) ?? undefined })
@@ -50,17 +52,17 @@ export function RemovalList({ sceneId, removals, onChange }: { sceneId: string; 
           <div className="flex flex-wrap items-center gap-2">
             <span className="flex-1">{r.label}</span>
             {r.status === 'awaiting_signature' && (
-              <button type="button" disabled={busy === r.id} onClick={() => sign(r)} className={smallButton}>{busy === r.id ? 'Waiting for your wallet…' : 'Sign with your wallet'}</button>
+              <button type="button" disabled={busy === r.id} onClick={() => sign(r)} className={smallButton}>{busy === r.id ? t('sceneDel.waitingWallet') : t('sceneDel.signWallet')}</button>
             )}
             {r.status === 'failed' && (
-              <button type="button" disabled={busy === r.id} onClick={() => retry(r)} className={smallButton}>{busy === r.id ? 'Trying…' : 'Retry'}</button>
+              <button type="button" disabled={busy === r.id} onClick={() => retry(r)} className={smallButton}>{busy === r.id ? t('sceneDel.trying') : t('sceneDel.retry')}</button>
             )}
             {r.status === 'needs_review' && (
               <>
-                <button type="button" disabled={busy === r.id} onClick={() => retry(r)} className={smallButton}>{busy === r.id ? 'Checking…' : 'Check again'}</button>
-                <ConfirmAction prompt="Remove what's live there now, even though Virvi didn't build it?" confirmLabel="Remove anyway" disabled={busy === r.id}
+                <button type="button" disabled={busy === r.id} onClick={() => retry(r)} className={smallButton}>{busy === r.id ? t('sceneDel.checking') : t('sceneDel.checkAgain')}</button>
+                <ConfirmAction prompt={t('sceneDel.removeAnywayPrompt')} confirmLabel={t('sceneDel.removeAnyway')} disabled={busy === r.id}
                   onConfirm={() => retry(r, true)} className="rounded-md px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/10 disabled:opacity-50">
-                  Remove anyway
+                  {t('sceneDel.removeAnyway')}
                 </ConfirmAction>
               </>
             )}
@@ -79,6 +81,7 @@ export function RemovalList({ sceneId, removals, onChange }: { sceneId: string; 
  * with Sign and Retry; `onDeleted` runs when the person is done.
  */
 export function DeleteSceneDialog({ sceneId, onClose, onDeleted }: { sceneId: string; onClose: () => void; onDeleted: (result: DeleteResult) => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [plan, setPlan] = useState<DeletePlan | 'error' | 'forbidden' | null>(null)
   const [checks, setChecks] = useState<Record<string, boolean>>({})
@@ -116,33 +119,39 @@ export function DeleteSceneDialog({ sceneId, onClose, onDeleted }: { sceneId: st
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy && !result) onClose() }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="delete-scene-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-lg border border-gray-800 bg-gray-900 p-5">
         <div className="flex items-start justify-between gap-3">
-          <h2 id="delete-scene-title" className="text-lg font-semibold">{result ? `Deleted ${result.scene.name}` : ready ? `Delete ${ready.scene.name}?` : 'Delete scene'}</h2>
-          {!result && <button type="button" onClick={onClose} disabled={busy} aria-label="Close" className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>}
+          <h2 id="delete-scene-title" className="text-lg font-semibold">
+            {result
+              ? t('sceneDel.deletedTitle', { name: result.scene.name })
+              : ready
+                ? t('sceneDel.deleteNamedTitle', { name: ready.scene.name })
+                : t('sceneDel.deleteTitle')}
+          </h2>
+          {!result && <button type="button" onClick={onClose} disabled={busy} aria-label={t('sceneDel.closeAria')} className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>}
         </div>
 
         {result ? (
           <div className="mt-3 space-y-4">
-            <p className="text-sm text-gray-400">The scene is deleted. Some of what you asked to remove still needs you:</p>
+            <p className="text-sm text-gray-400">{t('sceneDel.remainingIntro')}</p>
             <RemovalList sceneId={sceneId} removals={result.removals.filter((r) => r.status !== 'done')}
               onChange={(r) => setResult((cur) => cur && { ...cur, removals: cur.removals.map((x) => (x.id === r.id ? r : x)) })} />
-            <p className="text-xs text-gray-500">You can also do this later from Recently deleted on the Scenes page.</p>
+            <p className="text-xs text-gray-500">{t('sceneDel.remainingFootnote')}</p>
             <div className="flex justify-end">
-              <button type="button" onClick={() => onDeleted(result)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Done</button>
+              <button type="button" onClick={() => onDeleted(result)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('syncHyperfy.done')}</button>
             </div>
           </div>
         ) : plan === null ? (
           <div className="mt-6 h-32 animate-pulse rounded-lg bg-gray-800/50" aria-hidden="true" />
         ) : plan === 'forbidden' ? (
-          <p className="mt-3 text-sm text-gray-400">Only the scene&apos;s host, or an admin of the organization it belongs to, can delete it.</p>
+          <p className="mt-3 text-sm text-gray-400">{t('sceneDel.forbidden')}</p>
         ) : plan === 'error' ? (
-          <p className="mt-3 text-sm text-red-300" role="alert">Couldn&apos;t load what this scene is running. Try again in a moment.</p>
+          <p className="mt-3 text-sm text-red-300" role="alert">{t('sceneDel.loadError')}</p>
         ) : (
           <form onSubmit={submit} className="mt-3 space-y-4">
             <p className="text-sm text-gray-400">{deleteIntro(plan.purgeAt)}</p>
 
             {plan.running.length > 0 && (
               <fieldset className="space-y-2">
-                <legend className="mb-1 text-sm font-medium">Running now</legend>
+                <legend className="mb-1 text-sm font-medium">{t('sceneDel.runningNow')}</legend>
                 {plan.running.map((item) => (
                   <label key={item.id} className="flex gap-3 rounded-md border border-gray-800 bg-gray-950/50 px-3 py-2 text-sm">
                     <input type="checkbox" className="mt-0.5" checked={!!checks[item.id]} onChange={(e) => setChecks((c) => ({ ...c, [item.id]: e.target.checked }))} />
@@ -165,17 +174,17 @@ export function DeleteSceneDialog({ sceneId, onClose, onDeleted }: { sceneId: st
             )}
 
             <label className="block text-sm">
-              <span className="mb-1 block text-gray-300">Type <strong className="font-semibold text-white">{plan.scene.name}</strong> to delete it</span>
+              <span className="mb-1 block text-gray-300">{t('sceneDel.typeToDeleteBefore')}<strong className="font-semibold text-white">{plan.scene.name}</strong>{t('sceneDel.typeToDeleteAfter')}</span>
               <input type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" spellCheck={false} className={fieldClass} />
             </label>
 
             {error && <p className="text-sm text-red-300" role="alert">{error}</p>}
 
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={onClose} disabled={busy} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+              <button type="button" onClick={onClose} disabled={busy} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('common.cancel')}</button>
               <button type="submit" disabled={busy || !nameMatches(typed, plan.scene.name)}
                 className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50">
-                {busy ? 'Deleting…' : 'Delete scene'}
+                {busy ? t('sceneDel.deleting') : t('sceneDel.deleteTitle')}
               </button>
             </div>
           </form>

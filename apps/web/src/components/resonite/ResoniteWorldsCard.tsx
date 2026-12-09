@@ -4,24 +4,30 @@ import { useEffect, useState } from 'react'
 import type { ResoniteWorldSummary } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { API_URL } from '@/lib/config'
 import { ConfirmAction, Skeleton } from '@/components/ui'
 
-function formatLastSeen(iso: string | null): string {
-  if (!iso) return 'Not connected yet'
+function formatLastSeen(
+  iso: string | null,
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string,
+): string {
+  if (!iso) return t('resonite.notConnected')
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return 'Not connected yet'
+  if (Number.isNaN(d.getTime())) return t('resonite.notConnected')
   const mins = Math.round((Date.now() - d.getTime()) / 60_000)
-  if (mins < 2) return 'Active just now'
-  if (mins < 60) return `Seen ${mins}m ago`
+  if (mins < 2) return t('resonite.activeNow')
+  if (mins < 60) return t('resonite.seenMins', { mins })
   const hrs = Math.round(mins / 60)
-  if (hrs < 48) return `Seen ${hrs}h ago`
-  return `Seen ${d.toLocaleDateString()}`
+  if (hrs < 48) return t('resonite.seenHrs', { hrs })
+  return t('resonite.seenDate', { date: d.toLocaleDateString() })
 }
 
 /** Resonite worlds card on Sync page (LIV-210): connect a world, copy key & ProtoFlux feed URL, monitor status & version. */
 export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const [worlds, setWorlds] = useState<ResoniteWorldSummary[]>([])
   const [latestVersion, setLatestVersion] = useState('1.0.0')
@@ -50,7 +56,7 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
       .catch((err: any) => {
         if (!stale) {
           setWorlds([])
-          setError(err?.message ?? 'Could not load Resonite worlds.')
+          setError(err?.message ?? t('resonite.errLoad'))
         }
       })
       .finally(() => {
@@ -75,7 +81,7 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
       setCopiedKey(false)
       setName('')
     } catch (err: any) {
-      setError(err?.message ?? 'Could not connect Resonite world.')
+      setError(err?.message ?? t('resonite.errConnect'))
     } finally {
       setBusy(false)
     }
@@ -91,7 +97,7 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
       setShownKey({ worldName: updated.name, key })
       setCopiedKey(false)
     } catch (err: any) {
-      setError(err?.message ?? 'Could not rotate world key.')
+      setError(err?.message ?? t('resonite.errRotate'))
     } finally {
       setBusy(false)
     }
@@ -104,9 +110,9 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
     try {
       await api.deleteResoniteWorld(world.id)
       setWorlds((prev) => prev.filter((w) => w.id !== world.id))
-      setNotice(`Disconnected "${world.name}".`)
+      setNotice(t('resonite.disconnectedNotice', { name: world.name }))
     } catch (err: any) {
-      setError(err?.message ?? 'Could not disconnect Resonite world.')
+      setError(err?.message ?? t('resonite.errDisconnect'))
     } finally {
       setBusy(false)
     }
@@ -126,16 +132,16 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
     <section className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-white">Resonite Worlds</h2>
+          <h2 className="text-lg font-semibold text-white">{t('resonite.title')}</h2>
           <p className="text-sm text-gray-400">
-            Connect a Resonite world via ProtoFlux to run rotating BEAT attendance claims and pull live screens, images, and models from this scene.
+            {t('resonite.subtitle')}
           </p>
         </div>
         <a
           href="/docs/sdk/resonite/install/"
           className="text-sm text-blue-400 hover:text-blue-300 underline underline-offset-2"
         >
-          Resonite setup guide
+          {t('resonite.setupGuide')}
         </a>
       </div>
 
@@ -153,13 +159,13 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
       {shownKey && (
         <div role="status" className="rounded-xl border border-emerald-700/60 bg-emerald-950/30 p-4 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-white">World key for {shownKey.worldName} (shown once)</p>
+            <p className="text-sm font-semibold text-white">{t('resonite.worldKeyOnce', { name: shownKey.worldName })}</p>
             <button
               type="button"
               onClick={() => setShownKey(null)}
               className="text-xs text-gray-400 hover:text-white"
             >
-              Dismiss
+              {t('resonite.dismiss')}
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -171,12 +177,12 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
               onClick={copyKey}
               className="rounded-md bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-500"
             >
-              {copiedKey ? 'Copied' : 'Copy key'}
+              {copiedKey ? t('syncHyperfy.copied') : t('resonite.copyKey')}
             </button>
           </div>
           <p className="text-xs text-gray-300">
-            Poll <code className="text-white">{stateEndpoint}</code> with header{' '}
-            <code className="text-white">Authorization: Bearer &lt;key&gt;</code> (or <code className="text-white">X-Virvi-World-Key</code>) and{' '}
+            {t('resonite.pollBefore')}<code className="text-white">{stateEndpoint}</code>{t('resonite.pollHeader')}
+            <code className="text-white">Authorization: Bearer &lt;key&gt;</code>{t('resonite.pollOr')}<code className="text-white">X-Virvi-World-Key</code>{t('resonite.pollAnd')}
             <code className="text-white">X-Virvi-App-Version: {latestVersion}</code>.
           </p>
         </div>
@@ -186,14 +192,14 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
         <form onSubmit={connect} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px]">
             <label htmlFor="resonite-world-name" className="block text-xs text-gray-400 mb-1">
-              Connect a Resonite world
+              {t('resonite.connectLabel')}
             </label>
             <input
               id="resonite-world-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Friday VR Club Stage"
+              placeholder={t('resonite.connectPlaceholder')}
               maxLength={100}
               className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white placeholder-gray-500 outline-none focus:border-blue-400"
             />
@@ -203,7 +209,7 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
             disabled={busy || !name.trim()}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            Connect Resonite world
+            {t('resonite.connectBtn')}
           </button>
         </form>
 
@@ -211,7 +217,7 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
           <Skeleton rows={1} className="h-20" />
         ) : worlds.length === 0 ? (
           <p className="text-sm text-gray-400">
-            No Resonite worlds connected to this scene yet. Connect one to get a world key for your ProtoFlux BEAT &amp; media setup.
+            {t('resonite.empty')}
           </p>
         ) : (
           <ul className="divide-y divide-gray-800">
@@ -220,28 +226,28 @@ export function ResoniteWorldsCard({ sceneId }: { sceneId: string }) {
                 <div className="space-y-0.5">
                   <p className="text-sm font-medium text-white">{w.name}</p>
                   <p className="text-xs text-gray-400">
-                    Key <code className="text-gray-300">{w.keyPrefix}…</code> · {formatLastSeen(w.lastSeenAt)} ·{' '}
-                    {w.appVersion ? `Connector v${w.appVersion}` : 'No version reported yet'}
-                    {w.appVersion && w.appVersion !== latestVersion ? ` (latest v${latestVersion})` : ''}
+                    {t('resonite.keyLabel')}<code className="text-gray-300">{w.keyPrefix}…</code> · {formatLastSeen(w.lastSeenAt, t)} ·{' '}
+                    {w.appVersion ? t('resonite.connectorVer', { version: w.appVersion }) : t('resonite.noVersion')}
+                    {w.appVersion && w.appVersion !== latestVersion ? t('resonite.latestVer', { version: latestVersion }) : ''}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <ConfirmAction
-                    confirmLabel="Confirm rotate"
-                    prompt={`Replace the key for "${w.name}"? The current ProtoFlux key will stop working immediately.`}
+                    confirmLabel={t('resonite.confirmRotate')}
+                    prompt={t('resonite.rotatePrompt', { name: w.name })}
                     onConfirm={() => { void rotate(w) }}
                     disabled={busy}
                   >
-                    Rotate key
+                    {t('resonite.rotateKey')}
                   </ConfirmAction>
                   <ConfirmAction
-                    confirmLabel="Confirm disconnect"
-                    prompt={`Disconnect "${w.name}" from this Virvi scene?`}
+                    confirmLabel={t('resonite.confirmDisconnect')}
+                    prompt={t('resonite.disconnectPrompt', { name: w.name })}
                     onConfirm={() => { void remove(w) }}
                     disabled={busy}
                     danger
                   >
-                    Disconnect
+                    {t('resonite.disconnect')}
                   </ConfirmAction>
                 </div>
               </li>
