@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth'
 import { destinationLocation, pendingLine, publishCopy, signErrorMessage } from '@/lib/deploy'
 import { jumpInUrl, progressLines } from '@/lib/wizard/run'
 import { PageHeader, PrimaryButton, Skeleton } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
 import { ProgressLines, useShownPhase } from '@/components/wizard/ProgressLines'
 import { useWorldSigning } from '@/components/dcl/useWorldSigning'
 
@@ -21,6 +22,7 @@ export default function PublishPage() {
 }
 
 function PublishContent() {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const id = useSearchParams().get('d') ?? ''
@@ -35,11 +37,11 @@ function PublishContent() {
     api.getDclDestination(id)
       // kind and signers as the server says: a parcels destination is signed by any wallet that controls every parcel
       .then((d) => { setDest({ ...d.destination, kind: d.kind, signers: d.signers }); setPending(d.pending) })
-      .catch((err) => setLoadError(signErrorMessage(err, { ownerWallet: '', worldName: 'this place' })))
+      .catch((err) => setLoadError(signErrorMessage(err, { ownerWallet: '', worldName: t('publish.thisPlace') })))
 
   useEffect(() => {
     if (!token) return
-    if (!id) return setLoadError("This link doesn't say where to publish. Open it again from the in-world editor.")
+    if (!id) return setLoadError(t('publish.missingDestination'))
     load()
   }, [token, id])
 
@@ -50,9 +52,9 @@ function PublishContent() {
   if (loadError) {
     return (
       <div className="mx-auto max-w-2xl space-y-6">
-        <PageHeader crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Publish']} title="Publish" />
+        <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('publish.crumbSpaces'), href: '/scenes' }, t('publish.title')]} title={t('publish.title')} />
         <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{loadError}</p>
-        <Link href="/sync" className="text-sm text-blue-400 hover:text-blue-300">Open Sync</Link>
+        <Link href="/sync" className="text-sm text-blue-400 hover:text-blue-300">{t('publish.openSync')}</Link>
       </div>
     )
   }
@@ -66,11 +68,11 @@ function PublishContent() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <PageHeader crumbs={['Workspace', { label: 'Spaces', href: '/scenes' }, 'Publish']} title={copy.place} subtitle={copy.subtitle} />
+      <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('publish.crumbSpaces'), href: '/scenes' }, t('publish.title')]} title={copy.place} subtitle={copy.subtitle} />
 
       <div className="space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-5 text-sm">
         {live ? (
-          <p className="text-base font-medium text-green-200">Everything is live in {copy.place}.</p>
+          <p className="text-base font-medium text-green-200">{t('publish.everythingLive', { place: copy.place })}</p>
         ) : (
           <div>
             <p className="text-base font-medium text-white">{pendingLine(pending)}</p>
@@ -84,17 +86,18 @@ function PublishContent() {
 
         {!live && (viaVirvi ? (
           dest.grantedAt ? (
-            <p className="text-gray-400">Virvi deploys {copy.place} for you, so these go live on their own in a minute or two. You can also publish them now.</p>
+            <p className="text-gray-400">{t('publish.autoDeployNote', { place: copy.place })}</p>
           ) : (
             <p className="text-yellow-200">
               {copy.notSigned}{' '}
-              <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-300 hover:text-blue-200">Open Sync</Link> to sign it or to sign each deploy instead.
+              <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-300 hover:text-blue-200">{t('publish.openSync')}</Link> {t('publish.notSignedSuffix')}
             </p>
           )
         ) : (
           <p className="text-gray-400">
-            {copy.signWith} Virvi keeps everything already in {copy.yours} as it is
-            {pending.length > 0 ? ' and adds these models.' : ', so publishing again changes nothing you placed.'}
+            {pending.length > 0
+              ? t('publish.keepsExistingWithPending', { signWith: copy.signWith, yours: copy.yours })
+              : t('publish.keepsExistingNoPending', { signWith: copy.signWith, yours: copy.yours })}
           </p>
         ))}
 
@@ -102,7 +105,7 @@ function PublishContent() {
 
         {signing.asking && (
           <p className="rounded-md border border-blue-900/60 bg-blue-950/40 px-3 py-2 text-blue-200" role="status">
-            Check your wallet: sign once to authorise this deploy.
+            {t('publish.checkWallet')}
           </p>
         )}
         {view.error && <p className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-red-300" role="alert">{view.error}</p>}
@@ -111,13 +114,13 @@ function PublishContent() {
           <div className="flex flex-wrap items-center gap-3">
             <a href={jumpInUrl(destinationLocation(dest))} target="_blank" rel="noreferrer"
               className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover">
-              Jump in
+              {t('publish.jumpIn')}
             </a>
-            <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-400 hover:text-blue-300">Open Sync</Link>
+            <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-400 hover:text-blue-300">{t('publish.openSync')}</Link>
           </div>
         ) : (!viaVirvi || dest.grantedAt) && (
           <PrimaryButton type="button" onClick={publish} disabled={running}>
-            {running ? 'Publishing…' : view.status === 'failed' ? 'Try again' : viaVirvi ? 'Publish now' : 'Sign and publish'}
+            {running ? t('publish.publishing') : view.status === 'failed' ? t('publish.tryAgain') : viaVirvi ? t('publish.publishNow') : t('publish.signAndPublish')}
           </PrimaryButton>
         )}
       </div>

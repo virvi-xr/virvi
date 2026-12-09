@@ -4,8 +4,7 @@ import Link from 'next/link'
 import { fileToBase64, isGlbAsset, mediaContentType, uploadErrorMessage, useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
-import { formatBytes, formatDuration, plural } from '@/lib/format'
-import { visibilityLabel } from '@/lib/asset-views'
+import { formatBytes, formatDuration } from '@/lib/format'
 import {
   formatTriangles,
   libraryHref,
@@ -13,9 +12,10 @@ import {
   routeUploadFiles,
   storageQuotaInfo,
   UNIVERSAL_UPLOAD_ACCEPT,
-  UNIVERSAL_UPLOAD_RULES,
   type MyLibraryFilter,
 } from '@/lib/library'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
 import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, TrashIcon, UploadIcon } from '@/components/icons'
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
@@ -62,12 +62,12 @@ function useArmed(action: () => void) {
   return [armed, () => (armed ? action() : setArmed(true))] as const
 }
 
-const FILTER_TABS: { value: MyLibraryFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'media', label: 'Images & Video' },
-  { value: 'models', label: '3D Models' },
-  { value: 'studio', label: 'From Studio' },
-  { value: 'saved', label: 'Saved' },
+const FILTER_TABS: { value: MyLibraryFilter; labelKey: MessageKey }[] = [
+  { value: 'all', labelKey: 'library.filterAll' },
+  { value: 'media', labelKey: 'library.filterMedia' },
+  { value: 'models', labelKey: 'library.filterModels' },
+  { value: 'studio', labelKey: 'library.filterStudio' },
+  { value: 'saved', labelKey: 'library.filterSaved' },
 ]
 
 export function MyLibraryView({
@@ -83,6 +83,7 @@ export function MyLibraryView({
   onToggleSave: (id: string) => void
   onBrowseCatalog: () => void
 }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [media, setMedia] = useState<any[]>([])
@@ -164,11 +165,11 @@ export function MyLibraryView({
         uploadedParts.push(file.name)
       }
       if (uploadedParts.length > 0) {
-        setUploadStatus(`Uploaded ${plural(uploadedParts.length, 'file')} to My Library.`)
+        setUploadStatus(uploadedParts.length === 1 ? t('library.uploadedOne') : t('library.uploadedMany', { count: uploadedParts.length }))
         refreshUsage()
       }
     } catch (err: any) {
-      setError('Upload failed: ' + uploadErrorMessage(err))
+      setError(t('library.uploadFailed', { message: uploadErrorMessage(err) }))
     } finally {
       setUploading(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -183,8 +184,8 @@ export function MyLibraryView({
       refreshUsage()
     } catch (err: any) {
       setError(err?.body?.error === 'in_use_by_beat'
-        ? "This image is the artwork of a BEAT that is paid for or running, so it can't be deleted until that BEAT has ended."
-        : 'Delete failed: ' + (err.message || 'Unknown error'))
+        ? t('library.deleteBeatInUse')
+        : t('library.deleteFailed', { message: err.message || t('library.unknownError') }))
     }
   }
 
@@ -196,7 +197,7 @@ export function MyLibraryView({
       setStudioModels((prev) => prev.filter((a) => a.id !== assetId))
       refreshUsage()
     } catch (err: any) {
-      setError('Delete failed: ' + (err.message || 'Unknown error'))
+      setError(t('library.deleteFailed', { message: err.message || t('library.unknownError') }))
     }
   }
 
@@ -279,8 +280,8 @@ export function MyLibraryView({
               <UploadIcon size={18} />
             </span>
             <div>
-              <p className="text-sm font-medium text-white">Drop images, videos, or .glb 3D models here</p>
-              <p className="mt-0.5 text-xs text-gray-400">{UNIVERSAL_UPLOAD_RULES}. Uploads are private to you.</p>
+              <p className="text-sm font-medium text-white">{t('library.dropTitle')}</p>
+              <p className="mt-0.5 text-xs text-gray-400">{t('library.dropRules')}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -289,10 +290,10 @@ export function MyLibraryView({
               onClick={() => setShowRoomAsset(true)}
               className="rounded-md border border-gray-700 px-3 py-2 text-sm text-gray-200 hover:border-gray-600 hover:bg-white/[0.04]"
             >
-              From room scan
+              {t('library.fromRoomScan')}
             </button>
             <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <PlusIcon size={16} /> {uploading ? 'Uploading…' : 'Upload files'}
+              <PlusIcon size={16} /> {uploading ? t('library.uploading') : t('library.uploadFiles')}
             </PrimaryButton>
           </div>
         </div>
@@ -300,7 +301,7 @@ export function MyLibraryView({
         {quota && (
           <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800/80 pt-3 text-xs text-gray-400">
             <span>
-              Storage used: <strong className="font-medium text-gray-200">{quota.usedLabel}</strong> of {quota.limitLabel}
+              {t('library.storageUsedPrefix')} <strong className="font-medium text-gray-200">{quota.usedLabel}</strong> {t('library.storageUsedOf', { limit: quota.pct === null ? t('library.storageUnlimited') : quota.limitLabel })}
               {quota.pct !== null ? ` (${quota.pct}%)` : ''}
             </span>
             {quota.pct !== null && (
@@ -311,7 +312,7 @@ export function MyLibraryView({
                 />
               </div>
             )}
-            <span className="text-gray-500">Catalog packs and saved bookmarks use zero storage.</span>
+            <span className="text-gray-500">{t('library.storageCatalogZero')}</span>
           </div>
         )}
       </div>
@@ -332,8 +333,8 @@ export function MyLibraryView({
 
       {/* Filter pills + search + view toggle */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter My Library">
-          {FILTER_TABS.map(({ value, label }) => {
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('library.filterAria')}>
+          {FILTER_TABS.map(({ value, labelKey }) => {
             const on = filter === value
             return (
               <button
@@ -343,15 +344,15 @@ export function MyLibraryView({
                 onClick={() => onFilterChange(value)}
                 className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${on ? 'border-accent bg-accent/15 text-accent' : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'}`}
               >
-                {label} <span className="ml-1 tabular-nums opacity-70">{counts[value]}</span>
+                {t(labelKey)} <span className="ml-1 tabular-nums opacity-70">{counts[value]}</span>
               </button>
             )
           })}
         </div>
-        <SearchField value={query} onChange={setQuery} placeholder="Search My Library…" label="Search My Library" />
+        <SearchField value={query} onChange={setQuery} placeholder={t('library.searchMinePlaceholder')} label={t('library.searchMineLabel')} />
         <div className="ml-auto flex items-center gap-3">
-          {!loading && <span className="text-sm text-gray-400">{plural(shown.length, 'item')}</span>}
-          <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, 'Grid view'], ['list', ListIcon, 'List view']]} />
+          {!loading && <span className="text-sm text-gray-400">{shown.length === 1 ? t('library.itemOne') : t('library.itemMany', { count: shown.length })}</span>}
+          <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, t('library.viewGrid')], ['list', ListIcon, t('library.viewList')]]} />
         </div>
       </div>
 
@@ -359,31 +360,31 @@ export function MyLibraryView({
         <Skeleton rows={4} className="h-24" />
       ) : shown.length === 0 ? (
         q ? (
-          <p className="py-12 text-center text-gray-500">Nothing in My Library matches “{query}”.</p>
+          <p className="py-12 text-center text-gray-500">{t('library.noSearchMatch', { query })}</p>
         ) : filter === 'saved' ? (
           <EmptyState
             icon={<LayersIcon size={40} />}
-            title="No saved Catalog models yet"
-            body="Bookmark open-source pack items or community models in the Catalog to keep them handy here — using zero storage."
-            action={<PrimaryButton onClick={onBrowseCatalog}>Browse Catalog</PrimaryButton>}
+            title={t('library.emptySavedTitle')}
+            body={t('library.emptySavedBody')}
+            action={<PrimaryButton onClick={onBrowseCatalog}>{t('library.browseCatalog')}</PrimaryButton>}
           />
         ) : filter === 'studio' ? (
           <EmptyState
             icon={<CubeIcon size={40} />}
-            title="No Design Studio models yet"
-            body="Buildings, furniture, and pieces you finalize in Design Studio automatically appear here."
-            action={<Link href="/studio" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">Open Design Studio</Link>}
+            title={t('library.emptyStudioTitle')}
+            body={t('library.emptyStudioBody')}
+            action={<Link href="/studio" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">{t('library.openStudio')}</Link>}
           />
         ) : (
           <EmptyState
             icon={<MediaIcon size={40} />}
-            title="Your library is empty"
-            body="Upload images, videos, or .glb 3D models above — or browse free open-source packs in the Catalog."
+            title={t('library.emptyAllTitle')}
+            body={t('library.emptyAllBody')}
             action={
               <div className="flex flex-wrap justify-center gap-2">
-                <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> Upload files</PrimaryButton>
+                <PrimaryButton onClick={() => fileInputRef.current?.click()} disabled={uploading}><PlusIcon size={16} /> {t('library.uploadFiles')}</PrimaryButton>
                 <button type="button" onClick={onBrowseCatalog} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
-                  Browse Catalog
+                  {t('library.browseCatalog')}
                 </button>
               </div>
             }
@@ -439,6 +440,7 @@ export function MyLibraryView({
 }
 
 function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+  const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [armed, del] = useArmed(onDelete)
   const [captionsOpen, setCaptionsOpen] = useState(false)
@@ -465,7 +467,7 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
         {video && (
           <button type="button" onClick={() => setCaptionsOpen((o) => !o)} aria-expanded={captionsOpen}
             className="mt-2 text-xs text-blue-300 underline underline-offset-2">
-            {(asset.captions ?? []).length ? `Captions (${asset.captions.length})` : 'Captions'}
+            {(asset.captions ?? []).length ? t('library.captionsCount', { count: asset.captions.length }) : t('library.captions')}
           </button>
         )}
       </div>
@@ -473,10 +475,10 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
       <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
         <button type="button" onClick={copy} disabled={!asset.publicUrl}
           className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800 disabled:opacity-50">
-          {copied ? <CheckIcon size={14} className="text-blue-300" /> : <CopyIcon size={14} />} {copied ? 'Copied' : 'Copy URL'}
+          {copied ? <CheckIcon size={14} className="text-blue-300" /> : <CopyIcon size={14} />} {copied ? t('library.copied') : t('library.copyUrl')}
         </button>
         <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
-          <TrashIcon size={14} /> {armed ? 'Confirm' : 'Delete'}
+          <TrashIcon size={14} /> {armed ? t('library.confirm') : t('library.delete')}
         </button>
       </footer>
     </article>
@@ -484,6 +486,7 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
 }
 
 function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+  const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [captionsOpen, setCaptionsOpen] = useState(false)
   const kind = mediaKind(asset)
@@ -500,10 +503,10 @@ function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: b
           <p className="truncate text-xs text-gray-500">{[formatBytes(asset.sizeBytes), asset.contentType, length].filter(Boolean).join(' · ')}</p>
         </div>
         <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
-        <RowMenu label={`Actions for ${asset.filename}`} items={[
-          { label: copied ? 'Copied' : 'Copy URL', onSelect: copy },
-          ...(video ? [{ label: captionsOpen ? 'Hide captions' : 'Captions', onSelect: () => setCaptionsOpen((o) => !o) }] : []),
-          { label: 'Delete file', onSelect: onDelete, danger: true, confirm: 'Click again to delete' },
+        <RowMenu label={t('library.actionsFor', { name: asset.filename })} items={[
+          { label: copied ? t('library.copied') : t('library.copyUrl'), onSelect: copy },
+          ...(video ? [{ label: captionsOpen ? t('library.hideCaptions') : t('library.captions'), onSelect: () => setCaptionsOpen((o) => !o) }] : []),
+          { label: t('library.deleteFile'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') },
         ]} />
       </div>
       {video && captionsOpen && <CaptionsPanel assetId={asset.id} filename={asset.filename} tracks={asset.captions ?? []} onChange={onCaptions} />}
@@ -512,6 +515,7 @@ function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: b
 }
 
 function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+  const { t } = useI18n()
   const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
   const [armed, del] = useArmed(onDelete)
   const license = licenseLabel(asset.license)
@@ -531,24 +535,24 @@ function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; saved
       <div className="flex-1 p-3.5">
         <div className="flex items-start justify-between gap-2">
           <Link href={href} className="truncate text-sm font-semibold text-white hover:text-blue-300" title={asset.name}>{asset.name}</Link>
-          {savedOnly ? <Badge tone="info">Saved</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{visibilityLabel(asset)}</Badge>}
+          {savedOnly ? <Badge tone="info">{t('library.saved')}</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>}
         </div>
         <p className="mt-1 text-xs text-gray-400">
-          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, license].filter(Boolean).join(' · ')}
+          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, license].filter(Boolean).join(' · ')}
         </p>
         {asset.pack && <p className="mt-0.5 truncate text-xs text-gray-500">{creditLine(asset)}</p>}
       </div>
       <footer className="flex items-center gap-2 border-t border-gray-800 p-2.5">
         <Link href={href} className="flex flex-1 items-center justify-center rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800">
-          Open &amp; add to space
+          {t('library.openAndAddToSpace')}
         </Link>
         {savedOnly ? (
           <button type="button" onClick={onUnsave} className="rounded-md px-2.5 py-1.5 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">
-            Unsave
+            {t('library.unsave')}
           </button>
         ) : (
           <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
-            <TrashIcon size={14} /> {armed ? 'Confirm' : 'Delete'}
+            <TrashIcon size={14} /> {armed ? t('library.confirm') : t('library.delete')}
           </button>
         )}
       </footer>
@@ -557,6 +561,7 @@ function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; saved
 }
 
 function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any; first: boolean; savedOnly?: boolean; onUnsave: () => void; onDelete: () => void }) {
+  const { t } = useI18n()
   const href = libraryHref({ id: asset.id, tab: savedOnly ? 'catalog' : 'mine' })
   return (
     <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'border-t border-gray-800'}`}>
@@ -566,17 +571,17 @@ function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any;
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2">
           <Link href={href} className="truncate font-medium text-white hover:text-blue-300">{asset.name}</Link>
-          {savedOnly ? <Badge tone="info">Saved</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{visibilityLabel(asset)}</Badge>}
+          {savedOnly ? <Badge tone="info">{t('library.saved')}</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>}
         </p>
         <p className="truncate text-xs text-gray-500">
-          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
+          {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
         </p>
       </div>
-      <RowMenu label={`Actions for ${asset.name}`} items={[
-        { label: 'Open details', onSelect: () => { window.location.assign(href) } },
+      <RowMenu label={t('library.actionsFor', { name: asset.name })} items={[
+        { label: t('library.openDetails'), onSelect: () => { window.location.assign(href) } },
         ...(savedOnly
-          ? [{ label: 'Remove from Saved', onSelect: onUnsave }]
-          : [{ label: 'Delete model', onSelect: onDelete, danger: true, confirm: 'Click again to delete' }]),
+          ? [{ label: t('library.removeFromSaved'), onSelect: onUnsave }]
+          : [{ label: t('library.deleteModel'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') }]),
       ]} />
     </div>
   )

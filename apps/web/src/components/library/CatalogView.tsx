@@ -6,11 +6,26 @@ import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
 import { assetBudgetBadge, BUDGET_PRESETS, budgetFilterParams, type BudgetPresetId } from '@/lib/asset-budgets'
-import { formatBytes, plural } from '@/lib/format'
+import { formatBytes } from '@/lib/format'
 import { formatTriangles, libraryHref, showCatalogStudioCta, type CatalogSource } from '@/lib/library'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, SearchField, SelectField, useStoredView, ViewToggle } from '@/components/ui'
 import { CubeIcon, GridIcon, LayersIcon, ListIcon, SparkleIcon } from '@/components/icons'
 import { AddToSpace } from './AssetDetail'
+
+const BUDGET_PRESET_KEYS: Record<string, MessageKey> = {
+  mobile: 'catalog.budgetPresetMobile',
+  parcel1: 'catalog.budgetPresetParcel1',
+  parcel4: 'catalog.budgetPresetParcel4',
+}
+
+const BUDGET_BADGE_KEYS: Record<string, { label: MessageKey; hint: MessageKey }> = {
+  Lightweight: { label: 'catalog.budgetBadgeLightweight', hint: 'catalog.budgetHintLightweight' },
+  '1-Parcel Ready': { label: 'catalog.budgetBadgeParcel1', hint: 'catalog.budgetHintParcel1' },
+  'Multi-Parcel': { label: 'catalog.budgetBadgeMulti', hint: 'catalog.budgetHintMulti' },
+  Heavy: { label: 'catalog.budgetBadgeHeavy', hint: 'catalog.budgetHintHeavy' },
+}
 
 const VIEW_KEY = 'virvi.library.catalog.view'
 const PAGE_SIZE = 48
@@ -34,6 +49,7 @@ export function CatalogView({
   onAuthorChange?: (author: string) => void
   onToggleSave: (id: string) => void
 }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [assets, setAssets] = useState<any[]>([])
@@ -118,16 +134,20 @@ export function CatalogView({
     <div>
       <p className="mb-4 text-xs text-gray-400">
         {source === 'community'
-          ? 'Community-shared 3D models ready to drop into any space — zero storage used.'
-          : 'Ready-made open-source 3D asset packs you can drop into any space — zero storage used.'}
+          ? t('catalog.introCommunity')
+          : t('catalog.introPacks')}
       </p>
 
       {author && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/30 bg-blue-500/[0.06] px-4 py-3">
           <div>
-            <p className="text-sm font-medium text-white">Creator portfolio: {author}</p>
+            <p className="text-sm font-medium text-white">{t('catalog.creatorPortfolio', { author })}</p>
             <p className="text-xs text-gray-400">
-              {loading ? 'Loading models…' : `Showing ${plural(total, 'public model')} credited to ${author}.`}
+              {loading
+                ? t('catalog.loadingModels')
+                : total === 1
+                  ? t('catalog.creatorPortfolioOne', { author })
+                  : t('catalog.creatorPortfolioMany', { count: total, author })}
             </p>
           </div>
           <button
@@ -135,7 +155,7 @@ export function CatalogView({
             onClick={() => onAuthorChange?.('')}
             className="rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-600 hover:text-white"
           >
-            All creators
+            {t('catalog.allCreators')}
           </button>
         </div>
       )}
@@ -149,7 +169,7 @@ export function CatalogView({
             onClick={() => onPackChange('')}
             className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${pack === '' ? 'border-accent bg-accent/15 text-accent' : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'}`}
           >
-            All packs
+            {t('catalog.allPacks')}
           </button>
           {packs.map((p) => {
             const active = pack === p.id
@@ -171,33 +191,33 @@ export function CatalogView({
 
       {/* Filters */}
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <SearchField value={searchInput} onChange={setSearchInput} placeholder="Search Catalog models…" label="Search Catalog models" />
+        <SearchField value={searchInput} onChange={setSearchInput} placeholder={t('catalog.searchPlaceholder')} label={t('catalog.searchLabel')} />
         <div className="ml-auto flex items-center gap-3">
-          {!loading && <span className="text-sm text-gray-400">{plural(total, 'model')}</span>}
-          <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, 'Grid view'], ['list', ListIcon, 'List view']]} />
+          {!loading && <span className="text-sm text-gray-400">{total === 1 ? t('catalog.modelOne') : t('catalog.modelMany', { count: total })}</span>}
+          <ViewToggle value={view} onChange={chooseView} options={[['grid', GridIcon, t('library.viewGrid')], ['list', ListIcon, t('library.viewList')]]} />
         </div>
       </div>
 
       <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
-        <SelectField value={categoryFilter} onChange={setCategoryFilter} label="Category">
-          <option value="">All Categories</option>
+        <SelectField value={categoryFilter} onChange={setCategoryFilter} label={t('catalog.category')}>
+          <option value="">{t('catalog.allCategories')}</option>
           {categories.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
         </SelectField>
-        <SelectField value={styleFilter} onChange={setStyleFilter} label="Style">
-          <option value="">All Styles</option>
+        <SelectField value={styleFilter} onChange={setStyleFilter} label={t('catalog.style')}>
+          <option value="">{t('catalog.allStyles')}</option>
           {CATALOG_STYLES.map((s) => <option key={s} value={s}>{s}</option>)}
         </SelectField>
-        <SelectField value={venueFilter} onChange={setVenueFilter} label="Venue">
-          <option value="">Any Venue</option>
+        <SelectField value={venueFilter} onChange={setVenueFilter} label={t('catalog.venue')}>
+          <option value="">{t('catalog.anyVenue')}</option>
           {CATALOG_VENUES.map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
         </SelectField>
-        <SelectField value={budgetFilter} onChange={(v) => setBudgetFilter(v as BudgetPresetId)} label="Performance budget">
-          <option value="">Any Budget</option>
-          {BUDGET_PRESETS.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+        <SelectField value={budgetFilter} onChange={(v) => setBudgetFilter(v as BudgetPresetId)} label={t('catalog.budgetLabel')}>
+          <option value="">{t('catalog.anyBudget')}</option>
+          {BUDGET_PRESETS.map((b) => <option key={b.id} value={b.id}>{BUDGET_PRESET_KEYS[b.id] ? t(BUDGET_PRESET_KEYS[b.id]) : b.label}</option>)}
         </SelectField>
         {source === 'packs' && packs.length > 0 && (
-          <SelectField value={pack} onChange={onPackChange} label="Pack">
-            <option value="">All Packs</option>
+          <SelectField value={pack} onChange={onPackChange} label={t('catalog.pack')}>
+            <option value="">{t('catalog.allPacksSelect')}</option>
             {packs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </SelectField>
         )}
@@ -206,13 +226,13 @@ export function CatalogView({
             type="text"
             value={tagFilter}
             onChange={(e) => setTagFilter(e.target.value)}
-            placeholder="Filter by tag…"
-            aria-label="Filter by tag"
+            placeholder={t('catalog.filterTagPlaceholder')}
+            aria-label={t('catalog.filterTagLabel')}
             className="w-full min-w-0 rounded-md border border-gray-800 bg-gray-900 px-3 py-2.5 text-sm outline-none placeholder:text-gray-500 focus:border-blue-400"
           />
           {filtering && (
             <button type="button" onClick={clearFilters} className="shrink-0 rounded-md border border-gray-800 px-3 text-sm text-gray-400 hover:bg-white/[0.05] hover:text-white">
-              Clear
+              {t('catalog.clear')}
             </button>
           )}
         </div>
@@ -225,23 +245,23 @@ export function CatalogView({
       ) : assets.length === 0 ? (
         filtering ? (
           <div className="rounded-lg border border-gray-800 bg-gray-900/70 px-6 py-10 text-center">
-            <p className="text-sm text-gray-300">No Catalog models match those filters.</p>
+            <p className="text-sm text-gray-300">{t('catalog.noFilterMatches')}</p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <button type="button" onClick={clearFilters} className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-600">
-                Clear filters
+                {t('catalog.clearFilters')}
               </button>
               <Link href="/studio?kind=building" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">
-                <SparkleIcon size={15} /> Build it in Design Studio
+                <SparkleIcon size={15} /> {t('catalog.buildInStudio')}
               </Link>
             </div>
           </div>
         ) : (
           <EmptyState
             icon={<LayersIcon size={40} />}
-            title={source === 'community' ? 'Nothing shared by the community yet' : 'No Catalog models available'}
+            title={source === 'community' ? t('catalog.emptyCommunityTitle') : t('catalog.emptyPacksTitle')}
             body={source === 'community'
-              ? 'Models other Virvi creators share to the Catalog appear here with creator credit.'
-              : 'Open-source packs will appear here once enabled on this server.'}
+              ? t('catalog.emptyCommunityBody')
+              : t('catalog.emptyPacksBody')}
           />
         )
       ) : (
@@ -253,6 +273,7 @@ export function CatalogView({
                 const saved = savedSet.has(asset.id)
                 const license = licenseLabel(asset.license)
                 const budget = assetBudgetBadge(asset)
+                const budgetKeys = budget ? BUDGET_BADGE_KEYS[budget.label] : undefined
                 const openAdd = addingAssetId === asset.id
                 return (
                   <article key={asset.id} className="corner-notch flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
@@ -275,9 +296,9 @@ export function CatalogView({
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-gray-400">
                         <span>
-                          {[asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null].filter(Boolean).join(' · ')}
+                          {[asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null].filter(Boolean).join(' · ')}
                         </span>
-                        {budget && <span title={budget.hint}><Badge tone={budget.tone}>{budget.label}</Badge></span>}
+                        {budget && <span title={budgetKeys ? t(budgetKeys.hint) : budget.hint}><Badge tone={budget.tone}>{budgetKeys ? t(budgetKeys.label) : budget.label}</Badge></span>}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-gray-500" title={asset.pack ? creditLine(asset) : asset.author || ''}>
                         {asset.pack ? (
@@ -288,7 +309,7 @@ export function CatalogView({
                             onClick={() => onAuthorChange?.(asset.author)}
                             className="text-left text-gray-400 underline decoration-gray-600 underline-offset-2 hover:text-white"
                           >
-                            by {asset.author}
+                            {t('catalog.byAuthor', { author: asset.author })}
                           </button>
                         ) : ''}
                       </p>
@@ -304,14 +325,14 @@ export function CatalogView({
                         onClick={() => setAddingAssetId(openAdd ? null : asset.id)}
                         className="flex-1 rounded-md bg-gray-800/80 px-2.5 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-800"
                       >
-                        {openAdd ? 'Close' : 'Add to space'}
+                        {openAdd ? t('catalog.close') : t('catalog.addToSpace')}
                       </button>
                       <button
                         type="button"
                         onClick={() => onToggleSave(asset.id)}
                         className={`rounded-md border px-2.5 py-1.5 text-xs transition-colors ${saved ? 'border-accent/50 bg-accent/15 text-accent' : 'border-gray-700 text-gray-300 hover:border-gray-600 hover:text-white'}`}
                       >
-                        {saved ? 'Saved' : 'Save'}
+                        {saved ? t('library.saved') : t('catalog.save')}
                       </button>
                     </footer>
                   </article>
@@ -336,17 +357,17 @@ export function CatalogView({
                         {license && <Badge>{license}</Badge>}
                       </p>
                       <p className="truncate text-xs text-gray-500">
-                        {[asset.pack ? creditLine(asset) : asset.author ? `by ${asset.author}` : null, asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null].filter(Boolean).join(' · ')}
+                        {[asset.pack ? creditLine(asset) : asset.author ? t('catalog.byAuthor', { author: asset.author }) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null].filter(Boolean).join(' · ')}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Link href={href} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700">Add to space</Link>
+                      <Link href={href} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-200 hover:bg-gray-700">{t('catalog.addToSpace')}</Link>
                       <button
                         type="button"
                         onClick={() => onToggleSave(asset.id)}
                         className={`rounded-md border px-3 py-1.5 text-xs ${saved ? 'border-accent/50 bg-accent/15 text-accent' : 'border-gray-700 text-gray-300 hover:text-white'}`}
                       >
-                        {saved ? 'Saved' : 'Save'}
+                        {saved ? t('library.saved') : t('catalog.save')}
                       </button>
                     </div>
                   </div>
@@ -363,7 +384,7 @@ export function CatalogView({
                 disabled={loadingMore}
                 className="rounded-md border border-gray-700 px-4 py-2 text-sm text-gray-200 hover:border-gray-500 disabled:opacity-50"
               >
-                {loadingMore ? 'Loading…' : `Load more (${assets.length} of ${total})`}
+                {loadingMore ? t('catalog.loading') : t('catalog.loadMore', { loaded: assets.length, total })}
               </button>
             </div>
           )}
@@ -371,11 +392,11 @@ export function CatalogView({
           {showCatalogStudioCta(filtering, total) && (
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-blue-700/60 bg-gradient-to-r from-blue-950/70 via-gray-900 to-gray-900 px-5 py-4">
               <div>
-                <p className="text-sm font-medium text-white">Need something custom?</p>
-                <p className="mt-0.5 text-xs text-gray-300">Generate a custom building, prop, or wearable in Design Studio and drop it straight into your space.</p>
+                <p className="text-sm font-medium text-white">{t('catalog.customTitle')}</p>
+                <p className="mt-0.5 text-xs text-gray-300">{t('catalog.customBody')}</p>
               </div>
               <Link href="/studio?kind=building" className="clip-corner inline-flex items-center gap-1.5 bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover">
-                <SparkleIcon size={15} /> Build it in Design Studio
+                <SparkleIcon size={15} /> {t('catalog.buildInStudio')}
               </Link>
             </div>
           )}

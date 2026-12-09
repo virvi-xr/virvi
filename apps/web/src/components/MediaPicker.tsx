@@ -13,6 +13,7 @@ import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { SearchField, SelectField, Skeleton } from '@/components/ui'
 import { askSceneSignUp } from '@/components/TrialLock'
 import { sceneTabLocked, TRIAL_LOCK_LABELS } from '@/lib/trial-scene'
+import { useI18n } from '@/lib/i18n/context'
 import { useDialog } from '@/lib/use-dialog'
 
 const useTrial = () => !!useAuth().user?.trial
@@ -36,6 +37,7 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
   onSelect: (url: string, asset: any) => void
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const [assets, setAssets] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -153,22 +155,22 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="media-picker-title" className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-lg border border-gray-700 bg-gray-900 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-gray-800 px-4 py-3">
-          <h3 id="media-picker-title" className="font-semibold">{modelsOnly ? 'Library · 3D Models' : 'My Library'}</h3>
+          <h3 id="media-picker-title" className="font-semibold">{modelsOnly ? t('mediaPicker.titleModels') : t('mediaPicker.titleMine')}</h3>
           <div className="flex items-center gap-2">
             {(!modelsOnly || tab === 'mine') && (
               <label className={`cursor-pointer rounded bg-blue-600 px-3 py-1.5 text-sm text-white transition-colors hover:bg-blue-500 ${uploading ? 'pointer-events-none opacity-50' : ''}`}>
-                {uploading ? 'Uploading…' : modelsOnly ? 'Upload GLB' : 'Upload New'}
+                {uploading ? t('library.uploading') : modelsOnly ? t('mediaPicker.uploadGlb') : t('mediaPicker.uploadNew')}
                 <input ref={fileRef} type="file" accept={modelsOnly ? '.glb' : accept} onChange={handleUpload} className="hidden" />
               </label>
             )}
-            <button type="button" onClick={onClose} aria-label="Close" className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>
+            <button type="button" onClick={onClose} aria-label={t('catalog.close')} className="px-2 text-lg text-gray-400 hover:text-white">&times;</button>
           </div>
         </div>
 
         {modelsOnly && (
           <div className="flex flex-wrap items-center gap-2 border-b border-gray-800 px-4 py-2.5">
-            <div role="tablist" aria-label="Model source" onKeyDown={rovingKeys} className="inline-flex rounded-md border border-gray-800 p-0.5 text-xs">
-              {([['mine', 'My Library'], ['catalog', 'Catalog']] as const).map(([val, label], i) => {
+            <div role="tablist" aria-label={t('mediaPicker.modelSourceAria')} onKeyDown={rovingKeys} className="inline-flex rounded-md border border-gray-800 p-0.5 text-xs">
+              {([['mine', t('mediaPicker.tabMine')], ['catalog', t('mediaPicker.tabCatalog')]] as const).map(([val, label], i) => {
                 const on = tab === val
                 return (
                   <button
@@ -189,13 +191,13 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
               <SearchField
                 value={search}
                 onChange={setSearch}
-                placeholder={tab === 'mine' ? 'Search My Library…' : 'Search Catalog packs…'}
-                label={tab === 'mine' ? 'Search My Library' : 'Search Catalog packs'}
+                placeholder={tab === 'mine' ? t('library.searchMinePlaceholder') : t('mediaPicker.searchCatalogPlaceholder')}
+                label={tab === 'mine' ? t('library.searchMineLabel') : t('mediaPicker.searchCatalogLabel')}
               />
             </div>
             {tab === 'catalog' && packs.length > 0 && (
-              <SelectField value={pack} onChange={setPack} label="Pack" className="w-40">
-                <option value="">All Packs</option>
+              <SelectField value={pack} onChange={setPack} label={t('catalog.pack')} className="w-40">
+                <option value="">{t('catalog.allPacksSelect')}</option>
                 {packs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </SelectField>
             )}
@@ -212,15 +214,15 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
               <p className="text-sm text-gray-400">
                 {modelsOnly
                   ? search.trim()
-                    ? 'No models match your search.'
+                    ? t('mediaPicker.emptySearch')
                     : tab === 'mine'
-                      ? 'No 3D models in My Library yet. Upload a .glb above or browse the Catalog tab.'
-                      : 'No Catalog models available.'
-                  : 'No images or video yet. Upload one above.'}
+                      ? t('mediaPicker.emptyMineModels')
+                      : t('mediaPicker.emptyCatalogModels')
+                  : t('mediaPicker.emptyMedia')}
               </p>
               {modelsOnly && tab === 'catalog' && search.trim() && (
                 <Link href="/studio?kind=building" onClick={onClose} className="mt-3 inline-block text-xs text-blue-300 underline underline-offset-2">
-                  Can&apos;t find it? Build it in Design Studio →
+                  {t('mediaPicker.studioFallbackCta')}
                 </Link>
               )}
             </div>
@@ -246,7 +248,7 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
                     <p className="truncate text-xs text-gray-200">{asset.filename}</p>
                     {modelsOnly && (asset.triangleCount != null || asset.pack) && (
                       <p className="truncate text-[11px] text-gray-500">
-                        {[asset.triangleCount != null ? `${formatTriangles(asset.triangleCount)} tris` : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
+                        {[asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
                       </p>
                     )}
                   </div>
@@ -258,7 +260,7 @@ function LibraryPicker({ api, accept, onSelect, onClose }: {
             <div className="mt-4 text-center">
               <button type="button" onClick={loadMore} disabled={loadingMore}
                 className="rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:border-gray-500 disabled:opacity-50">
-                {loadingMore ? 'Loading…' : `Load more (${assets.length} of ${total})`}
+                {loadingMore ? t('catalog.loading') : t('catalog.loadMore', { loaded: assets.length, total })}
               </button>
             </div>
           )}
