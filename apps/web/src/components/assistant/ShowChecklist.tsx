@@ -4,24 +4,27 @@ import type { AssistantAccess, ShowItemState, ShowView } from '@virvixr/shared'
 import { useApi, useDemoPrefix } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { Badge } from '@/components/ui'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { openAssistant, useAssistantAccess } from './AssistantButton'
 
-const STATE: Record<ShowItemState, { label: string; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {
-  todo: { label: 'To do', tone: 'neutral' },
-  waiting: { label: 'Waiting', tone: 'warning' },
-  done: { label: 'Done', tone: 'success' },
-  skipped: { label: 'Skipped', tone: 'neutral' },
+const STATE: Record<ShowItemState, { labelKey: MessageKey; tone: 'neutral' | 'success' | 'warning' | 'danger' | 'info' }> = {
+  todo: { labelKey: 'assistant.showTodo', tone: 'neutral' },
+  waiting: { labelKey: 'assistant.showWaiting', tone: 'warning' },
+  done: { labelKey: 'assistant.showDone', tone: 'success' },
+  skipped: { labelKey: 'assistant.showSkipped', tone: 'neutral' },
 }
 
 /** The checklist of each show attached to an event: item, state badge, note, then the timeline and warning when set. Text only. */
 export function ShowChecklist({ shows, onAsk }: { shows: ShowView[]; onAsk: () => void }) {
+  const { t } = useI18n()
   if (shows.length === 0) return null
   return (
     <section className="mb-6 rounded-lg border border-gray-800 bg-gray-900/40 p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Show checklist</h2>
+        <h2 className="text-lg font-semibold">{t('assistant.showChecklistTitle')}</h2>
         <button type="button" onClick={onAsk}
-          className="rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:text-white">Ask the assistant</button>
+          className="rounded border border-gray-700 px-2 py-1 text-xs text-gray-300 hover:text-white">{t('assistant.askAssistant')}</button>
       </div>
       {shows.map((show) => (
         <div key={show.id} className="mb-3 last:mb-0">
@@ -35,7 +38,7 @@ export function ShowChecklist({ shows, onAsk }: { shows: ShowView[]; onAsk: () =
                     <p className="break-words text-sm text-gray-100">{item.label}</p>
                     {item.note && <p className="mt-0.5 break-words text-xs text-gray-400">{item.note}</p>}
                   </div>
-                  <Badge tone={s.tone}>{s.label}</Badge>
+                  <Badge tone={s.tone}>{t(s.labelKey)}</Badge>
                 </li>
               )
             })}

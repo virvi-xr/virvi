@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AssistantAccess } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { SparkleIcon } from '@/components/icons'
+import { useI18n } from '@/lib/i18n/context'
 
 /** The assistant's status for the signed-in account (`hidden` until it loads, and when it is off for them). */
 export function useAssistantAccess(enabled: boolean): { access: AssistantAccess; refresh: () => void } {
@@ -56,12 +57,13 @@ export function useAssistantShortcut(enabled: boolean, toggle: () => void) {
 
 /** The "Assistant" button in the header; the layout leaves it out for trials, scene passes and a hidden assistant. */
 export function AssistantButton({ access, open, onToggle }: { access: AssistantAccess; open: boolean; onToggle: () => void }) {
+  const { t } = useI18n()
   if (access.state === 'hidden') return null
   return (
-    <button type="button" onClick={onToggle} aria-haspopup="dialog" aria-expanded={open} title={`Assistant (${isMac() ? '⌘K' : 'Ctrl K'})`}
+    <button type="button" onClick={onToggle} aria-haspopup="dialog" aria-expanded={open} title={t('assistant.buttonTitle', { shortcut: isMac() ? '⌘K' : 'Ctrl K' })}
       className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-gray-400 transition-colors hover:bg-white/[0.05] hover:text-white">
       <SparkleIcon size={18} />
-      <span>Assistant</span>
+      <span>{t('assistant.name')}</span>
     </button>
   )
 }

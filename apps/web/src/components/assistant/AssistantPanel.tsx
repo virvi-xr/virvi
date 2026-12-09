@@ -14,12 +14,14 @@ import { PlanCard, type PlanPhase } from './PlanCard'
 import { MessageLinks } from './MessageLinks'
 import { MessageText } from './MessageText'
 import { ConfirmAction } from '@/components/ui'
-import { approveRefused, budgetLine, isExpiredCode, lockedCopy, reapproveCopy, tokenExpiresWithin } from './copy'
+import { useI18n } from '@/lib/i18n/context'
+import { approveRefused, isExpiredCode, RECONFIRM, reapproveCopy, tokenExpiresWithin } from './copy'
 
 const EMPTY: PanelState = { messages: [], streaming: false, plan: null, budget: null, error: null }
 
 /** The assistant's slide-over: 420px from `md` up, full screen below. Rendered once, by the dashboard layout. */
 export function AssistantPanel({ access, open, onClose, onRefresh }: { access: AssistantAccess; open: boolean; onClose: () => void; onRefresh?: () => void }) {
+  const { t, locale } = useI18n()
   const api = useApi()
   const router = useRouter()
   const { token, renew } = useAuth()
@@ -121,10 +123,10 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
       if (e.type === 'action' && (e.action.status === 'done' || e.action.status === 'undone')) announce(page.sceneId ?? null)
     }
     try {
-      let t = tokenRef.current
-      if (!t || tokenExpiresWithin(t, 60_000)) t = (await renew()) ?? t
-      if (!t) throw new Error('Sign in again to use the assistant.')
-      await streamAssistant(url, body(page), t, onEvent, controller.signal)
+      let tok = tokenRef.current
+      if (!tok || tokenExpiresWithin(tok, 60_000)) tok = (await renew()) ?? tok
+      if (!tok) throw new Error(t('assistant.signInAgain'))
+      await streamAssistant(url, body(page), tok, onEvent, controller.signal)
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') { outcome.error = (err as { name?: string })?.name ?? 'error'; setState((s) => ({ ...s, error: refusalMessage(err) })) }
     } finally {
@@ -226,25 +228,44 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
 
   const planId = state.plan?.planId ?? null
   const planSteps = stepsOfPlan(state)
-  const line = budgetLine(budget)
-  const locks = access.state === 'locked' ? lockedCopy(access.reason) : null
+  const line = !budget
+    ? null
+    : budget.percentLeft === 0
+      ? {
+          text: t('assistant.budgetExhausted', {
+            on: budget.resetsAt
+              ? t('assistant.budgetComesBack', { date: new Date(budget.resetsAt).toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }) })
+              : '',
+          }),
+          upgrade: true,
+        }
+      : budget.warn
+        ? { text: t('assistant.budgetWarn', { pct: 100 - budget.percentLeft }), upgrade: false }
+        : budget.resetsAt === null && budget.percentLeft >= 100
+          ? null
+          : { text: t('assistant.budgetLeft', { pct: budget.percentLeft }), upgrade: false }
+  const locks = access.state === 'locked'
+    ? access.reason === 'plan'
+      ? { text: t('assistant.lockedPlan'), link: { label: t('assistant.seePlans'), href: '/settings' } }
+      : { text: t('assistant.lockedTrial'), link: null }
+    : null
 
   return (
-    <div ref={ref} role="dialog" aria-modal="true" aria-label="Assistant" data-assistant-panel
+    <div ref={ref} role="dialog" aria-modal="true" aria-label={t('assistant.name')} data-assistant-panel
       className="fixed inset-0 z-50 flex flex-col border-gray-800 bg-gray-950 shadow-2xl md:left-auto md:w-[420px] md:border-l">
       <header className="border-b border-gray-800 px-4 py-3">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-gray-100">Assistant</h2>
+          <h2 className="text-sm font-semibold text-gray-100">{t('assistant.name')}</h2>
           <div className="flex items-center gap-1">
             {!locked && (
-              <button type="button" onClick={toggleList} aria-expanded={showList} className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">Conversations</button>
+              <button type="button" onClick={toggleList} aria-expanded={showList} className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">{t('assistant.conversations')}</button>
             )}
-            <button type="button" onClick={onClose} className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">Close</button>
+            <button type="button" onClick={onClose} className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">{t('assistant.close')}</button>
           </div>
         </div>
         {!locked && line && (
           <p className="mt-1 text-xs text-gray-500">
-            {line.text}{line.upgrade && <> <Link href="/settings" onClick={() => window.innerWidth < 768 && onClose()} className="text-blue-400 underline hover:text-blue-300">Upgrade</Link></>}
+            {line.text}{line.upgrade && <> <Link href="/settings" onClick={() => window.innerWidth < 768 && onClose()} className="text-blue-400 underline hover:text-blue-300">{t('assistant.upgrade')}</Link></>}
           </p>
         )}
       </header>
@@ -256,17 +277,17 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
         </div>
       ) : showList ? (
         <div className="flex-1 overflow-y-auto p-3">
-          <button type="button" onClick={newConversation} className="mb-3 w-full rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:text-white">New conversation</button>
+          <button type="button" onClick={newConversation} className="mb-3 w-full rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:text-white">{t('assistant.newConversation')}</button>
           {conversations === null ? (
-            <p className="text-sm text-gray-500">Loading…</p>
+            <p className="text-sm text-gray-500">{t('assistant.loading')}</p>
           ) : conversations.length === 0 ? (
-            <p className="text-sm text-gray-500">No conversations yet.</p>
+            <p className="text-sm text-gray-500">{t('assistant.emptyConversations')}</p>
           ) : (
             <ul className="space-y-1">
               {conversations.map((c) => (
                 <li key={c.id} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-white/[0.04]">
-                  <button type="button" onClick={() => openConversation(c.id)} className={`min-w-0 flex-1 truncate text-left text-sm ${c.id === conversationId ? 'text-white' : 'text-gray-300'}`}>{c.title || 'New conversation'}</button>
-                  <ConfirmAction prompt="Delete this conversation?" confirmLabel="Delete" onConfirm={() => removeConversation(c.id)} title={`Delete ${c.title || 'conversation'}`} className="shrink-0 text-xs text-gray-500 hover:text-red-300">Delete</ConfirmAction>
+                  <button type="button" onClick={() => openConversation(c.id)} className={`min-w-0 flex-1 truncate text-left text-sm ${c.id === conversationId ? 'text-white' : 'text-gray-300'}`}>{c.title || t('assistant.newConversation')}</button>
+                  <ConfirmAction prompt={t('assistant.deleteConvPrompt')} confirmLabel={t('assistant.delete')} onConfirm={() => removeConversation(c.id)} title={t('assistant.deleteConvTitle', { title: c.title || t('assistant.conversationFallback') })} className="shrink-0 text-xs text-gray-500 hover:text-red-300">{t('assistant.delete')}</ConfirmAction>
                 </li>
               ))}
             </ul>
@@ -276,22 +297,23 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
         <>
           <div ref={scroller} className="flex-1 space-y-4 overflow-y-auto px-4 py-4" aria-live="polite">
             {state.messages.length === 0 && !state.plan && (
-              <p className="text-sm text-gray-500">Ask about your scenes, events and giveaways, or ask me to change something.</p>
+              <p className="text-sm text-gray-500">{t('assistant.emptyWelcome')}</p>
             )}
             {state.messages.map((m) => {
               const actions = planId ? m.actions.filter((a) => a.planId !== planId) : m.actions
+              const reapprove = reapproveCopy(actions)
               return (
                 <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : ''}>
                   <div className={m.role === 'user' ? 'max-w-[85%] rounded-lg bg-gray-800 px-3 py-2 text-sm text-gray-100' : 'w-full space-y-2'}>
                     {m.text && <MessageText role={m.role} text={m.text} onOpen={go} />}
                     {actions.length > 0 && <ul className="space-y-1.5">{actions.map((a) => <ActionRow key={a.id} action={a} onUndo={undoOne} />)}</ul>}
-                    {reapproveCopy(actions) && <p className="text-xs text-gray-400">{reapproveCopy(actions)}</p>}
+                    {reapprove && <p className="text-xs text-gray-400">{reapprove === RECONFIRM ? t('assistant.reconfirmCard') : t('assistant.reapprovePlan')}</p>}
                     <MessageLinks links={m.links} onOpen={go} />
                   </div>
                 </div>
               )
             })}
-            {state.streaming && <p className="text-xs text-gray-500" role="status">Working…</p>}
+            {state.streaming && <p className="text-xs text-gray-500" role="status">{t('assistant.working')}</p>}
             {state.plan && (
               <PlanCard plan={state.plan} steps={planSteps} phase={phase} expired={refusedExpired} busy={state.streaming} error={cancelError ?? (phase === 'refused' && !refusedExpired ? state.error : null)}
                 onApprove={() => approve(state.plan!)} onCancel={() => cancelPlan(state.plan!)} onUndoStep={undoOne} onUndoAll={() => undoPlan(state.plan!)} />
@@ -300,14 +322,14 @@ export function AssistantPanel({ access, open, onClose, onRefresh }: { access: A
           </div>
           <div className="border-t border-gray-800 p-3">
             <textarea ref={composer} data-autofocus value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onComposerKey} disabled={state.streaming} rows={2}
-              aria-label="Message the assistant" placeholder="Ask or tell me what to change…"
+              aria-label={t('assistant.composerAria')} placeholder={t('assistant.composerPlaceholder')}
               className="w-full resize-none rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100 placeholder:text-gray-500 focus:border-gray-500 focus:outline-none disabled:opacity-60" />
             <div className="mt-2 flex items-center justify-between gap-2">
-              <span className="text-xs text-gray-500">Enter to send, Shift+Enter for a new line</span>
+              <span className="text-xs text-gray-500">{t('assistant.composerHint')}</span>
               {state.streaming ? (
-                <button type="button" onClick={stop} className="rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:text-white">Stop</button>
+                <button type="button" onClick={stop} className="rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-200 hover:text-white">{t('assistant.stop')}</button>
               ) : (
-                <button type="button" onClick={send} disabled={!draft.trim()} className="clip-corner bg-accent px-3 py-1.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">Send</button>
+                <button type="button" onClick={send} disabled={!draft.trim()} className="clip-corner bg-accent px-3 py-1.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">{t('assistant.send')}</button>
               )}
             </div>
           </div>
