@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import type { AssistantActionView } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { appendActivity, replaceActivity, type ActivityState } from '@/lib/assistant/state'
 import { ActionRow, refusalMessage } from '@/components/assistant/ActionRow'
 import { activityDate } from '@/components/assistant/copy'
@@ -19,15 +20,16 @@ export function ActivityList({ list, loadingMore, error, onMore, onRetry, onUndo
   onRetry: () => void
   onUndo: (id: string) => Promise<void>
 }) {
+  const { t } = useI18n()
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h3 className="text-sm font-medium text-gray-300">Assistant activity</h3>
-      <p className="mt-1 text-sm text-gray-500">Everything the assistant has changed for you, newest first.</p>
+      <h3 className="text-sm font-medium text-gray-300">{t('settings.assistantTitle')}</h3>
+      <p className="mt-1 text-sm text-gray-500">{t('settings.assistantDesc')}</p>
       <div className="mt-4">
         {list === null ? (
-          error ? null : <p className="text-sm text-gray-500">Loading…</p>
+          error ? null : <p className="text-sm text-gray-500">{t('ui.loading')}</p>
         ) : list.items.length === 0 ? (
-          <p className="text-sm text-gray-500">Nothing yet. Changes the assistant makes show here.</p>
+          <p className="text-sm text-gray-500">{t('settings.assistantEmpty')}</p>
         ) : (
           <ul className="space-y-1.5">
             {list.items.map((a) => <ActionRow key={a.id} action={a} note={activityDate(a.createdAt)} onUndo={onUndo} />)}
@@ -37,13 +39,13 @@ export function ActivityList({ list, loadingMore, error, onMore, onRetry, onUndo
         {list === null && error && (
           <button type="button" onClick={onRetry} disabled={loadingMore}
             className="mt-3 rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:text-white disabled:opacity-50">
-            {loadingMore ? 'Loading…' : 'Try again'}
+            {loadingMore ? t('ui.loading') : t('settings.tryAgain')}
           </button>
         )}
         {list?.next && (
           <button type="button" onClick={onMore} disabled={loadingMore}
             className="mt-3 rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:text-white disabled:opacity-50">
-            {loadingMore ? 'Loading…' : 'Load more'}
+            {loadingMore ? t('ui.loading') : t('settings.loadMore')}
           </button>
         )}
       </div>

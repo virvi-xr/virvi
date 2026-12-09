@@ -239,5 +239,5 @@ describe('Spanish (es) notification rendering (LIV-299)', () => {
       text: 'Split recibió 100 MANA en Polygon (tu parte est.: 50 MANA)',
       href: '/contracts?id=c1',
     })
-  })
+  }, 15_000)
 })

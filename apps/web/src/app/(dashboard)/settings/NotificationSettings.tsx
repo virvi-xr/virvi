@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { useApi, type NotificationEmailMode, type NotificationGroupSetting } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { Skeleton } from '@/components/ui'
 
 /**
@@ -10,6 +11,7 @@ import { Skeleton } from '@/components/ui'
  * backup failures, and Virvi Proof security alerts always arrive.
  */
 export function NotificationSettings() {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [groups, setGroups] = useState<NotificationGroupSetting[] | null>(null)
@@ -23,7 +25,7 @@ export function NotificationSettings() {
       setGroups(res.groups)
       setEmailDigestEnabled(res.emailDigestEnabled)
     } catch (err: any) {
-      setError(err?.message ?? "Couldn't load your notification settings")
+      setError(err?.message ?? t('settings.notifLoadErr'))
       setGroups([])
     }
     // useApi() returns new functions every render; reload only when the session changes
@@ -43,7 +45,7 @@ export function NotificationSettings() {
       setGroups(res.groups)
       setEmailDigestEnabled(res.emailDigestEnabled)
     } catch (err: any) {
-      setError(err?.message ?? "Couldn't save that setting")
+      setError(err?.message ?? t('settings.notifSaveErr'))
     } finally {
       setBusy(null)
     }
@@ -53,10 +55,8 @@ export function NotificationSettings() {
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-medium text-gray-300">Notifications</h3>
-          <p className="mt-1 text-xs text-gray-500">
-            Choose where each update reaches you: in-app bell, in-world HUD toast, or email. Invitations, security alerts, backup failures, and moderation notices always arrive.
-          </p>
+          <h3 className="text-sm font-medium text-gray-300">{t('settings.notifTitle')}</h3>
+          <p className="mt-1 text-xs text-gray-500">{t('settings.notifDesc')}</p>
         </div>
         <label className="flex items-center gap-2 rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 text-xs text-gray-300">
           <input
@@ -67,7 +67,7 @@ export function NotificationSettings() {
             onChange={(e) => patchChannel('digest', { emailDigestEnabled: e.target.checked })}
             className="h-4 w-4 accent-blue-500"
           />
-          <span>Daily email digest</span>
+          <span>{t('settings.notifDailyDigest')}</span>
         </label>
       </div>
       {error && <div role="alert" className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
@@ -92,7 +92,7 @@ export function NotificationSettings() {
                     onChange={(e) => patchChannel(g.id, { group: g.id, inApp: e.target.checked })}
                     className="h-4 w-4 accent-blue-500"
                   />
-                  <span>Bell</span>
+                  <span>{t('settings.notifBell')}</span>
                 </label>
                 {g.supportsInWorld && (
                   <label className="flex items-center gap-1.5 cursor-pointer">
@@ -105,28 +105,26 @@ export function NotificationSettings() {
                       onChange={(e) => patchChannel(g.id, { group: g.id, inWorld: e.target.checked })}
                       className="h-4 w-4 accent-blue-500"
                     />
-                    <span>In-world</span>
+                    <span>{t('settings.notifInWorld')}</span>
                   </label>
                 )}
                 <select
-                  aria-label={`${g.label} email delivery`}
+                  aria-label={t('settings.notifEmailAria', { label: g.label })}
                   value={g.email}
                   disabled={busy === g.id}
                   onChange={(e) => patchChannel(g.id, { group: g.id, email: e.target.value as NotificationEmailMode })}
                   className="rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 outline-none focus:border-blue-400 disabled:opacity-50"
                 >
-                  <option value="daily">Email: Daily digest</option>
-                  <option value="instant">Email: Instant</option>
-                  <option value="off">Email: Off</option>
+                  <option value="daily">{t('settings.notifEmailDaily')}</option>
+                  <option value="instant">{t('settings.notifEmailInstant')}</option>
+                  <option value="off">{t('settings.notifEmailOff')}</option>
                 </select>
               </div>
             </li>
           ))}
         </ul>
       )}
-      <p className="mt-3 text-xs text-gray-500">
-        Instant emails are rate-limited (up to 6/hour, 20/day) and use your chosen language; overflow updates automatically roll into your daily digest.
-      </p>
+      <p className="mt-3 text-xs text-gray-500">{t('settings.notifRateLimit')}</p>
     </div>
   )
 }

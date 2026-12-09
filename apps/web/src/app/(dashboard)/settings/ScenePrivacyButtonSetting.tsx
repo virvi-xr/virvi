@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { DEFAULT_PRIVACY_BUTTON, formatPrivacyButtonSummary, type PrivacyButtonConfig } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { PrivacyButtonConfigurator } from '@/components/PrivacyButtonConfigurator'
 
 /**
@@ -11,6 +12,7 @@ import { PrivacyButtonConfigurator } from '@/components/PrivacyButtonConfigurato
  * Individual scenes inherit this unless overridden in Scene → Access & Settings → Settings.
  */
 export function ScenePrivacyButtonSetting() {
+  const { t } = useI18n()
   const api = useApi()
   const { user, scenePass } = useAuth()
   const allowed = Boolean(user?.id && !user.trial && !scenePass)
@@ -52,9 +54,9 @@ export function ScenePrivacyButtonSetting() {
       setSaved(res.privacyButton)
       setDraft(res.privacyButton)
       setCustomized(res.customized)
-      setStatusMsg('Account-wide Privacy button default saved.')
+      setStatusMsg(t('settings.scenePrivSaved'))
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not save Privacy button settings.')
+      setErrorMsg(err instanceof Error ? err.message : t('settings.scenePrivSaveErr'))
     } finally {
       setSaving(false)
     }
@@ -69,9 +71,9 @@ export function ScenePrivacyButtonSetting() {
       setSaved(res.privacyButton)
       setDraft(res.privacyButton)
       setCustomized(res.customized)
-      setStatusMsg('Reset to Virvi default (Virvi Card Column).')
+      setStatusMsg(t('settings.scenePrivResetOk'))
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not reset Privacy button settings.')
+      setErrorMsg(err instanceof Error ? err.message : t('settings.scenePrivResetErr'))
     } finally {
       setSaving(false)
     }
@@ -81,11 +83,8 @@ export function ScenePrivacyButtonSetting() {
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-medium text-gray-200">In-Scene Privacy Button (Account Default)</h3>
-          <p className="mt-1 text-sm text-gray-400">
-            Choose whether the small &ldquo;Privacy&rdquo; button appears in your scenes after a visitor has answered
-            the analytics notice, and where it sits on screen. Each scene can override this in its own Settings tab.
-          </p>
+          <h3 className="text-sm font-medium text-gray-200">{t('settings.scenePrivTitle')}</h3>
+          <p className="mt-1 text-sm text-gray-400">{t('settings.scenePrivDesc')}</p>
         </div>
         <span className="rounded-full border border-gray-700 bg-gray-950 px-2.5 py-0.5 text-xs text-gray-300">
           {formatPrivacyButtonSummary(saved)}
@@ -114,7 +113,7 @@ export function ScenePrivacyButtonSetting() {
               onClick={handleSave}
               className="rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-40"
             >
-              {saving ? 'Saving…' : 'Save account default'}
+              {saving ? t('ui.saving') : t('settings.scenePrivSaveBtn')}
             </button>
             {customized && (
               <button
@@ -123,7 +122,7 @@ export function ScenePrivacyButtonSetting() {
                 onClick={handleReset}
                 className="rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-300 hover:border-gray-500 hover:text-white disabled:opacity-40"
               >
-                Reset to built-in default
+                {t('settings.scenePrivResetBtn')}
               </button>
             )}
           </div>

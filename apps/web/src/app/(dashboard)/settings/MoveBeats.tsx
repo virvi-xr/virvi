@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { useBeatAvailability } from '@/lib/use-beats'
 import { Badge, ConfirmAction, Skeleton } from '@/components/ui'
 import {
@@ -20,6 +21,7 @@ export function MoveBeats() {
 }
 
 function MoveBeatsCard() {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [requests, setRequests] = useState<ReissueRequest[] | null>(null)
@@ -64,35 +66,35 @@ function MoveBeatsCard() {
       <h3 className="mb-1 text-sm font-medium text-gray-300">{MOVE_TITLE}</h3>
       <div className="mb-3 space-y-1 text-xs text-gray-400">{MOVE_INTRO.map((p) => <p key={p}>{p}</p>)}</div>
       <details className="mb-3 text-xs text-gray-400">
-        <summary className="cursor-pointer text-gray-300">What happens when you ask</summary>
+        <summary className="cursor-pointer text-gray-300">{t('settings.moveWhatHappens')}</summary>
         <ul className="mt-1 list-disc space-y-1 pl-5">{MOVE_WHAT_HAPPENS.map((p) => <li key={p}>{p}</li>)}</ul>
       </details>
       {error && <div role="alert" className="mb-3 rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300">{error}</div>}
       {loadError ? (
         <div className="flex items-center gap-3">
-          <p role="alert" className="text-sm text-red-300">We couldn&apos;t load your requests.</p>
-          <button type="button" onClick={load} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">Try again</button>
+          <p role="alert" className="text-sm text-red-300">{t('settings.moveLoadErr')}</p>
+          <button type="button" onClick={load} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">{t('settings.tryAgain')}</button>
         </div>
       ) : requests === null ? <Skeleton rows={2} className="h-10" /> : (
         <>
           {!open && (
             <form onSubmit={submit} noValidate className="space-y-3">
               <div>
-                <label htmlFor="move-old" className="block text-xs text-gray-400">Old wallet (the lost or stolen one)</label>
+                <label htmlFor="move-old" className="block text-xs text-gray-400">{t('settings.moveOldWallet')}</label>
                 <input id="move-old" className={`${INPUT} font-mono`} placeholder="0x…" value={form.oldWallet} onChange={(e) => setForm({ ...form, oldWallet: e.target.value })} />
               </div>
               <div>
-                <label htmlFor="move-new" className="block text-xs text-gray-400">New wallet (already linked above)</label>
+                <label htmlFor="move-new" className="block text-xs text-gray-400">{t('settings.moveNewWallet')}</label>
                 <select id="move-new" className={`${INPUT} font-mono`} value={form.newWallet} onChange={(e) => setForm({ ...form, newWallet: e.target.value })}>
-                  <option value="">Pick a linked wallet</option>
+                  <option value="">{t('settings.movePickWallet')}</option>
                   {wallets.filter((w) => w.address !== form.oldWallet.trim().toLowerCase()).map((w) => (
                     <option key={w.address} value={w.address} disabled={w.blocked}>{w.blocked ? `${w.address} (${WALLET_BLOCKED_LABEL})` : w.address}</option>
                   ))}
                 </select>
-                {wallets.filter((w) => !w.blocked).length < 2 && <p className="mt-1 text-xs text-gray-400">Link your new wallet under Linked Wallets first.</p>}
+                {wallets.filter((w) => !w.blocked).length < 2 && <p className="mt-1 text-xs text-gray-400">{t('settings.moveLinkFirst')}</p>}
               </div>
               <fieldset>
-                <legend className="block text-xs text-gray-400">Was the old wallet lost or stolen?</legend>
+                <legend className="block text-xs text-gray-400">{t('settings.moveLossLegend')}</legend>
                 <div className="mt-1 flex gap-4 text-sm">
                   {BEAT_REISSUE_LOSSES.map((l) => (
                     <label key={l} className="inline-flex items-center gap-1.5">
@@ -101,13 +103,13 @@ function MoveBeatsCard() {
                     </label>
                   ))}
                 </div>
-                <p className="mt-1 text-xs text-gray-400">Either way, the old wallet is blocked from your account and from BEATs once Virvi approves.</p>
+                <p className="mt-1 text-xs text-gray-400">{t('settings.moveBlockedNote')}</p>
               </fieldset>
               <div>
-                <label htmlFor="move-reason" className="block text-xs text-gray-400">What happened to the old wallet?</label>
+                <label htmlFor="move-reason" className="block text-xs text-gray-400">{t('settings.moveReasonLabel')}</label>
                 <textarea id="move-reason" rows={3} maxLength={BEAT_REISSUE_REASON_MAX} className={INPUT} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
               </div>
-              <button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{busy ? 'Sending…' : 'Ask to move my BEATs'}</button>
+              <button type="submit" disabled={busy} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{busy ? t('settings.sending') : t('settings.moveSubmitBtn')}</button>
             </form>
           )}
           {requests.length > 0 && (
@@ -119,20 +121,24 @@ function MoveBeatsCard() {
                     <Badge tone={r.status === 'done' ? 'success' : r.status === 'rejected' || r.status === 'withdrawn' || r.status === 'cancelled' ? 'neutral' : 'info'}>{REISSUE_STATUS_LABELS[r.status]}</Badge>
                   </div>
                   <p className="mt-1 text-xs text-gray-400">
-                    Asked {when(r.createdAt)}{r.reviewedAt ? ` · reviewed ${when(r.reviewedAt)}` : ''}{r.doneAt ? ` · done ${when(r.doneAt)}` : ''}{r.cancelledAt ? ` · cancelled ${when(r.cancelledAt)}` : ''}{r.withdrawnAt ? ` · withdrawn ${when(r.withdrawnAt)}` : ''}
+                    {t('settings.moveAsked', { when: when(r.createdAt) ?? '' })}
+                    {r.reviewedAt ? t('settings.moveReviewed', { when: when(r.reviewedAt) ?? '' }) : ''}
+                    {r.doneAt ? t('settings.moveDone', { when: when(r.doneAt) ?? '' }) : ''}
+                    {r.cancelledAt ? t('settings.moveCancelled', { when: when(r.cancelledAt) ?? '' }) : ''}
+                    {r.withdrawnAt ? t('settings.moveWithdrawn', { when: when(r.withdrawnAt) ?? '' }) : ''}
                   </p>
-                  {r.reviewNote && <p className="mt-1 text-gray-200">Note from Virvi: {r.reviewNote}</p>}
+                  {r.reviewNote && <p className="mt-1 text-gray-200">{t('settings.moveNoteFromVirvi', { note: r.reviewNote })}</p>}
                   {(r.status === 'approved' || r.status === 'proposed' || r.status === 'done') && <p className="mt-1 text-gray-300">{APPROVED_NOTE}</p>}
                   {r.beats.length > 0 && (
                     <ul className="mt-2 space-y-0.5 text-xs text-gray-300">
-                      {r.beats.map((b) => <li key={`${b.chain}-${b.tokenId}`}>{b.name} ({chainLabel(b.chain)}{b.tradeable ? ', tradeable' : ''}): {itemStateLabel(b.state)}</li>)}
+                      {r.beats.map((b) => <li key={`${b.chain}-${b.tokenId}`}>{b.name} ({chainLabel(b.chain)}{b.tradeable ? t('settings.moveTradeable') : ''}): {itemStateLabel(b.state)}</li>)}
                     </ul>
                   )}
                   {r.status === 'pending' && (
                     <div className="mt-2">
-                      <ConfirmAction prompt="Cancel this request?" confirmLabel="Cancel request" disabled={busy}
+                      <ConfirmAction prompt={t('settings.moveCancelPrompt')} confirmLabel={t('settings.moveCancelBtn')} disabled={busy}
                         className="rounded-md border border-gray-700 px-3 py-1.5 text-xs hover:border-gray-500 disabled:opacity-50" onConfirm={() => cancel(r)}>
-                        Cancel request
+                        {t('settings.moveCancelBtn')}
                       </ConfirmAction>
                     </div>
                   )}

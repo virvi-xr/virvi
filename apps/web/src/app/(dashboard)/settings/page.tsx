@@ -163,7 +163,7 @@ export default function SettingsPage() {
     setError(null)
     try {
       // The reply is the new row plus the raw key, shown once
-      if (keyLimited && keyScenes.length === 0) { setError('Choose at least one scene, or turn off "Only some scenes".'); return }
+      if (keyLimited && keyScenes.length === 0) { setError(t('settings.keySceneErr')); return }
       const { key, ...apiKey } = await api.createApiKey(newKeyName.trim(), newKeyAccess, keyLimited ? keyScenes : [])
       setApiKeys(prev => [{ ...apiKey, lastUsedAt: null }, ...prev])
       setCreatedKey(key)
@@ -301,11 +301,11 @@ export default function SettingsPage() {
     setPasswordSuccess(false)
 
     if (newPassword.length < 8) {
-      setPasswordError('New password must be at least 8 characters')
+      setPasswordError(t('settings.pwMinErr'))
       return
     }
     if (newPassword !== confirmPassword) {
-      setPasswordError('Passwords do not match')
+      setPasswordError(t('settings.pwMismatchErr'))
       return
     }
 
@@ -335,7 +335,7 @@ export default function SettingsPage() {
   const handleDeleteAccount = async () => {
     setDeleteError(null)
     if (!deleteBody) {
-      setDeleteError(deleteHasPassword === false ? `Type ${DELETE_WORD} to confirm` : 'Password is required')
+      setDeleteError(deleteHasPassword === false ? t('settings.deleteTypeConfirm', { word: DELETE_WORD }) : t('settings.deletePwRequired'))
       return
     }
     setDeleteLoading(true)
@@ -406,7 +406,7 @@ export default function SettingsPage() {
 
           {/* Change Password */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-            <h3 className="text-sm font-medium text-gray-300 mb-3">Change Password</h3>
+            <h3 className="text-sm font-medium text-gray-300 mb-3">{t('settings.changePassword')}</h3>
             {passwordError && (
               <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
                 {passwordError}
@@ -414,29 +414,29 @@ export default function SettingsPage() {
             )}
             {passwordSuccess && (
               <div className="mb-3 rounded-md bg-green-900/50 border border-green-700 px-4 py-2 text-sm text-green-300">
-                Password changed successfully
+                {t('settings.pwChanged')}
               </div>
             )}
             <form onSubmit={handleChangePassword} className="space-y-3">
-              <input aria-label="Current password"
+              <input aria-label={t('settings.currentPassword')}
                 type="password"
                 value={currentPassword}
                 onChange={e => setCurrentPassword(e.target.value)}
-                placeholder="Current password"
+                placeholder={t('settings.currentPassword')}
                 className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
               />
-              <input aria-label="New password"
+              <input aria-label={t('settings.newPassword')}
                 type="password"
                 value={newPassword}
                 onChange={e => setNewPassword(e.target.value)}
-                placeholder="New password"
+                placeholder={t('settings.newPassword')}
                 className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
               />
-              <input aria-label="Confirm new password"
+              <input aria-label={t('settings.confirmNewPassword')}
                 type="password"
                 value={confirmPassword}
                 onChange={e => setConfirmPassword(e.target.value)}
-                placeholder="Confirm new password"
+                placeholder={t('settings.confirmNewPassword')}
                 className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
               />
               <button
@@ -444,7 +444,7 @@ export default function SettingsPage() {
                 disabled={passwordSaving || !currentPassword || !newPassword || !confirmPassword}
                 className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
               >
-                {passwordSaving ? 'Changing...' : 'Change Password'}
+                {passwordSaving ? t('settings.changing') : t('settings.changePassword')}
               </button>
             </form>
           </div>
@@ -461,24 +461,24 @@ export default function SettingsPage() {
       )}
 
       {/* Delete Account Dialog */}
-      <Dialog open={showDeleteModal} onClose={closeDelete} title="Delete Account" maxWidth="max-w-md">
+      <Dialog open={showDeleteModal} onClose={closeDelete} title={t('settings.deleteAccount')} maxWidth="max-w-md">
         <p className="text-sm text-gray-400 mb-4">
           {deleteHasPassword === false
-            ? <>This action is irreversible. Type <strong className="text-white">{DELETE_WORD}</strong> to confirm.</>
-            : 'This action is irreversible. Enter your password to confirm.'}
+            ? <>{t('settings.deleteNoPwPrefix')} <strong className="text-white">{DELETE_WORD}</strong> {t('settings.deleteNoPwSuffix')}</>
+            : t('settings.deleteWithPw')}
         </p>
         {deleteError && (
           <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">
             {deleteError}
           </div>
         )}
-        <input aria-label={deleteHasPassword === false ? `Type ${DELETE_WORD}` : 'Your password'}
+        <input aria-label={deleteHasPassword === false ? t('settings.typeWordAria', { word: DELETE_WORD }) : t('settings.yourPassword')}
           type={deleteHasPassword === false ? 'text' : 'password'}
           autoComplete="off"
           disabled={deleteHasPassword === null}
           value={deletePassword}
           onChange={e => setDeletePassword(e.target.value)}
-          placeholder={deleteHasPassword === false ? DELETE_WORD : 'Your password'}
+          placeholder={deleteHasPassword === false ? DELETE_WORD : t('settings.yourPassword')}
           className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none mb-4 focus:border-blue-400 border border-gray-800"
         />
         <div className="flex justify-end gap-3">
@@ -487,7 +487,7 @@ export default function SettingsPage() {
             onClick={closeDelete}
             className="rounded-md bg-gray-800 px-4 py-2 text-sm font-medium hover:bg-gray-700 transition-colors"
           >
-            Cancel
+            {t('ui.cancel')}
           </button>
           <button
             type="button"
@@ -495,7 +495,7 @@ export default function SettingsPage() {
             disabled={deleteLoading || !deleteBody}
             className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
-            {deleteLoading ? 'Deleting...' : 'Delete My Account'}
+            {deleteLoading ? t('settings.deletingDots') : t('settings.deleteMyAccount')}
           </button>
         </div>
       </Dialog>
@@ -508,25 +508,25 @@ export default function SettingsPage() {
           {/* Your Organizations */}
           <section>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">Your Organizations</h2>
+          <h2 className="text-lg font-semibold">{t('settings.orgsTitle')}</h2>
           <button onClick={() => setShowCreate(!showCreate)}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">
-            + Create Organization
+            {t('settings.createOrgBtn')}
           </button>
         </div>
 
         {showCreate && (
           <form onSubmit={handleCreateOrg} className="mb-6 flex gap-2">
-            <input aria-label="Organization name" type="text" value={newOrgName} onChange={e => setNewOrgName(e.target.value)}
-              placeholder="Organization name" autoFocus
+            <input aria-label={t('settings.orgNamePlaceholder')} type="text" value={newOrgName} onChange={e => setNewOrgName(e.target.value)}
+              placeholder={t('settings.orgNamePlaceholder')} autoFocus
               className="flex-1 rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800" />
-            <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700">Create</button>
-            <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+            <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700">{t('settings.create')}</button>
+            <button type="button" onClick={() => setShowCreate(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('ui.cancel')}</button>
           </form>
         )}
 
         {orgs.length === 0 ? (
-          <p className="text-gray-500">No organizations yet. Create one to get started.</p>
+          <p className="text-gray-500">{t('settings.noOrgs')}</p>
         ) : (
           <div className="space-y-3">
             {orgs.map(org => (
@@ -539,12 +539,12 @@ export default function SettingsPage() {
                       <div className="flex items-center gap-2">
                         <h3 className="font-semibold">{org.name}</h3>
                         {activeOrgId === org.id && (
-                          <Badge tone="success">Active</Badge>
+                          <Badge tone="success">{t('settings.active')}</Badge>
                         )}
                       </div>
                       <p className="mt-0.5 text-sm text-gray-400">
-                        Role: <span className="capitalize">{org.role}</span>
-                        {org.memberCount != null && <> &middot; {org.memberCount} member{org.memberCount !== 1 ? 's' : ''}</>}
+                        {t('settings.roleLabel')} <span className="capitalize">{org.role}</span>
+                        {org.memberCount != null && <> &middot; {org.memberCount === 1 ? t('settings.memberOne', { count: org.memberCount }) : t('settings.memberMany', { count: org.memberCount })}</>}
                       </p>
                     </div>
                   </div>
@@ -552,7 +552,7 @@ export default function SettingsPage() {
                     {activeOrgId !== org.id && (
                       <button onClick={(e) => { e.stopPropagation(); handleSwitchOrg(org.id) }}
                         className="rounded-md bg-gray-700 px-3 py-1.5 text-xs font-medium hover:bg-gray-600 transition-colors">
-                        Switch
+                        {t('settings.switch')}
                       </button>
                     )}
                     <span className="text-gray-500 text-sm">{expandedOrgId === org.id ? '▲' : '▼'}</span>
@@ -562,12 +562,12 @@ export default function SettingsPage() {
                 {/* Expanded members section */}
                 {expandedOrgId === org.id && (
                   <div className="border-t border-gray-800 p-4">
-                    <h4 className="text-sm font-medium text-gray-300 mb-3">Members</h4>
+                    <h4 className="text-sm font-medium text-gray-300 mb-3">{t('settings.membersHeading')}</h4>
 
                     {membersLoading === org.id ? (
                       <Skeleton rows={2} className="h-12" />
                     ) : (members[org.id] || []).length === 0 ? (
-                      <p className="text-sm text-gray-500">No members found.</p>
+                      <p className="text-sm text-gray-500">{t('settings.noMembers')}</p>
                     ) : (
                       <div className="space-y-2 mb-4">
                         {(members[org.id] || []).map((member) => (
@@ -579,7 +579,7 @@ export default function SettingsPage() {
                             {isAdminOrOwner(org) && member.userId !== user?.id && (
                               <button onClick={() => handleRemoveMember(org.id, member.userId)}
                                 className="rounded-md bg-red-900/50 border border-red-800 px-2 py-1 text-xs text-red-400 hover:bg-red-900 transition-colors">
-                                Remove
+                                {t('settings.remove')}
                               </button>
                             )}
                           </div>
@@ -590,19 +590,19 @@ export default function SettingsPage() {
                     {/* Invite form for admins/owners */}
                     {isAdminOrOwner(org) && (
                       <div className="mt-4 border-t border-gray-800 pt-4">
-                        <h4 className="text-sm font-medium text-gray-300 mb-2">Invite Member</h4>
+                        <h4 className="text-sm font-medium text-gray-300 mb-2">{t('settings.inviteMember')}</h4>
                         <div className="flex gap-2">
-                          <input aria-label="Email address" type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}
-                            placeholder="Email address"
+                          <input aria-label={t('settings.emailAddress')} type="email" value={inviteEmail} onChange={e => setInviteEmail(e.target.value)}
+                            placeholder={t('settings.emailAddress')}
                             className="flex-1 rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400 border border-gray-800" />
-                          <select aria-label="Role" value={inviteRole} onChange={e => setInviteRole(e.target.value)}
+                          <select aria-label={t('settings.roleAria')} value={inviteRole} onChange={e => setInviteRole(e.target.value)}
                             className="rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400 border border-gray-800">
-                            <option value="member">Member</option>
-                            <option value="admin">Admin</option>
+                            <option value="member">{t('settings.roleMember')}</option>
+                            <option value="admin">{t('settings.roleAdmin')}</option>
                           </select>
                           <button onClick={() => handleInvite(org.id)}
                             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">
-                            Invite
+                            {t('settings.invite')}
                           </button>
                         </div>
                       </div>
@@ -625,21 +625,21 @@ export default function SettingsPage() {
           {/* API Keys */}
           <section>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold">API Keys</h2>
+          <h2 className="text-lg font-semibold">{t('settings.apiKeysTitle')}</h2>
           <button onClick={() => { setShowCreateKey(!showCreateKey); setCreatedKey(null) }}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-700">
-            + Create API Key
+            {t('settings.createApiKeyBtn')}
           </button>
         </div>
         <p className="mb-4 text-sm text-gray-400">
-          A key acts as your account: use it with the REST API, or to <a href="/docs/agents/use-virvi-with-your-agent/#connect-with-mcp" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">connect an AI agent</a> to Virvi&apos;s MCP server. A read-only key can look but never change anything.
+          {t('settings.apiKeysDesc1')} <a href="/docs/agents/use-virvi-with-your-agent/#connect-with-mcp" className="text-blue-400 underline underline-offset-2 hover:text-blue-300">{t('settings.apiKeysDescLink')}</a> {t('settings.apiKeysDesc2')}
         </p>
 
         {/* Newly created key banner */}
         {createdKey && (
           <div className="mb-6 rounded-lg border border-yellow-700 bg-yellow-900/30 p-4">
             <p className="text-sm font-medium text-yellow-300 mb-2">
-              This key will only be shown once. Copy it now.
+              {t('settings.keyShownOnce')}
             </p>
             <div className="flex items-center gap-2">
               <code className="flex-1 rounded-md bg-gray-900 px-4 py-2 text-sm text-white font-mono select-all break-all">
@@ -647,12 +647,12 @@ export default function SettingsPage() {
               </code>
               <button onClick={handleCopyKey}
                 className="shrink-0 rounded-md bg-gray-700 px-4 py-2 text-sm font-medium hover:bg-gray-600 transition-colors">
-                {keyCopied ? 'Copied!' : 'Copy'}
+                {keyCopied ? t('settings.copiedBang') : t('settings.copy')}
               </button>
             </div>
             <button onClick={() => setCreatedKey(null)}
               className="mt-3 text-xs text-gray-400 hover:text-gray-300 transition-colors">
-              Dismiss
+              {t('ui.dismiss')}
             </button>
           </div>
         )}
@@ -660,16 +660,16 @@ export default function SettingsPage() {
         {/* Create key form */}
         {showCreateKey && (
           <form onSubmit={handleCreateApiKey} className="mb-6 flex flex-wrap gap-2">
-            <input aria-label="Key name" type="text" value={newKeyName} onChange={e => setNewKeyName(e.target.value)}
-              placeholder="Key name (e.g. production, ci/cd)" autoFocus
+            <input aria-label={t('settings.keyNameAria')} type="text" value={newKeyName} onChange={e => setNewKeyName(e.target.value)}
+              placeholder={t('settings.keyNamePlaceholder')} autoFocus
               className="flex-1 rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800" />
-            <select aria-label="What the key can do" value={newKeyAccess} onChange={e => setNewKeyAccess(e.target.value as 'read' | 'full')}
+            <select aria-label={t('settings.keyAccessAria')} value={newKeyAccess} onChange={e => setNewKeyAccess(e.target.value as 'read' | 'full')}
               className="rounded-md bg-gray-800 px-3 py-2 text-sm text-white">
-              <option value="full">Full access</option>
-              <option value="read">Read only</option>
+              <option value="full">{t('settings.fullAccess')}</option>
+              <option value="read">{t('settings.readOnly')}</option>
             </select>
-            <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700">Create</button>
-            <button type="button" onClick={() => setShowCreateKey(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+            <button type="submit" className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700">{t('settings.create')}</button>
+            <button type="button" onClick={() => setShowCreateKey(false)} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('ui.cancel')}</button>
             <div className="basis-full space-y-2">
               <label className="flex items-center gap-2 text-sm text-gray-300">
                 <input type="checkbox" checked={keyLimited} onChange={e => {
@@ -678,14 +678,14 @@ export default function SettingsPage() {
                     api.getScenes().then((d) => setKeySceneChoices((d.scenes ?? []).map((sc: any) => ({ id: sc.id, name: sc.name }))), () => setKeySceneChoices([]))
                   }
                 }} />
-                Only some scenes (the key can't touch anything else, including media and events)
+                {t('settings.keyLimitScenes')}
               </label>
               {keyLimited && (
-                keySceneChoices === null ? <p className="text-xs text-gray-400">Loading your scenes…</p>
-                : keySceneChoices.length === 0 ? <p className="text-xs text-gray-400">You have no scenes yet.</p>
+                keySceneChoices === null ? <p className="text-xs text-gray-400">{t('settings.loadingScenes')}</p>
+                : keySceneChoices.length === 0 ? <p className="text-xs text-gray-400">{t('settings.noScenesYet')}</p>
                 : (
                   <fieldset className="flex flex-wrap gap-x-4 gap-y-1">
-                    <legend className="sr-only">Scenes the key can use</legend>
+                    <legend className="sr-only">{t('settings.scenesLegend')}</legend>
                     {keySceneChoices.map((sc) => (
                       <label key={sc.id} className="flex items-center gap-1.5 text-sm text-gray-300">
                         <input type="checkbox" checked={keyScenes.includes(sc.id)}
@@ -703,46 +703,55 @@ export default function SettingsPage() {
         {apiKeysLoading ? (
           <Skeleton rows={2} className="h-12" />
         ) : apiKeys.length === 0 ? (
-          <p className="text-gray-500">No API keys yet. Create one to get started.</p>
+          <p className="text-gray-500">{t('settings.noApiKeys')}</p>
         ) : (
           <div className="space-y-3">
             {apiKeys.map(key => (
               <div key={key.id} className="flex flex-wrap items-center justify-between gap-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
                 <div className="min-w-0">
-                  <p className="font-medium text-white">{key.name}{key.oauthClientId && <span className="ml-2 rounded bg-blue-900/60 px-2 py-0.5 text-xs font-normal text-blue-200">Connected app</span>}{key.access === 'read' && <span className="ml-2 rounded bg-gray-800 px-2 py-0.5 text-xs font-normal text-gray-300">Read only</span>}{key.sceneIds?.length > 0 && <span className="ml-2 rounded bg-gray-800 px-2 py-0.5 text-xs font-normal text-gray-300">{key.sceneIds.length === 1 ? '1 scene' : `${key.sceneIds.length} scenes`}</span>}</p>
+                  <p className="font-medium text-white">
+                    {key.name}
+                    {key.oauthClientId && <span className="ml-2 rounded bg-blue-900/60 px-2 py-0.5 text-xs font-normal text-blue-200">{t('settings.connectedApp')}</span>}
+                    {key.access === 'read' && <span className="ml-2 rounded bg-gray-800 px-2 py-0.5 text-xs font-normal text-gray-300">{t('settings.readOnly')}</span>}
+                    {key.sceneIds?.length > 0 && (
+                      <span className="ml-2 rounded bg-gray-800 px-2 py-0.5 text-xs font-normal text-gray-300">
+                        {key.sceneIds.length === 1 ? t('settings.sceneOne') : t('settings.sceneMany', { count: key.sceneIds.length })}
+                      </span>
+                    )}
+                  </p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-400">
                     <span className="font-mono">{key.keyPrefix ? `${key.keyPrefix}...` : '---'}</span>
-                    <span>Created {key.createdAt ? new Date(key.createdAt).toLocaleDateString() : '---'}</span>
-                    <span>Last used {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleDateString() : 'Never'}</span>
+                    <span>{t('settings.createdDate', { date: key.createdAt ? new Date(key.createdAt).toLocaleDateString() : '---' })}</span>
+                    <span>{t('settings.lastUsedDate', { date: key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleDateString() : t('settings.never') })}</span>
                   </div>
                 </div>
                 <div className="shrink-0 ml-4 flex items-center gap-2">
                   <button type="button" onClick={() => toggleActivity(key.id)} aria-expanded={activityFor === key.id}
-                    className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{activityFor === key.id ? 'Hide activity' : 'Activity'}</button>
+                    className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{activityFor === key.id ? t('settings.hideActivity') : t('settings.activity')}</button>
                   {deletingKeyId === key.id ? (
                     <div className="flex items-center gap-2">
-                      <span className="text-sm text-red-400">Delete?</span>
+                      <span className="text-sm text-red-400">{t('settings.deleteQ')}</span>
                       <button onClick={() => handleDeleteApiKey(key.id)}
                         className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 transition-colors">
-                        Confirm
+                        {t('ui.confirm')}
                       </button>
                       <button onClick={() => setDeletingKeyId(null)}
                         className="rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium hover:bg-gray-700 transition-colors">
-                        Cancel
+                        {t('ui.cancel')}
                       </button>
                     </div>
                   ) : (
                     <button onClick={() => setDeletingKeyId(key.id)}
                       className="rounded-md bg-red-900/50 border border-red-800 px-3 py-1.5 text-xs text-red-400 hover:bg-red-900 transition-colors">
-                      Delete
+                      {t('settings.delete')}
                     </button>
                   )}
                 </div>
                 {activityFor === key.id && (
                   <div className="basis-full border-t border-gray-800 pt-3 text-sm">
-                    <p className="mb-2 text-xs text-gray-400">What an AI agent did with this key through Virvi&apos;s MCP server, newest first (the last 100, kept 90 days).</p>
-                    {keyCalls === null ? <p className="text-xs text-gray-400">Loading…</p>
-                    : keyCalls.length === 0 ? <p className="text-xs text-gray-400">No agent has used this key yet.</p>
+                    <p className="mb-2 text-xs text-gray-400">{t('settings.mcpActivityDesc')}</p>
+                    {keyCalls === null ? <p className="text-xs text-gray-400">{t('ui.loading')}</p>
+                    : keyCalls.length === 0 ? <p className="text-xs text-gray-400">{t('settings.noAgentUsed')}</p>
                     : (
                       <ul className="space-y-1">
                         {keyCalls.map((c, i) => (
@@ -750,7 +759,7 @@ export default function SettingsPage() {
                             <span className="text-gray-400">{new Date(c.at).toLocaleString()}</span>
                             <span className="font-mono text-gray-200">{c.tool}</span>
                             {c.sceneName && <span className="text-gray-300">{c.sceneName}</span>}
-                            <span className={c.ok ? 'text-green-300' : 'text-red-300'}>{c.ok ? 'Done' : `Refused: ${c.error ?? 'failed'}`}</span>
+                            <span className={c.ok ? 'text-green-300' : 'text-red-300'}>{c.ok ? t('settings.done') : t('settings.refused', { reason: c.error ?? t('settings.failedWord') })}</span>
                           </li>
                         ))}
                       </ul>
@@ -765,29 +774,27 @@ export default function SettingsPage() {
 
       {/* Platform Hooks */}
       <section className="mt-10">
-        <h2 className="text-lg font-semibold mb-2">Platform Hooks</h2>
-        <p className="text-sm text-gray-400 mb-4">
-          External platforms register HTTP callbacks to receive real-time scene updates. This is used by platforms that can&apos;t use WebSocket (Second Life, IoT devices, etc.)
-        </p>
+        <h2 className="text-lg font-semibold mb-2">{t('settings.platformHooksTitle')}</h2>
+        <p className="text-sm text-gray-400 mb-4">{t('settings.platformHooksDesc')}</p>
 
         {hooksLoading ? (
           <Skeleton rows={2} className="h-12" />
         ) : hooks.length === 0 ? (
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-            <p className="text-gray-500">No platform hooks registered. External platforms register hooks automatically when they connect.</p>
+            <p className="text-gray-500">{t('settings.noHooks')}</p>
           </div>
         ) : (
-          <TableScroll label="Platform hooks" className="rounded-lg border border-gray-800">
+          <TableScroll label={t('settings.hooksTableLabel')} className="rounded-lg border border-gray-800">
             <table className="w-full text-sm">
               <thead className={tableHeadBand}>
                 <tr>
-                  <th className="px-4 py-3">Scene</th>
-                  <th className="px-4 py-3">Platform</th>
-                  <th className="px-4 py-3">Callback URL</th>
-                  <th className="px-4 py-3">Element</th>
-                  <th className="px-4 py-3">Mode</th>
-                  <th className="px-4 py-3">Failures</th>
-                  <th className="px-4 py-3">Registered</th>
+                  <th className="px-4 py-3">{t('settings.colScene')}</th>
+                  <th className="px-4 py-3">{t('settings.colPlatform')}</th>
+                  <th className="px-4 py-3">{t('settings.colCallbackUrl')}</th>
+                  <th className="px-4 py-3">{t('settings.colElement')}</th>
+                  <th className="px-4 py-3">{t('settings.colMode')}</th>
+                  <th className="px-4 py-3">{t('settings.colFailures')}</th>
+                  <th className="px-4 py-3">{t('settings.colRegistered')}</th>
                   <th className="px-4 py-3 text-right"></th>
                 </tr>
               </thead>
@@ -824,20 +831,20 @@ export default function SettingsPage() {
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {deletingHookId === hook.id ? (
                         <div className="flex items-center justify-end gap-2">
-                          <span className="text-xs text-red-400">Delete?</span>
+                          <span className="text-xs text-red-400">{t('settings.deleteQ')}</span>
                           <button onClick={() => handleDeleteHook(hook.id)}
                             className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 transition-colors">
-                            Confirm
+                            {t('ui.confirm')}
                           </button>
                           <button onClick={() => setDeletingHookId(null)}
                             className="rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium hover:bg-gray-700 transition-colors">
-                            Cancel
+                            {t('ui.cancel')}
                           </button>
                         </div>
                       ) : (
                         <button onClick={() => setDeletingHookId(hook.id)}
                           className="rounded-md bg-red-900/50 border border-red-800 px-3 py-1.5 text-xs text-red-400 hover:bg-red-900 transition-colors">
-                          Delete
+                          {t('settings.delete')}
                         </button>
                       )}
                     </td>
@@ -862,16 +869,14 @@ export default function SettingsPage() {
 
           {/* Danger Zone */}
           <div className="rounded-lg border border-red-900 bg-gray-900 p-6">
-            <h3 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h3>
-            <p className="text-sm text-gray-400 mb-4">
-              Once you delete your account, there is no going back. All your data will be permanently removed, so export it first if you want a copy.
-            </p>
+            <h3 className="text-sm font-medium text-red-400 mb-2">{t('settings.dangerZone')}</h3>
+            <p className="text-sm text-gray-400 mb-4">{t('settings.dangerZoneDesc')}</p>
             <button
               type="button"
               onClick={openDelete}
               className="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors"
             >
-              Delete Account
+              {t('settings.deleteAccount')}
             </button>
           </div>
         </div>

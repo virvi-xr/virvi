@@ -1,6 +1,8 @@
 'use client'
 import { useMemo, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { Badge, PrimaryButton } from '@/components/ui'
 import { planFeatures, priceLabel, type Plan } from '@/lib/billing'
@@ -52,25 +54,25 @@ function formatMoney(cents: number, currency: string): string {
   }
 }
 
-function addonSummary(addon: CatalogueItem): string {
+function addonSummary(addon: CatalogueItem, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   const parts: string[] = []
   if (typeof addon.limits.streamMinutes === 'number' && addon.limits.streamMinutes > 0) {
-    parts.push(`+${Math.round(addon.limits.streamMinutes / 60)} streaming hrs/mo`)
+    parts.push(t('settings.modAddonStreamHrs', { hrs: Math.round(addon.limits.streamMinutes / 60) }))
   }
   if (typeof addon.limits.studioPromptsPerDay === 'number' && addon.limits.studioPromptsPerDay > 0) {
-    parts.push(`+${addon.limits.studioPromptsPerDay} Studio prompts/day`)
+    parts.push(t('settings.modAddonPrompts', { count: addon.limits.studioPromptsPerDay }))
   }
   if (typeof addon.limits.hyperfyInstances === 'number' && addon.limits.hyperfyInstances > 0) {
-    parts.push(`+${addon.limits.hyperfyInstances} hosted worlds`)
+    parts.push(t('settings.modAddonWorlds', { count: addon.limits.hyperfyInstances }))
   }
   if (typeof addon.limits.storageBytes === 'number' && addon.limits.storageBytes > 0) {
-    parts.push(`+${Math.round(addon.limits.storageBytes / (1024 ** 3))} GB storage`)
+    parts.push(t('settings.modAddonStorage', { gb: Math.round(addon.limits.storageBytes / (1024 ** 3)) }))
   }
-  if (addon.features.recording) parts.push('Recording')
-  if (addon.features.custom_domain) parts.push('Custom domain')
-  if (addon.features.analytics_export) parts.push('Analytics export')
-  if (addon.features.cross_world_broadcast) parts.push('Cross-world broadcast')
-  return parts.join(' · ') || 'Additional capacity'
+  if (addon.features.recording) parts.push(t('settings.modFeatRecording'))
+  if (addon.features.custom_domain) parts.push(t('settings.modFeatCustomDomain'))
+  if (addon.features.analytics_export) parts.push(t('settings.modFeatAnalyticsExport'))
+  if (addon.features.cross_world_broadcast) parts.push(t('settings.modFeatBroadcast'))
+  return parts.join(' · ') || t('settings.modAdditionalCap')
 }
 
 export function ModularPlanCustomizer({
@@ -84,6 +86,7 @@ export function ModularPlanCustomizer({
   currentItems: Array<{ key: string; quantity: number }>
   onUpdated: () => Promise<void>
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const initialQuantities = useMemo(() => {
     const map: Record<string, number> = {}
@@ -133,7 +136,7 @@ export function ModularPlanCustomizer({
       const res = await api.createModularCheckout(payload)
       window.location.href = requireSafeHttpUrl(res.url, 'billing URL')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not start checkout.')
+      setError(err instanceof Error ? err.message : t('settings.modCheckoutErr'))
       setBusy(null)
     }
   }
@@ -146,7 +149,7 @@ export function ModularPlanCustomizer({
       const res = await api.previewSubscriptionItems(desiredItems)
       setPreview(res.preview)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not calculate proration preview.')
+      setError(err instanceof Error ? err.message : t('settings.modPreviewErr'))
     } finally {
       setBusy(null)
     }
@@ -158,10 +161,10 @@ export function ModularPlanCustomizer({
     try {
       await api.updateSubscriptionItems(desiredItems, preview?.prorationDate)
       setPreview(null)
-      setNotice('Your plan add-ons have been updated.')
+      setNotice(t('settings.modUpdated'))
       await onUpdated()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update your subscription.')
+      setError(err instanceof Error ? err.message : t('settings.modUpdateErr'))
     } finally {
       setBusy(null)
     }
@@ -182,8 +185,8 @@ export function ModularPlanCustomizer({
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 sm:p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-medium text-white">Starter bundles</h3>
-            <p className="text-xs text-gray-400">Pick a ready-made bundle or customize add-ons below.</p>
+            <h3 className="text-sm font-medium text-white">{t('settings.modBundlesTitle')}</h3>
+            <p className="text-xs text-gray-400">{t('settings.modBundlesDesc')}</p>
           </div>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -193,7 +196,7 @@ export function ModularPlanCustomizer({
               <div key={bundle.key} className="flex flex-col rounded-lg border border-gray-800 bg-gray-950 p-4">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-base font-semibold text-white">{bundle.label}</span>
-                  <span className="text-sm text-gray-300">{pLabel ?? (bundle.available ? '' : 'Coming soon')}</span>
+                  <span className="text-sm text-gray-300">{pLabel ?? (bundle.available ? '' : t('settings.modComingSoon'))}</span>
                 </div>
                 <ul className="mt-2 flex-1 space-y-1 text-xs text-gray-400">
                   {planFeatures(bundle.limits as any).map((f) => <li key={f}>{f}</li>)}
@@ -206,7 +209,7 @@ export function ModularPlanCustomizer({
                         onClick={() => applyBundle(bundle)}
                         className="w-full rounded-md border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-600 hover:text-white"
                       >
-                        Select {bundle.label} preset
+                        {t('settings.modSelectPreset', { label: bundle.label })}
                       </button>
                     ) : (
                       <PrimaryButton
@@ -215,11 +218,13 @@ export function ModularPlanCustomizer({
                         onClick={() => startCheckout({ bundle: bundle.key }, `bundle:${bundle.key}`)}
                         className="w-full"
                       >
-                        {busy === `bundle:${bundle.key}` ? 'Redirecting…' : `Choose ${bundle.label}`}
+                        {busy === `bundle:${bundle.key}`
+                          ? t('settings.redirecting')
+                          : t('settings.modChooseBundle', { label: bundle.label })}
                       </PrimaryButton>
                     )
                   ) : (
-                    <p className="text-xs text-gray-500">Not available yet.</p>
+                    <p className="text-xs text-gray-500">{t('settings.modNotAvailYet')}</p>
                   )}
                 </div>
               </div>
@@ -231,15 +236,19 @@ export function ModularPlanCustomizer({
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 sm:p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-medium text-white">Customize your plan</h3>
+            <h3 className="text-sm font-medium text-white">{t('settings.modCustomizeTitle')}</h3>
             <p className="text-xs text-gray-400">
-              Starts with {catalogue.base?.label ?? 'Virvi Base'}
-              {catalogue.base?.price ? ` (${priceLabel(catalogue.base.price)})` : ''}. Add only what you use.
+              {t('settings.modCustomizeDesc', {
+                base: catalogue.base?.label ?? 'Virvi Base',
+                price: catalogue.base?.price ? ` (${priceLabel(catalogue.base.price)})` : '',
+              })}
             </p>
           </div>
           {estimatedMonthlyCents && (
             <Badge tone="info">
-              {formatMoney(estimatedMonthlyCents.cents, estimatedMonthlyCents.currency)}/mo
+              {t('settings.modPerMo', {
+                price: formatMoney(estimatedMonthlyCents.cents, estimatedMonthlyCents.currency),
+              })}
             </Badge>
           )}
         </div>
@@ -254,9 +263,9 @@ export function ModularPlanCustomizer({
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium text-white">{addon.label}</span>
                     {addon.price && <span className="text-xs text-gray-400">{priceLabel(addon.price)}</span>}
-                    {!addon.available && <Badge tone="neutral">Coming soon</Badge>}
+                    {!addon.available && <Badge tone="neutral">{t('settings.modComingSoon')}</Badge>}
                   </div>
-                  <p className="mt-0.5 text-xs text-gray-400">{addonSummary(addon)}</p>
+                  <p className="mt-0.5 text-xs text-gray-400">{addonSummary(addon, t)}</p>
                 </div>
                 {addon.available && (
                   stackable ? (
@@ -264,7 +273,7 @@ export function ModularPlanCustomizer({
                       <button
                         type="button"
                         disabled={qty === 0 || !!busy}
-                        aria-label={`Decrease ${addon.label}`}
+                        aria-label={t('settings.modDecreaseAria', { label: addon.label })}
                         onClick={() => setAddonQty(addon.key, qty - 1)}
                         className="h-7 w-7 rounded border border-gray-700 bg-gray-900 text-sm text-gray-200 hover:border-gray-600 disabled:opacity-40"
                       >
@@ -274,7 +283,7 @@ export function ModularPlanCustomizer({
                       <button
                         type="button"
                         disabled={qty >= 5 || !!busy}
-                        aria-label={`Increase ${addon.label}`}
+                        aria-label={t('settings.modIncreaseAria', { label: addon.label })}
                         onClick={() => setAddonQty(addon.key, qty + 1)}
                         className="h-7 w-7 rounded border border-gray-700 bg-gray-900 text-sm text-gray-200 hover:border-gray-600 disabled:opacity-40"
                       >
@@ -293,7 +302,7 @@ export function ModularPlanCustomizer({
                           : 'border border-gray-700 bg-gray-900 text-gray-300 hover:text-white'
                       }`}
                     >
-                      {qty > 0 ? 'Included' : 'Add'}
+                      {qty > 0 ? t('settings.modIncluded') : t('settings.modAdd')}
                     </button>
                   )
                 )}
@@ -308,7 +317,7 @@ export function ModularPlanCustomizer({
         {preview && (
           <div className="mt-4 rounded-md border border-blue-500/30 bg-blue-500/[0.06] p-4 text-sm">
             <p className="font-medium text-white">
-              Prorated charge today: {formatMoney(preview.amountDueCents, preview.currency)}
+              {t('settings.modProratedToday', { amount: formatMoney(preview.amountDueCents, preview.currency) })}
             </p>
             {preview.lines.length > 0 && (
               <ul className="mt-2 space-y-1 text-xs text-gray-300">
@@ -322,7 +331,7 @@ export function ModularPlanCustomizer({
             )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <PrimaryButton type="button" disabled={busy === 'confirm'} onClick={confirmUpdate}>
-                {busy === 'confirm' ? 'Updating…' : 'Confirm change'}
+                {busy === 'confirm' ? t('settings.modUpdating') : t('settings.modConfirmChange')}
               </PrimaryButton>
               <button
                 type="button"
@@ -330,7 +339,7 @@ export function ModularPlanCustomizer({
                 onClick={() => setPreview(null)}
                 className="rounded px-3 py-1.5 text-xs text-gray-400 hover:text-white"
               >
-                Cancel
+                {t('ui.cancel')}
               </button>
             </div>
           </div>
@@ -340,7 +349,7 @@ export function ModularPlanCustomizer({
           <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
             {hasActiveSubscription ? (
               <PrimaryButton type="button" disabled={busy === 'preview'} onClick={runPreview}>
-                {busy === 'preview' ? 'Calculating proration…' : 'Preview proration'}
+                {busy === 'preview' ? t('settings.modCalcProration') : t('settings.modPreviewProration')}
               </PrimaryButton>
             ) : (
               <PrimaryButton
@@ -348,7 +357,7 @@ export function ModularPlanCustomizer({
                 disabled={busy === 'custom'}
                 onClick={() => startCheckout({ items: desiredItems }, 'custom')}
               >
-                {busy === 'custom' ? 'Redirecting…' : 'Subscribe with selected add-ons'}
+                {busy === 'custom' ? t('settings.redirecting') : t('settings.modSubscribeSelected')}
               </PrimaryButton>
             )}
           </div>

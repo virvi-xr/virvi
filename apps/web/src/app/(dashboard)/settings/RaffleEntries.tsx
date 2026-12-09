@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { myEntryStatus, raffleErrorMessage, WITHDRAW_PROMPT, type MyRaffleEntry } from '@/lib/raffles'
 import { ConfirmAction, Skeleton } from '@/components/ui'
 
@@ -10,6 +11,7 @@ import { ConfirmAction, Skeleton } from '@/components/ui'
  * Withdraw while a raffle still runs. Winners hear how to collect from the host; Virvi doesn't deliver prizes.
  */
 export function RaffleEntries() {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [entries, setEntries] = useState<MyRaffleEntry[] | null>(null)
@@ -44,17 +46,15 @@ export function RaffleEntries() {
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-      <h3 className="text-sm font-medium text-gray-300 mb-1">Raffle entries</h3>
-      <p className="text-xs text-gray-500 mb-3">
-        Raffles you entered in a scene. If you win, the host contacts you about the prize. Withdrawing deletes your entry.
-      </p>
+      <h3 className="text-sm font-medium text-gray-300 mb-1">{t('settings.raffleTitle')}</h3>
+      <p className="text-xs text-gray-500 mb-3">{t('settings.raffleDesc')}</p>
       {error && (
         <div role="alert" className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>
       )}
       {entries === null ? (
         <Skeleton rows={2} className="h-12" />
       ) : entries.length === 0 ? (
-        <p className="text-sm text-gray-500">You haven&apos;t entered any raffles.</p>
+        <p className="text-sm text-gray-500">{t('settings.raffleEmpty')}</p>
       ) : (
         <ul className="space-y-2">
           {entries.map((e) => (
@@ -71,12 +71,12 @@ export function RaffleEntries() {
               {e.canWithdraw && (
                 <ConfirmAction
                   prompt={WITHDRAW_PROMPT(e.raffleName)}
-                  confirmLabel="Withdraw"
+                  confirmLabel={t('settings.raffleWithdraw')}
                   disabled={busy === e.raffleId}
                   onConfirm={() => withdraw(e.raffleId)}
                   className="shrink-0 rounded-md border border-red-700 px-3 py-1 text-xs text-red-300 hover:bg-red-900/50 disabled:opacity-50"
                 >
-                  {busy === e.raffleId ? 'Withdrawing...' : 'Withdraw'}
+                  {busy === e.raffleId ? t('settings.raffleWithdrawing') : t('settings.raffleWithdraw')}
                 </ConfirmAction>
               )}
             </li>

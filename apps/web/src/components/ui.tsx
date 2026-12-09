@@ -1,6 +1,7 @@
 // Shared dashboard pieces for the graphite + cyan look.
 import Link from 'next/link'
 import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useI18n } from '@/lib/i18n/context'
 import { useDialog } from '@/lib/use-dialog'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { ChevronDownIcon, MoreIcon, PencilIcon, SearchIcon } from './icons'
@@ -105,6 +106,7 @@ export function Dialog({
   maxWidth?: string
   children: ReactNode
 }) {
+  const { t } = useI18n()
   const ref = useDialog(open, onClose)
   const titleId = useId()
   if (!open) return null
@@ -126,7 +128,7 @@ export function Dialog({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close"
+            aria-label={t('ui.close')}
             className="rounded px-2 py-0.5 text-sm text-gray-400 hover:bg-gray-800 hover:text-white"
           >
             ✕
@@ -141,9 +143,9 @@ export function Dialog({
 /** Accessible confirmation modal replacing browser `window.confirm()`. */
 export function ConfirmDialog({
   open,
-  title = 'Confirm action',
+  title,
   message,
-  confirmLabel = 'Confirm',
+  confirmLabel,
   danger = true,
   busy = false,
   onConfirm,
@@ -158,8 +160,9 @@ export function ConfirmDialog({
   onConfirm: () => void
   onClose: () => void
 }) {
+  const { t } = useI18n()
   return (
-    <Dialog open={open} onClose={onClose} title={title} maxWidth="max-w-md">
+    <Dialog open={open} onClose={onClose} title={title ?? t('ui.confirmAction')} maxWidth="max-w-md">
       <p className="text-sm leading-relaxed text-gray-300">{message}</p>
       <div className="mt-5 flex justify-end gap-2">
         <button
@@ -168,7 +171,7 @@ export function ConfirmDialog({
           disabled={busy}
           className="rounded-md bg-gray-800 px-3.5 py-2 text-sm text-gray-200 hover:bg-gray-700 disabled:opacity-50"
         >
-          Cancel
+          {t('ui.cancel')}
         </button>
         <button
           type="button"
@@ -178,7 +181,7 @@ export function ConfirmDialog({
             danger ? 'bg-red-600 hover:bg-red-500' : 'bg-blue-600 hover:bg-blue-700'
           }`}
         >
-          {confirmLabel}
+          {confirmLabel ?? t('ui.confirm')}
         </button>
       </div>
     </Dialog>
@@ -273,7 +276,8 @@ const PLATFORMS: Record<string, [string, Tone]> = {
 
 /** Which platform a scene or world runs on, coloured the same everywhere. */
 export function PlatformBadge({ platform, className }: { platform: string | null; className?: string }) {
-  const [name, tone] = (platform && PLATFORMS[platform]) || [platform || 'Unknown', 'neutral']
+  const { t } = useI18n()
+  const [name, tone] = (platform && PLATFORMS[platform]) || [platform || t('ui.unknown'), 'neutral']
   return <Badge tone={tone} className={className}>{name}</Badge>
 }
 
@@ -319,8 +323,9 @@ export function SelectField({ value, onChange, label, children, className = '' }
 
 /** Segmented icon buttons for switching between a page's views. */
 export function ViewToggle<V extends string>({ value, onChange, options }: { value: V; onChange: (v: V) => void; options: readonly (readonly [V, (p: { size?: number }) => ReactNode, string])[] }) {
+  const { t } = useI18n()
   return (
-    <div className="flex rounded-md border border-gray-800 bg-gray-900 p-0.5" role="group" aria-label="View">
+    <div className="flex rounded-md border border-gray-800 bg-gray-900 p-0.5" role="group" aria-label={t('ui.view')}>
       {options.map(([v, ViewIcon, label]) => (
         <button key={v} onClick={() => onChange(v)} aria-label={label} aria-pressed={value === v}
           className={`rounded p-2 transition-colors ${value === v ? 'bg-blue-400/15 text-blue-300' : 'text-gray-500 hover:text-white'}`}>
@@ -406,6 +411,7 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
 
 /** A description, or (for those who can edit it) an "Add description" action that edits in place. */
 export function InlineDescription({ value, canEdit, onSave, label, placeholder, spacing = 'mt-3' }: { value?: string | null; canEdit: boolean; onSave: (description: string) => Promise<void>; label: string; placeholder: string; spacing?: string }) {
+  const { t } = useI18n()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
@@ -420,7 +426,7 @@ export function InlineDescription({ value, canEdit, onSave, label, placeholder, 
         await onSave(draft.trim())
         setEditing(false)
       } catch {
-        setError("Couldn't save the description")
+        setError(t('ui.descSaveErr'))
       } finally {
         setSaving(false)
       }
@@ -432,8 +438,8 @@ export function InlineDescription({ value, canEdit, onSave, label, placeholder, 
           className="w-full resize-none rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm outline-none focus:border-blue-400" />
         {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
         <div className="mt-2 flex gap-2">
-          <button type="submit" disabled={saving} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium hover:bg-blue-700 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
-          <button type="button" onClick={() => setEditing(false)} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">Cancel</button>
+          <button type="submit" disabled={saving} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium hover:bg-blue-700 disabled:opacity-50">{saving ? t('ui.saving') : t('ui.save')}</button>
+          <button type="button" onClick={() => setEditing(false)} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{t('ui.cancel')}</button>
         </div>
       </form>
     )
@@ -443,7 +449,7 @@ export function InlineDescription({ value, canEdit, onSave, label, placeholder, 
       <p className={`group ${spacing} line-clamp-2 text-sm text-gray-400`}>
         {value}
         {canEdit && (
-          <button onClick={() => { setDraft(value); setEditing(true) }} aria-label="Edit description"
+          <button onClick={() => { setDraft(value); setEditing(true) }} aria-label={t('ui.editDescription')}
             className="ml-2 inline-flex align-middle text-gray-600 opacity-0 hover:text-white group-hover:opacity-100 focus:opacity-100">
             <PencilIcon size={14} />
           </button>
@@ -451,19 +457,20 @@ export function InlineDescription({ value, canEdit, onSave, label, placeholder, 
       </p>
     )
   }
-  if (!canEdit) return <p className={`${spacing} text-sm text-gray-500`}>No description</p>
+  if (!canEdit) return <p className={`${spacing} text-sm text-gray-500`}>{t('ui.noDescription')}</p>
   return (
     <button onClick={() => { setDraft(''); setEditing(true) }} className={`${spacing} flex items-center gap-2 text-sm text-gray-400 hover:text-white`}>
-      <PencilIcon size={16} /> Add description
+      <PencilIcon size={16} /> {t('ui.addDescription')}
     </button>
   )
 }
 
 /** Pulsing placeholder blocks while something loads. Pages use the default; sections inside a page pass fewer, shorter rows. */
 export function Skeleton({ rows = 3, className = 'h-20' }: { rows?: number; className?: string }) {
+  const { t } = useI18n()
   return (
     <div className="space-y-3" role="status" aria-live="polite">
-      <span className="sr-only">Loading…</span>
+      <span className="sr-only">{t('ui.loading')}</span>
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} aria-hidden="true" className={`animate-pulse rounded-lg border border-gray-800 bg-gray-900 ${className}`} />
       ))}
@@ -472,9 +479,10 @@ export function Skeleton({ rows = 3, className = 'h-20' }: { rows?: number; clas
 }
 
 /** A button that asks inline before it acts: the prompt says what will happen, then Confirm or Cancel. */
-export function ConfirmAction({ prompt, confirmLabel = 'Confirm', danger = true, onConfirm, disabled, title, className = '', children }: {
+export function ConfirmAction({ prompt, confirmLabel, danger = true, onConfirm, disabled, title, className = '', children }: {
   prompt: string; confirmLabel?: string; danger?: boolean; onConfirm: () => void; disabled?: boolean; title?: string; className?: string; children: ReactNode
 }) {
+  const { t } = useI18n()
   const [asking, setAsking] = useState(false)
   if (asking) {
     return (
@@ -482,9 +490,9 @@ export function ConfirmAction({ prompt, confirmLabel = 'Confirm', danger = true,
         <span className="text-gray-300">{prompt}</span>
         <button type="button" autoFocus onClick={() => { setAsking(false); onConfirm() }}
           className={`rounded-md px-3 py-1.5 text-xs font-medium text-white ${danger ? 'bg-red-600 hover:bg-red-500' : 'bg-blue-600 hover:bg-blue-700'}`}>
-          {confirmLabel}
+          {confirmLabel ?? t('ui.confirm')}
         </button>
-        <button type="button" onClick={() => setAsking(false)} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">Cancel</button>
+        <button type="button" onClick={() => setAsking(false)} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{t('ui.cancel')}</button>
       </span>
     )
   }

@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { requireSafeHttpUrl } from '@/lib/safe-url'
 import { Badge, PrimaryButton, Skeleton, type Tone } from '@/components/ui'
 import { instanceLabel, useInstance } from '@/lib/instance'
@@ -13,6 +14,7 @@ const TIER_TONE: Record<string, Tone> = { free: 'neutral', creator: 'info', pro:
 type Usage = { tier: string; usage: { scenes: number; storageBytes: number; streamMinutes: number }; limits: Partial<PlanLimits> | null }
 
 function UsageBar({ label, current, limit, formatValue }: { label: string; current: number; limit: number | null | undefined; formatValue: (v: number) => string }) {
+  const { t } = useI18n()
   const unlimited = limit === null || limit === undefined
   const pct = unlimited || !limit ? 0 : Math.min((current / limit) * 100, 100)
   const barColor = pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-yellow-500' : 'bg-green-500'
@@ -20,7 +22,7 @@ function UsageBar({ label, current, limit, formatValue }: { label: string; curre
     <div>
       <div className="mb-1 flex items-center justify-between gap-3 text-sm">
         <span className="text-gray-400">{label}</span>
-        <span className="text-right text-gray-300">{formatValue(current)} / {unlimited ? 'Unlimited' : formatValue(limit)}</span>
+        <span className="text-right text-gray-300">{formatValue(current)} / {unlimited ? t('settings.unlimited') : formatValue(limit)}</span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-gray-800">
         {unlimited ? <div className="h-full w-full rounded-full bg-green-500/30" /> : <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />}
@@ -31,6 +33,7 @@ function UsageBar({ label, current, limit, formatValue }: { label: string; curre
 
 /** Settings → Billing & Usage: your plan and usage, and the plans above it as the server has them. */
 export function BillingSection() {
+  const { t } = useI18n()
   const api = useApi()
   const apiRef = useRef(api)
   apiRef.current = api
@@ -77,18 +80,18 @@ export function BillingSection() {
     setBusy(key)
     setError(null)
     try { window.location.href = requireSafeHttpUrl((await fn()).url, 'billing URL') } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+      setError(err instanceof Error ? err.message : t('settings.billingErr'))
       setBusy(null)
     }
   }
 
   return (
     <section className="mt-10">
-      <h2 className="mb-4 text-lg font-semibold">Billing & Usage</h2>
+      <h2 className="mb-4 text-lg font-semibold">{t('settings.billingTitle')}</h2>
       {loading ? <Skeleton rows={2} className="h-12" /> : !enabled ? (
         <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
-          <div className="mb-2 flex items-center gap-3"><Badge tone="success">{instanceLabel(instance?.mode) ?? 'Billing off'}</Badge></div>
-          <p className="text-gray-300">All features unlocked. Billing is not enabled on this instance.</p>
+          <div className="mb-2 flex items-center gap-3"><Badge tone="success">{instanceLabel(instance?.mode) ?? t('settings.billingOff')}</Badge></div>
+          <p className="text-gray-300">{t('settings.billingOffDesc')}</p>
         </div>
       ) : (
         <div className="space-y-4">
@@ -97,25 +100,29 @@ export function BillingSection() {
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 sm:p-6">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <span className="text-sm text-gray-400">Current plan</span>
+                <span className="text-sm text-gray-400">{t('settings.currentPlan')}</span>
                 {tier && <Badge tone={TIER_TONE[tier] ?? 'neutral'}>{tierName(tier)}</Badge>}
               </div>
               {tier && tier !== 'free' && (
                 <button type="button" disabled={busy === 'portal'} onClick={() => run('portal', () => api.getPortalUrl())}
                   className="rounded-md bg-gray-700 px-4 py-2 text-sm font-medium transition-colors hover:bg-gray-600 disabled:opacity-50">
-                  {busy === 'portal' ? 'Redirecting…' : 'Manage subscription'}
+                  {busy === 'portal' ? t('settings.redirecting') : t('settings.manageSubscription')}
                 </button>
               )}
             </div>
             {usageError || !usage ? (
-              <p className="text-sm text-amber-300" role="alert">Your usage couldn’t be loaded. Refresh the page to try again.</p>
+              <p className="text-sm text-amber-300" role="alert">{t('settings.usageLoadErr')}</p>
             ) : (
               <div className="space-y-3">
-                <UsageBar label="Storage" current={usage.usage.storageBytes} limit={usage.limits?.storageBytes} formatValue={formatBytes} />
+                <UsageBar label={t('settings.storage')} current={usage.usage.storageBytes} limit={usage.limits?.storageBytes} formatValue={formatBytes} />
                 {usage.limits?.streamMinutes !== 0 && (
-                  <UsageBar label="Streaming minutes this month" current={usage.usage.streamMinutes} limit={usage.limits?.streamMinutes} formatValue={(v) => v.toLocaleString('en-US')} />
+                  <UsageBar label={t('settings.streamingMinutes')} current={usage.usage.streamMinutes} limit={usage.limits?.streamMinutes} formatValue={(v) => v.toLocaleString('en-US')} />
                 )}
-                <p className="text-sm text-gray-400">{usage.usage.scenes.toLocaleString('en-US')} {usage.usage.scenes === 1 ? 'scene' : 'scenes'}. Every plan has unlimited scenes.</p>
+                <p className="text-sm text-gray-400">
+                  {usage.usage.scenes === 1
+                    ? t('settings.scenesUsageOne', { count: usage.usage.scenes.toLocaleString('en-US') })
+                    : t('settings.scenesUsageMany', { count: usage.usage.scenes.toLocaleString('en-US') })}
+                </p>
               </div>
             )}
           </div>
@@ -129,7 +136,7 @@ export function BillingSection() {
             />
           ) : tier && plans && upgradesFrom(tier, plans).length > 0 && (
             <div className="rounded-lg border border-gray-800 bg-gray-900 p-4 sm:p-6">
-              <h3 className="mb-3 text-sm font-medium text-gray-300">Upgrade your plan</h3>
+              <h3 className="mb-3 text-sm font-medium text-gray-300">{t('settings.upgradePlan')}</h3>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 {upgradesFrom(tier, plans).map((p) => {
                   const enterprise = p.tier === 'enterprise'
@@ -138,10 +145,10 @@ export function BillingSection() {
                     <div key={p.tier} className="flex flex-col rounded-lg border border-gray-800 bg-gray-950 p-4">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-base font-semibold text-white">{tierName(p.tier)}</span>
-                        <span className="text-sm text-gray-300">{enterprise ? 'Custom' : price ?? (p.available ? '' : 'Price coming soon')}</span>
+                        <span className="text-sm text-gray-300">{enterprise ? t('settings.custom') : price ?? (p.available ? '' : t('settings.priceComingSoon'))}</span>
                       </div>
                       {enterprise ? (
-                        <p className="mt-2 flex-1 text-sm text-gray-400">Limits set for you, and dedicated support.</p>
+                        <p className="mt-2 flex-1 text-sm text-gray-400">{t('settings.enterpriseDesc')}</p>
                       ) : (
                         <ul className="mt-2 flex-1 space-y-1 text-sm text-gray-400">
                           {planFeatures(p.limits).map((f) => <li key={f}>{f}</li>)}
@@ -149,15 +156,19 @@ export function BillingSection() {
                       )}
                       <div className="mt-4">
                         {enterprise ? (
-                          <a href="mailto:sales@virvi.io?subject=Enterprise%20plan" className="inline-block rounded-md border border-gray-700 px-4 py-2 text-sm font-medium text-gray-200 hover:border-gray-600">Contact sales</a>
+                          <a href="mailto:sales@virvi.io?subject=Enterprise%20plan" className="inline-block rounded-md border border-gray-700 px-4 py-2 text-sm font-medium text-gray-200 hover:border-gray-600">{t('settings.contactSales')}</a>
                         ) : p.available ? (
                           // On a paid plan already: the switch happens in the Stripe portal, on the same subscription
                           <PrimaryButton type="button" disabled={busy === p.tier}
                             onClick={() => run(p.tier, () => (tier === 'free' ? api.createCheckout(p.tier as 'creator' | 'pro' | 'studio') : api.getPortalUrl()))}>
-                            {busy === p.tier ? 'Redirecting…' : tier === 'free' ? `Upgrade to ${tierName(p.tier)}` : `Switch to ${tierName(p.tier)}`}
+                            {busy === p.tier
+                              ? t('settings.redirecting')
+                              : tier === 'free'
+                                ? t('settings.upgradeTo', { tier: tierName(p.tier) })
+                                : t('settings.switchTo', { tier: tierName(p.tier) })}
                           </PrimaryButton>
                         ) : (
-                          <p className="text-xs text-gray-500">Not available to buy yet.</p>
+                          <p className="text-xs text-gray-500">{t('settings.notAvailableBuy')}</p>
                         )}
                       </div>
                     </div>

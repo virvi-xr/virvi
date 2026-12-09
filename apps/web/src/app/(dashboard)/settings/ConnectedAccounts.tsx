@@ -2,19 +2,21 @@
 
 import { useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { API_URL } from '@/lib/config'
 import { safeApiPath } from '@/lib/safe-url'
 
-const DISCORD_ERROR_MESSAGES: Record<string, string> = {
-  already_linked:
-    'That Discord account is already linked to a different Virvi account (often from signing in with Discord earlier). Sign into that other account to disconnect Discord or delete the unused account under Settings, then link it here.',
-  access_denied: 'Discord linking was cancelled.',
-  state_mismatch: 'Your Discord link session expired. Please try again.',
-  link_expired: 'Your Discord link session expired. Please try again.',
-  invalid_link_token: 'Invalid Discord link session. Please try again.',
+const DISCORD_ERROR_KEYS: Record<string, MessageKey> = {
+  already_linked: 'settings.discordErrAlready',
+  access_denied: 'settings.discordErrDenied',
+  state_mismatch: 'settings.discordErrExpired',
+  link_expired: 'settings.discordErrExpired',
+  invalid_link_token: 'settings.discordErrInvalid',
 }
 
 export function ConnectedAccounts() {
+  const { t } = useI18n()
   const api = useApi()
   const [loading, setLoading] = useState(true)
   const [linking, setLinking] = useState(false)
@@ -33,11 +35,12 @@ export function ConnectedAccounts() {
     if (linked === '1') {
       setNotice(
         discordUser
-          ? `Discord account @${discordUser} is now linked to your Virvi account.`
-          : 'Discord account linked to your Virvi account.',
+          ? t('settings.discordLinkedUser', { user: discordUser })
+          : t('settings.discordLinked'),
       )
     } else if (discordErr) {
-      setError(DISCORD_ERROR_MESSAGES[discordErr] ?? `Unable to link Discord (${discordErr}).`)
+      const key = DISCORD_ERROR_KEYS[discordErr]
+      setError(key ? t(key) : t('settings.discordErrGeneric', { code: discordErr }))
     }
     if (linked || discordErr) {
       params.delete('discord_linked')
@@ -46,7 +49,7 @@ export function ConnectedAccounts() {
       const qs = params.toString()
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     let cancelled = false
@@ -76,7 +79,7 @@ export function ConnectedAccounts() {
       const { url } = await api.startDiscordLink('/settings')
       window.location.href = `${API_URL}${safeApiPath(url)}`
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start Discord OAuth link')
+      setError(err instanceof Error ? err.message : t('settings.discordStartErr'))
       setLinking(false)
     }
   }
@@ -88,9 +91,9 @@ export function ConnectedAccounts() {
     try {
       await api.unlinkDiscord()
       setDiscord(null)
-      setNotice('Discord disconnected from this Virvi account.')
+      setNotice(t('settings.discordUnlinked'))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to disconnect Discord')
+      setError(err instanceof Error ? err.message : t('settings.discordUnlinkErr'))
     } finally {
       setLinking(false)
     }
@@ -100,10 +103,8 @@ export function ConnectedAccounts() {
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-medium text-gray-200">Connected Accounts</h3>
-          <p className="mt-1 text-xs text-gray-400">
-            Link your Discord account via OAuth so you can verify and bind it to your Virvi Proof identity and sign in seamlessly.
-          </p>
+          <h3 className="text-sm font-medium text-gray-200">{t('settings.connectedTitle')}</h3>
+          <p className="mt-1 text-xs text-gray-400">{t('settings.connectedDesc')}</p>
         </div>
       </div>
 
@@ -119,7 +120,7 @@ export function ConnectedAccounts() {
       )}
 
       {loading ? (
-        <p className="mt-4 text-xs text-gray-400">Loading connected accounts…</p>
+        <p className="mt-4 text-xs text-gray-400">{t('settings.connectedLoading')}</p>
       ) : (
         <div className="mt-4 space-y-2.5">
           {/* Discord */}
@@ -128,18 +129,20 @@ export function ConnectedAccounts() {
               <p className="text-sm font-medium text-white">Discord</p>
               {discord ? (
                 <p className="text-xs text-emerald-300">
-                  Linked{discord.username ? ` as @${discord.username}` : ''} (ID: {discord.id})
+                  {discord.username
+                    ? t('settings.discordLinkedAs', { user: discord.username, id: discord.id })
+                    : t('settings.discordLinkedId', { id: discord.id })}
                 </p>
               ) : (
                 <p className="text-xs text-gray-400">
-                  {discordEnabled ? 'Not linked yet' : 'Discord OAuth is not configured on this server'}
+                  {discordEnabled ? t('settings.discordNotLinked') : t('settings.discordNotConfigured')}
                 </p>
               )}
             </div>
             {discord ? (
               <div className="flex items-center gap-2">
                 <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                  Connected
+                  {t('settings.connected')}
                 </span>
                 <button
                   type="button"
@@ -147,7 +150,7 @@ export function ConnectedAccounts() {
                   onClick={handleUnlinkDiscord}
                   className="rounded-md border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] font-medium text-gray-300 hover:bg-gray-700 hover:text-white disabled:opacity-50"
                 >
-                  Disconnect
+                  {t('settings.disconnect')}
                 </button>
               </div>
             ) : discordEnabled ? (
@@ -157,7 +160,7 @@ export function ConnectedAccounts() {
                 onClick={handleLinkDiscord}
                 className="rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
               >
-                {linking ? 'Redirecting to Discord…' : 'Link Discord Account'}
+                {linking ? t('settings.redirectingDiscord') : t('settings.linkDiscord')}
               </button>
             ) : null}
           </div>
@@ -169,7 +172,7 @@ export function ConnectedAccounts() {
                 <p className="text-xs text-gray-400">{googleEmail}</p>
               </div>
               <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                Connected
+                {t('settings.connected')}
               </span>
             </div>
           )}
@@ -178,10 +181,10 @@ export function ConnectedAccounts() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-800 bg-gray-950/80 px-4 py-3">
               <div>
                 <p className="text-sm font-medium text-white">Apple</p>
-                <p className="text-xs text-gray-400">Sign in with Apple connected</p>
+                <p className="text-xs text-gray-400">{t('settings.appleConnected')}</p>
               </div>
               <span className="rounded-full border border-emerald-800 bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
-                Connected
+                {t('settings.connected')}
               </span>
             </div>
           )}

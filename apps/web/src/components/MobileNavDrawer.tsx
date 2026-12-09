@@ -1,4 +1,5 @@
 'use client'
+import { useI18n } from '@/lib/i18n/context'
 import { useDialog } from '@/lib/use-dialog'
 import { XSmallIcon } from './icons'
 import { BrandMark } from './BrandMark'
@@ -18,6 +19,7 @@ export function MobileNavDrawer({
   brandHref: string
   children: React.ReactNode
 }) {
+  const { t } = useI18n()
   const ref = useDialog(open, onClose)
   if (!open) return null
   return (
@@ -27,7 +29,7 @@ export function MobileNavDrawer({
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label="Navigation"
+        aria-label={t('ui.navigation')}
         className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-gray-800 bg-gray-950 shadow-2xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-3.5">
@@ -35,7 +37,7 @@ export function MobileNavDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close navigation"
+            aria-label={t('ui.closeNavigation')}
             className="rounded-md p-1.5 text-gray-400 hover:bg-white/[0.05] hover:text-white"
           >
             <XSmallIcon size={18} />

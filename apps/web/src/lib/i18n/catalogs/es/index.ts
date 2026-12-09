@@ -9,6 +9,7 @@ import { DASHBOARD_EVENTS_ES_MESSAGES } from './dashboard-events'
 import { DASHBOARD_IDENTITY_ES_MESSAGES } from './dashboard-identity'
 import { DASHBOARD_LIBRARY_ES_MESSAGES } from './dashboard-library'
 import { DASHBOARD_REWARDS_ES_MESSAGES } from './dashboard-rewards'
+import { DASHBOARD_SETTINGS_ES_MESSAGES } from './dashboard-settings'
 import { DASHBOARD_SPACES_ES_MESSAGES } from './dashboard-spaces'
 import { DASHBOARD_STREAMING_ES_MESSAGES } from './dashboard-streaming'
 import { DASHBOARD_STUDIO_ES_MESSAGES } from './dashboard-studio'
@@ -49,4 +50,5 @@ export const EXTENDED_ES_MESSAGES = {
   ...DASHBOARD_BEATS_ES_MESSAGES,
   ...DASHBOARD_IDENTITY_ES_MESSAGES,
   ...DASHBOARD_CONTRACTS_ES_MESSAGES,
+  ...DASHBOARD_SETTINGS_ES_MESSAGES,
 } as const satisfies Record<ExtendedMessageKey, string>

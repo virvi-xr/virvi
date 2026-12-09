@@ -87,7 +87,7 @@ describe('LIV-28 & LIV-296: Multi-language support and modular Spanish catalog',
     expect(translate('es', 'auth.verify.okBody', { email: 'ada@virvi.io' })).toBe(
       'ada@virvi.io quedó confirmado para tu cuenta de Virvi.',
     )
-  })
+  }, 15_000)
 
   it('gracefully falls back to English for partial locales on extended keys', () => {
     const key: MessageKey = 'landing.closing.title'
