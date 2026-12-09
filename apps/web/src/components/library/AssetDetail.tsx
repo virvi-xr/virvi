@@ -1,12 +1,16 @@
 'use client'
 import { useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { shareLicense } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { creditLine, licenseLabel } from '@/lib/catalog'
 import { assetBudgetBadge, evaluateAssetBudgets } from '@/lib/asset-budgets'
+import { isLargePreviewModel, isPreviewableModelUrl } from '@/lib/asset-preview'
 import { formatBytes } from '@/lib/format'
+
+const Asset3DPreview = dynamic(() => import('./Asset3DPreview'), { ssr: false })
 import { canManage, canReport, sharedNote } from '@/lib/asset-sharing'
 import { formatTriangles, libraryHref, type LibraryTab } from '@/lib/library'
 import { useI18n } from '@/lib/i18n/context'
@@ -58,11 +62,16 @@ export function AssetDetail({
   const [copied, setCopied] = useState(false)
   const [dialog, setDialog] = useState<'share' | 'report' | null>(null)
   const [unsharing, setUnsharing] = useState(false)
+  const [viewMode, setViewMode] = useState<'thumbnail' | '3d'>('thumbnail')
 
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
   const [editCategory, setEditCategory] = useState('')
   const [editTags, setEditTags] = useState('')
+
+  useEffect(() => {
+    setViewMode('thumbnail')
+  }, [assetId])
 
   useEffect(() => {
     if (!token) return
@@ -183,17 +192,64 @@ export function AssetDetail({
       {dialog === 'report' && <ReportDialog asset={asset} onClose={() => setDialog(null)} />}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-1">
-          <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-gray-800 bg-gray-900">
-            {asset.thumbnailUrl ? (
-              <img src={asset.thumbnailUrl} alt={asset.name} className="h-full w-full object-cover" />
-            ) : (
-              <div className="text-center text-gray-500">
-                <div className="mb-2 text-5xl">&#9651;</div>
-                <div className="text-xs">{t('assetDetail.model3d')}</div>
+        <div className="space-y-2.5 lg:col-span-1">
+          {isPreviewableModelUrl(asset.cdnUrl) && (
+            <div className="flex items-center justify-between gap-2">
+              <div className="inline-flex rounded-md border border-gray-800 bg-gray-900 p-0.5 text-xs" role="group" aria-label={t('assetDetail.previewModeAria')}>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('thumbnail')}
+                  aria-pressed={viewMode === 'thumbnail'}
+                  className={`rounded px-2.5 py-1 transition-colors ${viewMode === 'thumbnail' ? 'bg-gray-800 text-white' : 'text-gray-400 hover:text-gray-200'}`}
+                >
+                  {t('assetDetail.previewThumbnail')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('3d')}
+                  aria-pressed={viewMode === '3d'}
+                  className={`rounded px-2.5 py-1 transition-colors ${viewMode === '3d' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-gray-200'}`}
+                >
+                  {t('assetDetail.preview3d')}
+                </button>
               </div>
-            )}
-          </div>
+              {isLargePreviewModel(asset.fileSizeBytes) && viewMode === 'thumbnail' && (
+                <span className="text-[11px] text-amber-400/90">
+                  {t('assetDetail.previewLargeFile', { size: formatBytes(asset.fileSizeBytes) })}
+                </span>
+              )}
+            </div>
+          )}
+
+          {viewMode === '3d' && isPreviewableModelUrl(asset.cdnUrl) ? (
+            <Asset3DPreview
+              url={asset.cdnUrl}
+              name={asset.name}
+              onClose={() => setViewMode('thumbnail')}
+            />
+          ) : (
+            <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-gray-800 bg-gray-900">
+              {asset.thumbnailUrl ? (
+                <img src={asset.thumbnailUrl} alt={asset.name} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex flex-col items-center gap-3 p-4 text-center text-gray-500">
+                  <div>
+                    <div className="mb-2 text-5xl">&#9651;</div>
+                    <div className="text-xs">{t('assetDetail.model3d')}</div>
+                  </div>
+                  {isPreviewableModelUrl(asset.cdnUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('3d')}
+                      className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                    >
+                      {t('assetDetail.launch3dPreview')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="space-y-4 lg:col-span-2">
