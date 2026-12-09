@@ -24,6 +24,7 @@ import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, hasScope } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
+import { publishVenueEvent } from '../realtime/bus.js'
 import { recordSceneActivity } from '../scenes/activity.js'
 
 interface Vec3 {
@@ -245,6 +246,7 @@ export default async function interactivePackRoutes(app: FastifyInstance) {
         'element.created',
         { type: 'interactive_pack', id: created.id, name: created.name },
       ).catch(() => {})
+      void publishVenueEvent({ type: 'preset_changed', sceneId, presetId: created.presetId }).catch(() => {})
 
       return reply.status(201).send({ pack: serializeInstalledPack(created, inst) })
     },
@@ -352,6 +354,7 @@ export default async function interactivePackRoutes(app: FastifyInstance) {
         return { updated: el, updatedInst: instRow }
       })
 
+      void publishVenueEvent({ type: 'preset_changed', sceneId, presetId: updated.presetId }).catch(() => {})
       return reply.send({ pack: serializeInstalledPack(updated, updatedInst) })
     },
   )
@@ -389,6 +392,7 @@ export default async function interactivePackRoutes(app: FastifyInstance) {
         'element.deleted',
         { type: 'interactive_pack', id: row.element.id, name: row.element.name },
       ).catch(() => {})
+      void publishVenueEvent({ type: 'preset_changed', sceneId, presetId: row.element.presetId }).catch(() => {})
 
       return reply.status(204).send()
     },
