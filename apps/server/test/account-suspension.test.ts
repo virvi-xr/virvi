@@ -105,6 +105,7 @@ describe('account suspension', () => {
     })
     expect(keyRes.statusCode).toBe(201)
     const apiHeaders = { authorization: `Bearer ${keyRes.json().key}` }
+    expect((await app.inject({ method: 'PUT', url: '/api/auth/profile', headers: apiHeaders, payload: { displayName: 'Hijacked' } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'PUT', url: '/api/auth/password', headers: apiHeaders, payload: { currentPassword: 'Password123!', newPassword: 'NewPassword123!' } })).statusCode).toBe(403)
     expect((await app.inject({ method: 'POST', url: '/api/auth/discord/link/start', headers: apiHeaders, payload: {} })).statusCode).toBe(403)
     expect((await app.inject({ method: 'DELETE', url: '/api/auth/discord/link', headers: apiHeaders })).statusCode).toBe(403)

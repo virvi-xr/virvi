@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, and } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { userAuthMethods } from '../src/db/schema.js'
+import { userAuthMethods, userPasskeys, walletBlocks } from '../src/db/schema.js'
 import { config } from '../src/config.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, tokenFor } from './helpers/factories.js'
@@ -157,5 +157,44 @@ describe('Discord OAuth account linking', () => {
       headers: { authorization: `Bearer ${tokenFor(alice)}` },
     })
     expect(afterUnlink.json().discord).toBeNull()
+  })
+
+  it('prevents account lockout when only unverified/blocked wallets exist, and allows unlinking Discord when an active passkey exists', async () => {
+    const carol = await createUser({ email: 'carol-lockout@example.com' })
+    const unverifiedWallet = '0x' + 'a'.repeat(40)
+    const blockedWallet = '0x' + 'b'.repeat(40)
+
+    await db.insert(userAuthMethods).values([
+      { userId: carol.id, type: 'oauth', identifier: 'discord:5544332211', metadata: { username: 'carol' } },
+      { userId: carol.id, type: 'wallet', identifier: unverifiedWallet, metadata: { verified: false } },
+      { userId: carol.id, type: 'wallet', identifier: blockedWallet, metadata: { verified: true } },
+    ])
+    await db.insert(walletBlocks).values({ wallet: blockedWallet, userId: carol.id, reason: 'reissue' })
+
+    // Neither the unverified wallet nor the blocked wallet counts as a usable sign-in method
+    const blockedRes = await app.inject({
+      method: 'DELETE',
+      url: '/api/auth/discord/link',
+      headers: { authorization: `Bearer ${tokenFor(carol)}` },
+    })
+    expect(blockedRes.statusCode).toBe(409)
+    expect(blockedRes.json().error).toBe('last_auth_method')
+
+    // Enrolling an active passkey counts as a real sign-in method, allowing Discord disconnect
+    await db.insert(userPasskeys).values({
+      userId: carol.id,
+      credentialId: 'cred-carol-passkey-1',
+      publicKey: 'cHVibGljLWtleQ',
+      counter: 0,
+      label: 'Carol Touch ID',
+    })
+
+    const okRes = await app.inject({
+      method: 'DELETE',
+      url: '/api/auth/discord/link',
+      headers: { authorization: `Bearer ${tokenFor(carol)}` },
+    })
+    expect(okRes.statusCode).toBe(200)
+    expect(okRes.json().disconnected).toBe(true)
   })
 })

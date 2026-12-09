@@ -31,6 +31,7 @@ import { convertTrial, finishOAuth, isTrialGone, mergeTrial, movedHeadsetsField,
 import { hostedWorldsBlockingDelete } from '../hyperfy/hosting.js'
 import { deleteImportFiles, importsGoingWith } from '../services/import/imports.js'
 import { CREDENTIAL_RATE_LIMIT } from '../auth/credential-rate-limit.js'
+import { countSignInMethods } from '../auth/sign-in-methods.js'
 import { deletionRefused } from '../beats/reissue.js'
 import { markVerifiedByReset, sendVerification } from '../auth/email-verification.js'
 import { acceptTerms } from '../auth/terms.js'
@@ -373,7 +374,7 @@ export default async function authRoutes(app: FastifyInstance) {
     const token = authHeader.slice(7)
 
     try {
-      const decoded = app.jwt.verify<{ id: string; email: string | null; role: string; wallet?: string | null; verified?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; am?: 'wallet' | 'email' | 'oauth' | 'unknown' }>(token)
+      const decoded = app.jwt.verify<{ id: string; email: string | null; role: string; wallet?: string | null; verified?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; am?: 'wallet' | 'email' | 'oauth' | 'passkey' | 'unknown' }>(token)
 
       if (!decoded.refresh) {
         return reply.status(401).send({ error: 'Not a refresh token' })
@@ -821,7 +822,9 @@ export default async function authRoutes(app: FastifyInstance) {
       return reply.status(403).send({ error: 'Only an interactive account session can disconnect Discord' })
     }
     const outcome = await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`auth_methods:${request.user.id}`}))`)
+      // Lock the user row consistently with passkey/password removal routes so concurrent
+      // sign-in method deletions cannot race into an account lockout.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, request.user.id)).for('update')
       const methods = await tx
         .select({ id: userAuthMethods.id, type: userAuthMethods.type, identifier: userAuthMethods.identifier })
         .from(userAuthMethods)
@@ -829,7 +832,8 @@ export default async function authRoutes(app: FastifyInstance) {
 
       const discordMethod = methods.find((m) => m.type === 'oauth' && m.identifier.startsWith('discord:'))
       if (!discordMethod) return { status: 404 as const }
-      if (methods.length <= 1) return { status: 409 as const }
+      const counts = await countSignInMethods(request.user.id, tx)
+      if (counts.totalMethods <= 1) return { status: 409 as const }
       await tx.delete(userAuthMethods).where(eq(userAuthMethods.id, discordMethod.id))
       return { status: 200 as const }
     })
@@ -1095,6 +1099,9 @@ export default async function authRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       reply.header('Cache-Control', 'private, no-store')
+      if (request.user.viaApiKey || request.user.readOnlyKey || request.user.guest || request.user.trial || request.user.via) {
+        return reply.status(403).send({ error: 'Only an interactive account session can update profile settings' })
+      }
       const { displayName } = request.body ?? ({} as { displayName?: unknown })
 
       if (typeof displayName !== 'string' || !displayName.trim() || displayName.trim().length > MAX_DISPLAY_NAME_LEN || CONTROL_CHAR_RE.test(displayName)) {
@@ -1348,7 +1355,7 @@ export default async function authRoutes(app: FastifyInstance) {
 
   app.delete<{ Body: { password?: string; confirm?: string } }>(
     '/api/auth/account',
-    { preHandler: [authenticate] },
+    { preHandler: [authenticate], config: { rateLimit: CREDENTIAL_RATE_LIMIT } },
     async (request, reply) => {
       // I-3: not from an API key, nor a session signed in with an open reissue request's old wallet (the thief may hold it)
       const refused = await deletionRefused(request.user)

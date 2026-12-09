@@ -33,6 +33,7 @@ import { config } from '../config.js'
 import { db } from '../db/connection.js'
 import { passkeyAuthChallenges, userAuthMethods, userPasskeys, users } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
+import { countSignInMethods } from '../auth/sign-in-methods.js'
 import { ACCOUNT_SUSPENDED } from '../auth/suspensions.js'
 import { CREDENTIAL_RATE_LIMIT } from '../auth/credential-rate-limit.js'
 import { sendVerification } from '../auth/email-verification.js'
@@ -65,23 +66,6 @@ async function requireAccountSession(request: FastifyRequest, reply: FastifyRepl
   const u = request.user
   if (!u?.id || u.guest || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via || u.trial) {
     return reply.status(403).send({ error: 'Forbidden', message: 'Passkey management requires a signed-in account session.' })
-  }
-}
-
-type DbExec = Pick<typeof db, 'select'>
-
-async function countSignInMethods(userId: string, exec: DbExec = db) {
-  const [activePasskeys, authMethods] = await Promise.all([
-    exec.select({ id: userPasskeys.id }).from(userPasskeys).where(and(eq(userPasskeys.userId, userId), isNull(userPasskeys.revokedAt))),
-    exec.select({ type: userAuthMethods.type, credentialHash: userAuthMethods.credentialHash }).from(userAuthMethods).where(eq(userAuthMethods.userId, userId)),
-  ])
-  const hasPassword = authMethods.some((m) => m.type === 'email' && !!m.credentialHash)
-  const otherMethodsCount = authMethods.filter((m) => m.type === 'oauth' || m.type === 'wallet').length
-  return {
-    passkeyCount: activePasskeys.length,
-    hasPassword,
-    otherMethodsCount,
-    totalMethods: activePasskeys.length + (hasPassword ? 1 : 0) + otherMethodsCount,
   }
 }
 
