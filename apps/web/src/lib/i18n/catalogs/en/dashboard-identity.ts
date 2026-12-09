@@ -297,6 +297,7 @@ export const DASHBOARD_IDENTITY_EN_MESSAGES = {
   'identity.pmRevokedHiddenPart': ' · {count} hidden from public profile',
   'identity.pmRevokedBadge': 'Revoked',
   'identity.pmArchivedBadge': 'Archived (Hidden on Profile)',
+  'identity.pmArchivedBindingsSummary': 'Archived connections ({count})',
   'identity.pmRevokedDate': ' · Revoked {date}',
   'identity.pmReasonLine': 'Reason: {reason}',
   'identity.pmShowOnProfile': 'Show on Profile',

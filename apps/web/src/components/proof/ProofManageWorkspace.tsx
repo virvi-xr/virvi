@@ -19,6 +19,7 @@ import {
   hashFileSha256Hex,
   hashTextSha256Hex,
   listMyIdentities,
+  partitionManagedBindings,
   publicManifestDownloadUrl,
   reportCompromisedBindingWithStepUp,
   revokeBindingWithStepUp,
@@ -1665,117 +1666,141 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
                     {/* External Account Bindings & Compromised Wallet Protection (LIV-271) */}
                     <div className="mt-6 border-t border-gray-800 pt-5">
-                      <h4 className="text-sm font-semibold text-white">
-                        {t('identity.pmBindingsTitle', { count: String(ident.bindings?.length ?? 0) })}
-                      </h4>
-                      <p className="mt-1 text-xs text-gray-400">
-                        {t('identity.pmBindingsDesc')}
-                      </p>
-
-                      {(ident.bindings?.length ?? 0) > 0 && (
-                        <div className="mt-3 space-y-2">
-                          {ident.bindings!.map((b) => (
-                            <div
-                              key={b.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-800 bg-gray-950/60 p-3 text-xs"
-                            >
-                              <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-white">{bindingKindLabel(b.kind)}</span>
-                                  <span className="font-mono text-blue-300 break-all">{b.displayLabel}</span>
-                                  <span
-                                    className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                                      b.status === 'active'
-                                        ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                                        : b.status === 'compromised'
-                                          ? 'bg-red-950 text-red-300 border border-red-800'
-                                          : b.status === 'disputed'
-                                            ? 'bg-amber-950 text-amber-300 border border-amber-800'
-                                            : 'bg-gray-800 text-gray-400'
-                                    }`}
-                                  >
-                                    {b.status}
+                      {(() => {
+                        const { visible: visibleBindings, archived: archivedBindings } = partitionManagedBindings(ident.bindings)
+                        const renderBindingRow = (b: (typeof visibleBindings)[number]) => (
+                          <div
+                            key={b.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-800 bg-gray-950/60 p-3 text-xs"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-white">{bindingKindLabel(b.kind)}</span>
+                                <span className="font-mono text-blue-300 break-all">{b.displayLabel}</span>
+                                <span
+                                  className={`rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                                    b.status === 'active'
+                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                      : b.status === 'compromised'
+                                        ? 'bg-red-950 text-red-300 border border-red-800'
+                                        : b.status === 'disputed'
+                                          ? 'bg-amber-950 text-amber-300 border border-amber-800'
+                                          : 'bg-gray-800 text-gray-400'
+                                  }`}
+                                >
+                                  {b.status}
+                                </span>
+                                {b.anchorsGenesisFingerprint && (
+                                  <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
+                                    {t('identity.pmGenesisAnchored')}
                                   </span>
-                                  {b.anchorsGenesisFingerprint && (
-                                    <span className="rounded bg-blue-950 px-2 py-0.5 text-[10px] text-blue-300 border border-blue-800">
-                                      {t('identity.pmGenesisAnchored')}
-                                    </span>
-                                  )}
-                                  {b.status === 'revoked' && b.archivedAt && (
-                                    <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
-                                      {t('identity.pmArchivedBadge')}
-                                    </span>
-                                  )}
-                                </div>
-                                {b.disputeReason && <p className="mt-1 text-amber-300">{b.disputeReason}</p>}
-                                {b.status === 'compromised' && b.compromiseNote && (
-                                  <p className="mt-1 text-red-300">{b.compromiseNote}</p>
+                                )}
+                                {b.status === 'revoked' && b.archivedAt && (
+                                  <span className="rounded bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400 border border-gray-700">
+                                    {t('identity.pmArchivedBadge')}
+                                  </span>
                                 )}
                               </div>
-                              {(b.status === 'active' || b.status === 'disputed') && (
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleRevokeBinding(ident.id, b.id, b.displayLabel)}
-                                    className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
-                                  >
-                                    {t('identity.pmUnbind')}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => {
-                                      setCompromiseTarget({
-                                        identityId: ident.id,
-                                        bindingId: b.id,
-                                        label: b.displayLabel,
-                                        kind: b.kind,
-                                      })
-                                      setCompromiseNote('')
-                                      setCompromiseReissueId('')
-                                    }}
-                                    className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
-                                  >
-                                    {t('identity.pmReportCompromised')}
-                                  </button>
-                                </div>
+                              {b.disputeReason && (
+                                <p className={`mt-1 ${b.status === 'revoked' ? 'text-gray-400' : 'text-amber-300'}`}>
+                                  {b.disputeReason}
+                                </p>
                               )}
-                              {b.status === 'revoked' && (
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() =>
-                                      handleToggleBindingArchive(ident.id, b.id, b.displayLabel, !b.archivedAt)
-                                    }
-                                    className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
-                                  >
-                                    {b.archivedAt ? t('identity.pmShowOnProfile') : t('identity.pmArchive')}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => {
-                                      setCompromiseTarget({
-                                        identityId: ident.id,
-                                        bindingId: b.id,
-                                        label: b.displayLabel,
-                                        kind: b.kind,
-                                      })
-                                      setCompromiseNote('')
-                                      setCompromiseReissueId('')
-                                    }}
-                                    className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
-                                  >
-                                    {t('identity.pmReportCompromised')}
-                                  </button>
-                                </div>
+                              {b.status === 'compromised' && b.compromiseNote && (
+                                <p className="mt-1 text-red-300">{b.compromiseNote}</p>
                               )}
                             </div>
-                          ))}
-                        </div>
-                      )}
+                            {(b.status === 'active' || b.status === 'disputed') && (
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleRevokeBinding(ident.id, b.id, b.displayLabel)}
+                                  className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700"
+                                >
+                                  {t('identity.pmUnbind')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setCompromiseTarget({
+                                      identityId: ident.id,
+                                      bindingId: b.id,
+                                      label: b.displayLabel,
+                                      kind: b.kind,
+                                    })
+                                    setCompromiseNote('')
+                                    setCompromiseReissueId('')
+                                  }}
+                                  className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
+                                >
+                                  {t('identity.pmReportCompromised')}
+                                </button>
+                              </div>
+                            )}
+                            {b.status === 'revoked' && (
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    handleToggleBindingArchive(ident.id, b.id, b.displayLabel, !b.archivedAt)
+                                  }
+                                  className="rounded border border-gray-700 bg-gray-800 px-2.5 py-1 text-[11px] text-gray-200 hover:bg-gray-700 disabled:opacity-50"
+                                >
+                                  {b.archivedAt ? t('identity.pmShowOnProfile') : t('identity.pmArchive')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setCompromiseTarget({
+                                      identityId: ident.id,
+                                      bindingId: b.id,
+                                      label: b.displayLabel,
+                                      kind: b.kind,
+                                    })
+                                    setCompromiseNote('')
+                                    setCompromiseReissueId('')
+                                  }}
+                                  className="rounded border border-red-800 bg-red-950/60 px-2.5 py-1 text-[11px] font-medium text-red-200 hover:bg-red-900/60"
+                                >
+                                  {t('identity.pmReportCompromised')}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+
+                        return (
+                          <>
+                            <h4 className="text-sm font-semibold text-white">
+                              {t('identity.pmBindingsTitle', { count: String(visibleBindings.length) })}
+                            </h4>
+                            <p className="mt-1 text-xs text-gray-400">
+                              {t('identity.pmBindingsDesc')}
+                            </p>
+
+                            {visibleBindings.length > 0 && (
+                              <div className="mt-3 space-y-2">
+                                {visibleBindings.map(renderBindingRow)}
+                              </div>
+                            )}
+
+                            {archivedBindings.length > 0 && (
+                              <details className="mt-3 rounded-xl border border-gray-800/80 bg-gray-950/40">
+                                <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium text-gray-400 hover:text-gray-200">
+                                  {t('identity.pmArchivedBindingsSummary', { count: String(archivedBindings.length) })}
+                                </summary>
+                                <div className="space-y-2 border-t border-gray-800/80 p-3">
+                                  {archivedBindings.map(renderBindingRow)}
+                                </div>
+                              </details>
+                            )}
+                          </>
+                        )
+                      })()}
 
                       {compromiseTarget && compromiseTarget.identityId === ident.id && (
                         <form

@@ -92,6 +92,40 @@ export interface PublicProofBinding {
   createdAt: string
 }
 
+/**
+ * Splits an identity's bindings for the management workspace:
+ * - `visible`: active, disputed, compromised, and unarchived revoked bindings shown in the main list.
+ * - `archived`: archived revoked bindings that are NOT superseded by an active binding for the same
+ *   `(kind, externalId)`, collapsed into an optional "Archived connections" disclosure.
+ * - Archived revoked bindings that HAVE been superseded by an active binding for the same `(kind, externalId)`
+ *   (e.g. a resolved dispute that was archived and re-bound cleanly) are omitted from the workspace list while
+ *   remaining intact in the immutable audit log and archive export.
+ */
+export function partitionManagedBindings(bindings: readonly PublicProofBinding[] | undefined | null): {
+  visible: PublicProofBinding[]
+  archived: PublicProofBinding[]
+} {
+  const list = bindings ?? []
+  const activeKeys = new Set(
+    list
+      .filter((b) => b.status === 'active')
+      .map((b) => `${b.kind}:${b.externalId.toLowerCase()}`),
+  )
+  const visible: PublicProofBinding[] = []
+  const archived: PublicProofBinding[] = []
+  for (const b of list) {
+    if (b.status === 'revoked' && b.archivedAt) {
+      if (activeKeys.has(`${b.kind}:${b.externalId.toLowerCase()}`)) {
+        continue
+      }
+      archived.push(b)
+    } else {
+      visible.push(b)
+    }
+  }
+  return { visible, archived }
+}
+
 export interface IdentitySecurityPolicy {
   requireMultiFactorForPolicyChanges: boolean
   requireMultiFactorForHighAssurance: boolean
