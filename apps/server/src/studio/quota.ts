@@ -10,11 +10,11 @@ import { giveBackToDesignPool, spendFromDesignPool } from './pool.js'
  * when it is accepted and is given back when its job ends in `error` or is lost. The allowance applies even when
  * config.allFeaturesUnlocked: prompts run on Virvi's paid agent keys.
  *
- * Spending order (LIV-159 phase 2):
- * 1. Sender's own daily allowance
- * 2. Design's shared prompt pool (oldest open contribution first; bought pool prompts still obey the sender's cost ceiling)
- * 3. Sender's own gifted prompts (skip cost ceiling)
- * 4. Sender's own bought prompts (obey cost ceiling)
+ * Spending order (LIV-159 phase 2, LIV-176):
+ * 1. Sender's own daily allowance (obeys daily & monthly cost ceilings)
+ * 2. Design's shared prompt pool (oldest open contribution first; pooled gifts and bought prompts skip cost ceilings)
+ * 3. Sender's own gifted prompts (skip cost ceilings)
+ * 4. Sender's own bought prompts (skip cost ceilings; free/uncounted runs never spend bought prompts)
  */
 
 export type PromptSource = 'allowance' | 'pool_gift' | 'pool_credit' | 'gift' | 'credit'
@@ -114,6 +114,7 @@ export async function promptStatus(userId: string, now: Date) {
   // Gifts and credits never apply to a trial
   const credits = trial ? 0 : await creditBalance(userId)
   const gifted = trial ? 0 : await giftedBalance(userId)
+  const daySpent = costUsd >= ceiling
   return {
     plan,
     trial,
@@ -121,10 +122,10 @@ export async function promptStatus(userId: string, now: Date) {
     used: prompts,
     credits,
     gifted,
-    // Past the monthly ceiling the day's allowance is gone; gifted and bought prompts still run
-    left: (monthSpent ? 0 : Math.max(0, allowance - prompts)) + credits + gifted,
+    // Past the daily or monthly cost ceiling the day's included allowance is gone; gifted and bought prompts still run
+    left: (monthSpent || daySpent ? 0 : Math.max(0, allowance - prompts)) + credits + gifted,
     resetsAt: trial ? null : nextUtcMidnight(now),
-    overCostCeiling: costUsd >= ceiling && gifted === 0,
+    overCostCeiling: daySpent && gifted === 0 && credits === 0,
     overMonthCeiling: monthSpent,
     monthResetsAt: trial ? null : nextUtcMonth(now),
   }
@@ -132,13 +133,11 @@ export async function promptStatus(userId: string, now: Date) {
 
 /**
  * Takes one prompt from today's allowance (when counted) in a single statement, so concurrent reservations never pass
- * it; once the allowance is spent, one gifted prompt, then one credit, each also in a single statement. Every
- * reservation, counted or not, is refused once today's spend reaches the cost ceiling, unless the user has gifted
- * prompts: past the ceiling an uncounted reservation (otherwise free) also takes one gifted prompt, so gifts cannot
- * fund unlimited runs; the job records `from: 'gift'` and the prompt is given back if the job errors. `gifts: false`
- * (a free try-again, LIV-142) never takes a gift: past the ceiling it is refused. Past the plan's monthly cost ceiling
- * the allowance and free runs stop for the rest of the UTC month (`month_ceiling`); gifted prompts, then bought ones,
- * still run, each also under the daily ceiling as above.
+ * it; once the allowance is spent, spends from the design pool, then gifted prompts, then bought credits, each in a
+ * single statement. The hidden daily and monthly cost ceilings stop the plan's included allowance and free runs, while
+ * gifted and bought prompts still run past them (LIV-176; the worker's $3 per-prompt stop stays). Past a ceiling, an
+ * uncounted reservation (otherwise free) takes one gifted prompt (never a bought prompt), unless `gifts: false`
+ * (a free try-again, LIV-142), which is refused.
  */
 export async function reservePrompt(
   userId: string,
@@ -170,11 +169,12 @@ export async function reservePrompt(
   const { costUsd } = await usage(userId, day, exec)
   if (trial) return { ok: false, reason: costUsd >= ceiling ? 'cost_ceiling' : 'allowance' }
 
-  // 2. Design's shared prompt pool (LIV-159 phase 2): oldest open contribution first.
-  // Pooled bought prompts remain subject to the sender's daily cost ceiling; pooled gifted prompts skip it.
+  // 2. Design's shared prompt pool (LIV-159 phase 2, LIV-176): oldest open contribution first.
+  // Both pooled gifted prompts and pooled bought prompts skip the sender's plan cost ceilings;
+  // uncounted (free) runs never spend bought prompts.
   if (opts.designId) {
     const allowGift = opts.counted || ((costUsd >= ceiling || monthSpent) && opts.gifts !== false)
-    const allowCredit = opts.counted && costUsd < ceiling
+    const allowCredit = opts.counted
     const hit = await spendFromDesignPool(exec, opts.designId, userId, { allowGift, allowCredit }, now)
     if (hit) {
       return {
@@ -195,17 +195,16 @@ export async function reservePrompt(
       RETURNING gifted`)
     if ((gift as unknown as unknown[]).length) return { ok: true, day, from: 'gift' }
   }
-  if (costUsd >= ceiling) return { ok: false, reason: 'cost_ceiling' }
   // A run that is free under the plan (uncounted) never takes a bought prompt
-  if (monthSpent && !opts.counted) return { ok: false, reason: 'month_ceiling' }
+  if (!opts.counted) return { ok: false, reason: costUsd >= ceiling ? 'cost_ceiling' : 'month_ceiling' }
 
-  // 4. Sender's own bought prompts
+  // 4. Sender's own bought prompts (skip daily & monthly hidden plan cost ceilings: LIV-176)
   const credit = await exec.execute(sql`
     UPDATE studio_prompt_credits SET balance = balance - 1, updated_at = now()
     WHERE user_id = ${userId} AND balance > 0
     RETURNING balance`)
   if ((credit as unknown as unknown[]).length) return { ok: true, day, from: 'credit' }
-  return { ok: false, reason: monthSpent ? 'month_ceiling' : 'allowance' }
+  return { ok: false, reason: costUsd >= ceiling ? 'cost_ceiling' : monthSpent ? 'month_ceiling' : 'allowance' }
 }
 
 /**

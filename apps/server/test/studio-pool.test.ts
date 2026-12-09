@@ -121,19 +121,19 @@ describe('LIV-159 Phase 2: Design Studio shared prompt pool', () => {
     const r4 = await reservePrompt(collab.id, now, { counted: true, designId: d.id })
     expect(r4).toMatchObject({ ok: true, from: 'gift' })
 
-    // Now add another bought prompt to the pool: collab is OVER cost ceiling, so pooled bought prompt MUST be stopped
+    // Now add another bought prompt to the pool: collab is OVER cost ceiling, and pooled bought prompts skip the daily ceiling (LIV-176)
     await giveCredits(owner.id, 0, 1)
     expect((await app.inject({ method: 'POST', url: `/api/studio/designs/${d.id}/pool/add`, headers: as(owner), payload: { kind: 'credit', amount: 1 } })).statusCode).toBe(201)
-    const r5 = await reservePrompt(collab.id, now, { counted: true, designId: d.id })
-    expect(r5).toEqual({ ok: false, reason: 'cost_ceiling' })
-
-    // Drop collab back under cost ceiling -> pooled bought prompt runs, then collab's own bought prompt runs
-    await db.update(studioUsageDays).set({ costUsd: 0 }).where(eq(studioUsageDays.userId, collab.id))
+    // Uncounted free run past ceiling still refuses rather than spending bought pool credits
+    expect(await reservePrompt(collab.id, now, { counted: false, designId: d.id })).toEqual({ ok: false, reason: 'cost_ceiling' })
+    // Counted run spends pooled bought prompt past the daily ceiling, then collab's own bought prompt
     const r6 = await reservePrompt(collab.id, now, { counted: true, designId: d.id })
     expect(r6).toMatchObject({ ok: true, from: 'pool_credit' })
     const r7 = await reservePrompt(collab.id, now, { counted: true, designId: d.id })
     expect(r7).toMatchObject({ ok: true, from: 'credit' })
     expect(await balances(collab.id)).toEqual({ gifted: 0, balance: 0 })
+    // Once all pool & own credits are spent, daily cost ceiling refuses
+    expect(await reservePrompt(collab.id, now, { counted: true, designId: d.id })).toEqual({ ok: false, reason: 'cost_ceiling' })
 
     // Verify pool GET reports usageByMember and ledger cleanly
     const poolState = (await app.inject({ method: 'GET', url: `/api/studio/designs/${d.id}/pool`, headers: as(collab) })).json()
@@ -157,7 +157,7 @@ describe('LIV-159 Phase 2: Design Studio shared prompt pool', () => {
 
   it('gives back pooled prompt via applyResult error and failJobs lost', async () => {
     const d = await makeSharedDesign()
-    const now = new Date('2026-12-08T12:00:00.000Z')
+    const now = new Date()
     await giveCredits(owner.id, 2, 0)
     await app.inject({ method: 'POST', url: `/api/studio/designs/${d.id}/pool/add`, headers: as(owner), payload: { kind: 'gift', amount: 2 } })
 

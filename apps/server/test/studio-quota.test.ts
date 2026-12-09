@@ -104,13 +104,20 @@ describe('studio quota', () => {
     expect((await promptStatus(u.id, NOW)).used).toBe(3)
   })
 
-  it('credits never pass the cost ceiling', async () => {
+  it('bought credits skip the hidden daily cost ceiling (LIV-176), while uncounted runs never take them', async () => {
     const u = await createUser()
-    await db.insert(studioPromptCredits).values({ userId: u.id, balance: 5 })
+    await db.insert(studioPromptCredits).values({ userId: u.id, balance: 2 })
     for (let i = 0; i < 3; i++) await reservePrompt(u.id, NOW, { counted: true })
     await recordCost(u.id, '2026-10-25', 6)
+    expect(await promptStatus(u.id, NOW)).toMatchObject({ overCostCeiling: false, left: 2 })
+    // Free/uncounted run never consumes a bought credit
+    expect(await reservePrompt(u.id, NOW, { counted: false })).toEqual({ ok: false, reason: 'cost_ceiling' })
+    // Counted runs spend bought credits past the daily cost ceiling
+    expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'credit' })
+    expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'credit' })
+    expect(await credits(u.id)).toBe(0)
     expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: false, reason: 'cost_ceiling' })
-    expect(await credits(u.id)).toBe(5)
+    expect((await promptStatus(u.id, NOW)).overCostCeiling).toBe(true)
   })
 
   it('usage shows credits', async () => {
@@ -144,18 +151,21 @@ describe('studio quota', () => {
     expect(await gifted(u.id)).toBe(2)
   })
 
-  it('gifted prompts run past the cost ceiling', async () => {
+  it('gifted prompts, then bought prompts, run past the cost ceiling', async () => {
     const u = await createUser()
-    await db.insert(studioPromptCredits).values({ userId: u.id, balance: 5, gifted: 2 })
+    await db.insert(studioPromptCredits).values({ userId: u.id, balance: 1, gifted: 2 })
     for (let i = 0; i < 3; i++) await reservePrompt(u.id, NOW, { counted: true })
     await recordCost(u.id, '2026-10-25', 6)
     expect((await promptStatus(u.id, NOW)).overCostCeiling).toBe(false)
     expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'gift' })
     expect(await gifted(u.id)).toBe(1)
     expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'gift' })
-    expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: false, reason: 'cost_ceiling' })
+    // Uncounted free run past ceiling never takes a bought credit
     expect(await reservePrompt(u.id, NOW, { counted: false })).toEqual({ ok: false, reason: 'cost_ceiling' })
-    expect(await credits(u.id)).toBe(5)
+    // Counted run spends the bought credit past the daily ceiling (LIV-176)
+    expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'credit' })
+    expect(await credits(u.id)).toBe(0)
+    expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: false, reason: 'cost_ceiling' })
     expect((await promptStatus(u.id, NOW)).overCostCeiling).toBe(true)
   })
 
@@ -282,12 +292,15 @@ describe('studio quota', () => {
       expect(await promptStatus(u.id, NOW)).toMatchObject({ used: 0, credits: 1, gifted: 0, left: 1, overMonthCeiling: true })
     })
 
-    it('bought prompts past it are still stopped by the daily ceiling', async () => {
+    it('bought prompts also skip the daily cost ceiling past the monthly ceiling (LIV-176)', async () => {
       const u = await creator()
       await db.insert(studioPromptCredits).values({ userId: u.id, balance: 2 })
       await recordCost(u.id, '2026-10-25', 30)
+      expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'credit' })
+      expect(await credits(u.id)).toBe(1)
+      expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: true, day: '2026-10-25', from: 'credit' })
+      expect(await credits(u.id)).toBe(0)
       expect(await reservePrompt(u.id, NOW, { counted: true })).toEqual({ ok: false, reason: 'cost_ceiling' })
-      expect(await credits(u.id)).toBe(2)
     })
 
     it('a trial is never stopped by it', async () => {
