@@ -1178,6 +1178,17 @@ function useRealApi() {
 
     // Streaming
     getStreamingServers: () => apiFetch<{ servers: any[] }>('/api/streaming'),
+    getStreamingQuota: () => apiFetch<{
+      unlimited: boolean
+      streamingAllowed: boolean
+      limitMinutes: number | null
+      usedMinutes: number
+      remainingMinutes: number | null
+      pctUsed: number
+      liveConcurrent: number
+      maxConcurrent: number
+      periodStart: string
+    }>('/api/streaming/quota'),
     getStreamingServer: (id: string) => apiFetch<{ server: any }>(`/api/streaming/${id}`),
     provisionStreamingServer: (data: { name: string; type?: 'shared' | 'dedicated'; region?: string; sceneId?: string }) =>
       apiFetch<{ server: any; instructions: any }>('/api/streaming/provision', { method: 'POST', body: JSON.stringify(data) }),

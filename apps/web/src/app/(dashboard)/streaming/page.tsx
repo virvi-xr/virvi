@@ -2,6 +2,7 @@
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useSearchParams, useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { useEffect, useState, Suspense } from 'react'
 import { Badge, PageHeader, PrimaryButton, Skeleton, StatusDot, tableHead, TableScroll } from '@/components/ui'
 import { PlusIcon } from '@/components/icons'
@@ -116,6 +117,17 @@ function StreamingContent() {
   const selectedServerId = searchParams.get('id')
 
   const [servers, setServers] = useState<any[]>([])
+  const [quota, setQuota] = useState<{
+    unlimited: boolean
+    streamingAllowed: boolean
+    limitMinutes: number | null
+    usedMinutes: number
+    remainingMinutes: number | null
+    pctUsed: number
+    liveConcurrent: number
+    maxConcurrent: number
+    periodStart: string
+  } | null>(null)
   const [loading, setLoading] = useState(true)
   const [showProvision, setShowProvision] = useState(false)
 
@@ -127,13 +139,11 @@ function StreamingContent() {
 
   useEffect(() => {
     if (!token) return
-    api
-      .getStreamingServers()
-      .then((data) => {
-        setServers(data.servers)
-        setLoading(false)
-      })
-      .catch(() => setLoading(false))
+    Promise.allSettled([api.getStreamingServers(), api.getStreamingQuota()]).then(([srvRes, qRes]) => {
+      if (srvRes.status === 'fulfilled') setServers(srvRes.value.servers)
+      if (qRes.status === 'fulfilled') setQuota(qRes.value)
+      setLoading(false)
+    })
   }, [token])
 
   const handleProvision = async (e: React.FormEvent) => {
@@ -183,6 +193,49 @@ function StreamingContent() {
         subtitle="Run live video into your scenes."
         actions={<PrimaryButton onClick={() => setShowProvision(!showProvision)}><PlusIcon size={16} /> Provision Server</PrimaryButton>}
       />
+
+      {quota && !quota.unlimited && (
+        <div className="mb-6 rounded-lg border border-gray-800 bg-gray-900 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-white">Streaming allowance this period</span>
+              {!quota.streamingAllowed ? (
+                <Badge tone="warning">Plan add-on required</Badge>
+              ) : quota.pctUsed >= 100 ? (
+                <Badge tone="danger">Limit reached</Badge>
+              ) : quota.pctUsed >= 80 ? (
+                <Badge tone="warning">{quota.pctUsed}% used</Badge>
+              ) : (
+                <Badge tone="info">{quota.pctUsed}% used</Badge>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400">
+              <span>
+                {quota.usedMinutes.toLocaleString('en-US')} / {(quota.limitMinutes ?? 0).toLocaleString('en-US')} min
+              </span>
+              <span>
+                Live capacity: {quota.liveConcurrent}/{quota.maxConcurrent} slots active
+              </span>
+            </div>
+          </div>
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-800">
+            <div
+              className={`h-full rounded-full transition-all ${quota.pctUsed >= 95 ? 'bg-red-500' : quota.pctUsed >= 80 ? 'bg-yellow-500' : 'bg-blue-500'}`}
+              style={{ width: `${Math.min(100, quota.pctUsed)}%` }}
+            />
+          </div>
+          {(!quota.streamingAllowed || quota.pctUsed >= 80) && (
+            <p className="mt-2 text-xs text-gray-300">
+              {!quota.streamingAllowed
+                ? 'Add Streaming to your plan to go live on Virvi servers.'
+                : quota.pctUsed >= 100
+                  ? 'You have used your streaming minutes for this billing period.'
+                  : `You have ${(quota.remainingMinutes ?? 0).toLocaleString('en-US')} minutes left this billing period.`}{' '}
+              <Link href="/settings" className="text-blue-300 underline">Manage plan in Settings</Link>
+            </p>
+          )}
+        </div>
+      )}
 
       {showProvision && (
         <form onSubmit={handleProvision} className="mb-6 space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
