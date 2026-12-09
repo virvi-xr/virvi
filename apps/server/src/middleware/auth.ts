@@ -53,8 +53,8 @@ export interface AuthUser {
   avatarName?: string
   /** On a Decentraland scene pass: the name the visitor signed in with. */
   displayName?: string
-  /** How an account session signed in (LIV-11): wallet, email (password) or oauth; absent on older tokens. */
-  am?: 'wallet' | 'email' | 'oauth' | 'unknown'
+  /** How an account session signed in (LIV-11): wallet, email (password), oauth, passkey, or unknown; absent on older tokens. */
+  am?: 'wallet' | 'email' | 'oauth' | 'passkey' | 'unknown'
 }
 
 declare module 'fastify' {
@@ -65,7 +65,7 @@ declare module 'fastify' {
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
-    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'; pairingId?: string; worldId?: string; deviceId?: string; avatarKey?: string; avatarName?: string; am?: 'wallet' | 'email' | 'oauth' | 'unknown' }
+    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'; pairingId?: string; worldId?: string; deviceId?: string; avatarKey?: string; avatarName?: string; am?: 'wallet' | 'email' | 'oauth' | 'passkey' | 'unknown' }
     user: AuthUser
   }
 }

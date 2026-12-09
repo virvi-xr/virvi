@@ -1,4 +1,5 @@
 import { createVerifier } from 'fast-jwt'
+import type { SignInMethod } from '@virvixr/shared'
 import { isSuspended } from './suspensions.js'
 import { config } from '../config.js'
 
@@ -25,7 +26,7 @@ export interface SessionClaims {
   /** On a Decentraland scene pass: the name the visitor signed in with (raffle entries copy it, LIV-55). */
   displayName?: string
   /** How an account session signed in (LIV-11 reissue provenance); absent on older tokens. */
-  am?: 'wallet' | 'email' | 'oauth' | 'unknown'
+  am?: SignInMethod
 }
 
 const verifier = createVerifier({ key: config.jwtSecret, algorithms: ['HS256'] })

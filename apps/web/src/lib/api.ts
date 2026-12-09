@@ -2084,5 +2084,39 @@ function useRealApi() {
         method: 'DELETE',
         userAction: true,
       }),
+    // Account Passkeys & passwordless migration (LIV-293)
+    getPasskeys: () =>
+      apiFetch<{
+        passkeys: Array<{ id: string; label: string; deviceType: 'singleDevice' | 'multiDevice'; backedUp: boolean; transports: string[]; lastUsedAt: string | null; createdAt: string }>
+        hasPassword: boolean
+        canRemovePassword: boolean
+      }>('/api/auth/passkeys'),
+    startAddPasskey: () =>
+      apiFetch<{ challengeId: string; options: any }>('/api/auth/passkeys/add/options', {
+        method: 'POST',
+        userAction: true,
+      }),
+    finishAddPasskey: (body: { challengeId: string; response: unknown; label?: string }) =>
+      apiFetch<{ passkey: { id: string; label: string; deviceType: 'singleDevice' | 'multiDevice'; backedUp: boolean; transports: string[]; lastUsedAt: string | null; createdAt: string } }>('/api/auth/passkeys/add/verify', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    renamePasskey: (id: string, label: string) =>
+      apiFetch<{ passkey: { id: string; label: string; deviceType: 'singleDevice' | 'multiDevice'; backedUp: boolean; transports: string[]; lastUsedAt: string | null; createdAt: string } }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify({ label }),
+      }),
+    deletePasskey: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        userAction: true,
+      }),
+    removePassword: () =>
+      apiFetch<{ ok: boolean; hasPassword: boolean }>('/api/auth/password', {
+        method: 'DELETE',
+        userAction: true,
+      }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

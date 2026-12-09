@@ -1,5 +1,6 @@
 'use client'
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
+import { browserSupportsWebAuthn, startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { API_URL } from './config'
 import { readSession, readTrialSession, type ScenePass } from './session'
 import { deviceId, noteMovedHeadsets, renewedTrialBearer, randomState, stashTrialHandover, trialBearerStale, trialEndedOutcome, type TrialEntry } from './trial'
@@ -24,10 +25,12 @@ interface AuthState {
   token: string | null
   loading: boolean
   scenePass: ScenePass | null
-  /** Sign in / create an account / sign in with a wallet. From a trial the trial bearer goes along, so the trial's designs move into the account; `fromAction` is the blocked action. Each returns the new access token. */
+  /** Sign in / create an account / sign in with a passkey or wallet. From a trial the trial bearer goes along, so the trial's designs move into the account; `fromAction` is the blocked action. Each returns the new access token. */
   login: (email: string, password: string, fromAction?: string) => Promise<string>
   /** `acceptedTerms`: the Terms version the form's box was ticked for (the account is asked on first visit otherwise) */
   register: (email: string, password: string, displayName: string, fromAction?: string, acceptedTerms?: string) => Promise<string>
+  loginWithPasskey: (email?: string, fromAction?: string) => Promise<string>
+  registerWithPasskey: (email: string, displayName: string, fromAction?: string, acceptedTerms?: string, label?: string) => Promise<string>
   loginWithWallet: (fromAction?: string) => Promise<string>
   /** Starts a trial session (a signed-out visitor trying Virvi); `entry` is the page it started from. */
   startTrial: (turnstileToken: string, entry?: TrialEntry) => Promise<void>
@@ -54,6 +57,11 @@ const AuthContext = createContext<AuthState | null>(null)
 
 export interface Eip1193Provider {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
+}
+
+/** Whether this browser supports WebAuthn passkeys. */
+export function browserSupportsPasskeys(): boolean {
+  return typeof window !== 'undefined' && browserSupportsWebAuthn()
 }
 
 /** The browser wallet (MetaMask, Rabby, Coinbase Wallet…) if one is injected. */
@@ -198,6 +206,60 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return adopt(await res.json(), carried)
   }
 
+  const loginWithPasskey = async (email?: string, fromAction?: string) => {
+    const { res: optRes } = await post('/api/auth/passkey/login/options', email?.trim() ? { email: email.trim() } : {})
+    if (!optRes.ok) throw new Error(await errorMessage(optRes, 'Could not start passkey sign-in'))
+    const { challengeId, options } = await optRes.json()
+    let assertion
+    try {
+      assertion = await startAuthentication({ optionsJSON: options })
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError') throw new Error('Passkey sign-in was cancelled.')
+      throw new Error(err?.message || 'Passkey sign-in failed.')
+    }
+    const { res, carried } = await post('/api/auth/passkey/login/verify', {
+      challengeId,
+      response: assertion,
+      ...(fromAction ? { fromAction } : {}),
+    })
+    if (!res.ok) throw new Error(await errorMessage(res, 'Passkey sign-in failed'))
+    return adopt(await res.json(), carried)
+  }
+
+  const registerWithPasskey = async (
+    email: string,
+    displayName: string,
+    fromAction?: string,
+    acceptedTerms?: string,
+    label?: string,
+  ) => {
+    let locale: string | null = null
+    try { locale = localStorage.getItem('virvi.locale') } catch {}
+    const { res: optRes } = await post('/api/auth/passkey/register/options', {
+      email,
+      displayName,
+      ...(acceptedTerms ? { acceptTerms: acceptedTerms } : {}),
+      ...(locale ? { locale } : {}),
+    })
+    if (!optRes.ok) throw new Error(await errorMessage(optRes, 'Could not start passkey setup'))
+    const { challengeId, options } = await optRes.json()
+    let attestation
+    try {
+      attestation = await startRegistration({ optionsJSON: options })
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError') throw new Error('Passkey creation was cancelled.')
+      throw new Error(err?.message || 'Could not create passkey on this device.')
+    }
+    const { res, carried } = await post('/api/auth/passkey/register/verify', {
+      challengeId,
+      response: attestation,
+      ...(label ? { label } : {}),
+      ...(fromAction ? { fromAction } : {}),
+    })
+    if (!res.ok) throw new Error(await errorMessage(res, 'Passkey registration failed'))
+    return adopt(await res.json(), carried)
+  }
+
   const loginWithWallet = async (fromAction?: string) => {
     const proof = await signWalletChallenge()
     const { res, carried } = await post('/api/auth/wallet/verify', { ...proof, ...(fromAction ? { fromAction } : {}) })
@@ -284,7 +346,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, scenePass, login, register, loginWithWallet, startTrial, oauthUrl, logout, signOut, renew, updateUser, swapToStoredAccount }}>
+    <AuthContext.Provider value={{ user, token, loading, scenePass, login, register, loginWithPasskey, registerWithPasskey, loginWithWallet, startTrial, oauthUrl, logout, signOut, renew, updateUser, swapToStoredAccount }}>
       {children}
     </AuthContext.Provider>
   )

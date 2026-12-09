@@ -5154,3 +5154,40 @@ export const resoniteWorlds = pgTable('resonite_worlds', {
 }, (t) => ({
   sceneIdx: index('resonite_worlds_scene_idx').on(t.sceneId),
 }))
+
+/** Account WebAuthn passkeys for passkey-first login and signup (LIV-293). */
+export const userPasskeys = pgTable('user_passkeys', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  credentialId: text('credential_id').notNull(),
+  publicKey: text('public_key').notNull(),
+  counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+  transports: jsonb('transports').$type<string[]>().notNull().default([]),
+  deviceType: text('device_type').$type<'singleDevice' | 'multiDevice'>().notNull().default('multiDevice'),
+  backedUp: boolean('backed_up').notNull().default(false),
+  label: text('label').notNull().default('Passkey'),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  credentialUq: uniqueIndex('user_passkeys_credential_id_uq').on(t.credentialId),
+  userIdx: index('user_passkeys_user_idx').on(t.userId, t.revokedAt),
+}))
+
+/** Short-lived single-use WebAuthn challenges for account passkey signup, login, and enrollment (LIV-293). */
+export const passkeyAuthChallenges = pgTable('passkey_auth_challenges', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  kind: text('kind').$type<'register' | 'login' | 'add'>().notNull(),
+  challenge: text('challenge').notNull(),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  pendingEmail: text('pending_email'),
+  pendingDisplayName: text('pending_display_name'),
+  pendingLocale: text('pending_locale'),
+  pendingTermsVersion: text('pending_terms_version'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  challengeUq: uniqueIndex('passkey_auth_challenges_challenge_uq').on(t.challenge),
+  expiresIdx: index('passkey_auth_challenges_expires_idx').on(t.expiresAt),
+}))

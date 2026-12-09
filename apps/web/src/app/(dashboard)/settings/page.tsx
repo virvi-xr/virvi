@@ -8,6 +8,7 @@ import { DeleteVisitorData } from './DeleteVisitorData'
 import { AutomaticBackups } from './AutomaticBackups'
 import { ImportExport } from './ImportExport'
 import { NotificationSettings } from './NotificationSettings'
+import { PasskeysCard } from '@/components/settings/PasskeysCard'
 import { AssistantActivity } from './AssistantActivity'
 import { memberLabel, type OrgMember, type OrgSummary } from '@/lib/orgs'
 import { deleteAccountRequest, DELETE_WORD } from '@/lib/account-delete'
@@ -399,6 +400,9 @@ export default function SettingsPage() {
           <AssistantActivity />
           <MoveBeats />
           <RaffleEntries />
+
+          {/* Passkeys (LIV-293) */}
+          <PasskeysCard />
 
           {/* Change Password */}
           <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">

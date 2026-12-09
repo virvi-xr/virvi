@@ -6,7 +6,7 @@ import {
   users, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
-  uploadTokens, platformCallbacks, analyticsScenes, locationSetups, apiKeys, hyperfyWorlds, hyperfyPairings, resoniteWorlds, arSpaces, arFloors, arMarkers, arAdjustments, roomScans, roomSets, arDevices,
+  uploadTokens, platformCallbacks, analyticsScenes, locationSetups, apiKeys, hyperfyWorlds, hyperfyPairings, resoniteWorlds, userPasskeys, arSpaces, arFloors, arMarkers, arAdjustments, roomScans, roomSets, arDevices,
   dclWorldDestinations, adSpaceSettings, adSpaceApprovals, sceneImports, sceneRemovals,
   studioDesigns, studioPieces, studioRevisions, studioJobs, studioMessages, studioRenders, studioUsageDays,
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
@@ -103,6 +103,7 @@ async function fixtures() {
   await createSetup(location.id, scene.id)
   const [world] = await db.insert(hyperfyWorlds).values({ sceneId: scene.id, ownerId: b.id, name: 'B world', keyHash: 'b-world-hash', keyPrefix: 'virviw_b' }).returning()
   const [resoniteWorld] = await db.insert(resoniteWorlds).values({ sceneId: scene.id, ownerId: b.id, name: 'B Resonite', keyHash: 'b-res-hash', keyPrefix: 'virvi_res_b' }).returning()
+  const [bPasskey] = await db.insert(userPasskeys).values({ userId: b.id, credentialId: 'b-passkey-cred-id', publicKey: 'b-passkey-pub', label: 'B MacBook' }).returning()
   const [pairing] = await db.insert(hyperfyPairings).values({
     worldId: world.id, userId: b.id, secretHash: 'b-secret-hash', status: 'claimed', codeExpiresAt: new Date(Date.now() + H), expiresAt: new Date(Date.now() + H),
   }).returning()
@@ -382,7 +383,7 @@ async function fixtures() {
   }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
-    asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, resoniteWorld, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
+    asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, resoniteWorld, bPasskey, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
     conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot,
   }
 }
@@ -926,6 +927,9 @@ const CASES: Case[] = [
   { route: 'PATCH /api/resonite/worlds/:id', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}`, body: () => ({ name: 'pwned' }) },
   { route: 'POST /api/resonite/worlds/:id/rotate-key', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}/rotate-key` },
   { route: 'DELETE /api/resonite/worlds/:id', url: (f) => `/api/resonite/worlds/${f.resoniteWorld.id}` },
+  // Account passkeys (LIV-293): scoped strictly to eq(userPasskeys.userId, request.user.id)
+  { route: 'PATCH /api/auth/passkeys/:id', url: (f) => `/api/auth/passkeys/${f.bPasskey.id}`, body: () => ({ label: 'pwned' }) },
+  { route: 'DELETE /api/auth/passkeys/:id', url: (f) => `/api/auth/passkeys/${f.bPasskey.id}` },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -1008,7 +1012,7 @@ const TABLES = [
   users, sceneCodeVersions, mediaCaptions, communityStreams, eventFeeds, eventExternalLinks, events, scenes, scenePresets, scenePresetSchedules, screenShowings, sceneElements, sceneElementInstances, sceneCollaborators, sceneRoles, sceneLibrary,
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
-  uploadTokens, platformCallbacks, analyticsScenes, locationSetups, hyperfyWorlds, hyperfyPairings, resoniteWorlds, arSpaces, arFloors, arMarkers, arAdjustments, arDevices, roomScans, roomSets,
+  uploadTokens, platformCallbacks, analyticsScenes, locationSetups, hyperfyWorlds, hyperfyPairings, resoniteWorlds, userPasskeys, arSpaces, arFloors, arMarkers, arAdjustments, arDevices, roomScans, roomSets,
   dclWorldDestinations, sceneImports, sceneRemovals,
   studioDesigns, studioPieces, studioRevisions, studioJobs, studioMessages, studioRenders, studioUsageDays,
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
