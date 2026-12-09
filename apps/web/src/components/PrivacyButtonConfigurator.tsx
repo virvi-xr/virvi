@@ -2,7 +2,6 @@
 
 import {
   PRIVACY_BUTTON_ANCHORS,
-  PRIVACY_BUTTON_ANCHOR_LABELS,
   PRIVACY_BUTTON_PCT_LIMIT,
   PRIVACY_BUTTON_PX_LIMIT_X,
   PRIVACY_BUTTON_PX_LIMIT_Y,
@@ -11,6 +10,18 @@ import {
   type PrivacyButtonConfig,
   type PrivacyButtonOffsetUnit,
 } from '@virvixr/shared'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
+
+const ANCHOR_KEYS: Record<PrivacyButtonAnchor, MessageKey> = {
+  column: 'sceneEd.privAnchor.column',
+  'top-left': 'sceneEd.privAnchor.top-left',
+  'top-center': 'sceneEd.privAnchor.top-center',
+  'top-right': 'sceneEd.privAnchor.top-right',
+  'bottom-left': 'sceneEd.privAnchor.bottom-left',
+  'bottom-center': 'sceneEd.privAnchor.bottom-center',
+  'bottom-right': 'sceneEd.privAnchor.bottom-right',
+}
 
 interface Props {
   idPrefix: string
@@ -40,6 +51,7 @@ function previewStyle(cfg: PrivacyButtonConfig): React.CSSProperties {
 }
 
 export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled }: Props) {
+  const { t } = useI18n()
   const maxX = value.unit === '%' ? PRIVACY_BUTTON_PCT_LIMIT : PRIVACY_BUTTON_PX_LIMIT_X
   const maxY = value.unit === '%' ? PRIVACY_BUTTON_PCT_LIMIT : PRIVACY_BUTTON_PX_LIMIT_Y
 
@@ -78,10 +90,9 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
           className="mt-0.5 rounded border-gray-600 bg-gray-950"
         />
         <span>
-          <strong className="font-medium text-white">Show the in-scene &ldquo;Privacy&rdquo; button</strong>
+          <strong className="font-medium text-white">{t('sceneEd.privShowLabel')}</strong>
           <span className="mt-0.5 block text-xs text-gray-400">
-            After a visitor accepts or declines analytics, shows a small &ldquo;Privacy&rdquo; button so they can reopen
-            their choice anytime. Turn off to keep the HUD clean once they&apos;ve decided.
+            {t('sceneEd.privShowDesc')}
           </span>
         </span>
       </label>
@@ -91,7 +102,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
           <div className="space-y-4">
             {/* Pre-selected anchors */}
             <div>
-              <p className="text-xs font-medium text-gray-300">Position in scene</p>
+              <p className="text-xs font-medium text-gray-300">{t('sceneEd.privPositionLabel')}</p>
               <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {PRIVACY_BUTTON_ANCHORS.map((anchor: PrivacyButtonAnchor) => {
                   const selected = value.position === anchor
@@ -110,7 +121,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
                           : 'border-gray-800 bg-gray-950/70 text-gray-300 hover:border-gray-700 hover:text-white'
                       }`}
                     >
-                      {PRIVACY_BUTTON_ANCHOR_LABELS[anchor]}
+                      {t(ANCHOR_KEYS[anchor])}
                     </button>
                   )
                 })}
@@ -121,7 +132,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label htmlFor={`${idPrefix}-unit`} className="block text-xs font-medium text-gray-300">
-                  Offset unit
+                  {t('sceneEd.privOffsetUnit')}
                 </label>
                 <select
                   id={`${idPrefix}-unit`}
@@ -130,13 +141,13 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
                   onChange={(e) => handleUnitChange(e.target.value as PrivacyButtonOffsetUnit)}
                   className="mt-1 w-full rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1.5 text-xs text-white"
                 >
-                  <option value="px">Pixels (px)</option>
-                  <option value="%">Percentage (%)</option>
+                  <option value="px">{t('sceneEd.privUnitPx')}</option>
+                  <option value="%">{t('sceneEd.privUnitPct')}</option>
                 </select>
               </div>
               <div>
                 <label htmlFor={`${idPrefix}-offset-x`} className="block text-xs font-medium text-gray-300">
-                  Horizontal offset ({value.unit})
+                  {t('sceneEd.privOffsetX', { unit: value.unit })}
                 </label>
                 <input
                   id={`${idPrefix}-offset-x`}
@@ -152,7 +163,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
               </div>
               <div>
                 <label htmlFor={`${idPrefix}-offset-y`} className="block text-xs font-medium text-gray-300">
-                  Vertical offset ({value.unit})
+                  {t('sceneEd.privOffsetY', { unit: value.unit })}
                 </label>
                 <input
                   id={`${idPrefix}-offset-y`}
@@ -169,7 +180,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-gray-400">
               <span>
-                Positive X moves right · Positive Y moves down (relative to 1920×1080 scene HUD).
+                {t('sceneEd.privOffsetHint')}
               </span>
               {(value.offsetX !== 0 || value.offsetY !== 0) && (
                 <button
@@ -178,7 +189,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
                   onClick={() => onChange({ ...value, offsetX: 0, offsetY: 0 })}
                   className="text-blue-300 underline underline-offset-2 hover:text-white"
                 >
-                  Reset offset
+                  {t('sceneEd.privResetOffset')}
                 </button>
               )}
             </div>
@@ -186,7 +197,7 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
 
           {/* Mini 16:9 viewport preview */}
           <div>
-            <p className="text-xs font-medium text-gray-300">Screen preview (16:9)</p>
+            <p className="text-xs font-medium text-gray-300">{t('sceneEd.privPreviewLabel')}</p>
             <div
               aria-hidden="true"
               className="relative mt-2 aspect-video w-full overflow-hidden rounded-lg border border-gray-800 bg-gray-950"
@@ -196,18 +207,18 @@ export function PrivacyButtonConfigurator({ idPrefix, value, onChange, disabled 
               <div className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-dashed border-gray-800/60" />
               <div
                 className="pointer-events-none absolute right-[0.6%] bottom-[14.8%] h-[34%] w-[17%] rounded border border-dashed border-gray-700/60 bg-gray-900/40"
-                title="Virvi card column"
+                title={t('sceneEd.privCardColumnTitle')}
               />
               {/* Privacy chip preview */}
               <span
                 style={previewStyle(value)}
                 className="absolute rounded border border-gray-700 bg-gray-900/95 px-1.5 py-0.5 text-[9px] font-medium text-gray-200 shadow"
               >
-                Privacy
+                {t('sceneEd.privChipLabel')}
               </span>
             </div>
             <p className="mt-1.5 text-[11px] text-gray-500">
-              Dashed box marks the Virvi card column (BEATs, giveaways &amp; raffles).
+              {t('sceneEd.privPreviewHint')}
             </p>
           </div>
         </div>

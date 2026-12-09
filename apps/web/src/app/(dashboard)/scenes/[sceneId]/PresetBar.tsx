@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import type { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { copyName, PRESET_NAME_MAX, presetDisplayName } from '@/lib/presets'
 import { liveStatusText, viewerTimezone, type LiveStatus } from '@/lib/preset-schedules'
 
@@ -29,6 +30,7 @@ export function PresetBar({ api, sceneId, presets, activePresetId, editingId, on
   onDeleted: (id: string) => void
   onMadeLive: (id: string) => void
 }) {
+  const { t } = useI18n()
   const editing = presets.find((p) => p.id === editingId)
   const [mode, setMode] = useState<null | 'new' | 'rename' | 'delete' | 'live'>(null)
   const [name, setName] = useState('')
@@ -59,7 +61,7 @@ export function PresetBar({ api, sceneId, presets, activePresetId, editingId, on
       await work()
       setMode(null)
     } catch (e: any) {
-      setError(e?.body?.message || e?.message || 'Something went wrong')
+      setError(e?.body?.message || e?.message || t('sceneEd.somethingWrong'))
     } finally {
       setBusy(false)
     }
@@ -68,7 +70,7 @@ export function PresetBar({ api, sceneId, presets, activePresetId, editingId, on
   const open = (m: typeof mode) => {
     setError('')
     setMode(m)
-    if (m === 'new') { setCopy(true); setName(editing ? copyName(editing.name, names) : 'New preset') }
+    if (m === 'new') { setCopy(true); setName(editing ? copyName(editing.name, names) : t('sceneEd.presetNew')) }
     if (m === 'rename' && editing) setName(editing.name)
   }
 
@@ -98,25 +100,25 @@ export function PresetBar({ api, sceneId, presets, activePresetId, editingId, on
   return (
     <div className="mb-4 rounded-lg border border-gray-800 bg-gray-900 px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor="preset-select" className="text-xs font-medium uppercase tracking-wider text-gray-500">Preset</label>
+        <label htmlFor="preset-select" className="text-xs font-medium uppercase tracking-wider text-gray-500">{t('sceneEd.presetLabel')}</label>
         <select id="preset-select" value={editingId ?? ''} onChange={(e) => { setMode(null); setError(''); onSelect(e.target.value) }}
           className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1 text-sm text-white">
           {presets.map((p) => (
-            <option key={p.id} value={p.id}>{presetDisplayName(p.name)}{p.id === activePresetId ? ' (live)' : ''}</option>
+            <option key={p.id} value={p.id}>{presetDisplayName(p.name)}{p.id === activePresetId ? t('sceneEd.presetLiveSuffix') : ''}</option>
           ))}
         </select>
         {editing && (isLive
-          ? <span className="inline-flex items-center gap-1.5 text-xs text-green-400"><span className="h-1.5 w-1.5 rounded-full bg-green-400" />Live: visitors see this preset</span>
-          : <span className="text-xs text-amber-300">Editing a preset that isn&apos;t live. Visitors see {presetDisplayName(presets.find((p) => p.id === activePresetId)?.name ?? 'nothing')}.</span>)}
+          ? <span className="inline-flex items-center gap-1.5 text-xs text-green-400"><span className="h-1.5 w-1.5 rounded-full bg-green-400" />{t('sceneEd.presetLiveHint')}</span>
+          : <span className="text-xs text-amber-300">{t('sceneEd.presetNotLiveHint', { name: presetDisplayName(presets.find((p) => p.id === activePresetId)?.name ?? t('sceneEd.presetNothing')) })}</span>)}
         <span className="ml-auto flex flex-wrap gap-2">
-          {editing && !isLive && <button type="button" className="rounded-md bg-green-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-green-600 disabled:opacity-50" disabled={busy} onClick={() => open('live')}>Make live</button>}
-          <button type="button" className={BTN} disabled={busy} onClick={() => open('new')}>New preset</button>
-          {editing && <button type="button" className={BTN} disabled={busy} onClick={() => open('rename')}>Rename</button>}
+          {editing && !isLive && <button type="button" className="rounded-md bg-green-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-green-600 disabled:opacity-50" disabled={busy} onClick={() => open('live')}>{t('sceneEd.presetMakeLive')}</button>}
+          <button type="button" className={BTN} disabled={busy} onClick={() => open('new')}>{t('sceneEd.presetNew')}</button>
+          {editing && <button type="button" className={BTN} disabled={busy} onClick={() => open('rename')}>{t('sceneEd.presetRename')}</button>}
           {editing && <button type="button" className={BTN} disabled={busy} onClick={() => run(async () => {
             const { preset } = await api.createPreset(sceneId, { name: copyName(editing.name, names), fromPresetId: editing.id })
             onCreated(preset.id)
-          })}>Duplicate</button>}
-          {editing && <button type="button" className={`${BTN} hover:border-red-500 hover:text-red-300`} disabled={busy} onClick={() => open('delete')}>Delete</button>}
+          })}>{t('sceneEd.presetDuplicate')}</button>}
+          {editing && <button type="button" className={`${BTN} hover:border-red-500 hover:text-red-300`} disabled={busy} onClick={() => open('delete')}>{t('sceneEd.presetDelete')}</button>}
         </span>
       </div>
 
@@ -129,39 +131,39 @@ export function PresetBar({ api, sceneId, presets, activePresetId, editingId, on
 
       {mode === 'new' && (
         <form className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800 pt-3" onSubmit={(e) => { e.preventDefault(); if (nameOk) void create() }}>
-          <input aria-label="New preset name" className={INPUT} value={name} maxLength={PRESET_NAME_MAX} onChange={(e) => setName(e.target.value)} autoFocus />
+          <input aria-label={t('sceneEd.presetNewNameAria')} className={INPUT} value={name} maxLength={PRESET_NAME_MAX} onChange={(e) => setName(e.target.value)} autoFocus />
           {editing && (
             <span className="flex gap-3 text-sm text-gray-300">
-              <label className="flex items-center gap-1.5"><input type="radio" checked={copy} onChange={() => { setCopy(true); setName(copyName(editing.name, names)) }} />Copy of {presetDisplayName(editing.name)}</label>
-              <label className="flex items-center gap-1.5"><input type="radio" checked={!copy} onChange={() => { setCopy(false); setName('New preset') }} />Blank</label>
+              <label className="flex items-center gap-1.5"><input type="radio" checked={copy} onChange={() => { setCopy(true); setName(copyName(editing.name, names)) }} />{t('sceneEd.presetCopyOf', { name: presetDisplayName(editing.name) })}</label>
+              <label className="flex items-center gap-1.5"><input type="radio" checked={!copy} onChange={() => { setCopy(false); setName(t('sceneEd.presetNew')) }} />{t('sceneEd.presetBlank')}</label>
             </span>
           )}
-          <button type="submit" className="rounded-md bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50" disabled={busy || !nameOk}>Create</button>
-          <button type="button" className="text-sm text-gray-400 hover:text-white" onClick={() => setMode(null)}>Cancel</button>
+          <button type="submit" className="rounded-md bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50" disabled={busy || !nameOk}>{t('sceneEd.presetCreate')}</button>
+          <button type="button" className="text-sm text-gray-400 hover:text-white" onClick={() => setMode(null)}>{t('sceneEd.cancel')}</button>
         </form>
       )}
 
       {mode === 'rename' && editing && (
         <form className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800 pt-3" onSubmit={(e) => { e.preventDefault(); if (nameOk) void rename() }}>
-          <input aria-label="Preset name" className={INPUT} value={name} maxLength={PRESET_NAME_MAX} onChange={(e) => setName(e.target.value)} autoFocus />
-          <button type="submit" className="rounded-md bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50" disabled={busy || !nameOk}>Save</button>
-          <button type="button" className="text-sm text-gray-400 hover:text-white" onClick={() => setMode(null)}>Cancel</button>
+          <input aria-label={t('sceneEd.presetNameAria')} className={INPUT} value={name} maxLength={PRESET_NAME_MAX} onChange={(e) => setName(e.target.value)} autoFocus />
+          <button type="submit" className="rounded-md bg-blue-600 px-3 py-1 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50" disabled={busy || !nameOk}>{t('common.save')}</button>
+          <button type="button" className="text-sm text-gray-400 hover:text-white" onClick={() => setMode(null)}>{t('sceneEd.cancel')}</button>
         </form>
       )}
 
       {mode === 'delete' && editing && (
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
-          Delete {presetDisplayName(editing.name)} and everything in it? This can&apos;t be undone.
-          <button type="button" className="rounded-md bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50" disabled={busy} onClick={() => void remove()}>Delete</button>
-          <button type="button" className="text-gray-400 hover:text-white" onClick={() => setMode(null)}>Cancel</button>
+          {t('sceneEd.presetDeletePrompt', { name: presetDisplayName(editing.name) })}
+          <button type="button" className="rounded-md bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50" disabled={busy} onClick={() => void remove()}>{t('sceneEd.presetDelete')}</button>
+          <button type="button" className="text-gray-400 hover:text-white" onClick={() => setMode(null)}>{t('sceneEd.cancel')}</button>
         </div>
       )}
 
       {mode === 'live' && editing && (
         <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-gray-800 pt-3 text-sm text-gray-300">
-          Make {presetDisplayName(editing.name)} live? Everyone in the scene sees the change now.
-          <button type="button" className="rounded-md bg-green-700 px-3 py-1 text-sm font-medium text-white hover:bg-green-600 disabled:opacity-50" disabled={busy} onClick={() => void makeLive()}>Make live</button>
-          <button type="button" className="text-gray-400 hover:text-white" onClick={() => setMode(null)}>Cancel</button>
+          {t('sceneEd.presetMakeLivePrompt', { name: presetDisplayName(editing.name) })}
+          <button type="button" className="rounded-md bg-green-700 px-3 py-1 text-sm font-medium text-white hover:bg-green-600 disabled:opacity-50" disabled={busy} onClick={() => void makeLive()}>{t('sceneEd.presetMakeLive')}</button>
+          <button type="button" className="text-gray-400 hover:text-white" onClick={() => setMode(null)}>{t('sceneEd.cancel')}</button>
         </div>
       )}
 

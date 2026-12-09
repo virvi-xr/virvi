@@ -1,5 +1,7 @@
 'use client'
 import { LockIcon } from '@/components/icons'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { sceneTabLocked } from '@/lib/trial-scene'
 
@@ -43,6 +45,34 @@ export const SCENE_TABS: readonly SceneTabDef[] = [
   { key: 'settings', label: 'Settings', group: 'access' },
 ] as const
 
+const GROUP_KEYS: Record<SceneTabGroupId, MessageKey> = {
+  content: 'sceneEd.tabGroup.content',
+  interactive: 'sceneEd.tabGroup.interactive',
+  rewards: 'sceneEd.tabGroup.rewards',
+  publishing: 'sceneEd.tabGroup.publishing',
+  access: 'sceneEd.tabGroup.access',
+}
+
+const TAB_KEYS: Record<SceneTabKey, MessageKey> = {
+  video: 'sceneEd.tab.video',
+  image: 'sceneEd.tab.image',
+  model: 'sceneEd.tab.model',
+  sound: 'sceneEd.tab.sound',
+  widget: 'sceneEd.tab.widget',
+  open_mic: 'sceneEd.tab.open_mic',
+  moderation: 'sceneEd.tab.moderation',
+  ad_space: 'sceneEd.tab.ad_space',
+  claim_point: 'sceneEd.tab.claim_point',
+  raffles: 'sceneEd.tab.raffles',
+  ar: 'sceneEd.tab.ar',
+  performance: 'sceneEd.tab.performance',
+  code: 'sceneEd.tab.code',
+  roles: 'sceneEd.tab.roles',
+  activity: 'sceneEd.tab.activity',
+  venue: 'sceneEd.tab.venue',
+  settings: 'sceneEd.tab.settings',
+}
+
 /**
  * 2-tier grouped Space Editor navigation (IA-7 / LIV-266):
  * Organizes the scene tabs into 5 clear workflow groups while preserving every direct tab key.
@@ -64,26 +94,27 @@ export function SceneTabBar({
   trial: boolean
   onLocked: (tab: SceneTabKey, label: string) => void
 }) {
-  const visible = SCENE_TABS.filter((t) => (t.key !== 'code' || codeOpen) && (t.key !== 'venue' || venueOpen))
-  const activeGroup: SceneTabGroupId = visible.find((t) => t.key === activeTab)?.group ?? 'content'
-  const groupTabs = visible.filter((t) => t.group === activeGroup)
+  const { t } = useI18n()
+  const visible = SCENE_TABS.filter((tab) => (tab.key !== 'code' || codeOpen) && (tab.key !== 'venue' || venueOpen))
+  const activeGroup: SceneTabGroupId = visible.find((tab) => tab.key === activeTab)?.group ?? 'content'
+  const groupTabs = visible.filter((tab) => tab.group === activeGroup)
 
   const selectGroup = (groupId: SceneTabGroupId) => {
-    const members = visible.filter((t) => t.group === groupId)
-    const firstUnlocked = members.find((t) => !sceneTabLocked(t.key, trial))
+    const members = visible.filter((tab) => tab.group === groupId)
+    const firstUnlocked = members.find((tab) => !sceneTabLocked(tab.key, trial))
     if (firstUnlocked) {
       onSelect(firstUnlocked.key)
     } else if (members[0]) {
-      onLocked(members[0].key, members[0].label)
+      onLocked(members[0].key, t(TAB_KEYS[members[0].key]))
     }
   }
 
   return (
     <div className="space-y-2 border-b border-gray-800 pb-3">
       {/* Tier 1: 5 workflow sections */}
-      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Space sections" onKeyDown={rovingKeys}>
+      <div className="no-scrollbar flex items-center gap-1 overflow-x-auto" role="tablist" aria-label={t('sceneEd.tabSectionsAria')} onKeyDown={rovingKeys}>
         {SCENE_TAB_GROUPS.map((g, i) => {
-          const members = visible.filter((t) => t.group === g.id)
+          const members = visible.filter((tab) => tab.group === g.id)
           const groupCount = members.reduce((sum, m) => sum + (counts[m.key] ?? 0), 0)
           const selected = g.id === activeGroup
           return (
@@ -100,7 +131,7 @@ export function SceneTabBar({
                   : 'text-gray-400 hover:bg-white/[0.03] hover:text-gray-200'
               }`}
             >
-              {g.label}
+              {t(GROUP_KEYS[g.id])}
               {groupCount > 0 && (
                 <span className="rounded bg-gray-800 px-1.5 py-px font-mono text-[11px] text-gray-300">{groupCount}</span>
               )}
@@ -113,16 +144,17 @@ export function SceneTabBar({
       <div className="flex flex-wrap items-center gap-1.5">
         {groupTabs.map((tab) => {
           const count = counts[tab.key] ?? 0
+          const tabLabel = t(TAB_KEYS[tab.key])
           if (sceneTabLocked(tab.key, trial)) {
             return (
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => onLocked(tab.key, tab.label)}
+                onClick={() => onLocked(tab.key, tabLabel)}
                 className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-3 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-800/50 hover:text-gray-300"
               >
-                {tab.label} <LockIcon size={12} />
-                <span className="sr-only">(needs a free account)</span>
+                {tabLabel} <LockIcon size={12} />
+                <span className="sr-only">{t('nav.needsAccountSr')}</span>
               </button>
             )
           }
@@ -139,7 +171,7 @@ export function SceneTabBar({
                   : 'border-gray-800 bg-gray-900 text-gray-300 hover:border-gray-700 hover:text-white'
               }`}
             >
-              {tab.label}
+              {tabLabel}
               {count > 0 && <span className="font-mono text-[11px] opacity-80">({count})</span>}
             </button>
           )

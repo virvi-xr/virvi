@@ -3,10 +3,11 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { fileToBase64, type useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { ConfirmAction } from '@/components/ui'
 import {
-  CENTRED, SCENE_THUMBNAIL_MAX_BYTES, SCENE_THUMBNAIL_MIN, TOO_LARGE_MESSAGE, TOO_SMALL_MESSAGE,
-  cropRect, deployNote, maxZoom, outputSize, outputType, paintCrop, pickedFileError, removeConfirm, sourceTooSmall, thumbnailError, type CropPosition,
+  CENTRED, SCENE_THUMBNAIL_MAX_BYTES, SCENE_THUMBNAIL_MIN,
+  cropRect, maxZoom, outputSize, outputType, paintCrop, pickedFileError, sourceTooSmall, thumbnailError, type CropPosition,
 } from '@/lib/scene-thumbnail'
 
 const PREVIEW = { width: 480, height: 270 }
@@ -63,6 +64,7 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
   api: ReturnType<typeof useApi>
   onChange: (url: string | null, source: 'upload' | null) => void
 }) {
+  const { t } = useI18n()
   const [picked, setPicked] = useState<Picked | null>(null)
   const [pos, setPos] = useState<CropPosition>(CENTRED)
   const [busy, setBusy] = useState(false)
@@ -98,13 +100,13 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
       const img = await loadImage(objectUrl)
       if (sourceTooSmall(img.naturalWidth, img.naturalHeight)) {
         URL.revokeObjectURL(objectUrl)
-        return setError(TOO_SMALL_MESSAGE)
+        return setError(t('sceneEd.thumbErrTooSmall', { width: SCENE_THUMBNAIL_MIN.width, height: SCENE_THUMBNAIL_MIN.height }))
       }
       setPos(CENTRED)
       setPicked({ img, type: file.type, objectUrl })
     } catch {
       URL.revokeObjectURL(objectUrl)
-      setError("That image couldn't be read. Try another PNG, JPEG or WebP file.")
+      setError(t('sceneEd.thumbErrUnreadable'))
     }
   }
 
@@ -118,7 +120,9 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
       onChange(scene.thumbnailUrl ?? null, 'upload')
       setPicked(null)
     } catch (err) {
-      setError((err as Error)?.message === 'too_large' ? TOO_LARGE_MESSAGE : thumbnailError(err))
+      setError((err as Error)?.message === 'too_large'
+        ? t('sceneEd.thumbErrTooLarge', { mb: SCENE_THUMBNAIL_MAX_BYTES / (1024 * 1024) })
+        : thumbnailError(err))
     } finally {
       setBusy(false)
     }
@@ -144,40 +148,40 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
   const slackX = !!crop && w - crop.sw > 0.5
   const slackY = !!crop && h - crop.sh > 0.5
   const slider = 'w-full accent-blue-500'
+  const effectiveSource = url ? source : null
 
   return (
     <section className="rounded-lg border border-gray-800 bg-gray-900 p-5 space-y-4" aria-labelledby="scene-thumbnail-title">
       <div>
-        <h2 id="scene-thumbnail-title" className="text-base font-semibold">Thumbnail</h2>
+        <h2 id="scene-thumbnail-title" className="text-base font-semibold">{t('sceneEd.thumbTitle')}</h2>
         <p className="mt-1 text-sm text-gray-400">
-          Shown on your Scenes list and, once deployed, wherever Decentraland shows your scene (the map and Places).
-          A 16:9 PNG, JPEG or WebP of at least {SCENE_THUMBNAIL_MIN.width} × {SCENE_THUMBNAIL_MIN.height} px; you crop it to shape below.
-          {deployNote(url ? source : null)}
+          {t('sceneEd.thumbDesc', { width: SCENE_THUMBNAIL_MIN.width, height: SCENE_THUMBNAIL_MIN.height })}
+          {effectiveSource === 'import' ? t('sceneEd.thumbDeployNoteImport') : t('sceneEd.thumbDeployNoteDefault')}
         </p>
         {source === 'import' && url && (
           <p className="mt-1 text-sm text-gray-400">
-            This one is your imported scene&apos;s own, from its scene.json, and deploys with the scene as it is.
+            {t('sceneEd.thumbImportOwnNote')}
           </p>
         )}
       </div>
 
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden"
-        aria-label="Choose a thumbnail image" onChange={(e) => choose(e.target.files?.[0])} />
+        aria-label={t('sceneEd.thumbChooseAria')} onChange={(e) => choose(e.target.files?.[0])} />
 
       {picked ? (
         <div className="space-y-3">
           <canvas ref={canvasRef} width={PREVIEW.width} height={PREVIEW.height}
-            className="aspect-video w-full max-w-[480px] rounded border border-gray-700 bg-gray-950" aria-label="Cropped thumbnail preview" />
+            className="aspect-video w-full max-w-[480px] rounded border border-gray-700 bg-gray-950" aria-label={t('sceneEd.thumbPreviewAria')} />
           <div className="grid max-w-[480px] gap-2 text-xs text-gray-400">
-            <label className="grid gap-1">Zoom
+            <label className="grid gap-1">{t('sceneEd.thumbZoom')}
               <input type="range" className={slider} min={1} max={top} step={0.01} value={pos.zoom} disabled={top <= 1}
                 onChange={(e) => setPos((p) => ({ ...p, zoom: Number(e.target.value) }))} />
             </label>
-            <label className="grid gap-1">Left to right
+            <label className="grid gap-1">{t('sceneEd.thumbPanX')}
               <input type="range" className={slider} min={0} max={1} step={0.01} value={pos.x} disabled={!slackX}
                 onChange={(e) => setPos((p) => ({ ...p, x: Number(e.target.value) }))} />
             </label>
-            <label className="grid gap-1">Top to bottom
+            <label className="grid gap-1">{t('sceneEd.thumbPanY')}
               <input type="range" className={slider} min={0} max={1} step={0.01} value={pos.y} disabled={!slackY}
                 onChange={(e) => setPos((p) => ({ ...p, y: Number(e.target.value) }))} />
             </label>
@@ -185,37 +189,37 @@ export function SceneThumbnail({ sceneId, url, source = null, openPicker = false
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={save} disabled={busy}
               className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-              {busy ? 'Saving…' : 'Save thumbnail'}
+              {busy ? t('common.saving') : t('sceneEd.thumbSaveBtn')}
             </button>
             <button type="button" onClick={() => setPos(CENTRED)} disabled={busy}
-              className="rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800">Centre</button>
+              className="rounded border border-gray-700 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-800">{t('sceneEd.thumbCentreBtn')}</button>
             <button type="button" onClick={() => setPicked(null)} disabled={busy}
-              className="rounded px-3 py-1.5 text-sm text-gray-400 hover:text-gray-200">Cancel</button>
+              className="rounded px-3 py-1.5 text-sm text-gray-400 hover:text-gray-200">{t('sceneEd.cancel')}</button>
           </div>
         </div>
       ) : (
         <div className="space-y-3">
           {url ? (
-            <img src={url} alt="Scene thumbnail" className="aspect-video w-full max-w-[480px] rounded border border-gray-700 object-cover" />
+            <img src={url} alt={t('sceneEd.thumbImgAlt')} className="aspect-video w-full max-w-[480px] rounded border border-gray-700 object-cover" />
           ) : (
             <div className="flex aspect-video w-full max-w-[480px] items-center justify-center rounded border border-dashed border-gray-700 text-sm text-gray-500">
-              No thumbnail yet
+              {t('sceneEd.thumbEmpty')}
             </div>
           )}
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => fileRef.current?.click()} disabled={busy}
               className="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50">
-              {url ? 'Replace' : 'Upload thumbnail'}
+              {url ? t('sceneEd.thumbReplace') : t('sceneEd.thumbUpload')}
             </button>
             {url && (
               <ConfirmAction
-                prompt={removeConfirm(url ? source : null)}
-                confirmLabel="Remove"
+                prompt={effectiveSource === 'import' ? t('sceneEd.thumbRemoveConfirmImport') : t('sceneEd.thumbRemoveConfirmDefault')}
+                confirmLabel={t('sceneEd.thumbRemove')}
                 disabled={busy}
                 onConfirm={() => { void remove() }}
                 className="rounded border border-red-900 px-3 py-1.5 text-sm text-red-300 hover:bg-red-950 disabled:opacity-50"
               >
-                {busy ? 'Removing…' : 'Remove'}
+                {busy ? t('sceneEd.thumbRemoving') : t('sceneEd.thumbRemove')}
               </ConfirmAction>
             )}
           </div>

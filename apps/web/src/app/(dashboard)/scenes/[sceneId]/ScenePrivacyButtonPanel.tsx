@@ -4,10 +4,22 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
   DEFAULT_PRIVACY_BUTTON,
-  formatPrivacyButtonSummary,
+  type PrivacyButtonAnchor,
   type PrivacyButtonConfig,
 } from '@virvixr/shared'
 import { PrivacyButtonConfigurator } from '@/components/PrivacyButtonConfigurator'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
+
+const ANCHOR_KEYS: Record<PrivacyButtonAnchor, MessageKey> = {
+  column: 'sceneEd.privAnchor.column',
+  'top-left': 'sceneEd.privAnchor.top-left',
+  'top-center': 'sceneEd.privAnchor.top-center',
+  'top-right': 'sceneEd.privAnchor.top-right',
+  'bottom-left': 'sceneEd.privAnchor.bottom-left',
+  'bottom-center': 'sceneEd.privAnchor.bottom-center',
+  'bottom-right': 'sceneEd.privAnchor.bottom-right',
+}
 
 interface Props {
   sceneId: string
@@ -28,6 +40,7 @@ export function ScenePrivacyButtonPanel({
   updateScene,
   onSaved,
 }: Props) {
+  const { t } = useI18n()
   const effectiveDefault = accountDefault ?? DEFAULT_PRIVACY_BUTTON
   const hasOverride = sceneOverride !== null && sceneOverride !== undefined
   const [useCustom, setUseCustom] = useState(hasOverride)
@@ -35,6 +48,14 @@ export function ScenePrivacyButtonPanel({
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+
+  const formatSummary = (cfg: PrivacyButtonConfig): string => {
+    if (!cfg.visible) return t('sceneEd.privHidden')
+    const anchor = t(ANCHOR_KEYS[cfg.position])
+    if (cfg.offsetX === 0 && cfg.offsetY === 0) return anchor
+    const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}${cfg.unit}`
+    return `${anchor} (X ${fmt(cfg.offsetX)}, Y ${fmt(cfg.offsetY)})`
+  }
 
   useEffect(() => {
     const nextHas = sceneOverride !== null && sceneOverride !== undefined
@@ -54,13 +75,9 @@ export function ScenePrivacyButtonPanel({
       const nextPayload = useCustom ? draft : null
       await updateScene(sceneId, { privacyButton: nextPayload })
       onSaved(nextPayload)
-      setStatusMsg(
-        nextPayload
-          ? 'Saved custom Privacy button settings for this scene.'
-          : 'This scene now inherits your account-wide Privacy button default.',
-      )
+      setStatusMsg(nextPayload ? t('sceneEd.privSavedCustom') : t('sceneEd.privSavedDefault'))
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update scene Privacy button settings.')
+      setErrorMsg(err instanceof Error ? err.message : t('sceneEd.privErrUpdate'))
     } finally {
       setSaving(false)
     }
@@ -70,14 +87,14 @@ export function ScenePrivacyButtonPanel({
     <section className="mt-6 rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white">In-Scene Privacy Button</h2>
+          <h2 className="text-base font-semibold text-white">{t('sceneEd.privHeading')}</h2>
           <p className="mt-1 text-sm text-gray-400">
-            Control whether and where the &ldquo;Privacy&rdquo; reopen button appears inside this scene.
+            {t('sceneEd.privDesc')}
           </p>
         </div>
         <span className="rounded-full border border-gray-700 bg-gray-950 px-2.5 py-0.5 text-xs text-gray-300">
-          {hasOverride ? 'Scene override' : 'Account default'}:{' '}
-          {formatPrivacyButtonSummary(sceneOverride ?? effectiveDefault)}
+          {hasOverride ? t('sceneEd.privBadgeOverride') : t('sceneEd.privBadgeDefault')}:{' '}
+          {formatSummary(sceneOverride ?? effectiveDefault)}
         </span>
       </div>
 
@@ -96,7 +113,7 @@ export function ScenePrivacyButtonPanel({
               : 'border-gray-800 bg-gray-950 text-gray-300 hover:border-gray-700 hover:text-white'
           }`}
         >
-          Use account default
+          {t('sceneEd.privUseDefault')}
         </button>
         <button
           type="button"
@@ -112,15 +129,15 @@ export function ScenePrivacyButtonPanel({
               : 'border-gray-800 bg-gray-950 text-gray-300 hover:border-gray-700 hover:text-white'
           }`}
         >
-          Customize for this scene
+          {t('sceneEd.privCustomize')}
         </button>
       </div>
 
       {!useCustom ? (
         <p className="mt-3 text-xs text-gray-400">
-          Inheriting account default: <strong className="text-gray-200">{formatPrivacyButtonSummary(effectiveDefault)}</strong>.{' '}
+          {t('sceneEd.privInheriting')} <strong className="text-gray-200">{formatSummary(effectiveDefault)}</strong>.{' '}
           <Link href="/settings/" className="text-blue-300 underline underline-offset-2 hover:text-white">
-            Change account default in Settings
+            {t('sceneEd.privChangeSettings')}
           </Link>
         </p>
       ) : (
@@ -147,7 +164,7 @@ export function ScenePrivacyButtonPanel({
           onClick={handleSave}
           className="rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-40"
         >
-          {saving ? 'Saving…' : 'Save scene Privacy button'}
+          {saving ? t('common.saving') : t('sceneEd.privSaveBtn')}
         </button>
       </div>
     </section>
