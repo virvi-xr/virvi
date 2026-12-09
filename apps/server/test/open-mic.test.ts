@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { hyperfyPairings, hyperfyWorlds, openMicSessions, openMicSlots, sceneElements, scenes } from '../src/db/schema.js'
+import { hyperfyPairings, hyperfyWorlds, openMicSessions, openMicSlots, sceneElements, scenes, users } from '../src/db/schema.js'
 import { resetDb } from './helpers/db.js'
 import { createElement, createScene, createUser, randomWallet, testApp, tokenFor } from './helpers/factories.js'
 import { addGrant, createBooking, createVenue } from '../src/venues/service.js'
@@ -610,5 +610,62 @@ describe('LIV-288: Open Mic for Venues & Scenes', () => {
     expect(snap.serverNow).toBeTruthy()
     expect(JSON.stringify(snap)).not.toContain('om_')
     expect(JSON.stringify(snap)).not.toContain(performer.wallet!)
+  })
+
+  it('hides public Open Mic views and blocks signups when the scene is deleted or its owner is suspended', async () => {
+    const owner = await createUser({ displayName: 'Venue Host' })
+    const performer = await createUser({ displayName: 'New Artist' })
+    const { scene } = await createScene(owner, 'Soundstage')
+
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${scene.id}/open-mic/series`,
+      headers: as(owner),
+      payload: {
+        title: 'Friday Jam',
+        startsAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+        durationMinutes: 120,
+        signupOpensHoursBefore: 24,
+        frequency: 'once',
+      },
+    })
+    expect(created.statusCode).toBe(201)
+    const sessionId = created.json().sessions[0].id as string
+
+    // Active before suspension
+    expect((await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/public` })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/open-mic/active` })).json().openMic).toBeTruthy()
+
+    // Owner suspended -> public session 404, active snapshot null, signup 404
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, owner.id))
+    expect((await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/public` })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/open-mic/active` })).json().openMic).toBeNull()
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/open-mic/sessions/${sessionId}/signup`,
+          headers: as(performer),
+          payload: { stageName: 'New Artist', requestedMinutes: 10 },
+        })
+      ).statusCode,
+    ).toBe(404)
+
+    // Unsuspend owner, soft-delete scene -> still hidden and signup blocked
+    await db.update(users).set({ suspendedAt: null }).where(eq(users.id, owner.id))
+    await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+    expect((await app.inject({ method: 'GET', url: `/api/open-mic/sessions/${sessionId}/public` })).statusCode).toBe(404)
+    const deletedActive = await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}/open-mic/active` })
+    expect(deletedActive.statusCode === 404 || deletedActive.json().openMic === null).toBe(true)
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: `/api/open-mic/sessions/${sessionId}/signup`,
+          headers: as(performer),
+          payload: { stageName: 'New Artist', requestedMinutes: 10 },
+        })
+      ).statusCode,
+    ).toBe(404)
   })
 })

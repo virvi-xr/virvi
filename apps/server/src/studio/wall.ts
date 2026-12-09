@@ -124,6 +124,7 @@ async function selectWall(page: { limit: number; offset: number }, now: Date, in
     SELECT d.id, d.name, d.kind, d.owner_id, d.wall_shown_at, d.wall_hidden_at, d.wall_marketplace_url,
            n.revision_id, n.category, r.job_id, r.frames
     FROM studio_designs d
+    JOIN users u ON u.id = d.owner_id
     JOIN LATERAL (
       SELECT e.revision_id, e.category
       FROM studio_entitlements e
@@ -134,7 +135,7 @@ async function selectWall(page: { limit: number; offset: number }, now: Date, in
     ) n ON true
     JOIN studio_renders r ON r.revision_id = n.revision_id AND r.status = 'ready' AND r.frames > 0
       AND r.view_key = CASE d.kind WHEN 'scene' THEN ${wallView('scene')} WHEN 'emote' THEN ${wallView('emote')} ELSE ${wallView('wearable')} END
-    WHERE d.wall_shown_at IS NOT NULL ${includeHidden ? sql`` : sql`AND d.wall_hidden_at IS NULL`}
+    WHERE d.wall_shown_at IS NOT NULL ${includeHidden ? sql`` : sql`AND d.wall_hidden_at IS NULL AND u.suspended_at IS NULL`}
     ORDER BY d.wall_shown_at DESC, d.id
     LIMIT ${page.limit} OFFSET ${page.offset}
   `)) as unknown as Row[]

@@ -32,6 +32,7 @@ import {
   sceneElements,
   scenePresets,
   scenes,
+  users,
   venues,
 } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
@@ -421,13 +422,24 @@ function signupEligibility(
   return { open: true, reason: null }
 }
 
+/** Returns the live, non-deleted scene whose owner is not suspended, or null. */
+async function activeOpenMicScene(sceneId: string): Promise<{ id: string; name: string } | null> {
+  const [row] = await db
+    .select({ id: scenes.id, name: scenes.name })
+    .from(scenes)
+    .innerJoin(users, eq(users.id, scenes.ownerId))
+    .where(and(eq(scenes.id, sceneId), isNull(scenes.deletedAt), isNull(users.suspendedAt)))
+    .limit(1)
+  return row ?? null
+}
+
 /** Publicly shareable view of an Open Mic session & lineup (NEVER exposes stream keys, playback IDs, or private messages). */
 export async function getPublicOpenMicSession(sessionId: string, now = new Date()) {
   if (!isUuid(sessionId)) return null
   const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, sessionId)).limit(1)
   if (!session) return null
-  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, session.sceneId), columns: { id: true, name: true, deletedAt: true } })
-  if (!scene || scene.deletedAt) return null
+  const scene = await activeOpenMicScene(session.sceneId)
+  if (!scene) return null
 
   const slots = await db
     .select({
@@ -509,7 +521,9 @@ export async function signUpForOpenMic(input: {
 }, now = new Date()) {
   if (!isUuid(input.sessionId)) throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
   const [session] = await db.select().from(openMicSessions).where(eq(openMicSessions.id, input.sessionId)).limit(1)
-  if (!session) throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  if (!session || !(await activeOpenMicScene(session.sceneId))) {
+    throw new OpenMicError(404, 'session_not_found', 'Open Mic session not found')
+  }
 
   const elig = signupEligibility(session, now)
   if (!elig.open) throw new OpenMicError(400, 'signup_closed', elig.reason ?? 'Sign-ups are not open.')
@@ -1164,6 +1178,7 @@ export async function handleOpenMicStreamWebhook(streamKey: string, status: 'liv
  */
 export async function getActiveSceneOpenMic(sceneId: string, now = new Date()): Promise<PublicOpenMicSnapshot | null> {
   if (!isUuid(sceneId)) return null
+  if (!(await activeOpenMicScene(sceneId))) return null
   const rows = await db
     .select()
     .from(openMicSessions)

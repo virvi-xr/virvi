@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { getAddress } from 'ethers'
 import { db } from '../src/db/connection.js'
-import { studioDesigns, studioRenders, userAuthMethods } from '../src/db/schema.js'
+import { studioDesigns, studioRenders, userAuthMethods, users } from '../src/db/schema.js'
 import { resolveVerifiedWalletUser, linkVerifiedWallet } from '../src/auth/wallet-users.js'
 import { config } from '../src/config.js'
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
@@ -316,6 +316,20 @@ describe('studio wall of fame', () => {
       const back = await put(u, d.id, { shown: true })
       expect(back.json()).toMatchObject({ shown: true, hidden: true })
       expect((await wall()).json().entries).toEqual([])
+    })
+
+    it('hides suspended owners from the public wall while keeping them visible in admin review', async () => {
+      const admin = await createUser({ role: 'admin' })
+      const u = await createUser()
+      await shown(u, { name: 'Creator Jacket' })
+      expect((await wall()).json().entries.map((e: any) => e.name)).toEqual(['Creator Jacket'])
+
+      await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, u.id))
+      expect((await wall()).json().entries).toEqual([])
+      expect((await adminReq(admin, 'GET', A)).json().entries.map((e: any) => e.name)).toEqual(['Creator Jacket'])
+
+      await db.update(users).set({ suspendedAt: null }).where(eq(users.id, u.id))
+      expect((await wall()).json().entries.map((e: any) => e.name)).toEqual(['Creator Jacket'])
     })
   })
 })
