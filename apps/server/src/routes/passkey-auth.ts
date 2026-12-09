@@ -17,7 +17,7 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, desc, eq, gt, isNull } from 'drizzle-orm'
+import { and, desc, eq, gt, isNull, lt, or } from 'drizzle-orm'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -68,10 +68,12 @@ async function requireAccountSession(request: FastifyRequest, reply: FastifyRepl
   }
 }
 
-async function countSignInMethods(userId: string) {
+type DbExec = Pick<typeof db, 'select'>
+
+async function countSignInMethods(userId: string, exec: DbExec = db) {
   const [activePasskeys, authMethods] = await Promise.all([
-    db.select({ id: userPasskeys.id }).from(userPasskeys).where(and(eq(userPasskeys.userId, userId), isNull(userPasskeys.revokedAt))),
-    db.select({ type: userAuthMethods.type, credentialHash: userAuthMethods.credentialHash }).from(userAuthMethods).where(eq(userAuthMethods.userId, userId)),
+    exec.select({ id: userPasskeys.id }).from(userPasskeys).where(and(eq(userPasskeys.userId, userId), isNull(userPasskeys.revokedAt))),
+    exec.select({ type: userAuthMethods.type, credentialHash: userAuthMethods.credentialHash }).from(userAuthMethods).where(eq(userAuthMethods.userId, userId)),
   ])
   const hasPassword = authMethods.some((m) => m.type === 'email' && !!m.credentialHash)
   const otherMethodsCount = authMethods.filter((m) => m.type === 'oauth' || m.type === 'wallet').length
@@ -295,34 +297,17 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
     },
   )
 
-  // ── 3. Sign in with Passkey (options — discoverable or email hint) ─────
+  // ── 3. Sign in with Passkey (options — always discoverable to prevent email & credentialId enumeration) ──
   app.post<{ Body: { email?: unknown } }>(
     '/api/auth/passkey/login/options',
     { preHandler: refuseExpiredTrial(app), config: { rateLimit: CREDENTIAL_RATE_LIMIT } },
-    async (request, reply) => {
-      const rawEmail = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : ''
-      let allowCredentials: Array<{ id: string; transports?: AuthenticatorTransportFuture[] }> | undefined
-
-      if (rawEmail && BASIC_EMAIL_RE.test(rawEmail)) {
-        const [u] = await db.select({ id: users.id }).from(users).where(eq(users.email, rawEmail)).limit(1)
-        if (u) {
-          const creds = await db
-            .select({ credentialId: userPasskeys.credentialId, transports: userPasskeys.transports })
-            .from(userPasskeys)
-            .where(and(eq(userPasskeys.userId, u.id), isNull(userPasskeys.revokedAt)))
-          if (creds.length > 0) {
-            allowCredentials = creds.map((c) => ({
-              id: c.credentialId,
-              transports: (c.transports ?? []) as AuthenticatorTransportFuture[],
-            }))
-          }
-        }
-      }
-
+    async (_request, reply) => {
+      // All Virvi passkeys are enrolled as resident discoverable credentials (`residentKey: 'required'`).
+      // Never return `allowCredentials` based on an unauthenticated email lookup, which would disclose
+      // whether an account exists and expose its WebAuthn credential IDs + transports.
       const options = await generateAuthenticationOptions({
         rpID: config.proof.rpId,
         userVerification: 'preferred',
-        ...(allowCredentials ? { allowCredentials } : {}),
       })
 
       const [row] = await db
@@ -412,10 +397,18 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
       if (!user) return reply.status(401).send({ error: 'passkey_not_found' })
       if (user.suspendedAt) return reply.status(403).send(ACCOUNT_SUSPENDED)
 
-      await db
+      // Atomic counter advancement & live revocation check (prevents concurrent replay races)
+      const counterCondition = newCounter === 0
+        ? eq(userPasskeys.counter, 0)
+        : or(lt(userPasskeys.counter, newCounter), eq(userPasskeys.counter, 0))
+      const [advanced] = await db
         .update(userPasskeys)
         .set({ counter: newCounter, lastUsedAt: now })
-        .where(eq(userPasskeys.id, passkey.id))
+        .where(and(eq(userPasskeys.id, passkey.id), isNull(userPasskeys.revokedAt), counterCondition))
+        .returning({ id: userPasskeys.id })
+      if (!advanced) {
+        return reply.status(401).send({ error: 'passkey_replay_detected', message: 'Passkey counter replay detected. Sign in with another method and revoke this passkey.' })
+      }
 
       const trialId = await trialFromBearer(app, request)
       const merged = trialId && trialId !== user.id
@@ -581,50 +574,59 @@ export default async function passkeyAuthRoutes(app: FastifyInstance) {
     },
   )
 
-  // ── 9. Signed-in: revoke passkey (guards against locking out account) ──
+  // ── 9. Signed-in: revoke passkey (serialized per-user to prevent concurrent lockout TOCTOU) ──
   app.delete<{ Params: { id: string } }>(
     '/api/auth/passkeys/:id',
     { preHandler: [authenticate, requireAccountSession] },
     async (request, reply) => {
       if (!isUuid(request.params.id)) return reply.status(404).send({ error: 'not_found' })
-      const [existing] = await db
-        .select({ id: userPasskeys.id })
-        .from(userPasskeys)
-        .where(and(eq(userPasskeys.id, request.params.id), eq(userPasskeys.userId, request.user.id), isNull(userPasskeys.revokedAt)))
-        .limit(1)
-      if (!existing) return reply.status(404).send({ error: 'not_found' })
+      const outcome = await db.transaction(async (tx) => {
+        await tx.select({ id: users.id }).from(users).where(eq(users.id, request.user.id)).for('update')
+        const [existing] = await tx
+          .select({ id: userPasskeys.id })
+          .from(userPasskeys)
+          .where(and(eq(userPasskeys.id, request.params.id), eq(userPasskeys.userId, request.user.id), isNull(userPasskeys.revokedAt)))
+          .limit(1)
+        if (!existing) return 'not_found' as const
 
-      const counts = await countSignInMethods(request.user.id)
-      if (counts.totalMethods <= 1) {
+        const counts = await countSignInMethods(request.user.id, tx)
+        if (counts.totalMethods <= 1) return 'last_sign_in_method' as const
+
+        await tx
+          .update(userPasskeys)
+          .set({ revokedAt: new Date() })
+          .where(eq(userPasskeys.id, existing.id))
+        return 'ok' as const
+      })
+      if (outcome === 'not_found') return reply.status(404).send({ error: 'not_found' })
+      if (outcome === 'last_sign_in_method') {
         return reply.status(409).send({
           error: 'last_sign_in_method',
           message: 'Add another passkey or sign-in method before removing your only passkey.',
         })
       }
-
-      await db
-        .update(userPasskeys)
-        .set({ revokedAt: new Date() })
-        .where(eq(userPasskeys.id, existing.id))
       return reply.send({ ok: true })
     },
   )
 
-  // ── 10. Signed-in: remove password once another sign-in method exists ──
+  // ── 10. Signed-in: remove password once another sign-in method exists (serialized per-user) ──
   app.delete('/api/auth/password', { preHandler: [authenticate, requireAccountSession] }, async (request, reply) => {
-    const counts = await countSignInMethods(request.user.id)
-    if (!counts.hasPassword) {
-      return reply.send({ ok: true, hasPassword: false })
-    }
-    if (counts.passkeyCount === 0 && counts.otherMethodsCount === 0) {
+    const outcome = await db.transaction(async (tx) => {
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, request.user.id)).for('update')
+      const counts = await countSignInMethods(request.user.id, tx)
+      if (!counts.hasPassword) return 'already_removed' as const
+      if (counts.passkeyCount === 0 && counts.otherMethodsCount === 0) return 'passkey_required' as const
+      await tx
+        .delete(userAuthMethods)
+        .where(and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'email')))
+      return 'removed' as const
+    })
+    if (outcome === 'passkey_required') {
       return reply.status(409).send({
         error: 'passkey_required',
         message: 'Add a passkey (or another sign-in method) before removing your password.',
       })
     }
-    await db
-      .delete(userAuthMethods)
-      .where(and(eq(userAuthMethods.userId, request.user.id), eq(userAuthMethods.type, 'email')))
     return reply.send({ ok: true, hasPassword: false })
   })
 }

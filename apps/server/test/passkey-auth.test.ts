@@ -270,4 +270,51 @@ describe('LIV-293: Passkey-first WebAuthn account signup, discoverable login, re
       headers: { authorization: `Bearer ${tokenFor(stranger)}` },
     })).statusCode).toBe(404)
   })
+
+  it('prevents account & credentialId enumeration on login/options and serializes concurrent credential removals against lockout', async () => {
+    // Register user with password + 1 passkey (exactly 2 sign-in methods)
+    const pwReg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'enum-guard@virvi.dev', password: 'SuperSecretPassword123!', displayName: 'Guard User' },
+    })
+    expect(pwReg.statusCode).toBe(201)
+    const headers = { authorization: `Bearer ${pwReg.json().accessToken}` }
+
+    const auth = new TestPasskeyAuthenticator({ backupEligible: true })
+    const addOpts = (await app.inject({ method: 'POST', url: '/api/auth/passkeys/add/options', headers })).json()
+    const addRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkeys/add/verify',
+      headers,
+      payload: { challengeId: addOpts.challengeId, label: 'Primary Key', response: auth.register(addOpts.options.challenge, origin, rpId) },
+    })
+    expect(addRes.statusCode).toBe(201)
+    const passkeyId = addRes.json().passkey.id as string
+
+    // Unauthenticated login/options MUST NOT leak allowCredentials for registered vs unknown emails
+    const registeredOpts = (await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/login/options',
+      payload: { email: 'enum-guard@virvi.dev' },
+    })).json()
+    const unknownOpts = (await app.inject({
+      method: 'POST',
+      url: '/api/auth/passkey/login/options',
+      payload: { email: 'nobody-here@virvi.dev' },
+    })).json()
+    expect(registeredOpts.options.allowCredentials).toBeUndefined()
+    expect(unknownOpts.options.allowCredentials).toBeUndefined()
+
+    // Concurrent DELETE /api/auth/password + DELETE /api/auth/passkeys/:id must NOT leave 0 sign-in methods
+    const [delPw, delPk] = await Promise.all([
+      app.inject({ method: 'DELETE', url: '/api/auth/password', headers }),
+      app.inject({ method: 'DELETE', url: `/api/auth/passkeys/${passkeyId}`, headers }),
+    ])
+    const statuses = [delPw.statusCode, delPk.statusCode].sort()
+    expect(statuses).toEqual([200, 409])
+
+    const after = (await app.inject({ method: 'GET', url: '/api/auth/passkeys', headers })).json()
+    expect(after.passkeys.length + (after.hasPassword ? 1 : 0)).toBe(1)
+  })
 })
