@@ -98,6 +98,9 @@ export async function claimDevicePairing(app: FastifyInstance, code: string, sec
   }
   if (row.status !== 'approved') return 'expired'
   if (row.purpose === 'visitor') return claimVisitorPairing(app, row, now)
+  if (!row.userId) return 'expired'
+  const [builderOwner] = await db.select({ suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, row.userId)).limit(1)
+  if (!builderOwner || builderOwner.suspendedAt) return 'expired'
   const [claimed] = await db
     .update(arDevices)
     .set({ status: 'claimed', codeHash: null, expiresAt: new Date(now.getTime() + ttlOf(row.kind)) })
@@ -121,7 +124,7 @@ async function claimVisitorPairing(app: FastifyInstance, row: DeviceRow, now: Da
     .returning({ userId: arDevices.userId })
   if (!spent?.userId) return 'expired'
   const user = await db.query.users.findFirst({ where: eq(users.id, spent.userId) })
-  if (!user || user.isTrial) return 'expired'
+  if (!user || user.isTrial || user.suspendedAt) return 'expired'
   return { status: 'approved', purpose: 'visitor', deviceId: row.id, session: issueAccountSession(app, user, 'unknown') }
 }
 
@@ -141,7 +144,7 @@ async function liveDevice(deviceId: string, secret: string, now: Date): Promise<
  */
 async function approverOf(d: DeviceRow): Promise<{ user: typeof users.$inferSelect; wallet: string | null; actor: Actor } | 'trial' | null> {
   const user = await db.query.users.findFirst({ where: eq(users.id, d.userId!) })
-  if (!user) return null
+  if (!user || user.suspendedAt) return null
   if (user.isTrial) return 'trial'
   const [wallet] = await verifiedWalletsOf(user.id)
   return { user, wallet: wallet ?? null, actor: { userId: user.id, role: user.role, wallet: wallet ?? null, verified: true } }
@@ -270,8 +273,8 @@ export async function deviceForScanUpload(deviceId: string, secret: string, now 
   if (typeof device === 'string') return device
   if (device.kind !== 'personal') return 'personal_only'
   // A trial idle past its expiry is on its way out (the sweep may be removing it): its headset is done too
-  const [approver] = await db.select({ isTrial: users.isTrial, at: users.trialLastActiveAt }).from(users).where(eq(users.id, device.userId!))
-  if (!approver) return 'device_revoked'
+  const [approver] = await db.select({ isTrial: users.isTrial, at: users.trialLastActiveAt, suspendedAt: users.suspendedAt }).from(users).where(eq(users.id, device.userId!))
+  if (!approver || approver.suspendedAt) return 'device_revoked'
   if (approver.isTrial && (!approver.at || trialExpiresAt(approver.at) <= now)) return 'device_revoked'
   const [bumped] = await db
     .update(arDevices)

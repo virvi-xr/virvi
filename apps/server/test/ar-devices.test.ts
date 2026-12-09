@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { AR_PAIRING, DEFAULT_VENUE_RULES, VENUE_ROLE_SCOPES, ringCodeOf } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { accessGrants, arDevices, arFloors, arMarkers, arSpaces, bookings, sceneCollaborators, sceneRoles, venues } from '../src/db/schema.js'
+import { accessGrants, arDevices, arFloors, arMarkers, arSpaces, bookings, sceneCollaborators, sceneRoles, users, venues } from '../src/db/schema.js'
+import { deviceForScanUpload } from '../src/ar/devices.js'
 import { sceneRoleOfAccess } from '../src/ar/access.js'
 import { redactPairingCode } from '../src/app.js'
 import { config } from '../src/config.js'
@@ -420,5 +421,39 @@ describe('AR headset pairing and the AR pass', () => {
     expect(minted.statusCode).toBe(200)
     expect(minted.headers['cache-control']).toBe('no-store')
     expect(minted.headers['pragma']).toBe('no-cache')
+  })
+
+  it('blocks suspended accounts from claiming visitor/builder pairings, listing spaces/scenes, minting passes, or uploading scans', async () => {
+    const owner = await createUser({ wallet: randomWallet() })
+    const a = await sceneWithSpace(owner)
+
+    // Pre-pair a personal builder headset and pre-approve a visitor pairing before suspension
+    const deviceId = await pairAs(owner, 'personal')
+    const visitorStart = await app.inject({
+      method: 'POST',
+      url: '/api/ar/pair',
+      payload: { secretHash: sha256(SECRET), deviceName: 'Quest Visitor', purpose: 'visitor' },
+    })
+    expect(visitorStart.statusCode).toBe(200)
+    const visitorCode = visitorStart.json().code
+    expect((await app.inject({ method: 'POST', url: `/api/ar/pair/${visitorCode}/approve`, headers: as(owner), payload: {} })).statusCode).toBe(200)
+
+    const builderStart = await start()
+    const builderCode = builderStart.json().code
+    expect((await approve(builderCode, owner, 'personal')).statusCode).toBe(200)
+
+    // Suspend the account
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, owner.id))
+
+    // Pending visitor & builder claims are refused (no fresh account session or deviceId)
+    expect((await claim(visitorCode)).statusCode).toBe(404)
+    expect((await claim(builderCode)).statusCode).toBe(404)
+
+    // Already-paired device cannot list spaces/scenes, mint passes, or upload scans
+    expect((await app.inject({ method: 'POST', url: `/api/ar/devices/${deviceId}/spaces`, payload: { secret: SECRET } })).statusCode).toBe(401)
+    expect((await app.inject({ method: 'POST', url: `/api/ar/devices/${deviceId}/scenes`, payload: { secret: SECRET } })).statusCode).toBe(401)
+    expect((await mint(deviceId, a.space.id)).statusCode).toBe(401)
+    expect((await mintScene(deviceId, { secret: SECRET, sceneId: a.scene.id })).statusCode).toBe(401)
+    expect(await deviceForScanUpload(deviceId, SECRET)).toBe('device_revoked')
   })
 })

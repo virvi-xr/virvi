@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { HYPERFY_PAIRING, normalizePairingCode, DEFAULT_VENUE_RULES } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { hyperfyPairings, hyperfyWorlds, venues, bookings, accessGrants } from '../src/db/schema.js'
+import { hyperfyPairings, hyperfyWorlds, users, venues, bookings, accessGrants } from '../src/db/schema.js'
 import { createWorldKey } from '../src/hyperfy/worlds.js'
 import { actorFromClaims } from '../src/auth/actor.js'
 import { verifySessionToken } from '../src/auth/tokens.js'
@@ -236,5 +236,21 @@ describe('Hyperfy pairings and passes', () => {
     const dump = JSON.stringify(row)
     expect(dump).not.toContain(code)
     expect(dump).not.toContain(SECRET)
+  })
+
+  it('refuses claiming or renewing Hyperfy passes once the account is suspended', async () => {
+    const s = await seed()
+    const { code: c1 } = await pair(s)
+    await approvePairing(c1, actor(s.owner))
+    const claimed = await claimPairing(c1, SECRET, app)
+    if (claimed.status !== 'approved') throw new Error('expected approved')
+
+    const { code: c2 } = await pair(s)
+    await approvePairing(c2, actor(s.owner))
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, s.owner.id))
+
+    expect(await renewPairing(claimed.pairingId, SECRET, app)).toBe('revoked')
+    expect(await claimPairing(c2, SECRET, app)).toEqual({ status: 'expired' })
   })
 })

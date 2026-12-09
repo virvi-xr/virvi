@@ -99,7 +99,7 @@ export async function approvePairing(code: string, actor: Actor, now = new Date(
 
 async function mintPass(app: FastifyInstance, p: PairingRow, sceneId: string) {
   const user = await db.query.users.findFirst({ where: eq(users.id, p.userId!) })
-  if (!user) return null
+  if (!user || user.suspendedAt) return null
   const [wallet] = await verifiedWalletsOf(user.id)
   return { user, ...issueHyperfyPass(app, user, wallet ?? null, { id: p.id, worldId: p.worldId, sceneId }) }
 }
