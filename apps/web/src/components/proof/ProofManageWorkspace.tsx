@@ -37,6 +37,7 @@ import {
 import type { AllowedPqAlgorithm, ProofSecurityLevel, VirviProofArtifact } from '@virvixr/proof-verify'
 import ProfileBannerAvatar from '@/components/proof/ProfileBannerAvatar'
 import SecurityPolicyPanel from '@/components/proof/SecurityPolicyPanel'
+import WelcomeDropCard from '@/components/proof/WelcomeDropCard'
 
 export default function ProofManageWorkspace({ embedded = false }: { embedded?: boolean }) {
   const { t } = useI18n()
@@ -714,6 +715,7 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
 
         {!authLoading && user && token && !user.trial && (
           <>
+            <WelcomeDropCard refreshSignal={identities.reduce((acc, i) => acc + (i.bindings?.length ?? 0), identities.length)} />
             {error && (
               <div
                 role="alert"

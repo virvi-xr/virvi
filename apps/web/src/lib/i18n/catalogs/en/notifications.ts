@@ -65,6 +65,7 @@ export const NOTIFICATIONS_EN_MESSAGES = {
   'notif.contract.onChain': ' on {chain}',
   'notif.contract.payment': '{name} received {amount}{chain}{share}',
   'notif.contract.distributed': '{name} auto-distributed {amount}{chain} to beneficiaries',
+  'notif.proofWelcomeDropPaid': 'Your {amount} MANA Virvi Proof Welcome Drop reached {wallet} on Polygon — view on Polygonscan',
   'notif.fallback': 'New notification',
 
   // Studio notifications

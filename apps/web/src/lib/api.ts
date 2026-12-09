@@ -2152,5 +2152,101 @@ function useRealApi() {
         method: 'DELETE',
         userAction: true,
       }),
+    // Virvi Proof Welcome Drop (LIV-294)
+    getProofWelcomeDropStatus: () =>
+      apiFetch<{
+        enabled: boolean
+        chain?: 'polygon' | 'polygon-amoy'
+        contractAddress?: string
+        explorerBaseUrl?: string
+        amountMana?: number
+        maxClaims?: number
+        slotsClaimed?: number
+        slotsRemaining?: number
+        paused?: boolean
+        olderWalletEnabled?: boolean
+        excluded?: boolean
+        identifierCollision?: boolean
+        entry?: {
+          id: string
+          status: 'queued' | 'sent' | 'paid' | 'failed' | 'blocked'
+          walletAddress: string
+          qualifyingKind: 'github' | 'discord' | 'domain' | 'older_wallet'
+          txHash: string | null
+          explorerUrl: string | null
+          paidAt: string | null
+          createdAt: string
+        } | null
+        checklist?: {
+          hasVerifiedWallet: boolean
+          walletAddress: string | null
+          hasSecondProof: boolean
+          github: { linked: boolean; qualified: boolean; tooNew: boolean; retryPending: boolean }
+          discord: { linked: boolean; qualified: boolean; tooNew: boolean }
+          domain: { linked: boolean; qualified: boolean; privateSuffixRejected: boolean }
+        } | null
+      }>('/api/proof/welcome-drop'),
+    getAdminProofWelcomeDrop: () =>
+      apiFetch<{
+        configured: boolean
+        enabled: boolean
+        enabledFlag: boolean
+        chain: 'polygon' | 'polygon-amoy'
+        contractAddress: string | null
+        explorerBaseUrl: string
+        amountMana: number
+        maxClaims: number
+        olderWalletEnabled: boolean
+        counts: {
+          queued: number
+          sent: number
+          paid: number
+          failed: number
+          blocked: number
+          activeSlots: number
+          slotsRemaining: number
+        }
+        contract: {
+          claimsPaid: number
+          claimsLeft: number
+          maxClaims: number
+          paused: boolean
+          signer: string
+          configuredSignerMatches: boolean
+        } | null
+        contractRpcError: string | null
+        gasTank: {
+          configured: boolean
+          address: string | null
+          balanceWei: string | null
+          minWei: string
+          low: boolean
+        }
+        entries: Array<{
+          id: string
+          userId: string
+          userEmail: string | null
+          userDisplayName: string | null
+          walletAddress: string
+          qualifyingKind: 'github' | 'discord' | 'domain' | 'older_wallet'
+          qualifyingIdentifier: string
+          status: 'queued' | 'sent' | 'paid' | 'failed' | 'blocked'
+          txHash: string | null
+          explorerUrl: string | null
+          attempts: number
+          lastError: string | null
+          blockedReason: string | null
+          blockedAt: string | null
+          paidAt: string | null
+          createdAt: string
+          identifiers: Array<{ kind: string; identifier: string; displayLabel: string | null }>
+        }>
+      }>('/api/admin/proof/welcome-drop'),
+    blockAdminProofWelcomeDropEntry: (id: string, reason?: string) =>
+      apiFetch<{ entry: { id: string; status: string } }>(`/api/admin/proof/welcome-drop/${encodeURIComponent(id)}/block`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ reason: reason?.trim() || undefined }),
+      }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

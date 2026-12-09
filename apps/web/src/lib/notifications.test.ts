@@ -185,6 +185,35 @@ describe('Virvi Proof security alerts & unknown notification kinds (LIV-272)', (
     })
   })
 
+  it('renders proof_welcome_drop_paid with Polygonscan link in English and Spanish (LIV-294)', async () => {
+    const { loadLocaleCatalog } = await import('./i18n/messages')
+    await loadLocaleCatalog('es')
+    const txHash = '0x' + 'ab'.repeat(32)
+    const explorerUrl = `https://polygonscan.com/tx/${txHash}`
+    const item = {
+      ...base,
+      kind: 'proof_welcome_drop_paid',
+      data: {
+        amountMana: 100,
+        walletAddress: '0x1000000000000000000000000000000000000001',
+        txHash,
+        explorerUrl,
+      },
+    }
+    expect(notificationText(item, 'en')).toEqual({
+      text: 'Your 100 MANA Virvi Proof Welcome Drop reached 0x1000…0001 on Polygon — view on Polygonscan',
+      href: explorerUrl,
+    })
+    expect(notificationText(item, 'es')).toEqual({
+      text: 'Tu Welcome Drop de Virvi Proof de 100 MANA llegó a 0x1000…0001 en Polygon — ver en Polygonscan',
+      href: explorerUrl,
+    })
+    // Rejects non-polygonscan URLs cleanly
+    expect(
+      notificationText({ ...item, data: { ...item.data, explorerUrl: 'https://evil.example/tx/123' } }, 'en').href,
+    ).toBe('/identity')
+  })
+
   it('never falls back to "a design" for unknown non-studio notification kinds', () => {
     expect(notificationText({ ...base, kind: 'future_feature_notice', data: {} })).toEqual({
       text: 'New notification',

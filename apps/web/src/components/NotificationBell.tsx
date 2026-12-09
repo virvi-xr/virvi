@@ -100,6 +100,10 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
 
   const go = (href: string) => {
     setOpen(false)
+    if (/^https:\/\//.test(href)) {
+      window.open(href, '_blank', 'noopener,noreferrer')
+      return
+    }
     // A design's page is one static page for every id: load it in full, as the Studio page does
     if (href.startsWith('/studio/')) window.location.assign(`${href}/`)
     else router.push(href)

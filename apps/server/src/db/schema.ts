@@ -5226,3 +5226,62 @@ export const passkeyAuthChallenges = pgTable('passkey_auth_challenges', {
   challengeUq: uniqueIndex('passkey_auth_challenges_challenge_uq').on(t.challenge),
   expiresIdx: index('passkey_auth_challenges_expires_idx').on(t.expiresAt),
 }))
+
+/**
+ * Virvi Proof Welcome Drop entries (LIV-294): one row per qualifying account per (chain, contract).
+ * Blocked entries remain permanently recorded so neither the account nor its identifiers can ever
+ * re-qualify, while their slot returns to the 50-claim pool.
+ */
+export const proofWelcomeDropEntries = pgTable('proof_welcome_drop_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  chain: text('chain').$type<'polygon' | 'polygon-amoy'>().notNull(),
+  /** Lowercase 0x contract address so rehearsals on Amoy never consume Polygon slots. */
+  contractAddress: text('contract_address').notNull(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  identityId: uuid('identity_id').references(() => identities.id, { onDelete: 'set null' }),
+  /** Lowercase 0x Ethereum wallet address (the account's earliest-verified ethereum binding). */
+  walletAddress: text('wallet_address').notNull(),
+  /** Keyed HMAC-SHA256 bytes32 (`0x` + 64 hex) passed on-chain so userId is never revealed. */
+  accountRef: text('account_ref').notNull(),
+  qualifyingKind: text('qualifying_kind').$type<'github' | 'discord' | 'domain' | 'older_wallet'>().notNull(),
+  qualifyingIdentifier: text('qualifying_identifier').notNull(),
+  status: text('status').$type<'queued' | 'sent' | 'paid' | 'failed' | 'blocked'>().notNull().default('queued'),
+  txHash: text('tx_hash'),
+  txNonce: integer('tx_nonce'),
+  rawTx: text('raw_tx'),
+  claimDeadline: bigint('claim_deadline', { mode: 'number' }),
+  attempts: integer('attempts').notNull().default(0),
+  nextRetryAt: timestamp('next_retry_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  blockedAt: timestamp('blocked_at', { withTimezone: true }),
+  blockedByUserId: uuid('blocked_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  blockedReason: text('blocked_reason'),
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  accountUq: uniqueIndex('proof_welcome_drop_entries_account_uq').on(t.chain, t.contractAddress, t.userId),
+  walletUq: uniqueIndex('proof_welcome_drop_entries_wallet_uq').on(t.chain, t.contractAddress, t.walletAddress),
+  refUq: uniqueIndex('proof_welcome_drop_entries_ref_uq').on(t.chain, t.contractAddress, t.accountRef),
+  statusIdx: index('proof_welcome_drop_entries_status_idx').on(t.chain, t.contractAddress, t.status, t.createdAt),
+}))
+
+/**
+ * Permanently used-up external identifiers for Virvi Proof Welcome Drop (LIV-294).
+ * Unique across (chain, contractAddress, kind, identifier) so each wallet, GitHub numeric id,
+ * Discord snowflake, ICANN registrable domain, or X handle can qualify at most one account, ever.
+ */
+export const proofWelcomeDropIdentifiers = pgTable('proof_welcome_drop_identifiers', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  chain: text('chain').$type<'polygon' | 'polygon-amoy'>().notNull(),
+  contractAddress: text('contract_address').notNull(),
+  entryId: uuid('entry_id').notNull().references(() => proofWelcomeDropEntries.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'ethereum' | 'github' | 'discord' | 'domain' | 'x'>().notNull(),
+  identifier: text('identifier').notNull(),
+  displayLabel: text('display_label'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  identUq: uniqueIndex('proof_welcome_drop_identifiers_uq').on(t.chain, t.contractAddress, t.kind, t.identifier),
+  entryIdx: index('proof_welcome_drop_identifiers_entry_idx').on(t.entryId),
+}))

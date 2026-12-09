@@ -51,6 +51,7 @@ import {
   revokeOrgMemberAuthorization,
   verifyOrgStatementServerAssisted,
 } from '../proof/orgs.js'
+import { getUserWelcomeDropStatus } from '../proof/welcome-drop/service.js'
 import {
   ProofError,
   attachCompromisedBindingToBeatReissue,
@@ -1811,6 +1812,26 @@ export default async function proofRoutes(app: FastifyInstance) {
         expectedContentSha256: body.expectedContentSha256,
       })
       return reply.send(result)
+    },
+  )
+
+  // ── Virvi Proof Welcome Drop (LIV-294) ──────────────────────────────────
+
+  app.get(
+    '/welcome-drop',
+    { preHandler: [requireInteractiveAccount], config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (request, reply) => {
+      const status = await getUserWelcomeDropStatus(request.user.id)
+      return reply.send(status)
+    },
+  )
+
+  app.get(
+    '/welcome-drop/public',
+    { config: { rateLimit: PUBLIC_LOOKUP_RATE_LIMIT } },
+    async (_request, reply) => {
+      const status = await getUserWelcomeDropStatus(null)
+      return reply.send(status)
     },
   )
 }

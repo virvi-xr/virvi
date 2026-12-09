@@ -51,6 +51,7 @@ export const DASHBOARD_ADMIN_ES_MESSAGES: Record<DashboardAdminMessageKey, strin
   'admin.linkSummit': 'Summit',
   'admin.linkAppLaunch': 'Lista de lanzamiento AR',
   'admin.linkWelcomeBack': 'Bienvenida',
+  'admin.linkWelcomeDrop': 'Welcome Drop Proof',
   'admin.linkStudioFlags': 'Banderas de Studio',
   'admin.linkGiftCodes': 'Códigos de regalo',
   'admin.statUsers': 'Total de usuarios',

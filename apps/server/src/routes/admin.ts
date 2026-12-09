@@ -30,6 +30,7 @@ import { deleteMyGiveawayData, giveawaysBlockingDelete } from '../giveaways/acco
 import { handOverDesigns } from '../studio/handover.js'
 import { privacyStatusesFor } from '../auth/privacy.js'
 import { termsStatusesFor } from '../auth/terms.js'
+import { blockAdminWelcomeDropEntry, listAdminWelcomeDrop } from '../proof/welcome-drop/service.js'
 
 
 const DISALLOWED_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
@@ -431,4 +432,31 @@ export default async function adminRoutes(app: FastifyInstance) {
     if ((await softDeleteOrg(orgId, request.user.id)) === null) return reply.status(404).send({ error: 'Organization not found' })
     return reply.status(204).send()
   })
+
+  // ── Virvi Proof Welcome Drop (LIV-294) ────────────────────────────────────
+
+  app.get('/api/admin/proof/welcome-drop', async (_request, reply) => {
+    const overview = await listAdminWelcomeDrop()
+    return reply.send(overview)
+  })
+
+  app.post<{ Params: { id: string }; Body: { reason?: unknown } }>(
+    '/api/admin/proof/welcome-drop/:id/block',
+    async (request, reply) => {
+      if (!isUuid(request.params.id)) {
+        return reply.status(404).send({ error: 'not_found', message: 'Welcome drop entry not found' })
+      }
+      const rawReason = request.body?.reason
+      const reason = typeof rawReason === 'string' ? rawReason : null
+      const result = await blockAdminWelcomeDropEntry({
+        entryId: request.params.id,
+        adminUserId: request.user.id,
+        reason,
+      })
+      if (!result.ok) {
+        return reply.status(result.code === 'not_found' ? 404 : 409).send({ error: result.code, message: result.message })
+      }
+      return reply.send({ entry: result.entry })
+    },
+  )
 }

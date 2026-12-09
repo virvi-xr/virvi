@@ -190,6 +190,7 @@ export default function AdminPage() {
             <Link href="/admin/summit" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkSummit')}</Link>
             <Link href="/admin/app-launch" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkAppLaunch')}</Link>
             <Link href="/admin/welcome-back" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200 hover:border-amber-400">{t('admin.linkWelcomeBack')}</Link>
+            <Link href="/admin/welcome-drop" className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200 hover:border-emerald-400">{t('admin.linkWelcomeDrop')}</Link>
             <Link href="/admin/studio" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkStudioFlags')}</Link>
             <Link href="/admin/studio/gift-codes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('admin.linkGiftCodes')}</Link>
           </div>

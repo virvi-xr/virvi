@@ -38,6 +38,7 @@ interface NotificationEmailStrings {
   backupFailed: string
   moderationNotice: (name: string) => string
   securityAlert: string
+  proofWelcomeDropPaid: (amountMana: number) => string
   contractPayment: (name: string) => string
   eventListingChanged: (event: string) => string
   communityStream: (name: string) => string
@@ -61,6 +62,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Your scheduled Virvi account backup failed. Open Settings to check your backup connection.',
     moderationNotice: (name) => `There is an important moderation update regarding "${name}".`,
     securityAlert: 'Important Virvi Proof security alert on your account. Review your identity settings.',
+    proofWelcomeDropPaid: (amt) => `Your Virvi Proof Welcome Drop of ${amt} MANA has been sent to your verified wallet on Polygon.`,
     contractPayment: (name) => `Payment activity recorded for "${name}".`,
     eventListingChanged: (event) => `A linked external listing for "${event}" was moved or cancelled.`,
     communityStream: (name) => `Your community stream "${name}" has a review update.`,
@@ -84,6 +86,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: '定期バックアップに失敗しました。設定からバックアップ接続を確認してください。',
     moderationNotice: (name) => `「${name}」に関する重要なモデレーション通知があります。`,
     securityAlert: 'Virvi Proofの重要なセキュリティ通知があります。ID設定を確認してください。',
+    proofWelcomeDropPaid: (amt) => `Virvi Proofウェルカムドロップの${amt} MANAがPolygon上の認証済みウォレットに送金されました。`,
     contractPayment: (name) => `「${name}」で新しい支払いアクティビティが記録されました。`,
     eventListingChanged: (event) => `「${event}」にリンクされた外部イベント情報が変更または中止されました。`,
     communityStream: (name) => `コミュニティ配信「${name}」の審査結果が更新されました。`,
@@ -105,6 +108,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Tu copia de seguridad programada de Virvi falló. Revisa Configuración.',
     moderationNotice: (name) => `Hay una actualización importante de moderación sobre "${name}".`,
     securityAlert: 'Alerta de seguridad importante de Virvi Proof en tu cuenta. Revisa tu configuración de identidad.',
+    proofWelcomeDropPaid: (amt) => `Tu Welcome Drop de Virvi Proof de ${amt} MANA ya se envió a tu billetera verificada en Polygon.`,
     contractPayment: (name) => `Se registró actividad de pago para "${name}".`,
     eventListingChanged: (event) => `Un listado externo vinculado a "${event}" cambió o se canceló.`,
     communityStream: (name) => `Tu transmisión comunitaria "${name}" tiene una actualización de revisión.`,
@@ -128,6 +132,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Seu backup automático do Virvi falhou. Verifique as Configurações.',
     moderationNotice: (name) => `Há uma atualização importante de moderação sobre "${name}".`,
     securityAlert: 'Alerta de segurança importante do Virvi Proof na sua conta. Revise suas configurações de identidade.',
+    proofWelcomeDropPaid: (amt) => `Seu Welcome Drop do Virvi Proof de ${amt} MANA foi enviado para sua carteira verificada na Polygon.`,
     contractPayment: (name) => `Atividade de pagamento registrada para "${name}".`,
     eventListingChanged: (event) => `Um evento externo vinculado a "${event}" foi alterado ou cancelado.`,
     communityStream: (name) => `Sua transmissão comunitária "${name}" recebeu uma atualização de revisão.`,
@@ -151,6 +156,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: '예약된 Virvi 계정 백업에 실패했습니다. 설정에서 백업 연결을 확인하세요.',
     moderationNotice: (name) => `"${name}"에 대한 중요한 검토 알림이 있습니다.`,
     securityAlert: '계정에 중요한 Virvi Proof 보안 알림이 있습니다. 신원 설정을 확인하세요.',
+    proofWelcomeDropPaid: (amt) => `Virvi Proof 웰컴 드롭 ${amt} MANA가 Polygon의 인증된 지갑으로 전송되었습니다.`,
     contractPayment: (name) => `"${name}"에 결제 활동이 기록되었습니다.`,
     eventListingChanged: (event) => `"${event}"에 연결된 외부 일정이 변경되거나 취소되었습니다.`,
     communityStream: (name) => `커뮤니티 스트림 "${name}"의 검토 상태가 업데이트되었습니다.`,
@@ -172,6 +178,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: '你的 Virvi 定时备份失败，请打开设置检查备份连接。',
     moderationNotice: (name) => `关于“${name}”有重要审核通知。`,
     securityAlert: '你的账户有重要的 Virvi Proof 安全警报，请检查身份设置。',
+    proofWelcomeDropPaid: (amt) => `你的 Virvi Proof 迎新空投 ${amt} MANA 已发送至你在 Polygon 上已验证的钱包。`,
     contractPayment: (name) => `“${name}”记录了新的付款活动。`,
     eventListingChanged: (event) => `与“${event}”关联的外部活动列表已更改或取消。`,
     communityStream: (name) => `你的社区直播“${name}”有新的审核更新。`,
@@ -193,6 +200,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Не удалось выполнить резервное копирование аккаунта Virvi. Проверьте настройки.',
     moderationNotice: (name) => `Важное уведомление модерации по объекту «${name}».`,
     securityAlert: 'Важное оповещение безопасности Virvi Proof для вашего аккаунта. Проверьте настройки.',
+    proofWelcomeDropPaid: (amt) => `Ваш приветственный дроп Virvi Proof (${amt} MANA) отправлен на ваш подтверждённый кошелёк в сети Polygon.`,
     contractPayment: (name) => `Зафиксирована платёжная операция по контракту «${name}».`,
     eventListingChanged: (event) => `Связанное внешнее объявление события «${event}» изменено или отменено.`,
     communityStream: (name) => `Обновлён статус проверки вашего стрима «${name}».`,
@@ -214,6 +222,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Votre sauvegarde automatique Virvi a échoué. Vérifiez vos paramètres.',
     moderationNotice: (name) => `Une mise à jour importante de modération concerne « ${name} ».`,
     securityAlert: 'Alerte de sécurité importante Virvi Proof sur votre compte. Vérifiez vos paramètres d’identité.',
+    proofWelcomeDropPaid: (amt) => `Votre Welcome Drop Virvi Proof de ${amt} MANA a été envoyé vers votre portefeuille vérifié sur Polygon.`,
     contractPayment: (name) => `Activité de paiement enregistrée pour « ${name} ».`,
     eventListingChanged: (event) => `Une annonce externe liée à « ${event} » a été modifiée ou annulée.`,
     communityStream: (name) => `Votre flux communautaire « ${name} » a reçu une mise à jour de révision.`,
@@ -235,6 +244,7 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     backupFailed: 'Deine geplante Virvi-Kontosicherung ist fehlgeschlagen. Prüfe die Einstellungen.',
     moderationNotice: (name) => `Es gibt eine wichtige Moderationsmeldung zu „${name}“.`,
     securityAlert: 'Wichtige Virvi-Proof-Sicherheitsmeldung für dein Konto. Prüfe deine Identitätseinstellungen.',
+    proofWelcomeDropPaid: (amt) => `Dein Virvi-Proof-Willkommens-Drop über ${amt} MANA wurde an deine verifizierte Polygon-Wallet gesendet.`,
     contractPayment: (name) => `Zahlungsaktivität für „${name}“ wurde erfasst.`,
     eventListingChanged: (event) => `Ein verknüpfter externer Eintrag für „${event}“ wurde verschoben oder abgesagt.`,
     communityStream: (name) => `Für deinen Community-Stream „${name}“ gibt es ein Prüf-Update.`,
@@ -302,6 +312,14 @@ export function formatNotificationForEmail(
       return { locale: loc, text: s.moderationNotice(str(data.assetName ?? data.eventName, 'your content')), actionUrl: `${base}/settings` }
     case 'proof_security_alert':
       return { locale: loc, text: s.securityAlert, actionUrl: `${base}/proof` }
+    case 'proof_welcome_drop_paid': {
+      const amountMana = typeof data.amountMana === 'number' && Number.isFinite(data.amountMana) ? data.amountMana : 100
+      const explorerUrl =
+        typeof data.explorerUrl === 'string' && /^https:\/\/(?:amoy\.)?polygonscan\.com\/tx\/0x[a-fA-F0-9]{64}$/.test(data.explorerUrl)
+          ? data.explorerUrl
+          : `${base}/identity`
+      return { locale: loc, text: s.proofWelcomeDropPaid(amountMana), actionUrl: explorerUrl }
+    }
     case 'contract_payment':
     case 'contract_distributed':
       return { locale: loc, text: s.contractPayment(str(data.contractName, 'your contract')), actionUrl: `${base}/contracts` }

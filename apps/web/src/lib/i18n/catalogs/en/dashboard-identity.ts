@@ -569,6 +569,36 @@ export const DASHBOARD_IDENTITY_EN_MESSAGES = {
   'identity.repDirDesc':
     'Browse the full leaderboard, watch the 2-minute overview, or review exact rules.',
   'identity.repOpenPublicPage': 'Open Public Page →',
+
+  // Virvi Proof Welcome Drop (LIV-294)
+  'identity.welcomeDrop.badge': 'Welcome Drop',
+  'identity.welcomeDrop.title': 'Early Verifier Welcome Drop: {amount} MANA',
+  'identity.welcomeDrop.subtitle':
+    'The first {max} verified accounts automatically receive {amount} MANA on Polygon—no gas and no claim button needed.',
+  'identity.welcomeDrop.slotsLeft': '{remaining} of {max} spots left',
+  'identity.welcomeDrop.poolFull': 'All {max} spots claimed',
+  'identity.welcomeDrop.paused': 'Drop paused',
+  'identity.welcomeDrop.viewContract': 'View contract on Polygonscan ↗',
+  'identity.welcomeDrop.statusPaid': 'Paid {amount} MANA to {wallet}',
+  'identity.welcomeDrop.viewTx': 'View transaction on Polygonscan ↗',
+  'identity.welcomeDrop.statusSent': 'Payout of {amount} MANA is confirming on Polygon for {wallet}…',
+  'identity.welcomeDrop.statusQueued': 'You qualified! {amount} MANA is queued for automatic payout to {wallet}.',
+  'identity.welcomeDrop.statusFailed': 'Automatic payout encountered a temporary issue for {wallet}. Our team will retry it.',
+  'identity.welcomeDrop.statusBlocked': 'This account is not eligible for the Welcome Drop.',
+  'identity.welcomeDrop.excluded': 'Admin and excluded accounts are not eligible for the Welcome Drop.',
+  'identity.welcomeDrop.collision':
+    'One of your linked external identifiers was already used by another account’s Welcome Drop entry, so this account cannot qualify.',
+  'identity.welcomeDrop.step1': '1. Verify an Ethereum wallet (payout goes to your earliest-verified wallet)',
+  'identity.welcomeDrop.step2': '2. Verify at least one second proof:',
+  'identity.welcomeDrop.optGithub': 'GitHub account at least 90 days old',
+  'identity.welcomeDrop.optGithubTooNew': 'GitHub linked, but the account must be at least 90 days old',
+  'identity.welcomeDrop.optGithubRetry': 'GitHub linked (age check pending retry)',
+  'identity.welcomeDrop.optDiscord': 'Discord account at least 90 days old',
+  'identity.welcomeDrop.optDiscordTooNew': 'Discord linked, but the account must be at least 90 days old',
+  'identity.welcomeDrop.optDomain': 'Your own domain (DNS or website proof; free hosting subdomains like github.io or vercel.app do not count)',
+  'identity.welcomeDrop.optDomainPrivate': 'Domain linked, but free-hosting suffixes like github.io or vercel.app do not qualify',
+  'identity.welcomeDrop.optOlderWallet': 'Or an older Ethereum/Polygon wallet (outgoing tx or Decentraland NFT held ≥ 90 days ago)',
+  'identity.welcomeDrop.noteNoX': 'X accounts do not count toward the Welcome Drop. Each external identifier can qualify one account, ever.',
 } as const
 
 export type DashboardIdentityMessageKey = keyof typeof DASHBOARD_IDENTITY_EN_MESSAGES

@@ -305,6 +305,92 @@ export function giveawaysFrom(e: Record<string, string | undefined>) {
   }
 }
 
+export type ProofDropChain = 'polygon' | 'polygon-amoy'
+
+const PROOF_DROP_CHAINS: readonly ProofDropChain[] = ['polygon', 'polygon-amoy']
+
+export interface ProofDropConfig {
+  /** True only when PROOF_DROP_ENABLED=true AND PROOF_DROP_ADDRESS AND PROOF_DROP_SIGNER_KEY are all set. */
+  enabled: boolean
+  /** Whether the PROOF_DROP_ENABLED flag itself is true (useful for diagnostics when address/key aren't set yet). */
+  enabledFlag: boolean
+  chain: ProofDropChain
+  contractAddress: string | null
+  /** EIP-712 claim signer private key (0x-prefixed). NEVER the same key as GIVEAWAY_GAS_KEY. */
+  signerKey: string | null
+  /** Optional dedicated HMAC secret for accountRef derivation; defaults to signerKey when unset. */
+  accountRefSecret: string | null
+  /** Virvi user IDs explicitly excluded from qualifying (in addition to all Virvi admins). */
+  excludeUserIds: string[]
+  /** Etherscan V2 multichain API key for older-wallet route (optional; without it, other routes still work). */
+  etherscanApiKey: string | null
+  /** Display amount in whole MANA per claim (matches contract immutable amountPerClaim; default 100). */
+  amountMana: number
+  /** Maximum claims in pool (matches contract immutable maxClaims; default 50). */
+  maxClaims: number
+  /** Periodic sweep & payout interval in ms (default 60s). */
+  jobEveryMs: number
+  rpc: Record<ProofDropChain, string>
+}
+
+/**
+ * Virvi Proof Welcome Drop settings (LIV-294): 100 MANA × 50 early verified users on Polygon.
+ * Stays off until PROOF_DROP_ADDRESS, PROOF_DROP_SIGNER_KEY, and PROOF_DROP_ENABLED=true are all set.
+ * Refuses to start if any configured address, key, chain, or flag is malformed, or if PROOF_DROP_SIGNER_KEY
+ * matches GIVEAWAY_GAS_KEY (separation of signing vs gas-tank keys).
+ */
+export function proofDropFrom(e: Record<string, string | undefined>): ProofDropConfig {
+  const rawChain = (e.PROOF_DROP_CHAIN?.trim() || 'polygon') as ProofDropChain
+  if (!PROOF_DROP_CHAINS.includes(rawChain)) {
+    throw new Error(`PROOF_DROP_CHAIN must be one of: ${PROOF_DROP_CHAINS.join(', ')}`)
+  }
+  const rawEnabled = e.PROOF_DROP_ENABLED?.trim()
+  if (rawEnabled && rawEnabled !== 'true' && rawEnabled !== 'false') {
+    throw new Error(`PROOF_DROP_ENABLED must be true or false, not ${rawEnabled}`)
+  }
+  const enabledFlag = rawEnabled === 'true'
+
+  let contractAddress: string | null = null
+  const rawAddress = e.PROOF_DROP_ADDRESS?.trim()
+  if (rawAddress) {
+    try {
+      contractAddress = getAddress(rawAddress)
+    } catch {
+      throw new Error('PROOF_DROP_ADDRESS must be a valid, correctly checksummed EVM address')
+    }
+  }
+
+  const signerKey = validDeployKey(e.PROOF_DROP_SIGNER_KEY, 'PROOF_DROP_SIGNER_KEY')
+  const gasKey = validDeployKey(e.GIVEAWAY_GAS_KEY, 'GIVEAWAY_GAS_KEY')
+  if (signerKey && gasKey && signerKey.toLowerCase() === gasKey.toLowerCase()) {
+    throw new Error('PROOF_DROP_SIGNER_KEY must not be the same key as GIVEAWAY_GAS_KEY')
+  }
+
+  const excludeUserIds = Array.from(
+    new Set(
+      (e.PROOF_DROP_EXCLUDE ?? '')
+        .split(/[,\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  )
+
+  return {
+    enabled: enabledFlag && Boolean(contractAddress) && Boolean(signerKey),
+    enabledFlag,
+    chain: rawChain,
+    contractAddress,
+    signerKey,
+    accountRefSecret: e.PROOF_DROP_ACCOUNT_REF_SECRET?.trim() || null,
+    excludeUserIds,
+    etherscanApiKey: e.ETHERSCAN_API_KEY?.trim() || null,
+    amountMana: positiveInt(e.PROOF_DROP_AMOUNT_MANA, 100),
+    maxClaims: positiveInt(e.PROOF_DROP_MAX_CLAIMS, 50),
+    jobEveryMs: positiveInt(e.PROOF_DROP_JOB_EVERY_MS, 60_000),
+    rpc: rpcUrlsFrom(e) as Record<ProofDropChain, string>,
+  }
+}
+
 /**
  * BEAT (free attendance token) settings, checked once at startup (LIV-11). Off unless BEAT_ENABLED=true. A bad chain,
  * contract address, minter key or number refuses to start; no message ever includes the key.
@@ -763,6 +849,8 @@ export const config = {
   appAttest: appAttestFrom(process.env),
   // Automatic wearable giveaways (LIV-194): dark unless GIVEAWAY_WALLET_SECRET is set
   giveaways: giveawaysFrom(process.env),
+  // Virvi Proof Welcome Drop (LIV-294): dark unless PROOF_DROP_ENABLED=true, PROOF_DROP_ADDRESS & PROOF_DROP_SIGNER_KEY are set
+  proofDrop: proofDropFrom(process.env),
   // The studio scene's parcels: each copy of the scene's base parcel, "x,y", separated by ";" or spaces
   // (for example "104,60; -9,-122"). Only these get the studio pass.
   studioSceneParcels: parcelList(env('STUDIO_SCENE_PARCEL')),

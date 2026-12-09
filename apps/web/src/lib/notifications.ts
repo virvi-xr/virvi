@@ -12,7 +12,7 @@ const packageWord = (category: string) => (category === 'building' || category.s
  */
 export type NotificationItem = {
   id: string
-  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | 'event_listing_changed' | 'proof_security_alert' | 'contract_payment' | 'contract_distributed' | string
+  kind: 'studio_invite' | 'studio_prompts' | 'studio_package_ready' | 'studio_owner' | 'studio_support_note' | 'studio_help' | 'scene_update' | 'model_taken_down' | 'model_appeal' | 'beat_minted' | 'giveaway_sent' | 'community_stream' | 'event_listing_changed' | 'proof_security_alert' | 'proof_welcome_drop_paid' | 'contract_payment' | 'contract_distributed' | string
   data: Record<string, unknown>
   createdAt: string
   updatedAt: string
@@ -164,6 +164,18 @@ export function notificationText(
       return {
         text: `${headline}${handle}${detail}`,
         href: '/identity',
+      }
+    }
+    // LIV-294: Virvi Proof Welcome Drop 100 MANA payout confirmed on Polygon
+    case 'proof_welcome_drop_paid': {
+      const amount = typeof d.amountMana === 'number' && Number.isFinite(d.amountMana) ? d.amountMana : 100
+      const rawWallet = str(d.walletAddress, '')
+      const wallet = rawWallet.length >= 12 ? `${rawWallet.slice(0, 6)}…${rawWallet.slice(-4)}` : rawWallet || 'your wallet'
+      const rawUrl = typeof d.explorerUrl === 'string' ? d.explorerUrl.trim() : ''
+      const safeExplorerUrl = /^https:\/\/(?:amoy\.)?polygonscan\.com\/tx\/0x[a-fA-F0-9]{64}$/.test(rawUrl) ? rawUrl : null
+      return {
+        text: t('notif.proofWelcomeDropPaid', { amount, wallet }),
+        href: safeExplorerUrl ?? '/identity',
       }
     }
     // LIV-275: revenue-sharing contract received incoming funds or auto-distributed

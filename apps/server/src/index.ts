@@ -29,6 +29,7 @@ import { startContractJobs } from './contracts/auto-distribute.js'
 import { startBeatTrackingWatch } from './beats/tracking.js'
 import { startBackupSweep } from './backups/run.js'
 import { startGiveawayJob } from './giveaways/job.js'
+import { startProofWelcomeDropJobs } from './proof/welcome-drop/job.js'
 import { BEAT_JOB_EVERY_MS } from '@virvixr/shared'
 import { startStatusJobs } from './status/checks.js'
 import { startHudNoticeJobs } from './scenes/hud-notices.js'
@@ -164,6 +165,10 @@ async function main() {
   if (config.giveaways.enabled) {
     startGiveawayJob()
     console.log(`[virvi-server] Giveaway minting job every ${config.giveaways.jobEveryMs}ms`)
+  }
+  if (config.proofDrop.enabled) {
+    startProofWelcomeDropJobs()
+    console.log(`[virvi-server] Proof Welcome Drop job every ${config.proofDrop.jobEveryMs}ms on ${config.proofDrop.chain}`)
   }
 
   console.log(`[virvi-server] Ready at ${config.publicUrl}`)

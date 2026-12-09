@@ -49,6 +49,7 @@ export const DASHBOARD_ADMIN_EN_MESSAGES = {
   'admin.linkSummit': 'Summit',
   'admin.linkAppLaunch': 'AR launch list',
   'admin.linkWelcomeBack': 'Welcome Back',
+  'admin.linkWelcomeDrop': 'Proof Welcome Drop',
   'admin.linkStudioFlags': 'Studio flags',
   'admin.linkGiftCodes': 'Gift codes',
   'admin.statUsers': 'Total Users',

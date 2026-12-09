@@ -4,6 +4,7 @@ import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { createStorage } from '../storage/index.js'
 import { isUuid } from '../auth/scene-from.js'
 import { emitWebhook } from '../webhooks/webhooks.js'
+import { onProofBindingVerified } from './welcome-drop/service.js'
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -4370,6 +4371,11 @@ export async function completeExternalBinding(params: {
       event: formatPublicEvent(event),
       disputed: isDisputed,
     }
+  }).then((result) => {
+    if (!result.disputed) {
+      onProofBindingVerified(params.userId)
+    }
+    return result
   })
 }
 
