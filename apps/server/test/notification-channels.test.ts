@@ -147,5 +147,16 @@ describe('LIV-30: Per-channel notification preferences, email rate limits, daily
       const secondRun = await sendNotificationDigests(new Date('2026-12-09T10:00:00Z'), fakeSender)
       expect(secondRun).toEqual({ usersEmailed: 0, notificationsIncluded: 0 })
     })
+
+    it('renders streaming meter warning and exhausted emails in Spanish (LIV-299)', () => {
+      const warn = buildNotificationEmail('streaming_meter_warning', { remainingMinutes: 30 }, 'es')
+      expect(warn.locale).toBe('es')
+      expect(warn.html).toContain('quedan 30 minutos')
+      expect(warn.html).toContain('Ajustes')
+
+      const full = buildNotificationEmail('streaming_meter_exhausted', {}, 'es')
+      expect(full.locale).toBe('es')
+      expect(full.html).toContain('100% de tu cuota de transmisión')
+    })
   })
 })

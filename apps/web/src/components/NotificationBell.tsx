@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { BellIcon } from '@/components/icons'
+import { useI18n } from '@/lib/i18n/context'
 import { badgeText, inviteActionable, notificationText, type NotificationItem } from '@/lib/notifications'
 import { acceptRefusal, peopleRefusal, roleLabel } from '@/lib/studio-people'
 import { relativeTime } from '@/lib/studio'
@@ -17,6 +18,7 @@ const POLL_MS = 60_000
  * for trials and scene passes.
  */
 export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' }) {
+  const { locale, t } = useI18n()
   const api = useApi()
   const router = useRouter()
   const [count, setCount] = useState(0)
@@ -87,8 +89,8 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
     load()
     refreshCount()
     const onDown = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (!root.current?.contains(t) && !panel.current?.contains(t)) setOpen(false)
+      const target = e.target as Node
+      if (!root.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); button.current?.focus() } }
     document.addEventListener('mousedown', onDown)
@@ -104,7 +106,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
   }
 
   const openItem = (n: NotificationItem) => {
-    const { href } = notificationText(n)
+    const { href } = notificationText(n, locale)
     if (!n.readAt) {
       setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) ?? prev)
       setCount((c) => Math.max(0, c - 1))
@@ -141,6 +143,13 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
     }
   }
 
+  const localizedRole = (role: string) => {
+    if (role === 'owner') return t('notif.bell.role.owner')
+    if (role === 'editor') return t('notif.bell.role.editor')
+    if (role === 'viewer') return t('notif.bell.role.viewer')
+    return roleLabel(role)
+  }
+
   const badge = badgeText(count)
   const now = new Date()
   const unread = items?.some((n) => !n.readAt) ?? false
@@ -148,7 +157,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
   return (
     <div ref={root} className="relative">
       <button ref={button} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? panelId : undefined}
-        aria-label={badge ? `Notifications, ${count} unread` : 'Notifications'}
+        aria-label={badge ? t('notif.bell.ariaUnread', { count }) : t('notif.bell.title')}
         className="relative rounded-md p-1.5 text-gray-400 transition-colors hover:bg-white/[0.05] hover:text-white">
         <BellIcon size={20} />
         {badge && (
@@ -156,25 +165,25 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
         )}
       </button>
       {open && place && createPortal(
-        <div ref={panel} id={panelId} tabIndex={-1} role="dialog" aria-label="Notifications" style={place}
+        <div ref={panel} id={panelId} tabIndex={-1} role="dialog" aria-label={t('notif.bell.title')} style={place}
           className="panel-scroll fixed z-50 outline-none overflow-y-auto rounded-lg border border-gray-800 bg-gray-950 shadow-xl">
           <div className="flex items-center justify-between gap-3 border-b border-gray-800 px-4 py-2.5">
-            <h2 className="text-sm font-semibold text-gray-100">Notifications</h2>
-            {unread && <button type="button" onClick={markAll} className="text-xs text-gray-400 hover:text-white">Mark all read</button>}
+            <h2 className="text-sm font-semibold text-gray-100">{t('notif.bell.title')}</h2>
+            {unread && <button type="button" onClick={markAll} className="text-xs text-gray-400 hover:text-white">{t('notif.bell.markAllRead')}</button>}
           </div>
           {items === null ? (
-            <p className="px-4 py-6 text-center text-sm text-gray-500">{failed ? 'Couldn’t load your notifications.' : 'Loading…'}</p>
+            <p className="px-4 py-6 text-center text-sm text-gray-500">{failed ? t('notif.bell.loadFailed') : t('common.loading')}</p>
           ) : items.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-gray-500">Nothing new.</p>
+            <p className="px-4 py-6 text-center text-sm text-gray-500">{t('notif.bell.empty')}</p>
           ) : (
             <ul>
               {items.map((n) => {
-                const { text, href } = notificationText(n)
+                const { text, href } = notificationText(n, locale)
                 const invite = inviteActionable(n)
                 return (
                   <li key={n.id} className="border-b border-gray-900 last:border-b-0">
                     <div className="flex items-start gap-2 px-4 py-3">
-                      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-accent'}`} aria-label={n.readAt ? undefined : 'Unread'} />
+                      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.readAt ? 'bg-transparent' : 'bg-accent'}`} aria-label={n.readAt ? undefined : t('notif.bell.unreadDot')} />
                       <div className="min-w-0 flex-1">
                         {href ? (
                           <button type="button" onClick={() => openItem(n)} className={`block w-full text-left text-sm hover:text-white ${n.readAt ? 'text-gray-400' : 'text-gray-100'}`}>{text}</button>
@@ -182,14 +191,14 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
                           <p className="text-sm text-gray-500">{text}</p>
                         )}
                         <p className="mt-0.5 text-xs text-gray-500">
-                          {invite && <>As {roleLabel(String(n.data.role ?? 'viewer'))} · </>}{relativeTime(n.updatedAt, now)}
+                          {invite && <>{t('notif.bell.asRole', { role: localizedRole(String(n.data.role ?? 'viewer')) })} · </>}{relativeTime(n.updatedAt, now)}
                         </p>
                         {invite && (
                           <div className="mt-2 flex gap-2">
                             <button type="button" disabled={busy === n.id} onClick={() => answer(n, true)}
-                              className="clip-corner bg-accent px-3 py-1 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">Accept</button>
+                              className="clip-corner bg-accent px-3 py-1 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50">{t('notif.bell.accept')}</button>
                             <button type="button" disabled={busy === n.id} onClick={() => answer(n, false)}
-                              className="rounded border border-gray-700 px-3 py-1 text-xs text-gray-300 hover:text-white disabled:opacity-50">Decline</button>
+                              className="rounded border border-gray-700 px-3 py-1 text-xs text-gray-300 hover:text-white disabled:opacity-50">{t('notif.bell.decline')}</button>
                           </div>
                         )}
                         {errors[n.id] && <p className="mt-1.5 text-xs text-red-300" role="alert">{errors[n.id]}</p>}
@@ -203,7 +212,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
           {more && items && (
             <div className="border-t border-gray-800 px-4 py-2.5 text-center">
               <button type="button" disabled={loading} onClick={() => load(items[items.length - 1].updatedAt)}
-                className="text-xs text-gray-400 hover:text-white disabled:opacity-50">{loading ? 'Loading…' : 'More'}</button>
+                className="text-xs text-gray-400 hover:text-white disabled:opacity-50">{loading ? t('common.loading') : t('notif.bell.more')}</button>
             </div>
           )}
         </div>,

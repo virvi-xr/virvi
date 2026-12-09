@@ -41,6 +41,8 @@ interface NotificationEmailStrings {
   contractPayment: (name: string) => string
   eventListingChanged: (event: string) => string
   communityStream: (name: string) => string
+  streamingMeterWarning: (remainingMinutes: number) => string
+  streamingMeterExhausted: string
   fallbackBody: string
 }
 
@@ -62,6 +64,10 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Payment activity recorded for "${name}".`,
     eventListingChanged: (event) => `A linked external listing for "${event}" was moved or cancelled.`,
     communityStream: (name) => `Your community stream "${name}" has a review update.`,
+    streamingMeterWarning: (rem) =>
+      `You have used 80% of your streaming allowance for this billing period (${rem} minutes left). Add streaming hours in Settings to avoid interruptions.`,
+    streamingMeterExhausted:
+      'You have reached 100% of your streaming allowance for this billing period. Upgrade your plan or add a streaming hours pack in Settings to keep going live.',
     fallbackBody: 'You have a new update on Virvi.',
   },
   ja: {
@@ -81,6 +87,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `「${name}」で新しい支払いアクティビティが記録されました。`,
     eventListingChanged: (event) => `「${event}」にリンクされた外部イベント情報が変更または中止されました。`,
     communityStream: (name) => `コミュニティ配信「${name}」の審査結果が更新されました。`,
+    streamingMeterWarning: (rem) => `今期の配信時間枠の80%を使用しました（残り${rem}分）。中断を避けるには設定から配信時間を追加してください。`,
+    streamingMeterExhausted: '今期の配信時間枠を100%使用しました。配信を続けるには設定からプランをアップグレードするか配信時間パックを追加してください。',
     fallbackBody: 'Virviに新しい通知があります。',
   },
   es: {
@@ -100,6 +108,10 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Se registró actividad de pago para "${name}".`,
     eventListingChanged: (event) => `Un listado externo vinculado a "${event}" cambió o se canceló.`,
     communityStream: (name) => `Tu transmisión comunitaria "${name}" tiene una actualización de revisión.`,
+    streamingMeterWarning: (rem) =>
+      `Usaste el 80% de tu cuota de transmisión de este periodo de facturación (quedan ${rem} minutos). Agrega horas de transmisión en Ajustes para evitar interrupciones.`,
+    streamingMeterExhausted:
+      'Alcanzaste el 100% de tu cuota de transmisión de este periodo de facturación. Mejora tu plan o agrega un paquete de horas en Ajustes para seguir transmitiendo en vivo.',
     fallbackBody: 'Tienes una nueva notificación en Virvi.',
   },
   'pt-BR': {
@@ -119,6 +131,10 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Atividade de pagamento registrada para "${name}".`,
     eventListingChanged: (event) => `Um evento externo vinculado a "${event}" foi alterado ou cancelado.`,
     communityStream: (name) => `Sua transmissão comunitária "${name}" recebeu uma atualização de revisão.`,
+    streamingMeterWarning: (rem) =>
+      `Você usou 80% da sua cota de transmissão neste período (${rem} minutos restantes). Adicione horas nas Configurações para evitar interrupções.`,
+    streamingMeterExhausted:
+      'Você atingiu 100% da sua cota de transmissão neste período. Faça upgrade do plano ou adicione um pacote de horas nas Configurações para continuar ao vivo.',
     fallbackBody: 'Você tem uma nova atualização no Virvi.',
   },
   ko: {
@@ -138,6 +154,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `"${name}"에 결제 활동이 기록되었습니다.`,
     eventListingChanged: (event) => `"${event}"에 연결된 외부 일정이 변경되거나 취소되었습니다.`,
     communityStream: (name) => `커뮤니티 스트림 "${name}"의 검토 상태가 업데이트되었습니다.`,
+    streamingMeterWarning: (rem) => `이번 결제 주기의 스트리밍 한도를 80% 사용했습니다(남은 시간 ${rem}분). 중단을 방지하려면 설정에서 스트리밍 시간을 추가하세요.`,
+    streamingMeterExhausted: '이번 결제 주기의 스트리밍 한도를 100% 사용했습니다. 계속 방송하려면 설정에서 플랜을 업그레이드하거나 스트리밍 시간 팩을 추가하세요.',
     fallbackBody: 'Virvi에 새로운 알림이 있습니다.',
   },
   'zh-CN': {
@@ -157,6 +175,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `“${name}”记录了新的付款活动。`,
     eventListingChanged: (event) => `与“${event}”关联的外部活动列表已更改或取消。`,
     communityStream: (name) => `你的社区直播“${name}”有新的审核更新。`,
+    streamingMeterWarning: (rem) => `本账单周期的直播时长额度已使用 80%（剩余 ${rem} 分钟）。请在设置中添加直播时长以避免中断。`,
+    streamingMeterExhausted: '本账单周期的直播时长额度已用完（100%）。请在设置中升级方案或添加直播时长包以继续直播。',
     fallbackBody: '你在 Virvi 上有新通知。',
   },
   ru: {
@@ -176,6 +196,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Зафиксирована платёжная операция по контракту «${name}».`,
     eventListingChanged: (event) => `Связанное внешнее объявление события «${event}» изменено или отменено.`,
     communityStream: (name) => `Обновлён статус проверки вашего стрима «${name}».`,
+    streamingMeterWarning: (rem) => `Вы использовали 80% лимита стриминга за этот период (осталось ${rem} мин.). Добавьте часы в настройках, чтобы избежать перерывов.`,
+    streamingMeterExhausted: 'Вы достигли 100% лимита стриминга за этот период. Обновите тариф или добавьте пакет часов в настройках, чтобы продолжить трансляции.',
     fallbackBody: 'У вас новое уведомление в Virvi.',
   },
   fr: {
@@ -195,6 +217,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Activité de paiement enregistrée pour « ${name} ».`,
     eventListingChanged: (event) => `Une annonce externe liée à « ${event} » a été modifiée ou annulée.`,
     communityStream: (name) => `Votre flux communautaire « ${name} » a reçu une mise à jour de révision.`,
+    streamingMeterWarning: (rem) => `Vous avez utilisé 80 % de votre quota de streaming pour cette période (${rem} minutes restantes). Ajoutez des heures dans Paramètres pour éviter toute coupure.`,
+    streamingMeterExhausted: 'Vous avez atteint 100 % de votre quota de streaming pour cette période. Passez au forfait supérieur ou ajoutez un pack d’heures dans Paramètres pour continuer en direct.',
     fallbackBody: 'Vous avez une nouvelle notification sur Virvi.',
   },
   de: {
@@ -214,6 +238,8 @@ const STRINGS: Record<VirviLocale, NotificationEmailStrings> = {
     contractPayment: (name) => `Zahlungsaktivität für „${name}“ wurde erfasst.`,
     eventListingChanged: (event) => `Ein verknüpfter externer Eintrag für „${event}“ wurde verschoben oder abgesagt.`,
     communityStream: (name) => `Für deinen Community-Stream „${name}“ gibt es ein Prüf-Update.`,
+    streamingMeterWarning: (rem) => `Du hast 80 % deines Streaming-Kontingents für diesen Abrechnungszeitraum verbraucht (${rem} Minuten übrig). Füge in den Einstellungen Stunden hinzu, um Unterbrechungen zu vermeiden.`,
+    streamingMeterExhausted: 'Du hast 100 % deines Streaming-Kontingents für diesen Abrechnungszeitraum erreicht. Upgrade deinen Tarif oder füge ein Stundenpaket in den Einstellungen hinzu, um weiter live zu gehen.',
     fallbackBody: 'Du hast eine neue Benachrichtigung auf Virvi.',
   },
 }
@@ -287,14 +313,14 @@ export function formatNotificationForEmail(
       const rem = typeof data.remainingMinutes === 'number' ? data.remainingMinutes : 0
       return {
         locale: loc,
-        text: `You have used 80% of your streaming allowance for this billing period (${rem} minutes left). Add streaming hours in Settings to avoid interruptions.`,
+        text: s.streamingMeterWarning(rem),
         actionUrl: `${base}/settings`,
       }
     }
     case 'streaming_meter_exhausted':
       return {
         locale: loc,
-        text: 'You have reached 100% of your streaming allowance for this billing period. Upgrade your plan or add a streaming hours pack in Settings to keep going live.',
+        text: s.streamingMeterExhausted,
         actionUrl: `${base}/settings`,
       }
     default:

@@ -196,3 +196,48 @@ describe('Virvi Proof security alerts & unknown notification kinds (LIV-272)', (
     })
   })
 })
+
+describe('Spanish (es) notification rendering (LIV-299)', () => {
+  it('translates notification types, sender lists, and streaming alerts into Spanish', async () => {
+    const { loadLocaleCatalog } = await import('./i18n/messages')
+    await loadLocaleCatalog('es')
+
+    expect(senderNames(['Sam', 'Alex', 'Kai', 'Rae'], 'es')).toBe('Sam, Alex y 2 personas más')
+    expect(
+      notificationText(
+        { ...base, kind: 'scene_update', data: { sceneId: 's1', sceneName: 'Plaza', latest: '2.24.0', virviDeploys: true } },
+        'es',
+      ),
+    ).toEqual({
+      text: 'Plaza puede actualizarse a Virvi 2.24.0. Vuelve a desplegarla para actualizar.',
+      href: '/scenes/s1',
+    })
+    expect(
+      notificationText({ ...base, kind: 'streaming_meter_warning', data: { remainingMinutes: 45 } }, 'es'),
+    ).toEqual({
+      text: 'Usaste el 80% de tu cuota de transmisión de este periodo de facturación (quedan 45 minutos). Agrega horas de transmisión en Ajustes para evitar interrupciones.',
+      href: '/settings',
+    })
+    expect(
+      notificationText({ ...base, kind: 'streaming_meter_exhausted', data: {} }, 'es').text,
+    ).toContain('100% de tu cuota de transmisión')
+    expect(
+      notificationText(
+        { ...base, kind: 'studio_invite', open: true, data: { inviterName: 'Ana', designId: 'd1', designName: 'Chaqueta' } },
+        'es',
+      ),
+    ).toEqual({
+      text: 'Ana te invitó a Chaqueta',
+      href: '/studio',
+    })
+    expect(
+      notificationText(
+        { ...base, kind: 'contract_payment', data: { contractId: 'c1', contractName: 'Split', amount: '100', tokenSymbol: 'MANA', chainLabel: 'Polygon', estimatedShare: '50' } },
+        'es',
+      ),
+    ).toEqual({
+      text: 'Split recibió 100 MANA en Polygon (tu parte est.: 50 MANA)',
+      href: '/contracts?id=c1',
+    })
+  })
+})
