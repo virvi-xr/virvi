@@ -13,36 +13,39 @@ import {
   checkoutQuoteRefusal, checkoutReportsKey, checkoutTarget, checkoutTotals, countdown, formatCents, formatCredit, HELD_REPORT_COPY, lineNote, PRICE_LABEL, refusalMessage,
   type CheckoutMethod, type CheckoutResult, type CheckoutTarget, type ManaQuote, type Quote, type StudioUsage,
 } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 
 /** How often the page asks about a sent MANA transaction until Polygon confirms it. */
 const POLL_MS = 5000
-const NO_WALLET = 'Pay with MANA needs a browser wallet like MetaMask. You can pay by card.'
+
+type TranslateFn = (key: MessageKey, params?: Record<string, string | number>) => string
 
 type OrderLine = { key: string; name: string; detail: string; amountCents: number; note: string | null; struck: boolean; held: boolean }
 type Order = { lines: OrderLine[]; totalCents: number; creditCents: number; dueCents: number }
 
 /** The design's payable lines (only `categories`, when given), with the dialog's mistake reports waiving theirs. */
-function designOrder(quote: Quote, categories: string[] | null, reports: Record<string, string>): Order {
+function designOrder(quote: Quote, categories: string[] | null, reports: Record<string, string>, t: TranslateFn): Order {
   const q = categories ? { ...quote, lines: quote.lines.filter((l) => categories.includes(l.category)) } : quote
   const reported = Object.keys(reports).filter((c) => q.lines.some((l) => l.category === c))
   const lines = q.lines.map((l): OrderLine => {
     const held = reported.includes(l.category) && (q.reportsHeld ?? []).includes(l.category)
     const waived = reported.includes(l.category) && !held
-    const note = lineNote(l) ?? (waived ? 'not charged (the agent’s mistake)' : null)
+    const note = lineNote(l) ?? (waived ? t('studio.waivedMistake') : null)
     return {
-      key: l.category, name: l.pieceName, detail: `${PRICE_LABEL[l.priceKind]} · revision ${l.revisionNumber}`,
+      key: l.category, name: l.pieceName, detail: t('studio.revisionDetail', { kind: PRICE_LABEL[l.priceKind], rev: l.revisionNumber }),
       amountCents: l.amountCents, note, struck: waived || !!lineNote(l)?.startsWith('free'), held,
     }
   })
   return { lines, ...checkoutTotals(q, reported) }
 }
 
-function topupOrder(usage: StudioUsage, packs: number): Order {
+function topupOrder(usage: StudioUsage, packs: number, t: TranslateFn): Order {
   const totalCents = usage.topup.cents * packs
   const creditCents = Math.min(usage.creditCents ?? 0, totalCents)
   return {
     lines: [{
-      key: 'topup', name: `${usage.topup.prompts * packs} prompts`, detail: packs > 1 ? `${packs} packs of ${usage.topup.prompts}` : 'One pack',
+      key: 'topup', name: t('studio.promptsCount', { count: usage.topup.prompts * packs }), detail: packs > 1 ? t('studio.packsOf', { packs, perPack: usage.topup.prompts }) : t('studio.onePack'),
       amountCents: totalCents, note: null, struck: false, held: false,
     }],
     totalCents, creditCents, dueCents: totalCents - creditCents,
@@ -60,6 +63,7 @@ function readReports(designId: string): Record<string, string> {
 }
 
 export default function Checkout() {
+  const { t } = useI18n()
   const { token, user } = useAuth()
   const api = useApi()
   const apiRef = useRef(api)
@@ -133,16 +137,16 @@ export default function Checkout() {
   if (target === null) {
     return (
       <Shell>
-        <p className="text-sm text-gray-300">This checkout link isn’t complete. Go back to your design and finalize it again.</p>
-        <Link href="/studio/" className="mt-3 inline-block text-sm text-blue-300 underline">Your designs</Link>
+        <p className="text-sm text-gray-300">{t('studio.checkoutIncomplete')}</p>
+        <Link href="/studio/" className="mt-3 inline-block text-sm text-blue-300 underline">{t('studio.yourDesigns')}</Link>
       </Shell>
     )
   }
 
   const backHref = target.kind === 'design' ? `/studio/${target.designId}/` : '/studio/'
   const order = target.kind === 'design'
-    ? quote && designOrder(quote, target.categories, reports)
-    : usage && topupOrder(usage, target.packs)
+    ? quote && designOrder(quote, target.categories, reports, t)
+    : usage && topupOrder(usage, target.packs, t)
   const view = manaView(mana, now)
   const cardDisabled = cardBusy || !view.cardOpen
 
@@ -157,7 +161,7 @@ export default function Checkout() {
   if (nothingLeft || !order || order.lines.length === 0) {
     return (
       <Shell back={backHref}>
-        <p className="text-sm text-gray-300">There’s nothing left to pay for on this design.</p>
+        <p className="text-sm text-gray-300">{t('studio.nothingLeft')}</p>
       </Shell>
     )
   }
@@ -217,7 +221,7 @@ export default function Checkout() {
     const w = wallet ?? getBrowserWallet()
     if (!w) {
       dispatch({ type: 'rejected', attempt: mine })
-      setError(NO_WALLET)
+      setError(t('studio.noWallet'))
       return
     }
     let hash: string
@@ -226,7 +230,7 @@ export default function Checkout() {
     } catch (err) {
       dispatch(walletRejected(err)
         ? { type: 'rejected', attempt: mine }
-        : { type: 'walletError', attempt: mine, text: `${(err as Error)?.message || 'Your wallet didn’t send the payment.'} Get a new price to try again.` })
+        : { type: 'walletError', attempt: mine, text: t('studio.walletDidntSend', { message: (err as Error)?.message || t('studio.walletDidntSendFallback') }) })
       return
     }
     const sent = onSent(latest(), mine, q, hash)
@@ -262,7 +266,7 @@ export default function Checkout() {
   return (
     <Shell back={backHref}>
       <section aria-labelledby="order-title" className="rounded-lg border border-gray-800 bg-gray-900">
-        <h2 id="order-title" className="border-b border-gray-800 px-4 py-3 text-sm font-medium">Your order</h2>
+        <h2 id="order-title" className="border-b border-gray-800 px-4 py-3 text-sm font-medium">{t('studio.yourOrder')}</h2>
         <ul className="divide-y divide-gray-800 px-4">
           {order.lines.map((l) => (
             <li key={l.key} className="py-3">
@@ -284,12 +288,12 @@ export default function Checkout() {
         <dl className="space-y-1 border-t border-gray-800 px-4 py-3 text-sm">
           {order.creditCents > 0 && (
             <>
-              <div className="flex justify-between text-gray-400"><dt>Total</dt><dd>{formatCents(order.totalCents)}</dd></div>
-              <div className="flex justify-between text-emerald-300"><dt>Virvi credit</dt><dd>−{formatCredit(order.creditCents)}</dd></div>
+              <div className="flex justify-between text-gray-400"><dt>{t('studio.total')}</dt><dd>{formatCents(order.totalCents)}</dd></div>
+              <div className="flex justify-between text-emerald-300"><dt>{t('studio.virviCredit')}</dt><dd>−{formatCredit(order.creditCents)}</dd></div>
             </>
           )}
           <div className="flex items-baseline justify-between pt-1">
-            <dt className="text-gray-400">Due</dt>
+            <dt className="text-gray-400">{t('studio.due')}</dt>
             <dd className="text-xl font-semibold text-white">{formatCents(due)} <span className="text-sm font-normal text-gray-500">USD</span></dd>
           </div>
         </dl>
@@ -299,25 +303,25 @@ export default function Checkout() {
 
       {due === 0 ? (
         <div className="mt-4">
-          <PrimaryButton type="button" disabled={cardDisabled} onClick={payCard}>{cardBusy ? 'Finalizing…' : 'Finalize'}</PrimaryButton>
-          <p className="mt-2 text-xs text-gray-500">Nothing to pay: your credit, gifts or reports cover it.</p>
+          <PrimaryButton type="button" disabled={cardDisabled} onClick={payCard}>{cardBusy ? t('studio.finalizing') : t('studio.finalize')}</PrimaryButton>
+          <p className="mt-2 text-xs text-gray-500">{t('studio.nothingToPayNote')}</p>
         </div>
       ) : (
         <div className={`mt-4 grid gap-4 ${manaOn ? 'sm:grid-cols-2' : ''}`}>
           <section aria-labelledby="card-title" className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-            <h2 id="card-title" className="text-sm font-medium">Pay by card</h2>
-            <p className="mt-1 text-xs text-gray-500">Secure checkout with Stripe.</p>
+            <h2 id="card-title" className="text-sm font-medium">{t('studio.payByCard')}</h2>
+            <p className="mt-1 text-xs text-gray-500">{t('studio.stripeSub')}</p>
             <PrimaryButton type="button" className="mt-3" disabled={cardDisabled} onClick={payCard}>
-              {cardBusy ? 'Opening Stripe…' : `Pay ${formatCents(due)} by card`}
+              {cardBusy ? t('studio.openingStripe') : t('studio.payAmountByCard', { amount: formatCents(due) })}
             </PrimaryButton>
           </section>
           {manaOn && (
             <section aria-labelledby="mana-title" className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-              <h2 id="mana-title" className="text-sm font-medium">Pay with MANA</h2>
-              <p className="mt-1 text-xs text-gray-500">On Polygon, at today’s MANA price, from any wallet.</p>
+              <h2 id="mana-title" className="text-sm font-medium">{t('studio.payWithMana')}</h2>
+              <p className="mt-1 text-xs text-gray-500">{t('studio.manaSub')}</p>
               {wallet
                 ? <ManaPanel mana={mana} now={now} disabled={cardBusy} onPay={payMana} />
-                : <p className="mt-3 text-sm text-gray-300">{NO_WALLET}</p>}
+                : <p className="mt-3 text-sm text-gray-300">{t('studio.noWallet')}</p>}
             </section>
           )}
         </div>
@@ -327,6 +331,7 @@ export default function Checkout() {
 }
 
 function ManaPanel({ mana, now, disabled, onPay }: { mana: ManaState; now: Date; disabled: boolean; onPay: () => void }) {
+  const { t } = useI18n()
   const v = manaView(mana, now)
   const q = v.quote
   const hash = 'hash' in mana ? mana.hash : null
@@ -337,7 +342,11 @@ function ManaPanel({ mana, now, disabled, onPay }: { mana: ManaState; now: Date;
           <p className="mt-3 text-2xl font-semibold text-white">{formatMana(q.amountWei)}</p>
           {mana.step !== 'confirming' && (
             <p className="mt-1 text-xs text-gray-500">
-              {formatCents(q.usdCents)} at ${q.usdPerMana.toFixed(4)} per MANA · {v.expired ? 'price expired' : `price held for ${countdown(q.expiresAt, now)}`}
+              {t('studio.manaRateLine', {
+                usd: formatCents(q.usdCents),
+                rate: q.usdPerMana.toFixed(4),
+                status: v.expired ? t('studio.manaPriceExpired') : t('studio.manaPriceHeld', { time: countdown(q.expiresAt, now) }),
+              })}
             </p>
           )}
         </>
@@ -345,13 +354,13 @@ function ManaPanel({ mana, now, disabled, onPay }: { mana: ManaState; now: Date;
       {v.message && (
         <p className={`mt-2 ${v.tone === 'alert' ? 'text-amber-300' : 'text-gray-300'}`} role={v.tone ?? undefined}>{v.message}</p>
       )}
-      {mana.step === 'confirming' && <p className="mt-1 text-xs text-gray-500">This takes a minute or two. You can keep this page open.</p>}
+      {mana.step === 'confirming' && <p className="mt-1 text-xs text-gray-500">{t('studio.manaConfirmingNote')}</p>}
       {hash && (
-        <p className="mt-2 text-xs text-gray-500">Transaction: <a className="break-all text-blue-300 underline" href={`https://polygonscan.com/tx/${hash}`} target="_blank" rel="noreferrer">{hash}</a></p>
+        <p className="mt-2 text-xs text-gray-500">{t('studio.transactionLabel')} <a className="break-all text-blue-300 underline" href={`https://polygonscan.com/tx/${hash}`} target="_blank" rel="noreferrer">{hash}</a></p>
       )}
       {(v.action || mana.step === 'quoting') && (
         <PrimaryButton type="button" className="mt-3" disabled={disabled || mana.step === 'quoting'} onClick={onPay}>
-          {mana.step === 'quoting' ? 'Getting the MANA price…' : v.action === 'requote' ? 'Get a new price' : 'Pay with MANA'}
+          {mana.step === 'quoting' ? t('studio.gettingManaPrice') : v.action === 'requote' ? t('studio.getNewPrice') : t('studio.payWithMana')}
         </PrimaryButton>
       )}
     </div>
@@ -360,10 +369,11 @@ function ManaPanel({ mana, now, disabled, onPay }: { mana: ManaState; now: Date;
 
 /** `back`: the design this checkout pays for (or the studio, for prompts), linked under the title. */
 function Shell({ back, children }: { back?: string; children: React.ReactNode }) {
+  const { t } = useI18n()
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader crumbs={['Workspace', { label: 'Design Studio', href: '/studio/' }, 'Checkout']} title="Checkout"
-        subtitle={back && back !== '/studio/' ? <Link href={back} className="text-blue-300 underline">Back to your design</Link> : undefined} />
+      <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('studio.navAria'), href: '/studio/' }, t('studio.checkoutCrumb')]} title={t('studio.checkoutCrumb')}
+        subtitle={back && back !== '/studio/' ? <Link href={back} className="text-blue-300 underline">{t('studio.checkoutBack')}</Link> : undefined} />
       {children}
     </div>
   )

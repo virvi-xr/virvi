@@ -1,9 +1,11 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { agentLabel, otherAgents } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 
 /** The selected agent, with the others behind "Change agent": most people stay on the preselected, cheapest one. */
 export function AgentPicker({ value, onChange, disabled, name }: { value: string; onChange: (id: string) => void; disabled?: boolean; name: string }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -19,10 +21,10 @@ export function AgentPicker({ value, onChange, disabled, name }: { value: string
   const menuId = `${name}-menu`
   return (
     <div ref={ref} className="relative inline-flex items-center gap-3 text-sm">
-      <span className="rounded-md border border-gray-800 px-3 py-1.5 text-white" aria-label="Agent">{agentLabel(value)}</span>
+      <span className="rounded-md border border-gray-800 px-3 py-1.5 text-white" aria-label={t('studio.agentAria')}>{agentLabel(value)}</span>
       <button type="button" onClick={() => setOpen(!open)} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-controls={menuId}
         className="text-gray-400 hover:text-white disabled:cursor-not-allowed disabled:text-gray-600">
-        Change agent
+        {t('studio.changeAgent')}
       </button>
       {open && (
         <div id={menuId} role="menu" className="absolute left-0 top-full z-20 mt-1 min-w-44 rounded-md border border-gray-800 bg-gray-900 py-1 shadow-lg shadow-black/40">

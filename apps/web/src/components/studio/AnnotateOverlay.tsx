@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { PrimaryButton } from '@/components/ui'
 import { refusalMessage } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import {
   ANNOTATE_COLORS,
   DEFAULT_ANNOTATE_COLOR,
@@ -164,6 +166,7 @@ export function useAnnotateSession({ active, designId, frameUrl, context, onChan
 
 /** Transparent drawing layer that mounts directly over any Design Studio render stage (`relative` container). */
 export function AnnotateCanvas({ session }: { session: AnnotateSession }) {
+  const { t } = useI18n()
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -255,7 +258,7 @@ export function AnnotateCanvas({ session }: { session: AnnotateSession }) {
     : undefined
 
   return (
-    <div ref={wrapRef} className="absolute inset-0 z-20 select-none" aria-label="Annotation overlay">
+    <div ref={wrapRef} className="absolute inset-0 z-20 select-none" aria-label={t('studio.annotateOverlayAria')}>
       <canvas
         ref={canvasRef}
         onPointerDown={onPointerDown}
@@ -266,7 +269,7 @@ export function AnnotateCanvas({ session }: { session: AnnotateSession }) {
       />
       {session.strokes.length === 0 && !session.draft && !session.pendingText && (
         <span className="pointer-events-none absolute left-2.5 top-2.5 rounded bg-black/75 px-2.5 py-1 text-xs text-gray-200 ring-1 ring-white/10">
-          {session.tool === 'text' ? 'Click anywhere on the render to place a label' : 'Draw directly on this frame to mark what should change'}
+          {session.tool === 'text' ? t('studio.annotateHintText') : t('studio.annotateHintDraw')}
         </span>
       )}
       {session.pendingText && (
@@ -283,12 +286,12 @@ export function AnnotateCanvas({ session }: { session: AnnotateSession }) {
             maxLength={MAX_LABEL_LENGTH}
             onChange={(e) => session.setPendingText((cur) => (cur ? { ...cur, value: e.target.value } : null))}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); session.cancelText() } }}
-            placeholder="Add label…"
-            aria-label="Annotation label"
+            placeholder={t('studio.annotateLabelPlaceholder')}
+            aria-label={t('studio.annotateLabelAria')}
             className="w-40 rounded bg-gray-900 px-2 py-1 text-xs text-white placeholder-gray-500 outline-none focus:ring-1 focus:ring-blue-400"
           />
           <button type="submit" className="rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-500">
-            Add
+            {t('studio.annotateAdd')}
           </button>
         </form>
       )}
@@ -296,34 +299,35 @@ export function AnnotateCanvas({ session }: { session: AnnotateSession }) {
   )
 }
 
-const TOOLS: { id: AnnotateTool; label: string }[] = [
-  { id: 'pen', label: 'Pen' },
-  { id: 'arrow', label: 'Arrow' },
-  { id: 'ellipse', label: 'Circle' },
-  { id: 'text', label: 'Label' },
+const TOOLS: { id: AnnotateTool; labelKey: MessageKey }[] = [
+  { id: 'pen', labelKey: 'studio.annotateToolPen' },
+  { id: 'arrow', labelKey: 'studio.annotateToolArrow' },
+  { id: 'ellipse', labelKey: 'studio.annotateToolEllipse' },
+  { id: 'text', labelKey: 'studio.annotateToolText' },
 ]
 
 /** Compact annotation toolbar rendered in the stage footer while annotating. */
 export function AnnotateToolbar({ session, onCancel }: { session: AnnotateSession; onCancel: () => void }) {
+  const { t } = useI18n()
   return (
-    <div className="space-y-2 rounded-md border border-blue-500/30 bg-blue-500/[0.06] p-2.5" role="region" aria-label="Annotation tools">
+    <div className="space-y-2 rounded-md border border-blue-500/30 bg-blue-500/[0.06] p-2.5" role="region" aria-label={t('studio.annotateToolsAria')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Drawing tool">
-          {TOOLS.map((t) => (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('studio.annotateDrawingToolAria')}>
+          {TOOLS.map((tool) => (
             <button
-              key={t.id}
+              key={tool.id}
               type="button"
-              aria-pressed={session.tool === t.id}
-              onClick={() => session.setTool(t.id)}
+              aria-pressed={session.tool === tool.id}
+              onClick={() => session.setTool(tool.id)}
               className={`rounded px-2.5 py-1 text-xs font-medium ${
-                session.tool === t.id ? 'bg-blue-500/25 text-white ring-1 ring-blue-400/50' : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                session.tool === tool.id ? 'bg-blue-500/25 text-white ring-1 ring-blue-400/50' : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
               }`}
             >
-              {t.label}
+              {t(tool.labelKey)}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1.5" role="group" aria-label="Annotation color">
+        <div className="flex items-center gap-1.5" role="group" aria-label={t('studio.annotateColorAria')}>
           {ANNOTATE_COLORS.map((c) => (
             <button
               key={c.hex}
@@ -348,7 +352,7 @@ export function AnnotateToolbar({ session, onCancel }: { session: AnnotateSessio
             onClick={session.undo}
             className="rounded border border-gray-800 bg-gray-900 px-2.5 py-1 text-xs text-gray-300 hover:text-white disabled:opacity-40"
           >
-            Undo
+            {t('studio.annotateUndo')}
           </button>
           <button
             type="button"
@@ -356,7 +360,7 @@ export function AnnotateToolbar({ session, onCancel }: { session: AnnotateSessio
             onClick={session.clear}
             className="rounded border border-gray-800 bg-gray-900 px-2.5 py-1 text-xs text-gray-300 hover:text-white disabled:opacity-40"
           >
-            Clear
+            {t('studio.annotateClear')}
           </button>
         </div>
         <div className="flex items-center gap-2">
@@ -366,7 +370,7 @@ export function AnnotateToolbar({ session, onCancel }: { session: AnnotateSessio
             onClick={onCancel}
             className="rounded px-2.5 py-1 text-xs text-gray-400 hover:text-white disabled:opacity-40"
           >
-            Cancel
+            {t('studio.cancel')}
           </button>
           <PrimaryButton
             type="button"
@@ -374,7 +378,7 @@ export function AnnotateToolbar({ session, onCancel }: { session: AnnotateSessio
             onClick={session.save}
             className="!px-3 !py-1 !text-xs"
           >
-            {session.saving ? 'Attaching…' : 'Attach to prompt'}
+            {session.saving ? t('studio.annotateAttaching') : t('studio.annotateAttach')}
           </PrimaryButton>
         </div>
       </div>

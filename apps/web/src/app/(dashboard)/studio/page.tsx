@@ -14,11 +14,61 @@ import { StudioTabs } from '@/components/studio/StudioTabs'
 import { acceptRefusal, peopleRefusal, roleLabel, splitDesigns, type MyInvite, type PastPackage } from '@/lib/studio-people'
 import { saveBlob } from './[designId]/PaidRevisions'
 import {
-  DEFAULT_AGENT, agentLabel, categoryLabel, pieceLabel, choiceBody, choiceKind, designBadge, designKindLabel, designTabFor, designTabNoun, designTabTitle,
+  DEFAULT_AGENT, agentLabel, pieceLabel, choiceBody, choiceKind, designBadge, designKindLabel, designTabFor,
   filterDesigns, giftRedeemMessage, giftRedeemSuccess, refusalMessage, relativeTime, usageLine,
   type DesignChoice, type DesignTab, type Refusal, type StudioDesign, type StudioKind, type StudioUsage,
 } from '@/lib/studio'
 import { rovingKeys, rovingTabIndex } from '@/lib/roving'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
+
+const TAB_TITLE_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.titleAll',
+  wearable: 'studio.titleWearable',
+  emote: 'studio.titleEmote',
+  building: 'studio.titleBuilding',
+  decor: 'studio.titleDecor',
+}
+
+const NO_ARCHIVED_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.noArchivedAll',
+  wearable: 'studio.noArchivedWearable',
+  emote: 'studio.noArchivedEmote',
+  building: 'studio.noArchivedBuilding',
+  decor: 'studio.noArchivedDecor',
+}
+
+const EMPTY_TITLE_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.emptyTitleAll',
+  wearable: 'studio.emptyTitleWearable',
+  emote: 'studio.emptyTitleEmote',
+  building: 'studio.emptyTitleBuilding',
+  decor: 'studio.emptyTitleDecor',
+}
+
+const EMPTY_BODY_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.emptyBodyAll',
+  wearable: 'studio.emptyBodyWearable',
+  emote: 'studio.emptyBodyEmote',
+  building: 'studio.emptyBodyBuilding',
+  decor: 'studio.emptyBodyDecor',
+}
+
+const NONE_OWN_ARCHIVED_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.noneOwnArchivedAll',
+  wearable: 'studio.noneOwnArchivedWearable',
+  emote: 'studio.noneOwnArchivedEmote',
+  building: 'studio.noneOwnArchivedBuilding',
+  decor: 'studio.noneOwnArchivedDecor',
+}
+
+const NONE_OWN_KEYS: Record<DesignTab, MessageKey> = {
+  all: 'studio.noneOwnAll',
+  wearable: 'studio.noneOwnWearable',
+  emote: 'studio.noneOwnEmote',
+  building: 'studio.noneOwnBuilding',
+  decor: 'studio.noneOwnDecor',
+}
 
 // A design page is /studio/<id>: the static export has one page for every design, which the server serves for any id,
 // so these links load it in full rather than through the client router.
@@ -34,6 +84,7 @@ export default function StudioPage() {
 }
 
 function StudioContent() {
+  const { t } = useI18n()
   const tab = designTabFor(useSearchParams().get('kind'))
   const { token, user } = useAuth()
   const api = useApi()
@@ -67,30 +118,29 @@ function StudioContent() {
   }, [token, archived])
 
   const lists = designs ? splitDesigns(filterDesigns(designs, tab)) : null
-  const title = designTabTitle(tab)
-  const noun = designTabNoun(tab)
+  const title = t(TAB_TITLE_KEYS[tab])
   // A trial can't be invited or leave a design, and these routes are an account's: asking would open the sign-up sheet
   const account = !!token && !user?.trial
   return (
     <div className="mx-auto max-w-7xl">
       <StudioTabs active={tab} />
       <PageHeader
-        crumbs={['Workspace', 'Design Studio']}
+        crumbs={[t('library.crumbWorkspace'), t('studio.navAria')]}
         title={title}
         count={lists ? countLabel(lists.mine.length) : undefined}
-        subtitle={usage ? usageLine(usage) : 'Design Decentraland wearables, emotes, buildings and decor with an agent.'}
+        subtitle={usage ? usageLine(usage) : t('studio.subtitleDefault')}
         actions={
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setShowRedeem((v) => !v)} aria-expanded={showRedeem}
-              className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">Have a code?</button>
-            <PrimaryButton onClick={() => setShowCreate((v) => !v)}><PlusIcon size={16} /> New design</PrimaryButton>
+              className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">{t('studio.haveCode')}</button>
+            <PrimaryButton onClick={() => setShowCreate((v) => !v)}><PlusIcon size={16} /> {t('studio.newDesign')}</PrimaryButton>
           </div>
         }
       />
 
       {toppedUp && (
         <p className="mb-4 rounded-md border border-emerald-500/40 px-4 py-3 text-sm text-emerald-200" role="status">
-          Payment received. Your prompts show up here in a moment.
+          {t('studio.paymentReceived')}
         </p>
       )}
 
@@ -100,9 +150,9 @@ function StudioContent() {
 
       {account && <Invites />}
 
-      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label="Which designs" onKeyDown={rovingKeys}>
-        {([['Open', false], ['Archived', true]] as const).map(([label, value], i) => (
-          <button key={label} type="button" role="tab" aria-selected={archived === value} tabIndex={rovingTabIndex(archived === value, i, true)} onClick={() => setArchived(value)}
+      <div className="mb-4 inline-flex rounded-md border border-gray-800 p-0.5 text-sm" role="tablist" aria-label={t('studio.whichDesignsAria')} onKeyDown={rovingKeys}>
+        {([[t('studio.filterOpen'), false], [t('studio.filterArchived'), true]] as const).map(([label, value], i) => (
+          <button key={String(value)} type="button" role="tab" aria-selected={archived === value} tabIndex={rovingTabIndex(archived === value, i, true)} onClick={() => setArchived(value)}
             className={`rounded px-3 py-1.5 ${archived === value ? 'bg-white/[0.06] text-white' : 'text-gray-400 hover:text-white'}`}>
             {label}
           </button>
@@ -113,11 +163,11 @@ function StudioContent() {
         <Skeleton />
       ) : lists.mine.length === 0 && lists.shared.length === 0 ? (
         archived ? (
-          <p className="text-gray-500">No archived {noun}.</p>
+          <p className="text-gray-500">{t(NO_ARCHIVED_KEYS[tab])}</p>
         ) : (
-          <EmptyState icon={<SparkleIcon size={32} />} title={`No ${noun} yet`}
-            body={emptyBody(tab)}
-            action={<PrimaryButton onClick={() => setShowCreate(true)}><PlusIcon size={16} /> New design</PrimaryButton>} />
+          <EmptyState icon={<SparkleIcon size={32} />} title={t(EMPTY_TITLE_KEYS[tab])}
+            body={t(EMPTY_BODY_KEYS[tab])}
+            action={<PrimaryButton onClick={() => setShowCreate(true)}><PlusIcon size={16} /> {t('studio.newDesign')}</PrimaryButton>} />
         )
       ) : (
         <>
@@ -126,11 +176,11 @@ function StudioContent() {
               {lists.mine.map((d) => <DesignCard key={d.id} d={d} />)}
             </div>
           ) : (
-            <p className="text-gray-500">{archived ? `None of your own ${noun} are archived.` : `You have no ${noun} of your own yet.`}</p>
+            <p className="text-gray-500">{archived ? t(NONE_OWN_ARCHIVED_KEYS[tab]) : t(NONE_OWN_KEYS[tab])}</p>
           )}
           {lists.shared.length > 0 && (
             <section aria-labelledby="shared-heading" className="mt-8">
-              <h2 id="shared-heading" className="mb-3 text-lg font-semibold">Shared with me</h2>
+              <h2 id="shared-heading" className="mb-3 text-lg font-semibold">{t('studio.sharedWithMe')}</h2>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {lists.shared.map((d) => <DesignCard key={d.id} d={d} />)}
               </div>
@@ -144,16 +194,8 @@ function StudioContent() {
   )
 }
 
-const EMPTY_BODY: Record<DesignTab, string> = {
-  all: 'Describe a wearable, an emote, a building or decor, and an agent builds it for Decentraland.',
-  wearable: 'Describe a wearable, and an agent builds it for Decentraland.',
-  emote: 'Describe an emote, and an agent animates it for Decentraland.',
-  building: 'Describe a building, and an agent builds it for your scenes.',
-  decor: 'Describe decor for a room, and an agent builds it for your scenes.',
-}
-const emptyBody = (tab: DesignTab) => EMPTY_BODY[tab]
-
 function DesignCard({ d }: { d: StudioDesign }) {
+  const { t } = useI18n()
   const badge = designBadge(d)
   const shared = !!d.role && d.role !== 'owner'
   return (
@@ -163,14 +205,15 @@ function DesignCard({ d }: { d: StudioDesign }) {
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
       <p className="mt-2 text-sm text-gray-400">{designKindLabel(d)} · {agentLabel(d.agent)}</p>
-      {shared && <p className="mt-1 truncate text-sm text-gray-400">{d.ownerName?.trim() ? `${d.ownerName.trim()}’s design` : 'Shared with you'} · {roleLabel(d.role!)}</p>}
-      <p className="mt-1 text-xs text-gray-500">{d.lastJobAt ? `Last worked on ${relativeTime(d.lastJobAt, new Date())}` : `Started ${relativeTime(d.createdAt, new Date())}`}</p>
+      {shared && <p className="mt-1 truncate text-sm text-gray-400">{d.ownerName?.trim() ? t('studio.ownersDesign', { owner: d.ownerName.trim() }) : t('studio.sharedWithYou')} · {roleLabel(d.role!)}</p>}
+      <p className="mt-1 text-xs text-gray-500">{d.lastJobAt ? t('studio.lastWorkedOn', { when: relativeTime(d.lastJobAt, new Date()) }) : t('studio.started', { when: relativeTime(d.createdAt, new Date()) })}</p>
     </a>
   )
 }
 
 /** "Invited to a design": the invites matched to my account, with Accept and Decline. Nothing shows without any. */
 function Invites() {
+  const { t } = useI18n()
   const api = useApi()
   const [invites, setInvites] = useState<MyInvite[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -201,24 +244,28 @@ function Invites() {
   if (invites.length === 0) return null
   return (
     <section aria-labelledby="invites-heading" className="mb-6 rounded-lg border border-blue-500/30 bg-blue-500/5 p-4">
-      <h2 id="invites-heading" className="mb-3 font-semibold">Invited to a design</h2>
+      <h2 id="invites-heading" className="mb-3 font-semibold">{t('studio.invitedHeading')}</h2>
       <ul className="space-y-3">
         {invites.map((i) => (
           <li key={i.id} className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="truncate font-medium">{i.designName}</p>
-              <p className="text-sm text-gray-400">{i.inviterName?.trim() ? `${i.inviterName.trim()} invited you` : 'You’re invited'} as a {roleLabel(i.role).toLowerCase()}.</p>
+              <p className="text-sm text-gray-400">
+                {i.inviterName?.trim()
+                  ? t('studio.inviterInvitedAs', { inviter: i.inviterName.trim(), role: roleLabel(i.role).toLowerCase() })
+                  : t('studio.youreInvitedAs', { role: roleLabel(i.role).toLowerCase() })}
+              </p>
               {error?.id === i.id && (
                 <p className="mt-1 text-sm text-amber-300" role="alert">
                   {error.text}{' '}
-                  {error.openDesign && <a href={designHref(i.designId)} className="text-blue-300 underline">Open the design</a>}
+                  {error.openDesign && <a href={designHref(i.designId)} className="text-blue-300 underline">{t('studio.openDesign')}</a>}
                 </p>
               )}
             </div>
             <div className="flex shrink-0 gap-2">
-              <PrimaryButton type="button" disabled={busy === i.id} onClick={() => answer(i, true)}>Accept</PrimaryButton>
+              <PrimaryButton type="button" disabled={busy === i.id} onClick={() => answer(i, true)}>{t('studio.accept')}</PrimaryButton>
               <button type="button" disabled={busy === i.id} onClick={() => answer(i, false)}
-                className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700 disabled:opacity-50">Decline</button>
+                className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700 disabled:opacity-50">{t('studio.decline')}</button>
             </div>
           </li>
         ))}
@@ -229,6 +276,7 @@ function Invites() {
 
 /** "Finalized while you were on it": packages kept from designs I've left or was removed from. Nothing shows without any. */
 function PastPackages() {
+  const { t, locale } = useI18n()
   const api = useApi()
   const [packages, setPackages] = useState<PastPackage[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -255,17 +303,17 @@ function PastPackages() {
   if (packages.length === 0) return null
   return (
     <section aria-labelledby="past-heading" className="mt-8">
-      <h2 id="past-heading" className="text-lg font-semibold">Finalized while you were on it</h2>
-      <p className="mb-3 text-sm text-gray-400">Pieces finalized on designs you’ve left. They stay yours to download.</p>
+      <h2 id="past-heading" className="text-lg font-semibold">{t('studio.pastHeading')}</h2>
+      <p className="mb-3 text-sm text-gray-400">{t('studio.pastSubtitle')}</p>
       {error && <p className="mb-2 text-sm text-amber-300" role="alert">{error}</p>}
       <ul className="divide-y divide-gray-800 rounded-lg border border-gray-800 bg-gray-900">
         {packages.map((p) => (
           <li key={p.entitlementId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
             <div className="min-w-0">
               <p className="truncate font-medium">{p.designName}</p>
-              <p className="text-xs text-gray-500"><span>{pieceLabel(p.category)}</span> · Revision {p.revisionNumber} · finalized {new Date(p.finalizedAt).toLocaleDateString()}</p>
+              <p className="text-xs text-gray-500"><span>{pieceLabel(p.category)}</span> · {t('studio.pastRevisionMeta', { rev: p.revisionNumber, date: new Date(p.finalizedAt).toLocaleDateString(locale) })}</p>
             </div>
-            <PrimaryButton type="button" disabled={busy === p.entitlementId} onClick={() => download(p)}>Download</PrimaryButton>
+            <PrimaryButton type="button" disabled={busy === p.entitlementId} onClick={() => download(p)}>{t('studio.download')}</PrimaryButton>
           </li>
         ))}
       </ul>
@@ -274,6 +322,7 @@ function PastPackages() {
 }
 
 function RedeemCode({ onRedeemed, onClose }: { onRedeemed: () => void; onClose: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -299,24 +348,28 @@ function RedeemCode({ onRedeemed, onClose }: { onRedeemed: () => void; onClose: 
   return (
     <form onSubmit={redeem} className="mb-6 space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
       <label className="block">
-        <span className="mb-2 block text-sm text-gray-400">Gift code</span>
+        <span className="mb-2 block text-sm text-gray-400">{t('studio.giftCode')}</span>
         <input type="text" value={code} onChange={(e) => setCode(e.target.value)} maxLength={64} autoComplete="off" spellCheck={false}
           className="w-full max-w-md rounded-md border border-gray-800 bg-gray-950 px-4 py-2 font-mono text-white outline-none focus:border-blue-400" />
       </label>
       {result && <p className={`text-sm ${result.ok ? 'text-emerald-300' : 'text-amber-300'}`} role={result.ok ? 'status' : 'alert'}>{result.text}</p>}
       <div className="flex gap-2">
-        <PrimaryButton type="submit" disabled={busy || !code.trim()}>{busy ? 'Redeeming…' : 'Redeem'}</PrimaryButton>
-        <button type="button" onClick={onClose} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Close</button>
+        <PrimaryButton type="submit" disabled={busy || !code.trim()}>{busy ? t('studio.redeeming') : t('studio.redeem')}</PrimaryButton>
+        <button type="button" onClick={onClose} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('studio.close')}</button>
       </div>
     </form>
   )
 }
 
-const NAME_PLACEHOLDER: Record<DesignChoice, string> = {
-  wearable: 'Untitled design', emote: 'Untitled emote', building: 'Untitled building', decor: 'Untitled decor',
+const NAME_PLACEHOLDER_KEYS: Record<DesignChoice, MessageKey> = {
+  wearable: 'studio.placeholderWearable',
+  emote: 'studio.placeholderEmote',
+  building: 'studio.placeholderBuilding',
+  decor: 'studio.placeholderDecor',
 }
 
 function NewDesign({ initial, onCancel }: { initial: DesignChoice; onCancel: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [choice, setChoice] = useState<DesignChoice>(initial)
   const kind = choiceKind(choice)
@@ -352,28 +405,28 @@ function NewDesign({ initial, onCancel }: { initial: DesignChoice; onCancel: () 
   return (
     <form onSubmit={create} className="mb-6 space-y-4 rounded-lg border border-gray-800 bg-gray-900 p-4">
       <fieldset>
-        <legend className="mb-2 text-sm text-gray-400">What are you making?</legend>
+        <legend className="mb-2 text-sm text-gray-400">{t('studio.whatMaking')}</legend>
         <KindPicker value={choice} onChange={setChoice} />
       </fieldset>
       <fieldset>
-        <legend className="mb-2 text-sm text-gray-400">Who builds it?</legend>
+        <legend className="mb-2 text-sm text-gray-400">{t('studio.whoBuilds')}</legend>
         <AgentPicker name="new-agent" value={agent} onChange={(a) => { setPicked(true); setAgent(a) }} />
       </fieldset>
       <label className="block">
-        <span className="mb-2 block text-sm text-gray-400">Name (optional)</span>
+        <span className="mb-2 block text-sm text-gray-400">{t('studio.nameOptional')}</span>
         <input type="text" value={name} onChange={(e) => setName(e.target.value)} maxLength={120}
-          placeholder={NAME_PLACEHOLDER[choice]}
+          placeholder={t(NAME_PLACEHOLDER_KEYS[choice])}
           className="w-full max-w-md rounded-md border border-gray-800 bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400" />
       </label>
       {refusal && (
         <p className="text-sm text-amber-300" role="alert">
           {refusal.text}{' '}
-          {refusal.action === 'settings' && <Link href="/settings" className="underline">Settings</Link>}
+          {refusal.action === 'settings' && <Link href="/settings" className="underline">{t('studio.settings')}</Link>}
         </p>
       )}
       <div className="flex gap-2">
-        <PrimaryButton type="submit" disabled={busy}>{busy ? 'Creating…' : 'Create'}</PrimaryButton>
-        <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+        <PrimaryButton type="submit" disabled={busy}>{busy ? t('studio.creating') : t('studio.create')}</PrimaryButton>
+        <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('studio.cancel')}</button>
       </div>
     </form>
   )
