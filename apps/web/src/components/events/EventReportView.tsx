@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { formatReportMarkdown, type EventReport } from '@/lib/command-center'
 import { AD_SPACE_MIN_VISITORS, adSpaceSetupHref } from '@/lib/conversion-bridges'
 import { presentLabel } from '@/lib/analytics/attendance'
@@ -19,6 +20,7 @@ export function EventReportView({
 }: {
   event: { id: string; name: string; startTime?: string | null; endTime?: string | null }
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [report, setReport] = useState<EventReport | null>(null)
   const [loading, setLoading] = useState(true)
@@ -31,10 +33,10 @@ export function EventReportView({
     setError(null)
     api.getEventReport(event.id)
       .then((data) => { if (live) setReport(data) })
-      .catch(() => { if (live) setError("Couldn't load the event report.") })
+      .catch(() => { if (live) setError(t('eventReport.loadError')) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [api, event.id])
+  }, [api, event.id, t])
 
   const copySummary = () => {
     if (!report) return
@@ -44,7 +46,7 @@ export function EventReportView({
   }
 
   if (loading) return <Skeleton rows={3} className="h-24" />
-  if (error || !report) return <p className="text-sm text-red-400" role="alert">{error || 'Report unavailable.'}</p>
+  if (error || !report) return <p className="text-sm text-red-400" role="alert">{error || t('eventReport.unavailable')}</p>
 
   const showAdNudge =
     !report.hasAdSpaces &&
@@ -56,11 +58,11 @@ export function EventReportView({
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-white">Event Report</h2>
+            <h2 className="text-lg font-semibold text-white">{t('eventReport.title')}</h2>
             <p className="text-xs text-gray-400">
               {report.windowReady
-                ? 'Cross-platform attendance, rewards, and ad performance across all linked spaces.'
-                : 'Set a start and end time in Overview to bound attendance and reward metrics to the event window.'}
+                ? t('eventReport.windowReadyDesc')
+                : t('eventReport.windowMissingDesc')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -70,54 +72,56 @@ export function EventReportView({
               className="inline-flex items-center gap-1.5 rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-500 hover:text-white"
             >
               {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-              {copied ? 'Copied Markdown' : 'Copy summary'}
+              {copied ? t('eventReport.copiedMarkdown') : t('eventReport.copySummary')}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
               className="rounded-md border border-gray-700 px-3 py-1.5 text-xs text-gray-200 hover:border-gray-500 hover:text-white"
             >
-              Print / Save PDF
+              {t('eventReport.printPdf')}
             </button>
           </div>
         </div>
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <MetricCard
-            label="Visitors"
+            label={t('eventReport.metricVisitors')}
             value={report.attendance.visitors}
-            sub={`${report.attendance.verifiedVisitors} verified`}
+            sub={t('eventReport.metricVerified', { count: report.attendance.verifiedVisitors })}
           />
           <MetricCard
-            label="Peak at once"
+            label={t('eventReport.metricPeak')}
             value={report.attendance.peakConcurrent}
-            sub={report.attendance.visitors > 0 ? `Avg ${presentLabel(report.attendance.avgSecondsPresent)}` : 'No sessions'}
+            sub={report.attendance.visitors > 0 ? t('eventReport.metricAvg', { duration: presentLabel(report.attendance.avgSecondsPresent) }) : t('eventReport.metricNoSessions')}
           />
           <MetricCard
-            label="BEATs claimed"
+            label={t('eventReport.metricBeats')}
             value={report.rewards.beatClaims}
-            sub="Attendance proofs"
+            sub={t('eventReport.metricBeatsSub')}
           />
           <MetricCard
-            label="Drops claimed"
+            label={t('eventReport.metricDrops')}
             value={report.rewards.dropClaims}
-            sub="Linked drops"
+            sub={t('eventReport.metricDropsSub')}
           />
           <MetricCard
-            label="Raffles drawn"
+            label={t('eventReport.metricRaffles')}
             value={report.rewards.rafflesDrawn}
-            sub={`${report.rewards.raffleWinners} winner${report.rewards.raffleWinners === 1 ? '' : 's'}`}
+            sub={report.rewards.raffleWinners === 1
+              ? t('eventReport.metricWinnerOne', { count: report.rewards.raffleWinners })
+              : t('eventReport.metricWinnerMany', { count: report.rewards.raffleWinners })}
           />
           <MetricCard
-            label="Ad impressions"
+            label={t('eventReport.metricAds')}
             value={report.ads.impressions}
-            sub={`${report.ads.verifiedImpressions} verified`}
+            sub={t('eventReport.metricVerified', { count: report.ads.verifiedImpressions })}
           />
         </dl>
 
         {report.attendance.byLocation.length > 0 && (
           <div className="mt-4 border-t border-gray-800 pt-4">
-            <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">Visitors by space</h3>
+            <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-gray-400">{t('eventReport.visitorsBySpace')}</h3>
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {report.attendance.byLocation.map((loc) => (
                 <li key={loc.location} className="flex items-center justify-between rounded-md bg-gray-950/70 px-3 py-2 text-sm">
@@ -132,23 +136,23 @@ export function EventReportView({
 
       {showAdNudge && (
         <aside
-          aria-label="Monetize future events with Ad Spaces"
+          aria-label={t('eventReport.adNudgeAria')}
           className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-800 bg-gray-900/90 px-4 py-3.5 print:hidden"
         >
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-medium text-white">Monetize your next event with Ad Spaces</p>
-              <Badge tone="info">Partner · Early Access</Badge>
+              <p className="text-sm font-medium text-white">{t('eventReport.adNudgeTitle')}</p>
+              <Badge tone="info">{t('eventReport.adNudgeBadge')}</Badge>
             </div>
             <p className="text-xs text-gray-400">
-              {report.attendance.visitors} visitors attended without an Ad Space placed in {report.spaces[0].name}. Add an Ad Space so Virvi&apos;s team can connect partner campaigns.
+              {t('eventReport.adNudgeBody', { visitors: report.attendance.visitors, space: report.spaces[0].name })}
             </p>
           </div>
           <Link
             href={adSpaceSetupHref(report.spaces[0].id)}
             className="inline-flex shrink-0 items-center gap-1 rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
           >
-            Add an Ad Space <ArrowUpRightIcon size={13} />
+            {t('eventReport.adNudgeCta')} <ArrowUpRightIcon size={13} />
           </Link>
         </aside>
       )}

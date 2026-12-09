@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
 import { getBrowserWallet } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { dclChangedSummary, dclListingLine, dclModerationNotice, dclPublishedLine, dclSignedHeaders, dclSignedPatchHeaders, type DclPublishPrep } from '@/lib/dcl-events'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { ArrowUpRightIcon } from '@/components/icons'
 
 export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: { eventId: string; refreshKey?: number; onPublished: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const [prep, setPrep] = useState<DclPublishPrep | null>(null)
   const [busy, setBusy] = useState(false)
@@ -23,7 +25,7 @@ export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: 
     setError(null)
     setNotice(null)
     const wallet = getBrowserWallet()
-    if (!wallet) return setError('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+    if (!wallet) return setError(t('publishDcl.noWallet'))
     setBusy(true)
     try {
       const { startSignSession } = await import('@/lib/dcl-sign')
@@ -43,13 +45,13 @@ export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: 
     setError(null)
     setNotice(null)
     const wallet = getBrowserWallet()
-    if (!wallet) return setError('No browser wallet found. Install MetaMask or another Ethereum wallet, then try again.')
+    if (!wallet) return setError(t('publishDcl.noWallet'))
     setBusy(true)
     try {
       const { startSignSession } = await import('@/lib/dcl-sign')
       const session = await startSignSession(wallet)
       const res = await api.updateDclEvent(eventId, dclSignedPatchHeaders(prep.published.externalId, (p) => session.sign(p)))
-      setNotice(res.published.needsModeration ? 'Update pushed to Decentraland. Moderators will review it again.' : 'Update pushed to Decentraland.')
+      setNotice(res.published.needsModeration ? t('publishDcl.updatePushedMod') : t('publishDcl.updatePushed'))
       await load()
       onPublished()
     } catch (err: any) {
@@ -66,12 +68,12 @@ export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: 
   const changedLine = dclChangedSummary(update)
   return (
     <section aria-labelledby="dcl-publish-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
-      <h2 id="dcl-publish-heading" className="mb-1 text-lg font-semibold">Publish to Decentraland</h2>
+      <h2 id="dcl-publish-heading" className="mb-1 text-lg font-semibold">{t('publishDcl.title')}</h2>
       {prep.published ? (
         <div className="space-y-2">
           <p className="text-gray-300">
             {dclPublishedLine(prep.published)}{' '}
-            {publishedHref && <a href={publishedHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>}
+            {publishedHref && <a href={publishedHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">{t('listWhatsOn.seeIt')} <ArrowUpRightIcon size={12} /></a>}
           </p>
           {update && changedLine && (
             <div className="rounded-md border border-gray-800 bg-gray-950 p-3 space-y-2">
@@ -81,7 +83,7 @@ export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: 
                 <ul className="list-disc space-y-1 pl-5 text-amber-300">{update.problems.map((p) => <li key={p}>{p}</li>)}</ul>
               ) : (
                 <button type="button" disabled={busy} onClick={pushUpdate} className="rounded-md bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700 disabled:opacity-50">
-                  {busy ? 'Waiting for your wallet…' : 'Sign and push update'}
+                  {busy ? t('publishDcl.waitingWallet') : t('publishDcl.signPushUpdate')}
                 </button>
               )}
             </div>
@@ -91,12 +93,12 @@ export function PublishToDecentraland({ eventId, refreshKey = 0, onPublished }: 
         </div>
       ) : (
         <>
-          <p className="mb-2 text-gray-400">List this event on Decentraland's events calendar, signed with your own wallet. Decentraland's moderators approve new events; your wallet needs a Decentraland profile.</p>
+          <p className="mb-2 text-gray-400">{t('publishDcl.intro')}</p>
           {line && <p className="mb-2 text-gray-200">{line}</p>}
           {prep.problems.length > 0 ? (
             <ul className="mb-2 list-disc space-y-1 pl-5 text-amber-300">{prep.problems.map((p) => <li key={p}>{p}</li>)}</ul>
           ) : (
-            <button type="button" disabled={busy} onClick={publish} className="rounded-md bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700 disabled:opacity-50">{busy ? 'Waiting for your wallet…' : 'Sign and publish'}</button>
+            <button type="button" disabled={busy} onClick={publish} className="rounded-md bg-blue-600 px-3 py-1.5 text-white hover:bg-blue-700 disabled:opacity-50">{busy ? t('publishDcl.waitingWallet') : t('publishDcl.signPublish')}</button>
           )}
           {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
         </>

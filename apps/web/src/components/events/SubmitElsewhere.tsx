@@ -2,6 +2,7 @@
 // Prepared "Submit on <platform>" hand-off for platforms without a create-event API (LIV-90).
 import { useEffect, useMemo, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import type { EventLocationsBundle, MetaversePlatform } from '@/lib/event-locations'
 import { formatEventSubmissionCopy, submitTargetsForEvent, type SubmissionEventInput, type SubmitLocationLike } from '@/lib/submit-elsewhere'
 import { safeHttpUrl } from '@/lib/safe-url'
@@ -18,6 +19,7 @@ export function SubmitElsewhere({
   locationsBundle: EventLocationsBundle | null
   onLinked: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [open, setOpen] = useState(false)
   const [registry, setRegistry] = useState<MetaversePlatform[]>([])
@@ -39,12 +41,12 @@ export function SubmitElsewhere({
   const targets = useMemo(() => submitTargetsForEvent(locations, registry), [locations, registry])
   const [selectedSlug, setSelectedSlug] = useState<string>(targets[0]?.slug ?? 'second-life')
   useEffect(() => {
-    if (targets.length && !targets.some((t) => t.slug === selectedSlug)) {
+    if (targets.length && !targets.some((item) => item.slug === selectedSlug)) {
       setSelectedSlug(targets[0].slug)
     }
   }, [targets, selectedSlug])
 
-  const target = targets.find((t) => t.slug === selectedSlug) ?? targets[0]
+  const target = targets.find((item) => item.slug === selectedSlug) ?? targets[0]
   const matchingLocation = useMemo(() => {
     if (!target) return locations[0] ?? null
     return locations.find((l) => l.platformSlug === target.slug || (target.slug === 'second-life' && l.platformSlug === 'secondlife')) ?? locations[0] ?? null
@@ -63,7 +65,7 @@ export function SubmitElsewhere({
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      setError('Could not copy to clipboard. Select the text below and copy it manually.')
+      setError(t('submitElsewhere.copyError'))
     }
   }
 
@@ -82,10 +84,10 @@ export function SubmitElsewhere({
         manual: true,
       })
       setListingUrl('')
-      setStatus(`Linked your ${target.name} listing.`)
+      setStatus(t('submitElsewhere.linkedStatus', { platform: target.name }))
       onLinked()
     } catch (err: any) {
-      setError(err?.body?.message ?? 'Could not link that URL. Make sure it starts with https://.')
+      setError(err?.body?.message ?? t('submitElsewhere.linkError'))
     } finally {
       setLinking(false)
     }
@@ -97,8 +99,8 @@ export function SubmitElsewhere({
     <section aria-labelledby="submit-elsewhere-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 id="submit-elsewhere-heading" className="text-lg font-semibold">Submit on another platform</h2>
-          <p className="text-gray-400">Copy formatted event details for platforms without a direct publish API, then link the live listing back here.</p>
+          <h2 id="submit-elsewhere-heading" className="text-lg font-semibold">{t('submitElsewhere.title')}</h2>
+          <p className="text-gray-400">{t('submitElsewhere.subtitle')}</p>
         </div>
         <button
           type="button"
@@ -106,7 +108,7 @@ export function SubmitElsewhere({
           aria-expanded={open}
           className="rounded-md border border-gray-700 bg-gray-950 px-3 py-1.5 text-gray-200 hover:border-gray-600 hover:text-white"
         >
-          {open ? 'Hide' : 'Prepare hand-off'}
+          {open ? t('submitElsewhere.hide') : t('submitElsewhere.prepare')}
         </button>
       </div>
 
@@ -114,14 +116,14 @@ export function SubmitElsewhere({
         <div className="mt-4 space-y-4 border-t border-gray-800 pt-4">
           <div className="flex flex-wrap items-end gap-3">
             <label className="min-w-[200px] flex-1">
-              <span className="mb-1 block text-xs text-gray-400">Platform</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('submitElsewhere.platform')}</span>
               <select
                 value={target.slug}
                 onChange={(e) => { setSelectedSlug(e.target.value); setStatus(null); setError(null) }}
                 className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400"
               >
-                {targets.map((t) => (
-                  <option key={t.slug} value={t.slug}>{t.name}</option>
+                {targets.map((item) => (
+                  <option key={item.slug} value={item.slug}>{item.name}</option>
                 ))}
               </select>
             </label>
@@ -132,7 +134,7 @@ export function SubmitElsewhere({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 rounded-md border border-blue-500/40 bg-blue-950/30 px-3 py-2 text-blue-200 underline underline-offset-2 hover:bg-blue-950/60"
               >
-                Submit on {target.name} <ArrowUpRightIcon size={12} />
+                {t('submitElsewhere.submitOn', { platform: target.name })} <ArrowUpRightIcon size={12} />
               </a>
             )}
           </div>
@@ -140,13 +142,13 @@ export function SubmitElsewhere({
 
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
-              <label htmlFor="submit-elsewhere-copy" className="text-xs text-gray-400">Prepared event details</label>
+              <label htmlFor="submit-elsewhere-copy" className="text-xs text-gray-400">{t('submitElsewhere.preparedLabel')}</label>
               <button
                 type="button"
                 onClick={copyDetails}
                 className="rounded-md bg-gray-800 px-2.5 py-1 text-xs text-gray-100 hover:bg-gray-700"
               >
-                {copied ? 'Copied' : 'Copy details'}
+                {copied ? t('submitElsewhere.copied') : t('submitElsewhere.copyDetails')}
               </button>
             </div>
             <textarea
@@ -160,7 +162,7 @@ export function SubmitElsewhere({
 
           <form onSubmit={handleLink} className="space-y-2">
             <label htmlFor="submit-elsewhere-url" className="block text-xs text-gray-400">
-              Once it&apos;s live on {target.name}, paste the listing URL to link it
+              {t('submitElsewhere.pasteUrlLabel', { platform: target.name })}
             </label>
             <div className="flex flex-wrap gap-2">
               <input
@@ -168,7 +170,7 @@ export function SubmitElsewhere({
                 type="url"
                 value={listingUrl}
                 onChange={(e) => setListingUrl(e.target.value)}
-                placeholder={`https://... (${target.name} event link)`}
+                placeholder={t('submitElsewhere.urlPlaceholder', { platform: target.name })}
                 className="min-w-[220px] flex-1 rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-white outline-none focus:border-blue-400"
               />
               <button
@@ -176,7 +178,7 @@ export function SubmitElsewhere({
                 disabled={linking || !listingUrl.trim()}
                 className="rounded-md bg-blue-600 px-3 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                {linking ? 'Linking…' : 'Link listing'}
+                {linking ? t('submitElsewhere.linking') : t('submitElsewhere.linkListing')}
               </button>
             </div>
             {status && <p role="status" className="text-emerald-300">{status}</p>}

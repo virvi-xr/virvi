@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { eventLiveHref, liveConsoleBannerEvent, type PickableEvent } from '@/lib/command-center'
 import { ArrowUpRightIcon } from '@/components/icons'
 
@@ -13,6 +14,7 @@ import { ArrowUpRightIcon } from '@/components/icons'
  * linking directly into that event's unified Live Console (`/events?id=<id>&tab=live`).
  */
 export function LiveEventPill() {
+  const { t } = useI18n()
   const { token, user, scenePass } = useAuth()
   const api = useApi()
   const pathname = usePathname()
@@ -54,15 +56,15 @@ export function LiveEventPill() {
       <div className="flex min-w-0 items-center gap-2.5">
         <span className={`h-2 w-2 shrink-0 rounded-full ${isLive ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'}`} />
         <span className="font-mono text-xs uppercase tracking-wider text-emerald-300">
-          {isLive ? 'Live now' : 'Starting soon'}
+          {isLive ? t('livePill.liveNow') : t('livePill.startingSoon')}
         </span>
-        <span className="truncate font-medium text-white">{active.event.name || 'Scheduled event'}</span>
+        <span className="truncate font-medium text-white">{active.event.name || t('livePill.scheduledFallback')}</span>
       </div>
       <Link
         href={eventLiveHref(active.event.id)}
         className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600/25 px-3 py-1 text-xs font-medium text-emerald-100 ring-1 ring-emerald-400/40 transition-colors hover:bg-emerald-600/40"
       >
-        Open Live Console <ArrowUpRightIcon size={13} />
+        {t('livePill.openConsole')} <ArrowUpRightIcon size={13} />
       </Link>
     </div>
   )

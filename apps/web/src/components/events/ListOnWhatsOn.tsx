@@ -2,6 +2,7 @@
 // List on What's on (LIV-244): put a Virvi event on the public board, with where it is and a Go there link.
 import { useCallback, useEffect, useState } from 'react'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { listingWhere, type EventListing } from '@/lib/whats-on'
 import { ArrowUpRightIcon } from '@/components/icons'
@@ -9,6 +10,7 @@ import { ArrowUpRightIcon } from '@/components/icons'
 const field = 'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
 export function ListOnWhatsOn({ eventId, refreshKey = 0 }: { eventId: string; refreshKey?: number }) {
+  const { t } = useI18n()
   const api = useApi()
   const [state, setState] = useState<EventListing | null>(null)
   const [goUrl, setGoUrl] = useState('')
@@ -35,7 +37,7 @@ export function ListOnWhatsOn({ eventId, refreshKey = 0 }: { eventId: string; re
       setGoUrl(s.goUrl ?? '')
     } catch (err: any) {
       if (before) setState(before)
-      setError(err?.body?.message ?? "Couldn't save that.")
+      setError(err?.body?.message ?? t('listWhatsOn.saveError'))
     } finally {
       setBusy(false)
     }
@@ -45,27 +47,26 @@ export function ListOnWhatsOn({ eventId, refreshKey = 0 }: { eventId: string; re
   const where = listingWhere(state.place)
   return (
     <section aria-labelledby="whats-on-heading" className="rounded-lg border border-gray-800 bg-gray-900 p-4 text-sm">
-      <h2 id="whats-on-heading" className="mb-1 text-lg font-semibold">List on What's on</h2>
+      <h2 id="whats-on-heading" className="mb-1 text-lg font-semibold">{t('listWhatsOn.title')}</h2>
       <p className="mb-3 text-gray-400">
-        Show this event on <a href="/whats-on/" className="text-blue-300 underline underline-offset-2">What's on</a>, Virvi's public board of events across virtual worlds.
-        Anyone can see its name, description, times, where it is and your display name.
+        {t('listWhatsOn.descBefore')}<a href="/whats-on/" className="text-blue-300 underline underline-offset-2">{t('listWhatsOn.descLink')}</a>{t('listWhatsOn.descAfter')}
       </p>
       <label className="flex items-center gap-2 text-gray-200">
         <input type="checkbox" checked={state.listed} disabled={busy} onChange={(e) => void save({ listed: e.target.checked })} />
-        List this event publicly
+        {t('listWhatsOn.checkbox')}
       </label>
       <p className="mt-3 text-gray-300">{where}</p>
       <form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(e) => { e.preventDefault(); void save({ goUrl }) }}>
         <label className="block flex-1">
-          <span className="mb-1 block text-gray-400">Where people go (optional)</span>
+          <span className="mb-1 block text-gray-400">{t('listWhatsOn.goUrlLabel')}</span>
           <input type="url" value={goUrl} onChange={(e) => setGoUrl(e.target.value)} placeholder="https://myworld.example.com" className={field} />
         </label>
-        <button type="submit" disabled={busy || goUrl === (state.goUrl ?? '')} className="rounded-md border border-gray-700 px-3 py-2 text-gray-200 hover:border-gray-500 disabled:opacity-50">Save address</button>
+        <button type="submit" disabled={busy || goUrl === (state.goUrl ?? '')} className="rounded-md border border-gray-700 px-3 py-2 text-gray-200 hover:border-gray-500 disabled:opacity-50">{t('listWhatsOn.saveAddress')}</button>
       </form>
-      <p className="mt-1 text-xs text-gray-400">For a Hyperfy world you run yourself, or anywhere Virvi can't tell from the event's scenes. It replaces Go there.</p>
+      <p className="mt-1 text-xs text-gray-400">{t('listWhatsOn.goUrlHint')}</p>
       {state.listed && state.problems.length > 0 && (
         <div className="mt-3 text-amber-300">
-          <p>Not on the board yet:</p>
+          <p>{t('listWhatsOn.notOnBoardYet')}</p>
           <ul className="list-disc space-y-1 pl-5">{state.problems.map((p) => <li key={p}>{p}</li>)}</ul>
         </div>
       )}
@@ -73,8 +74,8 @@ export function ListOnWhatsOn({ eventId, refreshKey = 0 }: { eventId: string; re
         const publicHref = safeHttpUrl(state.publicUrl)
         return publicHref ? (
           <p className="mt-3 text-green-300">
-            On What's on (it can take a minute to appear).{' '}
-            <a href={publicHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">See it <ArrowUpRightIcon size={12} /></a>
+            {t('listWhatsOn.liveNote')}{' '}
+            <a href={publicHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-blue-300 underline underline-offset-2">{t('listWhatsOn.seeIt')} <ArrowUpRightIcon size={12} /></a>
           </p>
         ) : null
       })()}
