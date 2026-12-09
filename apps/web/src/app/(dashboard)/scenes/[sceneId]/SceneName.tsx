@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { ArSpaceView, HyperfyWorldSummary } from '@virvixr/shared'
 import { useApi, type DclDestination } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { defaultTicked, namesDiffer, renameError, sceneNameError, SCENE_NAME_MAX } from '@/lib/scene-rename'
 import { PencilIcon } from '@/components/icons'
 import { useWorldSigning } from '@/components/dcl/useWorldSigning'
@@ -18,6 +19,7 @@ import { ROOM_LAYOUT_NOTICE } from '@/lib/room-set'
 
 /** The page title with a pencil: Enter saves, Esc cancels, a blank name isn't saved. */
 export function EditableSceneTitle({ name, onSave }: { name: string; onSave: (name: string) => Promise<void> }) {
+  const { t } = useI18n()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(name)
   const [saving, setSaving] = useState(false)
@@ -45,7 +47,7 @@ export function EditableSceneTitle({ name, onSave }: { name: string; onSave: (na
     return (
       <span className="group inline-flex items-center gap-2">
         {name}
-        <button type="button" onClick={() => { setDraft(name); setEditing(true) }} aria-label="Rename scene" title="Rename scene"
+        <button type="button" onClick={() => { setDraft(name); setEditing(true) }} aria-label={t('sceneEd.nameRenameAria')} title={t('sceneEd.nameRenameAria')}
           className="text-gray-500 hover:text-white focus:text-white">
           <PencilIcon size={18} />
         </button>
@@ -56,12 +58,12 @@ export function EditableSceneTitle({ name, onSave }: { name: string; onSave: (na
     <form onSubmit={(e) => { e.preventDefault(); save() }} className="flex flex-wrap items-center gap-2 text-base font-normal tracking-normal">
       <input value={draft} onChange={(e) => { setDraft(e.target.value); setError(null) }} autoFocus maxLength={SCENE_NAME_MAX}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); cancel() } }}
-        aria-label="Scene name" placeholder="Name your scene" disabled={saving}
+        aria-label={t('sceneEd.nameInputAria')} placeholder={t('sceneEd.nameInputPlaceholder')} disabled={saving}
         className="min-w-0 flex-1 rounded-md border border-gray-800 bg-gray-950 px-3 py-1.5 text-2xl font-bold text-white outline-none focus:border-blue-400 md:min-w-[24rem]" />
       <button type="submit" disabled={saving || !draft.trim()} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium hover:bg-blue-700 disabled:opacity-50">
-        {saving ? 'Saving…' : 'Save'}
+        {saving ? t('common.saving') : t('common.save')}
       </button>
-      <button type="button" onClick={cancel} disabled={saving} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700">Cancel</button>
+      <button type="button" onClick={cancel} disabled={saving} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm hover:bg-gray-700">{t('sceneEd.cancel')}</button>
       {error && <p className="w-full text-sm text-red-400" role="alert">{error}</p>}
     </form>
   )
@@ -122,14 +124,15 @@ export function UseNameEverywhere({ sceneName, oldName, connected, hasRoomSet = 
   onDone: () => void
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   // Ticks are set once per panel opening, from the names as they were then.
   const [ticked, setTicked] = useState<Record<string, boolean>>(() => {
-    const t: Record<string, boolean> = {}
-    for (const d of connected.dcl) t[`dcl:${d.id}`] = oldName !== null && canRedeploy(d)
-    for (const w of connected.hyperfy) t[`hyperfy:${w.id}`] = defaultTicked(w.name, oldName, sceneName)
-    for (const s of connected.ar) t[`ar:${s.id}`] = defaultTicked(s.name, oldName, sceneName)
-    return t
+    const map: Record<string, boolean> = {}
+    for (const d of connected.dcl) map[`dcl:${d.id}`] = oldName !== null && canRedeploy(d)
+    for (const w of connected.hyperfy) map[`hyperfy:${w.id}`] = defaultTicked(w.name, oldName, sceneName)
+    for (const s of connected.ar) map[`ar:${s.id}`] = defaultTicked(s.name, oldName, sceneName)
+    return map
   })
   const [results, setResults] = useState<Record<string, Result>>({})
   const [running, setRunning] = useState(false)
@@ -137,7 +140,7 @@ export function UseNameEverywhere({ sceneName, oldName, connected, hasRoomSet = 
   const deployers = useRef<Record<string, Deployer>>({})
 
   const set = (key: string, r: Result) => setResults((prev) => ({ ...prev, [key]: r }))
-  const toggle = (key: string) => setTicked((t) => ({ ...t, [key]: !t[key] }))
+  const toggle = (key: string) => setTicked((prev) => ({ ...prev, [key]: !prev[key] }))
   const chosen = Object.keys(ticked).filter((k) => ticked[k])
 
   const apply = async () => {
@@ -173,10 +176,10 @@ export function UseNameEverywhere({ sceneName, oldName, connected, hasRoomSet = 
   return (
     <section aria-labelledby="use-name-heading" className="space-y-4 rounded-lg border border-blue-500/40 bg-gray-900 p-5 text-sm">
       <div>
-        <h2 id="use-name-heading" className="text-base font-semibold text-white">Use the new name everywhere?</h2>
+        <h2 id="use-name-heading" className="text-base font-semibold text-white">{t('sceneEd.nameEverywhereHeading')}</h2>
         <p className="mt-1 text-gray-400">
-          {oldName !== null ? <>The scene is now called &ldquo;{sceneName}&rdquo; (it was &ldquo;{oldName}&rdquo;). </> : null}
-          Pick what should be called &ldquo;{sceneName}&rdquo; too. Addresses and links stay as they are.
+          {oldName !== null ? t('sceneEd.nameWasPrefix', { newName: sceneName, oldName }) : null}
+          {t('sceneEd.namePickDesc', { newName: sceneName })}
         </p>
       </div>
       {hasRoomSet && connected.dcl.length > 0 && (
@@ -188,24 +191,24 @@ export function UseNameEverywhere({ sceneName, oldName, connected, hasRoomSet = 
             result={results[`dcl:${d.id}`]} register={(fn) => { deployers.current[d.id] = fn }} />
         ))}
         {connected.hyperfy.map((w) => (
-          <NameRow key={w.id} kind="Hyperfy world" current={w.name} newName={sceneName} checked={!!ticked[`hyperfy:${w.id}`]}
+          <NameRow key={w.id} kind={t('sceneEd.nameKindHyperfy')} current={w.name} newName={sceneName} checked={!!ticked[`hyperfy:${w.id}`]}
             onToggle={() => toggle(`hyperfy:${w.id}`)} disabled={running || finished} result={results[`hyperfy:${w.id}`]} />
         ))}
         {connected.ar.map((s) => (
-          <NameRow key={s.id} kind="AR space" current={s.name} newName={sceneName} checked={!!ticked[`ar:${s.id}`]}
+          <NameRow key={s.id} kind={t('sceneEd.nameKindAr')} current={s.name} newName={sceneName} checked={!!ticked[`ar:${s.id}`]}
             onToggle={() => toggle(`ar:${s.id}`)} disabled={running || finished} result={results[`ar:${s.id}`]} />
         ))}
       </ul>
       <div className="flex flex-wrap gap-2">
         {finished ? (
-          <button type="button" onClick={onClose} className="rounded-md bg-gray-800 px-3 py-1.5 hover:bg-gray-700">Close</button>
+          <button type="button" onClick={onClose} className="rounded-md bg-gray-800 px-3 py-1.5 hover:bg-gray-700">{t('sceneEd.nameClose')}</button>
         ) : (
           <>
             <button type="button" onClick={apply} disabled={running || chosen.length === 0}
               className="rounded-md bg-blue-600 px-3 py-1.5 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-              {running ? 'Updating…' : 'Update selected'}
+              {running ? t('sceneEd.nameUpdating') : t('sceneEd.nameUpdateSelected')}
             </button>
-            <button type="button" onClick={onClose} disabled={running} className="rounded-md bg-gray-800 px-3 py-1.5 hover:bg-gray-700 disabled:opacity-50">Not now</button>
+            <button type="button" onClick={onClose} disabled={running} className="rounded-md bg-gray-800 px-3 py-1.5 hover:bg-gray-700 disabled:opacity-50">{t('sceneEd.nameNotNow')}</button>
           </>
         )}
       </div>
@@ -214,23 +217,25 @@ export function UseNameEverywhere({ sceneName, oldName, connected, hasRoomSet = 
 }
 
 function ResultLine({ result }: { result?: Result }) {
+  const { t } = useI18n()
   if (!result) return null
-  if (result.status === 'working') return <span className="text-gray-400">Working…</span>
-  if (result.status === 'done') return <span className="text-green-300">Done</span>
-  return <span className="text-red-300" role="alert">Failed: {result.message}</span>
+  if (result.status === 'working') return <span className="text-gray-400">{t('sceneEd.nameWorking')}</span>
+  if (result.status === 'done') return <span className="text-green-300">{t('sceneEd.nameDone')}</span>
+  return <span className="text-red-300" role="alert">{t('sceneEd.nameFailed', { message: result.message })}</span>
 }
 
 function NameRow({ kind, current, newName, checked, onToggle, disabled, result }: {
   kind: string; current: string; newName: string; checked: boolean; onToggle: () => void; disabled: boolean; result?: Result
 }) {
+  const { t } = useI18n()
   const same = current.trim() === newName.trim()
   return (
     <li className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-gray-800 bg-gray-950 px-3 py-2.5">
       <label className={`flex gap-2 ${same ? 'text-gray-500' : 'text-gray-200'}`}>
         <input type="checkbox" className="mt-0.5" checked={checked} onChange={onToggle} disabled={disabled || same} />
         <span>
-          <span className="block">{same ? `Already called ${newName}` : `Rename to ${newName}`}</span>
-          <span className="block text-xs text-gray-500">{kind} &ldquo;{current}&rdquo;</span>
+          <span className="block">{same ? t('sceneEd.nameAlreadyCalled', { name: newName }) : t('sceneEd.nameRenameTo', { name: newName })}</span>
+          <span className="block text-xs text-gray-500">{t('sceneEd.nameKindQuote', { kind, current })}</span>
         </span>
       </label>
       <ResultLine result={result} />
@@ -242,12 +247,13 @@ function NameRow({ kind, current, newName, checked, onToggle, disabled, result }
 function DclRow({ dest, checked, onToggle, disabled, result, register }: {
   dest: DclDestination; checked: boolean; onToggle: () => void; disabled: boolean; result?: Result; register: (fn: Deployer) => void
 }) {
+  const { t } = useI18n()
   const signing = useWorldSigning(dest)
   const latest = useRef(signing)
   latest.current = signing
   register(async () => {
     const ok = await latest.current.deploy()
-    return ok ? { ok: true } : { ok: false, message: 'The redeploy did not finish.' }
+    return ok ? { ok: true } : { ok: false, message: t('sceneEd.nameRedeployFail') }
   })
   // The hook keeps the reason a deploy failed; show it rather than the generic line.
   const shown: Result | undefined = result?.status === 'failed' && signing.view.error ? { status: 'failed', message: signing.view.error } : result
@@ -260,18 +266,18 @@ function DclRow({ dest, checked, onToggle, disabled, result, register }: {
       <label className={`flex gap-2 ${available ? 'text-gray-200' : 'text-gray-500'}`}>
         <input type="checkbox" className="mt-0.5" checked={checked} onChange={onToggle} disabled={disabled || !available} />
         <span>
-          <span className="block">Redeploy {place} so Decentraland shows the new name</span>
+          <span className="block">{t('sceneEd.nameRedeployPlace', { place })}</span>
           <span className="block text-xs text-gray-500">
             {dest.adopted ? (
-              'Its name comes from your own project: change the title in its scene.json and deploy it from Creator Hub.'
+              t('sceneEd.nameAdoptedHint')
             ) : !available ? (
-              <>Virvi&apos;s permission isn&apos;t signed yet. <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-400 hover:text-blue-300">Open Sync</Link></>
-            ) : dest.mode === 'sign' ? 'You sign with the wallet that owns it.' : 'Virvi deploys it for you.'}
+              <>{t('sceneEd.namePermUnsigned')} <Link href={`/sync?scene=${dest.sceneId}`} className="text-blue-400 hover:text-blue-300">{t('sceneEd.nameOpenSync')}</Link></>
+            ) : dest.mode === 'sign' ? t('sceneEd.nameSignOwn') : t('sceneEd.nameVirviDeploys')}
           </span>
         </span>
       </label>
       <span className="text-right">
-        {signing.asking ? <span className="text-blue-200" role="status">Check your wallet: sign once with the wallet that {dest.kind === 'parcels' ? 'owns or operates these parcels' : `owns ${place}`}.</span> : <ResultLine result={shown} />}
+        {signing.asking ? <span className="text-blue-200" role="status">{dest.kind === 'parcels' ? t('sceneEd.nameCheckWalletParcels') : t('sceneEd.nameCheckWalletWorld', { place })}</span> : <ResultLine result={shown} />}
       </span>
     </li>
   )

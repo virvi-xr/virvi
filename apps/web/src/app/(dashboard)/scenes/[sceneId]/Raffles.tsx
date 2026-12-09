@@ -3,15 +3,40 @@ import { useEffect, useState } from 'react'
 import { MIN_PRESENT_MAX_MINUTES, RAFFLE_HOST_TERMS, RAFFLE_WINNERS_MAX } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { CopyWallet } from '@/components/CopyWallet'
 import { ConfirmDialog } from '@/components/ui'
 import {
-  AUTO_SNAPSHOT_CHOICES, MODE_LABELS, STATUS_LABELS, blankRaffle, confirmAction, drawBody, editBody, entryLabel, fillRules, minutesPresent,
+  AUTO_SNAPSHOT_CHOICES, blankRaffle, drawBody, editBody, entryLabel, fillRules, minutesPresent,
   raffleActions, raffleBody, raffleErrorMessage, raffleFormError, raffleToInput, rulesHost, scheduleLine, spinCountDefault, winnerLabel,
 } from '@/lib/raffles'
 import type { HostRaffle, RaffleDetail, RaffleInput, RaffleMode, RaffleStatus, RaffleWinner } from '@/lib/raffles'
 
-const ACTION_LABELS = { open: 'Open', snapshot: 'Snapshot', draw: 'Spin', close: 'Close', cancel: 'Cancel' } as const
+type RaffleActionKey = 'open' | 'snapshot' | 'draw' | 'close' | 'cancel'
+
+const ACTION_KEYS: Record<RaffleActionKey, MessageKey> = {
+  open: 'sceneEd.raffleAct.open',
+  snapshot: 'sceneEd.raffleAct.snapshot',
+  draw: 'sceneEd.raffleAct.draw',
+  close: 'sceneEd.raffleAct.close',
+  cancel: 'sceneEd.raffleAct.cancel',
+}
+
+const STATUS_KEYS: Record<RaffleStatus, MessageKey> = {
+  draft: 'sceneEd.raffleStatus.draft',
+  open: 'sceneEd.raffleStatus.open',
+  drawn: 'sceneEd.raffleStatus.drawn',
+  closed: 'sceneEd.raffleStatus.closed',
+  cancelled: 'sceneEd.raffleStatus.cancelled',
+}
+
+const MODE_KEYS: Record<RaffleMode, MessageKey> = {
+  one_per_person: 'sceneEd.raffleMode.one_per_person',
+  weighted: 'sceneEd.raffleMode.weighted',
+}
+const MODES: RaffleMode[] = ['one_per_person', 'weighted']
+
 const CHIP: Record<RaffleStatus, string> = {
   draft: 'bg-gray-700 text-gray-200', open: 'bg-green-900 text-green-300', drawn: 'bg-orange-900 text-orange-300',
   closed: 'bg-gray-800 text-gray-400', cancelled: 'bg-gray-800 text-gray-500',
@@ -20,7 +45,8 @@ const INPUT = 'rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 
 function StatusChip({ status }: { status: RaffleStatus }) {
-  return <span className={`rounded-full px-2 py-0.5 text-xs ${CHIP[status]}`}>{STATUS_LABELS[status]}</span>
+  const { t } = useI18n()
+  return <span className={`rounded-full px-2 py-0.5 text-xs ${CHIP[status]}`}>{t(STATUS_KEYS[status])}</span>
 }
 
 function Winner({ w }: { w: RaffleWinner }) {
@@ -42,6 +68,7 @@ function ScheduleNote({ raffle }: { raffle: HostRaffle }) {
 
 /** Host-side raffles for one scene: a list, a create form and a page to run each raffle. */
 export function Raffles({ sceneId, sceneName }: { sceneId: string; sceneName: string }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [raffles, setRaffles] = useState<HostRaffle[] | null>(null)
@@ -62,11 +89,11 @@ export function Raffles({ sceneId, sceneName }: { sceneId: string; sceneName: st
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-medium text-gray-300">Raffles</h2>
-        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">New raffle</button>
+        <h2 className="text-sm font-medium text-gray-300">{t('sceneEd.raffleTitle')}</h2>
+        <button type="button" onClick={() => setCreating(true)} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">{t('sceneEd.raffleNewBtn')}</button>
       </div>
       {error && <div className="mb-3 rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
-      {raffles && raffles.length === 0 && <p className="text-sm text-gray-500">No raffles yet.</p>}
+      {raffles && raffles.length === 0 && <p className="text-sm text-gray-500">{t('sceneEd.raffleEmpty')}</p>}
       <ul className="space-y-2">
         {raffles?.map((r) => (
           <li key={r.id}>
@@ -75,7 +102,11 @@ export function Raffles({ sceneId, sceneName }: { sceneId: string; sceneName: st
               <span className="flex items-center gap-3">
                 <StatusChip status={r.status} />
                 <ScheduleNote raffle={r} />
-                <span className="text-xs text-gray-400">{r.entryCount} {r.entryCount === 1 ? 'entry' : 'entries'}</span>
+                <span className="text-xs text-gray-400">
+                  {r.entryCount === 1
+                    ? t('sceneEd.raffleEntryOne', { count: 1 })
+                    : t('sceneEd.raffleEntryMany', { count: r.entryCount })}
+                </span>
               </span>
             </button>
           </li>
@@ -89,6 +120,7 @@ export function Raffles({ sceneId, sceneName }: { sceneId: string; sceneName: st
 function RaffleForm({ sceneId, sceneName, editing, onCancel, onCreated }: {
   sceneId: string; sceneName: string; editing?: HostRaffle; onCancel: () => void; onCreated: (r: HostRaffle) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const { user } = useAuth()
   const host = rulesHost(user?.displayName, sceneName)
@@ -115,44 +147,44 @@ function RaffleForm({ sceneId, sceneName, editing, onCancel, onCreated }: {
 
   return (
     <form onSubmit={submit} className="rounded-lg border border-gray-800 bg-gray-900 p-6 space-y-4">
-      <h2 className="text-sm font-medium text-gray-300">{editing ? 'Edit raffle' : 'New raffle'}</h2>
+      <h2 className="text-sm font-medium text-gray-300">{editing ? t('sceneEd.raffleEditTitle') : t('sceneEd.raffleNewBtn')}</h2>
       {error && <div role="alert" className="rounded-md bg-red-900/50 border border-red-700 px-4 py-2 text-sm text-red-300">{error}</div>}
-      <label className="block text-xs text-gray-400">Name
+      <label className="block text-xs text-gray-400">{t('sceneEd.raffleName')}
         <input className={`${INPUT} mt-1 w-full`} value={f.name} maxLength={80} onChange={(e) => set({ name: e.target.value })} />
       </label>
-      <label className="block text-xs text-gray-400">Prize
+      <label className="block text-xs text-gray-400">{t('sceneEd.rafflePrize')}
         <input className={`${INPUT} mt-1 w-full`} value={f.prize} maxLength={200} onChange={(e) => set({ prize: e.target.value })} />
       </label>
       <div className="flex flex-wrap gap-4">
-        <label className="text-xs text-gray-400">Winners
+        <label className="text-xs text-gray-400">{t('sceneEd.raffleWinners')}
           <input type="number" min={1} max={RAFFLE_WINNERS_MAX} className={`${INPUT} mt-1 block w-24`} value={f.winnersCount}
             onChange={(e) => set({ winnersCount: Number(e.target.value) })} />
         </label>
-        <label className="text-xs text-gray-400">Mode
+        <label className="text-xs text-gray-400">{t('sceneEd.raffleMode')}
           <select className={`${INPUT} mt-1 block`} value={f.mode} onChange={(e) => set({ mode: e.target.value as RaffleMode })}>
-            {(Object.keys(MODE_LABELS) as RaffleMode[]).map((m) => <option key={m} value={m}>{MODE_LABELS[m]}</option>)}
+            {MODES.map((m) => <option key={m} value={m}>{t(MODE_KEYS[m])}</option>)}
           </select>
         </label>
-        <label className="text-xs text-gray-400">Minimum minutes present
+        <label className="text-xs text-gray-400">{t('sceneEd.raffleMinPresent')}
           <input type="number" min={0} max={MIN_PRESENT_MAX_MINUTES} className={`${INPUT} mt-1 block w-24`} value={f.minPresentMinutes}
             onChange={(e) => set({ minPresentMinutes: Number(e.target.value) })} />
         </label>
-        <label className="text-xs text-gray-400">Auto-snapshot
+        <label className="text-xs text-gray-400">{t('sceneEd.raffleAutoSnapshot')}
           <select className={`${INPUT} mt-1 block`} value={f.autoSnapshotMinutes ?? ''} onChange={(e) => set({ autoSnapshotMinutes: e.target.value === '' ? null : Number(e.target.value) })}>
-            {AUTO_SNAPSHOT_CHOICES.map((m) => <option key={m ?? 'off'} value={m ?? ''}>{m === null ? 'Off' : `Every ${m} min`}</option>)}
+            {AUTO_SNAPSHOT_CHOICES.map((m) => <option key={m ?? 'off'} value={m ?? ''}>{m === null ? t('sceneEd.raffleAutoOff') : t('sceneEd.raffleAutoEvery', { min: m })}</option>)}
           </select>
         </label>
       </div>
-      <label className="block text-xs text-gray-400">Rules
+      <label className="block text-xs text-gray-400">{t('sceneEd.raffleRules')}
         <textarea className={`${INPUT} mt-1 w-full font-mono`} rows={8} value={f.rules} onChange={(e) => { setRulesEdited(true); set({ rules: e.target.value }) }} />
       </label>
       {(!editing || editing.status === 'draft') && (
         <div className="flex flex-wrap items-end gap-2">
-          <label className="text-xs text-gray-400">Open at (optional)
+          <label className="text-xs text-gray-400">{t('sceneEd.raffleOpenAt')}
             <input type="datetime-local" className={`${INPUT} mt-1 block`} value={f.opensAt} onChange={(e) => set({ opensAt: e.target.value })} />
           </label>
-          {f.opensAt && <button type="button" onClick={() => set({ opensAt: '' })} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-gray-300 hover:bg-gray-700">Clear</button>}
-          <p className="basis-full text-xs text-gray-500">Your local time. The raffle opens within a minute of then, as if you pressed Open.</p>
+          {f.opensAt && <button type="button" onClick={() => set({ opensAt: '' })} className="rounded-md bg-gray-800 px-3 py-2 text-sm text-gray-300 hover:bg-gray-700">{t('sceneEd.raffleClear')}</button>}
+          <p className="basis-full text-xs text-gray-500">{t('sceneEd.raffleOpenAtHint')}</p>
         </div>
       )}
       {!editing && (
@@ -162,14 +194,15 @@ function RaffleForm({ sceneId, sceneName, editing, onCancel, onCreated }: {
         </label>
       )}
       <div className="flex gap-2">
-        <button type="submit" disabled={busy || blocked !== null} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{editing ? 'Save changes' : 'Create raffle'}</button>
-        <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">Back</button>
+        <button type="submit" disabled={busy || blocked !== null} className="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{editing ? t('sceneEd.raffleSaveChanges') : t('sceneEd.raffleCreateBtn')}</button>
+        <button type="button" onClick={onCancel} className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700">{t('sceneEd.raffleBack')}</button>
       </div>
     </form>
   )
 }
 
 function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string; sceneId: string; sceneName: string; onBack: () => void }) {
+  const { t } = useI18n()
   const { token } = useAuth()
   const api = useApi()
   const [detail, setDetail] = useState<RaffleDetail | null>(null)
@@ -193,9 +226,9 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
   const count = spinCount ?? (r && detail ? spinCountDefault(r.winnersCount, detail.draws.length) : 1)
   const allSnapshots = detail?.snapshots.map((s) => s.id) ?? []
 
-  const [pendingAction, setPendingAction] = useState<{ action: keyof typeof ACTION_LABELS; question: string } | null>(null)
+  const [pendingAction, setPendingAction] = useState<{ action: RaffleActionKey; question: string } | null>(null)
 
-  const runAction = async (action: keyof typeof ACTION_LABELS) => {
+  const runAction = async (action: RaffleActionKey) => {
     setPendingAction(null)
     setBusy(true); setError(null); setSpun(null)
     try {
@@ -207,8 +240,11 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
     } catch (err) { setError(raffleErrorMessage(err)) } finally { setBusy(false) }
   }
 
-  const act = (action: keyof typeof ACTION_LABELS) => {
-    const question = confirmAction(action)
+  const act = (action: RaffleActionKey) => {
+    const question =
+      action === 'close' ? t('sceneEd.raffleConfirmClose')
+      : action === 'cancel' ? t('sceneEd.raffleConfirmCancel')
+      : null
     if (question) { setPendingAction({ action, question }); return }
     void runAction(action)
   }
@@ -231,12 +267,12 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
   const canSpin = r?.status === 'open' || r?.status === 'drawn'
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-6 space-y-6">
-      <button type="button" onClick={onBack} className="text-xs text-blue-300 underline underline-offset-2 hover:text-white">← All raffles</button>
+      <button type="button" onClick={onBack} className="text-xs text-blue-300 underline underline-offset-2 hover:text-white">{t('sceneEd.raffleAllBack')}</button>
       <ConfirmDialog
         open={!!pendingAction}
-        title="Confirm raffle action"
+        title={t('sceneEd.raffleConfirmTitle')}
         message={pendingAction?.question ?? ''}
-        confirmLabel={pendingAction ? ACTION_LABELS[pendingAction.action] : 'Confirm'}
+        confirmLabel={pendingAction ? t(ACTION_KEYS[pendingAction.action]) : t('sceneEd.raffleConfirm')}
         danger={pendingAction?.action === 'cancel' || pendingAction?.action === 'close'}
         busy={busy}
         onClose={() => setPendingAction(null)}
@@ -248,33 +284,37 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-medium text-white">{r.name}</h2>
-              <p className="text-xs text-gray-400">Prize: {r.prize} · {r.winnersCount} {r.winnersCount === 1 ? 'winner' : 'winners'} · {MODE_LABELS[r.mode]}</p>
+              <p className="text-xs text-gray-400">
+                {r.winnersCount === 1
+                  ? t('sceneEd.raffleDetailSubOne', { prize: r.prize, count: 1, mode: t(MODE_KEYS[r.mode]) })
+                  : t('sceneEd.raffleDetailSubMany', { prize: r.prize, count: r.winnersCount, mode: t(MODE_KEYS[r.mode]) })}
+              </p>
             </div>
             <div className="flex items-center gap-2">
               <StatusChip status={r.status} />
               <ScheduleNote raffle={r} />
               {(r.status === 'draft' || r.status === 'open') && (
                 <button type="button" disabled={busy} onClick={() => { setSpun(null); setEditing(true) }}
-                  className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">Edit</button>
+                  className="rounded-md bg-gray-800 px-3 py-1.5 text-sm text-gray-300 hover:bg-gray-700 disabled:opacity-50">{t('sceneEd.editBtn')}</button>
               )}
               {raffleActions(r.status).map((a) => (
                 <button key={a} type="button" disabled={busy} onClick={() => act(a)}
                   className={`rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${a === 'cancel' || a === 'close' ? 'bg-gray-800 text-gray-300 hover:bg-gray-700' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
-                  {ACTION_LABELS[a]}
+                  {t(ACTION_KEYS[a])}
                 </button>
               ))}
             </div>
           </div>
 
           {canSpin && (
-            <section aria-label="Next spin" className="flex flex-wrap items-end gap-4 text-xs text-gray-400">
-              <label>Winners this spin
+            <section aria-label={t('sceneEd.raffleNextSpinAria')} className="flex flex-wrap items-end gap-4 text-xs text-gray-400">
+              <label>{t('sceneEd.raffleWinnersThisSpin')}
                 <input type="number" min={1} max={r.winnersCount} className={`${INPUT} mt-1 block w-24`} value={count}
                   onChange={(e) => setSpinCount(Number(e.target.value))} />
               </label>
               {detail.snapshots.length > 0 && (
                 <fieldset>
-                  <legend className="mb-1">Snapshots to draw from</legend>
+                  <legend className="mb-1">{t('sceneEd.raffleSnapshotsLegend')}</legend>
                   <div className="flex flex-wrap gap-3">
                     {detail.snapshots.map((s) => (
                       <label key={s.id} className="inline-flex items-center gap-1 text-gray-300">
@@ -289,17 +329,17 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
           )}
 
           {spun && (
-            <section aria-label="Winners">
-              <h3 className="mb-2 text-sm font-medium text-gray-300">Winners</h3>
+            <section aria-label={t('sceneEd.raffleWinners')}>
+              <h3 className="mb-2 text-sm font-medium text-gray-300">{t('sceneEd.raffleWinners')}</h3>
               <ul className="space-y-1 rounded-md bg-gray-800 p-3">{spun.map((w) => <Winner key={w.entryId} w={w} />)}</ul>
             </section>
           )}
 
           <section>
-            <h3 className="mb-2 text-sm font-medium text-gray-300">Entries ({detail.entries.length})</h3>
-            {detail.entries.length === 0 ? <p className="text-sm text-gray-500">No entries yet.</p> : (
+            <h3 className="mb-2 text-sm font-medium text-gray-300">{t('sceneEd.raffleEntriesCount', { count: detail.entries.length })}</h3>
+            {detail.entries.length === 0 ? <p className="text-sm text-gray-500">{t('sceneEd.raffleEntriesEmpty')}</p> : (
               <table className="w-full text-left text-sm">
-                <thead className="text-xs text-gray-500"><tr><th className="py-1">Name</th><th>Wallet</th><th>Minutes present</th><th>Last seen</th></tr></thead>
+                <thead className="text-xs text-gray-500"><tr><th className="py-1">{t('sceneEd.raffleName')}</th><th>{t('sceneEd.raffleColWallet')}</th><th>{t('sceneEd.raffleColMinPresent')}</th><th>{t('sceneEd.raffleColLastSeen')}</th></tr></thead>
                 <tbody>
                   {detail.entries.map((e) => {
                     const { name, wallet } = entryLabel(e)
@@ -318,23 +358,31 @@ function RafflePage({ raffleId, sceneId, sceneName, onBack }: { raffleId: string
           </section>
 
           <section>
-            <h3 className="mb-2 text-sm font-medium text-gray-300">Snapshots ({detail.snapshots.length})</h3>
-            {detail.snapshots.length === 0 ? <p className="text-sm text-gray-500">No snapshots yet. A spin only counts entrants who were present in a snapshot.</p> : (
+            <h3 className="mb-2 text-sm font-medium text-gray-300">{t('sceneEd.raffleSnapshotsCount', { count: detail.snapshots.length })}</h3>
+            {detail.snapshots.length === 0 ? <p className="text-sm text-gray-500">{t('sceneEd.raffleSnapshotsEmpty')}</p> : (
               <ul className="space-y-1 text-sm text-gray-300">
-                {detail.snapshots.map((s) => <li key={s.id}>{when(s.takenAt)} · {s.trigger === 'auto' ? 'Automatic' : 'Manual'} · {s.entryIds.length} present</li>)}
+                {detail.snapshots.map((s) => (
+                  <li key={s.id}>
+                    {t('sceneEd.raffleSnapRow', {
+                      time: when(s.takenAt),
+                      kind: s.trigger === 'auto' ? t('sceneEd.raffleSnapAuto') : t('sceneEd.raffleSnapManual'),
+                      count: s.entryIds.length,
+                    })}
+                  </li>
+                ))}
               </ul>
             )}
           </section>
 
           <section>
-            <h3 className="mb-2 text-sm font-medium text-gray-300">Draws ({detail.draws.length})</h3>
-            {detail.draws.length === 0 ? <p className="text-sm text-gray-500">No draws yet.</p> : (
+            <h3 className="mb-2 text-sm font-medium text-gray-300">{t('sceneEd.raffleDrawsCount', { count: detail.draws.length })}</h3>
+            {detail.draws.length === 0 ? <p className="text-sm text-gray-500">{t('sceneEd.raffleDrawsEmpty')}</p> : (
               <ul className="space-y-3">
                 {detail.draws.map((d) => (
                   <li key={d.id} className="rounded-md bg-gray-800 p-3">
                     <div className="mb-2 flex items-center justify-between text-xs text-gray-400">
                       <span>{when(d.drawnAt)}</span>
-                      <button type="button" onClick={() => (record?.id === d.id ? setRecord(null) : viewRecord(d.id))} className="text-orange-400 hover:underline">View record</button>
+                      <button type="button" onClick={() => (record?.id === d.id ? setRecord(null) : viewRecord(d.id))} className="text-orange-400 hover:underline">{t('sceneEd.raffleViewRecord')}</button>
                     </div>
                     <ul className="space-y-1">{d.winners.map((w) => <Winner key={w.entryId} w={w} />)}</ul>
                     {record?.id === d.id && <pre className="mt-2 max-h-64 overflow-auto rounded bg-gray-950 p-2 text-xs text-gray-300">{record.json}</pre>}

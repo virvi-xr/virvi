@@ -3,11 +3,13 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { DEFAULT_VENUE_RULES, type VenueRules } from '@virvixr/shared'
 import { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import {
   formatSlotRange,
-  placeKindLabel,
   slugifyVenueName,
   type SceneLivePlace,
+  type ScenePlaceKind,
   type SceneVenueOverview,
 } from '@/lib/virvi-city'
 import { ArrowUpRightIcon, CheckIcon } from '@/components/icons'
@@ -16,18 +18,25 @@ import { Badge } from '@/components/ui'
 const INPUT =
   'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
 
+const PLACE_KIND_KEYS: Record<ScenePlaceKind, MessageKey> = {
+  dcl_world: 'sceneEd.venuePlaceKind.dcl_world',
+  dcl_parcels: 'sceneEd.venuePlaceKind.dcl_parcels',
+  hyperfy: 'sceneEd.venuePlaceKind.hyperfy',
+  ar: 'sceneEd.venuePlaceKind.ar',
+}
+
+const ELEMENT_KIND_KEYS: Record<'video' | 'image' | 'sound', MessageKey> = {
+  video: 'sceneEd.venueElKind.video',
+  image: 'sceneEd.venueElKind.image',
+  sound: 'sceneEd.venueElKind.sound',
+}
+
 function browserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
     return 'UTC'
   }
-}
-
-function elementKindLabel(type: 'video' | 'image' | 'sound'): string {
-  if (type === 'video') return 'Screen'
-  if (type === 'image') return 'Poster'
-  return 'Sound'
 }
 
 /**
@@ -43,6 +52,7 @@ export function SceneVenueTab({
   sceneId: string
   sceneName: string
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [overview, setOverview] = useState<SceneVenueOverview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -94,11 +104,11 @@ export function SceneVenueTab({
       setOverview(data)
       hydrateForm(data)
     } catch (err: any) {
-      setLoadError(err?.body?.error || err?.message || "Couldn't load venue settings.")
+      setLoadError(err?.body?.error || err?.message || t('sceneEd.venueErrLoad'))
     } finally {
       setLoading(false)
     }
-  }, [api, hydrateForm, sceneId])
+  }, [api, hydrateForm, sceneId, t])
 
   useEffect(() => {
     void load()
@@ -136,8 +146,8 @@ export function SceneVenueTab({
 
     const cleanName = name.trim()
     const cleanSlug = slug.trim().toLowerCase()
-    if (!cleanName) return setSaveError('Enter a venue name.')
-    if (!cleanSlug) return setSaveError('Enter a link name.')
+    if (!cleanName) return setSaveError(t('sceneEd.venueErrName'))
+    if (!cleanSlug) return setSaveError(t('sceneEd.venueErrSlug'))
 
     setSaving(true)
     try {
@@ -151,7 +161,7 @@ export function SceneVenueTab({
           rentableElementIds: rentableIds,
           isListed: overview.places.length > 0 ? isListed : false,
         })
-        setSavedMsg('Venue settings saved.')
+        setSavedMsg(t('sceneEd.venueSaved'))
       } else {
         await api.createVenue({
           sceneId,
@@ -163,18 +173,18 @@ export function SceneVenueTab({
           rentableElementIds: rentableIds,
           isListed: overview.places.length > 0 ? isListed : false,
         })
-        setSavedMsg('This scene is now a venue.')
+        setSavedMsg(t('sceneEd.venueCreated'))
       }
       await load()
     } catch (err: any) {
-      setSaveError(err?.body?.error || err?.message || "Couldn't save venue settings.")
+      setSaveError(err?.body?.error || err?.message || t('sceneEd.venueErrSave'))
     } finally {
       setSaving(false)
     }
   }
 
   if (loading) {
-    return <p className="py-6 text-sm text-gray-400">Loading venue settings…</p>
+    return <p className="py-6 text-sm text-gray-400">{t('sceneEd.venueLoading')}</p>
   }
 
   if (loadError) {
@@ -196,9 +206,9 @@ export function SceneVenueTab({
       <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-white">Where this scene is live</h2>
+            <h2 className="text-base font-semibold text-white">{t('sceneEd.venuePlacesHeading')}</h2>
             <p className="mt-1 text-xs text-gray-400">
-              A venue covers every place this scene runs. A booking takes over all of them together because they share the scene&apos;s presets.
+              {t('sceneEd.venuePlacesDesc')}
             </p>
           </div>
           {venue && venue.isListed && (
@@ -207,13 +217,13 @@ export function SceneVenueTab({
                 href="/cities"
                 className="inline-flex items-center gap-1 rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white"
               >
-                Public Virvi City <ArrowUpRightIcon size={12} />
+                {t('sceneEd.venuePublicCity')} <ArrowUpRightIcon size={12} />
               </Link>
               <Link
                 href={`/virvi-cities?venue=${encodeURIComponent(venue.id)}`}
                 className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/25"
               >
-                Booking link <ArrowUpRightIcon size={12} />
+                {t('sceneEd.venueBookingLink')} <ArrowUpRightIcon size={12} />
               </Link>
             </div>
           )}
@@ -224,7 +234,7 @@ export function SceneVenueTab({
             {places.map((p: SceneLivePlace, i: number) => (
               <li key={`${p.kind}-${p.label}-${i}`} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone="neutral">{placeKindLabel(p.kind)}</Badge>
+                  <Badge tone="neutral">{t(PLACE_KIND_KEYS[p.kind])}</Badge>
                   <span className="font-medium text-white">{p.label}</span>
                   {p.detail && <span className="text-xs text-gray-400">({p.detail})</span>}
                 </div>
@@ -235,7 +245,7 @@ export function SceneVenueTab({
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300"
                   >
-                    Visit <ArrowUpRightIcon size={12} />
+                    {t('sceneEd.venueVisit')} <ArrowUpRightIcon size={12} />
                   </a>
                 )}
               </li>
@@ -243,15 +253,15 @@ export function SceneVenueTab({
           </ul>
         ) : (
           <div className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200">
-            <p className="font-medium">This scene isn&apos;t live anywhere yet.</p>
+            <p className="font-medium">{t('sceneEd.venueNotLiveTitle')}</p>
             <p className="mt-1 text-amber-100/80">
-              You can still set it up as a venue now, but it can&apos;t be listed on Virvi City until it is live in at least one Decentraland World, Genesis City parcel, Hyperfy world, or published AR space.
+              {t('sceneEd.venueNotLiveDesc')}
             </p>
             <Link
               href={`/sync?scene=${encodeURIComponent(sceneId)}`}
               className="mt-2.5 inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-50 hover:bg-amber-500/30"
             >
-              Open Sync &amp; Worlds <ArrowUpRightIcon size={12} />
+              {t('sceneEd.venueOpenSyncWorlds')} <ArrowUpRightIcon size={12} />
             </Link>
           </div>
         )}
@@ -262,48 +272,48 @@ export function SceneVenueTab({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">
-              {venue ? 'Venue settings' : 'Make this a venue'}
+              {venue ? t('sceneEd.venueSettingsHeading') : t('sceneEd.venueMakeHeading')}
             </h2>
             {defaultPreset ? (
               <p className="mt-1 text-xs text-gray-400">
                 {venue ? (
                   <>
-                    Default preset: <span className="font-medium text-gray-200">{defaultPreset.name}</span>. Each booking starts from a copy of this preset, and the venue returns to it when the booking ends.
+                    {t('sceneEd.venueDefaultPresetBefore')}<span className="font-medium text-gray-200">{defaultPreset.name}</span>{t('sceneEd.venueDefaultPresetAfter')}
                   </>
                 ) : (
                   <>
-                    Your current live preset (<span className="font-medium text-gray-200">{defaultPreset.name}</span>) becomes the venue&apos;s default preset — the venue returns to it automatically after each booking.
+                    {t('sceneEd.venueLivePresetBefore')}<span className="font-medium text-gray-200">{defaultPreset.name}</span>{t('sceneEd.venueLivePresetAfter')}
                   </>
                 )}
               </p>
             ) : (
               <p className="mt-1 text-xs text-amber-300">
-                Make a preset live before turning this scene into a venue.
+                {t('sceneEd.venueNeedLivePreset')}
               </p>
             )}
           </div>
           {venue && (
             <Badge tone={venue.isListed ? 'success' : 'neutral'}>
-              {venue.isListed ? 'Listed on Virvi City' : 'Unlisted'}
+              {venue.isListed ? t('sceneEd.venueListedBadge') : t('sceneEd.venueUnlistedBadge')}
             </Badge>
           )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">Venue name</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueNameLabel')}</span>
             <input
               type="text"
               maxLength={120}
               required
               value={name}
               onChange={(e) => handleNameChange(e.target.value)}
-              placeholder="e.g. Rooftop Lounge"
+              placeholder={t('sceneEd.venueNamePlaceholder')}
               className={INPUT}
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">Link name</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueSlugLabel')}</span>
             <input
               type="text"
               maxLength={80}
@@ -318,18 +328,18 @@ export function SceneVenueTab({
             />
           </label>
           <label className="block sm:col-span-2">
-            <span className="mb-1 block text-xs text-gray-400">Description</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueDescLabel')}</span>
             <textarea
               rows={3}
               maxLength={1000}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="What kind of events, showcases, or meetups fit this venue?"
+              placeholder={t('sceneEd.venueDescPlaceholder')}
               className={INPUT}
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">Timezone</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.schedTimezone')}</span>
             <input
               type="text"
               maxLength={100}
@@ -343,10 +353,10 @@ export function SceneVenueTab({
 
         {/* Booking rules */}
         <fieldset className="space-y-3 border-t border-gray-800 pt-4">
-          <legend className="text-xs font-semibold uppercase tracking-wider text-gray-400">Booking rules</legend>
+          <legend className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t('sceneEd.venueBookingRulesLegend')}</legend>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Min hours</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueMinHours')}</span>
               <input
                 type="number"
                 min={0.5}
@@ -357,7 +367,7 @@ export function SceneVenueTab({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Max hours</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueMaxHours')}</span>
               <input
                 type="number"
                 min={1}
@@ -368,7 +378,7 @@ export function SceneVenueTab({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Setup lead (min)</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueSetupLead')}</span>
               <input
                 type="number"
                 min={0}
@@ -379,7 +389,7 @@ export function SceneVenueTab({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Grace after (min)</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueGraceAfter')}</span>
               <input
                 type="number"
                 min={0}
@@ -390,7 +400,7 @@ export function SceneVenueTab({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Buffer (min)</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('sceneEd.venueBuffer')}</span>
               <input
                 type="number"
                 min={0}
@@ -406,19 +416,19 @@ export function SceneVenueTab({
         {/* Renter-changeable items */}
         <fieldset className="space-y-2.5 border-t border-gray-800 pt-4">
           <legend className="text-xs font-semibold uppercase tracking-wider text-gray-400">
-            Screens, posters &amp; sounds renters may change
+            {t('sceneEd.venueRentableLegend')}
           </legend>
           <p className="text-xs text-gray-400">
-            Choose which items from <span className="text-gray-200">{defaultPreset?.name ?? 'the live preset'}</span> renters and their crew can swap during a booking.
+            {t('sceneEd.venueRentableDescBefore')}<span className="text-gray-200">{defaultPreset?.name ?? t('sceneEd.venueRentableDescFallback')}</span>{t('sceneEd.venueRentableDescAfter')}
           </p>
           {hasActiveBookings && (
             <p className="text-xs text-amber-300">
-              Active or upcoming bookings depend on currently checked items — you can add more items, but wait until bookings end before unchecking existing ones.
+              {t('sceneEd.venueActiveBookingsWarn')}
             </p>
           )}
           {rentableCandidates.length === 0 ? (
             <p className="rounded-md border border-gray-800 bg-gray-950/60 px-3 py-2.5 text-xs text-gray-500">
-              No video screens, image posters, or sounds are in this preset yet.
+              {t('sceneEd.venueNoRentables')}
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -441,9 +451,9 @@ export function SceneVenueTab({
                       onChange={() => toggleRentable(item.id)}
                       className="rounded border-gray-600"
                     />
-                    <span className="truncate font-medium">{item.name || 'Untitled'}</span>
+                    <span className="truncate font-medium">{item.name || t('sceneEd.venueUntitled')}</span>
                     <span className="ml-auto shrink-0 rounded bg-gray-800 px-1.5 py-0.5 text-[11px] text-gray-400">
-                      {elementKindLabel(item.type)}
+                      {t(ELEMENT_KIND_KEYS[item.type])}
                     </span>
                   </label>
                 )
@@ -463,11 +473,9 @@ export function SceneVenueTab({
               className="mt-1 rounded border-gray-600"
             />
             <div>
-              <span className="block text-sm font-medium text-white">List on Virvi City</span>
+              <span className="block text-sm font-medium text-white">{t('sceneEd.venueListToggle')}</span>
               <span className="block text-xs text-gray-400">
-                {hasPlaces
-                  ? 'Show this venue on /cities so organizers can view its live places and book open slots.'
-                  : 'Deploy this scene to at least one live place before listing it on Virvi City.'}
+                {hasPlaces ? t('sceneEd.venueListHintLive') : t('sceneEd.venueListHintNotLive')}
               </span>
             </div>
           </label>
@@ -490,7 +498,7 @@ export function SceneVenueTab({
             disabled={saving || !defaultPreset}
             className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-50"
           >
-            {saving ? 'Saving…' : venue ? 'Save venue settings' : 'Make this a venue'}
+            {saving ? t('common.saving') : venue ? t('sceneEd.venueSaveBtn') : t('sceneEd.venueMakeHeading')}
           </button>
         </div>
       </form>
@@ -498,9 +506,9 @@ export function SceneVenueTab({
       {/* Upcoming bookings */}
       {venue && (
         <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
-          <h2 className="text-base font-semibold text-white">Upcoming bookings</h2>
+          <h2 className="text-base font-semibold text-white">{t('sceneEd.venueUpcomingHeading')}</h2>
           {upcomingBookings.length === 0 ? (
-            <p className="mt-2 text-xs text-gray-400">No upcoming bookings yet.</p>
+            <p className="mt-2 text-xs text-gray-400">{t('sceneEd.venueUpcomingEmpty')}</p>
           ) : (
             <ul className="mt-3 divide-y divide-gray-800 rounded-md border border-gray-800 bg-gray-950/60">
               {upcomingBookings.map((b) => (
@@ -512,7 +520,7 @@ export function SceneVenueTab({
                     </p>
                   </div>
                   <Badge tone={b.status === 'live' ? 'warning' : 'success'}>
-                    {b.status === 'live' ? 'Live now' : b.status}
+                    {b.status === 'live' ? t('sceneEd.venueLiveNow') : b.status}
                   </Badge>
                 </li>
               ))}
