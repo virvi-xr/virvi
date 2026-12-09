@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { fileToBase64, useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { API_URL } from '@/lib/config'
 import { signinPath } from '@/lib/landing-route'
 import { Badge } from '@/components/ui'
@@ -124,6 +125,7 @@ export function CreateEventForm({
   onCancel,
 }: CreateEventFormProps) {
   const router = useRouter()
+  const { t } = useI18n()
   const { user, scenePass, loading: authLoading } = useAuth()
   const api = useApi()
   const signedIn = !!user && !user.trial && !scenePass
@@ -345,8 +347,8 @@ export function CreateEventForm({
         setLocError(
           built.error ||
             (dclMode === 'parcels'
-              ? 'Enter Decentraland parcel coordinates like 10,-20.'
-              : 'Enter a Decentraland World name like myworld.dcl.eth.'),
+              ? t('createEvent.errDclParcels')
+              : t('createEvent.errDclWorld')),
         )
         return null
       }
@@ -369,11 +371,11 @@ export function CreateEventForm({
 
     if (!isPhysical) {
       if (!trimmedUrl || !/^https:\/\/[^\s/]+\.[^\s/]+/i.test(trimmedUrl)) {
-        setLocError('Enter a valid https:// link where attendees can join or watch.')
+        setLocError(t('createEvent.errValidHttps'))
         return null
       }
     } else if (!trimmedLabel) {
-      setLocError('Enter a venue name and city for an in-person / AR location.')
+      setLocError(t('createEvent.errPhysicalVenue'))
       return null
     }
 
@@ -395,7 +397,7 @@ export function CreateEventForm({
     setLocError('')
     const draft = buildDraftFromComposer()
     if (!draft) {
-      if (!locError) setLocError('Fill in the location details before adding.')
+      if (!locError) setLocError(t('createEvent.errFillLoc'))
       return
     }
     setLocations((prev) => [...prev, draft])
@@ -423,11 +425,11 @@ export function CreateEventForm({
     const trimmedName = newWorldName.trim()
     const trimmedHome = newWorldUrl.trim()
     if (!trimmedName) {
-      setLocError('Give the world or metaverse a name.')
+      setLocError(t('createEvent.errWorldName'))
       return
     }
     if (!/^https:\/\/[^\s/]+\.[^\s/]+/i.test(trimmedHome)) {
-      setLocError('Enter the platform homepage starting with https://.')
+      setLocError(t('createEvent.errWorldHomepage'))
       return
     }
 
@@ -447,7 +449,7 @@ export function CreateEventForm({
         setNewWorldUrl('')
         setNewWorldHint('')
       } catch (err: any) {
-        setLocError(err?.message ?? 'Could not add that world.')
+        setLocError(err?.message ?? t('createEvent.errAddWorld'))
       } finally {
         setCreatingWorld(false)
       }
@@ -481,11 +483,11 @@ export function CreateEventForm({
   const handleStartAuthHandoff = async (authMode: 'register' | 'signin') => {
     setError('')
     if (!name.trim()) {
-      setError('Give your event a name first.')
+      setError(t('createEvent.errNameFirst'))
       return
     }
     if (picked) {
-      setError('Apply or cancel your cover picture crop before continuing.')
+      setError(t('createEvent.errCropFirst'))
       return
     }
     const finalLocations = collectFinalLocations()
@@ -513,11 +515,11 @@ export function CreateEventForm({
     }
     setError('')
     if (!name.trim()) {
-      setError('Give your event a name.')
+      setError(t('createEvent.errName'))
       return
     }
     if (picked) {
-      setError('Apply or cancel your cover picture crop before creating the event.')
+      setError(t('createEvent.errCropBeforeCreate'))
       return
     }
     const finalLocations = collectFinalLocations()
@@ -589,7 +591,7 @@ export function CreateEventForm({
         router.push(`/events?id=${encodeURIComponent(event.id)}`)
       }
     } catch (err: any) {
-      setError(err?.message ?? 'Could not create the event. Please check your details and try again.')
+      setError(err?.message ?? t('createEvent.errCreate'))
     } finally {
       setSubmitting(false)
     }
@@ -604,23 +606,23 @@ export function CreateEventForm({
     <form onSubmit={handleSubmit} className="space-y-6 rounded-xl border border-gray-800 bg-gray-900 p-5 sm:p-6">
       {resumedBanner && signedIn && (
         <div role="status" className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-200">
-          You&apos;re signed in! Your event draft has been restored below — review and click <strong>Publish Event</strong> to submit.
+          {t('createEvent.resumedBefore')}<strong>{t('createEvent.publishEventBtn')}</strong>{t('createEvent.resumedAfter')}
         </div>
       )}
 
       {/* 1. Core Event Details */}
       <section className="space-y-3">
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">1. Event Details</h2>
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">{t('createEvent.step1Title')}</h2>
         <div>
           <label htmlFor="create-event-name" className="mb-1 block text-xs text-gray-400">
-            Event name <span className="text-red-400">*</span>
+            {t('createEvent.nameLabel')} <span className="text-red-400">*</span>
           </label>
           <input
             id="create-event-name"
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Friday Rooftop Open Mic"
+            placeholder={t('createEvent.namePlaceholder')}
             maxLength={200}
             required
             className={fieldClass}
@@ -628,21 +630,21 @@ export function CreateEventForm({
         </div>
         <div>
           <label htmlFor="create-event-desc" className="mb-1 block text-xs text-gray-400">
-            Description
+            {t('createEvent.descLabel')}
           </label>
           <textarea
             id="create-event-desc"
             rows={3}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Tell attendees what to expect, who's performing, or how to join…"
+            placeholder={t('createEvent.descPlaceholder')}
             maxLength={10000}
             className={fieldClass}
           />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">Start time</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('createEvent.startTime')}</span>
             <input
               type="datetime-local"
               value={startTime}
@@ -655,7 +657,7 @@ export function CreateEventForm({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">End time</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('createEvent.endTime')}</span>
             <input
               type="datetime-local"
               value={endTime}
@@ -664,9 +666,9 @@ export function CreateEventForm({
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-gray-400">Timezone</span>
+            <span className="mb-1 block text-xs text-gray-400">{t('createEvent.timezone')}</span>
             <select
-              aria-label="Timezone"
+              aria-label={t('createEvent.timezone')}
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               className={fieldClass}
@@ -683,12 +685,17 @@ export function CreateEventForm({
       <section className="space-y-3 border-t border-gray-800 pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">2. Cover Picture</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">{t('createEvent.step2Title')}</h2>
             <p className="mt-0.5 text-xs text-gray-400">
-              2:1 landscape ({EVENT_COVER_RECOMMENDED.width}×{EVENT_COVER_RECOMMENDED.height} px recommended, min {EVENT_COVER_MIN.width}×{EVENT_COVER_MIN.height} px) — matches Decentraland&apos;s Event Calendar and What&apos;s On cards.
+              {t('createEvent.step2Hint', {
+                recW: EVENT_COVER_RECOMMENDED.width,
+                recH: EVENT_COVER_RECOMMENDED.height,
+                minW: EVENT_COVER_MIN.width,
+                minH: EVENT_COVER_MIN.height,
+              })}
             </p>
           </div>
-          {cover && <Badge tone="success">Cover ready</Badge>}
+          {cover && <Badge tone="success">{t('createEvent.coverReady')}</Badge>}
         </div>
 
         <input
@@ -707,7 +714,7 @@ export function CreateEventForm({
             >
               <img
                 src={picked.objectUrl}
-                alt="Cover crop preview"
+                alt={t('createEvent.cropPreviewAlt')}
                 draggable={false}
                 style={{
                   position: 'absolute',
@@ -721,7 +728,7 @@ export function CreateEventForm({
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block text-xs text-gray-400">
-                Zoom ({cropPos.zoom.toFixed(2)}×)
+                {t('createEvent.zoomLabel', { zoom: cropPos.zoom.toFixed(2) })}
                 <input
                   type="range"
                   min={1}
@@ -733,7 +740,7 @@ export function CreateEventForm({
                 />
               </label>
               <label className="block text-xs text-gray-400">
-                Pan X
+                {t('createEvent.panX')}
                 <input
                   type="range"
                   min={0}
@@ -745,7 +752,7 @@ export function CreateEventForm({
                 />
               </label>
               <label className="block text-xs text-gray-400">
-                Pan Y
+                {t('createEvent.panY')}
                 <input
                   type="range"
                   min={0}
@@ -764,7 +771,7 @@ export function CreateEventForm({
                 onClick={applyCrop}
                 className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                {cropping ? 'Cropping…' : 'Use this 2:1 cover'}
+                {cropping ? t('createEvent.cropping') : t('createEvent.useCoverBtn')}
               </button>
               <button
                 type="button"
@@ -772,7 +779,7 @@ export function CreateEventForm({
                 onClick={cancelCrop}
                 className="rounded-md border border-gray-700 px-3.5 py-1.5 text-sm text-gray-300 hover:border-gray-500"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
             </div>
           </div>
@@ -780,7 +787,7 @@ export function CreateEventForm({
           <div className="space-y-3">
             {cover && (
               <div className="overflow-hidden rounded-lg border border-gray-800 bg-gray-950" style={{ maxWidth: 480 }}>
-                <img src={cover.previewUrl} alt="Event cover preview" className="aspect-[2/1] w-full object-cover" />
+                <img src={cover.previewUrl} alt={t('createEvent.coverPreviewAlt')} className="aspect-[2/1] w-full object-cover" />
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -789,7 +796,7 @@ export function CreateEventForm({
                 onClick={() => fileRef.current?.click()}
                 className="rounded-md border border-gray-700 bg-gray-950 px-3.5 py-2 text-sm text-gray-200 hover:border-gray-500 hover:text-white"
               >
-                {cover ? 'Replace Cover Image' : 'Upload Cover Image'}
+                {cover ? t('createEvent.replaceCoverBtn') : t('createEvent.uploadCoverBtn')}
               </button>
               {signedIn && (
                 <button
@@ -797,7 +804,7 @@ export function CreateEventForm({
                   onClick={() => setShowLibrary(true)}
                   className="rounded-md border border-gray-700 bg-gray-950 px-3.5 py-2 text-sm text-gray-200 hover:border-gray-500 hover:text-white"
                 >
-                  Pick from My Library
+                  {t('createEvent.pickLibraryBtn')}
                 </button>
               )}
               {cover && (
@@ -806,7 +813,7 @@ export function CreateEventForm({
                   onClick={() => setCover(null)}
                   className="rounded-md border border-red-800/60 px-3 py-2 text-sm text-red-300 hover:bg-red-950/40"
                 >
-                  Remove
+                  {t('eventLoc.remove')}
                 </button>
               )}
             </div>
@@ -818,16 +825,16 @@ export function CreateEventForm({
       {/* 3. Where It Happens — Linked Virvi Spaces & Extensible World / Metaverse Locations */}
       <section className="space-y-4 border-t border-gray-800 pt-5">
         <div>
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">3. Where It Happens</h2>
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400">{t('createEvent.step3Title')}</h2>
           <p className="mt-0.5 text-xs text-gray-400">
-            Add one or more worlds, streams, or venues — no linked Virvi space required.
+            {t('createEvent.step3Hint')}
           </p>
         </div>
 
         {/* Optional: link your Virvi spaces */}
         {signedIn && scenes.length > 0 && (
           <div className="space-y-2 rounded-lg border border-gray-800 bg-gray-950/60 p-3.5">
-            <p className="text-xs font-medium text-gray-300">Link your Virvi Spaces (optional — auto-fills live Decentraland / Hyperfy / AR links)</p>
+            <p className="text-xs font-medium text-gray-300">{t('createEvent.linkSpacesLabel')}</p>
             <div className="flex flex-wrap gap-2">
               {scenes.map((sc) => {
                 const checked = selectedSceneIds.includes(sc.id)
@@ -867,7 +874,7 @@ export function CreateEventForm({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-white">{platName}</span>
-                      {loc.isPrimary && <Badge tone="info">Primary</Badge>}
+                      {loc.isPrimary && <Badge tone="info">{t('eventLoc.primaryBadge')}</Badge>}
                       {loc.label && <span className="text-gray-300">· {loc.label}</span>}
                     </div>
                     {loc.joinUrl && <p className="truncate text-xs text-gray-500">{loc.joinUrl}</p>}
@@ -879,7 +886,7 @@ export function CreateEventForm({
                         onClick={() => makePrimary(idx)}
                         className="text-xs text-blue-400 hover:text-blue-300"
                       >
-                        Make primary
+                        {t('eventLoc.makePrimary')}
                       </button>
                     )}
                     <button
@@ -887,7 +894,7 @@ export function CreateEventForm({
                       onClick={() => removeLocation(idx)}
                       className="text-xs text-red-400 hover:text-red-300"
                     >
-                      Remove
+                      {t('eventLoc.remove')}
                     </button>
                   </div>
                 </li>
@@ -900,19 +907,19 @@ export function CreateEventForm({
         <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-950/70 p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">Filter worlds / platforms</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('createEvent.filterWorldsLabel')}</span>
               <input
                 type="search"
                 value={worldQuery}
                 onChange={(e) => setWorldQuery(e.target.value)}
-                placeholder="Search 45+ worlds (Decentraland, VRChat, Resonite, Twitch…)"
+                placeholder={t('createEvent.filterWorldsPlaceholder')}
                 className={fieldClass}
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">World / Metaverse</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('eventLoc.worldSelectLabel')}</span>
               <select
-                aria-label="World or Metaverse"
+                aria-label={t('eventLoc.worldSelectAria')}
                 value={selectedSlug}
                 onChange={(e) => {
                   setSelectedSlug(e.target.value)
@@ -925,7 +932,7 @@ export function CreateEventForm({
                   <optgroup key={group.category} label={group.label}>
                     {group.items.map((p) => (
                       <option key={p.slug} value={p.slug}>
-                        {p.name}{!p.verified ? ' (Custom)' : ''}
+                        {p.name}{!p.verified ? t('eventLoc.customSuffix') : ''}
                       </option>
                     ))}
                   </optgroup>
@@ -942,43 +949,43 @@ export function CreateEventForm({
                   onClick={() => setDclMode('parcels')}
                   className={`rounded-md border px-3 py-1 text-xs font-medium ${dclMode === 'parcels' ? 'border-blue-500 bg-blue-950/50 text-white' : 'border-gray-800 text-gray-400 hover:text-white'}`}
                 >
-                  Genesis City Parcels (x,y)
+                  {t('createEvent.dclParcelsBtn')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setDclMode('world')}
                   className={`rounded-md border px-3 py-1 text-xs font-medium ${dclMode === 'world' ? 'border-blue-500 bg-blue-950/50 text-white' : 'border-gray-800 text-gray-400 hover:text-white'}`}
                 >
-                  Decentraland World (.dcl.eth)
+                  {t('createEvent.dclWorldBtn')}
                 </button>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
                   <span className="mb-1 block text-xs text-gray-400">
-                    {dclMode === 'parcels' ? 'Parcel coordinates' : 'World name'}
+                    {dclMode === 'parcels' ? t('createEvent.parcelCoords') : t('createEvent.worldName')}
                   </span>
                   <input
                     type="text"
                     value={dclValue}
                     onChange={(e) => setDclValue(e.target.value)}
-                    placeholder={dclMode === 'parcels' ? 'e.g. 10,-20' : 'e.g. thesilt.dcl.eth'}
+                    placeholder={dclMode === 'parcels' ? t('createEvent.parcelPlaceholder') : t('createEvent.worldPlaceholder')}
                     className={fieldClass}
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs text-gray-400">Venue label (optional)</span>
+                  <span className="mb-1 block text-xs text-gray-400">{t('createEvent.venueLabelOpt')}</span>
                   <input
                     type="text"
                     value={locLabel}
                     onChange={(e) => setLocLabel(e.target.value)}
-                    placeholder="e.g. Main Stage"
+                    placeholder={t('eventLoc.placeLabelPlaceholder')}
                     className={fieldClass}
                   />
                 </label>
               </div>
               {dclPreview?.joinUrl && (
                 <p className="text-xs text-emerald-300">
-                  Join link preview: <code className="text-emerald-200">{dclPreview.joinUrl}</code>
+                  {t('createEvent.joinLinkPreview')} <code className="text-emerald-200">{dclPreview.joinUrl}</code>
                 </p>
               )}
             </div>
@@ -986,19 +993,19 @@ export function CreateEventForm({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-xs text-gray-400">
-                  {selectedSlug === 'virvi-ar' ? 'Venue name & city' : 'Place / room label (optional)'}
+                  {selectedSlug === 'virvi-ar' ? t('createEvent.venueNameCity') : t('createEvent.placeRoomOpt')}
                 </span>
                 <input
                   type="text"
                   value={locLabel}
                   onChange={(e) => setLocLabel(e.target.value)}
-                  placeholder={selectedSlug === 'virvi-ar' ? 'e.g. The Hall, Austin TX' : 'e.g. Rooftop Stage'}
+                  placeholder={selectedSlug === 'virvi-ar' ? t('createEvent.arPlaceholder') : t('createEvent.roomPlaceholder')}
                   className={fieldClass}
                 />
               </label>
               <label className="block">
                 <span className="mb-1 block text-xs text-gray-400">
-                  Join / Watch URL {selectedSlug === 'virvi-ar' ? '(optional map link)' : ''}
+                  {t('createEvent.joinWatchUrl')}{selectedSlug === 'virvi-ar' ? t('createEvent.optMapLink') : ''}
                 </span>
                 <input
                   type="url"
@@ -1017,31 +1024,31 @@ export function CreateEventForm({
               onClick={addLocationFromComposer}
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-700 bg-blue-950/50 px-3 py-1.5 text-xs font-medium text-blue-200 hover:bg-blue-900/60"
             >
-              <PlusIcon size={14} /> Add location to event
+              <PlusIcon size={14} /> {t('createEvent.addLocationToEvent')}
             </button>
             <button
               type="button"
               onClick={() => setShowNewWorld((v) => !v)}
               className="text-xs text-gray-400 underline underline-offset-2 hover:text-white"
             >
-              {showNewWorld ? 'Hide new world form' : '+ Add a world / metaverse not listed'}
+              {showNewWorld ? t('createEvent.hideNewWorld') : t('createEvent.addWorldNotListed')}
             </button>
           </div>
 
           {showNewWorld && (
             <div className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-3.5">
-              <p className="text-xs font-medium text-white">Add a World / Metaverse to the dropdown</p>
+              <p className="text-xs font-medium text-white">{t('createEvent.addWorldHeading')}</p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <input
-                  aria-label="New world name"
+                  aria-label={t('createEvent.newWorldNameAria')}
                   type="text"
                   value={newWorldName}
                   onChange={(e) => setNewWorldName(e.target.value)}
-                  placeholder="World or platform name"
+                  placeholder={t('createEvent.newWorldNamePlaceholder')}
                   className={fieldClass}
                 />
                 <input
-                  aria-label="New world homepage URL"
+                  aria-label={t('createEvent.newWorldHomeAria')}
                   type="url"
                   value={newWorldUrl}
                   onChange={(e) => setNewWorldUrl(e.target.value)}
@@ -1049,7 +1056,7 @@ export function CreateEventForm({
                   className={fieldClass}
                 />
                 <select
-                  aria-label="New world category"
+                  aria-label={t('createEvent.newWorldCatAria')}
                   value={newWorldCategory}
                   onChange={(e) => setNewWorldCategory(e.target.value as MetaversePlatformCategory)}
                   className={fieldClass}
@@ -1059,11 +1066,11 @@ export function CreateEventForm({
                   ))}
                 </select>
                 <input
-                  aria-label="Join link hint (optional)"
+                  aria-label={t('createEvent.joinHintPlaceholder')}
                   type="text"
                   value={newWorldHint}
                   onChange={(e) => setNewWorldHint(e.target.value)}
-                  placeholder="Join link hint (optional)"
+                  placeholder={t('createEvent.joinHintPlaceholder')}
                   className={fieldClass}
                 />
               </div>
@@ -1074,14 +1081,14 @@ export function CreateEventForm({
                   onClick={handleCreateCustomWorld}
                   className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {creatingWorld ? 'Adding…' : 'Add world'}
+                  {creatingWorld ? t('createEvent.adding') : t('createEvent.addWorldBtn')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowNewWorld(false)}
                   className="rounded-md bg-gray-800 px-3 py-1.5 text-xs text-gray-300 hover:bg-gray-700"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
@@ -1101,9 +1108,9 @@ export function CreateEventForm({
             className="mt-1 accent-blue-500"
           />
           <span>
-            <strong className="text-white">List on Virvi&apos;s public What&apos;s On calendar</strong>
+            <strong className="text-white">{t('createEvent.listWhatsOnTitle')}</strong>
             <span className="block text-xs text-gray-400">
-              Show this event on virvi.io/whats-on once it has a start time and at least one location or linked space.
+              {t('createEvent.listWhatsOnSub')}
             </span>
           </span>
         </label>
@@ -1113,21 +1120,21 @@ export function CreateEventForm({
         {!authLoading && !signedIn ? (
           <div className="space-y-3 rounded-lg border border-blue-800/60 bg-blue-950/30 p-4">
             <p className="text-sm text-blue-100">
-              <strong>Create a free Virvi account to submit your event.</strong> Everything you filled out above (including your cover picture and locations) stays saved while you sign up.
+              <strong>{t('createEvent.authPromptBold')}</strong>{t('createEvent.authPromptRest')}
             </p>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="submit"
                 className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                Create free account &amp; publish event
+                {t('createEvent.createAccountPublish')}
               </button>
               <button
                 type="button"
                 onClick={() => void handleStartAuthHandoff('signin')}
                 className="rounded-md border border-gray-700 bg-gray-900 px-4 py-2.5 text-sm text-gray-200 hover:border-gray-500 hover:text-white"
               >
-                Already have an account? Sign in &amp; publish
+                {t('createEvent.signInPublish')}
               </button>
             </div>
           </div>
@@ -1139,7 +1146,7 @@ export function CreateEventForm({
                 disabled={submitting || authLoading}
                 className="rounded-md bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                {submitting ? 'Creating…' : mode === 'public' ? 'Publish Event' : 'Create Event'}
+                {submitting ? t('createEvent.creating') : mode === 'public' ? t('createEvent.publishEventBtn') : t('createEvent.createEventBtn')}
               </button>
               {onCancel && (
                 <button
@@ -1148,12 +1155,12 @@ export function CreateEventForm({
                   onClick={onCancel}
                   className="rounded-md bg-gray-800 px-4 py-2.5 text-sm text-gray-200 hover:bg-gray-700"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               )}
             </div>
             <p className="text-xs text-gray-400">
-              Once created, you can attach a Reward, schedule presets or video playlists, and publish to Decentraland.
+              {t('createEvent.afterCreateHint')}
             </p>
           </div>
         )}

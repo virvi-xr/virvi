@@ -3,13 +3,15 @@ import { eventPresetLabel, eventPresetsFor, eventShowingLabel, eventShowingsFor,
 import { presetDisplayName } from '@/lib/presets'
 import { useApi, useDemoPrefix } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
+import type { MessageKey } from '@/lib/i18n/messages'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, Suspense } from 'react'
 import Link from 'next/link'
 import { EventShowChecklist } from '@/components/assistant/ShowChecklist'
 import { ArrowUpRightIcon, CalendarIcon, ChevronDownIcon, PlusIcon } from '@/components/icons'
 import { Badge, EmptyState, InlineDescription, PageHeader, PrimaryButton, RowMenu, SearchField, SelectField, Skeleton, type Tone } from '@/components/ui'
-import { countLabel, plural } from '@/lib/format'
+import { countLabel } from '@/lib/format'
 import { dateParts, eventTiming, listEvents, type EventFilter, type EventSort, type EventTiming } from '@/lib/events'
 import { parseEventCreatePrefill } from '@/lib/conversion-bridges'
 import { Discover } from '@/components/events/Discover'
@@ -51,6 +53,7 @@ const eventHref = (id: string, prefix = '') => `${prefix}/events?id=${id}`
 
 function EventsContent() {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const prefix = useDemoPrefix()
   const searchParams = useSearchParams()
@@ -110,7 +113,7 @@ function EventsContent() {
       await api.deleteEvent(id)
       setEvents((prev) => prev.filter((e) => e.id !== id))
     } catch {
-      setError("Couldn't delete the event")
+      setError(t('eventsPage.errDelete'))
     }
   }
 
@@ -148,9 +151,9 @@ function EventsContent() {
     return (
       <div className="mx-auto max-w-7xl">
         <PageHeader
-          crumbs={['Workspace', { label: 'Events', href: `${prefix}/events` }, 'Discover']}
-          title="Discover"
-          subtitle="Events in other worlds."
+          crumbs={[t('eventsPage.crumbWorkspace'), { label: t('eventsPage.crumbEvents'), href: `${prefix}/events` }, t('eventsPage.crumbDiscover')]}
+          title={t('eventsPage.crumbDiscover')}
+          subtitle={t('eventsPage.discoverSubtitle')}
         />
         <Discover />
       </div>
@@ -160,11 +163,11 @@ function EventsContent() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={['Workspace', 'Events']}
-        title="Events"
+        crumbs={[t('eventsPage.crumbWorkspace'), t('eventsPage.crumbEvents')]}
+        title={t('eventsPage.crumbEvents')}
         count={loading ? undefined : countLabel(events.length)}
-        subtitle="Schedule and manage your experiences."
-        actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> Create Event</PrimaryButton>}
+        subtitle={t('eventsPage.subtitle')}
+        actions={<PrimaryButton onClick={() => setShowCreate(!showCreate)}><PlusIcon size={16} /> {t('eventsPage.createBtn')}</PrimaryButton>}
       />
 
       {showCreate && (
@@ -182,22 +185,26 @@ function EventsContent() {
       {!loading && events.length > 0 && (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-3">
-            <SearchField value={query} onChange={setQuery} placeholder="Search events..." label="Search events" />
-            <SelectField value={filter} onChange={(v) => setFilter(v as EventFilter)} label="Show" className="w-full sm:w-56">
-              <option value="all">All events</option>
-              <option value="upcoming">Upcoming</option>
-              <option value="live">Live now</option>
-              <option value="past">Past</option>
+            <SearchField value={query} onChange={setQuery} placeholder={t('eventsPage.searchPlaceholder')} label={t('eventsPage.searchLabel')} />
+            <SelectField value={filter} onChange={(v) => setFilter(v as EventFilter)} label={t('eventsPage.showLabel')} className="w-full sm:w-56">
+              <option value="all">{t('eventsPage.filterAll')}</option>
+              <option value="upcoming">{t('eventsPage.filterUpcoming')}</option>
+              <option value="live">{t('eventsPage.filterLive')}</option>
+              <option value="past">{t('eventsPage.filterPast')}</option>
             </SelectField>
           </div>
           <div className="mb-3 flex items-center justify-between gap-3 text-sm">
-            <span className="text-gray-400">{plural(shown.length, 'event')}</span>
+            <span className="text-gray-400">
+              {shown.length === 1
+                ? t('eventsPage.countOne', { count: shown.length })
+                : t('eventsPage.countMany', { count: shown.length })}
+            </span>
             <label className="relative flex items-center text-gray-400">
-              Sort:
+              {t('eventsPage.sortLabel')}
               <select value={sort} onChange={(e) => setSort(e.target.value as EventSort)}
                 className="appearance-none bg-transparent py-1 pl-1 pr-6 text-gray-200 outline-none">
-                <option value="start">Start date</option>
-                <option value="name">Name</option>
+                <option value="start">{t('eventsPage.sortStart')}</option>
+                <option value="name">{t('eventsPage.sortName')}</option>
               </select>
               <span className="pointer-events-none absolute right-0 text-gray-400"><ChevronDownIcon size={16} /></span>
             </label>
@@ -212,15 +219,15 @@ function EventsContent() {
           {[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse bg-gray-900" />)}
         </div>
       ) : events.length === 0 ? (
-        <EmptyState icon={<CalendarIcon size={40} />} title="No events yet"
-          body="An event puts your scenes and giveaways on a schedule. Create one to get started."
-          action={<PrimaryButton onClick={() => setShowCreate(true)}><PlusIcon size={16} /> Create Event</PrimaryButton>} />
+        <EmptyState icon={<CalendarIcon size={40} />} title={t('eventsPage.emptyTitle')}
+          body={t('eventsPage.emptyBody')}
+          action={<PrimaryButton onClick={() => setShowCreate(true)}><PlusIcon size={16} /> {t('eventsPage.createBtn')}</PrimaryButton>} />
       ) : shown.length === 0 ? (
-        <p className="py-12 text-center text-gray-500">No events match.</p>
+        <p className="py-12 text-center text-gray-500">{t('eventsPage.noMatch')}</p>
       ) : (
         <div className="corner-notch relative rounded-lg border border-gray-800 bg-gray-900">
           <div className="hidden grid-cols-[minmax(0,1fr)_11rem_11rem_6rem] gap-4 rounded-t-lg border-b border-gray-800 bg-gray-950/40 px-6 py-3 font-mono text-xs uppercase tracking-wider text-gray-400 md:grid">
-            <span>Event</span><span>Starts</span><span>Ends</span><span className="sr-only">Actions</span>
+            <span>{t('eventsPage.colEvent')}</span><span>{t('eventsPage.colStarts')}</span><span>{t('eventsPage.colEnds')}</span><span className="sr-only">{t('eventsPage.colActions')}</span>
           </div>
           {shown.map((evt, i) => (
             <EventRow key={evt.id} event={evt} first={i === 0}
@@ -235,6 +242,7 @@ function EventsContent() {
 }
 
 function DateCell({ iso, label }: { iso?: string | null; label: string }) {
+  const { t } = useI18n()
   const parts = dateParts(iso)
   return (
     <div className="text-sm">
@@ -244,12 +252,13 @@ function DateCell({ iso, label }: { iso?: string | null; label: string }) {
           <span className="font-medium text-gray-100 md:block">{parts.date}</span>{' '}
           <span className="text-gray-400 md:mt-1 md:block">{parts.time}</span>
         </>
-      ) : <span className="text-gray-500">Not set</span>}
+      ) : <span className="text-gray-500">{t('eventsPage.notSet')}</span>}
     </div>
   )
 }
 
 function EventRow({ event, first, onDescribe, onOpen, onDelete }: { event: any; first: boolean; onDescribe: (d: string) => Promise<void>; onOpen: () => void; onDelete: () => void }) {
+  const { t } = useI18n()
   const prefix = useDemoPrefix()
   return (
     <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-4 md:grid-cols-[minmax(0,1fr)_11rem_11rem_6rem] md:px-6 ${first ? '' : 'border-t border-gray-800'}`}>
@@ -264,20 +273,20 @@ function EventRow({ event, first, onDescribe, onOpen, onDelete }: { event: any; 
         </Link>
         <div className="min-w-0">
           <Link href={eventHref(event.id, prefix)} className="block truncate text-lg font-semibold hover:text-blue-300">{event.name}</Link>
-          <InlineDescription value={event.description} canEdit onSave={onDescribe} label="Event description" placeholder="What happens at this event?" spacing="mt-1.5" />
+          <InlineDescription value={event.description} canEdit onSave={onDescribe} label={t('eventsPage.descAria')} placeholder={t('eventsPage.descPlaceholder')} spacing="mt-1.5" />
         </div>
       </div>
       <div className="col-start-1 flex gap-4 md:col-start-auto md:contents">
-        <DateCell iso={event.startTime} label="Starts" />
-        <DateCell iso={event.endTime} label="Ends" />
+        <DateCell iso={event.startTime} label={t('eventsPage.colStarts')} />
+        <DateCell iso={event.endTime} label={t('eventsPage.colEnds')} />
       </div>
       <div className="col-start-2 row-span-2 row-start-1 flex items-center justify-end gap-1 md:col-start-auto md:row-span-1 md:row-start-auto">
-        <Link href={eventHref(event.id, prefix)} aria-label={`Open ${event.name}`} className="rounded p-2 text-gray-400 hover:bg-white/[0.05] hover:text-blue-300">
+        <Link href={eventHref(event.id, prefix)} aria-label={t('eventsPage.openAria', { name: event.name })} className="rounded p-2 text-gray-400 hover:bg-white/[0.05] hover:text-blue-300">
           <ArrowUpRightIcon size={20} />
         </Link>
-        <RowMenu label={`Actions for ${event.name}`} items={[
-          { label: 'Open event', onSelect: onOpen },
-          { label: 'Delete event', onSelect: onDelete, danger: true, confirm: 'Click again to delete' },
+        <RowMenu label={t('eventsPage.actionsAria', { name: event.name })} items={[
+          { label: t('eventsPage.openEvent'), onSelect: onOpen },
+          { label: t('eventsPage.deleteEvent'), onSelect: onDelete, danger: true, confirm: t('eventsPage.deleteConfirm') },
         ]} />
       </div>
     </div>
@@ -286,11 +295,11 @@ function EventRow({ event, first, onDescribe, onOpen, onDelete }: { event: any; 
 
 // ── Event Detail ─────────────────────────────────────────────────────────────
 
-const TIMING_BADGE: Record<EventTiming, [string, Tone]> = {
-  live: ['Live', 'success'],
-  upcoming: ['Upcoming', 'warning'],
-  past: ['Ended', 'neutral'],
-  unscheduled: ['Unscheduled', 'info'],
+const TIMING_BADGE: Record<EventTiming, [MessageKey, Tone]> = {
+  live: ['eventsPage.timingLive', 'success'],
+  upcoming: ['eventsPage.timingUpcoming', 'warning'],
+  past: ['eventsPage.timingPast', 'neutral'],
+  unscheduled: ['eventsPage.timingUnscheduled', 'info'],
 }
 
 function EventDetail({
@@ -305,6 +314,7 @@ function EventDetail({
   onDeleted: () => void
 }) {
   const { token } = useAuth()
+  const { t } = useI18n()
   const api = useApi()
   const prefix = useDemoPrefix()
 
@@ -357,7 +367,7 @@ function EventDetail({
       setEditEnd(ev.endTime ? toLocalInput(ev.endTime) : '')
       setEditTz(ev.timezone || 'UTC')
     } catch {
-      setError('Failed to load event')
+      setError(t('eventsPage.errLoad'))
     }
     setLoading(false)
   }
@@ -382,7 +392,7 @@ function EventDetail({
       setEvent((prev: any) => ({ ...prev, ...updated }))
       setPublishRefreshKey((k) => k + 1)
     } catch {
-      setError('Failed to save')
+      setError(t('eventsPage.errSave'))
     }
     setSaving(false)
   }
@@ -400,7 +410,7 @@ function EventDetail({
       await loadEvent()
       setLinkSceneId('')
     } catch {
-      setError('Failed to link scene')
+      setError(t('eventsPage.errLinkScene'))
     }
     setLinking(false)
   }
@@ -410,7 +420,7 @@ function EventDetail({
       await api.unlinkSceneFromEvent(eventId, sceneId)
       await loadEvent()
     } catch {
-      setError('Failed to unlink scene')
+      setError(t('eventsPage.errUnlinkScene'))
     }
   }
 
@@ -422,7 +432,7 @@ function EventDetail({
       await loadEvent()
       setLinkGiveawayId('')
     } catch {
-      setError('Failed to link giveaway')
+      setError(t('eventsPage.errLinkDrop'))
     }
     setLinkingGiveaway(false)
   }
@@ -432,13 +442,13 @@ function EventDetail({
       await api.unlinkGiveawayFromEvent(eventId, giveawayId)
       await loadEvent()
     } catch {
-      setError('Failed to unlink giveaway')
+      setError(t('eventsPage.errUnlinkDrop'))
     }
   }
 
   if (loading) return <Skeleton />
   if (error && !event) return <p className="text-red-400">{error}</p>
-  if (!event) return <p className="text-gray-400">Event not found.</p>
+  if (!event) return <p className="text-gray-400">{t('eventsPage.notFound')}</p>
 
   const linkedSceneIds = new Set(
     (event.sceneLinks || []).map((l: any) => l.sceneId)
@@ -450,23 +460,23 @@ function EventDetail({
   )
   const availableGiveaways = allGiveaways.filter((g) => !linkedGiveawayIds.has(g.id))
 
-  const [timingLabel, timingTone] = TIMING_BADGE[eventTiming(event)]
+  const [timingKey, timingTone] = TIMING_BADGE[eventTiming(event)]
   const liveHot = isOngoing(event) || isStartingSoon(event)
   const detailTabs: Array<{ key: EventDetailTab; label: string; dot?: boolean }> = [
-    { key: 'overview', label: 'Overview' },
-    { key: 'live', label: 'Live Console', dot: liveHot },
-    { key: 'report', label: 'Report' },
+    { key: 'overview', label: t('eventsPage.tabOverview') },
+    { key: 'live', label: t('eventsPage.tabLive'), dot: liveHot },
+    { key: 'report', label: t('eventsPage.tabReport') },
   ]
 
   return (
     <div className="space-y-6">
       <PageHeader
-        crumbs={['Workspace', { label: 'Events', href: `${prefix}/events` }, event.name]}
+        crumbs={[t('eventsPage.crumbWorkspace'), { label: t('eventsPage.crumbEvents'), href: `${prefix}/events` }, event.name]}
         title={event.name}
         subtitle={event.description || undefined}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={timingTone}>{timingLabel}</Badge>
+            <Badge tone={timingTone}>{t(timingKey)}</Badge>
             {activeTab !== 'live' && liveHot && (
               <button
                 type="button"
@@ -474,27 +484,27 @@ function EventDetail({
                 className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600/20 px-3 py-1.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-600/30"
               >
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                Open Live Console
+                {t('eventsPage.openLiveConsole')}
               </button>
             )}
           </div>
         }
       />
 
-      <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm print:hidden" role="tablist" aria-label="Event workspace" onKeyDown={rovingKeys}>
-        {detailTabs.map((t, i) => (
+      <div className="inline-flex rounded-md border border-gray-800 p-0.5 text-sm print:hidden" role="tablist" aria-label={t('eventsPage.workspaceAria')} onKeyDown={rovingKeys}>
+        {detailTabs.map((tab, i) => (
           <button
-            key={t.key}
-            id={`event-detail-tab-${t.key}`}
+            key={tab.key}
+            id={`event-detail-tab-${tab.key}`}
             type="button"
             role="tab"
-            aria-selected={activeTab === t.key}
-            tabIndex={rovingTabIndex(activeTab === t.key, i, true)}
-            onClick={() => onTabChange(t.key)}
-            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${activeTab === t.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
+            aria-selected={activeTab === tab.key}
+            tabIndex={rovingTabIndex(activeTab === tab.key, i, true)}
+            onClick={() => onTabChange(tab.key)}
+            className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${activeTab === tab.key ? 'bg-white/[0.08] text-white' : 'text-gray-400 hover:text-white'}`}
           >
-            {t.dot && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />}
-            {t.label}
+            {tab.dot && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />}
+            {tab.label}
           </button>
         ))}
       </div>
@@ -540,25 +550,25 @@ function EventDetail({
 
           {/* Edit form */}
       <form onSubmit={handleUpdate} className="space-y-3 rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold">Edit Event</h2>
-        <input aria-label="Event name"
+        <h2 className="text-lg font-semibold">{t('eventsPage.editTitle')}</h2>
+        <input aria-label={t('createEvent.nameLabel')}
           type="text"
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
-          placeholder="Event name"
+          placeholder={t('createEvent.nameLabel')}
           className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
         />
-        <input aria-label="Description"
+        <input aria-label={t('createEvent.descLabel')}
           type="text"
           value={editDesc}
           onChange={(e) => setEditDesc(e.target.value)}
-          placeholder="Description"
+          placeholder={t('createEvent.descLabel')}
           className="w-full rounded-md bg-gray-950 px-4 py-2 text-white outline-none focus:border-blue-400 border border-gray-800"
         />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
-            <label className="block text-xs text-gray-400 mb-1">Start time</label>
-            <input aria-label="Start time"
+            <label className="block text-xs text-gray-400 mb-1">{t('createEvent.startTime')}</label>
+            <input aria-label={t('createEvent.startTime')}
               type="datetime-local"
               value={editStart}
               onChange={(e) => setEditStart(e.target.value)}
@@ -566,8 +576,8 @@ function EventDetail({
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-400 mb-1">End time</label>
-            <input aria-label="End time"
+            <label className="block text-xs text-gray-400 mb-1">{t('createEvent.endTime')}</label>
+            <input aria-label={t('createEvent.endTime')}
               type="datetime-local"
               value={editEnd}
               onChange={(e) => setEditEnd(e.target.value)}
@@ -575,8 +585,8 @@ function EventDetail({
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-400 mb-1">Timezone</label>
-            <input aria-label="Timezone"
+            <label className="block text-xs text-gray-400 mb-1">{t('createEvent.timezone')}</label>
+            <input aria-label={t('createEvent.timezone')}
               type="text"
               value={editTz}
               onChange={(e) => setEditTz(e.target.value)}
@@ -589,15 +599,15 @@ function EventDetail({
           disabled={saving}
           className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
         >
-          {saving ? 'Saving...' : 'Save Changes'}
+          {saving ? t('eventsPage.saving') : t('eventsPage.saveChanges')}
         </button>
       </form>
 
       {/* Linked scenes */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold mb-3">Linked Scenes</h2>
+        <h2 className="text-lg font-semibold mb-3">{t('eventsPage.linkedScenesTitle')}</h2>
         {(event.sceneLinks || []).length === 0 ? (
-          <p className="text-sm text-gray-500">No scenes linked to this event.</p>
+          <p className="text-sm text-gray-500">{t('eventsPage.noScenesLinked')}</p>
         ) : (
           <ul className="space-y-2 mb-4">
             {(event.sceneLinks || []).map((link: any) => (
@@ -608,7 +618,7 @@ function EventDetail({
                     onClick={() => handleUnlinkScene(link.sceneId)}
                     className="text-xs text-red-400 hover:text-red-300"
                   >
-                    Unlink
+                    {t('eventsPage.unlink')}
                   </button>
                 </div>
                 <EventPresets sceneId={link.sceneId} data={eventPresets} onChanged={loadEvent} />
@@ -620,12 +630,12 @@ function EventDetail({
 
         {availableScenes.length > 0 && (
           <div className="flex gap-2">
-            <select aria-label="Scene to link"
+            <select aria-label={t('eventsPage.sceneToLinkAria')}
               value={linkSceneId}
               onChange={(e) => setLinkSceneId(e.target.value)}
               className="flex-1 rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400 border border-gray-800"
             >
-              <option value="">Select a scene to link...</option>
+              <option value="">{t('eventsPage.selectScene')}</option>
               {availableScenes.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -637,7 +647,7 @@ function EventDetail({
               disabled={!linkSceneId || linking}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
             >
-              {linking ? 'Linking...' : 'Link Scene'}
+              {linking ? t('eventsPage.linking') : t('eventsPage.linkScene')}
             </button>
           </div>
         )}
@@ -651,24 +661,24 @@ function EventDetail({
 
       <ListOnWhatsOn eventId={eventId} refreshKey={publishRefreshKey} />
 
-      {/* Linked drops */}
+      {/* Linked rewards */}
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold mb-3">Linked Drops</h2>
+        <h2 className="text-lg font-semibold mb-3">{t('eventsPage.linkedRewardsTitle')}</h2>
         {(event.giveawayLinks || []).length === 0 ? (
-          <p className="text-sm text-gray-500">No drops linked to this event.</p>
+          <p className="text-sm text-gray-500">{t('eventsPage.noRewardsLinked')}</p>
         ) : (
           <ul className="space-y-2 mb-4">
             {(event.giveawayLinks || []).map((link: any) => (
               <li key={link.giveawayId} className="flex items-center justify-between rounded-md bg-gray-800 px-3 py-2">
                 <div className="flex items-center gap-2">
                   <span className="text-sm">{link.giveaway?.name || link.giveawayId}</span>
-                  <Badge tone={link.giveaway?.enabled ? 'success' : 'neutral'}>{link.giveaway?.enabled ? 'Enabled' : 'Disabled'}</Badge>
+                  <Badge tone={link.giveaway?.enabled ? 'success' : 'neutral'}>{link.giveaway?.enabled ? t('eventsPage.enabled') : t('eventsPage.disabled')}</Badge>
                 </div>
                 <button
                   onClick={() => handleUnlinkGiveaway(link.giveawayId)}
                   className="text-xs text-red-400 hover:text-red-300"
                 >
-                  Unlink
+                  {t('eventsPage.unlink')}
                 </button>
               </li>
             ))}
@@ -677,12 +687,12 @@ function EventDetail({
 
         {availableGiveaways.length > 0 && (
           <div className="flex gap-2">
-            <select aria-label="Drop to link"
+            <select aria-label={t('eventsPage.rewardToLinkAria')}
               value={linkGiveawayId}
               onChange={(e) => setLinkGiveawayId(e.target.value)}
               className="flex-1 rounded-md bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400 border border-gray-800"
             >
-              <option value="">Select a drop to link...</option>
+              <option value="">{t('eventsPage.selectReward')}</option>
               {availableGiveaways.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.name}
@@ -694,7 +704,7 @@ function EventDetail({
               disabled={!linkGiveawayId || linkingGiveaway}
               className="rounded-md bg-blue-600 px-4 py-2 text-sm hover:bg-blue-700 disabled:opacity-50"
             >
-              {linkingGiveaway ? 'Linking...' : 'Link Drop'}
+              {linkingGiveaway ? t('eventsPage.linking') : t('eventsPage.linkReward')}
             </button>
           </div>
         )}
@@ -702,28 +712,28 @@ function EventDetail({
 
       {/* Delete */}
       <div className="rounded-lg border border-red-900/50 bg-gray-900 p-4">
-        <h2 className="text-lg font-semibold text-red-400 mb-2">Danger Zone</h2>
+        <h2 className="text-lg font-semibold text-red-400 mb-2">{t('eventsPage.dangerZone')}</h2>
         {!confirmDelete ? (
           <button
             onClick={() => setConfirmDelete(true)}
             className="rounded-md bg-red-600/20 px-4 py-2 text-sm text-red-400 hover:bg-red-600/30"
           >
-            Delete Event
+            {t('eventsPage.deleteEventBtn')}
           </button>
         ) : (
           <div className="flex items-center gap-3">
-            <p className="text-sm text-gray-400">Are you sure? This cannot be undone.</p>
+            <p className="text-sm text-gray-400">{t('eventsPage.deleteSure')}</p>
             <button
               onClick={handleDelete}
               className="rounded-md bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-700"
             >
-              Confirm Delete
+              {t('eventsPage.confirmDelete')}
             </button>
             <button
               onClick={() => setConfirmDelete(false)}
               className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
           </div>
         )}
@@ -736,14 +746,15 @@ function EventDetail({
 
 /** Scheduled showings that play when this event starts in one linked scene (LIV-87); they're set up on the scene's screens. */
 function EventShowings({ sceneId, showings }: { sceneId: string; showings: EventShowing[] }) {
+  const { t } = useI18n()
   const mine = eventShowingsFor(sceneId, showings)
   if (mine.length === 0) return null
   return (
     <div className="mt-2 space-y-1 border-t border-gray-700 pt-2 text-xs text-gray-300">
       {mine.map((s) => (
         <div key={s.id} className="flex items-center justify-between">
-          <span>Showing when this event starts: {eventShowingLabel(s)}</span>
-          <Link href={`/scenes/${sceneId}`} className="text-gray-400 hover:text-white">Edit on the scene</Link>
+          <span>{t('eventsPage.showingWhenStarts', { label: eventShowingLabel(s) })}</span>
+          <Link href={`/scenes/${sceneId}`} className="text-gray-400 hover:text-white">{t('eventsPage.editOnScene')}</Link>
         </div>
       ))}
     </div>
@@ -752,6 +763,7 @@ function EventShowings({ sceneId, showings }: { sceneId: string; showings: Event
 
 /** Presets that go live during this event in one linked scene (LIV-86); they follow the event's times. */
 function EventPresets({ sceneId, data, onChanged }: { sceneId: string; data: { eventId: string; schedules: EventPresetSchedule[]; presets: ScenePresetOption[] }; onChanged: () => void }) {
+  const { t } = useI18n()
   const api = useApi()
   const { scheduled, choices } = eventPresetsFor(sceneId, data.schedules, data.presets)
   const [pick, setPick] = useState('')
@@ -760,25 +772,25 @@ function EventPresets({ sceneId, data, onChanged }: { sceneId: string; data: { e
   const run = async (work: () => Promise<unknown>) => {
     setBusy(true)
     setError('')
-    try { await work(); setPick(''); onChanged() } catch (e: any) { setError(e?.body?.message || e?.message || 'Something went wrong') } finally { setBusy(false) }
+    try { await work(); setPick(''); onChanged() } catch (e: any) { setError(e?.body?.message || e?.message || t('eventsPage.somethingWrong')) } finally { setBusy(false) }
   }
   if (scheduled.length === 0 && choices.length === 0) return null
   return (
     <div className="mt-2 space-y-1 border-t border-gray-700 pt-2 text-xs text-gray-300">
       {scheduled.map((s) => (
         <div key={s.id} className="flex items-center justify-between">
-          <span>Live during this event: {eventPresetLabel(s, presetDisplayName)}</span>
-          <button type="button" disabled={busy} className="text-gray-400 hover:text-red-300" onClick={() => run(() => api.deletePresetSchedule(s.id))}>Remove</button>
+          <span>{t('eventsPage.liveDuringEvent', { label: eventPresetLabel(s, presetDisplayName) })}</span>
+          <button type="button" disabled={busy} className="text-gray-400 hover:text-red-300" onClick={() => run(() => api.deletePresetSchedule(s.id))}>{t('eventLoc.remove')}</button>
         </div>
       ))}
       {choices.length > 0 && (
         <div className="flex items-center gap-2">
-          <select aria-label="Preset to use during this event" value={pick} onChange={(e) => setPick(e.target.value)} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white">
-            <option value="">Use a preset during this event…</option>
+          <select aria-label={t('eventsPage.presetAria')} value={pick} onChange={(e) => setPick(e.target.value)} className="rounded-md border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-white">
+            <option value="">{t('eventsPage.usePresetOpt')}</option>
             {choices.map((p) => <option key={p.id} value={p.id}>{presetDisplayName(p.name)}</option>)}
           </select>
           <button type="button" disabled={!pick || busy} className="rounded-md border border-gray-700 px-2 py-1 hover:border-gray-500 disabled:opacity-50"
-            onClick={() => run(() => api.createPresetSchedule(sceneId, { presetId: pick, eventId: data.eventId }))}>Add</button>
+            onClick={() => run(() => api.createPresetSchedule(sceneId, { presetId: pick, eventId: data.eventId }))}>{t('eventsPage.add')}</button>
         </div>
       )}
       {error && <p role="alert" className="text-red-400">{error}</p>}
