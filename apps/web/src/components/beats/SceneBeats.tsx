@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
+import { useI18n } from '@/lib/i18n/context'
 import { beatFieldError, beatHref, beatWindow, newBeatHref, type PublicBeat } from '@/lib/beats'
 import { useBeatAvailability } from '@/lib/use-beats'
 import { BeatBadges, BeatsNotice } from './BeatBits'
@@ -11,6 +12,7 @@ import { PrimaryLink } from '@/components/ui'
 
 /** Renders nothing while BEATs are off. */
 export function SceneBeats({ sceneId }: { sceneId: string }) {
+  const { t } = useI18n()
   const availability = useBeatAvailability()
   const { token } = useAuth()
   const api = useApi()
@@ -30,12 +32,12 @@ export function SceneBeats({ sceneId }: { sceneId: string }) {
       <div className="mb-4 flex items-center justify-between">
         <h3 className="text-sm font-medium text-gray-300">BEATs</h3>
         {availability.canCreate && (
-          <PrimaryLink href={newBeatHref(sceneId)} className="px-3 py-1.5 text-sm">New BEAT</PrimaryLink>
+          <PrimaryLink href={newBeatHref(sceneId)} className="px-3 py-1.5 text-sm">{t('sceneEd.beats.newBtn')}</PrimaryLink>
         )}
       </div>
       <BeatsNotice a={availability} />
       {error && <div className="mb-3 rounded-md border border-red-700 bg-red-900/50 px-4 py-2 text-sm text-red-300">{error}</div>}
-      {beats && beats.length === 0 && <p className="text-sm text-gray-400">No BEATs in this scene yet.</p>}
+      {beats && beats.length === 0 && <p className="text-sm text-gray-400">{t('sceneEd.beats.empty')}</p>}
       <ul className="space-y-2">
         {beats?.map((b) => (
           <li key={b.id}>

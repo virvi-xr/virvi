@@ -8,6 +8,7 @@ import { NOTIFICATIONS_EN_MESSAGES } from './notifications'
 import { PROOF_PUBLIC_EN_MESSAGES } from './proof-public'
 import { PUBLIC_EN_MESSAGES } from './public'
 import { SCENE_EDITOR_EN_MESSAGES } from './scene-editor'
+import { SCENE_EDITOR_CORE_EN_MESSAGES } from './scene-editor-core'
 import { SCENE_EDITOR_PANELS_EN_MESSAGES } from './scene-editor-panels'
 import { TRUST_COMMUNITY_EN_MESSAGES } from './trust-community'
 import { TRUST_PROOF_PROFILE_EN_MESSAGES } from './trust-proof-profile'
@@ -26,6 +27,7 @@ export const EXTENDED_EN_MESSAGES = {
   ...DASHBOARD_SPACES_EN_MESSAGES,
   ...SCENE_EDITOR_EN_MESSAGES,
   ...SCENE_EDITOR_PANELS_EN_MESSAGES,
+  ...SCENE_EDITOR_CORE_EN_MESSAGES,
 } as const
 
 export type ExtendedMessageKey = keyof typeof EXTENDED_EN_MESSAGES

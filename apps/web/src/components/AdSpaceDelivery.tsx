@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { OwnerAdSpaceReport, OwnerHouseEarningsSummary } from '@virvixr/shared'
 import type { useApi } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/context'
 import { clickRate, guestViews } from '@/lib/ads'
 import { TableScroll } from '@/components/ui'
 
@@ -13,6 +14,7 @@ const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`
  * LIV-38 + LIV-62: what this ad space delivered, per ad, for the scene's owner, plus accrued house-ad earnings.
  */
 export default function AdSpaceDelivery({ elementId, api }: { elementId: string; api: ReturnType<typeof useApi> }) {
+  const { t } = useI18n()
   const [days, setDays] = useState<(typeof RANGES)[number]>(30)
   const [report, setReport] = useState<OwnerAdSpaceReport | null>(null)
   const [house, setHouse] = useState<OwnerHouseEarningsSummary | null>(null)
@@ -42,25 +44,25 @@ export default function AdSpaceDelivery({ elementId, api }: { elementId: string;
   return (
     <div className="space-y-2 border-t border-gray-800 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-gray-500">What this space delivered</span>
-        <select aria-label="Delivery period" value={days} onChange={(e) => setDays(Number(e.target.value) as typeof days)}
+        <span className="text-xs text-gray-500">{t('sceneEd.ad.deliveredHeading')}</span>
+        <select aria-label={t('sceneEd.ad.periodAria')} value={days} onChange={(e) => setDays(Number(e.target.value) as typeof days)}
           className="rounded border border-gray-800 bg-gray-950 px-2 py-1 text-xs text-white outline-none focus:border-blue-400">
-          {RANGES.map((d) => <option key={d} value={d}>Last {d} days</option>)}
+          {RANGES.map((d) => <option key={d} value={d}>{t('sceneEd.ad.lastDays', { days: d })}</option>)}
         </select>
       </div>
-      {failed && <p className="text-xs text-red-400">Couldn’t load the delivery numbers.</p>}
-      {report && report.ads.length === 0 && <p className="text-sm text-gray-500">No ad has shown here in the last {report.days} days.</p>}
+      {failed && <p className="text-xs text-red-400">{t('sceneEd.ad.errDelivery')}</p>}
+      {report && report.ads.length === 0 && <p className="text-sm text-gray-500">{t('sceneEd.ad.noShown', { days: report.days })}</p>}
       {report && report.ads.length > 0 && (
-        <TableScroll label="Ad delivery">
+        <TableScroll label={t('sceneEd.ad.tableAria')}>
           <table className="w-full min-w-[28rem] text-left text-sm">
             <thead className="text-xs text-gray-500">
               <tr>
-                <th scope="col" className="py-1 pr-3 font-normal">Ad</th>
-                <th scope="col" className="py-1 pr-3 text-right font-normal">In scene</th>
-                <th scope="col" className="py-1 pr-3 text-right font-normal">On screen</th>
-                <th scope="col" className="py-1 pr-3 text-right font-normal">Looked at</th>
-                <th scope="col" className="py-1 pr-3 text-right font-normal">Clicked</th>
-                <th scope="col" className="py-1 text-right font-normal">Click rate</th>
+                <th scope="col" className="py-1 pr-3 font-normal">{t('sceneEd.ad.colAd')}</th>
+                <th scope="col" className="py-1 pr-3 text-right font-normal">{t('sceneEd.ad.colInScene')}</th>
+                <th scope="col" className="py-1 pr-3 text-right font-normal">{t('sceneEd.ad.colOnScreen')}</th>
+                <th scope="col" className="py-1 pr-3 text-right font-normal">{t('sceneEd.ad.colLookedAt')}</th>
+                <th scope="col" className="py-1 pr-3 text-right font-normal">{t('sceneEd.ad.colClicked')}</th>
+                <th scope="col" className="py-1 text-right font-normal">{t('sceneEd.ad.colClickRate')}</th>
               </tr>
             </thead>
             <tbody className="tabular-nums">
@@ -83,40 +85,41 @@ export default function AdSpaceDelivery({ elementId, api }: { elementId: string;
       )}
       {report && (
         <p className="text-xs text-gray-500">
-          Verified wallets, each counted once a day.{guests > 0 && ` Guests without a verified wallet added ${guests} more ${guests === 1 ? 'view' : 'views'}, which campaigns don’t count.`}
+          {t('sceneEd.ad.verifiedWalletsNote')}
+          {guests > 0 && (guests === 1 ? t('sceneEd.ad.guestViewsOne', { count: 1 }) : t('sceneEd.ad.guestViewsMany', { count: guests }))}
         </p>
       )}
       {house && (
         <div className="mt-2 space-y-2 rounded-lg border border-gray-800 bg-gray-900/60 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-gray-200">House-ad earnings</span>
+            <span className="text-xs font-medium text-gray-200">{t('sceneEd.ad.houseEarningsTitle')}</span>
             <span className="text-xs text-gray-400">
-              Current rate: <strong className="text-white">{usd(house.rate.rateCpmCents)}</strong> / 1k verified on-screen views
-              {' '}({house.rate.source === 'network_average' ? `${house.rate.houseSharePct}% of paid network avg` : 'interim floor'})
+              {t('sceneEd.ad.currentRateBefore')}<strong className="text-white">{usd(house.rate.rateCpmCents)}</strong>{t('sceneEd.ad.currentRateAfter')}
+              {house.rate.source === 'network_average' ? t('sceneEd.ad.ratePctAvg', { pct: house.rate.houseSharePct }) : t('sceneEd.ad.rateInterim')}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
             <div className="rounded border border-gray-800 bg-gray-950 px-2.5 py-2">
-              <span className="block text-[11px] text-gray-500">This space (accrued)</span>
+              <span className="block text-[11px] text-gray-500">{t('sceneEd.ad.thisSpaceAccrued')}</span>
               <span className="font-semibold text-white">{usd(spaceAccruedCents)}</span>
             </div>
             <div className="rounded border border-gray-800 bg-gray-950 px-2.5 py-2">
-              <span className="block text-[11px] text-gray-500">All scenes unpaid</span>
+              <span className="block text-[11px] text-gray-500">{t('sceneEd.ad.allScenesUnpaid')}</span>
               <span className="font-semibold text-white">{usd(house.accruedUnpaidCents)}</span>
             </div>
             <div className="rounded border border-gray-800 bg-gray-950 px-2.5 py-2">
-              <span className="block text-[11px] text-gray-500">Monthly scene cap</span>
+              <span className="block text-[11px] text-gray-500">{t('sceneEd.ad.monthlyCap')}</span>
               <span className="font-semibold text-white">{usd(house.rate.sceneMonthlyCapCents)}</span>
             </div>
           </div>
           {house.heldForReviewCents > 0 && (
             <p className="text-xs text-amber-300">
-              {usd(house.heldForReviewCents)} is currently held for routine traffic review.
+              {t('sceneEd.ad.heldReview', { amount: usd(house.heldForReviewCents) })}
             </p>
           )}
           {house.rate.networkBudgetExhausted && (
             <p className="rounded border border-amber-800/60 bg-amber-950/40 px-2.5 py-1.5 text-xs text-amber-200">
-              Virvi’s monthly house-ad budget is reached for {house.rate.month}. House ads still keep opted-in spaces filled and resume accruing next month.
+              {t('sceneEd.ad.budgetExhausted', { month: house.rate.month })}
             </p>
           )}
         </div>

@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { CheckIcon } from '@/components/icons'
+import { useI18n } from '@/lib/i18n/context'
 import type { LineState, Phase } from '@/lib/wizard/run'
 
 /** Upload and Decentraland's check are one request; after this long uploading, say it's being checked. */
@@ -21,8 +22,9 @@ export function useShownPhase(phase: Phase): Phase {
 
 /** The deploy's plain steps (from `progressLines`): the wizard, the deploy page and the publish page. */
 export function ProgressLines({ lines }: { lines: Array<{ label: string; state: LineState }> }) {
+  const { t } = useI18n()
   return (
-    <ol className="space-y-1.5" aria-label="Deploy progress">
+    <ol className="space-y-1.5" aria-label={t('sceneEd.wizard.deployProgressAria')}>
       {lines.map((l) => (
         <li key={l.label} className={`flex items-center gap-2 ${l.state === 'todo' ? 'text-gray-500' : l.state === 'failed' ? 'text-red-300' : l.state === 'active' ? 'text-white' : 'text-gray-400'}`}>
           <span className="flex h-4 w-4 items-center justify-center">

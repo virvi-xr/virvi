@@ -17,6 +17,7 @@ import { footprint, type PlacedItem } from '@/lib/wizard/placement'
 import { GUIDE_PLOT } from '@/lib/wizard/state'
 import { MODEL_TURN, toThreeTransform } from '@/lib/scene-transform'
 import { hasWebGL } from '@/lib/webgl'
+import { useI18n } from '@/lib/i18n/context'
 
 export interface Preview3DProps {
   /** Null when there is no Decentraland plot: the 2×2 guide plot is drawn instead. */
@@ -54,6 +55,7 @@ const placement = (item: { x: number; z: number; rotationY: number }) =>
   toThreeTransform({ position: { x: item.x, y: 0, z: item.z }, rotation: { x: 0, y: item.rotationY, z: 0 }, scale: { x: 1, y: 1, z: 1 } })
 
 export default function Preview3D(props: Preview3DProps) {
+  const { t } = useI18n()
   const [webgl] = useState(() => typeof document !== 'undefined' && hasWebGL())
   const { selectedKey, editable, onRotate } = props
   const plan = <PlanView {...props} />
@@ -69,7 +71,7 @@ export default function Preview3D(props: Preview3DProps) {
       {editable && (
         <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-end justify-between gap-3">
           <p className="rounded bg-gray-950/80 px-2 py-1 text-xs text-gray-400">
-            Drag items to move them. <span className="text-green-400">●</span> is where people arrive.
+            {t('sceneEd.wizard.dragHintBefore')}<span className="text-green-400">●</span>{t('sceneEd.wizard.dragHintAfter')}
           </p>
           <button
             type="button"
@@ -77,7 +79,7 @@ export default function Preview3D(props: Preview3DProps) {
             onClick={() => selectedKey && onRotate(selectedKey)}
             className="pointer-events-auto rounded border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm text-gray-200 hover:border-blue-400 hover:text-blue-300 disabled:opacity-40 disabled:hover:border-gray-700 disabled:hover:text-gray-200"
           >
-            Turn 90°
+            {t('sceneEd.wizard.turn90')}
           </button>
         </div>
       )}
@@ -341,6 +343,7 @@ function SpawnMarker({ spawn, editable, onMove }: { spawn: { x: number; z: numbe
 
 /** Without WebGL: the plot from above, north up, with each item's footprint. Drag and select still work. */
 function PlanView({ plot, items, spawn, selectedKey, editable, spawnEditable = true, onMove, onSelect, onMoveSpawn }: Preview3DProps) {
+  const { t } = useI18n()
   const p = plot ?? GUIDE_PLOT
   const size = plotSizeM(p)
   const svg = useRef<SVGSVGElement>(null)
@@ -369,7 +372,7 @@ function PlanView({ plot, items, spawn, selectedKey, editable, spawnEditable = t
       viewBox={`-2 -2 ${size.x + 4} ${size.z + 4}`}
       className="h-full w-full touch-none select-none"
       role="img"
-      aria-label="Top-down plan of the plot"
+      aria-label={t('sceneEd.wizard.planAria')}
       onPointerDown={() => editable && onSelect(null)}
       onPointerMove={(e) => {
         if (!drag.current) return
@@ -413,7 +416,7 @@ function PlanView({ plot, items, spawn, selectedKey, editable, spawnEditable = t
         className={editable && spawnEditable ? 'cursor-grab' : undefined}
         onPointerDown={(e) => spawnEditable && start(e, spawn, onMoveSpawn)}
       >
-        <title>Spawn point</title>
+        <title>{t('sceneEd.wizard.spawnPoint')}</title>
       </circle>
     </svg>
   )
