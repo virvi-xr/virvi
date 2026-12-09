@@ -15,7 +15,7 @@
 
 import { randomBytes } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import {
   RESONITE_CONNECTOR_VERSION,
   RESONITE_WORLD_KEY_PREFIX,
@@ -29,9 +29,12 @@ import { actorFromClaims } from '../auth/actor.js'
 import { sha256 } from '../auth/hash.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
+import { ACCOUNT_SUSPENDED, freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { resoniteBeatQr, resoniteWorldBeat } from '../beats/resonite.js'
 
 const MAX_NAME = 100
+const MAX_WORLDS_PER_SCENE = 50
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
 const LAST_SEEN_THROTTLE_MS = 60_000
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -116,35 +119,57 @@ export default async function resoniteRoutes(app: FastifyInstance) {
   })
 
   // ── Dashboard: connect a Resonite world ────────────────────────────────
-  app.post<{ Body: { sceneId?: unknown; name?: unknown } }>('/api/resonite/worlds', { preHandler }, async (request, reply) => {
-    const sceneId = typeof request.body?.sceneId === 'string' ? request.body.sceneId.trim() : ''
-    const name = typeof request.body?.name === 'string' ? request.body.name.trim() : ''
-    if (!name || name.length > MAX_NAME) {
-      return reply.status(400).send({ error: 'invalid_name', message: `Give the Resonite world a name (1–${MAX_NAME} characters).` })
-    }
-    if (!(await hasFullAccess(request, sceneId))) {
-      return reply.status(404).send({ error: 'scene_not_found' })
-    }
-    const { key, keyHash, keyPrefix } = generateWorldKey()
-    const [world] = await db
-      .insert(resoniteWorlds)
-      .values({
-        sceneId,
-        ownerId: request.user.id,
-        name,
-        keyHash,
-        keyPrefix,
+  app.post<{ Body: { sceneId?: unknown; name?: unknown } }>(
+    '/api/resonite/worlds',
+    { preHandler, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const sceneId = typeof request.body?.sceneId === 'string' ? request.body.sceneId.trim() : ''
+      const rawName = typeof request.body?.name === 'string' ? request.body.name : ''
+      const name = rawName.trim()
+      if (!name || name.length > MAX_NAME || CONTROL_CHAR_RE.test(rawName)) {
+        return reply.status(400).send({ error: 'invalid_name', message: `Give the Resonite world a name (1–${MAX_NAME} characters).` })
+      }
+      if (!(await hasFullAccess(request, sceneId))) {
+        return reply.status(404).send({ error: 'scene_not_found' })
+      }
+      const { key, keyHash, keyPrefix } = generateWorldKey()
+      const world = await db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`resonite_worlds:${sceneId}`}))`)
+        const [{ n }] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(resoniteWorlds)
+          .where(eq(resoniteWorlds.sceneId, sceneId))
+        if (n >= MAX_WORLDS_PER_SCENE) return null
+        const [inserted] = await tx
+          .insert(resoniteWorlds)
+          .values({
+            sceneId,
+            ownerId: request.user.id,
+            name,
+            keyHash,
+            keyPrefix,
+          })
+          .returning()
+        return inserted
       })
-      .returning()
-    return reply.status(201).send({ world: summarize(world), key })
-  })
+      if (!world) {
+        return reply.status(409).send({ error: 'too_many_worlds', message: `You can connect at most ${MAX_WORLDS_PER_SCENE} Resonite worlds per scene.` })
+      }
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .status(201)
+        .send({ world: summarize(world), key })
+    },
+  )
 
   // ── Dashboard: rename a connected Resonite world ───────────────────────
   app.patch<{ Params: { id: string }; Body: { name?: unknown } }>('/api/resonite/worlds/:id', { preHandler }, async (request, reply) => {
     const existing = await worldForCaller(request, request.params.id)
     if (!existing) return reply.status(404).send({ error: 'world_not_found' })
-    const name = typeof request.body?.name === 'string' ? request.body.name.trim() : ''
-    if (!name || name.length > MAX_NAME) {
+    const rawName = typeof request.body?.name === 'string' ? request.body.name : ''
+    const name = rawName.trim()
+    if (!name || name.length > MAX_NAME || CONTROL_CHAR_RE.test(rawName)) {
       return reply.status(400).send({ error: 'invalid_name', message: `Give the Resonite world a name (1–${MAX_NAME} characters).` })
     }
     const [updated] = await db
@@ -156,17 +181,24 @@ export default async function resoniteRoutes(app: FastifyInstance) {
   })
 
   // ── Dashboard: rotate world key ────────────────────────────────────────
-  app.post<{ Params: { id: string } }>('/api/resonite/worlds/:id/rotate-key', { preHandler }, async (request, reply) => {
-    const existing = await worldForCaller(request, request.params.id)
-    if (!existing) return reply.status(404).send({ error: 'world_not_found' })
-    const { key, keyHash, keyPrefix } = generateWorldKey()
-    const [updated] = await db
-      .update(resoniteWorlds)
-      .set({ keyHash, keyPrefix, updatedAt: new Date() })
-      .where(eq(resoniteWorlds.id, existing.id))
-      .returning()
-    return reply.send({ world: summarize(updated), key })
-  })
+  app.post<{ Params: { id: string } }>(
+    '/api/resonite/worlds/:id/rotate-key',
+    { preHandler, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const existing = await worldForCaller(request, request.params.id)
+      if (!existing) return reply.status(404).send({ error: 'world_not_found' })
+      const { key, keyHash, keyPrefix } = generateWorldKey()
+      const [updated] = await db
+        .update(resoniteWorlds)
+        .set({ keyHash, keyPrefix, updatedAt: new Date() })
+        .where(eq(resoniteWorlds.id, existing.id))
+        .returning()
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Pragma', 'no-cache')
+        .send({ world: summarize(updated), key })
+    },
+  )
 
   // ── Dashboard: disconnect a Resonite world ─────────────────────────────
   app.delete<{ Params: { id: string } }>('/api/resonite/worlds/:id', { preHandler }, async (request, reply) => {
@@ -189,11 +221,16 @@ export default async function resoniteRoutes(app: FastifyInstance) {
     if (!world) return reply.status(401).send({ error: 'invalid_world_key' })
 
     const [scene] = await db
-      .select({ id: scenes.id, name: scenes.name, activePresetId: scenes.activePresetId })
+      .select({ id: scenes.id, name: scenes.name, ownerId: scenes.ownerId, activePresetId: scenes.activePresetId })
       .from(scenes)
       .where(and(eq(scenes.id, world.sceneId), isNull(scenes.deletedAt)))
       .limit(1)
     if (!scene) return reply.status(404).send({ error: 'scene_not_found' })
+
+    await freshSuspensions()
+    if (isSuspended(world.ownerId) || isSuspended(scene.ownerId)) {
+      return reply.status(403).send(ACCOUNT_SUSPENDED)
+    }
 
     const now = new Date()
     const reportedVersion = cleanVersion(request.headers['x-virvi-app-version'])

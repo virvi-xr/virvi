@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { BEAT_CODE_CONSENT_VERSION } from '@virvixr/shared'
 import { db } from '../src/db/connection.js'
-import { beatClaims, beats, beatScenes } from '../src/db/schema.js'
+import { beatClaims, beats, beatScenes, users } from '../src/db/schema.js'
+import { noteSuspension } from '../src/auth/suspensions.js'
 import { config } from '../src/config.js'
 import { claimWithTicket, codeFor, openClaimCode } from '../src/beats/claim-code.js'
 import { resetDb } from './helpers/db.js'
@@ -147,5 +148,42 @@ describe('LIV-210: Resonite connector — world management, ProtoFlux state feed
     expect(renamed.json().world.name).toBe('Resonite Loft')
     expect((await app.inject({ method: 'DELETE', url: `/api/resonite/worlds/${world.id}`, headers: as(host) })).statusCode).toBe(200)
     expect((await app.inject({ method: 'GET', url: '/api/resonite/world/state', headers: { 'x-virvi-world-key': newKey } })).statusCode).toBe(401)
+  })
+
+  it('rejects control chars in world names, sets no-store on key responses, and blocks suspended owners from polling world state', async () => {
+    const { scene } = await createScene(host, 'Guarded Stage')
+
+    const badName = await app.inject({
+      method: 'POST',
+      url: '/api/resonite/worlds',
+      headers: as(host),
+      payload: { sceneId: scene.id, name: 'Bad\nName' },
+    })
+    expect(badName.statusCode).toBe(400)
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/resonite/worlds',
+      headers: as(host),
+      payload: { sceneId: scene.id, name: 'Clean Stage' },
+    })
+    expect(created.statusCode).toBe(201)
+    expect(created.headers['cache-control']).toBe('no-store')
+    expect(created.headers['pragma']).toBe('no-cache')
+    const { key } = created.json()
+
+    await db.update(users).set({ suspendedAt: new Date() }).where(eq(users.id, host.id))
+    noteSuspension(host.id, true)
+    try {
+      const blocked = await app.inject({
+        method: 'GET',
+        url: '/api/resonite/world/state',
+        headers: { authorization: `Bearer ${key}` },
+      })
+      expect(blocked.statusCode).toBe(403)
+      expect(blocked.json().error).toBe('account_suspended')
+    } finally {
+      noteSuspension(host.id, false)
+    }
   })
 })
