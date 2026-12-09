@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { frameAt } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 
 const LOOP_FPS = 12 // a view rendered without its own rate; an emote view plays at the rate it was rendered
 
@@ -27,6 +28,7 @@ export default function SpinStage({
   paused?: boolean
   onFrameChange?: (info: SpinFrameInfo) => void
 }) {
+  const { t } = useI18n()
   const [shown, setShown] = useState<string[]>([])
   const [frame, setFrame] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -108,7 +110,7 @@ export default function SpinStage({
 
   return (
     <div
-      role="img" aria-label={`${label}. Drag or use the arrow keys to turn it.`} tabIndex={0}
+      role="img" aria-label={t('studioWs.spinAria', { label })} tabIndex={0}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onKeyDown={onKeyDown}
       className="relative h-full w-full cursor-grab touch-none select-none active:cursor-grabbing focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
@@ -122,22 +124,22 @@ export default function SpinStage({
         <div className="absolute bottom-2 left-2 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
           {loop && shown.length > 1 && (
             <button type="button" onClick={() => setUserPaused((p) => !p)}
-              aria-pressed={userPaused} aria-label={userPaused ? 'Play animation' : 'Pause animation'}
+              aria-pressed={userPaused} aria-label={userPaused ? t('studioWs.playAnimAria') : t('studioWs.pauseAnimAria')}
               className="rounded bg-black/60 px-2 py-0.5 text-xs text-gray-200 hover:text-white">
-              {userPaused ? '▶ Play' : '⏸ Pause'}
+              {userPaused ? t('studioWs.playAnim') : t('studioWs.pauseAnim')}
             </button>
           )}
           {sound && (
             <button type="button" onClick={() => setSoundOn((on) => !on)}
-              aria-pressed={soundOn} aria-label={soundOn ? 'Mute the emote’s sound' : 'Play the emote’s sound'}
+              aria-pressed={soundOn} aria-label={soundOn ? t('studioWs.muteSoundAria') : t('studioWs.playSoundAria')}
               className="rounded bg-black/60 px-2 py-0.5 text-xs text-gray-200 hover:text-white">
-              {soundOn ? '🔊 Sound on' : '🔇 Muted'}
+              {soundOn ? t('studioWs.soundOn') : t('studioWs.soundMuted')}
             </button>
           )}
         </div>
       )}
       {loading && (
-        <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300">Loading…</span>
+        <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300">{t('studioWs.loading')}</span>
       )}
     </div>
   )

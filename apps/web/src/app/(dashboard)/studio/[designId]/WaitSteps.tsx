@@ -1,12 +1,14 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { waitProgress, type WaitStep } from '@/lib/studio-wait'
+import { useI18n } from '@/lib/i18n/context'
 
 /**
  * The wait before the agent's first progress line: each step with a tick when done, a spinner while current and dimmed
  * before, and a bar of how much of the usual wait is left (the time left, when the server knows the usual wait).
  */
 export default function WaitSteps({ steps, since, typicalSec }: { steps: WaitStep[]; since: number; typicalSec?: number }) {
+  const { t } = useI18n()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -28,11 +30,11 @@ export default function WaitSteps({ steps, since, typicalSec }: { steps: WaitSte
                 <span className="h-2 w-2 rounded-full border border-gray-600" />
               )}
             </span>
-            <span>{s.label}{s.state === 'done' && <span className="sr-only"> (done)</span>}</span>
+            <span>{s.label}{s.state === 'done' && <span className="sr-only">{t('studioWs.stepDoneSr')}</span>}</span>
           </li>
         ))}
       </ol>
-      <div className="mt-2 h-1.5 w-48 max-w-full overflow-hidden rounded-full bg-gray-800" role="progressbar" aria-label="Getting ready"
+      <div className="mt-2 h-1.5 w-48 max-w-full overflow-hidden rounded-full bg-gray-800" role="progressbar" aria-label={t('studioWs.gettingReadyAria')}
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-valuetext={left ?? undefined}>
         <div className="h-full rounded-full bg-blue-400 transition-[width] duration-1000 ease-linear" style={{ width: `${fraction * 100}%` }} />
       </div>

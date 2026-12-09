@@ -12,6 +12,7 @@ import {
 } from '@/lib/studio'
 import { designControls, supportBanner } from '@/lib/studio-support'
 import { PostFinalizeNextSteps } from '@/components/studio/PostFinalizeNextSteps'
+import { useI18n } from '@/lib/i18n/context'
 import Conversation from './Conversation'
 import Preview from './Preview'
 import Finalize, { EmoteChecklist } from './Finalize'
@@ -26,6 +27,7 @@ const MAX_EVENTS = 200
 const PAYMENT_POLL_MS = 5000
 
 export default function StudioDesignPage() {
+  const { t } = useI18n()
   const params = useParams()
   const { token, user } = useAuth()
   const api = useApi()
@@ -172,8 +174,8 @@ export default function StudioDesignPage() {
   if (missing) {
     return (
       <div className="mx-auto max-w-7xl">
-        <PageHeader crumbs={['Workspace', { label: 'Design Studio', href: '/studio' }, 'Not found']} title="Design not found" />
-        <p className="text-gray-400">This design doesn’t exist, or you’re not on it. <Link href="/studio" className="text-blue-300 underline">Back to your designs</Link></p>
+        <PageHeader crumbs={[t('library.crumbWorkspace'), { label: t('studio.navAria'), href: '/studio' }, t('studioWs.notFoundCrumb')]} title={t('studioWs.notFoundTitle')} />
+        <p className="text-gray-400">{t('studioWs.notFoundBody')} <Link href="/studio" className="text-blue-300 underline">{t('studioWs.backToDesigns')}</Link></p>
       </div>
     )
   }
@@ -185,7 +187,7 @@ export default function StudioDesignPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <PageHeader
-        crumbs={detail.support ? ['System', { label: 'Admin', href: '/admin' }, { label: 'Studio', href: '/admin/studio' }, d.name] : ['Workspace', { label: 'Design Studio', href: '/studio' }, d.name]}
+        crumbs={detail.support ? [t('studioWs.crumbSystem'), { label: t('studioWs.crumbAdmin'), href: '/admin' }, { label: t('studioWs.crumbStudioShort'), href: '/admin/studio' }, d.name] : [t('library.crumbWorkspace'), { label: t('studio.navAria'), href: '/studio' }, d.name]}
         title={d.name}
         subtitle={<span className="flex flex-wrap items-center gap-2">{designKindLabel(d)} <Badge tone={badge.tone}>{badge.label}</Badge></span>}
         actions={(controls.people || controls.designMenu) ? (
@@ -194,17 +196,17 @@ export default function StudioDesignPage() {
               <>
                 <button type="button" onClick={() => setShowPool((v) => !v)} aria-expanded={showPool}
                   className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">
-                  Pool{detail.poolRemaining ? ` · ${detail.poolRemaining}` : ''}
+                  {t('studioWs.pool')}{detail.poolRemaining ? ` · ${detail.poolRemaining}` : ''}
                 </button>
                 <button type="button" onClick={() => setShowPeople((v) => !v)} aria-expanded={showPeople}
                   className="rounded-md border border-gray-800 bg-gray-900 px-3 py-2 text-sm hover:border-gray-700">
-                  People{detail.members && detail.members.length > 1 ? ` · ${detail.members.length}` : ''}
+                  {t('studioWs.people')}{detail.members && detail.members.length > 1 ? ` · ${detail.members.length}` : ''}
                 </button>
               </>
             )}
-            {controls.designMenu && <RowMenu label="Design actions" items={[d.archivedAt
-              ? { label: 'Unarchive', onSelect: () => setArchived(false) }
-              : { label: 'Archive', onSelect: () => setArchived(true), confirm: 'Archive this design?' }]} />}
+            {controls.designMenu && <RowMenu label={t('studioWs.designActionsAria')} items={[d.archivedAt
+              ? { label: t('studioWs.unarchive'), onSelect: () => setArchived(false) }
+              : { label: t('studioWs.archive'), onSelect: () => setArchived(true), confirm: t('studioWs.archiveConfirm') }]} />}
           </div>
         ) : undefined}
       />
@@ -217,7 +219,7 @@ export default function StudioDesignPage() {
       )}
       {notice && (
         <p className="mb-4 text-sm text-amber-300" role="alert">
-          {notice.text} {notice.action === 'settings' && <Link href="/settings" className="underline">Settings</Link>}
+          {notice.text} {notice.action === 'settings' && <Link href="/settings" className="underline">{t('studio.settings')}</Link>}
         </p>
       )}
       {banner && (
@@ -234,8 +236,8 @@ export default function StudioDesignPage() {
           onAnnotated={onAnnotated}
           finalizeStep={detail.design.kind === 'scene'
             ? <p className="p-4 text-sm text-gray-300">{detail.support
-              ? 'Each piece finalized goes into the owner’s Library, private to them, ready to place in a space.'
-              : 'Each piece you finalize goes into your Library, private to you, ready to place in a space.'}</p>
+              ? t('studioWs.sceneFinalizeSupport')
+              : t('studioWs.sceneFinalizeOwner')}</p>
             : <div className="p-4"><EmoteChecklist designId={designId} detail={detail} worn={worn} onOpen={openEmote} /></div>}>
           {controls.act && (
             <Finalize designId={designId} kind={d.kind} quote={quote} busy={detail.activeJob?.type === 'prompt'}

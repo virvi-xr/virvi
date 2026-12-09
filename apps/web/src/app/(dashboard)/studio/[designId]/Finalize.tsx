@@ -9,8 +9,9 @@ import {
   triangleWarning, wornDetail, type Quote, type StudioDetail, type StudioKind, type StudioSupportView, type WornState,
 } from '@/lib/studio'
 import { supportFinalizeLabel, supportOwnerName } from '@/lib/studio-support'
-import { NONE_TICKED, STATE_BADGE, WORN_NOTE, emoteName, type EmoteTarget } from './EmotesStep'
+import { STATE_BADGE_KEYS, emoteName, type EmoteTarget } from './EmotesStep'
 import { useDialog } from '@/lib/use-dialog'
+import { useI18n } from '@/lib/i18n/context'
 
 /**
  * Every emote on both body shapes and whether the person has looked: a nudge, never a gate. Opening it renders the
@@ -21,6 +22,7 @@ import { useDialog } from '@/lib/use-dialog'
 export function EmoteChecklist({ designId, detail: whole, worn = null, onOpen }: {
   designId: string; detail: StudioDetail; worn?: WornState; onOpen: (t: EmoteTarget) => void
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const { user } = useAuth()
   const waiting = worn === 'loading' || worn === 'none'
@@ -31,26 +33,26 @@ export function EmoteChecklist({ designId, detail: whole, worn = null, onOpen }:
     if (waiting) return
     if (!user?.trial && detail.pieces.some((p) => p.revision)) api.requestStudioFinalizeRenders(designId, selection?.categories ?? null).catch(() => {})
   }, [designId, waiting ? null : detail.set.revisions]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (worn === 'none') return <p className="text-sm text-gray-400">{NONE_TICKED}</p>
-  if (worn === 'loading') return <p className="text-sm text-gray-400" aria-live="polite">Loading the emote checks for the pieces you ticked…</p>
+  if (worn === 'none') return <p className="text-sm text-gray-400">{t('studioWs.noneTicked')}</p>
+  if (worn === 'loading') return <p className="text-sm text-gray-400" aria-live="polite">{t('studioWs.loadingEmoteChecks')}</p>
   const { rows, checkedCount } = emoteChecklist(detail)
   return (
     <div>
-      {selection && <p className="mb-1 text-xs text-gray-400">{WORN_NOTE}</p>}
+      {selection && <p className="mb-1 text-xs text-gray-400">{t('studioWs.wornNote')}</p>}
       <p className="text-sm text-gray-300">
-        You’ve checked {checkedCount} of {rows.length}.{checkedCount < rows.length && ' Play each emote and say whether it looks right: clipping is fixed free.'}
+        {t('studioWs.checkedCount', { checked: checkedCount, total: rows.length })}{checkedCount < rows.length && t('studioWs.checkedCountPrompt')}
       </p>
       <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
         {rows.map((r) => {
-          const b = STATE_BADGE[r.state]
+          const b = STATE_BADGE_KEYS[r.state]
           const view = detail.set.views[`walk-${r.bodyShape}-default-${r.emote}`]
           return (
             <li key={`${r.emote}-${r.bodyShape}`}>
               <button type="button" onClick={() => onOpen({ emote: r.emote, bodyShape: r.bodyShape })}
                 className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm text-gray-300 hover:bg-white/[0.04]">
-                <span>{emoteName(r.emote)} · {r.bodyShape === 'male' ? 'Male' : 'Female'}</span>
-                {b ? <Badge tone={b.tone}>{b.label}</Badge>
-                  : <span className="text-xs text-gray-500">{view?.status === 'ready' ? 'Not checked' : 'Rendering…'}</span>}
+                <span>{emoteName(r.emote, t('studioWs.yourEmote'))} · {r.bodyShape === 'male' ? t('studioWs.shapeMale') : t('studioWs.shapeFemale')}</span>
+                {b ? <Badge tone={b.tone}>{t(b.labelKey)}</Badge>
+                  : <span className="text-xs text-gray-500">{view?.status === 'ready' ? t('studioWs.notChecked') : t('studioWs.rendering')}</span>}
               </button>
             </li>
           )
@@ -105,6 +107,7 @@ function FinalizeDialog({ designId, kind, quote, selected, onSelected, onClose, 
   designId: string; kind: StudioKind; quote: Quote; selected: string[]; onSelected: (categories: string[]) => void; onClose: () => void; children: React.ReactNode
   support?: StudioSupportView; onChanged?: () => Promise<void>
 }) {
+  const { t } = useI18n()
   const api = useApi()
   const [reports, setReports] = useState<Record<string, string>>({})
   const [paying, setPaying] = useState(false)
@@ -174,11 +177,11 @@ function FinalizeDialog({ designId, kind, quote, selected, onSelected, onClose, 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !paying) onClose() }}>
       <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="finalize-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-gray-800 bg-gray-900 p-5">
-        <h2 id="finalize-title" className="text-lg font-semibold">Finalize</h2>
+        <h2 id="finalize-title" className="text-lg font-semibold">{t('studioWs.finalizeTitle')}</h2>
         <p className="mt-1 text-sm text-gray-400">
           {support
-            ? `Tick the pieces to finalize for ${supportOwnerName(support)}. They’re theirs at once, as if they had paid, and nobody is charged.`
-            : 'Tick the pieces to finalize now. You can keep working on the rest and finalize them later.'}
+            ? t('studioWs.finalizeSupportDesc', { owner: supportOwnerName(support) })
+            : t('studioWs.finalizeUserDesc')}
         </p>
         <p className="mt-2 text-sm text-gray-400">{packageSummary(kind)}</p>
         <ul className="mt-4 divide-y divide-gray-800">
@@ -199,31 +202,31 @@ function FinalizeDialog({ designId, kind, quote, selected, onSelected, onClose, 
                     <span className="min-w-0">
                       <span className={`block truncate font-medium ${c.pickable ? '' : 'text-gray-400'}`}>{c.name}</span>
                       <span className="block text-xs text-gray-500">
-                        {c.reason ?? (l ? `${PRICE_LABEL[l.priceKind]} · revision ${l.revisionNumber}` : ticked ? 'Updating the price…' : 'Not finalizing now')}
+                        {c.reason ?? (l ? t('studio.revisionDetail', { kind: PRICE_LABEL[l.priceKind], rev: l.revisionNumber }) : ticked ? t('studioWs.updatingPrice') : t('studioWs.notFinalizingNow'))}
                       </span>
                     </span>
                   </label>
                   {l && (
                     <p className="shrink-0 text-right">
                       <span className={waived || lineNote(l)?.startsWith('free') ? 'text-gray-500 line-through' : ''}>{formatCents(l.amountCents)}</span>
-                      {lineNote(l) ? <span className="block text-xs text-emerald-300">{lineNote(l)}</span> : waived && <span className="block text-xs text-emerald-300">not charged</span>}
+                      {lineNote(l) ? <span className="block text-xs text-emerald-300">{lineNote(l)}</span> : waived && <span className="block text-xs text-emerald-300">{t('studioWs.notCharged')}</span>}
                     </p>
                   )}
                 </div>
                 {l && !support && canReport(l, selected) && (
                   <label className="mt-2 flex items-center gap-2 text-sm text-gray-300">
                     <input type="checkbox" checked={c.category in reports} onChange={() => toggleReport(c.category)} />
-                    This revision fixes the agent’s mistake
+                    {t('studioWs.fixesMistakeCheck')}
                   </label>
                 )}
                 {held && <p className="mt-2 text-xs text-gray-400">{HELD_REPORT_COPY}</p>}
                 {isReported && (
                   <label className="mt-2 block">
-                    <span className="mb-1 block text-xs text-gray-400">What did the agent get wrong?</span>
+                    <span className="mb-1 block text-xs text-gray-400">{t('studioWs.whatWentWrong')}</span>
                     <textarea rows={3} maxLength={REPORT_MAX} value={reports[c.category]}
                       onChange={(e) => setReports((prev) => ({ ...prev, [c.category]: e.target.value }))}
                       className="w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400" />
-                    {!reportOk(reports[c.category]) && <span className="text-xs text-gray-500">At least 10 characters.</span>}
+                    {!reportOk(reports[c.category]) && <span className="text-xs text-gray-500">{t('studioWs.minChars')}</span>}
                   </label>
                 )}
               </li>
@@ -233,16 +236,16 @@ function FinalizeDialog({ designId, kind, quote, selected, onSelected, onClose, 
         {(shown?.notes ?? []).map((n) => <p key={n} className="mt-3 text-sm text-gray-400">{n}</p>)}
         <div className="mt-4 border-t border-gray-800 pt-4">{children}</div>
         <div className="mt-4 flex items-baseline justify-between border-t border-gray-800 pt-4">
-          <span className="text-gray-400">Total</span>
+          <span className="text-gray-400">{t('studio.total')}</span>
           <span className="text-xl font-semibold" aria-live="polite">{problem ? formatCents(0) : total === null ? '…' : formatCents(total)}</span>
         </div>
         {problem && <p className="mt-2 text-sm text-amber-300" role="status">{problem}</p>}
         {!problem && quoteError && <p className="mt-2 text-sm text-amber-300" role="alert">{quoteError}</p>}
         {payError && <p className="mt-2 text-sm text-amber-300" role="alert">{payError}</p>}
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={paying} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">Cancel</button>
+          <button type="button" onClick={onClose} disabled={paying} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('studio.cancel')}</button>
           <PrimaryButton type="button" onClick={pay} disabled={paying || incomplete || !!problem || total === null}>
-            {support ? supportFinalizeLabel(support, paying) : paying ? 'Opening checkout…' : total ? `Continue to pay ${formatCents(total)}` : 'Continue'}
+            {support ? supportFinalizeLabel(support, paying) : paying ? t('studioWs.openingCheckout') : total ? t('studioWs.continueToPay', { amount: formatCents(total) }) : t('studioWs.continue')}
           </PrimaryButton>
         </div>
       </div>

@@ -4,6 +4,7 @@ import { useApi } from '@/lib/api'
 import { PencilIcon } from '@/components/icons'
 import { AnnotateCanvas, AnnotateToolbar, useAnnotateSession } from '@/components/studio/AnnotateOverlay'
 import { refusalMessage, type StudioDetail } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 import SpinStage, { type SpinFrameInfo } from './SpinStage'
 
 /** `viewOnly` (a viewer, LIV-159): the walk-through when it is rendered, never one asked for. */
@@ -11,6 +12,7 @@ type Props = { designId: string; detail: StudioDetail; onChanged: () => Promise<
 
 /** Walk-through: the building at eye height, in through the door, round every room and up every stair, its furniture placed. */
 export default function TourStep({ designId, detail, onChanged, viewOnly = false, onAnnotated }: Props) {
+  const { t } = useI18n()
   const api = useApi()
   const shown = detail.set.views.tour
   const [asking, setAsking] = useState<string | null>(null)
@@ -65,32 +67,32 @@ export default function TourStep({ designId, detail, onChanged, viewOnly = false
       <div className="relative mx-auto aspect-square w-full max-w-[560px] bg-gray-950">
         {ready ? (
           <>
-            <SpinStage view="tour" urls={urls} loop fps={shown!.fps ?? undefined} paused={annotating} onFrameChange={setActiveFrame} label="Walking through the building" />
+            <SpinStage view="tour" urls={urls} loop fps={shown!.fps ?? undefined} paused={annotating} onFrameChange={setActiveFrame} label={t('studioWs.tourLabel')} />
             {annotating && <AnnotateCanvas session={annotate} />}
           </>
         ) : shown?.status === 'ready' ? (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-400" aria-live="polite">Loading…</p>
+          <p className="absolute inset-0 flex items-center justify-center text-sm text-gray-400" aria-live="polite">{t('studioWs.loading')}</p>
         ) : shown?.status === 'failed' ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-8 text-center text-sm text-gray-400">
-            <p>The walk-through didn’t render.</p>
-            {!viewOnly && <button type="button" onClick={retry} className="text-blue-300 underline">Try again</button>}
+            <p>{t('studioWs.tourFailed')}</p>
+            {!viewOnly && <button type="button" onClick={retry} className="text-blue-300 underline">{t('studioWs.tryAgain')}</button>}
           </div>
         ) : viewOnly && shown?.status !== 'queued' ? (
-          <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400">The walk-through hasn’t been rendered yet.</p>
+          <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400">{t('studioWs.tourNotRendered')}</p>
         ) : (
           <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-gray-400" aria-live="polite">
-            Walking through the building with its decor in place. It takes about a minute.
+            {t('studioWs.tourRendering')}
           </p>
         )}
       </div>
       <div className="space-y-2 border-t border-gray-800 p-3">
         {annotating && <AnnotateToolbar session={annotate} onCancel={closeAnnotate} />}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-gray-500">The way a visitor walks in: through the door, round the rooms and up the stairs. Drag to scrub.</p>
+          <p className="text-xs text-gray-500">{t('studioWs.tourHint')}</p>
           {!viewOnly && annotateFrameUrl && !annotating && (
             <button type="button" onClick={() => setAnnotating(true)}
               className="flex items-center gap-1.5 rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 text-xs text-gray-300 hover:border-gray-700 hover:text-white">
-              <PencilIcon size={14} /> Annotate frame
+              <PencilIcon size={14} /> {t('studioWs.annotateFrame')}
             </button>
           )}
         </div>

@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { EYE_LEVEL_ROW, ORBIT_COLS, orbitDrag, orbitFrame } from '@/lib/studio'
+import { useI18n } from '@/lib/i18n/context'
 
 const ROWS = 7
 
@@ -16,6 +17,7 @@ export default function InspectStage({
   urls: string[]; label: string; note: 'loading' | 'retry' | null; onRetry: () => void
   onFrameChange?: (info: InspectFrameInfo) => void
 }) {
+  const { t } = useI18n()
   const [pos, setPos] = useState({ row: EYE_LEVEL_ROW, col: 0 })
   const drag = useRef<{ x: number; y: number; start: { row: number; col: number }; width: number; height: number } | null>(null)
 
@@ -49,7 +51,7 @@ export default function InspectStage({
   }
 
   return (
-    <div role="img" aria-label={`${label}. Drag or use the arrow keys to turn it and look from above or below.`} tabIndex={0}
+    <div role="img" aria-label={t('studioWs.inspectOrbitAria', { label })} tabIndex={0}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onKeyDown={onKeyDown}
       className="relative h-full w-full cursor-grab touch-none select-none active:cursor-grabbing focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
@@ -58,12 +60,12 @@ export default function InspectStage({
         <img src={urls[frame]} alt="" draggable={false} className="pointer-events-none h-full w-full object-contain" />
       )}
       {note === 'loading' && (
-        <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300" aria-live="polite">Loading more angles…</span>
+        <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300" aria-live="polite">{t('studioWs.loadingMoreAngles')}</span>
       )}
       {note === 'retry' && (
         <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-gray-300">
-          More angles didn’t render.{' '}
-          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onRetry} className="text-blue-300 underline">Try again</button>
+          {t('studioWs.moreAnglesFailed')}{' '}
+          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={onRetry} className="text-blue-300 underline">{t('studioWs.tryAgain')}</button>
         </span>
       )}
     </div>
