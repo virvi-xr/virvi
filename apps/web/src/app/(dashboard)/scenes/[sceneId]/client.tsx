@@ -50,6 +50,7 @@ import { Badge, PageHeader, Skeleton, type Tone } from '@/components/ui'
 import { SceneTabBar } from './SceneTabBar'
 import { SceneVenueTab } from './SceneVenueTab'
 import { SceneOpenMicTab } from './SceneOpenMicTab'
+import { ScenePacksTab } from './ScenePacksTab'
 import { LockedButton, LockedSection, askSceneSignUp } from '@/components/TrialLock'
 import { offTypeLocked, sceneTabLocked } from '@/lib/trial-scene'
 import { sceneTabFromParam } from '@/lib/conversion-bridges'
@@ -63,9 +64,9 @@ import type { MessageKey } from '@/lib/i18n/messages'
 // ---------------------------------------------------------------------------
 
 type ElementType = 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
-type TabKey = ElementType | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
+type TabKey = ElementType | 'packs' | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 /** Tabs that aren't a list of one element type. */
-const PANEL_TABS = new Set<TabKey>(['moderation', 'open_mic', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
+const PANEL_TABS = new Set<TabKey>(['packs', 'moderation', 'open_mic', 'roles', 'raffles', 'ar', 'performance', 'activity', 'code', 'venue', 'settings'])
 
 interface Instance {
   id: string
@@ -132,6 +133,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'model', label: 'Models' },
   { key: 'sound', label: 'Sounds' },
   { key: 'widget', label: 'Widgets' },
+  { key: 'packs', label: 'Interactive Packs' },
   { key: 'ad_space', label: 'Ad spaces' },
   { key: 'claim_point', label: 'Kiosks' },
   { key: 'moderation', label: 'Moderation' },
@@ -2193,6 +2195,11 @@ export default function SceneEditorPage() {
       {/* Moderation tab */}
       {activeTab === 'moderation' && (
         <ModerationPanel sendMessage={sendMessage} />
+      )}
+
+      {/* Interactive Packs tab (LIV-304) */}
+      {activeTab === 'packs' && !trial && (
+        <ScenePacksTab sceneId={sceneId} presetId={activePreset?.id ?? null} onChanged={reloadScene} />
       )}
 
       {/* Open Mic tab (LIV-288) */}

@@ -14,7 +14,7 @@ import { reporter } from './errors/reporter'
 import type { ErrorDetail, ErrorSettings, ErrorsOverview, ErrorThresholds } from './errors/admin'
 import { accountRequired, openSignUp, readTextRecovering, sendRecovering, type BlockedCtx } from './trial'
 import { backupPath } from './backup'
-import type { EditArea, Plot, PrivacyButtonConfig, RoomSetOptions } from '@virvixr/shared'
+import type { EditArea, InteractivePackManifest, Plot, PrivacyButtonConfig, RoomSetOptions } from '@virvixr/shared'
 import type { RoomNudge } from './room-set'
 import type { MediaNames } from './media-names'
 import type { AuthChain } from '@dcl/crypto'
@@ -2247,6 +2247,69 @@ function useRealApi() {
         method: 'POST',
         userAction: true,
         body: JSON.stringify({ reason: reason?.trim() || undefined }),
+      }),
+
+    // Interactive Scene Packs (LIV-304)
+    listInteractivePacks: () =>
+      apiFetch<{ packs: InteractivePackManifest[] }>('/api/interactive-packs'),
+    listScenePacks: (sceneId: string, presetId?: string | null) =>
+      apiFetch<{
+        sceneId: string
+        presetId: string
+        packs: Array<{
+          elementId: string
+          instanceId: string | null
+          presetId: string
+          name: string
+          enabled: boolean
+          packId: string
+          packName: string
+          packVersion: string
+          variantId: string
+          variantName: string
+          config: Record<string, boolean | number | string>
+          position: { x: number; y: number; z: number }
+          rotation: { x: number; y: number; z: number }
+          scale: { x: number; y: number; z: number }
+          createdAt: string
+          updatedAt: string
+        }>
+      }>(`/api/scenes/${encodeURIComponent(sceneId)}/packs${presetId ? `?presetId=${encodeURIComponent(presetId)}` : ''}`),
+    installScenePack: (
+      sceneId: string,
+      body: {
+        packId: string
+        variantId: string
+        name?: string
+        presetId?: string | null
+        config?: Record<string, boolean | number | string>
+        position?: { x: number; y: number; z: number }
+      },
+    ) =>
+      apiFetch<{ pack: any }>(`/api/scenes/${encodeURIComponent(sceneId)}/packs`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    updateScenePack: (
+      sceneId: string,
+      elementId: string,
+      body: {
+        name?: string
+        enabled?: boolean
+        config?: Record<string, boolean | number | string>
+        position?: { x: number; y: number; z: number }
+      },
+    ) =>
+      apiFetch<{ pack: any }>(`/api/scenes/${encodeURIComponent(sceneId)}/packs/${encodeURIComponent(elementId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    removeScenePack: (sceneId: string, elementId: string) =>
+      apiFetch<void>(`/api/scenes/${encodeURIComponent(sceneId)}/packs/${encodeURIComponent(elementId)}`, {
+        method: 'DELETE',
+        userAction: true,
       }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

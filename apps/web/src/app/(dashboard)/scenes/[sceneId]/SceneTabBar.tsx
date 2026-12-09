@@ -6,7 +6,7 @@ import { rovingKeys, rovingTabIndex } from '@/lib/roving'
 import { sceneTabLocked } from '@/lib/trial-scene'
 
 export type SceneTabKey =
-  | 'video' | 'image' | 'sound' | 'model' | 'widget' | 'ad_space' | 'claim_point'
+  | 'video' | 'image' | 'sound' | 'model' | 'widget' | 'packs' | 'ad_space' | 'claim_point'
   | 'moderation' | 'open_mic' | 'roles' | 'raffles' | 'ar' | 'performance' | 'activity' | 'code' | 'venue' | 'settings'
 
 export type SceneTabGroupId = 'content' | 'interactive' | 'rewards' | 'publishing' | 'access'
@@ -31,6 +31,7 @@ export const SCENE_TABS: readonly SceneTabDef[] = [
   { key: 'model', label: 'Models', group: 'content' },
   { key: 'sound', label: 'Sounds', group: 'content' },
   { key: 'widget', label: 'Widgets', group: 'interactive' },
+  { key: 'packs', label: 'Interactive Packs', group: 'interactive' },
   { key: 'open_mic', label: 'Open Mic', group: 'interactive' },
   { key: 'moderation', label: 'Moderation', group: 'interactive' },
   { key: 'ad_space', label: 'Ad spaces', group: 'rewards' },
@@ -59,6 +60,7 @@ const TAB_KEYS: Record<SceneTabKey, MessageKey> = {
   model: 'sceneEd.tab.model',
   sound: 'sceneEd.tab.sound',
   widget: 'sceneEd.tab.widget',
+  packs: 'sceneEd.tab.packs',
   open_mic: 'sceneEd.tab.open_mic',
   moderation: 'sceneEd.tab.moderation',
   ad_space: 'sceneEd.tab.ad_space',
