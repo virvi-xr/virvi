@@ -335,8 +335,10 @@ function worldEnv(w: { slug: string; address: string; dbUri: string; schema: str
     PUBLIC_SCRIPT_WEBSOCKET_ORIGINS: new URL(config.publicUrl).origin.replace(/^http/, 'ws'),
     PUBLIC_MAX_UPLOAD_SIZE: '12', // MB; Hyperfy refuses to boot without it
     VIRVI_FEED_URL: config.publicUrl,
+    VIRVI_WEB_URL: config.webAppUrl,
+    VIRVI_WORLD_SLUG: w.slug,
     VIRVI_WORLD_KEY: w.worldKey,
-    // Lets the world's server vouch for its players (POST /api/hyperfy/pairings/vouch). Not rotated with the key.
+    // Lets the world's server vouch for its players (POST /api/hyperfy/pairings/vouch) and verify Virvi sign-in (LIV-306). Not rotated with the key.
     VIRVI_WORLD_SECRET: w.worldSecret,
   }
 }

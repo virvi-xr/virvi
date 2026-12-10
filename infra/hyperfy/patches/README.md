@@ -47,6 +47,12 @@ re-run `infra/hyperfy/test-world.mjs`.
 - `0004-hide-dcl-colliders.patch`: skips Decentraland-convention `*_collider` meshes/groups during `glbToNodes` so
   collision-only geometry never renders as grey blocks on models uploaded to Virvi-hosted Hyperfy worlds (leaving
   native Hyperfy physics colliders with `props.node === 'collider'` untouched).
+- `0005-virvi-auth.patch`: Virvi only, never for upstream (LIV-306). Adds "Sign in with Virvi" to hosted worlds via
+  `GET /virvi-auth/login` and `GET /virvi-auth/callback` (PKCE S256 + `HttpOnly` state cookie), extends the isolated
+  worker thread in `src/server/virvi.js` with server-only `auth_exchange` and `auth_session` ops (never exposed to app
+  scripts; `VIRVI_WORLD_SECRET` stays strictly in `workerData`), adds `users.virviUserId` for persistent cross-device
+  identity + automatic rank sync (`admin` / `builder` / `visitor`) and automatic HUD unlock, enforces `virvi_required`
+  on guest reconnects, and renders a top-right **Sign in with Virvi** / **Sign out** control in `CoreUI`.
 
 ## Testing and building
 

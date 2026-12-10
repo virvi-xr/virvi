@@ -74,6 +74,7 @@ export function worldSummary(w: HyperfyWorldRow): HyperfyWorldSummary {
     kind: w.kind === 'hosted' ? 'hosted' : 'self',
     address: w.address,
     status: w.status as HyperfyWorldSummary['status'],
+    authPolicy: w.authPolicy === 'virvi_required' ? 'virvi_required' : 'open',
     errorMessage: w.errorMessage,
     keyPrefix: w.keyPrefix,
     createdAt: w.createdAt.toISOString(),

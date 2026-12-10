@@ -60,6 +60,7 @@ import apiKeyRoutes from './routes/api-keys.js'
 import hyperfyWorldRoutes from './routes/hyperfy-worlds.js'
 import hyperfyFeedRoutes from './routes/hyperfy-feed.js'
 import hyperfyPairingRoutes from './routes/hyperfy-pairing.js'
+import hyperfyAuthRoutes from './routes/hyperfy-auth.js'
 import arDeviceRoutes from './routes/ar-devices.js'
 import arDraftRoutes from './routes/ar-drafts.js'
 import arSpaceRoutes from './routes/ar-spaces.js'
@@ -406,6 +407,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(hyperfyWorldRoutes)
   await app.register(hyperfyFeedRoutes)
   await app.register(hyperfyPairingRoutes)
+  await app.register(hyperfyAuthRoutes)
   await app.register(arSpaceRoutes)
   await app.register(arFeedRoutes)
   await app.register(arBuilderRoutes)

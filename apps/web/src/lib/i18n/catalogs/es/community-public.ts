@@ -111,4 +111,18 @@ export const COMMUNITY_PUBLIC_ES_MESSAGES = {
   'pair.sl.noAccess': 'Sin acceso de edición',
   'pair.sl.cannotApprove': 'Tu cuenta no tiene permisos de anfitrión, coanfitrión ni editor en esta escena.',
   'pair.sl.approveCta': 'Aprobar HUD de Second Life',
+
+  // /auth/world-login (Hyperfy world "Sign in with Virvi")
+  'worldLogin.eyebrow': 'Inicio de sesión de mundo Virvi',
+  'worldLogin.title': 'Iniciar sesión en {world}',
+  'worldLogin.fallbackTitle': 'Iniciar sesión en un mundo de Hyperfy',
+  'worldLogin.sceneLabel': 'Escena:',
+  'worldLogin.worldLabel': 'Mundo:',
+  'worldLogin.prompt': 'Continúa con tu identidad de Virvi. Tu nombre visible y los permisos de anfitrión o constructor de esta escena se sincronizan automáticamente.',
+  'worldLogin.continueAs': 'Continuar como {name}',
+  'worldLogin.continuing': 'Iniciando sesión…',
+  'worldLogin.redirecting': '¡Sesión iniciada! Volviendo al mundo…',
+  'worldLogin.invalidRequest': 'A este enlace de inicio de sesión le faltan parámetros requeridos o apunta a un mundo desconocido.',
+  'worldLogin.signInError': 'No se pudo completar el inicio de sesión en este mundo.',
+  'worldLogin.switchAccount': 'Usar otra cuenta de Virvi',
 } as const satisfies Record<CommunityPublicMessageKey, string>

@@ -162,6 +162,13 @@
       "when": 1796871594828,
       "tag": "0022_red_spiral",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796877022837,
+      "tag": "0023_parched_ezekiel",
+      "breakpoints": true
     }
   ]
 }

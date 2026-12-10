@@ -1410,6 +1410,25 @@ function useRealApi() {
       apiFetch<{ world: HyperfyWorldSummary }>(`/api/hyperfy/worlds/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
     setHyperfyWorldEndDate: (id: string, endsAt: string | null) =>
       apiFetch<{ world: HyperfyWorldSummary }>(`/api/hyperfy/worlds/${id}`, { method: 'PATCH', body: JSON.stringify({ endsAt }) }),
+    setHyperfyWorldAuthPolicy: (id: string, authPolicy: 'open' | 'virvi_required') =>
+      apiFetch<{ world: HyperfyWorldSummary }>(`/api/hyperfy/worlds/${id}`, { method: 'PATCH', body: JSON.stringify({ authPolicy }) }),
+    getHyperfyWorldAuthInfo: (params: { world: string; redirectUri: string; codeChallenge: string; state?: string }) => {
+      const qs = new URLSearchParams({
+        world: params.world,
+        redirect_uri: params.redirectUri,
+        code_challenge: params.codeChallenge,
+      })
+      if (params.state) qs.set('state', params.state)
+      return apiFetch<{
+        world: { id: string; name: string; slug: string | null; address: string | null; sceneName: string; authPolicy: 'open' | 'virvi_required' }
+        redirectOrigin: string
+      }>(`/api/hyperfy/auth/world?${qs.toString()}`)
+    },
+    authorizeHyperfyWorldLogin: (data: { world: string; redirectUri: string; codeChallenge: string; state?: string }) =>
+      apiFetch<{ redirectUrl: string; expiresAt: string }>('/api/hyperfy/auth/authorize', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
     restoreHyperfyWorld: (id: string) =>
       apiFetch<{ world: HyperfyWorldSummary }>(`/api/hyperfy/worlds/${id}/restore`, { method: 'POST' }),
     getHyperfyAdminCode: (id: string) =>

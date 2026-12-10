@@ -96,6 +96,10 @@ export interface HyperfyFeedResponse {
 /** How long a hosted world's data, slug and key are kept after it ends, before the sweep purges it. */
 export const HOSTED_WORLD_RETENTION_DAYS = 30
 
+export type HyperfyWorldAuthPolicy = 'open' | 'virvi_required'
+
+export type HyperfyWorldRole = 'admin' | 'builder' | 'visitor'
+
 export interface HyperfyWorldSummary {
   id: string
   sceneId: string
@@ -105,6 +109,8 @@ export interface HyperfyWorldSummary {
   address: string | null
   status: 'provisioning' | 'running' | 'failed' | 'ended'
   errorMessage: string | null
+  /** Whether guests can join alongside Virvi login ('open') or Virvi sign-in is required ('virvi_required'). */
+  authPolicy?: HyperfyWorldAuthPolicy
   /** First 12 characters of the world key, to tell keys apart; never the whole key. */
   keyPrefix: string
   createdAt: string

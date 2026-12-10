@@ -1,0 +1,517 @@
+From 3d742135c291ce9e0837a5ce5aad6b793d535eeb Mon Sep 17 00:00:00 2001
+From: Virvi <noreply@virvi.io>
+Date: Wed, 9 Dec 2026 23:35:21 -0500
+Subject: [PATCH] feat(auth): Sign in with Virvi PKCE flow, role sync, and
+ world access policy (LIV-306)
+
+---
+ src/client/components/CoreUI.js   |  90 ++++++++++++++++++++++
+ src/core/systems/ClientNetwork.js |   1 +
+ src/core/systems/ServerNetwork.js |  39 ++++++++++
+ src/server/index.js               | 122 +++++++++++++++++++++++++++++-
+ src/server/virvi.js               | 115 +++++++++++++++++++++++++---
+ 5 files changed, 356 insertions(+), 11 deletions(-)
+
+diff --git a/src/client/components/CoreUI.js b/src/client/components/CoreUI.js
+index 87a966d..43ad6df 100644
+--- a/src/client/components/CoreUI.js
++++ b/src/client/components/CoreUI.js
+@@ -94,6 +94,7 @@ export function CoreUI({ world }) {
+       {disconnected && <Disconnected />}
+       {!ui.reticleSuppressors && <Reticle world={world} />}
+       {<Toast world={world} />}
++      {ready && <VirviAuthBar world={world} />}
+       {ready && <ActionsBlock world={world} />}
+       {ready && <Sidebar world={world} ui={ui} />}
+       {ready && <Chat world={world} />}
+@@ -795,9 +796,77 @@ function LoadingOverlay({ world }) {
+   )
+ }
+ 
++function VirviAuthBar({ world }) {
++  const enabled = typeof globalThis !== 'undefined' && globalThis.env && globalThis.env.PUBLIC_VIRVI_AUTH_ENABLED === 'true'
++  if (!enabled) return null
++  const signedIn = !!world.network?.virviSignedIn
++  const signOut = () => {
++    try {
++      localStorage.removeItem('authToken')
++    } catch {}
++    window.location.reload()
++  }
++  return (
++    <div
++      css={css`
++        position: absolute;
++        top: 1rem;
++        right: 1rem;
++        z-index: 20;
++        pointer-events: auto;
++        display: flex;
++        align-items: center;
++        gap: 0.5rem;
++      `}
++    >
++      {signedIn ? (
++        <button
++          type='button'
++          onClick={signOut}
++          css={css`
++            background: rgba(15, 16, 24, 0.85);
++            border: 1px solid rgba(255, 255, 255, 0.16);
++            color: #e5e7eb;
++            border-radius: 9999px;
++            padding: 0.4rem 0.85rem;
++            font-size: 0.8rem;
++            cursor: pointer;
++            &:hover {
++              background: rgba(31, 33, 48, 0.95);
++            }
++          `}
++        >
++          Virvi · Sign out
++        </button>
++      ) : (
++        <a
++          href='/virvi-auth/login'
++          css={css`
++            background: #c2410c;
++            border: 1px solid rgba(255, 255, 255, 0.16);
++            color: #ffffff;
++            text-decoration: none;
++            border-radius: 9999px;
++            padding: 0.45rem 0.95rem;
++            font-size: 0.82rem;
++            font-weight: 600;
++            &:hover {
++              background: #9a3412;
++            }
++          `}
++        >
++          Sign in with Virvi
++        </a>
++      )}
++    </div>
++  )
++}
++
+ const kickMessages = {
+   duplicate_user: 'Player already active on another device or window.',
+   player_limit: 'Player limit reached.',
++  virvi_auth_required: 'This world requires a Virvi account to enter.',
++  virvi_suspended: 'Your Virvi account does not have access to this world.',
+   unknown: 'You were kicked.',
+ }
+ function KickedOverlay({ code }) {
+@@ -808,6 +877,8 @@ function KickedOverlay({ code }) {
+         inset: 0;
+         background: black;
+         display: flex;
++        flex-direction: column;
++        gap: 1rem;
+         align-items: center;
+         justify-content: center;
+         pointer-events: auto;
+@@ -825,6 +896,25 @@ function KickedOverlay({ code }) {
+       `}
+     >
+       <div>{kickMessages[code] || kickMessages.unknown}</div>
++      {code === 'virvi_auth_required' && (
++        <a
++          href='/virvi-auth/login'
++          css={css`
++            background: #c2410c;
++            color: #ffffff;
++            text-decoration: none;
++            border-radius: 0.5rem;
++            padding: 0.65rem 1.25rem;
++            font-size: 0.9rem;
++            font-weight: 600;
++            &:hover {
++              background: #9a3412;
++            }
++          `}
++        >
++          Sign in with Virvi
++        </a>
++      )}
+     </div>
+   )
+ }
+diff --git a/src/core/systems/ClientNetwork.js b/src/core/systems/ClientNetwork.js
+index 27b08b0..c205c91 100644
+--- a/src/core/systems/ClientNetwork.js
++++ b/src/core/systems/ClientNetwork.js
+@@ -96,6 +96,7 @@ export class ClientNetwork extends System {
+     this.serverTimeOffset = data.serverTime - performance.now()
+     this.apiUrl = data.apiUrl
+     this.maxUploadSize = data.maxUploadSize
++    this.virviSignedIn = !!data.virviSignedIn
+     this.world.assetsUrl = data.assetsUrl
+ 
+     // preload environment model and avatar
+diff --git a/src/core/systems/ServerNetwork.js b/src/core/systems/ServerNetwork.js
+index 3bd2f3d..179e43f 100644
+--- a/src/core/systems/ServerNetwork.js
++++ b/src/core/systems/ServerNetwork.js
+@@ -244,6 +244,44 @@ export class ServerNetwork extends System {
+         authToken = await createJWT({ userId: user.id })
+       }
+ 
++      // Virvi World Auth (LIV-306): enforce authPolicy for guests and sync live role/suspension for Virvi users.
++      if (this.world.virviVerifySession) {
++        if (user.virviUserId) {
++          const check = await this.world.virviVerifySession({
++            virviUserId: user.virviUserId,
++            hyperfyPlayerId: user.id,
++          })
++          if (check && check.valid === false) {
++            const packet = writePacket('kick', 'virvi_suspended')
++            ws.send(packet)
++            ws.close()
++            return
++          }
++          if (check && check.valid) {
++            const updates = {}
++            if (typeof check.rank === 'number' && check.rank !== user.rank) {
++              user.rank = check.rank
++              updates.rank = check.rank
++            }
++            if (typeof check.displayName === 'string' && check.displayName && check.displayName !== user.name) {
++              user.name = check.displayName
++              updates.name = check.displayName
++            }
++            if (Object.keys(updates).length) {
++              await this.db('users').where('id', user.id).update(updates)
++            }
++          }
++        } else {
++          const policy = await this.world.virviVerifySession({})
++          if (policy && policy.authPolicy === 'virvi_required') {
++            const packet = writePacket('kick', 'virvi_auth_required')
++            ws.send(packet)
++            ws.close()
++            return
++          }
++        }
++      }
++
+       // disconnect if user already in this world
+       if (this.sockets.has(user.id)) {
+         const packet = writePacket('kick', 'duplicate_user')
+@@ -293,6 +331,7 @@ export class ServerNetwork extends System {
+         livekit,
+         authToken,
+         hasAdminCode: !!process.env.ADMIN_CODE,
++        virviSignedIn: !!user.virviUserId,
+       })
+ 
+       this.sockets.set(socket.id, socket)
+diff --git a/src/server/index.js b/src/server/index.js
+index de59541..c464a0d 100644
+--- a/src/server/index.js
++++ b/src/server/index.js
+@@ -14,8 +14,12 @@ import statics from '@fastify/static'
+ import multipart from '@fastify/multipart'
+ 
+ import { createServerWorld } from '../core/createServerWorld'
++import crypto from 'crypto'
++import moment from 'moment'
+ import { getDB } from './db'
+-import { virviVouchFor } from './virvi'
++import { virviVouchFor, virviExchangeAuthCode, virviVerifySession, vouchHosted } from './virvi'
++import { createJWT } from '../core/utils-server'
++import { uuid } from '../core/utils'
+ import { Storage } from './Storage'
+ import { assets } from './assets'
+ import { collections } from './collections'
+@@ -87,8 +91,9 @@ const storage = new Storage(path.join(worldDir, '/storage.json'))
+ 
+ // create world
+ const world = createServerWorld()
+-// Virvi: app.virviVouch for the shipped Virvi app's server half (see src/server/virvi.js)
++// Virvi: app.virviVouch for the shipped Virvi app's server half & server-only Virvi auth session verifier (LIV-306)
+ world.virviVouchFor = blueprint => virviVouchFor(world, blueprint)
++world.virviVerifySession = opts => virviVerifySession(opts)
+ await world.init({
+   assetsDir: assets.dir,
+   assetsUrl: assets.url,
+@@ -152,6 +157,9 @@ for (const key in process.env) {
+     publicEnvs[key] = value
+   }
+ }
++if (vouchHosted()) {
++  publicEnvs.PUBLIC_VIRVI_AUTH_ENABLED = 'true'
++}
+ const envsCode = `
+   if (!globalThis.env) globalThis.env = {}
+   globalThis.env = ${JSON.stringify(publicEnvs)}
+@@ -160,6 +168,116 @@ fastify.get('/env.js', async (req, reply) => {
+   reply.type('application/javascript').send(envsCode)
+ })
+ 
++// Virvi World Sign-In (LIV-306): PKCE redirect flow to Virvi + server-side exchange via isolated worker.
++const virviPendingAuth = new Map()
++function parseCookie(header, name) {
++  if (!header) return null
++  for (const part of String(header).split(';')) {
++    const idx = part.indexOf('=')
++    if (idx > 0 && part.slice(0, idx).trim() === name) return decodeURIComponent(part.slice(idx + 1).trim())
++  }
++  return null
++}
++function worldOriginFromEnv() {
++  try {
++    return new URL(process.env.PUBLIC_API_URL).origin
++  } catch {
++    return null
++  }
++}
++function worldSlugFromEnv(origin) {
++  if (process.env.VIRVI_WORLD_SLUG) return process.env.VIRVI_WORLD_SLUG
++  try {
++    const host = new URL(origin).hostname
++    return host.split('.')[0]
++  } catch {
++    return ''
++  }
++}
++
++fastify.get('/virvi-auth/login', async (req, reply) => {
++  if (!vouchHosted()) return reply.code(404).send({ error: 'virvi_auth_unavailable' })
++  const origin = worldOriginFromEnv()
++  const slug = worldSlugFromEnv(origin)
++  const webUrl = (process.env.VIRVI_WEB_URL || 'https://virvi.io').replace(/\/+$/, '')
++  if (!origin || !slug) return reply.code(503).send({ error: 'world_origin_unconfigured' })
++
++  const now = Date.now()
++  if (virviPendingAuth.size > 1000) {
++    for (const [k, v] of virviPendingAuth) if (v.exp <= now) virviPendingAuth.delete(k)
++  }
++  const state = crypto.randomBytes(24).toString('base64url')
++  const verifier = crypto.randomBytes(32).toString('base64url')
++  const challenge = crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url')
++  virviPendingAuth.set(state, { verifier, exp: now + 120_000 })
++
++  const secureFlag = origin.startsWith('https://') ? '; Secure' : ''
++  reply.header('Set-Cookie', `virvi_auth_state=${encodeURIComponent(state)}; HttpOnly; SameSite=Lax; Path=/virvi-auth; Max-Age=120${secureFlag}`)
++  reply.header('Cache-Control', 'no-store')
++  const dest = new URL(`${webUrl}/auth/world-login`)
++  dest.searchParams.set('world', slug)
++  dest.searchParams.set('redirect_uri', `${origin}/virvi-auth/callback`)
++  dest.searchParams.set('code_challenge', challenge)
++  dest.searchParams.set('state', state)
++  return reply.redirect(dest.toString())
++})
++
++fastify.get('/virvi-auth/callback', async (req, reply) => {
++  reply.header('Cache-Control', 'no-store')
++  if (!vouchHosted()) return reply.code(404).send('Virvi sign-in is not enabled on this world.')
++  const origin = worldOriginFromEnv()
++  const code = typeof req.query?.code === 'string' ? req.query.code : ''
++  const state = typeof req.query?.state === 'string' ? req.query.state : ''
++  const cookieState = parseCookie(req.headers.cookie, 'virvi_auth_state')
++  const pending = state ? virviPendingAuth.get(state) : null
++  if (state) virviPendingAuth.delete(state)
++
++  if (!origin || !code || !state || !cookieState || cookieState !== state || !pending || pending.exp <= Date.now()) {
++    return reply.code(400).type('text/html').send('<!doctype html><p>Sign-in expired or invalid. <a href="/virvi-auth/login">Try again</a>.</p>')
++  }
++
++  const exchanged = await virviExchangeAuthCode({
++    code,
++    codeVerifier: pending.verifier,
++    redirectOrigin: origin,
++  })
++  if (!exchanged || !exchanged.ok) {
++    return reply.code(401).type('text/html').send('<!doctype html><p>Could not verify Virvi sign-in. <a href="/virvi-auth/login">Try again</a>.</p>')
++  }
++
++  let user = await db('users').where('virviUserId', exchanged.virviUserId).first()
++  if (!user) {
++    user = {
++      id: uuid(),
++      name: exchanged.displayName,
++      avatar: null,
++      rank: exchanged.rank,
++      virviUserId: exchanged.virviUserId,
++      createdAt: moment().toISOString(),
++    }
++    await db('users').insert(user)
++  } else {
++    await db('users')
++      .where('id', user.id)
++      .update({ name: exchanged.displayName, rank: exchanged.rank })
++    user.name = exchanged.displayName
++    user.rank = exchanged.rank
++  }
++
++  // Link the Hyperfy playerId to Virvi so owners/builders unlock the HUD without manual pairing.
++  if (exchanged.canEditHud) {
++    await virviVerifySession({ virviUserId: exchanged.virviUserId, hyperfyPlayerId: user.id }).catch(() => {})
++  }
++
++  const token = await createJWT({ userId: user.id })
++  const tokenJson = JSON.stringify(JSON.stringify(token))
++  const secureFlag = origin.startsWith('https://') ? '; Secure' : ''
++  reply.header('Set-Cookie', `virvi_auth_state=; HttpOnly; SameSite=Lax; Path=/virvi-auth; Max-Age=0${secureFlag}`)
++  return reply.type('text/html').send(
++    `<!doctype html><html><head><meta charset="utf-8"><title>Signing in…</title></head><body><script>try{localStorage.setItem('authToken',${tokenJson});}catch(e){}window.location.replace('/');</script></body></html>`
++  )
++})
++
+ fastify.post('/api/upload', async (req, reply) => {
+   const mp = await req.file()
+   // collect into buffer
+diff --git a/src/server/virvi.js b/src/server/virvi.js
+index 5cc4963..5045747 100644
+--- a/src/server/virvi.js
++++ b/src/server/virvi.js
+@@ -115,7 +115,29 @@ export function vouchRequestFields(req) {
+ /** A vouch request as posted to the worker: no prototype, and only the request's own fields. */
+ export function vouchMessage(id, msg) {
+   const own = key => ownField(msg, key)
+-  const out = { __proto__: null, id, hyperfyPlayerId: own('hyperfyPlayerId'), playerName: own('playerName') }
++  const op = own('op') || 'vouch'
++  if (op === 'auth_exchange') {
++    const out = {
++      __proto__: null,
++      id,
++      op,
++      code: own('code'),
++      codeVerifier: own('codeVerifier'),
++      redirectOrigin: own('redirectOrigin'),
++    }
++    const hyperfyPlayerId = own('hyperfyPlayerId')
++    if (hyperfyPlayerId !== undefined) out.hyperfyPlayerId = hyperfyPlayerId
++    return out
++  }
++  if (op === 'auth_session') {
++    const out = { __proto__: null, id, op }
++    const virviUserId = own('virviUserId')
++    const hyperfyPlayerId = own('hyperfyPlayerId')
++    if (virviUserId !== undefined) out.virviUserId = virviUserId
++    if (hyperfyPlayerId !== undefined) out.hyperfyPlayerId = hyperfyPlayerId
++    return out
++  }
++  const out = { __proto__: null, id, op: 'vouch', hyperfyPlayerId: own('hyperfyPlayerId'), playerName: own('playerName') }
+   const pendingPairingId = own('pendingPairingId')
+   if (pendingPairingId !== undefined) out.pendingPairingId = pendingPairingId
+   return out
+@@ -156,16 +178,64 @@ function clean(r) {
+   }
+   return null
+ }
+-parentPort.on('message', async ({ id, hyperfyPlayerId, playerName, pendingPairingId }) => {
++function cleanAuthExchange(r) {
++  if (!r || typeof r !== 'object') return null
++  if (!str(r.virviUserId) || !str(r.displayName) || !str(r.role) || typeof r.rank !== 'number') return null
++  return {
++    ok: true,
++    virviUserId: r.virviUserId,
++    displayName: r.displayName,
++    role: r.role,
++    rank: r.rank,
++    canEditHud: Boolean(r.canEditHud),
++    authPolicy: r.authPolicy === 'virvi_required' ? 'virvi_required' : 'open',
++  }
++}
++function cleanAuthSession(r) {
++  if (!r || typeof r !== 'object' || typeof r.valid !== 'boolean') return null
++  const authPolicy = r.authPolicy === 'virvi_required' ? 'virvi_required' : 'open'
++  if (!r.valid) return { valid: false, reason: str(r.reason) ? r.reason : 'invalid', authPolicy }
++  const out = { valid: true, authPolicy }
++  if (str(r.virviUserId)) out.virviUserId = r.virviUserId
++  if (str(r.displayName)) out.displayName = r.displayName
++  if (str(r.role)) out.role = r.role
++  if (typeof r.rank === 'number') out.rank = r.rank
++  if (typeof r.canEditHud === 'boolean') out.canEditHud = r.canEditHud
++  return out
++}
++parentPort.on('message', async (msg) => {
++  const { id, op } = msg
+   let result = null
++  const base = feedUrl.replace(/\\/+$/, '')
+   try {
+-    const body = { worldKey, worldSecret: secret, hyperfyPlayerId, playerName }
+-    if (pendingPairingId !== undefined) body.pendingPairingId = pendingPairingId
+-    const init = fetchInit(JSON.stringify(body))
+-    init.signal = AbortSignal.timeout(15000)
+-    const res = await fetch(feedUrl.replace(/\\/+$/, '') + '/api/hyperfy/pairings/vouch', init)
+-    if (res.status === 401) result = { status: 'unauthorized' }
+-    else if (res.ok) result = clean(await res.json())
++    if (op === 'auth_exchange') {
++      const body = { worldKey, worldSecret: secret, code: msg.code, codeVerifier: msg.codeVerifier, redirectOrigin: msg.redirectOrigin }
++      if (msg.hyperfyPlayerId !== undefined) body.hyperfyPlayerId = msg.hyperfyPlayerId
++      const init = fetchInit(JSON.stringify(body))
++      init.signal = AbortSignal.timeout(15000)
++      const res = await fetch(base + '/api/hyperfy/auth/exchange', init)
++      if (res.ok) result = cleanAuthExchange(await res.json())
++      else {
++        const err = await res.json().catch(() => null)
++        result = { ok: false, error: err && str(err.error) ? err.error : 'exchange_failed' }
++      }
++    } else if (op === 'auth_session') {
++      const body = { worldKey, worldSecret: secret }
++      if (msg.virviUserId !== undefined) body.virviUserId = msg.virviUserId
++      if (msg.hyperfyPlayerId !== undefined) body.hyperfyPlayerId = msg.hyperfyPlayerId
++      const init = fetchInit(JSON.stringify(body))
++      init.signal = AbortSignal.timeout(10000)
++      const res = await fetch(base + '/api/hyperfy/auth/session', init)
++      if (res.ok) result = cleanAuthSession(await res.json())
++    } else {
++      const body = { worldKey, worldSecret: secret, hyperfyPlayerId: msg.hyperfyPlayerId, playerName: msg.playerName }
++      if (msg.pendingPairingId !== undefined) body.pendingPairingId = msg.pendingPairingId
++      const init = fetchInit(JSON.stringify(body))
++      init.signal = AbortSignal.timeout(15000)
++      const res = await fetch(base + '/api/hyperfy/pairings/vouch', init)
++      if (res.status === 401) result = { status: 'unauthorized' }
++      else if (res.ok) result = clean(await res.json())
++    }
+   } catch {}
+   parentPort.postMessage({ id, result: result || { status: 'error' } })
+ })
+@@ -239,6 +309,23 @@ function spawnVouchWorker() {
+   vouchWorker = worker
+ }
+ 
++/** Server-only (never exposed to scripts): exchanges a PKCE auth code with Virvi via the isolated worker. */
++export function virviExchangeAuthCode({ code, codeVerifier, redirectOrigin, hyperfyPlayerId }) {
++  if (!hosted) return Promise.resolve({ ok: false, error: 'not_hosted' })
++  const msg = { __proto__: null, op: 'auth_exchange', code, codeVerifier, redirectOrigin }
++  if (hyperfyPlayerId) msg.hyperfyPlayerId = hyperfyPlayerId
++  return askVouchWorker(msg)
++}
++
++/** Server-only (never exposed to scripts): checks live Virvi role, suspension, and world authPolicy via the isolated worker. */
++export function virviVerifySession({ virviUserId, hyperfyPlayerId } = {}) {
++  if (!hosted) return Promise.resolve({ valid: true, authPolicy: 'open' })
++  const msg = { __proto__: null, op: 'auth_session' }
++  if (virviUserId) msg.virviUserId = virviUserId
++  if (hyperfyPlayerId) msg.hyperfyPlayerId = hyperfyPlayerId
++  return askVouchWorker(msg)
++}
++
+ /** Sends one vouch to the worker (exported for tests); resolves its result, or `error` if the worker dies first. */
+ export function askVouchWorker(msg) {
+   if (!hosted) return Promise.resolve({ status: 'error' })
+@@ -256,7 +343,17 @@ export function askVouchWorker(msg) {
+  * origin). App updates and key rotation reach existing worlds on their next start. `$scene` and every other app
+  * are left alone.
+  */
++async function ensureVirviUserColumn(db) {
++  const hasCol = await db.schema.hasColumn('users', 'virviUserId')
++  if (!hasCol) {
++    await db.schema.alterTable('users', table => {
++      table.string('virviUserId').nullable()
++    })
++  }
++}
++
+ export async function installVirviApp(db) {
++  await ensureVirviUserColumn(db)
+   const hypPath = process.env.VIRVI_APP_PATH || '/app/virvi/virvi.hyp'
+   const buffer = await fs.readFile(hypPath)
+   const app = await importApp(new File([buffer], 'virvi.hyp', { type: 'application/octet-stream' }))
+-- 
+2.41.0
+

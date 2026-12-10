@@ -185,6 +185,13 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
     })
   }
 
+  const saveAuthPolicy = (w: HyperfyWorldSummary, authPolicy: 'open' | 'virvi_required') =>
+    run(async () => {
+      const { world } = await api.setHyperfyWorldAuthPolicy(w.id, authPolicy)
+      replaceWorld(world)
+      setNotice(t('syncHyperfy.accessUpdated', { name: world.name }))
+    })
+
   const restore = (w: HyperfyWorldSummary) =>
     run(async () => {
       try {
@@ -281,7 +288,19 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
                     {w.status !== 'ended' && w.endsAt && t('syncHyperfy.endsPrefix', { date: shortDate(w.endsAt) })}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-3 text-sm">
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  {w.status === 'running' && (
+                    <select
+                      aria-label={t('syncHyperfy.accessLabel')}
+                      disabled={busy}
+                      value={w.authPolicy === 'virvi_required' ? 'virvi_required' : 'open'}
+                      onChange={(e) => saveAuthPolicy(w, e.target.value === 'virvi_required' ? 'virvi_required' : 'open')}
+                      className="rounded-md border border-gray-700 bg-gray-950 px-2.5 py-1 text-xs text-gray-200 focus:border-blue-400 focus:outline-none disabled:opacity-50"
+                    >
+                      <option value="open">{t('syncHyperfy.accessOpen')}</option>
+                      <option value="virvi_required">{t('syncHyperfy.accessVirviRequired')}</option>
+                    </select>
+                  )}
                   {w.status !== 'ended' && w.status !== 'failed' && (
                     <button disabled={busy} onClick={() => setEditing({ id: w.id, day: w.endsAt ? w.endsAt.slice(0, 10) : '' })} className={actionClass}>{t('syncHyperfy.editEndDate')}</button>
                   )}

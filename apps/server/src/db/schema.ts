@@ -1725,6 +1725,7 @@ export const hyperfyWorlds = pgTable('hyperfy_worlds', {
   address: text('address'),
   flyApp: text('fly_app'),
   status: text('status').notNull().default('running'), // provisioning | running | failed | ended
+  authPolicy: text('auth_policy').notNull().default('open'), // open | virvi_required
   errorMessage: text('error_message'),
   adminCodeEnc: text('admin_code_enc'),
   endsAt: timestamp('ends_at', { withTimezone: true }),
@@ -1761,6 +1762,24 @@ export const hyperfyPairings = pgTable('hyperfy_pairings', {
   worldIdx: index('hyperfy_pairings_world_idx').on(t.worldId),
   // Self pairings have a browser secret; hosted ones have a vouched player id. Exactly one.
   kindCheck: check('hyperfy_pairings_kind_check', sql`(${t.secretHash} IS NOT NULL) <> (${t.hyperfyPlayerId} IS NOT NULL)`),
+}))
+
+// ── Hyperfy World Virvi Auth (LIV-306: short-lived single-use PKCE authorization codes) ──
+
+export const hyperfyAuthCodes = pgTable('hyperfy_auth_codes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  worldId: uuid('world_id').notNull().references(() => hyperfyWorlds.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  codeHash: text('code_hash').notNull().unique(), // SHA-256 of opaque authorization code
+  codeChallenge: text('code_challenge').notNull(), // PKCE S256 base64url challenge
+  redirectOrigin: text('redirect_origin').notNull(), // strictly bound to world's origin
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  worldIdx: index('hyperfy_auth_codes_world_idx').on(t.worldId),
+  userIdx: index('hyperfy_auth_codes_user_idx').on(t.userId),
+  expiresIdx: index('hyperfy_auth_codes_expires_idx').on(t.expiresAt),
 }))
 
 // ── AR spaces ───────────────────────────────────────────────────────────────

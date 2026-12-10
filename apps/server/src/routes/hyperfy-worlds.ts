@@ -26,6 +26,7 @@ import { requireFeature } from '../middleware/feature-gate.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { getSceneAccess, isFullAccess } from '../auth/permissions.js'
 import { createWorldKey, worldSummary, type HyperfyWorldRow } from '../hyperfy/worlds.js'
+import { parseWorldAuthPolicy } from '../hyperfy/world-auth.js'
 import {
   createHostedWorld,
   destroyHostedWorld,
@@ -172,15 +173,15 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
     hostingAvailable: hyperfyHosting().available,
   }))
 
-  app.patch<{ Params: { id: string }; Body: { name?: unknown; endsAt?: string | null; sceneId?: string } }>(
+  app.patch<{ Params: { id: string }; Body: { name?: unknown; endsAt?: string | null; sceneId?: string; authPolicy?: unknown } }>(
     '/api/hyperfy/worlds/:id',
     { preHandler },
     async (request, reply) => {
       const found = await worldForCaller(request, request.params.id)
       if (!found) return reply.status(404).send({ error: 'World not found' })
       const body = request.body ?? {}
-      if (body.name === undefined && body.endsAt === undefined && body.sceneId === undefined) {
-        return reply.status(400).send({ error: 'name, endsAt or sceneId is required' })
+      if (body.name === undefined && body.endsAt === undefined && body.sceneId === undefined && body.authPolicy === undefined) {
+        return reply.status(400).send({ error: 'name, endsAt, sceneId or authPolicy is required' })
       }
 
       let name: string | undefined
@@ -190,6 +191,16 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
         if (!name || name.length > MAX_NAME || CONTROL_CHAR_RE.test(rawName)) {
           return reply.status(400).send({ error: 'bad_name', message: `A Hyperfy world name is required (up to ${MAX_NAME} characters)` })
         }
+      }
+
+      let authPolicy: 'open' | 'virvi_required' | undefined
+      if (body.authPolicy !== undefined) {
+        if (found.kind !== 'hosted') return reply.status(400).send({ error: 'not_hosted', message: 'Only hosted worlds support Virvi sign-in policies' })
+        const parsedPolicy = parseWorldAuthPolicy(body.authPolicy)
+        if (!parsedPolicy) {
+          return reply.status(400).send({ error: 'invalid_auth_policy', message: "authPolicy must be 'open' or 'virvi_required'" })
+        }
+        authPolicy = parsedPolicy
       }
 
       let endsAt: Date | null | undefined
@@ -222,6 +233,9 @@ export default async function hyperfyWorldRoutes(app: FastifyInstance) {
       }
       // The display name only: a hosted world's slug, address and Fly app were fixed when it was made.
       if (name !== undefined && name !== found.name) await db.update(hyperfyWorlds).set({ name }).where(eq(hyperfyWorlds.id, found.id))
+      if (authPolicy !== undefined && authPolicy !== found.authPolicy) {
+        await db.update(hyperfyWorlds).set({ authPolicy }).where(eq(hyperfyWorlds.id, found.id))
+      }
       const [world] = await db.select().from(hyperfyWorlds).where(eq(hyperfyWorlds.id, found.id))
       return { world: worldSummary(world) }
     },

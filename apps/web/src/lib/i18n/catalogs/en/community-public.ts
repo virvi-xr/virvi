@@ -109,6 +109,20 @@ export const COMMUNITY_PUBLIC_EN_MESSAGES = {
   'pair.sl.noAccess': 'No edit access',
   'pair.sl.cannotApprove': 'Your account does not have host, co-host, or editor access to this scene.',
   'pair.sl.approveCta': 'Approve Second Life HUD',
+
+  // /auth/world-login (Hyperfy world "Sign in with Virvi")
+  'worldLogin.eyebrow': 'Virvi World Sign-In',
+  'worldLogin.title': 'Sign in to {world}',
+  'worldLogin.fallbackTitle': 'Sign in to Hyperfy world',
+  'worldLogin.sceneLabel': 'Scene:',
+  'worldLogin.worldLabel': 'World:',
+  'worldLogin.prompt': 'Continue with your Virvi identity. Your display name and any host or builder permissions for this scene sync automatically.',
+  'worldLogin.continueAs': 'Continue as {name}',
+  'worldLogin.continuing': 'Signing in…',
+  'worldLogin.redirecting': 'Signed in! Returning you to the world…',
+  'worldLogin.invalidRequest': 'This sign-in link is missing required world parameters or points to an unknown world.',
+  'worldLogin.signInError': 'Could not complete sign-in to this world.',
+  'worldLogin.switchAccount': 'Use a different Virvi account',
 } as const
 
 export type CommunityPublicMessageKey = keyof typeof COMMUNITY_PUBLIC_EN_MESSAGES
