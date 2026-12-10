@@ -435,6 +435,12 @@ export default async function oauthRoutes(app: FastifyInstance) {
           expiresAt,
         })
 
+        // Best-effort opportunistic pruning of long-expired codes & tokens to keep tables lean.
+        const staleCodeCutoff = new Date(Date.now() - 24 * 3600_000)
+        const staleTokenCutoff = new Date(Date.now() - 30 * 86_400_000)
+        void db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, staleCodeCutoff)).catch(() => {})
+        void db.delete(oauthIdentityTokens).where(lt(oauthIdentityTokens.expiresAt, staleTokenCutoff)).catch(() => {})
+
         return reply.header('cache-control', 'no-store').header('pragma', 'no-cache').send({
           access_token: rawAccessToken,
           token_type: 'Bearer',

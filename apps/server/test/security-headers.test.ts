@@ -160,6 +160,21 @@ describe('global HTTP security headers', () => {
     expect(isSensitiveReferrerPath('/contracts')).toBe(false)
     expect(isSensitiveReferrerPath('/claim')).toBe(true)
     expect(isSensitiveReferrerPath('/oauth/authorize')).toBe(true)
+    expect(isSensitiveReferrerPath('/auth/verify-email')).toBe(true)
+    expect(isSensitiveReferrerPath('/auth/reset-password')).toBe(true)
+    expect(isSensitiveReferrerPath('/auth/invite')).toBe(true)
+    expect(isSensitiveReferrerPath('/auth/world-login')).toBe(true)
+    expect(isStrictApiPath('/.well-known/openid-configuration')).toBe(true)
+    expect(isStrictApiPath('/.well-known/jwks.json')).toBe(true)
+
+    // Second Life HUD pairing codes and /auth/* token URLs are redacted from server access logs
+    expect(redactPairingCode('/api/sl/pair/ABC234/approve')).toBe('/api/sl/pair/:code/approve')
+    expect(redactPairingCode('/api/v1/sl/pair/ABC234/claim')).toBe('/api/v1/sl/pair/:code/claim')
+    expect(redactPairingCode('/pair/sl/ABC234')).toBe('/pair/sl/:code')
+    expect(redactPairingCode('/pair/sl/ABC234/')).toBe('/pair/sl/:code/')
+    expect(redactPairingCode('/auth/verify-email?token=verTok789')).toBe('/auth/verify-email?token=:token')
+    expect(redactPairingCode('/auth/reset-password/?x=1&token=resetTok456')).toBe('/auth/reset-password/?x=1&token=:token')
+    expect(redactPairingCode('/auth/invite?token=orgInviteTok123')).toBe('/auth/invite?token=:token')
 
     // Revocable contract & vault share tokens are redacted from server access logs
     expect(redactPairingCode('/api/contracts/public/share/secretTok123')).toBe('/api/contracts/public/share/:token')

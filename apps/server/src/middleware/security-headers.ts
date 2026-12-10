@@ -53,6 +53,10 @@ export const WEB_CSP_HTTP = buildWebCsp(true)
 const SENSITIVE_REFERRER_PREFIXES = [
   '/auth/handoff',
   '/auth/callback',
+  '/auth/reset-password',
+  '/auth/verify-email',
+  '/auth/invite',
+  '/auth/world-login',
   '/reset-password',
   '/verify-email',
   '/app-signed-in',
@@ -80,6 +84,7 @@ export function isStrictApiPath(pathname: string): boolean {
   if (matchesSegmentPrefix(pathname, '/oauth/authorize')) return false
   return (
     matchesSegmentPrefix(pathname, '/api') ||
+    matchesSegmentPrefix(pathname, '/.well-known') ||
     matchesSegmentPrefix(pathname, '/hook') ||
     matchesSegmentPrefix(pathname, '/oauth') ||
     matchesSegmentPrefix(pathname, '/mcp') ||

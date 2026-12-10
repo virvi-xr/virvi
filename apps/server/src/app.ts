@@ -146,7 +146,7 @@ export function apiV1Rewrite(url: string): string {
  * loads the web page /pair/<code>): log the route shape, never the code.
  */
 export const redactPairingCode = (url: string) =>
-  url.replace(/^(\/api\/(?:v1\/)?(?:hyperfy|ar)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:headset\/)?|s\/))[^/?#]+/, '$1:code')
+  url.replace(/^(\/api\/(?:v1\/)?(?:hyperfy|ar|sl)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:(?:headset|sl)\/)?|s\/))[^/?#]+/, '$1:code')
     // Hyperfy signed BEAT QR code query param
     .replace(/^(\/api\/(?:v1\/)?hyperfy\/beat-qr\.png\?(?:[^#]*&)?c=)[^&#]*/, '$1:code')
     // a Design Studio invite link's token is its credential (LIV-159), the page's and the API's
@@ -157,8 +157,8 @@ export const redactPairingCode = (url: string) =>
     .replace(/^(\/(?:app-signed-in|auth\/handoff)\/?\?(?:[^#]*&)?code=)[^&#]*/, '$1:code')
     // a social sign-in's provider code and state, and the website's hand-off code (LIV-258)
     .replace(/^(\/(?:api\/(?:v1\/)?auth\/[a-z]+\/callback|auth\/callback)\/?\?)[^#]*/, '$1:redacted')
-    // Email verification and password reset tokens in query strings
-    .replace(/^(\/(?:api\/(?:v1\/)?auth\/verify-email|verify-email|reset-password)\/?\?(?:[^#]*&)?token=)[^&#]*/, '$1:token')
+    // Email verification, password reset, and org invite tokens in query strings
+    .replace(/^(\/(?:api\/(?:v1\/)?auth\/verify-email|(?:auth\/)?(?:verify-email|reset-password|invite))\/?\?(?:[^#]*&)?token=)[^&#]*/, '$1:token')
     // Virvi Proof challenge codes and short proof reference codes (LIV-270, LIV-273)
     .replace(/^(\/(?:api\/(?:v1\/)?proof\/(?:challenges|artifacts)|proof\/(?:challenge|v))\/)[^/?#]+/, '$1:code')
     // Revocable split-contract & creator-vault share tokens in API paths and web query strings
