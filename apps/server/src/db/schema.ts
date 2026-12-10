@@ -1593,23 +1593,67 @@ export const webhookDeliveries = pgTable('webhook_deliveries', {
 /** Apps that registered themselves to connect through OAuth (LIV-170, RFC 7591): public clients, PKCE only. */
 export const oauthClients = pgTable('oauth_clients', {
   id: text('id').primaryKey(), // 'vc_' + random
+  ownerId: uuid('owner_id').references(() => users.id, { onDelete: 'cascade' }), // null for RFC 7591 dynamic public clients
   name: text('name').notNull(),
+  description: text('description'),
+  homepageUrl: text('homepage_url'),
+  logoUrl: text('logo_url'),
+  clientType: text('client_type').$type<'public' | 'confidential'>().notNull().default('public'),
+  clientSecretHash: text('client_secret_hash'), // SHA-256 of opaque vcs_ secret for confidential clients
+  clientSecretPrefix: text('client_secret_prefix'), // first 12 chars for display
   redirectUris: text('redirect_uris').array().notNull(),
+  allowedScopes: text('allowed_scopes').array().notNull().default(sql`ARRAY['openid','profile','email','proof','wallets']::text[]`),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-})
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  ownerIdx: index('oauth_clients_owner_idx').on(t.ownerId),
+}))
 
-/** One-time authorization codes (10 minutes), kept by hash, with what the person allowed. */
+/** One-time authorization codes (10 minutes for MCP, 2 minutes for OIDC), kept by hash, with what the person allowed. */
 export const oauthCodes = pgTable('oauth_codes', {
   codeHash: text('code_hash').primaryKey(),
   clientId: text('client_id').notNull().references(() => oauthClients.id, { onDelete: 'cascade' }),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   redirectUri: text('redirect_uri').notNull(),
-  codeChallenge: text('code_challenge').notNull(),
-  access: text('access').notNull(), // 'read' | 'full'
+  codeChallenge: text('code_challenge').notNull().default(''),
+  access: text('access').notNull(), // 'read' | 'full' | 'oidc'
+  scopes: text('scopes').array().notNull().default(sql`'{}'::text[]`),
+  nonce: text('nonce'),
+  authTime: timestamp('auth_time', { withTimezone: true }),
   sceneIds: text('scene_ids').array().notNull().default(sql`'{}'::text[]`),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
 })
+
+/** Rotatable ES256 signing keys for "Sign in with Virvi" OIDC ID tokens & /.well-known/jwks.json (LIV-307). */
+export const oidcSigningKeys = pgTable('oidc_signing_keys', {
+  kid: text('kid').primaryKey(),
+  alg: text('alg').notNull().default('ES256'),
+  publicJwk: jsonb('public_jwk').$type<Record<string, unknown>>().notNull(),
+  privateKeyEnc: text('private_key_enc').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  retiredAt: timestamp('retired_at', { withTimezone: true }),
+})
+
+/**
+ * OIDC identity access tokens (`virvi_oidc_...`, LIV-307).
+ * Strictly isolated from `api_keys` — accepted ONLY by `/oauth/userinfo` and `/oauth/revoke`, never by Virvi API routes.
+ */
+export const oauthIdentityTokens = pgTable('oauth_identity_tokens', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tokenHash: text('token_hash').notNull().unique(),
+  clientId: text('client_id').notNull().references(() => oauthClients.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  scopes: text('scopes').array().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  userIdx: index('oauth_identity_tokens_user_idx').on(t.userId, t.revokedAt),
+  clientIdx: index('oauth_identity_tokens_client_idx').on(t.clientId),
+}))
 
 /**
  * Every MCP tool call made with an API key (LIV-170): the tool, the scene it named, and whether it worked. The key's

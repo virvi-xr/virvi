@@ -1028,9 +1028,119 @@ function useRealApi() {
     deleteWebhook: (id: string) => apiFetch<void>(`/api/webhooks/${id}`, { method: 'DELETE' }),
     testWebhook: (id: string) => apiFetch<{ delivery: WebhookDelivery | null }>(`/api/webhooks/${id}/test`, { method: 'POST' }),
     getWebhookDeliveries: (id: string) => apiFetch<{ deliveries: WebhookDelivery[] }>(`/api/webhooks/${id}/deliveries`),
-    /** LIV-170: approve an AI app's OAuth request; the reply is where to send the browser (the app's redirect with a code). */
-    approveOAuth: (body: { clientId: string; redirectUri: string; codeChallenge: string; codeChallengeMethod: 'S256'; state: string | null; access: 'read' | 'full'; sceneIds?: string[] }) =>
-      apiFetch<{ redirect: string }>('/api/oauth/authorize', { method: 'POST', body: JSON.stringify({ ...body, state: body.state ?? undefined }) }),
+    /** LIV-170 & LIV-307: approve an MCP OAuth or "Sign in with Virvi" OIDC request; reply is where to redirect the browser. */
+    approveOAuth: (body: {
+      clientId: string
+      redirectUri: string
+      codeChallenge?: string | null
+      codeChallengeMethod?: 'S256'
+      state: string | null
+      access?: 'read' | 'full'
+      sceneIds?: string[]
+      scopes?: string[]
+      nonce?: string | null
+    }) =>
+      apiFetch<{ redirect: string }>('/api/oauth/authorize', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...body,
+          codeChallenge: body.codeChallenge ?? undefined,
+          codeChallengeMethod: body.codeChallenge ? 'S256' : undefined,
+          state: body.state ?? undefined,
+          nonce: body.nonce ?? undefined,
+        }),
+      }),
+    /** LIV-307: Developer OAuth / "Sign in with Virvi" OIDC Apps CRUD & Connected Sign-In Grants. */
+    getOAuthApps: () =>
+      apiFetch<{
+        apps: Array<{
+          id: string
+          clientId: string
+          name: string
+          description: string | null
+          homepageUrl: string | null
+          logoUrl: string | null
+          clientType: 'public' | 'confidential'
+          clientSecretPrefix: string | null
+          redirectUris: string[]
+          allowedScopes: string[]
+          createdAt: string
+          updatedAt: string
+        }>
+        discoveryUrl: string
+        jwksUrl: string
+        supportedScopes: string[]
+      }>('/api/oauth/apps'),
+    createOAuthApp: (body: {
+      name: string
+      description?: string
+      homepageUrl?: string
+      logoUrl?: string
+      clientType: 'public' | 'confidential'
+      redirectUris: string[]
+      allowedScopes: string[]
+    }) =>
+      apiFetch<{
+        app: {
+          id: string
+          clientId: string
+          name: string
+          description: string | null
+          homepageUrl: string | null
+          logoUrl: string | null
+          clientType: 'public' | 'confidential'
+          clientSecretPrefix: string | null
+          redirectUris: string[]
+          allowedScopes: string[]
+          createdAt: string
+          updatedAt: string
+        }
+        clientSecret: string | null
+      }>('/api/oauth/apps', { method: 'POST', body: JSON.stringify(body) }),
+    updateOAuthApp: (
+      id: string,
+      body: {
+        name?: string
+        description?: string
+        homepageUrl?: string
+        logoUrl?: string
+        redirectUris?: string[]
+        allowedScopes?: string[]
+      },
+    ) =>
+      apiFetch<{
+        app: {
+          id: string
+          clientId: string
+          name: string
+          description: string | null
+          homepageUrl: string | null
+          logoUrl: string | null
+          clientType: 'public' | 'confidential'
+          clientSecretPrefix: string | null
+          redirectUris: string[]
+          allowedScopes: string[]
+          createdAt: string
+          updatedAt: string
+        }
+      }>(`/api/oauth/apps/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    rotateOAuthAppSecret: (id: string) =>
+      apiFetch<{ clientSecret: string; clientSecretPrefix: string }>(`/api/oauth/apps/${encodeURIComponent(id)}/rotate-secret`, { method: 'POST' }),
+    deleteOAuthApp: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/oauth/apps/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    getOAuthGrants: () =>
+      apiFetch<{
+        grants: Array<{
+          clientId: string
+          appName: string
+          homepageUrl: string | null
+          scopes: string[]
+          firstConnectedAt: string
+          lastUsedAt: string | null
+        }>
+      }>('/api/oauth/grants'),
+    revokeOAuthGrant: (clientId: string) =>
+      apiFetch<{ revoked: boolean; count: number }>(`/api/oauth/grants/${encodeURIComponent(clientId)}`, { method: 'DELETE' }),
     /** LIV-170: the key's recent MCP tool calls, newest first. */
     getApiKeyCalls: (keyId: string) =>
       apiFetch<{ calls: Array<{ tool: string; sceneId: string | null; sceneName: string | null; ok: boolean; error: string | null; at: string }> }>(`/api/keys/${keyId}/calls`),

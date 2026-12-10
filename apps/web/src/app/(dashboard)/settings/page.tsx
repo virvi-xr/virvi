@@ -9,6 +9,7 @@ import { AutomaticBackups } from './AutomaticBackups'
 import { ImportExport } from './ImportExport'
 import { NotificationSettings } from './NotificationSettings'
 import { PasskeysCard } from '@/components/settings/PasskeysCard'
+import { ConnectedSignInApps, OAuthAppsSection } from '@/components/settings/OAuthAppsSection'
 import { AssistantActivity } from './AssistantActivity'
 import { memberLabel, type OrgMember, type OrgSummary } from '@/lib/orgs'
 import { deleteAccountRequest, DELETE_WORD } from '@/lib/account-delete'
@@ -396,6 +397,7 @@ export default function SettingsPage() {
           <LanguageSetting />
           <EmailVerification />
           <ConnectedAccounts />
+          <ConnectedSignInApps />
           <NotificationSettings />
           <PrivacySetting />
           <ScenePrivacyButtonSetting />
@@ -621,9 +623,10 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* Tab 4: Developer (API Keys, Webhooks, Platform Hooks) */}
+      {/* Tab 4: Developer (Sign in with Virvi OAuth Apps, Webhooks, API Keys, Platform Hooks) */}
       {activeTab === 'developer' && (
         <div className="space-y-8">
+          <OAuthAppsSection />
           <Webhooks />
 
           {/* API Keys */}

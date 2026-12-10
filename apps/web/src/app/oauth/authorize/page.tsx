@@ -6,14 +6,33 @@ import { useApi } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 import { useI18n } from '@/lib/i18n/context'
 import { signinPath } from '@/lib/landing-route'
-import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from '@/lib/oauth'
+import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost, type OidcScope } from '@/lib/oauth'
+import type { MessageKey } from '@/lib/i18n/messages'
 
-type Client = { clientId: string; name: string; redirectUris: string[] }
+type Client = {
+  clientId: string
+  name: string
+  redirectUris: string[]
+  description?: string | null
+  homepageUrl?: string | null
+  logoUrl?: string | null
+  clientType?: 'public' | 'confidential'
+  allowedScopes?: string[]
+}
+
+const SCOPE_COPY: Record<OidcScope, { labelKey: MessageKey; descKey: MessageKey }> = {
+  openid: { labelKey: 'oauth.scope.openid.label', descKey: 'oauth.scope.openid.desc' },
+  profile: { labelKey: 'oauth.scope.profile.label', descKey: 'oauth.scope.profile.desc' },
+  email: { labelKey: 'oauth.scope.email.label', descKey: 'oauth.scope.email.desc' },
+  proof: { labelKey: 'oauth.scope.proof.label', descKey: 'oauth.scope.proof.desc' },
+  wallets: { labelKey: 'oauth.scope.wallets.label', descKey: 'oauth.scope.wallets.desc' },
+}
 
 /**
- * An AI app asks to use the person's Virvi account (LIV-170, OAuth with PKCE). Signed out: sign in first and come
- * back. They choose read-only or full access, and optionally scenes; Allow sends a one-time code to the app's own
- * registered address, Deny sends it access_denied.
+ * OAuth & OpenID Connect approval page (LIV-170 MCP OAuth & LIV-307 "Sign in with Virvi").
+ * - OIDC mode (scope contains `openid`): renders identity-only consent (openid, profile, email, proof, wallets)
+ *   and issues an ES256 id_token + userinfo-only token (never Virvi API access).
+ * - MCP mode: lets the user pick read-only or full access and optionally restrict scenes.
  */
 export default function OAuthAuthorizePage() {
   const { t } = useI18n()
@@ -43,8 +62,21 @@ export default function OAuthAuthorizePage() {
     fetch(`${API_URL}/api/oauth/clients/${encodeURIComponent(req.value.clientId)}`)
       .then(async (r) => { if (!r.ok) throw new Error('unknown'); return (await r.json()) as Client })
       .then((c) => {
-        if (!c.redirectUris.includes(req.value.redirectUri)) setError(t('oauth.unregisteredRedirect'))
-        else setClient(c)
+        if (!c.redirectUris.includes(req.value.redirectUri)) {
+          setError(t('oauth.unregisteredRedirect'))
+          return
+        }
+        if (req.value.mode === 'oidc') {
+          if ((c.clientType ?? 'public') === 'public' && !req.value.codeChallenge) {
+            setError(t('oauth.oidcPkceRequired'))
+            return
+          }
+          if (c.allowedScopes && req.value.scopes.some((s) => !c.allowedScopes!.includes(s))) {
+            setError(t('oauth.oidcScopeNotAllowed'))
+            return
+          }
+        }
+        setClient(c)
       })
       .catch(() => setError(t('oauth.unknownApp')))
   }, [req, t])
@@ -56,14 +88,29 @@ export default function OAuthAuthorizePage() {
 
   const allow = async () => {
     if (!req?.ok || !client) return
-    if (limit && chosen.length === 0) return setError(t('oauth.chooseScene'))
+    if (req.value.mode === 'mcp' && limit && chosen.length === 0) return setError(t('oauth.chooseScene'))
     setBusy(true)
     setError(null)
     try {
-      const { redirect } = await api.approveOAuth({
-        clientId: client.clientId, redirectUri: req.value.redirectUri, codeChallenge: req.value.codeChallenge, codeChallengeMethod: 'S256',
-        state: req.value.state, access, ...(limit ? { sceneIds: chosen } : {}),
-      })
+      const { redirect } = req.value.mode === 'oidc'
+        ? await api.approveOAuth({
+            clientId: client.clientId,
+            redirectUri: req.value.redirectUri,
+            codeChallenge: req.value.codeChallenge,
+            codeChallengeMethod: req.value.codeChallenge ? 'S256' : undefined,
+            state: req.value.state,
+            scopes: req.value.scopes,
+            nonce: req.value.nonce,
+          })
+        : await api.approveOAuth({
+            clientId: client.clientId,
+            redirectUri: req.value.redirectUri,
+            codeChallenge: req.value.codeChallenge,
+            codeChallengeMethod: 'S256',
+            state: req.value.state,
+            access,
+            ...(limit ? { sceneIds: chosen } : {}),
+          })
       if (!isSafeOAuthRedirectUri(redirect)) throw new Error(t('oauth.unsafeRedirect'))
       window.location.href = redirect
     } catch (err: any) {
@@ -74,15 +121,48 @@ export default function OAuthAuthorizePage() {
 
   if (loading || !user || search === null) return <div className="flex h-screen items-center justify-center"><p className="text-gray-400">{t('common.loading')}</p></div>
   const account = !user.trial && !scenePass
+  const isOidc = req?.ok && req.value.mode === 'oidc'
+
+  const heading = isOidc
+    ? (client ? t('oauth.oidcTitleNamed', { name: client.name }) : t('oauth.oidcTitleGeneric'))
+    : (client ? t('oauth.titleNamed', { name: client.name }) : t('oauth.titleGeneric'))
 
   return (
     <main className="mx-auto flex min-h-screen max-w-lg items-center px-4 py-10">
       <div className="w-full rounded-xl border border-gray-800 bg-gray-900 p-6">
-        <h1 className="mb-1 text-lg font-semibold text-gray-100">{client ? t('oauth.titleNamed', { name: client.name }) : t('oauth.titleGeneric')}</h1>
+        <h1 className="mb-1 text-lg font-semibold text-gray-100">{heading}</h1>
+        {isOidc && client?.description && (
+          <p className="mb-2 text-xs text-gray-400">{client.description}</p>
+        )}
         {req && !req.ok && <p role="alert" className="mt-3 text-sm text-red-300">{req.error}</p>}
         {!account && <p role="alert" className="mt-3 text-sm text-red-300">{t('oauth.fullAccountRequired')}</p>}
         {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
-        {req?.ok && client && account && (
+        {req?.ok && client && account && isOidc && (
+          <>
+            <p className="mb-4 text-sm text-gray-300">
+              {t('oauth.oidcIntro', { app: client.name, account: user.displayName || user.email || '' })}{' '}
+              <span className="font-mono text-gray-100">{redirectHost(req.value.redirectUri)}</span>. {t('oauth.onlyTrust')}
+            </p>
+            <div className="mb-4 rounded-lg border border-gray-800 bg-gray-950/70 p-4">
+              <p className="mb-2.5 text-xs font-medium uppercase tracking-wide text-gray-400">{t('oauth.oidcScopesHeading')}</p>
+              <ul className="space-y-2.5">
+                {req.value.scopes.map((scope) => (
+                  <li key={scope} className="text-sm text-gray-300">
+                    <span className="font-medium text-gray-100">{t(SCOPE_COPY[scope].labelKey)}</span>
+                    <span className="ml-1.5 rounded bg-gray-800 px-1.5 py-0.5 font-mono text-[11px] text-gray-400">{scope}</span>
+                    <p className="mt-0.5 text-xs text-gray-400">{t(SCOPE_COPY[scope].descKey)}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <p className="mb-4 text-xs text-gray-400">{t('oauth.oidcReadOnlyNote')}</p>
+            <div className="flex gap-3">
+              <button type="button" disabled={busy} onClick={allow} className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">{t('oauth.oidcContinue')}</button>
+              <button type="button" disabled={busy} onClick={() => { window.location.href = deniedRedirect(req.value) }} className="rounded-md bg-gray-800 px-4 py-2 text-sm hover:bg-gray-700">{t('oauth.deny')}</button>
+            </div>
+          </>
+        )}
+        {req?.ok && client && account && !isOidc && (
           <>
             <p className="mb-4 text-sm text-gray-300">
               {t('oauth.consentIntro', { app: client.name, account: user.displayName || user.email || '' })}{' '}

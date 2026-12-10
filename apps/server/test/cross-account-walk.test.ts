@@ -14,7 +14,7 @@ import {
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots, cityBuildings, cityBuildingLeases, cityTenantArchives } from '../src/db/schema.js'
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots, cityBuildings, cityBuildingLeases, cityTenantArchives, oauthClients, oauthIdentityTokens } from '../src/db/schema.js'
 import { PUSH_SPLIT_FACTORY_V2_2 } from '../src/contracts/chains.js'
 import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
 import { setVaultChainClientForTest } from '../src/contracts/vaults.js'
@@ -431,10 +431,27 @@ async function fixtures() {
     items: [],
     itemCount: 0,
   }).returning()
+  const [bOAuthApp] = await db.insert(oauthClients).values({
+    id: 'vc_b_oidc_app_0001',
+    ownerId: b.id,
+    name: 'B Sign-In App',
+    clientType: 'confidential',
+    clientSecretHash: 'b-secret-hash',
+    clientSecretPrefix: 'vcs_b1234',
+    redirectUris: ['https://b-app.example/callback'],
+    allowedScopes: ['openid', 'profile'],
+  }).returning()
+  await db.insert(oauthIdentityTokens).values({
+    tokenHash: 'b-oidc-token-hash',
+    clientId: bOAuthApp.id,
+    userId: b.id,
+    scopes: ['openid', 'profile'],
+    expiresAt: new Date(Date.now() + H),
+  })
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, resoniteWorld, bPasskey, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot, bAdCampaign, bCityBuilding, bCityLease, bCityArchive,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot, bAdCampaign, bCityBuilding, bCityLease, bCityArchive, bOAuthApp,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -1015,6 +1032,11 @@ const CASES: Case[] = [
   { route: 'GET /api/assets/:id/reviews', url: (f) => `/api/assets/${f.asset.id}/reviews` },
   { route: 'POST /api/assets/:id/reviews', url: (f) => `/api/assets/${f.asset.id}/reviews`, body: () => ({ rating: 5, comment: 'pwned' }) },
   { route: 'DELETE /api/assets/:id/reviews/mine', url: (f) => `/api/assets/${f.asset.id}/reviews/mine` },
+  // "Sign in with Virvi" OIDC Developer Apps & Connected Grants (LIV-307): strictly scoped to ownerId / userId
+  { route: 'PATCH /api/oauth/apps/:id', url: (f) => `/api/oauth/apps/${f.bOAuthApp.id}`, body: () => ({ name: 'Pwned App' }) },
+  { route: 'POST /api/oauth/apps/:id/rotate-secret', url: (f) => `/api/oauth/apps/${f.bOAuthApp.id}/rotate-secret` },
+  { route: 'DELETE /api/oauth/apps/:id', url: (f) => `/api/oauth/apps/${f.bOAuthApp.id}` },
+  { route: 'DELETE /api/oauth/grants/:clientId', url: (f) => `/api/oauth/grants/${f.bOAuthApp.id}` },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.
@@ -1106,7 +1128,7 @@ const TABLES = [
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots,
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots, oauthClients, oauthIdentityTokens,
 ]
 async function snapshot(f: F) {
   const all = await Promise.all(TABLES.map((t) => db.select().from(t as any)))

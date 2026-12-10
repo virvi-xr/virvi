@@ -1,10 +1,40 @@
 import { describe, expect, it } from 'vitest'
 import { deniedRedirect, isSafeOAuthRedirectUri, parseAuthorize, redirectHost } from './oauth'
 
-describe('OAuth approval page (LIV-170)', () => {
+describe('OAuth approval page (LIV-170 & LIV-307)', () => {
   const ok = '?response_type=code&client_id=vc_1&redirect_uri=https%3A%2F%2Fclaude.ai%2Fcb&code_challenge=abc&code_challenge_method=S256&state=s1&scope=read'
-  it('reads a well-formed request', () => {
-    expect(parseAuthorize(ok)).toEqual({ ok: true, value: { clientId: 'vc_1', redirectUri: 'https://claude.ai/cb', codeChallenge: 'abc', state: 's1', scope: 'read' } })
+  it('reads a well-formed MCP request', () => {
+    expect(parseAuthorize(ok)).toEqual({
+      ok: true,
+      value: {
+        mode: 'mcp',
+        clientId: 'vc_1',
+        redirectUri: 'https://claude.ai/cb',
+        codeChallenge: 'abc',
+        state: 's1',
+        scope: 'read',
+        scopes: [],
+        nonce: null,
+      },
+    })
+  })
+  it('reads a well-formed OIDC Sign in with Virvi request (with or without PKCE)', () => {
+    const oidc = '?response_type=code&client_id=vc_app&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&scope=openid+profile+proof+wallets&nonce=n_123&state=s2'
+    expect(parseAuthorize(oidc)).toEqual({
+      ok: true,
+      value: {
+        mode: 'oidc',
+        clientId: 'vc_app',
+        redirectUri: 'https://app.example/cb',
+        codeChallenge: null,
+        state: 's2',
+        scope: null,
+        scopes: ['openid', 'profile', 'proof', 'wallets'],
+        nonce: 'n_123',
+      },
+    })
+    expect(parseAuthorize(`${oidc}&code_challenge=abc&code_challenge_method=plain`).ok).toBe(false)
+    expect(parseAuthorize(`${oidc.replace('wallets', 'admin')}`).ok).toBe(false)
   })
   it('refuses a request without PKCE S256, a code response or a redirect', () => {
     expect(parseAuthorize(ok.replace('S256', 'plain')).ok).toBe(false)
