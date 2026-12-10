@@ -114,8 +114,13 @@ async function readOwnedAssetBytes(
     try {
       const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
-        const ab = await res.arrayBuffer()
-        if (ab.byteLength > 0 && ab.byteLength <= maxBytes) data = Buffer.from(ab)
+        const cl = Number(res.headers.get('content-length'))
+        if (Number.isFinite(cl) && cl > maxBytes) {
+          await res.body?.cancel().catch(() => {})
+        } else {
+          const ab = await res.arrayBuffer()
+          if (ab.byteLength > 0 && ab.byteLength <= maxBytes) data = Buffer.from(ab)
+        }
       }
     } catch {
       data = null

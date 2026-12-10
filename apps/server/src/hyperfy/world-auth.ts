@@ -18,7 +18,7 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, lt } from 'drizzle-orm'
 import type { HyperfyWorldAuthPolicy, HyperfyWorldRole } from '@virvixr/shared'
 import { db } from '../db/connection.js'
 import { hyperfyAuthCodes, hyperfyPairings, hyperfyWorlds, scenes, users } from '../db/schema.js'
@@ -283,6 +283,10 @@ export async function createWorldAuthCode(input: {
 
   const code = `${WORLD_AUTH_CODE_PREFIX}${randomBytes(32).toString('base64url')}`
   const expiresAt = new Date(now.getTime() + WORLD_AUTH_CODE_TTL_MS)
+
+  // Opportunistically prune stale expired auth codes (> 1 hour old) so the table stays bounded.
+  const pruneBefore = new Date(now.getTime() - 3_600_000)
+  await db.delete(hyperfyAuthCodes).where(lt(hyperfyAuthCodes.expiresAt, pruneBefore))
 
   await db.insert(hyperfyAuthCodes).values({
     worldId: input.world.id,

@@ -121,6 +121,13 @@ A world's address is fixed for its life. Worlds created on Creator get `vlm-w-<n
 
 Creating a world shows its **admin code** once. In the world's chat, type `/admin <code>` to build. If you lose it, choose **Show admin code** on the world's row. Anyone with full access to the scene can do this. A world also has a world key, like a world you run yourself, which you can replace with **New key**.
 
+### Sign in with Virvi & access policy
+
+Hosted worlds support **Sign in with Virvi** so visitors and collaborators can sign in with their Virvi account (passkey, wallet, or email) instead of entering as anonymous per-world guests:
+
+- **Persistent identity & automatic roles:** Returning users keep the same Hyperfy identity and Virvi display name across devices. Scene owners and platform admins automatically receive Hyperfy Admin permissions, co-hosts/editors/active venue hosts receive Builder permissions, and signed-in builders unlock the in-world Virvi HUD without manual pairing codes.
+- **Access policy:** On the **Sync** page, choose **Guests + Virvi sign-in** (default — anyone can enter as a guest or sign in with Virvi) or **Require Virvi sign-in** (visitors must sign in with a Virvi account before entering). Changes take effect immediately on new connections.
+
 ### Temporary worlds
 
 The end date is optional. Until it passes you can move it with **Edit end date**, or choose **Make permanent** to clear it. On the end date the world stops, its address stops answering and it no longer counts against your limit.
