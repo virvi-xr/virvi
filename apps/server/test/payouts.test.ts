@@ -469,6 +469,30 @@ describe('Unified Creator Payouts, Ledger & Stripe Connect (LIV-31)', () => {
     const [pRow] = await db.select().from(assetPurchases).where(eq(assetPurchases.id, purchaseId))
     expect(pRow.status).toBe('completed')
     expect(pRow.receiptNumber).toBe(sellerSummary.json().ledger[0].receiptNumber)
+
+    // Buyer sees purchased asset in My Library (?mine=purchased and ?mine=all), even if seller later unshares it
+    await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/unshare`,
+      headers: { authorization: `Bearer ${sellerToken}` },
+      payload: {},
+    })
+    const minePurchased = await app.inject({
+      method: 'GET',
+      url: '/api/assets?mine=purchased',
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(minePurchased.statusCode).toBe(200)
+    expect(minePurchased.json().assets.map((a: any) => a.id)).toContain(asset.id)
+    expect(minePurchased.json().assets[0].purchased).toBe(true)
+
+    const detailAfterUnshare = await app.inject({
+      method: 'GET',
+      url: `/api/assets/${asset.id}`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(detailAfterUnshare.statusCode).toBe(200)
+    expect(detailAfterUnshare.json().asset.canUse).toBe(true)
   })
 
   it('settles verified partner ad impressions into the creator payouts ledger with 90/10 split and idempotency (LIV-25 + LIV-31)', async () => {

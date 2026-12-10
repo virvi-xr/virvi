@@ -119,10 +119,13 @@ export function MyLibraryView({
       api.getMedia().then((d) => d.assets ?? [], () => []),
       api.getAssets({ mine: 'uploads', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
       api.getAssets({ mine: 'studio', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
-    ]).then(([m, u, s]) => {
+      api.getAssets({ mine: 'purchased', limit: '100', offset: '0' }).then((d) => d.assets ?? [], () => []),
+    ]).then(([m, u, s, p]) => {
       if (!alive) return
+      const seen = new Set(u.map((x: any) => x.id))
+      const mergedModels = [...u, ...p.filter((x: any) => !seen.has(x.id))]
       setMedia(m)
-      setMyModels(u)
+      setMyModels(mergedModels)
       setStudioModels(s)
       setLoading(false)
     })
@@ -618,7 +621,13 @@ function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; saved
       <div className="flex-1 p-3.5">
         <div className="flex items-start justify-between gap-2">
           <Link href={href} className="truncate text-sm font-semibold text-white hover:text-blue-300" title={asset.name}>{asset.name}</Link>
-          {savedOnly ? <Badge tone="info">{t('library.saved')}</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>}
+          {savedOnly ? (
+            <Badge tone="info">{t('library.saved')}</Badge>
+          ) : asset.purchased && !asset.mine ? (
+            <Badge tone="success">{t('marketplace.ownedBadge')}</Badge>
+          ) : (
+            <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>
+          )}
         </div>
         <p className="mt-1 text-xs text-gray-400">
           {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, license].filter(Boolean).join(' · ')}
@@ -633,7 +642,7 @@ function ModelCard({ asset, savedOnly, onUnsave, onDelete }: { asset: any; saved
           <button type="button" onClick={onUnsave} className="rounded-md px-2.5 py-1.5 text-xs text-gray-400 hover:bg-white/[0.05] hover:text-white">
             {t('library.unsave')}
           </button>
-        ) : (
+        ) : asset.purchased && !asset.mine ? null : (
           <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
             <TrashIcon size={14} /> {armed ? t('library.confirm') : t('library.delete')}
           </button>
@@ -654,7 +663,13 @@ function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any;
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2">
           <Link href={href} className="truncate font-medium text-white hover:text-blue-300">{asset.name}</Link>
-          {savedOnly ? <Badge tone="info">{t('library.saved')}</Badge> : <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>}
+          {savedOnly ? (
+            <Badge tone="info">{t('library.saved')}</Badge>
+          ) : asset.purchased && !asset.mine ? (
+            <Badge tone="success">{t('marketplace.ownedBadge')}</Badge>
+          ) : (
+            <Badge tone={asset.isPublic ? 'neutral' : 'violet'}>{asset.isPublic ? t('library.public') : t('library.private')}</Badge>
+          )}
         </p>
         <p className="truncate text-xs text-gray-500">
           {[asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null, asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, asset.pack ? creditLine(asset) : null].filter(Boolean).join(' · ')}
@@ -664,7 +679,9 @@ function ModelRow({ asset, first, savedOnly, onUnsave, onDelete }: { asset: any;
         { label: t('library.openDetails'), onSelect: () => { window.location.assign(href) } },
         ...(savedOnly
           ? [{ label: t('library.removeFromSaved'), onSelect: onUnsave }]
-          : [{ label: t('library.deleteModel'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') }]),
+          : asset.purchased && !asset.mine
+            ? []
+            : [{ label: t('library.deleteModel'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') }]),
       ]} />
     </div>
   )

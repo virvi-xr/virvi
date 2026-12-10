@@ -13,7 +13,7 @@ import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { publishLibraryChanged } from '../realtime/bus.js'
 import { dclStreamState } from '../streaming/dcl-stream.js'
 import { PackDisabledError } from '../catalog/visibility.js'
-import { canUseMarketplaceAsset } from '../library/marketplace.js'
+import { canUseMarketplaceAsset, getPurchasedAssetIds } from '../library/marketplace.js'
 import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 
 const MAX_NAME_URLS = 500
@@ -85,15 +85,19 @@ export default async function sceneLibraryRoutes(app: FastifyInstance) {
     if (!!mediaAssetId === !!assetItemId) return reply.status(400).send({ error: 'Give exactly one of mediaAssetId or assetItemId' })
     if (!isUuid(mediaAssetId ?? assetItemId)) return reply.status(400).send({ error: 'Invalid id' })
     if (!hasScope(await access(request, sceneId), 'scene.edit')) return reply.status(403).send({ error: 'forbidden' })
+    const purchasedAsset = !isScenePass(request.user) && assetItemId
+      ? (await getPurchasedAssetIds(request.user.id, [assetItemId])).has(assetItemId)
+      : false
     const owns = mediaAssetId
       ? await db.query.mediaAssets.findFirst({ where: and(eq(mediaAssets.id, mediaAssetId), eq(mediaAssets.ownerId, request.user.id)) })
       : await db.query.assetLibraryItems.findFirst({
-          // Your own upload, or a public model: Virvi's catalog (linkToScene refuses one in a switched-off pack) or one someone
-          // shared (LIV-20)
+          // Your own upload, a purchased marketplace asset (LIV-21), or a public model (LIV-20)
           where: and(
             eq(assetLibraryItems.id, assetItemId!),
             eq(assetLibraryItems.status, 'ready'),
-            or(...(isScenePass(request.user) ? [] : [eq(assetLibraryItems.uploadedBy, request.user.id)]), eq(assetLibraryItems.isPublic, true)),
+            purchasedAsset
+              ? eq(assetLibraryItems.id, assetItemId!)
+              : or(...(isScenePass(request.user) ? [] : [eq(assetLibraryItems.uploadedBy, request.user.id)]), eq(assetLibraryItems.isPublic, true)),
           ),
         })
     if (!owns) return reply.status(403).send({ error: 'forbidden' })

@@ -17,8 +17,8 @@ import { randomUUID } from 'node:crypto'
 import { eq, ilike, and, or, sql, arrayContains, inArray, isNull, like, notLike, desc } from 'drizzle-orm'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
-/** The `mine` filter's values: the caller's assets, only the Design Studio's, or only the rest. */
-const MINE = ['all', 'studio', 'uploads']
+/** The `mine` filter's values: the caller's assets (plus purchases), only Design Studio's, only uploads, or only marketplace purchases. */
+const MINE = ['all', 'studio', 'uploads', 'purchased']
 const ASSET_NAME_MAX = 200
 const ASSET_DESC_MAX = 4000
 const ASSET_SHORT_MAX = 120
@@ -160,21 +160,39 @@ export default async function assetRoutes(app: FastifyInstance) {
     // people shared (LIV-20), without Virvi's catalog.
     if (query.scope !== undefined && query.scope !== 'public' && query.scope !== 'community') return reply.status(400).send({ error: 'scope must be public or community' })
     const caller = await optionalAccount(request.headers.authorization)
+    const callerPurchasedIds = caller && (query.mine === 'all' || query.mine === 'purchased')
+      ? [...(await getPurchasedAssetIds(caller.id))]
+      : []
     if (query.scope === 'community') conditions.push(isNull(assetLibraryItems.packId))
     conditions.push(
       caller && query.scope === undefined
-        ? or(eq(assetLibraryItems.isPublic, true), eq(assetLibraryItems.uploadedBy, caller.id))
+        ? or(
+            eq(assetLibraryItems.isPublic, true),
+            eq(assetLibraryItems.uploadedBy, caller.id),
+            ...(callerPurchasedIds.length ? [inArray(assetLibraryItems.id, callerPurchasedIds)] : []),
+          )
         : eq(assetLibraryItems.isPublic, true),
     )
 
-    // Only the caller's own assets: `all`, `studio` (finalized Design Studio pieces) or `uploads` (everything else they
-    // added). Signed out, there is nothing of theirs to show.
+    // Only the caller's own assets: `all` (uploads + studio + purchased), `studio`, `uploads`, or `purchased`.
+    // Signed out, there is nothing of theirs to show.
     if (query.mine) {
-      if (!MINE.includes(query.mine)) return reply.status(400).send({ error: 'mine must be all, studio or uploads' })
+      if (!MINE.includes(query.mine)) return reply.status(400).send({ error: 'mine must be all, studio, uploads or purchased' })
       if (!caller) return reply.send({ assets: [], total: 0, limit: 0, offset: 0 })
-      conditions.push(eq(assetLibraryItems.uploadedBy, caller.id))
-      if (query.mine === 'studio') conditions.push(like(assetLibraryItems.sourceRef, 'studio:%'))
-      if (query.mine === 'uploads') conditions.push(or(isNull(assetLibraryItems.sourceRef), notLike(assetLibraryItems.sourceRef, 'studio:%')))
+      if (query.mine === 'purchased') {
+        if (callerPurchasedIds.length === 0) return reply.send({ assets: [], total: 0, limit: 0, offset: 0 })
+        conditions.push(inArray(assetLibraryItems.id, callerPurchasedIds))
+      } else if (query.mine === 'all') {
+        conditions.push(
+          callerPurchasedIds.length > 0
+            ? or(eq(assetLibraryItems.uploadedBy, caller.id), inArray(assetLibraryItems.id, callerPurchasedIds))
+            : eq(assetLibraryItems.uploadedBy, caller.id),
+        )
+      } else {
+        conditions.push(eq(assetLibraryItems.uploadedBy, caller.id))
+        if (query.mine === 'studio') conditions.push(like(assetLibraryItems.sourceRef, 'studio:%'))
+        if (query.mine === 'uploads') conditions.push(or(isNull(assetLibraryItems.sourceRef), notLike(assetLibraryItems.sourceRef, 'studio:%')))
+      }
     }
 
     if (query.q) {
@@ -282,10 +300,11 @@ export default async function assetRoutes(app: FastifyInstance) {
     await freshSuspensions()
     const isAdmin = Boolean(caller && caller.role === 'admin' && await isVirviAdmin(caller.id))
     const uploaderSuspended = Boolean(asset?.uploadedBy && isSuspended(asset.uploadedBy))
+    const purchased = Boolean(asset && caller && (await getPurchasedAssetIds(caller.id, [asset.id])).has(asset.id))
     const visible = Boolean(
       asset && (
         isAdmin
-        || (!uploaderSuspended && (asset.isPublic || (caller && asset.uploadedBy === caller.id)))
+        || (!uploaderSuspended && (asset.isPublic || purchased || (caller && asset.uploadedBy === caller.id)))
       ),
     )
     if (!asset || !visible) {
@@ -300,7 +319,6 @@ export default async function assetRoutes(app: FastifyInstance) {
           .where(eq(catalogPacks.id, asset.packId)))[0] ?? null
       : null
     const viewed = forViewer(asset, caller?.id ?? null)
-    const purchased = caller ? (await getPurchasedAssetIds(caller.id, [asset.id])).has(asset.id) : false
     const canUse = !asset.priceCents || asset.priceCents <= 0 || viewed.mine || purchased
     return reply.send({ asset: { ...viewed, purchased, canUse, pack } })
   })
