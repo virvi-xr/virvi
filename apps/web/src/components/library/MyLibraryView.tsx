@@ -21,6 +21,7 @@ import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIco
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
 import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
 import { MediaImageEditDialog } from '@/components/media/MediaImageEditDialog'
+import { MediaVideoEditDialog } from '@/components/media/MediaVideoEditDialog'
 import { RoomAssetDialog } from '@/app/(dashboard)/assets/RoomAssetDialog'
 
 const VIEW_KEY = 'virvi.library.mine.view'
@@ -102,6 +103,7 @@ export function MyLibraryView({
   const [showRoomAsset, setShowRoomAsset] = useState(false)
   const [showAiGenerate, setShowAiGenerate] = useState(false)
   const [editingImage, setEditingImage] = useState<any | null>(null)
+  const [editingVideo, setEditingVideo] = useState<any | null>(null)
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -360,6 +362,27 @@ export function MyLibraryView({
         />
       )}
 
+      {editingVideo && (
+        <MediaVideoEditDialog
+          asset={editingVideo}
+          logoImages={media
+            .filter((a) => typeof a.contentType === 'string' && a.contentType.startsWith('image/'))
+            .slice(0, 40)
+            .map((a) => ({ id: a.id, filename: a.filename }))}
+          onClose={() => setEditingVideo(null)}
+          onCompleted={({ asset: outAsset, mode, syncedScenes }) => {
+            if (mode === 'replace') {
+              setMedia((prev) => prev.map((a) => (a.id === outAsset.id ? { ...a, ...outAsset } : a)))
+              setUploadStatus(t('videoEdit.replacedNotice', { count: String(syncedScenes) }))
+            } else {
+              setMedia((prev) => [outAsset, ...prev])
+              setUploadStatus(t('videoEdit.savedNewNotice'))
+            }
+            refreshUsage()
+          }}
+        />
+      )}
+
       {showRoomAsset && (
         <RoomAssetDialog
           onClose={() => setShowRoomAsset(false)}
@@ -449,7 +472,13 @@ export function MyLibraryView({
                 asset={item.media}
                 onDelete={() => handleDeleteMedia(item.media.id)}
                 onCaptions={(c) => setCaptions(item.media.id, c)}
-                onEdit={mediaKind(item.media) === 'image' ? () => setEditingImage(item.media) : undefined}
+                onEdit={
+                  mediaKind(item.media) === 'image'
+                    ? () => setEditingImage(item.media)
+                    : mediaKind(item.media) === 'video'
+                      ? () => setEditingVideo(item.media)
+                      : undefined
+                }
               />
             ) : (
               <ModelCard
@@ -472,7 +501,13 @@ export function MyLibraryView({
                 first={i === 0}
                 onDelete={() => handleDeleteMedia(item.media.id)}
                 onCaptions={(c) => setCaptions(item.media.id, c)}
-                onEdit={mediaKind(item.media) === 'image' ? () => setEditingImage(item.media) : undefined}
+                onEdit={
+                  mediaKind(item.media) === 'image'
+                    ? () => setEditingImage(item.media)
+                    : mediaKind(item.media) === 'video'
+                      ? () => setEditingVideo(item.media)
+                      : undefined
+                }
               />
             ) : (
               <ModelRow

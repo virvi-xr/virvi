@@ -978,6 +978,8 @@ const CASES: Case[] = [
   // AI Media Studio (LIV-187): A cannot save B's generated media preview candidates or edit B's images
   { route: 'POST /api/media/generate/:generationId/save', url: () => `/api/media/generate/${AD_ID}/save`, body: () => ({}) },
   { route: 'POST /api/media/:assetId/edit', url: (f) => `/api/media/${f.media.id}/edit`, body: () => ({ operation: 'upscale' }) },
+  { route: 'POST /api/media/:assetId/video-edit/plan', url: (f) => `/api/media/${f.bVideo.id}/video-edit/plan`, body: () => ({ prompt: 'trim to 5 seconds' }) },
+  { route: 'POST /api/media/:assetId/video-edit/render', url: (f) => `/api/media/${f.bVideo.id}/video-edit/render`, body: () => ({ operations: [{ kind: 'mute', enabled: true }] }) },
   { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
   { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/start', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/start`, body: () => ({}) },
   { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/end', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/end`, body: () => ({}) },

@@ -11,6 +11,7 @@ import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { addCaption, CaptionError, captionsOf, deleteCaption, deleteCaptionFiles } from '../media/captions.js'
 import { AiMediaError, generateAiMedia, getAiMediaConfig, saveAiMediaCandidates } from '../media/ai-generate.js'
 import { editMediaImage } from '../media/image-edit.js'
+import { planVideoEdit, renderVideoEdit } from '../media/video-edit.js'
 
 export { USE_ASSET_LIBRARY }
 
@@ -146,6 +147,51 @@ export default async function mediaRoutes(app: FastifyInstance) {
           },
           { isAdmin },
         )
+        return reply.status(201).send(result)
+      } catch (e) {
+        if (e instanceof AiMediaError) {
+          return reply.status(e.status).send({ error: e.code, message: e.message, ...(e.extra ?? {}) })
+        }
+        throw e
+      }
+    },
+  )
+
+  // POST /api/media/:assetId/video-edit/plan — Natural-language AI video edit planner (LIV-188)
+  app.post<{ Params: { assetId: string }; Body: { prompt?: unknown; defaultLogoAssetId?: unknown } }>(
+    '/api/media/:assetId/video-edit/plan',
+    { preHandler: requireAiMediaCaller, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const b = request.body ?? {}
+        const plan = await planVideoEdit(
+          request.user.id,
+          request.params.assetId,
+          typeof b.prompt === 'string' ? b.prompt : '',
+          typeof b.defaultLogoAssetId === 'string' ? b.defaultLogoAssetId : null,
+        )
+        return reply.send({ plan })
+      } catch (e) {
+        if (e instanceof AiMediaError) {
+          return reply.status(e.status).send({ error: e.code, message: e.message, ...(e.extra ?? {}) })
+        }
+        throw e
+      }
+    },
+  )
+
+  // POST /api/media/:assetId/video-edit/render — Execute FFmpeg edit plan (save new or live-sync replace) (LIV-188)
+  app.post<{ Params: { assetId: string }; Body: { operations?: unknown; mode?: unknown; outputName?: unknown; prompt?: unknown } }>(
+    '/api/media/:assetId/video-edit/render',
+    { preHandler: requireAiMediaCaller, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const b = request.body ?? {}
+        const result = await renderVideoEdit(request.user.id, request.params.assetId, b.operations, {
+          mode: b.mode === 'replace' ? 'replace' : 'new',
+          outputName: typeof b.outputName === 'string' ? b.outputName : undefined,
+          prompt: typeof b.prompt === 'string' ? b.prompt : undefined,
+        })
         return reply.status(201).send(result)
       } catch (e) {
         if (e instanceof AiMediaError) {

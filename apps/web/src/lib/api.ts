@@ -233,6 +233,21 @@ export interface CreateSceneCityBuildingBody {
   isListed?: boolean
 }
 
+export type VideoEditOperation =
+  | { id: string; kind: 'trim'; startSec: number; endSec: number }
+  | { id: string; kind: 'aspect'; preset: '16:9' | '9:16' | '1:1' | '2:1'; fit: 'crop' | 'pad' }
+  | { id: string; kind: 'caption'; text: string; position: 'bottom' | 'top' | 'center' }
+  | { id: string; kind: 'logo'; logoAssetId: string; corner: 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right'; scalePct: number }
+  | { id: string; kind: 'mute'; enabled: true }
+  | { id: string; kind: 'speed'; factor: number }
+  | { id: string; kind: 'fade'; inSec: number; outSec: number }
+
+export interface VideoEditPlan {
+  summary: string
+  operations: VideoEditOperation[]
+  sourceMeta: { durationSec: number; width: number; height: number; hasAudio: boolean }
+}
+
 export interface MyCityArchive {
   id: string
   buildingName: string
@@ -2859,5 +2874,27 @@ function useRealApi() {
           body: JSON.stringify({}),
         },
       ),
+
+    // ── AI Video Editing Agent (LIV-188) ────────────────────────────────────
+    planVideoEdit: (assetId: string, body: { prompt: string; defaultLogoAssetId?: string | null }) =>
+      apiFetch<{ plan: VideoEditPlan }>(`/api/media/${encodeURIComponent(assetId)}/video-edit/plan`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    renderVideoEdit: (
+      assetId: string,
+      body: { operations: VideoEditOperation[]; mode: 'new' | 'replace'; outputName?: string; prompt?: string },
+    ) =>
+      apiFetch<{
+        asset: any
+        mode: 'new' | 'replace'
+        syncedScenes: number
+        meta: { durationSec: number; width: number; height: number; hasAudio: boolean }
+      }>(`/api/media/${encodeURIComponent(assetId)}/video-edit/render`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }
