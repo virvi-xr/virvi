@@ -1,0 +1,28 @@
+{
+  "id": "virvi-remote-controller-v1",
+  "name": "Virvi Remote Controller",
+  "description": "Control your Virvi scenes from anywhere in Decentraland. Shows live visitors and lets you open your scene HUD whenever you step outside.",
+  "rarity": "epic",
+  "data": {
+    "replaces": [],
+    "hides": [],
+    "tags": ["virvi", "hud", "remote", "creator", "smart-wearable"],
+    "category": "eyewear",
+    "representations": [
+      {
+        "bodyShapes": ["urn:decentraland:off-chain:base-avatars:BaseMale"],
+        "mainFile": "models/virvi-controller.glb",
+        "contents": ["models/virvi-controller.glb"],
+        "overrideHides": [],
+        "overrideReplaces": []
+      },
+      {
+        "bodyShapes": ["urn:decentraland:off-chain:base-avatars:BaseFemale"],
+        "mainFile": "models/virvi-controller.glb",
+        "contents": ["models/virvi-controller.glb"],
+        "overrideHides": [],
+        "overrideReplaces": []
+      }
+    ]
+  }
+}

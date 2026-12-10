@@ -13,6 +13,10 @@
     "./analytics": {
       "types": "./dist/analytics.d.ts",
       "default": "./dist/analytics.js"
+    },
+    "./hud": {
+      "types": "./dist/hud.d.ts",
+      "default": "./dist/hud.js"
     }
   },
   "scripts": {

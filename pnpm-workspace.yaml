@@ -5,3 +5,5 @@ packages:
   - "!apps/scene-builder"
   # Standalone too: the scene-preview image installs its own dependencies with npm (LIV-256)
   - "!apps/scene-preview"
+  # Standalone SDK7 smart wearable packed with @dcl/sdk-commands (LIV-192)
+  - "!apps/virvi-wearable"

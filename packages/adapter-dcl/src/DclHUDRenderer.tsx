@@ -50,6 +50,13 @@ import {
 } from './open-mic/host.js'
 import { isHudVisible, setHudVisible } from './hud/visibility.js'
 import { HUD_ICON_MISSING_HINT, HUD_ICON_SRC, hudIconDot, hudIconInScene } from './hud/icon.js'
+import {
+  formatAxisValue,
+  REMOTE_NUDGE_STEPS,
+  type RemoteInstanceTransform,
+  type TransformAxis,
+  type TransformField,
+} from './hud/remote-transform.js'
 
 // ---------------------------------------------------------------------------
 // State
@@ -190,6 +197,11 @@ interface HUDState {
   openMicCreateTitle: string
   openMicCreateMaxMin: number
   openMicError: string | null
+
+  // Smart wearable / remote HUD mode (LIV-192)
+  hudMode: 'scene' | 'remote'
+  hudActive: boolean
+  remoteEditing: { elementId: string; instances: RemoteInstanceTransform[]; loading: boolean } | null
 }
 
 type SceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
@@ -308,10 +320,17 @@ const state: HUDState = {
   openMicCreateTitle: 'Open Mic Night',
   openMicCreateMaxMin: 10,
   openMicError: null,
+
+  hudMode: 'scene',
+  hudActive: true,
+  remoteEditing: null,
 }
 
 /** The raffle and BEAT overlays (raffle/RaffleOverlay.tsx, beat/BeatOverlay.tsx), drawn in this tree so the scene has one Virvi UI root. */
 const overlays: (() => ReactEcs.JSX.Element | null)[] = []
+/** Optional companion panel rendered beside the HUD (e.g. smart wearable My Scenes panel, LIV-192). */
+let extraRenderer: (() => ReactEcs.JSX.Element | null) | null = null
+let onPanelChanged: ((panel: HUDPanelType | null) => void) | null = null
 
 // Callbacks
 let onPanelAction: ((panel: HUDPanelType, action: string, data?: any) => void) | null = null
@@ -935,10 +954,10 @@ function SceneLayoutPanel() {
         {isTenant() && (
           <Label value={tenantAreaLine(state.editAreas!)} fontSize={10} color={C.textDim} textAlign="top-left" uiTransform={{ width: '100%', height: 28, margin: { bottom: 4 } }} />
         )}
-        {editable && (
+        {editable && state.hudMode === 'scene' && (
           <UiEntity uiTransform={{ width: '100%', margin: { bottom: 6 } }}>
             <Button label="Edit layout" color={C.accent} height={30} fontSize={11}
-              onPress={() => { state.activePanel = null; onSceneAction?.('edit_enter') }} />
+              onPress={() => { state.activePanel = null; onPanelChanged?.(null); onSceneAction?.('edit_enter') }} />
           </UiEntity>
         )}
         {elements.length === 0 ? (
@@ -1023,9 +1042,27 @@ function SceneLayoutPanel() {
                         state.confirmClear = null
                         state.clicking = null
                         state.frameError = null
+                        state.remoteEditing = null
                         state.framing = state.framing?.elementId === el.id ? null : { elementId: el.id, draft: frameDraftOf(el.frame) }
                       }}
                       width={ROW_BUTTON.frame} height={24} fontSize={10} />
+                  )}
+                  {state.hudMode === 'remote' && <UiEntity uiTransform={{ width: 4 }} />}
+                  {state.hudMode === 'remote' && (
+                    <Button label="Pos" color={state.remoteEditing?.elementId === el.id ? C.accent : undefined}
+                      onPress={() => {
+                        state.confirmDelete = null
+                        state.confirmClear = null
+                        state.clicking = null
+                        state.framing = null
+                        if (state.remoteEditing?.elementId === el.id) {
+                          state.remoteEditing = null
+                        } else {
+                          state.remoteEditing = { elementId: el.id, instances: [], loading: true }
+                          onSceneAction?.('layout_instances', { elementId: el.id })
+                        }
+                      }}
+                      width={34} height={24} fontSize={10} />
                   )}
                 </UiEntity>
               )}
@@ -1049,7 +1086,70 @@ function SceneLayoutPanel() {
         )}
         {editable && state.clicking && <ClickEditor />}
         {editable && state.framing && <FrameEditor />}
+        {editable && state.hudMode === 'remote' && state.remoteEditing && <RemoteTransformEditor />}
       </UiEntity>
+    </UiEntity>
+  )
+}
+
+/** Remote-mode numeric transform editor for the smart wearable (LIV-192): Position (m), Rotation (°), Scale. */
+function RemoteTransformEditor() {
+  const ed = state.remoteEditing
+  if (!ed) return null
+  const fields: Array<{ key: TransformField; label: string }> = [
+    { key: 'position', label: 'Pos (m)' },
+    { key: 'rotation', label: 'Rot (°)' },
+    { key: 'scale', label: 'Scale' },
+  ]
+  const axes: TransformAxis[] = ['x', 'y', 'z']
+  return (
+    <UiEntity uiTransform={{ width: '100%', padding: 8, margin: { top: 6 }, flexDirection: 'column' }} uiBackground={{ color: C.bgCard }}>
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', margin: { bottom: 4 } }}>
+        <Label value="Remote Transform" fontSize={11} color={C.text} />
+        <Button label="Close" onPress={() => { state.remoteEditing = null }} width={48} height={22} fontSize={10} />
+      </UiEntity>
+      {ed.loading ? (
+        <Label value="Loading instances…" fontSize={10} color={C.textDim} uiTransform={{ height: 20 }} />
+      ) : ed.instances.length === 0 ? (
+        <Label value="No placed copies yet (place from inside the scene)." fontSize={10} color={C.textDim} uiTransform={{ height: 24 }} />
+      ) : (
+        ed.instances.slice(0, 4).map((inst, idx) => (
+          <UiEntity key={inst.id} uiTransform={{ width: '100%', flexDirection: 'column', margin: { bottom: 6 } }}>
+            <Label value={`Copy #${idx + 1}`} fontSize={10} color={C.textMuted} uiTransform={{ height: 16 }} />
+            {fields.map((f) => (
+              <UiEntity key={f.key} uiTransform={{ width: '100%', flexDirection: 'row', alignItems: 'center', margin: { top: 2 } }}>
+                <Label value={f.label} fontSize={10} color={C.textDim} uiTransform={{ width: 46 }} textAlign="middle-left" />
+                {axes.map((ax) => (
+                  <UiEntity key={ax} uiTransform={{ flexDirection: 'row', alignItems: 'center', margin: { right: 4 } }}>
+                    <Button
+                      label="-"
+                      width={18}
+                      height={20}
+                      fontSize={10}
+                      onPress={() => onSceneAction?.('instance_nudge', { instanceId: inst.id, field: f.key, axis: ax, delta: -REMOTE_NUDGE_STEPS[f.key] })}
+                    />
+                    <Input
+                      value={formatAxisValue(inst[f.key][ax])}
+                      fontSize={10}
+                      color={C.text}
+                      uiTransform={{ width: 34, height: 20, margin: { left: 1, right: 1 } }}
+                      uiBackground={{ color: C.bg }}
+                      onSubmit={(v) => onSceneAction?.('instance_update', { instanceId: inst.id, field: f.key, axis: ax, value: v })}
+                    />
+                    <Button
+                      label="+"
+                      width={18}
+                      height={20}
+                      fontSize={10}
+                      onPress={() => onSceneAction?.('instance_nudge', { instanceId: inst.id, field: f.key, axis: ax, delta: REMOTE_NUDGE_STEPS[f.key] })}
+                    />
+                  </UiEntity>
+                ))}
+              </UiEntity>
+            ))}
+          </UiEntity>
+        ))
+      )}
     </UiEntity>
   )
 }
@@ -1259,13 +1359,17 @@ function MediaRow({ asset }: { asset: HUDMediaItem; key?: string }) {
         )}
       </UiEntity>
       {placeable && (
-        <UiEntity uiTransform={{ flexDirection: 'row' }}>
+        <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
           <Button label="Rename" onPress={() => { state.renaming = { id: asset.id, draft: asset.name } }}
             width={52} height={24} fontSize={10} />
           <UiEntity uiTransform={{ width: 4 }} />
-          <Button label="Place" color={C.accent}
-            onPress={() => onSceneAction?.('media_place', { assetId: asset.id })}
-            width={56} height={24} fontSize={10} />
+          {state.hudMode === 'remote' ? (
+            <Label value="Place in scene" fontSize={10} color={C.textDim} uiTransform={{ width: 68 }} textAlign="middle-right" />
+          ) : (
+            <Button label="Place" color={C.accent}
+              onPress={() => onSceneAction?.('media_place', { assetId: asset.id })}
+              width={56} height={24} fontSize={10} />
+          )}
         </UiEntity>
       )}
       {asset.status === 'failed' && (
@@ -2673,6 +2777,21 @@ async function checkHudIcon(): Promise<void> {
   }
 }
 
+export interface DclHUDInitOptions {
+  mode?: 'scene' | 'remote'
+  extra?: () => ReactEcs.JSX.Element | null
+  onPanelChange?: (panel: HUDPanelType | null) => void
+}
+
+function VirviHUDRoot() {
+  return (
+    <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute' }}>
+      {state.hudActive ? VirviHUD() : null}
+      {extraRenderer ? extraRenderer() : null}
+    </UiEntity>
+  )
+}
+
 export class DclHUDRenderer implements HUDRenderer {
   private initialized = false
 
@@ -2681,15 +2800,37 @@ export class DclHUDRenderer implements HUDRenderer {
     if (iconSrc) state.hudIconSrc = iconSrc
   }
 
-  init() {
+  init(opts?: DclHUDInitOptions) {
+    if (opts?.mode) state.hudMode = opts.mode
+    if (opts?.extra !== undefined) extraRenderer = opts.extra
+    if (opts?.onPanelChange !== undefined) onPanelChanged = opts.onPanelChange
     if (this.initialized) return
     this.initialized = true
     // Added alongside the scene's own UI (setUiRenderer would replace it). Sizes are 1920x1080 design
     // pixels, scaled to the screen by the SDK's virtual canvas (so the HUD isn't tiny on high-DPI screens);
     // a virtual size set by the scene's main UI takes precedence. zIndex keeps the HUD above the scene's UI.
-    ReactEcsRenderer.addUiRenderer(engine.addEntity(), VirviHUD, { virtualWidth: 1920, virtualHeight: 1080, zIndex: 1000 })
+    const root = state.hudMode === 'remote' || extraRenderer ? VirviHUDRoot : VirviHUD
+    ReactEcsRenderer.addUiRenderer(engine.addEntity(), root, { virtualWidth: 1920, virtualHeight: 1080, zIndex: 1000 })
     console.log('[Virvi HUD] DCL HUD renderer initialized')
     void checkHudIcon()
+  }
+
+  /** Toggle the management HUD on or off without disturbing companion overlays (smart wearable hand-off, LIV-192). */
+  setActive(active: boolean): void {
+    state.hudActive = active
+  }
+
+  /** Populate numeric transform instances for a layout element in remote mode (LIV-192). */
+  setRemoteInstances(elementId: string, instances: RemoteInstanceTransform[]): void {
+    if (state.remoteEditing?.elementId !== elementId) return
+    state.remoteEditing = { elementId, instances, loading: false }
+  }
+
+  /** Open a specific HUD panel programmatically (e.g. restoring lastPanel during wearable hand-off). */
+  openPanel(panel: HUDPanelType | null): void {
+    state.activePanel = panel
+    if (panel) setHudVisible(true)
+    onPanelChanged?.(panel)
   }
 
   // --- Connection state updates (called by the createVirvi flow) ---

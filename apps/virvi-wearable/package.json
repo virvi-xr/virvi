@@ -1,0 +1,23 @@
+{
+  "name": "virvi-wearable",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Virvi Smart Wearable — control your Virvi scenes from anywhere in Decentraland with the same HUD (LIV-192)",
+  "scripts": {
+    "start": "sdk-commands start --port 8010",
+    "build": "sdk-commands build --production && node scripts/check-size.mjs",
+    "pack": "sdk-commands pack && node scripts/check-size.mjs smart-wearable.zip"
+  },
+  "dependencies": {
+    "@dcl/sdk": "7.30.1",
+    "@virvixr/adapter-dcl": "file:../../packages/adapter-dcl",
+    "@virvixr/client": "file:../../packages/client",
+    "@virvixr/core": "file:../../packages/core",
+    "@virvixr/shared": "file:../../packages/shared",
+    "colyseus.js": "^0.15.26"
+  },
+  "devDependencies": {
+    "@dcl/sdk-commands": "^7.30.1",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "Virvi Remote Controller",
+    "description": "Control your Virvi scenes from anywhere in Decentraland with live visitor stats, presets, streams, and remote numeric placement."
+  },
+  "main": "bin/index.js",
+  "requiredPermissions": [
+    "USE_FETCH",
+    "USE_WEBSOCKET"
+  ]
+}
