@@ -38,7 +38,7 @@ import type {
 } from './beat-contracts'
 import type { AdminCostEntryView, AdminMonthlyCostsReport } from './admin-costs'
 import type { SceneImportMove, SceneImportView } from '@virvixr/shared'
-import type { ArDeviceKind, ArDeviceSummary, ArPairApprovalInfo, ArFloorView, ArMarkerView, ArSpaceView, AdContent, AdAudience, AdminAd, AdminAdSpace, OwnerAdSpace, OwnerAdSpaceReport, EventAttendanceReport, AdminAdvertiserLead, AdminSummitSignup, AdminSummitSignups, AdminAppLaunchSignups, SummitInPersonStatus, AdReport, AdShape, BeatChain, CatalogPack, HyperfyPairingSummary, HyperfyWorldSummary } from '@virvixr/shared'
+import type { ArDeviceKind, ArDeviceSummary, ArPairApprovalInfo, ArFloorView, ArMarkerView, ArSpaceView, AdContent, AdAudience, AdFormats, AdVenueType, AdminAd, AdminAdSpace, OwnerAdSpace, OwnerAdSpaceReport, EventAttendanceReport, AdminAdvertiserLead, AdminSummitSignup, AdminSummitSignups, AdminAppLaunchSignups, SummitInPersonStatus, AdReport, AdShape, BeatChain, CatalogPack, HyperfyPairingSummary, HyperfyWorldSummary } from '@virvixr/shared'
 import { overlayDemoApi, type DemoApi } from './demo/store'
 import type { DeletePlan, DeletedScene, DeleteResult, Removal, RemovalSignRequest } from './scene-delete'
 import type { AnalyticsLocation, AnalyticsRangeQuery, AnalyticsSession, AnalyticsSummary, HeatCell, HeatmapData, LayoutItem, LiveData, TimeseriesPoint } from './analytics/types'
@@ -65,6 +65,99 @@ import type {
   SplitContractDetail,
   VaultOnChainState,
 } from './contracts'
+
+export type AdCampaignBuyKind = 'network' | 'specific_spaces' | 'weekly_rental'
+export type AdCampaignStatus = 'pending_payment' | 'pending_review' | 'active' | 'paused' | 'completed' | 'refunded'
+
+export interface PublicAdInventorySpace {
+  elementId: string
+  sceneName: string
+  elementName: string
+  venueType: AdVenueType
+  shape: AdShape
+  formats: AdFormats
+  content: AdContent
+  specificCpmCents: number
+  weeklyRentalCents: number | null
+  rentalEligible: boolean
+  weeklyOnScreenViews: number
+}
+
+export interface PublicAdInventoryVenue {
+  venueType: AdVenueType
+  label: string
+  networkCpmCents: number
+  spaceCount: number
+  weeklyOnScreenViews: number
+}
+
+export interface PublicAdInventory {
+  computedAt: string
+  startingNetworkCpmCents: number
+  floorCpmCents: number
+  ownerShare: number
+  minBudgetCents: number
+  maxBudgetCents: number
+  minRentalWeeks: number
+  maxRentalWeeks: number
+  totalSpaces: number
+  totalWeeklyOnScreenViews: number
+  shapesAvailable: AdShape[]
+  venues: PublicAdInventoryVenue[]
+  spaces: PublicAdInventorySpace[]
+}
+
+export interface BuyerAdCampaign {
+  id: string
+  adId: string
+  name: string
+  clickUrl: string
+  buyKind: AdCampaignBuyKind
+  venueTypes: AdVenueType[]
+  targetElementIds: string[]
+  placementCount: number
+  audience: AdAudience
+  budgetCents: number
+  cpmCents: number
+  estimatedViews: number
+  rentalWeeks: number | null
+  status: AdCampaignStatus
+  adStatus: 'active' | 'paused'
+  reviewStatus: 'pending' | 'approved' | 'rejected'
+  rejectReason: string | null
+  startsAt: string | null
+  endsAt: string | null
+  paidAt: string | null
+  createdAt: string
+  creatives: Array<{ id: string; shape: AdShape; kind: 'image' | 'video'; url: string }>
+  deliveredViews: number
+  spentEstimateCents: number
+  report: AdReport
+}
+
+export interface CreateAdCampaignBody {
+  name: string
+  clickUrl: string
+  buyKind: AdCampaignBuyKind
+  venueTypes?: AdVenueType[]
+  targetElementIds?: string[]
+  audience: AdAudience
+  budgetCents?: number
+  rentalWeeks?: number
+  startsAt?: string | null
+  endsAt?: string | null
+  creatives: Array<{ shape: AdShape; kind: 'image' | 'video'; url: string }>
+}
+
+export interface AdCampaignCheckoutResult {
+  campaignId: string
+  adId: string
+  url: string
+  budgetCents: number
+  cpmCents: number
+  estimatedViews: number
+  currency: string
+}
 
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
 
@@ -2592,6 +2685,30 @@ function useRealApi() {
         method: 'POST',
         userAction: true,
         body: JSON.stringify({ kind, reason }),
+      }),
+
+    // ── Self-serve Ad Campaigns (LIV-25 Step 3) ─────────────────────────────
+    getPublicAdInventory: () =>
+      apiFetch<{ inventory: PublicAdInventory }>('/api/ads/inventory'),
+    listMyAdCampaigns: () =>
+      apiFetch<{ campaigns: BuyerAdCampaign[] }>('/api/ads/campaigns'),
+    createAdCampaignCheckout: (body: CreateAdCampaignBody) =>
+      apiFetch<AdCampaignCheckoutResult>('/api/ads/campaigns', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    pauseAdCampaign: (campaignId: string) =>
+      apiFetch<{ campaign: BuyerAdCampaign }>(`/api/ads/campaigns/${encodeURIComponent(campaignId)}/pause`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    resumeAdCampaign: (campaignId: string) =>
+      apiFetch<{ campaign: BuyerAdCampaign }>(`/api/ads/campaigns/${encodeURIComponent(campaignId)}/resume`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
       }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

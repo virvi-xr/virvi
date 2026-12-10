@@ -354,6 +354,9 @@ export async function handleWebhookEvent(event: any): Promise<void> {
   // Asset Marketplace purchases (src/library/marketplace.ts): sessions tagged metadata kind 'marketplace_asset'
   const { handleMarketplaceCheckoutSession } = await import('../library/marketplace.js')
   if (await handleMarketplaceCheckoutSession(event)) return
+  // Self-serve Ad Campaign purchases (src/ads/campaigns.ts): sessions tagged metadata kind 'ad_campaign'
+  const { handleAdCampaignCheckoutSession } = await import('../ads/campaigns.js')
+  if (await handleAdCampaignCheckoutSession(event)) return
 
   switch (event.type) {
     case 'checkout.session.completed': {

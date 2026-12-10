@@ -73,6 +73,7 @@ import adminStudioRoutes from './routes/admin-studio.js'
 import adminCostsRoutes from './routes/admin-costs.js'
 import transparencyRoutes from './routes/transparency.js'
 import adSpacesRoutes from './routes/ad-spaces.js'
+import adCampaignRoutes from './routes/ad-campaigns.js'
 import advertiserLeadRoutes from './routes/advertiser-leads.js'
 import summitSignupRoutes from './routes/summit-signups.js'
 import appLaunchSignupRoutes from './routes/app-launch-signups.js'
@@ -417,6 +418,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(adminCostsRoutes)
   await app.register(transparencyRoutes)
   await app.register(adSpacesRoutes)
+  await app.register(adCampaignRoutes)
   await app.register(advertiserLeadRoutes)
   await app.register(summitSignupRoutes)
   await app.register(appLaunchSignupRoutes)

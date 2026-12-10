@@ -2536,6 +2536,34 @@ export const advertiserLeads = pgTable('advertiser_leads', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
+/** Self-serve advertiser campaign purchases backed by Stripe Checkout (LIV-25 Step 3). */
+export const adCampaigns = pgTable(
+  'ad_campaigns',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    buyerUserId: uuid('buyer_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    adId: uuid('ad_id').notNull().unique().references(() => ads.id, { onDelete: 'cascade' }),
+    buyKind: text('buy_kind').$type<'network' | 'specific_spaces' | 'weekly_rental'>().notNull(),
+    venueTypes: text('venue_types').array().notNull().default(sql`'{}'::text[]`),
+    targetElementIds: uuid('target_element_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    audience: text('audience').$type<'family' | 'mature'>().notNull().default('family'),
+    budgetCents: integer('budget_cents').notNull(),
+    cpmCents: integer('cpm_cents').notNull(),
+    estimatedViews: integer('estimated_views').notNull().default(0),
+    rentalWeeks: integer('rental_weeks'),
+    status: text('status').$type<'pending_payment' | 'pending_review' | 'active' | 'paused' | 'completed' | 'refunded'>().notNull().default('pending_payment'),
+    stripeSessionId: text('stripe_session_id').unique(),
+    stripePaymentIntentId: text('stripe_payment_intent_id').unique(),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    byBuyer: index('ad_campaigns_buyer_idx').on(t.buyerUserId, t.createdAt),
+    byStatus: index('ad_campaigns_status_idx').on(t.status),
+  }),
+)
+
 // ── Virvi Summit ─────────────────────────────────────────────────────────────
 /** Sign-ups from virvi.io/summit: one row per lowercased email, a resubmit updates it. Admin-readable only; deleted by 31 August 2027. */
 export const summitSignups = pgTable('summit_signups', {

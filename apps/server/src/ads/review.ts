@@ -1,7 +1,7 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { AdAudience, AdReviewer } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { ads, adCreatives, adReviews } from '../db/schema.js'
+import { adCampaigns, ads, adCreatives, adReviews } from '../db/schema.js'
 
 export const MAX_REASON_LENGTH = 500
 
@@ -46,6 +46,17 @@ export async function recordReview(
       reviewerId,
       reviewerLabel: by.kind === 'ai' ? by.label : null,
     })
+    if (d.decision === 'approved') {
+      await tx
+        .update(adCampaigns)
+        .set({ status: 'active', updatedAt: now })
+        .where(and(eq(adCampaigns.adId, adId), eq(adCampaigns.status, 'pending_review')))
+    } else if (d.decision === 'rejected') {
+      await tx
+        .update(adCampaigns)
+        .set({ status: 'paused', updatedAt: now })
+        .where(and(eq(adCampaigns.adId, adId), inArray(adCampaigns.status, ['pending_review', 'active'])))
+    }
     return 'ok' as const
   })
 }

@@ -148,6 +148,13 @@
       "when": 1796867920471,
       "tag": "0020_dry_scream",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796869882519,
+      "tag": "0021_wild_reavers",
+      "breakpoints": true
     }
   ]
 }

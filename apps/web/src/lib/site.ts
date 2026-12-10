@@ -1,5 +1,5 @@
-/** Where "Advertise with Virvi" goes. Null opens the early-access form; set to '/advertise' when ad step 3 ships. */
-export const ADVERTISE_PAGE: string | null = null
+/** Where "Advertise with Virvi" goes. Set to '/advertise' now that ad step 3 (self-serve buying) is live. */
+export const ADVERTISE_PAGE: string | null = '/advertise'
 
 /** Public links on the landing page. Docs are the server's own /docs/ unless NEXT_PUBLIC_DOCS_URL points elsewhere; Discord is null (and left out) until configured; privacy, terms, the Summit and the AR page are the app's own pages. */
 export function siteLinks(

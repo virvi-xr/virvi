@@ -7,7 +7,7 @@ import {
   sceneDeployments, streamingServers, events, eventSceneLinks, eventGiveawayLinks, giveaways,
   giveawayItems, giveawayScenes, giveawayClaims, giveawayClaimMints, giveawayTxs, assetLibraryItems, mediaAssets, organizations, orgMembers, orgInvites, venues, bookings, accessGrants,
   uploadTokens, platformCallbacks, analyticsScenes, locationSetups, apiKeys, hyperfyWorlds, hyperfyPairings, resoniteWorlds, userPasskeys, arSpaces, arFloors, arMarkers, arAdjustments, roomScans, roomSets, arDevices,
-  dclWorldDestinations, adSpaceSettings, adSpaceApprovals, sceneImports, sceneRemovals,
+  dclWorldDestinations, adSpaceSettings, adSpaceApprovals, ads, adCampaigns, sceneImports, sceneRemovals,
   studioDesigns, studioPieces, studioRevisions, studioJobs, studioMessages, studioRenders, studioUsageDays,
   studioPayments, studioEntitlements, studioMistakeReports, studioPromptCredits, studioUploads, studioScopeEvents, studioFlags, studioPauses,
   studioRatings, studioIdeaUses, studioDesignMembers, studioDesignInvites, notifications, raffles, raffleEntries, raffleSnapshots, raffleDraws, beats, beatScenes, beatClaims, beatPayments,
@@ -381,10 +381,30 @@ async function fixtures() {
     stageName: 'B Performer',
     position: 0,
   }).returning()
+  const [bPartnerAd] = await db.insert(ads).values({
+    name: 'B Campaign Ad',
+    kind: 'partner',
+    clickUrl: 'https://brand.example/b',
+    status: 'active',
+    reviewStatus: 'approved',
+    audience: 'family',
+    cpmCents: 1200,
+    createdBy: b.id,
+  }).returning()
+  const [bAdCampaign] = await db.insert(adCampaigns).values({
+    buyerUserId: b.id,
+    adId: bPartnerAd.id,
+    buyKind: 'network',
+    budgetCents: 10000,
+    cpmCents: 1200,
+    estimatedViews: 8333,
+    status: 'active',
+    paidAt: new Date(),
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, resoniteWorld, bPasskey, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot, bAdCampaign,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -818,6 +838,8 @@ const CASES: Case[] = [
   { route: 'GET /api/ad-spaces/:elementId/report', url: (f) => `/api/ad-spaces/${f.adSpace.id}/report` },
   { route: 'PUT /api/ad-spaces/:elementId/content', url: (f) => `/api/ad-spaces/${f.adSpace.id}/content`, body: () => ({ content: 'all' }) },
   { route: 'PUT /api/ad-spaces/:elementId/approvals/:adId', url: (f) => `/api/ad-spaces/${f.adSpace.id}/approvals/${AD_ID}`, body: () => ({ decision: 'approved' }) },
+  { route: 'POST /api/ads/campaigns/:id/pause', url: (f) => `/api/ads/campaigns/${f.bAdCampaign.id}/pause` },
+  { route: 'POST /api/ads/campaigns/:id/resume', url: (f) => `/api/ads/campaigns/${f.bAdCampaign.id}/resume` },
   // Virvi Proof (LIV-268): A cannot step up, enroll, revoke, or edit B's identity
   { route: 'POST /api/proof/identities/:id/step-up/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/options`, body: () => ({ action: 'profile_update' }) },
   { route: 'POST /api/proof/identities/:id/step-up/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },

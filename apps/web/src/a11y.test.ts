@@ -153,7 +153,7 @@ describe('public pages have a main landmark', () => {
   // Pages outside the dashboard (whose layout has its own <main>), or the component each one renders. Redirect-only and
   // hand-off pages are left out. An axe scan of the built site found these missing (LIV-42).
   const PAGES = [
-    'app/page.tsx', 'app/about/page.tsx', 'app/privacy/page.tsx', 'app/terms/page.tsx', 'app/transparency/page.tsx',
+    'app/page.tsx', 'app/about/page.tsx', 'app/advertise/page.tsx', 'app/privacy/page.tsx', 'app/terms/page.tsx', 'app/transparency/page.tsx',
     'app/trust/page.tsx', 'app/trust/reputation/page.tsx', 'app/signin/page.tsx', 'app/auth/reset-password/page.tsx', 'app/credits/page.tsx',
     'components/beats/BeatLanding.tsx', 'components/beats/HowBeatsWork.tsx', 'app/w/[address]/client.tsx',
   ]
