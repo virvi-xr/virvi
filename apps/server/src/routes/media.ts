@@ -10,6 +10,7 @@ import { storeMedia, StoreMediaError, USE_ASSET_LIBRARY } from '../media/store.j
 import { isModelFile, VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { addCaption, CaptionError, captionsOf, deleteCaption, deleteCaptionFiles } from '../media/captions.js'
 import { AiMediaError, generateAiMedia, getAiMediaConfig, saveAiMediaCandidates } from '../media/ai-generate.js'
+import { editMediaImage } from '../media/image-edit.js'
 
 export { USE_ASSET_LIBRARY }
 
@@ -114,6 +115,36 @@ export default async function mediaRoutes(app: FastifyInstance) {
           request.user.id,
           request.params.generationId,
           request.body?.candidateIds,
+        )
+        return reply.status(201).send(result)
+      } catch (e) {
+        if (e instanceof AiMediaError) {
+          return reply.status(e.status).send({ error: e.code, message: e.message, ...(e.extra ?? {}) })
+        }
+        throw e
+      }
+    },
+  )
+
+  // POST /api/media/:assetId/edit — Edit an existing owned image (crop/fit, 2x upscale, remove background, AI variations/extend) (LIV-187)
+  app.post<{ Params: { assetId: string }; Body: Record<string, unknown> }>(
+    '/api/media/:assetId/edit',
+    { preHandler: requireAiMediaCaller, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      try {
+        const isAdmin = await isAdminRequest(request)
+        const b = (request.body ?? {}) as Record<string, unknown>
+        const result = await editMediaImage(
+          request.user.id,
+          request.params.assetId,
+          {
+            operation: b.operation,
+            preset: b.preset,
+            fit: b.fit,
+            tolerance: b.tolerance,
+            prompt: b.prompt,
+          },
+          { isAdmin },
         )
         return reply.status(201).send(result)
       } catch (e) {

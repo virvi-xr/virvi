@@ -17,9 +17,10 @@ import {
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, EmptyState, PrimaryButton, RowMenu, SearchField, Skeleton, useStoredView, ViewToggle } from '@/components/ui'
-import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PlusIcon, SparkleIcon, TrashIcon, UploadIcon } from '@/components/icons'
+import { CheckIcon, CopyIcon, CubeIcon, GridIcon, LayersIcon, ListIcon, MediaIcon, PencilIcon, PlusIcon, SparkleIcon, TrashIcon, UploadIcon } from '@/components/icons'
 import { CaptionsPanel } from '@/components/media/CaptionsPanel'
 import { AiMediaGenerateDialog } from '@/components/media/AiMediaGenerateDialog'
+import { MediaImageEditDialog } from '@/components/media/MediaImageEditDialog'
 import { RoomAssetDialog } from '@/app/(dashboard)/assets/RoomAssetDialog'
 
 const VIEW_KEY = 'virvi.library.mine.view'
@@ -100,6 +101,7 @@ export function MyLibraryView({
   const [query, setQuery] = useState('')
   const [showRoomAsset, setShowRoomAsset] = useState(false)
   const [showAiGenerate, setShowAiGenerate] = useState(false)
+  const [editingImage, setEditingImage] = useState<any | null>(null)
   const [view, chooseView] = useStoredView(VIEW_KEY, ['grid', 'list'], 'grid')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -343,6 +345,18 @@ export function MyLibraryView({
         />
       )}
 
+      {editingImage && (
+        <MediaImageEditDialog
+          asset={editingImage}
+          onClose={() => setEditingImage(null)}
+          onEdited={(newAsset) => {
+            setMedia((prev) => [newAsset, ...prev])
+            setUploadStatus(t('aiMedia.editSavedNotice'))
+            refreshUsage()
+          }}
+        />
+      )}
+
       {showRoomAsset && (
         <RoomAssetDialog
           onClose={() => setShowRoomAsset(false)}
@@ -432,6 +446,7 @@ export function MyLibraryView({
                 asset={item.media}
                 onDelete={() => handleDeleteMedia(item.media.id)}
                 onCaptions={(c) => setCaptions(item.media.id, c)}
+                onEdit={mediaKind(item.media) === 'image' ? () => setEditingImage(item.media) : undefined}
               />
             ) : (
               <ModelCard
@@ -454,6 +469,7 @@ export function MyLibraryView({
                 first={i === 0}
                 onDelete={() => handleDeleteMedia(item.media.id)}
                 onCaptions={(c) => setCaptions(item.media.id, c)}
+                onEdit={mediaKind(item.media) === 'image' ? () => setEditingImage(item.media) : undefined}
               />
             ) : (
               <ModelRow
@@ -472,7 +488,7 @@ export function MyLibraryView({
   )
 }
 
-function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+function MediaCard({ asset, onDelete, onCaptions, onEdit }: { asset: any; onDelete: () => void; onCaptions: (c: any[]) => void; onEdit?: () => void }) {
   const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [armed, del] = useArmed(onDelete)
@@ -526,6 +542,11 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
           className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-gray-800/70 px-2.5 py-1.5 text-xs text-gray-200 hover:bg-gray-800 disabled:opacity-50">
           {copied ? <CheckIcon size={14} className="text-blue-300" /> : <CopyIcon size={14} />} {copied ? t('library.copied') : t('library.copyUrl')}
         </button>
+        {onEdit && (
+          <button type="button" onClick={onEdit} className="flex items-center gap-1 rounded-md border border-gray-700 px-2.5 py-1.5 text-xs text-gray-200 hover:border-gray-500">
+            <PencilIcon size={13} /> {t('aiMedia.editBtn')}
+          </button>
+        )}
         <button type="button" onClick={del} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10">
           <TrashIcon size={14} /> {armed ? t('library.confirm') : t('library.delete')}
         </button>
@@ -534,7 +555,7 @@ function MediaCard({ asset, onDelete, onCaptions }: { asset: any; onDelete: () =
   )
 }
 
-function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void }) {
+function MediaRow({ asset, first, onDelete, onCaptions, onEdit }: { asset: any; first: boolean; onDelete: () => void; onCaptions: (c: any[]) => void; onEdit?: () => void }) {
   const { t } = useI18n()
   const [copied, copy] = useCopyUrl(asset.publicUrl)
   const [captionsOpen, setCaptionsOpen] = useState(false)
@@ -566,6 +587,7 @@ function MediaRow({ asset, first, onDelete, onCaptions }: { asset: any; first: b
         <span className="hidden rounded border border-gray-700 px-2 py-0.5 font-mono text-xs text-gray-300 sm:inline">{typeBadge(asset)}</span>
         <RowMenu label={t('library.actionsFor', { name: asset.filename })} items={[
           { label: copied ? t('library.copied') : t('library.copyUrl'), onSelect: copy },
+          ...(onEdit ? [{ label: t('aiMedia.editBtn'), onSelect: onEdit }] : []),
           ...(video ? [{ label: captionsOpen ? t('library.hideCaptions') : t('library.captions'), onSelect: () => setCaptionsOpen((o) => !o) }] : []),
           { label: t('library.deleteFile'), onSelect: onDelete, danger: true, confirm: t('library.clickAgainToDelete') },
         ]} />

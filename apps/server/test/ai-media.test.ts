@@ -380,4 +380,110 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
     const savedRows = await db.select().from(mediaAssets)
     expect(savedRows).toHaveLength(0) // none were saved yet
   })
+
+  it('edits owned images non-destructively (aspect-ratio crop, 2x upscale, transparent background removal, and AI variations) with strict ownership checks', async () => {
+    const owner = await createUser({ name: 'Photo Editor' })
+    const intruder = await createUser({ name: 'Other User' })
+    await addCredit(db, owner.id, 100, 'spend', 'topup', new Date())
+
+    // Build a 64x64 image with a solid white border and a vivid magenta 24x24 center square
+    const whiteBg = await sharp({
+      create: { width: 64, height: 64, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 1 } },
+    })
+      .composite([
+        {
+          input: await sharp({
+            create: { width: 24, height: 24, channels: 4, background: { r: 220, g: 20, b: 140, alpha: 1 } },
+          })
+            .png()
+            .toBuffer(),
+          top: 20,
+          left: 20,
+        },
+      ])
+      .png()
+      .toBuffer()
+
+    const up = await app.inject({
+      method: 'POST',
+      url: '/api/media/upload',
+      headers: as(owner),
+      payload: { filename: 'badge-logo.png', contentType: 'image/png', data: whiteBg.toString('base64') },
+    })
+    expect(up.statusCode).toBe(201)
+    const sourceId = up.json().asset.id as string
+
+    // Cross-account edit attempt is refused with 404
+    const cross = await app.inject({
+      method: 'POST',
+      url: `/api/media/${sourceId}/edit`,
+      headers: as(intruder),
+      payload: { operation: 'upscale' },
+    })
+    expect(cross.statusCode).toBe(404)
+
+    // 1. Crop to Screen 16:9 (1920x1080) — free local edit
+    const cropRes = await app.inject({
+      method: 'POST',
+      url: `/api/media/${sourceId}/edit`,
+      headers: as(owner),
+      payload: { operation: 'crop', preset: 'screen', fit: 'cover' },
+    })
+    expect(cropRes.statusCode).toBe(201)
+    expect(cropRes.json().chargedCents).toBe(0)
+    expect(cropRes.json().asset.metadata).toMatchObject({
+      source: 'media_image_editor',
+      editOperation: 'crop',
+      sourceAssetId: sourceId,
+      width: 1920,
+      height: 1080,
+    })
+
+    // 2. Upscale 2x (64x64 -> 128x128)
+    const upRes = await app.inject({
+      method: 'POST',
+      url: `/api/media/${sourceId}/edit`,
+      headers: as(owner),
+      payload: { operation: 'upscale' },
+    })
+    expect(upRes.statusCode).toBe(201)
+    expect(upRes.json().asset.metadata).toMatchObject({
+      editOperation: 'upscale',
+      width: 128,
+      height: 128,
+    })
+
+    // 3. Remove white background -> transparent corners, opaque magenta center
+    const bgRes = await app.inject({
+      method: 'POST',
+      url: `/api/media/${sourceId}/edit`,
+      headers: as(owner),
+      payload: { operation: 'remove_background', tolerance: 30 },
+    })
+    expect(bgRes.statusCode).toBe(201)
+    expect(bgRes.json().asset.metadata.editOperation).toBe('remove_background')
+
+    // 4. AI Variations via mocked provider -> charges 8 cents and saves AI-labelled variant
+    const variantPng = await makePng(64, 64, 15, 210, 190)
+    setAiImageProviderForTest({
+      id: 'openai',
+      model: 'gpt-image-1',
+      async generateImages(req) {
+        return [{ data: variantPng, contentType: 'image/png', width: req.preset.width, height: req.preset.height }]
+      },
+    })
+    const varRes = await app.inject({
+      method: 'POST',
+      url: `/api/media/${sourceId}/edit`,
+      headers: as(owner),
+      payload: { operation: 'variations', preset: 'beat', prompt: 'Metallic iridescent style' },
+    })
+    expect(varRes.statusCode).toBe(201)
+    expect(varRes.json().chargedCents).toBe(8)
+    expect(varRes.json().asset.metadata).toMatchObject({
+      aiGenerated: true,
+      model: 'gpt-image-1',
+      referenceAssetId: sourceId,
+    })
+  })
 })

@@ -707,6 +707,21 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify(candidateIds ? { candidateIds } : {}),
       }),
+    editMediaImage: (
+      assetId: string,
+      data: {
+        operation: 'crop' | 'upscale' | 'remove_background' | 'variations' | 'ai_extend'
+        preset?: 'screen' | 'billboard' | 'beat' | 'vertical' | 'og'
+        fit?: 'cover' | 'contain'
+        tolerance?: number
+        prompt?: string
+      },
+    ) =>
+      apiFetch<{ asset: any; chargedCents: number; creditCents?: number }>(`/api/media/${encodeURIComponent(assetId)}/edit`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
     deleteMedia: (assetId: string) =>
       apiFetch(`/api/media/${assetId}`, { method: 'DELETE' }),
     /** Discover (LIV-90): events on other platforms, and the calendars behind them. */

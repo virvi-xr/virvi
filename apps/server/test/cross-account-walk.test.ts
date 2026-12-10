@@ -914,8 +914,9 @@ const CASES: Case[] = [
   { route: 'POST /api/scenes/:sceneId/open-mic/series', url: (f) => `/api/scenes/${f.scene.id}/open-mic/series`, body: () => ({ title: 'Pwned Series', startsAt: new Date(Date.now() + 2 * H).toISOString() }) },
   { route: 'PATCH /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}`, body: () => ({ title: 'Pwned' }) },
   { route: 'DELETE /api/open-mic/series/:seriesId', url: (f) => `/api/open-mic/series/${f.bOpenMicSeries.id}` },
-  // AI Media Studio (LIV-187): A cannot save B's generated media preview candidates
+  // AI Media Studio (LIV-187): A cannot save B's generated media preview candidates or edit B's images
   { route: 'POST /api/media/generate/:generationId/save', url: () => `/api/media/generate/${AD_ID}/save`, body: () => ({}) },
+  { route: 'POST /api/media/:assetId/edit', url: (f) => `/api/media/${f.media.id}/edit`, body: () => ({ operation: 'upscale' }) },
   { route: 'DELETE /api/open-mic/sessions/:sessionId/my-slot', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot` },
   { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/start', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/start`, body: () => ({}) },
   { route: 'POST /api/open-mic/sessions/:sessionId/my-slot/end', url: (f) => `/api/open-mic/sessions/${f.bOpenMicSession.id}/my-slot/end`, body: () => ({}) },
