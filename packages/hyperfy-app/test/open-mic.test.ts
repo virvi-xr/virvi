@@ -146,7 +146,7 @@ describe('Hyperfy Open Mic HUD', () => {
     const consoleData = sampleConsole()
     const vm = hudModel({
       pairing: { status: 'linked', sceneId: 'scene-1', displayName: 'Host' },
-      edit: { mode: 'move', lock: 'free', snap: false, dirty: false, saving: false, prompt: false, selectedKey: null, selectedName: null, values: null },
+      edit: { mode: 'move', lock: 'free', snap: false, dragging: false, dirty: false, saving: false, prompt: false, selectedKey: null, selectedName: null, values: null },
       plan: [],
       scene: null,
       alerts: [],
@@ -174,15 +174,20 @@ describe('Hyperfy Open Mic HUD', () => {
       openMicGoLive: (id: string) => calls.push(`golive:${id}`),
       openMicSendCue: (code: string) => calls.push(`cue:${code}`),
       openMicSessionStatus: (st: string) => calls.push(`status:${st}`),
+      openMicControlMode: (mode: string) => calls.push(`mode:${mode}`),
     } as unknown as HudActions
     const view = new HudView(host, act)
     view.render(vm)
 
+    expect(vm.openMic.session?.controlMode).toBe('host_marshalled')
+    expect(vm.openMic.session?.controlModeLabel).toBe('Host Mode')
+
     findButton('+2m')?.onPointerDown?.()
     findButton('Cut Live')?.onPointerDown?.()
     findButton('Audio OK')?.onPointerDown?.()
+    findButton('Switch: Self-Service')?.onPointerDown?.()
     findButton('End Show')?.onPointerDown?.()
-    expect(calls).toEqual(['timer:extend:2', 'golive:slot-2', 'cue:audio_good', 'status:ended'])
+    expect(calls).toEqual(['timer:extend:2', 'golive:slot-2', 'cue:audio_good', 'mode:self_service', 'status:ended'])
   })
 
   it('calls Open Mic endpoints via VirviApi with scene pass', async () => {
@@ -202,13 +207,16 @@ describe('Hyperfy Open Mic HUD', () => {
     await api.openMicGoLive('sess-1', 'slot-1')
     await api.openMicTimer('sess-1', 'extend', 5)
     await api.openMicSendMessage('sess-1', { kind: 'cue', cueCode: 'wrap_up', slotId: 'slot-1' })
+    await api.setOpenMicControlMode('series-1', 'self_service')
 
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'GET https://api.virvi.io/api/scenes/scene-1/open-mic',
       'POST https://api.virvi.io/api/open-mic/sessions/sess-1/slots/slot-1/go-live',
       'POST https://api.virvi.io/api/open-mic/sessions/sess-1/timer',
       'POST https://api.virvi.io/api/open-mic/sessions/sess-1/messages',
+      'PATCH https://api.virvi.io/api/open-mic/series/series-1',
     ])
     expect(JSON.parse(calls[2].body!)).toEqual({ action: 'extend', minutes: 5 })
+    expect(JSON.parse(calls[4].body!)).toEqual({ controlMode: 'self_service' })
   })
 })

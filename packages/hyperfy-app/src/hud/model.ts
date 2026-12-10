@@ -11,6 +11,7 @@ import {
   type ClickEvent,
   type OpenMicConsoleSlot,
   type OpenMicConsoleSnapshot,
+  type OpenMicControlMode,
   type OpenMicCountdown,
   type SerializedScene,
   type SerializedSceneElement,
@@ -543,7 +544,15 @@ export interface HudViewModel {
     busy: boolean
     sessionCount: number
     sessionIndex: number
-    session: { id: string; title: string; status: string; statusLabel: string } | null
+    session: {
+      id: string
+      seriesId: string
+      title: string
+      status: string
+      statusLabel: string
+      controlMode: OpenMicControlMode
+      controlModeLabel: string
+    } | null
     live: { slotId: string; stageName: string; setTitle: string | null; countdown: OpenMicCountdown } | null
     lineup: Array<{
       id: string
@@ -785,9 +794,12 @@ export function hudModel(state: HudState): HudViewModel {
       session: omConsole
         ? {
             id: omConsole.session.id,
+            seriesId: omConsole.session.seriesId,
             title: omConsole.session.title,
             status: omConsole.session.status,
             statusLabel: OPEN_MIC_STATUS_LABEL[omConsole.session.status] ?? omConsole.session.status,
+            controlMode: omConsole.session.controlMode === 'self_service' ? 'self_service' : 'host_marshalled',
+            controlModeLabel: omConsole.session.controlMode === 'self_service' ? 'Self-Service' : 'Host Mode',
           }
         : null,
       live:

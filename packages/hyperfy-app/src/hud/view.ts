@@ -3,6 +3,7 @@
  * calls one HudActions method. Three screen canvases: the bar (top centre), the open panel (right) and the alert
  * stack (bottom centre, click-through). Screen UI takes clicks only while the pointer is unlocked.
  */
+import type { OpenMicControlMode } from '@virvixr/shared'
 import type { TransformMode } from '@virvixr/core/transform/session'
 import { DELAY_STEP_MINUTES, type AssetTab, type Axis, type ClickKind, type HudViewModel, type Panel, type ShowControl } from './model.js'
 
@@ -68,6 +69,7 @@ export interface HudActions {
   openMicQuickStart?(): void
   openMicSelectSession?(delta: -1 | 1): void
   openMicSessionStatus?(status: string): void
+  openMicControlMode?(mode: OpenMicControlMode): void
   openMicSoundcheck?(slotId: string, passed: boolean): void
   openMicGoLive?(slotId: string): void
   openMicSlotStatus?(slotId: string, status: string): void
@@ -442,6 +444,7 @@ export class HudView {
           ]
         }
         const sess = om.session
+        const isSelfService = sess.controlMode === 'self_service'
         const rows: UiNode[] = [
           this.row([
             this.label(`${sess.title}`, C.text, 14, true),
@@ -451,6 +454,7 @@ export class HudView {
               12,
               true,
             ),
+            this.label(sess.controlModeLabel, isSelfService ? C.virvi : C.dim, 11, isSelfService),
           ]),
         ]
         if (om.sessionCount > 1) {
@@ -475,6 +479,15 @@ export class HudView {
               : []),
             ...(sess.status === 'ended' || sess.status === 'cancelled'
               ? [this.button('+ New', () => a.openMicQuickStart?.(), true)]
+              : []),
+            ...(sess.status !== 'ended' && sess.status !== 'cancelled'
+              ? [
+                  this.button(
+                    isSelfService ? 'Switch: Host' : 'Switch: Self-Service',
+                    () => a.openMicControlMode?.(isSelfService ? 'host_marshalled' : 'self_service'),
+                    isSelfService,
+                  ),
+                ]
               : []),
             this.button('Web', () => a.openMicOpenWeb?.()),
             this.button('Sync', () => a.openMicRefresh?.()),
@@ -501,7 +514,17 @@ export class HudView {
             ]),
           )
         } else {
-          rows.push(this.row([this.label('Stage idle — click Cut Live on a performer below.', C.dim, 12)]))
+          rows.push(
+            this.row([
+              this.label(
+                isSelfService
+                  ? 'Self-service mode — performers can start their own sets (Cut Live works anytime).'
+                  : 'Stage idle — click Cut Live on a performer below.',
+                C.dim,
+                12,
+              ),
+            ]),
+          )
         }
         rows.push(this.row([this.label(`Lineup (${om.lineup.length} waiting)`, C.dim, 12)]))
         if (!om.lineup.length) {

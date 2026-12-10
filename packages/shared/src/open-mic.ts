@@ -159,6 +159,8 @@ export interface OpenMicConsoleSnapshot {
     defaultSetMinutes: number
     maxSlots: number
     requireApproval: boolean
+    controlMode?: OpenMicControlMode
+    autoAdvanceGraceSeconds?: number
   }
   slots: OpenMicConsoleSlot[]
   messages: OpenMicMessageView[]

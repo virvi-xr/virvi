@@ -219,6 +219,11 @@ export function runHud(hooks: ClientEditHooks, sandbox: HudSandbox): void {
         openMicQuickStart: () => void quickStartOpenMic(),
         openMicSelectSession: (delta) => void selectOpenMicSession(delta),
         openMicSessionStatus: (status) => void runOpenMicAction(() => api.setOpenMicSessionStatus(ui.openMicConsole!.session.id, status), `Open Mic -> ${status}`),
+        openMicControlMode: (mode) =>
+          void runOpenMicAction(
+            () => api.setOpenMicControlMode(ui.openMicConsole!.session.seriesId, mode),
+            mode === 'self_service' ? 'Self-service mode enabled' : 'Host-marshalled mode enabled',
+          ),
         openMicSoundcheck: (slotId, passed) => void runOpenMicAction(() => api.openMicSoundcheck(ui.openMicConsole!.session.id, slotId, { passed })),
         openMicGoLive: (slotId) => void runOpenMicAction(() => api.openMicGoLive(ui.openMicConsole!.session.id, slotId), 'Performer cut live on stage'),
         openMicSlotStatus: (slotId, status) => void runOpenMicAction(() => api.openMicSlotStatus(ui.openMicConsole!.session.id, slotId, { status })),

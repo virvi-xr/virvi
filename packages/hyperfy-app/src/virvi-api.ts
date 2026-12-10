@@ -1,4 +1,4 @@
-import type { OpenMicConsoleSnapshot, Vec3 } from '@virvixr/shared'
+import type { OpenMicConsoleSnapshot, OpenMicControlMode, Vec3 } from '@virvixr/shared'
 import { parseIsoTime } from './iso-time.js'
 import type { ScriptFetch } from './poller.js'
 
@@ -244,6 +244,11 @@ export class VirviApi {
   /** POST /api/open-mic/sessions/:id/status */
   setOpenMicSessionStatus(sessionId: string, status: string): Promise<ApiResult<unknown>> {
     return this.call('POST', `/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, { status })
+  }
+
+  /** PATCH /api/open-mic/series/:seriesId (LIV-305: toggle host-marshalled vs self-service) */
+  setOpenMicControlMode(seriesId: string, controlMode: OpenMicControlMode): Promise<ApiResult<unknown>> {
+    return this.call('PATCH', `/api/open-mic/series/${encodeURIComponent(seriesId)}`, { controlMode })
   }
 
   /** POST /api/open-mic/sessions/:id/slots/:slotId/soundcheck */
