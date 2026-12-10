@@ -357,6 +357,9 @@ export async function handleWebhookEvent(event: any): Promise<void> {
   // Self-serve Ad Campaign purchases (src/ads/campaigns.ts): sessions tagged metadata kind 'ad_campaign'
   const { handleAdCampaignCheckoutSession } = await import('../ads/campaigns.js')
   if (await handleAdCampaignCheckoutSession(event)) return
+  // Virvi City building leases & renewals (src/city/buildings.ts): sessions tagged 'city_lease' or 'city_lease_renewal'
+  const { handleCityLeaseCheckoutSession } = await import('../city/buildings.js')
+  if (await handleCityLeaseCheckoutSession(event)) return
 
   switch (event.type) {
     case 'checkout.session.completed': {

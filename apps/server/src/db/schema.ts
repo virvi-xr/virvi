@@ -5409,7 +5409,7 @@ export const creatorLedgerEntries = pgTable('creator_ledger_entries', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   source: text('source')
-    .$type<'ad_revenue' | 'house_ad' | 'marketplace_sale' | 'payout' | 'refund' | 'dispute' | 'adjustment'>()
+    .$type<'ad_revenue' | 'house_ad' | 'marketplace_sale' | 'city_lease' | 'payout' | 'refund' | 'dispute' | 'adjustment'>()
     .notNull(),
   referenceType: text('reference_type').notNull(),
   referenceId: text('reference_id'),
@@ -5509,4 +5509,100 @@ export const assetReviews = pgTable('asset_reviews', {
 }, (t) => ({
   userAssetUq: uniqueIndex('asset_reviews_user_asset_uq').on(t.assetItemId, t.userId),
   assetCreatedIdx: index('asset_reviews_asset_created_idx').on(t.assetItemId, t.createdAt),
+}))
+
+/**
+ * Virvi City zoned buildings, tenant leases & non-destructive item archives (LIV-19).
+ * Each building belongs to a city scene (e.g. VirviCity.dcl.eth), carries a server-enforced 3D EditArea
+ * boundary and per-zone rules (such as audio disallowed in storefronts), and grants active tenants a
+ * scoped `scene_roles` tenant area. When a lease ends or is released, placed items are archived for the
+ * tenant rather than deleted.
+ */
+export const cityBuildings = pgTable('city_buildings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  slug: text('slug').notNull(),
+  description: text('description'),
+  zone: text('zone').$type<'storefront' | 'music_venue' | 'club' | 'gallery' | 'studio' | 'office'>().notNull(),
+  /** Server-enforced floor footprint in scene metres: `{ minX, maxX, minZ, maxZ }`. */
+  area: jsonb('area').$type<{ minX: number; maxX: number; minZ: number; maxZ: number }>().notNull(),
+  /** Per-zone element rules enforced on REST & WebSocket writes. */
+  zoneRules: jsonb('zone_rules')
+    .$type<{ allowAudio: boolean; allowVideo: boolean; allowModels: boolean; allowImages: boolean; maxItems: number }>()
+    .notNull(),
+  /** Null for free community claims; otherwise USD cents per lease term ($1.00–$10,000.00). */
+  monthlyPriceCents: integer('monthly_price_cents'),
+  leaseTermDays: integer('lease_term_days').notNull().default(30),
+  status: text('status').$type<'available' | 'leased' | 'maintenance'>().notNull().default('available'),
+  isListed: boolean('is_listed').notNull().default(true),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sceneSlugUq: uniqueIndex('city_buildings_scene_slug_uq').on(t.sceneId, t.slug),
+  sceneZoneIdx: index('city_buildings_scene_zone_idx').on(t.sceneId, t.zone),
+  statusListedIdx: index('city_buildings_status_listed_idx').on(t.status, t.isListed),
+}))
+
+export const cityBuildingLeases = pgTable('city_building_leases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  buildingId: uuid('building_id').notNull().references(() => cityBuildings.id, { onDelete: 'cascade' }),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  tenantUserId: uuid('tenant_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  tenantWallet: text('tenant_wallet'),
+  sceneRoleId: uuid('scene_role_id').references(() => sceneRoles.id, { onDelete: 'set null' }),
+  status: text('status').$type<'pending_payment' | 'active' | 'expired' | 'released' | 'cancelled'>().notNull().default('active'),
+  priceCents: integer('price_cents').notNull().default(0),
+  currency: text('currency').notNull().default('usd'),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  stripeSessionId: text('stripe_session_id').unique(),
+  stripePaymentIntentId: text('stripe_payment_intent_id').unique(),
+  renewedCount: integer('renewed_count').notNull().default(0),
+  releasedAt: timestamp('released_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  activeBuildingUq: uniqueIndex('city_building_leases_active_building_uq')
+    .on(t.buildingId)
+    .where(sql`${t.status} = 'active'`),
+  tenantIdx: index('city_building_leases_tenant_idx').on(t.tenantUserId, t.status),
+  endsAtIdx: index('city_building_leases_ends_at_idx').on(t.status, t.endsAt),
+}))
+
+export const cityTenantArchives = pgTable('city_tenant_archives', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantUserId: uuid('tenant_user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  leaseId: uuid('lease_id').references(() => cityBuildingLeases.id, { onDelete: 'set null' }),
+  buildingId: uuid('building_id').references(() => cityBuildings.id, { onDelete: 'set null' }),
+  sceneId: uuid('scene_id').references(() => scenes.id, { onDelete: 'set null' }),
+  buildingName: text('building_name').notNull(),
+  zone: text('zone').notNull(),
+  sourceArea: jsonb('source_area').$type<{ minX: number; maxX: number; minZ: number; maxZ: number }>().notNull(),
+  items: jsonb('items').$type<Array<{
+    type: string
+    name: string
+    enabled: boolean
+    customId: string | null
+    customRendering: boolean
+    clickEvent: unknown
+    properties: unknown
+    instances: Array<{
+      enabled: boolean
+      customId: string | null
+      customRendering: boolean
+      position: { x: number; y: number; z: number } | null
+      rotation: { x: number; y: number; z: number } | null
+      scale: { x: number; y: number; z: number } | null
+      clickEvent: unknown
+      withCollisions: boolean
+      properties: unknown
+    }>
+  }>>().notNull().default(sql`'[]'::jsonb`),
+  itemCount: integer('item_count').notNull().default(0),
+  restoredAt: timestamp('restored_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  tenantCreatedIdx: index('city_tenant_archives_tenant_created_idx').on(t.tenantUserId, t.createdAt),
 }))

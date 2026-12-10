@@ -39,6 +39,7 @@ export type LedgerSource =
   | 'ad_revenue'
   | 'house_ad'
   | 'marketplace_sale'
+  | 'city_lease'
   | 'payout'
   | 'refund'
   | 'dispute'
@@ -324,7 +325,7 @@ export async function createConnectDashboardLink(userId: string): Promise<{ url:
 
 export interface RecordEarningInput {
   userId: string
-  source: 'ad_revenue' | 'house_ad' | 'marketplace_sale'
+  source: 'ad_revenue' | 'house_ad' | 'marketplace_sale' | 'city_lease'
   referenceType: string
   referenceId: string
   grossCents: number

@@ -159,6 +159,62 @@ export interface AdCampaignCheckoutResult {
   currency: string
 }
 
+export type CityZone = 'storefront' | 'music_venue' | 'club' | 'gallery' | 'studio' | 'office'
+
+export interface CityZoneRules {
+  allowAudio: boolean
+  allowVideo: boolean
+  allowModels: boolean
+  allowImages: boolean
+  maxItems: number
+}
+
+export interface PublicCityBuilding {
+  id: string
+  sceneId: string
+  sceneName: string
+  name: string
+  slug: string
+  description: string | null
+  zone: CityZone
+  area: EditArea
+  widthM: number
+  depthM: number
+  zoneRules: CityZoneRules
+  monthlyPriceCents: number | null
+  leaseTermDays: number
+  status: 'available' | 'leased' | 'maintenance'
+  leasedUntil: string | null
+}
+
+export interface MyCityLease {
+  id: string
+  buildingId: string
+  sceneId: string
+  sceneName: string
+  buildingName: string
+  zone: CityZone
+  area: EditArea
+  zoneRules: CityZoneRules
+  monthlyPriceCents: number | null
+  leaseTermDays: number
+  status: 'pending_payment' | 'active' | 'expired' | 'released' | 'cancelled'
+  priceCents: number
+  startsAt: string
+  endsAt: string
+  renewedCount: number
+  releasedAt: string | null
+}
+
+export interface MyCityArchive {
+  id: string
+  buildingName: string
+  zone: string
+  itemCount: number
+  restoredAt: string | null
+  createdAt: string
+}
+
 // ── New Scene Wizard and Decentraland Worlds ────────────────────────────────
 
 /** One notice group in Settings (LIV-30). */
@@ -2710,5 +2766,49 @@ function useRealApi() {
         userAction: true,
         body: JSON.stringify({}),
       }),
+
+    // ── Virvi City Zoned Buildings & Tenant Leases (LIV-19) ─────────────────
+    listPublicCityBuildings: (zone?: CityZone) =>
+      apiFetch<{ buildings: PublicCityBuilding[] }>(
+        zone ? `/api/city/buildings?zone=${encodeURIComponent(zone)}` : '/api/city/buildings',
+      ),
+    getMyCityLeases: () =>
+      apiFetch<{ leases: MyCityLease[]; archives: MyCityArchive[] }>('/api/city/my-leases'),
+    leaseCityBuilding: (buildingId: string) =>
+      apiFetch<
+        | { mode: 'claimed'; lease: any }
+        | { mode: 'checkout'; leaseId: string; url: string; priceCents: number; currency: string }
+      >(`/api/city/buildings/${encodeURIComponent(buildingId)}/lease`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    renewCityLease: (leaseId: string) =>
+      apiFetch<
+        | { mode: 'renewed'; lease: any }
+        | { mode: 'checkout'; leaseId: string; url: string; priceCents: number; currency: string }
+      >(`/api/city/leases/${encodeURIComponent(leaseId)}/renew`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    releaseCityLease: (leaseId: string) =>
+      apiFetch<{ lease: any; archive: any; archivedItems: number }>(
+        `/api/city/leases/${encodeURIComponent(leaseId)}/release`,
+        {
+          method: 'POST',
+          userAction: true,
+          body: JSON.stringify({}),
+        },
+      ),
+    restoreCityArchive: (leaseId: string, archiveId: string) =>
+      apiFetch<{ restoredCount: number; skippedCount: number }>(
+        `/api/city/leases/${encodeURIComponent(leaseId)}/restore-archive/${encodeURIComponent(archiveId)}`,
+        {
+          method: 'POST',
+          userAction: true,
+          body: JSON.stringify({}),
+        },
+      ),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }

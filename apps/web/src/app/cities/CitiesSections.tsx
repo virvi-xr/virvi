@@ -1,5 +1,6 @@
 'use client'
 import { CityList } from '@/components/cities/CityList'
+import { CityBuildingsShowcase } from '@/components/cities/CityBuildingsShowcase'
 import { RentableVenuesShowcase } from '@/components/cities/RentableVenuesShowcase'
 import { useI18n } from '@/lib/i18n/context'
 
@@ -16,6 +17,7 @@ export function CitiesSections() {
       </section>
 
       <RentableVenuesShowcase mode="public" />
+      <CityBuildingsShowcase mode="public" />
     </div>
   )
 }

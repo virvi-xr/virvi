@@ -14,7 +14,7 @@ import {
   beatReissueRequests, beatReissueItems, beatReissueFiles, walletBlocks, accountWalletEvents,
   assistantConversations, assistantMessages, assistantActions, assistantUsage, assistantShows, subscriptions, webhooks, sceneRules, mediaCaptions, communityStreams, eventFeeds, externalEvents, eventExternalLinks, sceneCodeVersions,
   identities, identityBindings, identityChallenges, identityCredentials, identitySecurityEvents, identityWebauthnCeremonies, identityProofArtifacts, identitySecurityPolicies, identityRecoveryMethods, identityRecoveryRequests,
-  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots } from '../src/db/schema.js'
+  splitContracts, splitContractRecipients, splitContractPayments, splitContractShares, creatorVaults, projectSponsorships, beatContracts, openMicSeries, openMicSessions, openMicSlots, cityBuildings, cityBuildingLeases, cityTenantArchives } from '../src/db/schema.js'
 import { PUSH_SPLIT_FACTORY_V2_2 } from '../src/contracts/chains.js'
 import { setContractsChainClientForTest } from '../src/contracts/chain-client.js'
 import { setVaultChainClientForTest } from '../src/contracts/vaults.js'
@@ -401,10 +401,40 @@ async function fixtures() {
     status: 'active',
     paidAt: new Date(),
   }).returning()
+  const [bCityBuilding] = await db.insert(cityBuildings).values({
+    sceneId: scene.id,
+    name: 'B Private Loft',
+    slug: 'b-private-loft',
+    zone: 'storefront',
+    area: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+    zoneRules: { allowAudio: false, allowVideo: true, allowModels: true, allowImages: true, maxItems: 40 },
+    isListed: false,
+    status: 'leased',
+    createdBy: b.id,
+  }).returning()
+  const [bCityLease] = await db.insert(cityBuildingLeases).values({
+    buildingId: bCityBuilding.id,
+    sceneId: scene.id,
+    tenantUserId: b.id,
+    status: 'active',
+    startsAt: new Date(Date.now() - H),
+    endsAt: new Date(Date.now() + 24 * H),
+  }).returning()
+  const [bCityArchive] = await db.insert(cityTenantArchives).values({
+    tenantUserId: b.id,
+    leaseId: bCityLease.id,
+    buildingId: bCityBuilding.id,
+    sceneId: scene.id,
+    buildingName: 'B Private Loft',
+    zone: 'storefront',
+    sourceArea: { minX: 0, maxX: 10, minZ: 0, maxZ: 10 },
+    items: [],
+    itemCount: 0,
+  }).returning()
   return {
     a, b, collaborator, scene, preset, presetSchedule, showing, element, adSpace, instance, roleWallet, dcl, hyperfy, stream, event, giveaway, item,
     asset, media, libraryItem, org, venue, booking, grant, hook, location, bKey, destination, parcelsDestination, signDeploy, liveDeploy, sceneImport, world, resoniteWorld, bPasskey, pairing, arSpace, arFloor, arMarker, arDevice, roomScan, roomSet, design, designJob, designRating, designUpload, designPayment, designInvite, pastPackage, notification, raffle, raffleSnapshot, raffleDraw, beat, arcBeat, reissueRequest, reissueFile, aScene, aPreset, aKiosk, aImage, aEvent, deletedScene, removal,
-    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot, bAdCampaign,
+    conversation, planId, doneAction, show, aShow, bWebhook, bRule, bVideo, bCaption, bStream, bFeed, bListingLink, bPrivateListing, bProofIdentity, bProofCred, bProofPqCred, bProofChallenge, bProofBinding, bProofRecoveryMethod, bProofRecoveryRequest, bSplitContract, bCreatorVault, bSponsorship, bBeatContract, bOpenMicSeries, bOpenMicSession, bOpenMicSlot, bAdCampaign, bCityBuilding, bCityLease, bCityArchive,
   }
 }
 type F = Awaited<ReturnType<typeof fixtures>>
@@ -840,6 +870,15 @@ const CASES: Case[] = [
   { route: 'PUT /api/ad-spaces/:elementId/approvals/:adId', url: (f) => `/api/ad-spaces/${f.adSpace.id}/approvals/${AD_ID}`, body: () => ({ decision: 'approved' }) },
   { route: 'POST /api/ads/campaigns/:id/pause', url: (f) => `/api/ads/campaigns/${f.bAdCampaign.id}/pause` },
   { route: 'POST /api/ads/campaigns/:id/resume', url: (f) => `/api/ads/campaigns/${f.bAdCampaign.id}/resume` },
+  // Virvi City buildings & tenant leases (LIV-19)
+  { route: 'GET /api/scenes/:sceneId/city-buildings', url: (f) => `/api/scenes/${f.scene.id}/city-buildings` },
+  { route: 'POST /api/scenes/:sceneId/city-buildings', url: (f) => `/api/scenes/${f.scene.id}/city-buildings`, body: () => ({ name: 'Pwned', zone: 'storefront', area: { minX: 0, maxX: 8, minZ: 0, maxZ: 8 } }) },
+  { route: 'PATCH /api/city/buildings/:id', url: (f) => `/api/city/buildings/${f.bCityBuilding.id}`, body: () => ({ name: 'Pwned' }) },
+  { route: 'DELETE /api/city/buildings/:id', url: (f) => `/api/city/buildings/${f.bCityBuilding.id}` },
+  { route: 'POST /api/city/buildings/:id/lease', url: (f) => `/api/city/buildings/${f.bCityBuilding.id}/lease` },
+  { route: 'POST /api/city/leases/:id/renew', url: (f) => `/api/city/leases/${f.bCityLease.id}/renew` },
+  { route: 'POST /api/city/leases/:id/release', url: (f) => `/api/city/leases/${f.bCityLease.id}/release` },
+  { route: 'POST /api/city/leases/:id/restore-archive/:archiveId', url: (f) => `/api/city/leases/${f.bCityLease.id}/restore-archive/${f.bCityArchive.id}` },
   // Virvi Proof (LIV-268): A cannot step up, enroll, revoke, or edit B's identity
   { route: 'POST /api/proof/identities/:id/step-up/options', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/options`, body: () => ({ action: 'profile_update' }) },
   { route: 'POST /api/proof/identities/:id/step-up/verify', url: (f) => `/api/proof/identities/${f.bProofIdentity.id}/step-up/verify`, body: () => ({ ceremonyId: crypto.randomUUID(), response: { id: 'x', response: {} } }) },

@@ -25,6 +25,7 @@ import { scrubEndedRaffles } from '../raffles/sweeps.js'
 import { scrubBeats } from '../beats/retention.js'
 import { purgeOldAdViews, summarizeAdDays } from '../ads/summaries.js'
 import { settleHouseEarningsForDay, settlePartnerAdEarningsForDay } from '../ads/house-earnings.js'
+import { expireEndedCityLeases } from '../city/buildings.js'
 import { sendNotificationDigests } from '../notifications/email.js'
 
 const HOUR = 3_600_000
@@ -419,6 +420,7 @@ export function startAnalyticsJobs(): () => void {
   every(60 * 60_000, 71003, 'daily', () => runDailyJobs())
   // Once only; afterwards each tick is a single lookup of its done record.
   every(60 * 60_000, 71004, 'heatmap-height-backfill', () => runHeatmapHeightBackfill())
+  every(15 * 60_000, 71005, 'city-lease-expiry', () => expireEndedCityLeases())
   // Kick every job once shortly after boot so restarts never skip a cycle.
   const kick = setTimeout(() => {
     for (const t of kicks) void t()

@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { sceneElementInstances, sceneElements, scenePresets, scenes, venues } from '../db/schema.js'
 import { canWriteElement, diffKeys, hasScope, tenantMayChangeItem, tenantMayPlace, type SceneAccess, type SceneScope } from '../auth/permissions.js'
+import { checkTenantZoneRule } from '../city/buildings.js'
 import { isUuid } from '../auth/scene-from.js'
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -192,7 +193,11 @@ async function isActive(sceneId: string, presetId: string) {
 async function authorizeTenantUpdate(access: SceneAccess, sceneId: string, message: any): Promise<GuardResult> {
   const { action, instance, element, elementData, instanceData, id } = message
   const isInstance = !!instance || action === 'delete_instance'
-  if (action === 'create' && !isInstance) return TENANT_TYPES.has(element) ? OK_BROADCAST : FORBIDDEN
+  if (action === 'create' && !isInstance) {
+    if (!TENANT_TYPES.has(element)) return FORBIDDEN
+    const zoneCheck = await checkTenantZoneRule(sceneId, String(element), null, access)
+    return zoneCheck.ok ? OK_BROADCAST : FORBIDDEN
+  }
   if (isInstance) {
     if (action === 'create') {
       const elementId = instanceData?.elementId || elementData?.sk || elementData?.id
@@ -200,6 +205,8 @@ async function authorizeTenantUpdate(access: SceneAccess, sceneId: string, messa
       const el = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId), with: { preset: true } })
       if (!el || el.preset.sceneId !== sceneId) return NOT_FOUND
       if (!tenantMayPlace(access, instanceData?.position, instanceData?.parent)) return OUTSIDE
+      const zoneCheck = await checkTenantZoneRule(sceneId, el.type, instanceData?.position, access)
+      if (!zoneCheck.ok) return FORBIDDEN
       return { ok: true, broadcast: await isActive(sceneId, el.presetId), target: { elementId: el.id } }
     }
     const instanceId = instanceData?.sk || instanceData?.id || id

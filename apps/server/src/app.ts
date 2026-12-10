@@ -87,6 +87,7 @@ import sponsorshipsRoutes from './routes/sponsorships.js'
 import beatContractsRoutes from './routes/beat-contracts.js'
 import venueRoutes from './routes/venues.js'
 import publicVenueRoutes from './routes/public-venues.js'
+import cityBuildingRoutes from './routes/city-buildings.js'
 import openMicRoutes from './routes/open-mic.js'
 import ingestRoutes from './routes/ingest.js'
 import analyticsConsentRoutes from './routes/analytics-consent.js'
@@ -432,6 +433,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(beatContractsRoutes)
   await app.register(venueRoutes)
   await app.register(publicVenueRoutes)
+  await app.register(cityBuildingRoutes)
   await app.register(openMicRoutes)
   await app.register(ingestRoutes)
   await app.register(analyticsConsentRoutes)

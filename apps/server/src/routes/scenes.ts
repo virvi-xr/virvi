@@ -21,6 +21,7 @@ import type { AuthUser } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { recordTrialBlocked } from '../auth/trial-events.js'
 import { getSceneAccess, hasScope, isFullAccess, isHostAccess, canWriteElement, diffKeys, outsideAreaReply, tenantMayChangeItem, tenantMayPlace } from '../auth/permissions.js'
+import { checkTenantZoneRule } from '../city/buildings.js'
 import { hasActiveVenueBookings } from '../venues/service.js'
 import { config } from '../config.js'
 import { publishElementChanged, publishSceneTouched, publishVenueEvent } from '../realtime/bus.js'
@@ -740,9 +741,11 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!preset) return reply.status(404).send({ error: 'Preset not found' })
       const access = await accessFor(request, preset.sceneId)
       if (!hasScope(access, 'scene.edit')) {
-        // A tenant (LIV-32) adds plain media, then places it inside their area
+        // A tenant (LIV-32) adds plain media, then places it inside their area; Virvi City buildings add per-zone rules (LIV-19)
         if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
         if (!TENANT_TYPES.has(type)) return reply.status(403).send({ error: 'tenant_type', message: 'In your area you can add images, videos, 3D models and sounds.' })
+        const zoneCheck = await checkTenantZoneRule(preset.sceneId, type, null, access)
+        if (!zoneCheck.ok) return reply.status(403).send({ error: zoneCheck.code, message: zoneCheck.message })
       }
       const trialRefusal = request.user.trial ? trialElementRefusal(type, properties) : null
       if (trialRefusal) return refuseTrial(request, reply, trialRefusal)
@@ -978,8 +981,10 @@ export default async function sceneRoutes(app: FastifyInstance) {
       const access = await accessFor(request, element.preset.sceneId)
       if (!hasScope(access, 'scene.edit')) {
         if (access.level !== 'tenant') return reply.status(403).send({ error: 'Forbidden' })
-        // A tenant (LIV-32) places top-level copies inside their area
+        // A tenant (LIV-32) places top-level copies inside their area; Virvi City buildings enforce per-zone rules & item caps (LIV-19)
         if (!tenantMayPlace(access, body.position, body.parentInstanceId)) return reply.status(403).send(outsideAreaReply(access))
+        const zoneCheck = await checkTenantZoneRule(element.preset.sceneId, element.type, body.position as any, access)
+        if (!zoneCheck.ok) return reply.status(403).send({ error: zoneCheck.code, message: zoneCheck.message })
       }
 
       const {

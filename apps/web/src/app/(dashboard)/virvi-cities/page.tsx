@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import { formatSlotRange, parseCityQuery, type MyVenueBooking } from '@/lib/virvi-city'
 import { CityList } from '@/components/cities/CityList'
+import { CityBuildingsShowcase } from '@/components/cities/CityBuildingsShowcase'
 import { RentableVenuesShowcase } from '@/components/cities/RentableVenuesShowcase'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Badge, ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
@@ -83,6 +84,8 @@ function VirviCitiesContent() {
         showcaseName={showcaseName}
         onBooked={loadBookings}
       />
+
+      <CityBuildingsShowcase mode="dashboard" />
 
       {/* Active & upcoming bookings */}
       {!user?.trial && (
