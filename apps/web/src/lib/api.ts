@@ -206,6 +206,33 @@ export interface MyCityLease {
   releasedAt: string | null
 }
 
+export interface SceneCityBuildingRecord {
+  id: string
+  sceneId: string
+  name: string
+  slug: string
+  description: string | null
+  zone: CityZone
+  area: EditArea
+  zoneRules: CityZoneRules
+  monthlyPriceCents: number | null
+  leaseTermDays: number
+  status: 'available' | 'leased' | 'maintenance'
+  isListed: boolean
+  createdAt: string
+}
+
+export interface CreateSceneCityBuildingBody {
+  name: string
+  description?: string
+  zone: CityZone
+  area: EditArea
+  zoneRules?: Partial<CityZoneRules>
+  monthlyPriceCents?: number | null
+  leaseTermDays?: number
+  isListed?: boolean
+}
+
 export interface MyCityArchive {
   id: string
   buildingName: string
@@ -2772,6 +2799,28 @@ function useRealApi() {
       apiFetch<{ buildings: PublicCityBuilding[] }>(
         zone ? `/api/city/buildings?zone=${encodeURIComponent(zone)}` : '/api/city/buildings',
       ),
+    listSceneCityBuildings: (sceneId: string) =>
+      apiFetch<{ buildings: SceneCityBuildingRecord[] }>(`/api/scenes/${encodeURIComponent(sceneId)}/city-buildings`),
+    createSceneCityBuilding: (sceneId: string, body: CreateSceneCityBuildingBody) =>
+      apiFetch<{ building: SceneCityBuildingRecord }>(`/api/scenes/${encodeURIComponent(sceneId)}/city-buildings`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    updateCityBuilding: (
+      buildingId: string,
+      body: Partial<CreateSceneCityBuildingBody> & { status?: 'available' | 'maintenance' },
+    ) =>
+      apiFetch<{ building: SceneCityBuildingRecord }>(`/api/city/buildings/${encodeURIComponent(buildingId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    deleteCityBuilding: (buildingId: string) =>
+      apiFetch<{ ok: boolean }>(`/api/city/buildings/${encodeURIComponent(buildingId)}`, {
+        method: 'DELETE',
+        userAction: true,
+      }),
     getMyCityLeases: () =>
       apiFetch<{ leases: MyCityLease[]; archives: MyCityArchive[] }>('/api/city/my-leases'),
     leaseCityBuilding: (buildingId: string) =>

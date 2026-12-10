@@ -215,6 +215,33 @@ export const DASHBOARD_STREAMING_EN_MESSAGES = {
   'virviCities.releasedNotice': 'Building released ({count} items safely saved to your archive).',
   'virviCities.claimedNotice': 'Building claimed! Open the scene to start furnishing inside your boundary.',
   'virviCities.renewedNotice': 'Lease renewed successfully.',
+
+  // Scene owner City Buildings & Zoning management panel (LIV-19)
+  'virviCities.ownerHeading': 'City Buildings & Zoning',
+  'virviCities.ownerSubtitle':
+    'Divide this scene into zoned buildings with server-enforced floor boundaries and per-zone rules so tenants can claim or rent and furnish them.',
+  'virviCities.ownerAddBtn': 'Add building',
+  'virviCities.ownerEmpty': 'No zoned buildings configured on this scene yet.',
+  'virviCities.ownerFieldName': 'Building name',
+  'virviCities.ownerFieldNamePlaceholder': 'e.g. Main Plaza Storefront #1',
+  'virviCities.ownerFieldZone': 'Zone type',
+  'virviCities.ownerFieldDesc': 'Description (optional)',
+  'virviCities.ownerFieldPrice': 'Monthly rent USD (leave blank for free claim)',
+  'virviCities.ownerFieldTerm': 'Lease term (days)',
+  'virviCities.ownerFieldMaxItems': 'Max placed items',
+  'virviCities.ownerFieldAllowAudio': 'Allow audio / sound elements in this building',
+  'virviCities.ownerFieldListed': 'List publicly on Virvi City',
+  'virviCities.ownerBoundsLabel': 'Floor boundary (scene metres)',
+  'virviCities.ownerMinX': 'Min X',
+  'virviCities.ownerMaxX': 'Max X',
+  'virviCities.ownerMinZ': 'Min Z',
+  'virviCities.ownerMaxZ': 'Max Z',
+  'virviCities.ownerCreateSubmit': 'Create building',
+  'virviCities.ownerUnlistBtn': 'Unlist',
+  'virviCities.ownerListBtn': 'List publicly',
+  'virviCities.ownerDeletePrompt': 'Delete this building definition? Only unleased buildings can be removed.',
+  'virviCities.ownerDeleteConfirm': 'Delete building',
+  'virviCities.ownerUnlistedBadge': 'Unlisted',
 } as const
 
 export type DashboardStreamingMessageKey = keyof typeof DASHBOARD_STREAMING_EN_MESSAGES

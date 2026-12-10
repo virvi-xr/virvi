@@ -14,6 +14,7 @@ import {
 } from '@/lib/virvi-city'
 import { ArrowUpRightIcon, CheckIcon } from '@/components/icons'
 import { Badge } from '@/components/ui'
+import { SceneCityBuildingsPanel } from '@/components/cities/SceneCityBuildingsPanel'
 
 const INPUT =
   'w-full rounded-md border border-gray-800 bg-gray-950 px-3 py-2 text-sm text-white outline-none focus:border-blue-400'
@@ -528,6 +529,8 @@ export function SceneVenueTab({
           )}
         </section>
       )}
+      {/* Zoned City Buildings management (LIV-19) */}
+      <SceneCityBuildingsPanel sceneId={sceneId} />
     </div>
   )
 }
