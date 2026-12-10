@@ -96,6 +96,12 @@ import {
   dismissReport, forViewer, isRoomAsset, listOpenReports, releaseToUsers, reportModel, shareModel, ShareError, takeDownModel,
   unshareModel, usedByOthers,
 } from '../library/sharing.js'
+import {
+  createMarketplaceAssetCheckout,
+  getPurchasedAssetIds,
+  listBuyerMarketplacePurchases,
+  MarketplaceError,
+} from '../library/marketplace.js'
 
 /** Whether a model is public and what license it's under change only through sharing (LIV-20). */
 const USE_SHARE = { error: 'use_share', message: 'Share or unshare the model to change who can use it and its license' }
@@ -238,7 +244,13 @@ export default async function assetRoutes(app: FastifyInstance) {
       .offset(offset)
       // Your own models newest first (a just-uploaded one is on the first page); browsing keeps the catalog's order
       .orderBy(...(query.mine ? [desc(assetLibraryItems.createdAt), desc(assetLibraryItems.id)] : [assetLibraryItems.createdAt]))
-    const items = rows.map((r) => ({ ...forViewer(r.a, caller?.id ?? null), pack: r.pack?.id ? r.pack : null }))
+    const purchasedIds = caller ? await getPurchasedAssetIds(caller.id, rows.map((r) => r.a.id)) : new Set<string>()
+    const items = rows.map((r) => {
+      const viewed = forViewer(r.a, caller?.id ?? null)
+      const purchased = purchasedIds.has(r.a.id)
+      const canUse = !r.a.priceCents || r.a.priceCents <= 0 || viewed.mine || purchased
+      return { ...viewed, purchased, canUse, pack: r.pack?.id ? r.pack : null }
+    })
 
     const [countResult] = await db
       .select({ count: sql<number>`count(*)` })
@@ -287,7 +299,10 @@ export default async function assetRoutes(app: FastifyInstance) {
           .from(catalogPacks)
           .where(eq(catalogPacks.id, asset.packId)))[0] ?? null
       : null
-    return reply.send({ asset: { ...forViewer(asset, caller?.id ?? null), pack } })
+    const viewed = forViewer(asset, caller?.id ?? null)
+    const purchased = caller ? (await getPurchasedAssetIds(caller.id, [asset.id])).has(asset.id) : false
+    const canUse = !asset.priceCents || asset.priceCents <= 0 || viewed.mine || purchased
+    return reply.send({ asset: { ...viewed, purchased, canUse, pack } })
   })
 
   // ── Upload New Asset ──────────────────────────────────────────────────
@@ -511,6 +526,31 @@ export default async function assetRoutes(app: FastifyInstance) {
 
     return reply.send({ categories })
   })
+
+  // ── Marketplace Purchases & Card Checkout (LIV-21 + LIV-31) ──────────
+  app.get(
+    '/api/assets/purchases',
+    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      return reply.send({ purchases: await listBuyerMarketplacePurchases(request.user.id) })
+    },
+  )
+
+  app.post(
+    '/api/assets/:id/checkout',
+    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      try {
+        return reply.status(201).send(await createMarketplaceAssetCheckout(id, request.user.id))
+      } catch (err) {
+        if (err instanceof MarketplaceError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+    },
+  )
 
   // ── Sharing (LIV-20) ──────────────────────────────────────────────────
   app.post('/api/assets/:id/share', { preHandler: [authenticate] }, async (request, reply) => {

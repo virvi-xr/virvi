@@ -43,16 +43,39 @@ export function ShareDialog({ asset, onShared, onClose }: { asset: any; onShared
   const api = useApi()
   const [license, setLicense] = useState(shareLicense(asset.license)?.id ?? 'cc-by-4.0')
   const [credit, setCredit] = useState(asset.author ?? '')
+  const [priceUsd, setPriceUsd] = useState(
+    typeof asset.priceCents === 'number' && asset.priceCents > 0 ? (asset.priceCents / 100).toFixed(2) : '',
+  )
   const [rights, setRights] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const parsedPriceCents = (() => {
+    const trimmed = priceUsd.trim()
+    if (!trimmed) return { ok: true as const, cents: null as number | null }
+    const num = Number(trimmed)
+    if (!Number.isFinite(num) || num < 0) return { ok: false as const, cents: null }
+    if (num === 0) return { ok: true as const, cents: null as number | null }
+    const cents = Math.round(num * 100)
+    if (cents < 100 || cents > 1_000_000) return { ok: false as const, cents: null }
+    return { ok: true as const, cents }
+  })()
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!parsedPriceCents.ok) {
+      setError(t('marketplace.priceInvalid'))
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const { asset: updated } = await api.shareAsset(asset.id, { license, rightsConfirmed: rights, credit: credit.trim() || undefined })
+      const { asset: updated } = await api.shareAsset(asset.id, {
+        license,
+        rightsConfirmed: rights,
+        credit: credit.trim() || undefined,
+        priceCents: parsedPriceCents.cents,
+      })
       onShared(updated)
     } catch (err) {
       setError(shareErrorMessage(err))
@@ -89,6 +112,25 @@ export function ShareDialog({ asset, onShared, onClose }: { asset: any; onShared
           <label htmlFor="share-credit" className="mb-1 block text-sm text-gray-400">{t('shareDialog.creditAs')}</label>
           <input id="share-credit" type="text" value={credit} maxLength={CREDIT_MAX} onChange={(e) => setCredit(e.target.value)}
             placeholder={t('shareDialog.creditPlaceholder')} className={fieldClass} />
+        </div>
+        <div>
+          <label htmlFor="share-price" className="mb-1 block text-sm text-gray-400">{t('marketplace.priceLabel')}</label>
+          <input
+            id="share-price"
+            type="number"
+            min="0"
+            max="10000"
+            step="0.01"
+            value={priceUsd}
+            onChange={(e) => setPriceUsd(e.target.value)}
+            placeholder={t('marketplace.pricePlaceholder')}
+            className={fieldClass}
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            {parsedPriceCents.ok && parsedPriceCents.cents
+              ? t('marketplace.priceNetPreview', { net: `$${((parsedPriceCents.cents * 0.9) / 100).toFixed(2)}` })
+              : t('marketplace.priceHint')}
+          </p>
         </div>
         <label className="flex cursor-pointer items-start gap-3 text-sm">
           <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} className="mt-1" />

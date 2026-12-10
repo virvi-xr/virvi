@@ -351,6 +351,9 @@ export async function handleWebhookEvent(event: any): Promise<void> {
   // Split contract deployments (src/contracts/payments.ts): sessions tagged metadata kind 'contract_split'
   const { handleContractSplitSession } = await import('../contracts/payments.js')
   if (await handleContractSplitSession(event)) return
+  // Asset Marketplace purchases (src/library/marketplace.ts): sessions tagged metadata kind 'marketplace_asset'
+  const { handleMarketplaceCheckoutSession } = await import('../library/marketplace.js')
+  if (await handleMarketplaceCheckoutSession(event)) return
 
   switch (event.type) {
     case 'checkout.session.completed': {

@@ -1531,11 +1531,19 @@ function useRealApi() {
       dimensions?: { width: number; height: number; depth: number }
       author?: string
     }) => apiFetch<{ asset: any }>('/api/assets', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
-    // Sharing (LIV-20): public and its license change only here
-    shareAsset: (id: string, data: { license: string; rightsConfirmed: boolean; credit?: string }) =>
+    // Sharing & Marketplace pricing (LIV-20 + LIV-21): public, license, and optional price change only here
+    shareAsset: (id: string, data: { license: string; rightsConfirmed: boolean; credit?: string; priceCents?: number | null }) =>
       apiFetch<{ asset: any }>(`/api/assets/${id}/share`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     unshareAsset: (id: string) =>
       apiFetch<{ asset: any }>(`/api/assets/${id}/unshare`, { method: 'POST', userAction: true }),
+    checkoutMarketplaceAsset: (id: string) =>
+      apiFetch<{ purchaseId: string; url: string; priceCents: number; currency: string }>(`/api/assets/${encodeURIComponent(id)}/checkout`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    getMarketplacePurchases: () =>
+      apiFetch<{ purchases: Array<{ id: string; assetItemId: string; priceCents: number; currency: string; receiptNumber: string | null; purchasedAt: string | null; asset: any }> }>('/api/assets/purchases'),
     reportAsset: (id: string, data: { reason: string; details?: string }) =>
       apiFetch<{ reported: boolean }>(`/api/assets/${id}/report`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     getAdminAssetReports: () => apiFetch<{ reports: AdminAssetReport[] }>('/api/admin/asset-reports'),

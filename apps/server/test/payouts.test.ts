@@ -2,14 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { creatorLedgerEntries, creatorPayoutAccounts, creatorPayouts, users } from '../src/db/schema.js'
+import { assetLibraryItems, assetPurchases, creatorLedgerEntries, creatorPayoutAccounts, creatorPayouts, users } from '../src/db/schema.js'
 import { handleWebhookEvent, setStripe } from '../src/integrations/stripe.js'
 import {
   computeRevenueSplit,
   recordCreatorEarning,
 } from '../src/payouts/service.js'
 import { resetDb } from './helpers/db.js'
-import { createUser, testApp, tokenFor } from './helpers/factories.js'
+import { createScene, createUser, testApp, tokenFor } from './helpers/factories.js'
 
 describe('Unified Creator Payouts, Ledger & Stripe Connect (LIV-31)', () => {
   let app: FastifyInstance
@@ -336,5 +336,137 @@ describe('Unified Creator Payouts, Ledger & Stripe Connect (LIV-31)', () => {
     expect(dbPayouts).toHaveLength(2)
     expect(dbAccts).toHaveLength(1)
     expect(dbLedger.length).toBeGreaterThanOrEqual(5)
+  })
+
+  it('completes paid Asset Marketplace checkout, scene-library gating, and 90/10 creator payout ledger credit (LIV-21 + LIV-31)', async () => {
+    const sellerRow = await createUser({ email: 'seller@virvi.test', displayName: '3D Maker' })
+    const buyerRow = await createUser({ email: 'buyer@virvi.test', displayName: 'Scene Builder' })
+    const sellerToken = tokenFor(sellerRow)
+    const buyerToken = tokenFor(buyerRow)
+    const { scene: buyerScene } = await createScene(buyerRow, 'Buyer Plaza')
+
+    const [asset] = await db
+      .insert(assetLibraryItems)
+      .values({
+        name: 'Neon Cyber Bar',
+        category: 'furniture',
+        storageKey: 'assets/neon-bar.glb',
+        cdnUrl: 'https://cdn.virvi.test/neon-bar.glb',
+        uploadedBy: sellerRow.id,
+        status: 'ready',
+        isPublic: false,
+      })
+      .returning()
+
+    // 1. Seller shares asset priced at $15.00 (1500 cents)
+    const shareRes = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/share`,
+      headers: { authorization: `Bearer ${sellerToken}` },
+      payload: { license: 'cc-by-4.0', rightsConfirmed: true, credit: '3D Maker', priceCents: 1500 },
+    })
+    expect(shareRes.statusCode).toBe(200)
+    expect(shareRes.json().asset.priceCents).toBe(1500)
+
+    // 2. Unpurchased buyer cannot add paid asset to a scene (402 payment_required)
+    const gatedRes = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${buyerScene.id}/library`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+      payload: { assetItemId: asset.id },
+    })
+    expect(gatedRes.statusCode).toBe(402)
+    expect(gatedRes.json().error).toBe('payment_required')
+
+    // Seller cannot buy own asset (409 own_asset)
+    const ownBuy = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/checkout`,
+      headers: { authorization: `Bearer ${sellerToken}` },
+      payload: {},
+    })
+    expect(ownBuy.statusCode).toBe(409)
+    expect(ownBuy.json().error).toBe('own_asset')
+
+    // 3. Buyer starts Stripe Checkout
+    let capturedCheckoutArgs: any = null
+    setStripe({
+      checkout: {
+        sessions: {
+          create: async (args: any) => {
+            capturedCheckoutArgs = args
+            return { id: 'cs_market_1', url: 'https://checkout.stripe.com/pay/cs_market_1' }
+          },
+        },
+      },
+    })
+
+    const checkoutRes = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/checkout`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+      payload: {},
+    })
+    expect(checkoutRes.statusCode).toBe(201)
+    expect(checkoutRes.json().url).toBe('https://checkout.stripe.com/pay/cs_market_1')
+    expect(capturedCheckoutArgs.metadata.kind).toBe('marketplace_asset')
+    const purchaseId = checkoutRes.json().purchaseId
+
+    // 4. Stripe webhook fulfills purchase & credits seller ledger (idempotent on duplicate delivery)
+    const evt = {
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_market_1',
+          payment_status: 'paid',
+          payment_intent: 'pi_market_1',
+          metadata: capturedCheckoutArgs.metadata,
+        },
+      },
+    }
+    await handleWebhookEvent(evt)
+    await handleWebhookEvent(evt) // replay must not double-credit!
+
+    // Buyer now sees purchased=true, canUse=true, purchase receipt, and can add to scene
+    const detailAfter = await app.inject({
+      method: 'GET',
+      url: `/api/assets/${asset.id}`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(detailAfter.statusCode).toBe(200)
+    expect(detailAfter.json().asset.purchased).toBe(true)
+    expect(detailAfter.json().asset.canUse).toBe(true)
+
+    const purchasesRes = await app.inject({
+      method: 'GET',
+      url: '/api/assets/purchases',
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(purchasesRes.statusCode).toBe(200)
+    expect(purchasesRes.json().purchases).toHaveLength(1)
+    expect(purchasesRes.json().purchases[0].receiptNumber).toMatch(/^VRV-\d{4}-[0-9A-F]{8}$/)
+
+    const allowedAdd = await app.inject({
+      method: 'POST',
+      url: `/api/scenes/${buyerScene.id}/library`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+      payload: { assetItemId: asset.id },
+    })
+    expect(allowedAdd.statusCode).toBe(201)
+
+    // Seller payout summary reflects exact 90/10 split ($13.50 net / $1.50 fee)
+    const sellerSummary = await app.inject({
+      method: 'GET',
+      url: '/api/payouts/summary',
+      headers: { authorization: `Bearer ${sellerToken}` },
+    })
+    expect(sellerSummary.statusCode).toBe(200)
+    expect(sellerSummary.json().balance.availableCents).toBe(1350)
+    expect(sellerSummary.json().balance.lifetimeGrossCents).toBe(1500)
+    expect(sellerSummary.json().balance.lifetimePlatformFeeCents).toBe(150)
+
+    const [pRow] = await db.select().from(assetPurchases).where(eq(assetPurchases.id, purchaseId))
+    expect(pRow.status).toBe('completed')
+    expect(pRow.receiptNumber).toBe(sellerSummary.json().ledger[0].receiptNumber)
   })
 })

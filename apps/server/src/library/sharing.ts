@@ -7,6 +7,7 @@ import { isUuid } from '../auth/scene-from.js'
 import { sendEmail } from '../services/email.js'
 import { withoutUploadCode } from './model-uploads.js'
 import { logModeration, noticeTakedown } from './moderation-log.js'
+import { parseMarketplacePriceCents } from './marketplace.js'
 
 /**
  * Sharing 3D models with other Virvi users (LIV-20). The owner shares a model under a license from SHARE_LICENSES, having
@@ -50,11 +51,11 @@ async function ownModel(assetId: string, userId: string): Promise<Asset> {
   return asset
 }
 
-/** Share the owner's model (or change the license or credit it's shared with). */
+/** Share the owner's model (or change the license, price, or credit it's shared with). */
 export async function shareModel(
   assetId: string,
   user: { id: string; displayName: string | null },
-  body: { license?: unknown; rightsConfirmed?: unknown; credit?: unknown },
+  body: { license?: unknown; rightsConfirmed?: unknown; credit?: unknown; priceCents?: unknown },
 ): Promise<Asset> {
   const asset = await ownModel(assetId, user.id)
   if (asset.takenDownAt) throw new ShareError(409, 'taken_down', 'Virvi took this model down, so it can’t be shared again. If you think that’s a mistake, choose Appeal on the model.')
@@ -67,9 +68,21 @@ export async function shareModel(
   if (typeof body.credit === 'string' && /[\x00-\x1f\x7f]/.test(body.credit)) throw new ShareError(400, 'bad_credit', 'credit cannot contain control characters')
   const credit = (typeof body.credit === 'string' ? body.credit.trim() : '') || asset.author?.trim() || user.displayName?.trim() || null
   if (credit && credit.length > CREDIT_MAX) throw new ShareError(400, 'bad_credit', `Keep the credit to ${CREDIT_MAX} characters`)
+  let nextPriceCents: number | null | undefined = undefined
+  if (body.priceCents !== undefined) {
+    const parsedPrice = parseMarketplacePriceCents(body.priceCents)
+    if (!parsedPrice.ok) throw new ShareError(400, 'bad_price', parsedPrice.error)
+    nextPriceCents = parsedPrice.value
+  }
   const [updated] = await db
     .update(assetLibraryItems)
-    .set({ isPublic: true, license: license.id, author: credit, sharedAt: new Date() })
+    .set({
+      isPublic: true,
+      license: license.id,
+      author: credit,
+      sharedAt: new Date(),
+      ...(nextPriceCents !== undefined ? { priceCents: nextPriceCents } : {}),
+    })
     .where(and(eq(assetLibraryItems.id, assetId), eq(assetLibraryItems.uploadedBy, user.id)))
     .returning()
   return updated

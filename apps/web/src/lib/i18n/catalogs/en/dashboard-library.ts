@@ -358,6 +358,18 @@ export const DASHBOARD_LIBRARY_EN_MESSAGES = {
   'aiMedia.editApplying': 'Processing…',
   'aiMedia.editSavedNotice': 'Edited copy saved to your Media Library.',
   'aiMedia.editErr': 'Could not process image edit.',
+
+  // Paid Asset Marketplace (LIV-21 + LIV-31)
+  'marketplace.priceLabel': 'Marketplace price in USD (optional — leave blank for free)',
+  'marketplace.pricePlaceholder': '0.00 (Free)',
+  'marketplace.priceHint': 'Creators keep 90% of every sale (settled in Settings → Billing & Payouts). Minimum $1.00 for paid listings.',
+  'marketplace.priceNetPreview': 'You earn {net} per sale (90% split).',
+  'marketplace.priceInvalid': 'Enter a valid USD price of at least $1.00 (up to $10,000), or leave blank for free.',
+  'marketplace.buyBtn': 'Buy for {price}',
+  'marketplace.buying': 'Redirecting to checkout…',
+  'marketplace.ownedBadge': 'Purchased',
+  'marketplace.purchasedNotice': 'Purchase complete! This 3D asset is now unlocked for all your scenes.',
+  'marketplace.checkoutErr': 'Could not start checkout: {message}',
 } as const
 
 export type DashboardLibraryMessageKey = keyof typeof DASHBOARD_LIBRARY_EN_MESSAGES

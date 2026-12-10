@@ -278,6 +278,11 @@ export function CatalogView({
                 return (
                   <article key={asset.id} className="corner-notch flex flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-900 transition-colors hover:border-gray-700">
                     <Link href={href} className="relative flex h-44 w-full items-center justify-center bg-gray-800/60">
+                      {typeof asset.priceCents === 'number' && asset.priceCents > 0 && (
+                        <span className={`absolute right-2 top-2 z-10 rounded-full px-2 py-0.5 text-[11px] font-semibold ${asset.purchased || asset.mine ? 'bg-emerald-900/90 text-emerald-200' : 'bg-gray-950/90 text-emerald-300 border border-emerald-500/40'}`}>
+                          {asset.purchased ? t('marketplace.ownedBadge') : `$${(asset.priceCents / 100).toFixed(2)}`}
+                        </span>
+                      )}
                       {asset.thumbnailUrl ? (
                         <img src={asset.thumbnailUrl} alt={asset.name} className="h-full w-full object-cover" loading="lazy" />
                       ) : (

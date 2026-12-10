@@ -947,6 +947,8 @@ const CASES: Case[] = [
   { route: 'POST /api/admin/payouts/:payoutId/cancel', url: () => `/api/admin/payouts/${AD_ID}/cancel`, body: () => ({ reason: 'pwned' }) },
   { route: 'POST /api/admin/payouts/accounts/:userId/hold', url: (f) => `/api/admin/payouts/accounts/${f.b.id}/hold`, body: () => ({ hold: true, reason: 'pwned' }) },
   { route: 'POST /api/admin/payouts/ledger/:entryId/reverse', url: () => `/api/admin/payouts/ledger/${AD_ID}/reverse`, body: () => ({ kind: 'refund', reason: 'pwned' }) },
+  // Paid Asset Marketplace (LIV-21): A cannot start checkout on B's private asset (404)
+  { route: 'POST /api/assets/:id/checkout', url: (f) => `/api/assets/${f.asset.id}/checkout`, body: () => ({}) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.

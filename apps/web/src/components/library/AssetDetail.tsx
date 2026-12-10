@@ -62,6 +62,8 @@ export function AssetDetail({
   const [copied, setCopied] = useState(false)
   const [dialog, setDialog] = useState<'share' | 'report' | null>(null)
   const [unsharing, setUnsharing] = useState(false)
+  const [buying, setBuying] = useState(false)
+  const [purchasedBanner, setPurchasedBanner] = useState(false)
   const [viewMode, setViewMode] = useState<'thumbnail' | '3d'>('thumbnail')
 
   const [editName, setEditName] = useState('')
@@ -71,6 +73,9 @@ export function AssetDetail({
 
   useEffect(() => {
     setViewMode('thumbnail')
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('purchased') === '1') {
+      setPurchasedBanner(true)
+    }
   }, [assetId])
 
   useEffect(() => {
@@ -131,6 +136,18 @@ export function AssetDetail({
     }
   }
 
+  const handleBuy = async () => {
+    setBuying(true)
+    setError(null)
+    try {
+      const res = await api.checkoutMarketplaceAsset(assetId)
+      window.location.assign(res.url)
+    } catch (err: any) {
+      setError(t('marketplace.checkoutErr', { message: err.message || t('library.unknownError') }))
+      setBuying(false)
+    }
+  }
+
   const copyUrl = () => {
     if (asset?.cdnUrl) {
       navigator.clipboard.writeText(asset.cdnUrl).catch(() => {})
@@ -154,7 +171,25 @@ export function AssetDetail({
         subtitle={asset.description || undefined}
         actions={!editing && (
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {onToggleSave && !asset.mine && (
+            {typeof asset.priceCents === 'number' && asset.priceCents > 0 && (
+              <Badge tone={asset.purchased || asset.mine ? 'success' : 'info'}>
+                {asset.purchased
+                  ? t('marketplace.ownedBadge')
+                  : `$${(asset.priceCents / 100).toFixed(2)}`}
+              </Badge>
+            )}
+            {typeof asset.priceCents === 'number' && asset.priceCents > 0 && asset.canUse === false && !asset.mine ? (
+              <button
+                type="button"
+                onClick={handleBuy}
+                disabled={buying}
+                className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {buying
+                  ? t('marketplace.buying')
+                  : t('marketplace.buyBtn', { price: `$${(asset.priceCents / 100).toFixed(2)}` })}
+              </button>
+            ) : onToggleSave && !asset.mine ? (
               <button
                 type="button"
                 onClick={() => onToggleSave(asset.id)}
@@ -162,7 +197,7 @@ export function AssetDetail({
               >
                 {saved ? t('assetDetail.savedInLibrary') : t('assetDetail.saveToLibrary')}
               </button>
-            )}
+            ) : null}
             {canManage(asset) ? (
               <>
                 <button type="button" onClick={startEditing} className="rounded-md bg-gray-800 px-3 py-1.5 text-xs hover:bg-gray-700">{t('assetDetail.edit')}</button>
@@ -190,6 +225,11 @@ export function AssetDetail({
       />
       {dialog === 'share' && <ShareDialog asset={asset} onClose={() => setDialog(null)} onShared={(a) => { setAsset(a); setDialog(null) }} />}
       {dialog === 'report' && <ReportDialog asset={asset} onClose={() => setDialog(null)} />}
+      {purchasedBanner && (
+        <p className="mb-4 rounded-md border border-emerald-700/60 bg-emerald-950/40 px-4 py-2.5 text-sm text-emerald-200" role="status">
+          {t('marketplace.purchasedNotice')}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-2.5 lg:col-span-1">

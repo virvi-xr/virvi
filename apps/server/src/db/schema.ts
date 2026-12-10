@@ -5433,3 +5433,34 @@ export const creatorPayouts = pgTable('creator_payouts', {
   userCreatedIdx: index('creator_payouts_user_created_idx').on(t.userId, t.createdAt),
   statusIdx: index('creator_payouts_status_idx').on(t.status, t.requestedAt),
 }))
+
+/**
+ * Asset Marketplace purchases & buyer licenses (LIV-21 + LIV-31).
+ * A completed purchase grants the buyer permanent access to use the paid 3D asset in their scenes
+ * and credits the seller's unified creator payouts ledger (90/10 split by default).
+ */
+export const assetPurchases = pgTable('asset_purchases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  assetItemId: uuid('asset_item_id').notNull().references(() => assetLibraryItems.id, { onDelete: 'cascade' }),
+  buyerId: uuid('buyer_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  sellerId: uuid('seller_id').references(() => users.id, { onDelete: 'set null' }),
+  priceCents: integer('price_cents').notNull(),
+  platformFeeBps: integer('platform_fee_bps').notNull().default(1000),
+  platformFeeCents: integer('platform_fee_cents').notNull().default(0),
+  sellerNetCents: integer('seller_net_cents').notNull().default(0),
+  currency: text('currency').notNull().default('usd'),
+  stripeSessionId: text('stripe_session_id').unique(),
+  stripePaymentIntentId: text('stripe_payment_intent_id').unique(),
+  status: text('status').$type<'pending' | 'completed' | 'refunded'>().notNull().default('pending'),
+  receiptNumber: text('receipt_number').unique(),
+  ledgerEntryId: uuid('ledger_entry_id').references(() => creatorLedgerEntries.id, { onDelete: 'set null' }),
+  purchasedAt: timestamp('purchased_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  completedBuyerAssetUq: uniqueIndex('asset_purchases_completed_buyer_asset_uq')
+    .on(t.assetItemId, t.buyerId)
+    .where(sql`${t.status} = 'completed'`),
+  buyerCreatedIdx: index('asset_purchases_buyer_created_idx').on(t.buyerId, t.createdAt),
+  sellerCreatedIdx: index('asset_purchases_seller_created_idx').on(t.sellerId, t.createdAt),
+}))

@@ -360,4 +360,16 @@ export const DASHBOARD_LIBRARY_ES_MESSAGES = {
   'aiMedia.editApplying': 'Procesando…',
   'aiMedia.editSavedNotice': 'Copia editada guardada en tu Biblioteca de medios.',
   'aiMedia.editErr': 'No se pudo procesar la edición de la imagen.',
+
+  // Paid Asset Marketplace (LIV-21 + LIV-31)
+  'marketplace.priceLabel': 'Precio en el mercado en USD (opcional — déjalo vacío para gratis)',
+  'marketplace.pricePlaceholder': '0.00 (Gratis)',
+  'marketplace.priceHint': 'Conservas el 90% de cada venta (se acredita en Configuración → Facturación y pagos). Mínimo $1.00 USD para artículos de pago.',
+  'marketplace.priceNetPreview': 'Ganas {net} por venta (reparto 90%).',
+  'marketplace.priceInvalid': 'Ingresa un precio válido en USD de al menos $1.00 (hasta $10,000) o déjalo vacío para gratis.',
+  'marketplace.buyBtn': 'Comprar por {price}',
+  'marketplace.buying': 'Redirigiendo al pago…',
+  'marketplace.ownedBadge': 'Comprado',
+  'marketplace.purchasedNotice': '¡Compra completada! Este modelo 3D ya está desbloqueado para todas tus escenas.',
+  'marketplace.checkoutErr': 'No se pudo iniciar el pago: {message}',
 } as const satisfies Record<DashboardLibraryMessageKey, string>
