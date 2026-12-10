@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { AD_SHAPES, VideoSourceType } from '@virvixr/shared'
 import type { AdShape, AdminAd, AdminAdSpace } from '@virvixr/shared'
 import { db } from '../db/connection.js'
-import { ads, adCreatives, adPlacements, mediaAssets, sceneElements, scenePresets, scenes } from '../db/schema.js'
+import { ads, adCampaigns, adCreatives, adPlacements, mediaAssets, sceneElements, scenePresets, scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { requireAdmin } from '../auth/admin.js'
 import { adReport } from '../ads/report.js'
@@ -82,8 +82,13 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
 
   app.get<{ Querystring: { review?: string } }>('/api/admin/ads', async (request, reply) => {
     const pending = request.query.review === 'pending'
-    const rows = await db.select().from(ads).where(pending ? eq(ads.reviewStatus, 'pending') : undefined).orderBy(asc(ads.createdAt))
-    return reply.send({ ads: await toAdminAds(rows) })
+    const [rows, unpaidCampaigns] = await Promise.all([
+      db.select().from(ads).where(pending ? eq(ads.reviewStatus, 'pending') : undefined).orderBy(asc(ads.createdAt)),
+      db.select({ adId: adCampaigns.adId }).from(adCampaigns).where(eq(adCampaigns.status, 'pending_payment')),
+    ])
+    const unpaidAdIds = new Set(unpaidCampaigns.map((c) => c.adId))
+    const visible = rows.filter((r) => !unpaidAdIds.has(r.id))
+    return reply.send({ ads: await toAdminAds(visible) })
   })
 
   app.get('/api/admin/ads/pricing', async (_request, reply) => {
@@ -246,6 +251,7 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
       by,
     )
     if (result === 'not_found') return reply.status(404).send({ error: 'Ad not found' })
+    if (result === 'unpaid_campaign') return reply.status(409).send({ error: 'campaign_unpaid' })
     if (result === 'no_creatives') return reply.status(400).send({ error: 'ad_has_no_creatives' })
     if (result === 'bad_reason') return reply.status(400).send({ error: 'reason_required' })
     return reply.send({ ad: await loadAd(request.params.id) })

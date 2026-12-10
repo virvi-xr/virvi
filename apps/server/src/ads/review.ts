@@ -14,7 +14,7 @@ export async function recordReview(
   adId: string,
   d: ReviewDecision,
   by: AdReviewer,
-): Promise<'ok' | 'not_found' | 'no_creatives' | 'bad_reason'> {
+): Promise<'ok' | 'not_found' | 'no_creatives' | 'bad_reason' | 'unpaid_campaign'> {
   const reason = d.decision === 'rejected' ? d.reason.trim() : null
   if (d.decision === 'rejected' && (!reason || reason.length > MAX_REASON_LENGTH)) return 'bad_reason'
 
@@ -22,6 +22,12 @@ export async function recordReview(
     const [ad] = await tx.select({ id: ads.id }).from(ads).where(eq(ads.id, adId)).for('update')
     if (!ad) return 'not_found' as const
     if (d.decision === 'approved') {
+      const [unpaid] = await tx
+        .select({ id: adCampaigns.id })
+        .from(adCampaigns)
+        .where(and(eq(adCampaigns.adId, adId), eq(adCampaigns.status, 'pending_payment')))
+        .limit(1)
+      if (unpaid) return 'unpaid_campaign' as const
       const [c] = await tx.select({ id: adCreatives.id }).from(adCreatives).where(eq(adCreatives.adId, adId)).limit(1)
       if (!c) return 'no_creatives' as const
     }

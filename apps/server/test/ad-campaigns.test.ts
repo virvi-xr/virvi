@@ -101,10 +101,29 @@ describe('Self-serve Ad Campaign Buying (LIV-25 Step 3)', () => {
     const placements = await db.select().from(adPlacements).where(eq(adPlacements.adId, checkout.adId))
     expect(placements.map((p) => p.elementId)).toEqual([space.id])
 
-    // Before payment: campaign is pending_payment and ad is paused
+    // Before payment: campaign is pending_payment, ad is paused, hidden from admin review queue, and cannot be approved yet
     const [beforeAd] = await db.select().from(ads).where(eq(ads.id, checkout.adId))
     expect(beforeAd.status).toBe('paused')
     expect(beforeAd.reviewStatus).toBe('pending')
+
+    const admin = await createUser({ role: 'admin' })
+    const adminToken = await tokenFor(admin)
+    const unpaidQueue = await app.inject({
+      method: 'GET',
+      url: '/api/admin/ads?review=pending',
+      headers: { authorization: `Bearer ${adminToken}` },
+    })
+    expect(unpaidQueue.statusCode).toBe(200)
+    expect(unpaidQueue.json().ads.map((a: any) => a.id)).not.toContain(checkout.adId)
+
+    const unpaidApprove = await app.inject({
+      method: 'POST',
+      url: `/api/admin/ads/${checkout.adId}/review`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { decision: 'approved', audience: 'family' },
+    })
+    expect(unpaidApprove.statusCode).toBe(409)
+    expect(unpaidApprove.json().error).toBe('campaign_unpaid')
 
     // Complete Stripe Checkout webhook (and replay twice to verify idempotency)
     const event = {
@@ -131,8 +150,16 @@ describe('Self-serve Ad Campaign Buying (LIV-25 Step 3)', () => {
     expect(paidCampaign.paidAt).not.toBeNull()
     expect(paidCampaign.stripePaymentIntentId).toBe('pi_ad_test_1')
 
+    // Paid campaign now appears in admin review queue
+    const paidQueue = await app.inject({
+      method: 'GET',
+      url: '/api/admin/ads?review=pending',
+      headers: { authorization: `Bearer ${adminToken}` },
+    })
+    expect(paidQueue.statusCode).toBe(200)
+    expect(paidQueue.json().ads.map((a: any) => a.id)).toContain(checkout.adId)
+
     // Admin approves the ad in the Step 2 review queue -> campaign becomes active
-    const admin = await createUser({ role: 'admin' })
     const reviewRes = await recordReview(checkout.adId, { decision: 'approved', audience: 'family' }, { kind: 'human', userId: admin.id })
     expect(reviewRes).toBe('ok')
 
