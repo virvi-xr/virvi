@@ -69,7 +69,7 @@ describe('classifyGift (LIV-160)', () => {
       mint: { minter: me1, timestamp: '1700000000', searchPrimarySalePrice: '0', searchIsStoreMinter: false },
     })).toBeNull()
 
-    // Store mint / paid primary sale
+    // Store mint / paid primary sale / MarketplaceV5 / boughtInSale
     expect(classifyGift({
       ownWallets: own,
       mint: { minter: friend, timestamp: '1700000000', searchPrimarySalePrice: '1000000000000000000', searchIsStoreMinter: false },
@@ -78,6 +78,15 @@ describe('classifyGift (LIV-160)', () => {
       ownWallets: own,
       mint: { minter: friend, timestamp: '1700000000', searchPrimarySalePrice: '0', searchIsStoreMinter: true },
     })).toBeNull()
+    expect(classifyGift({
+      ownWallets: own,
+      mint: { minter: '0xe38ef22abe871513555cba89adfe45ab4f548ada', timestamp: '1700000000', searchPrimarySalePrice: null, searchIsStoreMinter: false },
+    })).toBeNull()
+    expect(classifyGift({
+      ownWallets: own,
+      mint: { minter: friend, timestamp: '1700000000', searchPrimarySalePrice: null, searchIsStoreMinter: false },
+      boughtInSale: true,
+    })).toBeNull()
   })
 })
 
@@ -85,8 +94,10 @@ describe('collection', () => {
   let app: Awaited<ReturnType<typeof testApp>>
   const marketplaceCalls: string[] = []
   let subgraphCalls = 0
+  let lastSubgraphQuery = ''
   let profileCalls = 0
   let pages: Record<string, unknown[]> = {}
+  let salesByBuyer: Record<string, unknown[]> = {}
   let failing = new Set<string>()
   let subgraphByOwner: Record<string, { nfts?: unknown[]; mints?: unknown[] }> = {}
   let subgraphDown = false
@@ -97,8 +108,10 @@ describe('collection', () => {
     await resetDb()
     marketplaceCalls.length = 0
     subgraphCalls = 0
+    lastSubgraphQuery = ''
     profileCalls = 0
     pages = {}
+    salesByBuyer = {}
     failing = new Set()
     subgraphByOwner = {}
     subgraphDown = false
@@ -111,6 +124,7 @@ describe('collection', () => {
         subgraphCalls++
         if (subgraphDown) return new Response('down', { status: 503 })
         const body = JSON.parse(String(init?.body ?? '{}'))
+        lastSubgraphQuery = String(body.query ?? '')
         const owner = String(body.variables?.owner ?? '').toLowerCase()
         const data = subgraphByOwner[owner] ?? { nfts: [], mints: [] }
         return new Response(JSON.stringify({ data: { nfts: data.nfts ?? [], mints: data.mints ?? [] } }))
@@ -128,6 +142,10 @@ describe('collection', () => {
         return new Response(JSON.stringify(out))
       }
       const url = new URL(urlStr)
+      if (url.pathname.endsWith('/v1/sales')) {
+        const buyer = (url.searchParams.get('buyer') ?? '').toLowerCase()
+        return new Response(JSON.stringify({ data: salesByBuyer[buyer] ?? [], total: (salesByBuyer[buyer] ?? []).length }))
+      }
       marketplaceCalls.push(url.search)
       const owner = url.searchParams.get('owner')!
       if (failing.has(owner)) return new Response('busy', { status: 503 })
@@ -225,11 +243,33 @@ describe('collection', () => {
     expect(byName['Bought Boots'].gift).toBeUndefined()
     expect(byName['Moved From Own Wallet'].gift).toBeUndefined()
     expect(body.giftsUnavailable).toBeUndefined()
+    expect(lastSubgraphQuery).not.toContain('transferredFrom')
     expect(profileCalls).toBe(1)
 
     // Repeat call uses profile + gift cache
     await get(user)
     expect(profileCalls).toBe(1)
+  })
+
+  it('excludes MarketplaceV5 / /v1/sales paid primary purchases from gift attribution', async () => {
+    const w = randomWallet().toLowerCase()
+    const customMinter = randomWallet().toLowerCase()
+    const user = await createUser({ wallet: w })
+    pages[w] = [
+      nft(w, { tokenId: '20', name: 'MarketplaceV5 Emote' }),
+      nft(w, { tokenId: '21', name: 'Sales API Emote' }),
+    ]
+    subgraphByOwner[w] = {
+      mints: [
+        { minter: '0xe38ef22abe871513555cba89adfe45ab4f548ada', timestamp: '1796921585', searchPrimarySalePrice: null, searchIsStoreMinter: false, nft: { contractAddress: CONTRACT, tokenId: '20', soldAt: null } },
+        { minter: customMinter, timestamp: '1796921590', searchPrimarySalePrice: null, searchIsStoreMinter: false, nft: { contractAddress: CONTRACT, tokenId: '21', soldAt: null } },
+      ],
+    }
+    salesByBuyer[w] = [{ contractAddress: CONTRACT, tokenId: '21', buyer: w, type: 'mint', price: '39000000000000000000' }]
+
+    const body = (await get(user)).json()
+    expect(body.items.every((i: any) => i.gift === undefined)).toBe(true)
+    expect(body.giftsUnavailable).toBeUndefined()
   })
 
   it('degrades gracefully when subgraph or profiles API fails without breaking the page', async () => {
@@ -256,6 +296,7 @@ describe('collection', () => {
       }
       if (urlStr === DCL_PROFILES_API) return new Response('down', { status: 503 })
       const url = new URL(urlStr)
+      if (url.pathname.endsWith('/v1/sales')) return new Response(JSON.stringify({ data: [], total: 0 }))
       const owner = url.searchParams.get('owner')!
       return new Response(JSON.stringify({ data: pages[owner] ?? [] }))
     })

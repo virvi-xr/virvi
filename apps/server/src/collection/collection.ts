@@ -68,7 +68,14 @@ export interface SubgraphMintInfo {
   timestamp: string | null
   searchPrimarySalePrice: string | null
   searchIsStoreMinter?: boolean | null
+  soldAt?: string | null
 }
+
+/** Known Decentraland Polygon store/marketplace contracts that mint items on paid checkouts (including MarketplaceV5 / Credits). */
+export const DCL_MARKETPLACE_MINTERS: ReadonlySet<string> = new Set([
+  '0xe38ef22abe871513555cba89adfe45ab4f548ada', // Polygon MarketplaceV5 / OffChainMarketplace
+  '0x214ffc0f0103735728dc66b61a22e4f163e275ae', // Polygon CollectionStore
+])
 
 const FIRST = 100
 /** Items read per wallet: the first 2,000. */
@@ -89,7 +96,10 @@ const TOKEN = /^\d{1,90}$/
 
 let fetchImpl: typeof fetch = (...a) => fetch(...a)
 const cache = new Map<string, { at: number; items: CollectionItem[]; truncated: boolean }>()
-const giftCache = new Map<string, { at: number; transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo> }>()
+const giftCache = new Map<
+  string,
+  { at: number; transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo>; boughtTokens: Set<string> }
+>()
 const profileCache = new Map<string, { at: number; name: string | null }>()
 
 /** Tests serve the Marketplace, Subgraph and Profiles APIs themselves; null puts the real fetch back and clears caches. */
@@ -121,11 +131,14 @@ export function classifyGift(input: {
   ownWallets: ReadonlySet<string>
   transfer?: SubgraphTransferInfo | null
   mint?: SubgraphMintInfo | null
+  boughtInSale?: boolean
 }): { from: string; at: string | null; via: 'transfer' | 'mint' } | null {
-  const { ownWallets, transfer, mint } = input
+  const { ownWallets, transfer, mint, boughtInSale } = input
   const fromRaw = transfer?.transferredFrom?.toLowerCase() ?? null
   const transferredAtNum = transfer?.transferredAt && /^\d+$/.test(transfer.transferredAt) ? Number(transfer.transferredAt) : null
-  const soldAtNum = transfer?.soldAt && /^\d+$/.test(transfer.soldAt) ? Number(transfer.soldAt) : null
+  const transferSoldAt = transfer?.soldAt && /^\d+$/.test(transfer.soldAt) ? Number(transfer.soldAt) : null
+  const mintSoldAt = mint?.soldAt && /^\d+$/.test(mint.soldAt) ? Number(mint.soldAt) : null
+  const soldAtNum = transferSoldAt ?? mintSoldAt
 
   if (fromRaw && ADDRESS.test(fromRaw) && fromRaw !== ZERO_ADDRESS) {
     // Marketplace secondary sale: transferred at or before the recorded sale
@@ -139,11 +152,13 @@ export function classifyGift(input: {
     return { from: fromRaw, at: secToIso(transfer?.transferredAt), via: 'transfer' }
   }
 
-  // No post-mint transfer: check if someone else minted it directly to this wallet for free (not a store purchase)
+  // No post-mint transfer: check if someone else minted it directly to this wallet for free (not a store/marketplace purchase)
   const minter = mint?.minter?.toLowerCase() ?? null
   if (minter && ADDRESS.test(minter) && minter !== ZERO_ADDRESS) {
     if (ownWallets.has(minter)) return null
     if (mint?.searchIsStoreMinter) return null
+    if (DCL_MARKETPLACE_MINTERS.has(minter)) return null
+    if (boughtInSale) return null
     if (soldAtNum !== null) return null
     const priceRaw = mint?.searchPrimarySalePrice?.trim() ?? ''
     if (priceRaw && priceRaw !== '0') return null
@@ -214,18 +229,42 @@ async function walletItems(wallet: string): Promise<{ items: CollectionItem[]; t
   return entry
 }
 
-async function fetchWalletGiftHistory(wallet: string): Promise<{ transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo> } | null> {
-  const hit = giftCache.get(wallet)
-  if (hit && Date.now() - hit.at < CACHE_MS) return { transfers: hit.transfers, mints: hit.mints }
-
-  const query = `query WalletGiftHistory($owner: String!, $first: Int!) {
-    nfts(first: $first, where: { owner: $owner, transferredFrom_not: null }, orderBy: transferredAt, orderDirection: desc) {
-      contractAddress
-      tokenId
-      transferredFrom
-      transferredAt
-      soldAt
+async function fetchWalletBoughtTokens(wallet: string): Promise<Set<string>> {
+  const bought = new Set<string>()
+  const base = giveawayMarketplaceApi('polygon')
+  try {
+    const res = await fetchImpl(`${base}/v1/sales?buyer=${wallet}&network=MATIC&first=1000`, {
+      signal: AbortSignal.timeout(MARKETPLACE_TIMEOUT_MS),
+    })
+    if (!res.ok) return bought
+    const text = await readCapped(res, MAX_BYTES)
+    if (text === null) return bought
+    const body = JSON.parse(text) as { data?: unknown }
+    for (const row of Array.isArray(body?.data) ? body.data : []) {
+      const r = row as Record<string, unknown>
+      const contract = typeof r.contractAddress === 'string' ? r.contractAddress.toLowerCase() : ''
+      const tokenId = typeof r.tokenId === 'string' ? r.tokenId : ''
+      if (ADDRESS.test(contract) && TOKEN.test(tokenId)) {
+        bought.add(`${contract}-${tokenId}`)
+      }
     }
+  } catch {
+    // Best-effort secondary check; DCL_MARKETPLACE_MINTERS + soldAt still filter known paid mints
+  }
+  return bought
+}
+
+async function fetchWalletGiftHistory(
+  wallet: string,
+): Promise<{ transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo>; boughtTokens: Set<string> } | null> {
+  const hit = giftCache.get(wallet)
+  if (hit && Date.now() - hit.at < CACHE_MS) {
+    return { transfers: hit.transfers, mints: hit.mints, boughtTokens: hit.boughtTokens }
+  }
+
+  // Decentraland's collections-matic-mainnet schema does not expose `NFT.transferredFrom`;
+  // query `mints` with verified schema fields so direct free mints resolve cleanly without GraphQL errors.
+  const query = `query WalletGiftHistory($owner: String!, $first: Int!) {
     mints(first: $first, where: { beneficiary: $owner, searchIsStoreMinter: false }, orderBy: timestamp, orderDirection: desc) {
       minter
       timestamp
@@ -234,11 +273,13 @@ async function fetchWalletGiftHistory(wallet: string): Promise<{ transfers: Map<
       nft {
         contractAddress
         tokenId
+        soldAt
       }
     }
   }`
 
   let res: Response
+  const boughtPromise = fetchWalletBoughtTokens(wallet)
   try {
     res = await fetchImpl(DCL_COLLECTIONS_SUBGRAPH, {
       method: 'POST',
@@ -247,18 +288,29 @@ async function fetchWalletGiftHistory(wallet: string): Promise<{ transfers: Map<
       signal: AbortSignal.timeout(MARKETPLACE_TIMEOUT_MS),
     })
   } catch {
+    await boughtPromise.catch(() => {})
     return null
   }
-  if (!res.ok) return null
+  if (!res.ok) {
+    await boughtPromise.catch(() => {})
+    return null
+  }
   const text = await readCapped(res, MAX_BYTES)
-  if (text === null) return null
+  if (text === null) {
+    await boughtPromise.catch(() => {})
+    return null
+  }
 
   let data: { nfts?: unknown[]; mints?: unknown[] }
   try {
     const body = JSON.parse(text) as { data?: { nfts?: unknown[]; mints?: unknown[] }; errors?: unknown[] }
-    if (!body?.data || (Array.isArray(body.errors) && body.errors.length > 0)) return null
+    if (!body?.data || (Array.isArray(body.errors) && body.errors.length > 0)) {
+      await boughtPromise.catch(() => {})
+      return null
+    }
     data = body.data
   } catch {
+    await boughtPromise.catch(() => {})
     return null
   }
 
@@ -287,11 +339,13 @@ async function fetchWalletGiftHistory(wallet: string): Promise<{ transfers: Map<
       timestamp: typeof r.timestamp === 'string' ? r.timestamp : null,
       searchPrimarySalePrice: typeof r.searchPrimarySalePrice === 'string' ? r.searchPrimarySalePrice : null,
       searchIsStoreMinter: typeof r.searchIsStoreMinter === 'boolean' ? r.searchIsStoreMinter : null,
+      soldAt: typeof nft?.soldAt === 'string' ? nft.soldAt : null,
     })
   }
 
-  giftCache.set(wallet, { at: Date.now(), transfers, mints })
-  return { transfers, mints }
+  const boughtTokens = await boughtPromise
+  giftCache.set(wallet, { at: Date.now(), transfers, mints, boughtTokens })
+  return { transfers, mints, boughtTokens }
 }
 
 /** Resolves Decentraland profile names (claimed NAME or profile name) for a list of lower-case wallets. */
@@ -391,7 +445,10 @@ export async function collectionFor(userId: string): Promise<Collection> {
   if (maticWallets.length > 0) {
     const ownSet = new Set(wallets)
     const histories = await Promise.all(maticWallets.map(async (w) => ({ wallet: w, history: await fetchWalletGiftHistory(w) })))
-    const byWallet = new Map<string, { transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo> }>()
+    const byWallet = new Map<
+      string,
+      { transfers: Map<string, SubgraphTransferInfo>; mints: Map<string, SubgraphMintInfo>; boughtTokens: Set<string> }
+    >()
     for (const h of histories) {
       if (h.history) byWallet.set(h.wallet, h.history)
       else giftsUnavailable = true
@@ -407,6 +464,7 @@ export async function collectionFor(userId: string): Promise<Collection> {
         ownWallets: ownSet,
         transfer: hist.transfers.get(item.id),
         mint: hist.mints.get(item.id),
+        boughtInSale: hist.boughtTokens.has(item.id),
       })
       if (g) {
         rawGifts.set(item.id, g)
