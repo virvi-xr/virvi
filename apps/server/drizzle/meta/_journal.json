@@ -141,6 +141,13 @@
       "when": 1796865232445,
       "tag": "0019_sparkling_virginia_dare",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796867920471,
+      "tag": "0020_dry_scream",
+      "breakpoints": true
     }
   ]
 }

@@ -5464,3 +5464,21 @@ export const assetPurchases = pgTable('asset_purchases', {
   buyerCreatedIdx: index('asset_purchases_buyer_created_idx').on(t.buyerId, t.createdAt),
   sellerCreatedIdx: index('asset_purchases_seller_created_idx').on(t.sellerId, t.createdAt),
 }))
+
+/**
+ * Asset Marketplace ratings & reviews (LIV-21): one 1–5 star review per account per public asset.
+ * Paid assets require a completed purchase (`verifiedPurchase = true`); creators cannot review their own models.
+ */
+export const assetReviews = pgTable('asset_reviews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  assetItemId: uuid('asset_item_id').notNull().references(() => assetLibraryItems.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  rating: integer('rating').notNull(),
+  comment: text('comment'),
+  verifiedPurchase: boolean('verified_purchase').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  userAssetUq: uniqueIndex('asset_reviews_user_asset_uq').on(t.assetItemId, t.userId),
+  assetCreatedIdx: index('asset_reviews_asset_created_idx').on(t.assetItemId, t.createdAt),
+}))

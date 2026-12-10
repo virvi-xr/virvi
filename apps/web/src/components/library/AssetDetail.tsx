@@ -18,6 +18,7 @@ import type { MessageKey } from '@/lib/i18n/messages'
 import { Badge, ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
 import { TakedownNotice } from '@/components/TakedownNotice'
 import { ReportDialog, ShareDialog } from '@/app/(dashboard)/assets/ShareDialogs'
+import { AssetReviewsSection } from './AssetReviewsSection'
 
 const BUDGET_SHORT_KEYS: Record<string, MessageKey> = {
   mobile: 'catalog.budgetShortMobile',
@@ -441,6 +442,14 @@ export function AssetDetail({
           )}
         </div>
       </div>
+
+      <AssetReviewsSection
+        assetId={asset.id}
+        isMine={Boolean(asset.mine)}
+        isPublic={Boolean(asset.isPublic)}
+        isPaid={typeof asset.priceCents === 'number' && asset.priceCents > 0}
+        purchased={Boolean(asset.purchased)}
+      />
     </div>
   )
 }

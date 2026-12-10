@@ -98,9 +98,13 @@ import {
 } from '../library/sharing.js'
 import {
   createMarketplaceAssetCheckout,
+  deleteAssetReview,
+  getAssetRatingSummaries,
   getPurchasedAssetIds,
+  listAssetReviews,
   listBuyerMarketplacePurchases,
   MarketplaceError,
+  upsertAssetReview,
 } from '../library/marketplace.js'
 
 /** Whether a model is public and what license it's under change only through sharing (LIV-20). */
@@ -262,12 +266,23 @@ export default async function assetRoutes(app: FastifyInstance) {
       .offset(offset)
       // Your own models newest first (a just-uploaded one is on the first page); browsing keeps the catalog's order
       .orderBy(...(query.mine ? [desc(assetLibraryItems.createdAt), desc(assetLibraryItems.id)] : [assetLibraryItems.createdAt]))
-    const purchasedIds = caller ? await getPurchasedAssetIds(caller.id, rows.map((r) => r.a.id)) : new Set<string>()
+    const [purchasedIds, ratingsMap] = await Promise.all([
+      caller ? getPurchasedAssetIds(caller.id, rows.map((r) => r.a.id)) : Promise.resolve(new Set<string>()),
+      getAssetRatingSummaries(rows.map((r) => r.a.id)),
+    ])
     const items = rows.map((r) => {
       const viewed = forViewer(r.a, caller?.id ?? null)
       const purchased = purchasedIds.has(r.a.id)
       const canUse = !r.a.priceCents || r.a.priceCents <= 0 || viewed.mine || purchased
-      return { ...viewed, purchased, canUse, pack: r.pack?.id ? r.pack : null }
+      const rating = ratingsMap.get(r.a.id)
+      return {
+        ...viewed,
+        purchased,
+        canUse,
+        ratingAvg: rating?.average ?? null,
+        ratingCount: rating?.count ?? 0,
+        pack: r.pack?.id ? r.pack : null,
+      }
     })
 
     const [countResult] = await db
@@ -320,7 +335,17 @@ export default async function assetRoutes(app: FastifyInstance) {
       : null
     const viewed = forViewer(asset, caller?.id ?? null)
     const canUse = !asset.priceCents || asset.priceCents <= 0 || viewed.mine || purchased
-    return reply.send({ asset: { ...viewed, purchased, canUse, pack } })
+    const rating = (await getAssetRatingSummaries([asset.id])).get(asset.id)
+    return reply.send({
+      asset: {
+        ...viewed,
+        purchased,
+        canUse,
+        ratingAvg: rating?.average ?? null,
+        ratingCount: rating?.count ?? 0,
+        pack,
+      },
+    })
   })
 
   // ── Upload New Asset ──────────────────────────────────────────────────
@@ -561,6 +586,56 @@ export default async function assetRoutes(app: FastifyInstance) {
       const { id } = request.params as { id: string }
       try {
         return reply.status(201).send(await createMarketplaceAssetCheckout(id, request.user.id))
+      } catch (err) {
+        if (err instanceof MarketplaceError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+    },
+  )
+
+  // ── Marketplace Ratings & Reviews (LIV-21) ───────────────────────────
+  app.get('/api/assets/:id/reviews', { config: { trial: true } }, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const caller = await optionalAccount(request.headers.authorization)
+    try {
+      return reply.send(await listAssetReviews(id, caller?.id ?? null))
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.status(err.status).send({ error: err.code, message: err.message })
+      }
+      throw err
+    }
+  })
+
+  app.post(
+    '/api/assets/:id/reviews',
+    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      const body = (request.body ?? {}) as { rating?: unknown; comment?: unknown }
+      try {
+        await upsertAssetReview(id, request.user.id, body)
+        return reply.status(201).send(await listAssetReviews(id, request.user.id))
+      } catch (err) {
+        if (err instanceof MarketplaceError) {
+          return reply.status(err.status).send({ error: err.code, message: err.message })
+        }
+        throw err
+      }
+    },
+  )
+
+  app.delete(
+    '/api/assets/:id/reviews/mine',
+    { preHandler: [authenticate, requireDashboardSession], config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      const { id } = request.params as { id: string }
+      try {
+        const deleted = await deleteAssetReview(id, request.user.id)
+        if (!deleted) return reply.status(404).send({ error: 'review_not_found' })
+        return reply.send({ deleted: true })
       } catch (err) {
         if (err instanceof MarketplaceError) {
           return reply.status(err.status).send({ error: err.code, message: err.message })

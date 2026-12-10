@@ -303,6 +303,9 @@ export function CatalogView({
                         <span>
                           {[asset.triangleCount != null ? t('library.tris', { count: formatTriangles(asset.triangleCount) }) : null, asset.fileSizeBytes ? formatBytes(asset.fileSizeBytes) : null].filter(Boolean).join(' · ')}
                         </span>
+                        {asset.ratingCount > 0 && asset.ratingAvg != null && (
+                          <span className="text-amber-300 font-medium">★ {Number(asset.ratingAvg).toFixed(1)} ({asset.ratingCount})</span>
+                        )}
                         {budget && <span title={budgetKeys ? t(budgetKeys.hint) : budget.hint}><Badge tone={budget.tone}>{budgetKeys ? t(budgetKeys.label) : budget.label}</Badge></span>}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-gray-500" title={asset.pack ? creditLine(asset) : asset.author || ''}>

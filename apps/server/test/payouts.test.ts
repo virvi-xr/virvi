@@ -493,6 +493,72 @@ describe('Unified Creator Payouts, Ledger & Stripe Connect (LIV-31)', () => {
     })
     expect(detailAfterUnshare.statusCode).toBe(200)
     expect(detailAfterUnshare.json().asset.canUse).toBe(true)
+
+    // Re-share for marketplace reviews test
+    await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/share`,
+      headers: { authorization: `Bearer ${sellerToken}` },
+      payload: { license: 'cc-by-4.0', rightsConfirmed: true, credit: '3D Maker', priceCents: 1500 },
+    })
+
+    // Seller cannot review own asset (403)
+    const selfRev = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/reviews`,
+      headers: { authorization: `Bearer ${sellerToken}` },
+      payload: { rating: 5, comment: 'My own masterpiece' },
+    })
+    expect(selfRev.statusCode).toBe(403)
+    expect(selfRev.json().error).toBe('cannot_review_own_asset')
+
+    // Unpaid stranger cannot review paid asset (403)
+    const strangerRow = await createUser({ email: 'stranger@virvi.test', displayName: 'Stranger' })
+    const unpaidRev = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/reviews`,
+      headers: { authorization: `Bearer ${tokenFor(strangerRow)}` },
+      payload: { rating: 1, comment: 'Never bought it' },
+    })
+    expect(unpaidRev.statusCode).toBe(403)
+    expect(unpaidRev.json().error).toBe('purchase_required_to_review')
+
+    // Verified buyer posts a 5-star review, then updates to 4 stars, then deletes it
+    const postRev = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/reviews`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+      payload: { rating: 5, comment: 'Looks awesome in Decentraland!' },
+    })
+    expect(postRev.statusCode).toBe(201)
+    expect(postRev.json().average).toBe(5)
+    expect(postRev.json().count).toBe(1)
+    expect(postRev.json().reviews[0].verifiedPurchase).toBe(true)
+
+    const updRev = await app.inject({
+      method: 'POST',
+      url: `/api/assets/${asset.id}/reviews`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+      payload: { rating: 4, comment: 'Great model, slightly heavy textures.' },
+    })
+    expect(updRev.statusCode).toBe(201)
+    expect(updRev.json().average).toBe(4)
+    expect(updRev.json().count).toBe(1)
+
+    const detailWithRating = await app.inject({
+      method: 'GET',
+      url: `/api/assets/${asset.id}`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(detailWithRating.json().asset.ratingAvg).toBe(4)
+    expect(detailWithRating.json().asset.ratingCount).toBe(1)
+
+    const delRev = await app.inject({
+      method: 'DELETE',
+      url: `/api/assets/${asset.id}/reviews/mine`,
+      headers: { authorization: `Bearer ${buyerToken}` },
+    })
+    expect(delRev.statusCode).toBe(200)
   })
 
   it('settles verified partner ad impressions into the creator payouts ledger with 90/10 split and idempotency (LIV-25 + LIV-31)', async () => {

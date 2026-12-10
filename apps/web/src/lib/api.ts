@@ -1544,6 +1544,29 @@ function useRealApi() {
       }),
     getMarketplacePurchases: () =>
       apiFetch<{ purchases: Array<{ id: string; assetItemId: string; priceCents: number; currency: string; receiptNumber: string | null; purchasedAt: string | null; asset: any }> }>('/api/assets/purchases'),
+    getAssetReviews: (id: string) =>
+      apiFetch<{
+        average: number | null
+        count: number
+        myReview: { id: string; reviewerName: string; rating: number; comment: string | null; verifiedPurchase: boolean; isMine: boolean; createdAt: string; updatedAt: string } | null
+        reviews: Array<{ id: string; reviewerName: string; rating: number; comment: string | null; verifiedPurchase: boolean; isMine: boolean; createdAt: string; updatedAt: string }>
+      }>(`/api/assets/${encodeURIComponent(id)}/reviews`),
+    saveAssetReview: (id: string, body: { rating: number; comment?: string }) =>
+      apiFetch<{
+        average: number | null
+        count: number
+        myReview: any
+        reviews: any[]
+      }>(`/api/assets/${encodeURIComponent(id)}/reviews`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(body),
+      }),
+    deleteMyAssetReview: (id: string) =>
+      apiFetch<{ deleted: boolean }>(`/api/assets/${encodeURIComponent(id)}/reviews/mine`, {
+        method: 'DELETE',
+        userAction: true,
+      }),
     reportAsset: (id: string, data: { reason: string; details?: string }) =>
       apiFetch<{ reported: boolean }>(`/api/assets/${id}/report`, { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     getAdminAssetReports: () => apiFetch<{ reports: AdminAssetReport[] }>('/api/admin/asset-reports'),

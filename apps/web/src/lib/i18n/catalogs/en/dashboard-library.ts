@@ -370,6 +370,18 @@ export const DASHBOARD_LIBRARY_EN_MESSAGES = {
   'marketplace.ownedBadge': 'Purchased',
   'marketplace.purchasedNotice': 'Purchase complete! This 3D asset is now unlocked for all your scenes.',
   'marketplace.checkoutErr': 'Could not start checkout: {message}',
+  'marketplace.reviewsTitle': 'Ratings & Reviews',
+  'marketplace.reviewsSummary': '{avg} average · {count} reviews',
+  'marketplace.reviewsEmpty': 'No reviews yet.',
+  'marketplace.reviewRateAria': 'Rate {stars} out of 5 stars',
+  'marketplace.reviewCommentPlaceholder': 'Share how this 3D asset looks and performs in your scenes (optional)…',
+  'marketplace.reviewSubmitBtn': 'Post review',
+  'marketplace.reviewUpdateBtn': 'Update review',
+  'marketplace.reviewDeleteBtn': 'Delete review',
+  'marketplace.reviewVerifiedBuyer': 'Verified Purchase',
+  'marketplace.reviewBuyFirst': 'Purchase this asset to leave a verified review.',
+  'marketplace.reviewSaving': 'Saving…',
+  'marketplace.reviewSaveErr': 'Could not save review: {message}',
 } as const
 
 export type DashboardLibraryMessageKey = keyof typeof DASHBOARD_LIBRARY_EN_MESSAGES

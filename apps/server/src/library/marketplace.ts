@@ -10,7 +10,7 @@
 
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../db/connection.js'
-import { assetLibraryItems, assetPurchases, users } from '../db/schema.js'
+import { assetLibraryItems, assetPurchases, assetReviews, users } from '../db/schema.js'
 import { config } from '../config.js'
 import { isUuid } from '../auth/scene-from.js'
 import { getStripe, STRIPE_SAAS_TAX_CODE } from '../integrations/stripe.js'
@@ -317,4 +317,158 @@ export async function handleMarketplaceCheckoutSession(event: any): Promise<bool
     .where(eq(assetPurchases.id, completed.purchaseId))
 
   return true
+}
+
+// ── Marketplace Ratings & Reviews (LIV-21) ──────────────────────────────────
+
+export const REVIEW_COMMENT_MAX = 600
+
+export async function getAssetRatingSummaries(
+  assetIds: string[],
+): Promise<Map<string, { average: number; count: number }>> {
+  if (!assetIds.length) return new Map()
+  const rows = await db
+    .select({
+      assetItemId: assetReviews.assetItemId,
+      avg: sql<number>`round(avg(${assetReviews.rating})::numeric, 2)::float`,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(assetReviews)
+    .where(inArray(assetReviews.assetItemId, assetIds))
+    .groupBy(assetReviews.assetItemId)
+
+  const out = new Map<string, { average: number; count: number }>()
+  for (const r of rows) {
+    out.set(r.assetItemId, { average: Number(r.avg), count: Number(r.count) })
+  }
+  return out
+}
+
+export async function listAssetReviews(assetId: string, callerId: string | null) {
+  if (!isUuid(assetId)) throw new MarketplaceError(404, 'not_found', 'Asset not found.')
+  const [asset] = await db
+    .select({ id: assetLibraryItems.id, isPublic: assetLibraryItems.isPublic, uploadedBy: assetLibraryItems.uploadedBy, takenDownAt: assetLibraryItems.takenDownAt })
+    .from(assetLibraryItems)
+    .where(eq(assetLibraryItems.id, assetId))
+    .limit(1)
+
+  const purchased = callerId ? (await getPurchasedAssetIds(callerId, [assetId])).has(assetId) : false
+  if (!asset || (!asset.isPublic && !purchased && asset.uploadedBy !== callerId)) {
+    throw new MarketplaceError(404, 'not_found', 'Asset not found.')
+  }
+
+  const [summaryMap, rows] = await Promise.all([
+    getAssetRatingSummaries([assetId]),
+    db
+      .select({
+        id: assetReviews.id,
+        userId: assetReviews.userId,
+        rating: assetReviews.rating,
+        comment: assetReviews.comment,
+        verifiedPurchase: assetReviews.verifiedPurchase,
+        createdAt: assetReviews.createdAt,
+        updatedAt: assetReviews.updatedAt,
+        reviewerName: users.displayName,
+      })
+      .from(assetReviews)
+      .leftJoin(users, eq(users.id, assetReviews.userId))
+      .where(eq(assetReviews.assetItemId, assetId))
+      .orderBy(desc(assetReviews.updatedAt))
+      .limit(100),
+  ])
+
+  const stats = summaryMap.get(assetId)
+  const reviews = rows.map((r) => ({
+    id: r.id,
+    reviewerName: r.reviewerName?.trim() || 'Virvi Creator',
+    rating: r.rating,
+    comment: r.comment,
+    verifiedPurchase: r.verifiedPurchase,
+    isMine: Boolean(callerId && r.userId === callerId),
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  }))
+
+  return {
+    average: stats ? stats.average : null,
+    count: stats ? stats.count : 0,
+    myReview: reviews.find((r) => r.isMine) ?? null,
+    reviews,
+  }
+}
+
+export async function upsertAssetReview(
+  assetId: string,
+  userId: string,
+  input: { rating?: unknown; comment?: unknown },
+) {
+  if (!isUuid(assetId)) throw new MarketplaceError(404, 'not_found', 'Asset not found.')
+  const [asset] = await db
+    .select()
+    .from(assetLibraryItems)
+    .where(eq(assetLibraryItems.id, assetId))
+    .limit(1)
+
+  if (!asset || !asset.isPublic || asset.status !== 'ready' || asset.takenDownAt) {
+    throw new MarketplaceError(404, 'not_found', 'Asset not found.')
+  }
+  if (asset.uploadedBy === userId) {
+    throw new MarketplaceError(403, 'cannot_review_own_asset', 'You cannot review your own asset.')
+  }
+
+  const purchased = (await getPurchasedAssetIds(userId, [asset.id])).has(asset.id)
+  if (asset.priceCents && asset.priceCents > 0 && !purchased) {
+    throw new MarketplaceError(403, 'purchase_required_to_review', 'Purchase this asset before leaving a review.')
+  }
+
+  const rating = input.rating
+  if (typeof rating !== 'number' || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw new MarketplaceError(400, 'invalid_rating', 'Rating must be an integer between 1 and 5.')
+  }
+
+  let comment: string | null = null
+  if (input.comment !== undefined && input.comment !== null && input.comment !== '') {
+    if (typeof input.comment !== 'string') {
+      throw new MarketplaceError(400, 'invalid_comment', 'Comment must be text.')
+    }
+    const clean = input.comment.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim()
+    if (clean.length > REVIEW_COMMENT_MAX) {
+      throw new MarketplaceError(400, 'comment_too_long', `Keep reviews to ${REVIEW_COMMENT_MAX} characters.`)
+    }
+    comment = clean || null
+  }
+
+  const now = new Date()
+  const [row] = await db
+    .insert(assetReviews)
+    .values({
+      assetItemId: asset.id,
+      userId,
+      rating,
+      comment,
+      verifiedPurchase: purchased,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [assetReviews.assetItemId, assetReviews.userId],
+      set: {
+        rating,
+        comment,
+        verifiedPurchase: purchased,
+        updatedAt: now,
+      },
+    })
+    .returning()
+
+  return row
+}
+
+export async function deleteAssetReview(assetId: string, userId: string): Promise<boolean> {
+  if (!isUuid(assetId)) throw new MarketplaceError(404, 'not_found', 'Asset not found.')
+  const deleted = await db
+    .delete(assetReviews)
+    .where(and(eq(assetReviews.assetItemId, assetId), eq(assetReviews.userId, userId)))
+    .returning({ id: assetReviews.id })
+  return deleted.length > 0
 }
