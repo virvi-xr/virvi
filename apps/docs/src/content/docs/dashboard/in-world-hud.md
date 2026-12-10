@@ -105,3 +105,12 @@ From `@virvixr/dcl` 2.11.0, the Layout panel's **Click** button sets what clicki
 From `@virvixr/dcl` 2.12.0, the Layout panel's **Frame** button puts a frame around an image or video screen: **Off**, **Thin** (one slim modern border), **Classic** (a deeper, raised border, wood by default) or **Gallery** (a white mat with a slim frame around it), with a colour swatch and a thickness. Press **Save** and the frame shows at once, on every copy of the item. Thickness is a share of the picture's shorter side, so the frame stays in proportion when you resize it. The scene editor's image and video screen cards have the same **Frame** setting, with any colour. Ad spaces have no frame.
 
 A frame shows the same from both sides of the picture. Each framed copy adds 4 objects to the scene (8 for Gallery), and these count toward Decentraland's object limit for your parcels: publishing tells you if frames take the scene over it, and in-world a frame that would go over the limit is left off. The picture itself still shows.
+
+## Remote control with the Virvi Smart Wearable
+
+Wearing the **Virvi Remote Controller** smart wearable (`apps/virvi-wearable`) keeps a **My Scenes** panel in the top-left corner everywhere in Decentraland, showing live visitors (excluding wearables), today's visitors and peak, stream live state, and active preset for every scene where your wallet holds a role.
+
+- **Zero-gap hand-off:** While you are inside one of your scenes whose in-scene HUD (`@virvixr/dcl`) is active, the wearable shows only **My Scenes**. Step outside, and the wearable opens the same HUD for that scene on the panel you last had open.
+- **Remote numeric editing:** Outside your scene, open the Layout panel and tap **Pos** on any item to nudge or type exact Position (m), Rotation (°), and Scale values without needing in-world drag gizmos.
+- **Quick teleport:** Press **Go** on any scene row to teleport to its Genesis City parcel or jump into its Decentraland World.
+- **Role-scoped:** Hosts, co-hosts, and editors get their normal edit controls; viewers see live stats only.

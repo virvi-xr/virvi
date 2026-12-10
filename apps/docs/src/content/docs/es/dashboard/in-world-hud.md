@@ -36,3 +36,11 @@ Desde el panel **Modelos 3D → Subir**, el HUD genera un enlace temporal (30 mi
 - **Open Mic:** inicia sesiones de micrófono abierto, controla el temporizador sincronizado (`+2m`, `+5m`, Pausar/Reanudar), corta artistas en vivo a la pantalla del escenario y envía avisos al equipo o chat tras bambalinas.
 - **Widgets:** controla interruptores, disparadores, deslizadores, textos, fechas y selectores en tiempo real (requiere `@virvixr/dcl` 2.24.0+).
 - **Acciones al hacer clic y Marcos:** define acciones al tocar cualquier elemento y agrega marcos (**Delgado**, **Clásico** o **Galería**) a imágenes y pantallas.
+
+## Control remoto con el Smart Wearable de Virvi
+
+Al llevar puesto el smart wearable **Virvi Remote Controller** (`apps/virvi-wearable`), ves un panel **My Scenes** en la esquina superior izquierda en cualquier lugar de Decentraland con visitantes en vivo (excluyendo wearables), visitantes y pico de hoy, estado del stream (`LIVE`) y preset activo de cada escena donde tienes rol.
+
+- **Transición sin cortes:** dentro de tu escena con el HUD activo, el wearable muestra solo **My Scenes**; al salir, abre el mismo HUD en el último panel que usaste.
+- **Edición numérica remota:** fuera de tu escena, toca **Pos** en cualquier elemento del panel de diseño para ajustar Posición (m), Rotación (°) y Escala con botones o números exactos.
+- **Teletransporte rápido:** presiona **Go** en cualquier fila para ir a la parcela en Genesis City o cambiar al World de Decentraland.
