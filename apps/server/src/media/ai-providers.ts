@@ -12,6 +12,10 @@
  * All providers run behind one internal interface so models/vendors can be swapped without touching routes or UI.
  */
 
+import { isIP } from 'node:net'
+import { fetch as undiciFetch } from 'undici'
+import { guardedAgent, readBoundedResponseBytes } from '../net/public-agent.js'
+import { isPrivateAddress, isPrivateHostname } from '../net/public-url.js'
 import { VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 
 export type AiMediaKind = 'image' | 'video'
@@ -135,15 +139,18 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-const PRIVATE_HOST_RE =
-  /^(localhost|.*\.local|.*\.internal|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|\[fc[0-9a-f]{2}:.*\]|\[fd[0-9a-f]{2}:.*\]|\[fe80:.*\])$/i
+const mediaDownloadAgent = guardedAgent()
 
 /**
  * Defense-in-depth SSRF guard for upstream AI media download URLs:
- * requires HTTPS, rejects credentials in URL, and refuses loopback, private RFC1918,
- * link-local/cloud-metadata, and internal hostnames.
+ * requires HTTPS, rejects credentials and control chars, and refuses loopback, private RFC1918,
+ * CGNAT (100.64/10), IPv4-mapped IPv6 (::ffff:127.0.0.1), link-local/cloud-metadata, and internal hostnames.
+ * Actual network fetches also route through `guardedAgent()` to block DNS rebinding at connect time.
  */
 export function assertSafeExternalMediaUrl(rawUrl: string): URL {
+  if (typeof rawUrl !== 'string' || /[\u0000-\u001f\u007f]/.test(rawUrl)) {
+    throw new AiProviderError('AI provider returned an invalid media URL.', 502)
+  }
   let parsed: URL
   try {
     parsed = new URL(rawUrl)
@@ -153,8 +160,8 @@ export function assertSafeExternalMediaUrl(rawUrl: string): URL {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
     throw new AiProviderError('AI provider returned a disallowed media URL.', 502)
   }
-  const host = parsed.hostname.toLowerCase()
-  if (!host || PRIVATE_HOST_RE.test(host)) {
+  const bareHost = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
+  if (!bareHost || isPrivateHostname(bareHost) || (isIP(bareHost) && isPrivateAddress(bareHost))) {
     throw new AiProviderError('AI provider returned a disallowed media host.', 502)
   }
   return parsed
@@ -162,15 +169,33 @@ export function assertSafeExternalMediaUrl(rawUrl: string): URL {
 
 async function downloadBoundedBytes(url: string, maxBytes: number, timeoutMs: number): Promise<Buffer> {
   const safe = assertSafeExternalMediaUrl(url)
-  const res = await fetchWithTimeout(safe.toString(), { method: 'GET', redirect: 'error' }, timeoutMs)
-  if (!res.ok) throw new AiProviderError(`Failed to download generated media (${res.status}).`, 502)
-  const contentLength = Number(res.headers.get('content-length') ?? '0')
-  if (contentLength > maxBytes) throw new AiProviderError('Generated media exceeded maximum allowed file size.', 502)
-  const ab = await res.arrayBuffer()
-  if (ab.byteLength === 0 || ab.byteLength > maxBytes) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let res: Awaited<ReturnType<typeof undiciFetch>>
+  try {
+    res = await undiciFetch(safe.toString(), {
+      method: 'GET',
+      redirect: 'error',
+      dispatcher: mediaDownloadAgent,
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new AiProviderError('The AI provider timed out. Your credits have been refunded.', 504)
+    }
+    throw new AiProviderError('Could not reach the AI media provider.', 502)
+  } finally {
+    clearTimeout(timer)
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {})
+    throw new AiProviderError(`Failed to download generated media (${res.status}).`, 502)
+  }
+  const buf = await readBoundedResponseBytes(res, maxBytes)
+  if (!buf) {
     throw new AiProviderError('Generated media payload was empty or exceeded maximum allowed file size.', 502)
   }
-  return Buffer.from(ab)
+  return buf
 }
 
 // ── OpenAI Image Provider (gpt-image-1 / dall-e-3) ──────────────────────────

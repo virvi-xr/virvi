@@ -15,6 +15,7 @@ import {
   setAiVideoProviderForTest,
 } from '../src/media/ai-providers.js'
 import { clearAiCandidateCacheForTest } from '../src/media/ai-generate.js'
+import { readBoundedResponseBytes } from '../src/net/public-agent.js'
 
 const as = (u: any) => ({ authorization: `Bearer ${tokenFor(u)}` })
 
@@ -488,7 +489,7 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
     })
   })
 
-  it('rejects non-HTTPS, credentialed, loopback, private-IP, and internal-host external AI media URLs (SSRF guard)', () => {
+  it('rejects non-HTTPS, credentialed, loopback, private-IP, CGNAT, IPv4-mapped IPv6, and internal-host external AI media URLs (SSRF guard)', () => {
     expect(assertSafeExternalMediaUrl('https://oaidalleapiprodscus.blob.core.windows.net/out/img.png').hostname).toBe(
       'oaidalleapiprodscus.blob.core.windows.net',
     )
@@ -497,14 +498,48 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
       'https://169.254.169.254/latest/meta-data/',
       'https://127.0.0.1/secret.png',
       'https://10.0.0.5/internal.png',
+      'https://100.64.0.1/fly-internal.png',
       'https://192.168.1.10/img.png',
       'https://172.16.0.1/img.png',
+      'https://0.0.0.1/img.png',
+      'https://[::1]/img.png',
+      'https://[::ffff:127.0.0.1]/img.png',
+      'https://[::ffff:169.254.169.254]/latest/meta-data/',
       'https://localhost/img.png',
       'https://postgres.railway.internal/img.png',
+      'https://my-app.flycast/img.png',
+      'https://nas.home.arpa/img.png',
       'https://user:pass@example.com/img.png',
+      'https://example.com/img.png\r\nX-Injected: 1',
       'file:///etc/passwd',
     ]) {
-      expect(() => assertSafeExternalMediaUrl(bad)).toThrow()
+      expect(() => assertSafeExternalMediaUrl(bad), bad).toThrow()
     }
+  })
+
+  it('enforces streaming byte cap in readBoundedResponseBytes even when Content-Length is omitted (chunked OOM guard)', async () => {
+    // 1. Valid payload within cap
+    const okRes = new Response(new Uint8Array([1, 2, 3, 4]))
+    const okBuf = await readBoundedResponseBytes(okRes, 4)
+    expect(okBuf).toEqual(Buffer.from([1, 2, 3, 4]))
+
+    // 2. Oversized declared Content-Length aborts immediately
+    const bigHeaderRes = new Response(new Uint8Array([1, 2]), { headers: { 'content-length': '999999' } })
+    expect(await readBoundedResponseBytes(bigHeaderRes, 16)).toBeNull()
+
+    // 3. Chunked stream with NO Content-Length stops pulling chunks the moment it crosses maxBytes
+    let chunksPulled = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled++
+        controller.enqueue(new Uint8Array(1024))
+      },
+    })
+    const chunkedRes = new Response(stream)
+    expect(await readBoundedResponseBytes(chunkedRes, 2048)).toBeNull()
+    expect(chunksPulled).toBeLessThanOrEqual(4)
+
+    // 4. Empty body returns null
+    expect(await readBoundedResponseBytes(new Response(new Uint8Array(0)), 64)).toBeNull()
   })
 })

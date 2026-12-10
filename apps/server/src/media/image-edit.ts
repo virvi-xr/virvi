@@ -16,6 +16,7 @@ import { db } from '../db/connection.js'
 import { mediaAssets } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { LocalStorage, createStorage, resolveStorageProvider } from '../storage/index.js'
+import { readBoundedResponseBytes } from '../net/public-agent.js'
 import { storeMedia, StoreMediaError } from './store.js'
 import { AiMediaError, generateAiMedia } from './ai-generate.js'
 import type { AiMediaPresetId } from './ai-providers.js'
@@ -75,8 +76,9 @@ async function loadOwnedImageAsset(userId: string, assetId: string) {
     try {
       const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
-        const ab = await res.arrayBuffer()
-        if (ab.byteLength > 0 && ab.byteLength <= MAX_SOURCE_BYTES) data = Buffer.from(ab)
+        data = await readBoundedResponseBytes(res, MAX_SOURCE_BYTES)
+      } else {
+        await res.body?.cancel().catch(() => {})
       }
     } catch {
       data = null

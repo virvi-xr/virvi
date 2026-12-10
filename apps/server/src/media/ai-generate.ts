@@ -18,6 +18,7 @@ import { addCredit, creditBalance, takeCredit } from '../studio/credit.js'
 import { isTrialUser } from '../studio/quota.js'
 import { screenUploadDeterministic } from '../moderation/content-reports.js'
 import { LocalStorage, createStorage, resolveStorageProvider } from '../storage/index.js'
+import { readBoundedResponseBytes } from '../net/public-agent.js'
 import { storeMedia, StoreMediaError } from './store.js'
 import {
   AI_MEDIA_PRESETS,
@@ -209,10 +210,9 @@ async function loadOwnedReferenceImage(
     try {
       const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
-        const ab = await res.arrayBuffer()
-        if (ab.byteLength > 0 && ab.byteLength <= MAX_REFERENCE_IMAGE_BYTES) {
-          data = Buffer.from(ab)
-        }
+        data = await readBoundedResponseBytes(res, MAX_REFERENCE_IMAGE_BYTES)
+      } else {
+        await res.body?.cancel().catch(() => {})
       }
     } catch {
       data = null

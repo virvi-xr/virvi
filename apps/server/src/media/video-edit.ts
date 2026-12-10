@@ -26,6 +26,7 @@ import { db } from '../db/connection.js'
 import { mediaAssets, sceneElements, scenePresets, scenes } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
 import { LocalStorage, createStorage, resolveStorageProvider } from '../storage/index.js'
+import { readBoundedResponseBytes } from '../net/public-agent.js'
 import { VIDEO_MAX_BYTES } from '../storage/upload-policy.js'
 import { elementChanged } from '../routes/scenes.js'
 import { AiMediaError } from './ai-generate.js'
@@ -114,13 +115,9 @@ async function readOwnedAssetBytes(
     try {
       const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
-        const cl = Number(res.headers.get('content-length'))
-        if (Number.isFinite(cl) && cl > maxBytes) {
-          await res.body?.cancel().catch(() => {})
-        } else {
-          const ab = await res.arrayBuffer()
-          if (ab.byteLength > 0 && ab.byteLength <= maxBytes) data = Buffer.from(ab)
-        }
+        data = await readBoundedResponseBytes(res, maxBytes)
+      } else {
+        await res.body?.cancel().catch(() => {})
       }
     } catch {
       data = null
