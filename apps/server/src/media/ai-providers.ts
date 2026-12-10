@@ -135,8 +135,34 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
+const PRIVATE_HOST_RE =
+  /^(localhost|.*\.local|.*\.internal|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|\[fc[0-9a-f]{2}:.*\]|\[fd[0-9a-f]{2}:.*\]|\[fe80:.*\])$/i
+
+/**
+ * Defense-in-depth SSRF guard for upstream AI media download URLs:
+ * requires HTTPS, rejects credentials in URL, and refuses loopback, private RFC1918,
+ * link-local/cloud-metadata, and internal hostnames.
+ */
+export function assertSafeExternalMediaUrl(rawUrl: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new AiProviderError('AI provider returned an invalid media URL.', 502)
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new AiProviderError('AI provider returned a disallowed media URL.', 502)
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (!host || PRIVATE_HOST_RE.test(host)) {
+    throw new AiProviderError('AI provider returned a disallowed media host.', 502)
+  }
+  return parsed
+}
+
 async function downloadBoundedBytes(url: string, maxBytes: number, timeoutMs: number): Promise<Buffer> {
-  const res = await fetchWithTimeout(url, { method: 'GET' }, timeoutMs)
+  const safe = assertSafeExternalMediaUrl(url)
+  const res = await fetchWithTimeout(safe.toString(), { method: 'GET', redirect: 'error' }, timeoutMs)
   if (!res.ok) throw new AiProviderError(`Failed to download generated media (${res.status}).`, 502)
   const contentLength = Number(res.headers.get('content-length') ?? '0')
   if (contentLength > maxBytes) throw new AiProviderError('Generated media exceeded maximum allowed file size.', 502)

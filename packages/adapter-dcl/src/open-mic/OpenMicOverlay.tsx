@@ -21,6 +21,8 @@ export type OpenMicOverlayAction =
   | { type: 'step_minutes'; delta: number }
   | { type: 'submit_signup' }
   | { type: 'drop_slot' }
+  | { type: 'start_own_slot' }
+  | { type: 'end_own_slot' }
   | { type: 'draft_reply'; value: string }
   | { type: 'send_reply' }
   | { type: 'open_backstage_url' }
@@ -179,6 +181,28 @@ function OpenMicCard() {
               textAlign="top-left"
               uiTransform={{ width: '100%', height: 16, margin: { top: 2 } }}
             />
+          )}
+          {session.controlMode === 'self_service' && mySlot.canSelfStart && (
+            <UiEntity uiTransform={{ width: '100%', height: 26, margin: { top: 6 } }}>
+              <CardBtn
+                label={cardState.busy ? 'Starting…' : 'Start My Set (Go Live)'}
+                color={C.ok}
+                width="100%"
+                disabled={cardState.busy}
+                onPress={() => fire({ type: 'start_own_slot' })}
+              />
+            </UiEntity>
+          )}
+          {session.controlMode === 'self_service' && mySlot.canSelfEnd && (
+            <UiEntity uiTransform={{ width: '100%', height: 26, margin: { top: 6 } }}>
+              <CardBtn
+                label={cardState.busy ? 'Ending…' : 'End My Set'}
+                color={C.danger}
+                width="100%"
+                disabled={cardState.busy}
+                onPress={() => fire({ type: 'end_own_slot' })}
+              />
+            </UiEntity>
           )}
         </UiEntity>
       )}

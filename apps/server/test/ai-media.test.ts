@@ -10,6 +10,7 @@ import { issueApiKey } from '../src/oauth/keys.js'
 import {
   AiModerationRefusalError,
   AiProviderError,
+  assertSafeExternalMediaUrl,
   setAiImageProviderForTest,
   setAiVideoProviderForTest,
 } from '../src/media/ai-providers.js'
@@ -485,5 +486,25 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
       model: 'gpt-image-1',
       referenceAssetId: sourceId,
     })
+  })
+
+  it('rejects non-HTTPS, credentialed, loopback, private-IP, and internal-host external AI media URLs (SSRF guard)', () => {
+    expect(assertSafeExternalMediaUrl('https://oaidalleapiprodscus.blob.core.windows.net/out/img.png').hostname).toBe(
+      'oaidalleapiprodscus.blob.core.windows.net',
+    )
+    for (const bad of [
+      'http://169.254.169.254/latest/meta-data/',
+      'https://169.254.169.254/latest/meta-data/',
+      'https://127.0.0.1/secret.png',
+      'https://10.0.0.5/internal.png',
+      'https://192.168.1.10/img.png',
+      'https://172.16.0.1/img.png',
+      'https://localhost/img.png',
+      'https://postgres.railway.internal/img.png',
+      'https://user:pass@example.com/img.png',
+      'file:///etc/passwd',
+    ]) {
+      expect(() => assertSafeExternalMediaUrl(bad)).toThrow()
+    }
   })
 })

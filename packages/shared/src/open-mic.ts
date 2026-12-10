@@ -176,6 +176,8 @@ export interface OpenMicBackstageSnapshot {
     status: OpenMicSessionStatus | string
     startsAt: string
     endsAt: string
+    controlMode?: OpenMicControlMode
+    autoAdvanceGraceSeconds?: number
   }
   mySlot: {
     id: string
@@ -190,6 +192,9 @@ export interface OpenMicBackstageSnapshot {
     liveStartedAt: string | null
     liveEndsAt: string | null
     pausedRemainingSeconds: number | null
+    canSelfStart?: boolean
+    canSelfEnd?: boolean
+    selfStartBlockedReason?: string | null
   } | null
   streamKey: string | null
   rtmpIngestUrl: string | null

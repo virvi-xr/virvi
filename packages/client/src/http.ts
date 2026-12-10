@@ -603,6 +603,22 @@ export class VirviHttpClient {
     return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot`, { method: 'DELETE' })
   }
 
+  /** Self-service mode (LIV-305): start caller's own slot when next in line. */
+  async startOwnOpenMicSlot(sessionId: string): Promise<{ slot: any; serverNow: string }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot/start`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  }
+
+  /** Self-service mode (LIV-305): end caller's own live set and advance next performer on deck. */
+  async endOwnOpenMicSlot(sessionId: string): Promise<{ slot: any; nextUpSlotId: string | null; serverNow: string }> {
+    return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/my-slot/end`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+  }
+
   /** Crew: change session phase (scheduled -> soundcheck -> live -> ended). */
   async setOpenMicSessionStatus(sessionId: string, status: string): Promise<{ session: any }> {
     return this._fetch(`/api/open-mic/sessions/${encodeURIComponent(sessionId)}/status`, {

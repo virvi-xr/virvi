@@ -922,6 +922,8 @@ export class Virvi {
   getOpenMicBackstage(sessionId: string) { return this.http.getOpenMicBackstage(sessionId) }
   signUpOpenMic(sessionId: string, body: { stageName: string; setTitle?: string; requestedMinutes?: number }) { return this.http.signUpOpenMic(sessionId, body) }
   cancelOpenMicSlot(sessionId: string) { return this.http.cancelOpenMicSlot(sessionId) }
+  startOwnOpenMicSlot(sessionId: string) { return this.http.startOwnOpenMicSlot(sessionId) }
+  endOwnOpenMicSlot(sessionId: string) { return this.http.endOwnOpenMicSlot(sessionId) }
   setOpenMicSessionStatus(sessionId: string, status: string) { return this.http.setOpenMicSessionStatus(sessionId, status) }
   openMicSoundcheck(sessionId: string, slotId: string, body: { passed?: boolean; moveOnDeck?: boolean }) { return this.http.openMicSoundcheck(sessionId, slotId, body) }
   openMicGoLive(sessionId: string, slotId: string) { return this.http.openMicGoLive(sessionId, slotId) }

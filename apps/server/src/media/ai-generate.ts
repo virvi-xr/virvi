@@ -17,7 +17,7 @@ import { isUuid } from '../auth/scene-from.js'
 import { addCredit, creditBalance, takeCredit } from '../studio/credit.js'
 import { isTrialUser } from '../studio/quota.js'
 import { screenUploadDeterministic } from '../moderation/content-reports.js'
-import { LocalStorage, resolveStorageProvider } from '../storage/index.js'
+import { LocalStorage, createStorage, resolveStorageProvider } from '../storage/index.js'
 import { storeMedia, StoreMediaError } from './store.js'
 import {
   AI_MEDIA_PRESETS,
@@ -197,11 +197,17 @@ async function loadOwnedReferenceImage(
     } catch {
       data = null
     }
-  } else if (asset.publicUrl) {
+  } else if (asset.publicUrl && asset.storageKey) {
+    // Defense-in-depth SSRF check: only fetch from our own configured storage origin, with redirects disabled
+    const expectedOrigin = new URL(createStorage().getPublicUrl(asset.storageKey)).origin
+    const actualUrl = new URL(asset.publicUrl)
+    if (actualUrl.origin !== expectedOrigin) {
+      throw new AiMediaError(400, 'reference_unreadable', 'Could not read the selected reference image.')
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      const res = await fetch(asset.publicUrl, { signal: controller.signal })
+      const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
         const ab = await res.arrayBuffer()
         if (ab.byteLength > 0 && ab.byteLength <= MAX_REFERENCE_IMAGE_BYTES) {

@@ -15,7 +15,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '../db/connection.js'
 import { mediaAssets } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js'
-import { LocalStorage, resolveStorageProvider } from '../storage/index.js'
+import { LocalStorage, createStorage, resolveStorageProvider } from '../storage/index.js'
 import { storeMedia, StoreMediaError } from './store.js'
 import { AiMediaError, generateAiMedia } from './ai-generate.js'
 import type { AiMediaPresetId } from './ai-providers.js'
@@ -63,11 +63,17 @@ async function loadOwnedImageAsset(userId: string, assetId: string) {
     } catch {
       data = null
     }
-  } else if (asset.publicUrl) {
+  } else if (asset.publicUrl && asset.storageKey) {
+    // Defense-in-depth SSRF check: only fetch from our own configured storage origin, with redirects disabled
+    const expectedOrigin = new URL(createStorage().getPublicUrl(asset.storageKey)).origin
+    const actualUrl = new URL(asset.publicUrl)
+    if (actualUrl.origin !== expectedOrigin) {
+      throw new AiMediaError(400, 'asset_unreadable', 'Could not read image data for editing.')
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      const res = await fetch(asset.publicUrl, { signal: controller.signal })
+      const res = await fetch(actualUrl.toString(), { signal: controller.signal, redirect: 'error' })
       if (res.ok) {
         const ab = await res.arrayBuffer()
         if (ab.byteLength > 0 && ab.byteLength <= MAX_SOURCE_BYTES) data = Buffer.from(ab)

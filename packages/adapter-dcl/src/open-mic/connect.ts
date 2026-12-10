@@ -139,6 +139,40 @@ export function startSceneOpenMic(
       return
     }
 
+    if (action.type === 'start_own_slot') {
+      dispatch({ type: 'busy', busy: true })
+      dispatch({ type: 'note', text: null })
+      virvi
+        .startOwnOpenMicSlot(sid)
+        .then(() => {
+          dispatch({ type: 'note', text: 'You are live on stage!' })
+          syncBackstage()
+          syncActive()
+        })
+        .catch((err: any) => {
+          dispatch({ type: 'note', text: err?.body?.message || err?.message || 'Could not start set.', error: true })
+        })
+        .finally(() => dispatch({ type: 'busy', busy: false }))
+      return
+    }
+
+    if (action.type === 'end_own_slot') {
+      dispatch({ type: 'busy', busy: true })
+      dispatch({ type: 'note', text: null })
+      virvi
+        .endOwnOpenMicSlot(sid)
+        .then(() => {
+          dispatch({ type: 'note', text: 'Set ended. Next performer is up!' })
+          syncBackstage()
+          syncActive()
+        })
+        .catch((err: any) => {
+          dispatch({ type: 'note', text: err?.body?.message || err?.message || 'Could not end set.', error: true })
+        })
+        .finally(() => dispatch({ type: 'busy', busy: false }))
+      return
+    }
+
     if (action.type === 'send_reply') {
       const text = card.replyDraft.trim()
       if (!text) return

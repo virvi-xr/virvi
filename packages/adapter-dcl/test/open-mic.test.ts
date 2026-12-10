@@ -50,6 +50,8 @@ const makeSnapshot = (overrides: Partial<PublicOpenMicSnapshot> = {}): PublicOpe
     defaultSetMinutes: 10,
     maxSlots: 12,
     requireApproval: false,
+    controlMode: 'host_marshalled',
+    autoAdvanceGraceSeconds: 60,
     signupOpen: true,
     signupReason: null,
   },
