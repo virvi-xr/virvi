@@ -30,6 +30,7 @@ import sceneErrorRoutes from './routes/scene-errors.js'
 import sceneStateRoutes from './routes/scene-state.js'
 import sceneRuleRoutes from './routes/scene-rules.js'
 import sceneRoleRoutes from './routes/scene-roles.js'
+import remoteRoutes from './routes/remote.js'
 import sceneLibraryRoutes from './routes/scene-library.js'
 import { runStartupBackfill } from './library/scene-library.js'
 import { moveMediaModels } from './library/move-media-models.js'
@@ -356,6 +357,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(sceneRuleRoutes)
   await app.register(sceneDeleteRoutes)
   await app.register(sceneRoleRoutes)
+  await app.register(remoteRoutes)
   await app.register(sceneLibraryRoutes)
   await app.register(presetScheduleRoutes)
   await app.register(raffleRoutes)

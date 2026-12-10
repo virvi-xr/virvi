@@ -17,10 +17,10 @@ export async function startGameServer() {
   return { url: `ws://localhost:${port}`, stop: () => server.gracefullyShutdown(false) as Promise<void> }
 }
 
-export async function joinScene(url: string, sceneId: string, token?: string) {
+export async function joinScene(url: string, sceneId: string, token?: string, extra: Record<string, unknown> = {}) {
   const client = new Client(url)
   const inbox: { type: string; message: any }[] = []
-  const room = await client.joinOrCreate('virvi_scene', { sceneId, sessionToken: token, clientType: 'analytics' })
+  const room = await client.joinOrCreate('virvi_scene', { sceneId, sessionToken: token, clientType: 'analytics', ...extra })
   room.onMessage('*', (type: string | number, message: any) => inbox.push({ type: String(type), message }))
 
   async function waitFor(type: string, ms = 3000) {

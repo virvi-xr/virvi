@@ -56,6 +56,10 @@ interface JoinOptions {
   sessionToken: string
   sceneId: string
   clientType?: 'host' | 'analytics'
+  /** Where the client runs; older clients omit this (= 'scene'). */
+  source?: 'scene' | 'wearable'
+  /** True when a scene client has the in-world management HUD active for this wallet. */
+  hud?: boolean
   user?: { id: string; displayName?: string; connectedWallet?: string }
   [key: string]: unknown
 }
@@ -65,6 +69,9 @@ interface ClientMeta {
   displayName: string
   clientType: 'host' | 'analytics'
   sceneId: string
+  source: 'scene' | 'wearable'
+  /** Lowercased verified wallet of a scene client showing the HUD, else null. */
+  hudWallet: string | null
 }
 
 export const DRAFT_ELEMENTS = new Set(['image', 'video', 'model', 'sound', 'ad_space'])
@@ -226,6 +233,7 @@ export class VirviSceneRoom extends Room {
       if (!roomsByScene.has(this.sceneId)) roomsByScene.set(this.sceneId, new Set())
       roomsByScene.get(this.sceneId)!.add(this)
     }
+    this.publishPresence()
     console.log(`[VirviSceneRoom] Created for scene ${this.sceneId} (active rooms: ${VirviSceneRoom.activeRoomCount})`)
     if (this.sceneId) this.presence.subscribe(venueTopic(this.sceneId), this.onVenueEventBound)
     if (this.sceneId) this.presence.subscribe(STREAMS_TOPIC, this.onStreamEventBound)
@@ -721,12 +729,18 @@ export class VirviSceneRoom extends Room {
       : undefined
     const connectedWallet = actor.wallet ?? rawWallet
 
+    const source = options.source === 'wearable' ? 'wearable' : 'scene'
+    const hudWallet = source === 'scene' && options.hud === true && actor.verified && actor.wallet ? actor.wallet.toLowerCase() : null
+
     this.clientMeta.set(client.sessionId, {
       userId,
       displayName,
       clientType,
       sceneId: this.sceneId,
+      source,
+      hudWallet,
     })
+    this.publishPresence()
 
     console.log(`[VirviSceneRoom] ${clientType} joined: ${displayName} (${client.sessionId})`)
 
@@ -907,17 +921,29 @@ export class VirviSceneRoom extends Room {
       this.broadcastBoardgame(elementId)
     }
     this.clientMeta.delete(client.sessionId)
+    this.publishPresence()
     this.passExpiry.delete(client.sessionId)
     this.linkedPass.delete(client.sessionId)
     this.accessCache.delete(client.sessionId)
     this.lastAccess.delete(client.sessionId)
   }
 
-  /** Count non-host visitor sessions currently connected to this room. */
+  /** Publish live non-wearable visitor count and active scene-HUD wallets to Colyseus room metadata (LIV-192). */
+  private publishPresence() {
+    let visitors = 0
+    const hud = new Set<string>()
+    for (const m of this.clientMeta.values()) {
+      if (m.source !== 'wearable') visitors++
+      if (m.hudWallet) hud.add(m.hudWallet)
+    }
+    void Promise.resolve(this.setMetadata({ sceneId: this.sceneId, visitors, hudWallets: [...hud].sort() })).catch(() => {})
+  }
+
+  /** Count non-host, non-wearable visitor sessions currently connected to this room. */
   liveVisitorCount(): number {
     let count = 0
     for (const meta of this.clientMeta.values()) {
-      if (meta.clientType !== 'host') count++
+      if (meta.clientType !== 'host' && meta.source !== 'wearable') count++
     }
     return count
   }

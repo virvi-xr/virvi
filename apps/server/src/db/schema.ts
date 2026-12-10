@@ -2293,6 +2293,18 @@ export const locationSetups = pgTable(
   }),
 )
 
+/** Last HUD panel a user had open per scene, so the smart wearable hand-off reopens it (LIV-192). */
+export const remotePanelPrefs = pgTable(
+  'remote_panel_prefs',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+    panel: text('panel').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.userId, t.sceneId] }) }),
+)
+
 export const venuesRelations = relations(venues, ({ one, many }) => ({
   scene: one(scenes, { fields: [venues.sceneId], references: [scenes.id] }),
   bookings: many(bookings),

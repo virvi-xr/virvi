@@ -118,4 +118,27 @@ export interface HUDNotification {
 }
 
 // WorldStatus is defined in protocol.ts and re-exported from the package index.
+
+// ---------------------------------------------------------------------------
+// Remote scene overview (Smart Wearable / Remote HUD, LIV-192)
+// ---------------------------------------------------------------------------
+
+export type RemoteSceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
+
+export interface RemoteSceneRow {
+  sceneId: string
+  name: string
+  role: RemoteSceneRole
+  parcels: string[]
+  baseParcel: string | null
+  world: string | null
+  visitorsNow: number
+  todayVisitors: number
+  todayPeak: number
+  streamLive: boolean
+  activePreset: { id: string; name: string } | null
+  hudActive: boolean
+  lastPanel: string | null
+}
+
 // HUD components should import it from '@virvixr/shared' directly.

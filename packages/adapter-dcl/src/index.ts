@@ -342,7 +342,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
     const reconnect = async (sceneId: string) => {
       try {
         renderer?.updateConnectionState('connecting', { sceneId })
-        await virvi.connectToScene(sceneId)
+        await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
         // A failed first connect never reached initHUD; do it now so the HUD isn't left dead after Retry
         await ensureHUD()
       } catch (err) {
@@ -498,7 +498,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       // A dropped room rejoins on its own (backoff); the role is fetched again once it's back
       const reconnector = createReconnector({
         connect: async () => {
-          await virvi.connectToScene(sceneId)
+          await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
           await ensureHUD()
         },
         onReconnected: async () => {
@@ -1196,7 +1196,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       startDclStreamWatch(virvi, adapter, { isStaff: () => role !== 'viewer' })
       // LIV-30: my own notices (stream warnings, a BEAT in my wallet) as a card in-world
       startSceneNotices(virvi, renderer)
-      await virvi.connectToScene(sceneId)
+      await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
       await ensureHUD()
       console.log('[Virvi] Connected to scene as', role, sceneId)
     }

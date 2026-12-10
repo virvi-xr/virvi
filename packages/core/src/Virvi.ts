@@ -124,6 +124,31 @@ export class Virvi {
 
   private _binding: { sceneId: string | null; locationId: string | null } | null = null
   private analytics: import('./analytics/collector.js').Collector | null = null
+  /** LIV-192: false for content-free remote clients (smart wearable) that manage a scene without rendering it. */
+  private renderContent = true
+  private roomMessageListeners = new Map<string, Set<(msg: unknown) => void>>()
+
+  /** Subscribe to raw Colyseus room messages (used by content-free clients like the smart wearable). */
+  onRoomMessage(type: string, cb: (msg: unknown) => void): () => void {
+    let set = this.roomMessageListeners.get(type)
+    if (!set) {
+      set = new Set()
+      this.roomMessageListeners.set(type, set)
+    }
+    set.add(cb)
+    return () => {
+      set!.delete(cb)
+      if (set!.size === 0) this.roomMessageListeners.delete(type)
+    }
+  }
+
+  private fanOutRoomMessage(type: string, msg: unknown): void {
+    const set = this.roomMessageListeners.get(type)
+    if (!set) return
+    for (const cb of set) {
+      try { cb(msg) } catch { /* listener error */ }
+    }
+  }
 
   get connectionState(): VirviConnectionState { return this._connectionState }
   get sceneId(): string | null { return this._sceneId }
@@ -324,8 +349,12 @@ export class Virvi {
    * Phase 3: Connect to a specific scene via Colyseus.
    * Must be called after authenticate().
    */
-  async connectToScene(sceneId: string): Promise<VirviStorageType> {
+  async connectToScene(
+    sceneId: string,
+    opts?: { source?: 'scene' | 'wearable'; hud?: boolean; renderContent?: boolean },
+  ): Promise<VirviStorageType> {
     this._sceneId = sceneId
+    this.renderContent = opts?.renderContent !== false
     this.setState('connecting', { sceneId })
 
     try {
@@ -341,7 +370,7 @@ export class Virvi {
     return new Promise<VirviStorageType>(async (resolve, reject) => {
       try {
         this.events.on('scene_initialized', () => {
-          void this.ads.start()
+          if (this.renderContent) void this.ads.start()
           this.setState('connected', { sceneId })
           resolve(this.storage)
         })
@@ -352,6 +381,8 @@ export class Virvi {
         await this.colyseus.joinSceneRoom(sceneId, {
           sessionToken: joinToken,
           clientType: 'analytics',
+          source: opts?.source ?? 'scene',
+          hud: opts?.hud === true,
           user: {
             id: this._user?.id || '',
             displayName: this._user?.displayName || platformUser.displayName,
@@ -392,7 +423,8 @@ export class Virvi {
     this.handlersRegistered = true
 
     this.colyseus.onMessage('scene_preset_update', (message: unknown) => {
-      this.sceneManager.handlePresetUpdate(message as any)
+      if (this.renderContent) this.sceneManager.handlePresetUpdate(message as any)
+      this.fanOutRoomMessage('scene_preset_update', message)
       if ((message as any).action === 'init') {
         this.events.emit('scene_initialized')
       }
@@ -403,14 +435,14 @@ export class Virvi {
       if (!d?.sk) return
       // The server never echoes to the sender; ignore defensively if it ever does.
       if (d.holderSessionId && d.holderSessionId === this.colyseus.getRoom()?.sessionId) return
-      this.sceneManager.previewTransform(d.element, d.sk, { position: d.position, rotation: d.rotation, scale: d.scale })
+      if (this.renderContent) this.sceneManager.previewTransform(d.element, d.sk, { position: d.position, rotation: d.rotation, scale: d.scale })
       this.events.emit('transform_draft', d)
     })
 
     this.colyseus.onMessage('transform_draft_end', (message: unknown) => {
       const d = message as { sk: string; saved: boolean }
       if (!d?.sk) return
-      if (!d.saved) {
+      if (!d.saved && this.renderContent) {
         for (const e of ['image', 'video', 'model', 'sound', 'ad_space'] as const) this.sceneManager.restoreTransform(e, d.sk)
       }
       this.events.emit('transform_draft_end', d)
@@ -464,8 +496,11 @@ export class Virvi {
     })
 
     this.colyseus.onMessage('scene_change_preset', (message: unknown) => {
-      this.sceneManager.handlePresetChange(message as any)
-      void this.ads.refresh()
+      if (this.renderContent) {
+        this.sceneManager.handlePresetChange(message as any)
+        void this.ads.refresh()
+      }
+      this.fanOutRoomMessage('scene_change_preset', message)
       const presetId = (message as any)?.scenePreset?.sk
       if (presetId) this.events.emit('active_preset_changed', presetId)
     })
@@ -476,7 +511,7 @@ export class Virvi {
     })
 
     this.colyseus.onMessage('screen_showings', (message: unknown) => {
-      this.sceneManager.handleScreenShowings(message as any)
+      if (this.renderContent) this.sceneManager.handleScreenShowings(message as any)
     })
 
     // Scene state (LIV-158): the whole state on join, then each change, and the answer to this client's own writes
@@ -517,7 +552,8 @@ export class Virvi {
     })
 
     this.colyseus.onMessage('scene_video_status', (message: unknown) => {
-      this.sceneManager.handleVideoStatus(message as any)
+      if (this.renderContent) this.sceneManager.handleVideoStatus(message as any)
+      this.fanOutRoomMessage('scene_video_status', message)
     })
 
     this.colyseus.onMessage('user_message', (message: unknown) => {

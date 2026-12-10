@@ -677,4 +677,17 @@ export class VirviHttpClient {
       body: JSON.stringify(body),
     })
   }
+
+  /** Smart wearable / remote HUD: list scenes where the caller has a role with live presence & stats (LIV-192). */
+  async getRemoteOverview(): Promise<{ scenes: import('@virvixr/shared').RemoteSceneRow[] }> {
+    return this._fetch('/api/remote/overview')
+  }
+
+  /** Smart wearable / remote HUD: remember the last open HUD panel per scene for seamless hand-off (LIV-192). */
+  async setLastPanel(sceneId: string, panel: string): Promise<void> {
+    await this._fetch('/api/remote/last-panel', {
+      method: 'PUT',
+      body: JSON.stringify({ sceneId, panel }),
+    })
+  }
 }
