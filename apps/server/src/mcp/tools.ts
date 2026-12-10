@@ -69,4 +69,106 @@ export const OWN_TOOLS: Tool[] = [
       return { removed: a.instanceId }
     },
   },
+  {
+    name: 'get_ad_inventory',
+    title: 'Browse live Virvi Ad Network inventory and rates',
+    description: 'Returns live active ad spaces across virtual worlds, trailing weekly verified on-screen views, per-venue-type network CPMs, and specific-space / weekly rental quotes.' + DATA_NOTE,
+    inputSchema: obj({}),
+    write: false,
+    run: (_a, call) => ok(call('GET', '/api/ads/inventory')),
+  },
+  {
+    name: 'list_ad_campaigns',
+    title: 'List your ad campaigns and delivery reports',
+    description: 'Lists the signed-in account\'s Virvi ad campaigns along with live 4-level verified delivery reports (scene, on-screen, looked-at with average dwell, clicked, and per-space breakdown).' + DATA_NOTE,
+    inputSchema: obj({}),
+    write: false,
+    run: (_a, call) => ok(call('GET', '/api/ads/campaigns')),
+  },
+  {
+    name: 'create_ad_campaign_checkout',
+    title: 'Create an ad campaign draft and Stripe Checkout link',
+    description:
+      'Creates a pending ad campaign with server-locked traffic-based pricing and returns a Stripe Checkout URL for the human to review and pay in their browser. Does NOT charge automatically; unpaid drafts stay paused and hidden from review until the human completes checkout.',
+    inputSchema: obj(
+      {
+        name: str('Campaign name (1-120 characters)'),
+        clickUrl: str('Destination HTTPS URL visitors open when clicking the ad'),
+        buyKind: {
+          type: 'string',
+          enum: ['network', 'specific_spaces', 'weekly_rental'],
+          description: 'network (broadest reach by venue type), specific_spaces (exact space UUIDs), or weekly_rental (exclusive weekly rental of eligible spaces)',
+        },
+        venueTypes: {
+          type: 'array',
+          items: { type: 'string', enum: ['nightclub', 'festival', 'mall', 'gallery', 'venue', 'general'] },
+          description: 'Optional venue categories for network buys (omit or empty for full network)',
+        },
+        targetElementIds: {
+          type: 'array',
+          items: str('Ad space element UUID from get_ad_inventory'),
+          description: 'Required for specific_spaces and weekly_rental buys',
+        },
+        audience: {
+          type: 'string',
+          enum: ['family', 'mature'],
+          description: 'Audience rating (default: family)',
+        },
+        budgetCents: {
+          type: 'integer',
+          minimum: 2500,
+          maximum: 5000000,
+          description: 'Spend cap in USD cents ($25.00 to $50,000.00). Required for network and specific_spaces buys; computed automatically for weekly_rental.',
+        },
+        rentalWeeks: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 12,
+          description: 'Duration in weeks (required for weekly_rental buys)',
+        },
+        startsAt: str('Optional ISO 8601 start timestamp'),
+        endsAt: str('Optional ISO 8601 end timestamp'),
+        creatives: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: obj(
+            {
+              shape: { type: 'string', enum: ['16:9', '1:1', '9:16', '2:5'], description: 'Aspect ratio matching target ad spaces' },
+              kind: { type: 'string', enum: ['image', 'video'], description: 'Creative media type' },
+              url: str('Public HTTPS URL for the image or MP4 video (omit if mediaAssetId is provided)'),
+              mediaAssetId: str('Optional UUID of a media asset owned by this account'),
+            },
+            ['shape', 'kind'],
+          ),
+          description: '1 to 8 ad creatives',
+        },
+      },
+      ['name', 'clickUrl', 'buyKind', 'creatives'],
+    ),
+    write: true,
+    async run(a, call) {
+      const checkout = await ok(call('POST', '/api/ads/campaigns', a))
+      return {
+        ...checkout,
+        nextStep: 'Share checkout.url with the user so they can review and complete card payment in their browser. The campaign enters content review automatically after payment.',
+      }
+    },
+  },
+  {
+    name: 'pause_ad_campaign',
+    title: 'Pause an active ad campaign',
+    description: 'Pauses one of your paid ad campaigns immediately so it stops serving.',
+    inputSchema: obj({ campaignId: str('The campaign UUID from list_ad_campaigns') }, ['campaignId']),
+    write: true,
+    run: (a, call) => ok(call('POST', `/api/ads/campaigns/${id(a, 'campaignId')}/pause`, {})),
+  },
+  {
+    name: 'resume_ad_campaign',
+    title: 'Resume a paused ad campaign',
+    description: 'Resumes one of your paused paid ad campaigns (unless rejected in content review).',
+    inputSchema: obj({ campaignId: str('The campaign UUID from list_ad_campaigns') }, ['campaignId']),
+    write: true,
+    run: (a, call) => ok(call('POST', `/api/ads/campaigns/${id(a, 'campaignId')}/resume`, {})),
+  },
 ]

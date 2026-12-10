@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
 import { mcpCalls, sceneElementInstances, sceneActivity } from '../src/db/schema.js'
+import { handleWebhookEvent, setStripe } from '../src/integrations/stripe.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, createElement, createInstance, tokenFor, type TestUser } from './helpers/factories.js'
 
@@ -113,6 +114,84 @@ describe('MCP server', () => {
     expect(write.statusCode).toBe(403)
     expect(write.json().error).toBe('read_only_key')
     expect((await app.inject({ method: 'POST', url: '/api/keys', headers: { authorization: `Bearer ${tokenFor(owner)}` }, payload: { name: 'x', access: 'admin' } })).statusCode).toBe(400)
+  })
+
+  it('supports browsing ad inventory, creating campaign checkout links, reading reports, and pause/resume with read-only & cross-account checks', async () => {
+    setStripe({
+      checkout: {
+        sessions: {
+          create: async () => ({ id: 'cs_mcp_ad_1', url: 'https://checkout.stripe.test/c/cs_mcp_ad_1' }),
+        },
+      },
+    })
+    try {
+      const host = await createUser()
+      const { preset } = await createScene(host, 'Pulse Nightclub')
+      await createElement(preset.id, { name: 'Stage Screen', type: 'ad_space', properties: { shape: '16:9', formats: 'both' } })
+
+      const buyer = await createUser({ email: 'mcp-buyer@brand.example' })
+      const fullKey = await keyFor(buyer, 'full')
+      const roKey = await keyFor(buyer, 'read')
+      const otherKey = await keyFor(await createUser(), 'full')
+
+      // Read-only key can inspect inventory & campaigns, but cannot create/pause/resume
+      const roNames = (await rpc(roKey, 'tools/list')).json().result.tools.map((t: any) => t.name)
+      expect(roNames).toContain('get_ad_inventory')
+      expect(roNames).toContain('list_ad_campaigns')
+      expect(roNames).not.toContain('create_ad_campaign_checkout')
+      expect(roNames).not.toContain('pause_ad_campaign')
+      expect(roNames).not.toContain('resume_ad_campaign')
+
+      const inv = await tool(roKey, 'get_ad_inventory')
+      expect(inv.isError).toBe(false)
+      expect(inv.structuredContent.inventory.totalSpaces).toBe(1)
+
+      // Full key creates a pending campaign draft & gets Stripe Checkout URL
+      const created = await tool(fullKey, 'create_ad_campaign_checkout', {
+        name: 'MCP Test Campaign',
+        clickUrl: 'https://brand.example/mcp',
+        buyKind: 'network',
+        venueTypes: ['nightclub'],
+        budgetCents: 5000,
+        creatives: [{ shape: '16:9', kind: 'image', url: 'https://cdn.brand.example/mcp.png' }],
+      })
+      expect(created.isError, created.content[0].text).toBe(false)
+      expect(created.structuredContent.url).toBe('https://checkout.stripe.test/c/cs_mcp_ad_1')
+      const { campaignId, adId } = created.structuredContent
+
+      // Complete payment via webhook so pause/resume works
+      await handleWebhookEvent({
+        type: 'checkout.session.completed',
+        data: {
+          object: {
+            id: 'cs_mcp_ad_1',
+            payment_status: 'paid',
+            payment_intent: 'pi_mcp_ad_1',
+            metadata: { kind: 'ad_campaign', campaignId, adId, buyerId: buyer.id },
+          },
+        },
+      })
+
+      const listed = await tool(roKey, 'list_ad_campaigns')
+      expect(listed.isError).toBe(false)
+      expect(listed.structuredContent.campaigns).toHaveLength(1)
+      expect(listed.structuredContent.campaigns[0].status).toBe('pending_review')
+
+      // Another account's key cannot pause it
+      const crossPause = await tool(otherKey, 'pause_ad_campaign', { campaignId })
+      expect(crossPause.isError).toBe(true)
+
+      // Buyer's full key can pause and resume
+      const paused = await tool(fullKey, 'pause_ad_campaign', { campaignId })
+      expect(paused.isError).toBe(false)
+      expect(paused.structuredContent.campaign.status).toBe('paused')
+
+      const resumed = await tool(fullKey, 'resume_ad_campaign', { campaignId })
+      expect(resumed.isError).toBe(false)
+      expect(resumed.structuredContent.campaign.status).toBe('pending_review')
+    } finally {
+      setStripe(null)
+    }
   })
 })
 

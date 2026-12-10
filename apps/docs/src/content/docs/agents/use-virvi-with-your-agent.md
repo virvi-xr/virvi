@@ -45,9 +45,10 @@ The tools are the same ones the dashboard's [Assistant](/docs/dashboard/assistan
 | Events and shows | `list_events`, `get_event`, `list_showings`, `list_shows`, `get_show` | `create_event`, `update_event`, `link_event_scene`, `create_showing`, `start_show`, `attach_to_show`, `close_show` |
 | Media and Design Studio | `list_media`, `list_designs`, `get_design`, `get_studio_usage`, `get_finalize_quote` | `create_design` |
 | Rewards | `list_scene_raffles`, `get_beat` | `create_beat_draft`, `create_giveaway` |
+| Ad campaigns | `get_ad_inventory`, `list_ad_campaigns` | `create_ad_campaign_checkout`, `pause_ad_campaign`, `resume_ad_campaign` |
 | Analytics and account | `list_analytics_locations`, `get_analytics_summary`, `get_plan`, `list_orgs`, `list_scene_collaborators`, `get_deploy_status`, `explain_deploy_failure`, `search_help` | |
 
-What costs money or shows something publicly isn't offered through MCP: sending Studio prompts, finalizing, paying for a BEAT, creating or changing raffles, redeploying, and inviting collaborators. Do those in the dashboard, where you confirm them. `remove_instance` can't be undone, so the agent is told to check with you first. Other people's emails and wallets are hidden in results, as they are for the Assistant.
+What costs money or shows something publicly isn't offered through MCP: sending Studio prompts, finalizing, paying for a BEAT, creating or changing raffles, redeploying, and inviting collaborators. Do those in the dashboard, where you confirm them. `create_ad_campaign_checkout` only creates an unpaid draft and returns a Stripe Checkout URL for you to review and pay in your browser (it never charges automatically). `remove_instance` can't be undone, so the agent is told to check with you first. Other people's emails and wallets are hidden in results, as they are for the Assistant.
 
 The server also offers:
 

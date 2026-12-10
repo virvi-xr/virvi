@@ -30,15 +30,34 @@ function handleCampaignError(reply: FastifyReply, err: unknown) {
 }
 
 export default async function adCampaignRoutes(app: FastifyInstance) {
-  const requireInteractiveAccount = async (
-    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; via?: string; viaApiKey?: boolean; readOnlyKey?: boolean } },
+  const requireAccount = async (
+    request: { user?: { kind?: string; trial?: boolean; guest?: boolean } },
     reply: FastifyReply,
   ) => {
     const u = request.user
-    if (!u || u.kind !== 'account' || u.trial || u.guest || u.via || u.viaApiKey || u.readOnlyKey) {
+    if (!u || u.kind !== 'account' || u.trial || u.guest) {
       return reply.status(403).send({
         error: 'account_required',
-        message: 'Sign in with a Virvi account to launch or manage ad campaigns.',
+        message: 'Sign in with a Virvi account or API key to view or manage ad campaigns.',
+      })
+    }
+  }
+
+  const requireWritableAccount = async (
+    request: { user?: { kind?: string; trial?: boolean; guest?: boolean; readOnlyKey?: boolean } },
+    reply: FastifyReply,
+  ) => {
+    const u = request.user
+    if (!u || u.kind !== 'account' || u.trial || u.guest) {
+      return reply.status(403).send({
+        error: 'account_required',
+        message: 'Sign in with a Virvi account or full API key to launch or manage ad campaigns.',
+      })
+    }
+    if (u.readOnlyKey) {
+      return reply.status(403).send({
+        error: 'read_only_key',
+        message: 'A read-only API key cannot create or modify ad campaigns.',
       })
     }
   }
@@ -53,7 +72,7 @@ export default async function adCampaignRoutes(app: FastifyInstance) {
   app.get(
     '/api/ads/campaigns',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireAccount],
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -66,11 +85,11 @@ export default async function adCampaignRoutes(app: FastifyInstance) {
     },
   )
 
-  // Launch a self-serve campaign via Stripe Checkout
+  // Launch a self-serve campaign draft & Stripe Checkout URL (human still pays in browser)
   app.post<{ Body: CreateAdCampaignInput }>(
     '/api/ads/campaigns',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -88,7 +107,7 @@ export default async function adCampaignRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     '/api/ads/campaigns/:id/pause',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
@@ -106,7 +125,7 @@ export default async function adCampaignRoutes(app: FastifyInstance) {
   app.post<{ Params: { id: string } }>(
     '/api/ads/campaigns/:id/resume',
     {
-      preHandler: [authenticate, requireInteractiveAccount],
+      preHandler: [authenticate, requireWritableAccount],
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
     },
     async (request, reply) => {
