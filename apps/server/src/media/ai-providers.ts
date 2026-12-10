@@ -2,7 +2,7 @@
  * Swappable AI image & short-video provider abstraction for Media Library and Design Studio (LIV-187).
  *
  * Image providers (auto-selected from env or chosen by the user):
- *   - `openai`  (OPENAI_API_KEY, default model `gpt-image-1` — preferred default for images, reference-image editing)
+ *   - `openai`  (OPENAI_API_KEY, default model `gpt-image-2.6-flare` — preferred default for images, reference-image editing)
  *   - `xai`     (XAI_API_KEY, default model `grok-imagine-image-2.0` — Grok Imagine image generation & JSON edits)
  *   - `gemini`  (GEMINI_API_KEY, default model `imagen-3.0-generate-002` — Imagen 3 REST API)
  *
@@ -208,7 +208,7 @@ async function downloadBoundedBytes(url: string, maxBytes: number, timeoutMs: nu
   return buf
 }
 
-// ── OpenAI Image Provider (gpt-image-1 / dall-e-3) ──────────────────────────
+// ── OpenAI Image Provider (gpt-image-2.6-flare / gpt-image-2.6-sunburst) ────
 
 export class OpenAiImageProvider implements AiImageProvider {
   readonly id = 'openai'
@@ -217,7 +217,10 @@ export class OpenAiImageProvider implements AiImageProvider {
   private readonly apiKey: string
   private readonly baseUrl: string
 
-  constructor(apiKey: string, model = process.env.AI_IMAGE_MODEL?.trim() || 'gpt-image-1') {
+  constructor(
+    apiKey: string,
+    model = process.env.OPENAI_IMAGE_MODEL?.trim() || process.env.AI_IMAGE_MODEL?.trim() || 'gpt-image-2.6-flare',
+  ) {
     this.apiKey = apiKey
     this.model = model
     this.baseUrl = (process.env.OPENAI_BASE_URL?.trim() || 'https://api.openai.com/v1').replace(/\/+$/, '')

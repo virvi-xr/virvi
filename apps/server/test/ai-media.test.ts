@@ -569,7 +569,7 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
 
       const imgList = listAiImageProviders()
       expect(imgList.map((p) => p.id)).toEqual(['openai', 'xai'])
-      expect(imgList[0].model).toBe('gpt-image-1')
+      expect(imgList[0].model).toBe('gpt-image-2.6-flare')
       expect(imgList[1].model).toBe('grok-imagine-image-2.0')
 
       const vidList = listAiVideoProviders()
