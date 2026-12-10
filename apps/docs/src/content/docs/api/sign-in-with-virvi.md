@@ -20,12 +20,13 @@ Open **Settings → Developer → OAuth Apps (Sign in with Virvi)** in the Virvi
 
 | Endpoint | URL |
 |---|---|
-| **Discovery** | `https://virvi.io/.well-known/openid-configuration` |
-| **JWKS (ES256)** | `https://virvi.io/.well-known/jwks.json` |
-| **Authorization** | `https://virvi.io/oauth/authorize` |
-| **Token** | `https://virvi.io/oauth/token` |
-| **UserInfo** | `https://virvi.io/oauth/userinfo` |
-| **Revocation (RFC 7009)** | `https://virvi.io/oauth/revoke` |
+| **Issuer** | `https://api.virvi.io` |
+| **Discovery** | `https://api.virvi.io/.well-known/openid-configuration` |
+| **JWKS (ES256)** | `https://api.virvi.io/.well-known/jwks.json` |
+| **Authorization** | `https://virvi.io/oauth/authorize/` |
+| **Token** | `https://api.virvi.io/oauth/token` |
+| **UserInfo** | `https://api.virvi.io/oauth/userinfo` |
+| **Revocation (RFC 7009)** | `https://api.virvi.io/oauth/revoke` |
 
 ## 3. Identity Scopes & Claims
 
@@ -43,7 +44,7 @@ Always include `openid` in the `scope` parameter. Additional claims are only ret
 
 ```json
 {
-  "iss": "https://virvi.io",
+  "iss": "https://api.virvi.io",
   "aud": "vc_a1b2c3d4...",
   "sub": "8f2e4a7c-...",
   "iat": 1796800000,
@@ -78,7 +79,7 @@ export const VirviProvider: OIDCConfig<any> = {
   id: 'virvi',
   name: 'Virvi',
   type: 'oidc',
-  issuer: 'https://virvi.io',
+  issuer: 'https://api.virvi.io',
   clientId: process.env.VIRVI_CLIENT_ID!,
   clientSecret: process.env.VIRVI_CLIENT_SECRET!,
   authorization: {
@@ -116,10 +117,10 @@ https://virvi.io/oauth/authorize
   &code_challenge_method=S256
 ```
 
-2. Exchange the one-time `code` on your backend at `POST https://virvi.io/oauth/token` (`application/x-www-form-urlencoded`):
+2. Exchange the one-time `code` on your backend at `POST https://api.virvi.io/oauth/token` (`application/x-www-form-urlencoded`):
 
 ```bash
-curl -X POST https://virvi.io/oauth/token \
+curl -X POST https://api.virvi.io/oauth/token \
   -u "YOUR_CLIENT_ID:YOUR_CLIENT_SECRET" \
   -d "grant_type=authorization_code" \
   -d "code=RETURNED_CODE" \
@@ -127,7 +128,7 @@ curl -X POST https://virvi.io/oauth/token \
   -d "code_verifier=YOUR_PKCE_VERIFIER"
 ```
 
-3. Verify the `id_token` signature against `https://virvi.io/.well-known/jwks.json` (`alg: "ES256"`), and check `iss`, `aud`, `exp`, and `nonce`.
+3. Verify the `id_token` signature against `https://api.virvi.io/.well-known/jwks.json` (`alg: "ES256"`), and check `iss`, `aud`, `exp`, and `nonce`.
 
 ## Security Guarantees
 

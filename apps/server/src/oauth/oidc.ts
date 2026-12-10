@@ -344,6 +344,6 @@ export function openidConfiguration(apiBase: string, webBase: string) {
       'virvi_proof',
       'virvi_wallets',
     ],
-    service_documentation: `${webBase}/docs/developers/sign-in-with-virvi/`,
+    service_documentation: `${webBase}/docs/api/sign-in-with-virvi/`,
   }
 }
