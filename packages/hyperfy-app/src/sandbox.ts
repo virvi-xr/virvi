@@ -11,6 +11,11 @@ import type { VirviTransform } from './virvi-api.js'
 
 export type Vec = { x: number; y: number; z: number; fromArray(a: number[]): unknown }
 export interface HNode {
+  id?: string
+  name?: string
+  active?: boolean
+  children?: HNode[]
+  geometry?: { name?: string } | null
   position: Vec
   rotation: { set(x: number, y: number, z: number, order: string): unknown }
   scale: Vec
@@ -21,6 +26,7 @@ export interface HNode {
   time?: number
   duration?: number
   add(child: HNode): void
+  remove?(child: HNode): void
   [prop: string]: unknown
 }
 export interface HPlayer {

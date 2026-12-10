@@ -11,6 +11,10 @@ When a world is behind, its card on the **Sync** page says which release it runs
 
 No release so far has needed changes to a world's other apps, so none is marked as breaking.
 
+## 1.10.0 — 2026-12-09
+
+- **Hidden model colliders:** Decentraland-style `_collider` parts on 3D models are stripped before display instead of rendering as visible grey blocks, matching AR spaces and web previews.
+
 ## 1.9.0 — 2026-11-30
 
 - **Rules just for the person who clicks:** a click rule set to change things only for the visitor who clicked shows, hides or toggles items for that visitor alone; everyone else keeps seeing the scene as it is. The next change to that item from Virvi puts it back to what everyone sees. See [Click rules](/docs/custom-features/widgets/#click-rules).

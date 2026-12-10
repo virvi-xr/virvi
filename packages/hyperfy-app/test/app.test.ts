@@ -145,6 +145,8 @@ function run(opts: {
   /** A hosted world's server-only vouch (Task 9's image provides it); undefined for self-run worlds. */
   virviVouch?: (req: VouchReq) => Promise<unknown>
   route?: (url: string, body: any) => Res | undefined
+  /** Optional model factory for world.load('model', url). */
+  loadModel?: (url: string) => Fake
 }) {
   /** The world's shared clock, in seconds (world.getTime()); tests move it. */
   const clock = { worldTime: 100 }
@@ -167,8 +169,8 @@ function run(opts: {
     getTime: () => clock.worldTime,
     getPlayers: () => opts.players ?? [],
     getPlayer: (id?: string) => (id === undefined ? (opts.me ?? null) : ((opts.players ?? []).find((p) => p.id === id) ?? null)),
-    load: (_type: string, _url: string) => {
-      const p = Promise.resolve(node('model'))
+    load: (_type: string, url: string) => {
+      const p = Promise.resolve(opts.loadModel ? opts.loadModel(url) : node('model'))
       loads.push(p)
       return p
     },
@@ -780,5 +782,50 @@ describe('the Virvi app script', () => {
     await s.settle()
     expect(s.requests.filter((r) => r.url.includes('vouch'))).toEqual([])
     expect(s.sentTo).toEqual([{ playerId: 'p1', name: 'virvi:link', data: { status: 'self', attempt: 0 } }])
+  })
+
+  it('client: strips Decentraland _collider nodes from loaded models before adding them to the scene', async () => {
+    const c = run({
+      isServer: false,
+      loadModel: () => {
+        const root = node('group', { id: '$root', name: 'group', active: true })
+        const chair = node('group', { id: 'Chair', name: 'group', active: true })
+        const seat = node('mesh', { id: 'Seat', name: 'mesh', active: true })
+        const col = node('mesh', { id: 'Chair_collider', name: 'mesh', active: true })
+        const geomCol = node('mesh', { id: 'Node7', name: 'mesh', active: true, geometry: { name: 'Box_Collider.001' } })
+        const nativeCol = node('collider', { id: 'Physics_collider', name: 'collider', active: true })
+        chair.add(seat)
+        chair.add(col)
+        root.add(chair)
+        root.add(geomCol)
+        root.add(nativeCol)
+        return root
+      },
+    })
+    c.handlers.get('virvi:scene')!({
+      v: 1,
+      version: 'v1',
+      scene: {
+        videos: [],
+        images: [],
+        sounds: [],
+        models: [
+          {
+            sk: 'm1',
+            name: 'Chair',
+            modelSrc: 'https://cdn.example/chair.glb',
+            enabled: true,
+            instances: [{ sk: 'i1', enabled: true, position: { x: 1, y: 0, z: 2 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } }],
+          },
+        ],
+      },
+    } satisfies HyperfyFeedResponse)
+    await c.settle()
+    const group = c.added.find((n) => n.type === 'group')!
+    expect(group).toBeDefined()
+    const model = group.children[0]
+    expect(model.children.map((x: Fake) => x.id)).toEqual(['Chair', 'Physics_collider'])
+    expect(model.children[0].children.map((x: Fake) => x.id)).toEqual(['Seat'])
+    expect(c.used).toEqual([])
   })
 })

@@ -44,6 +44,9 @@ re-run `infra/hyperfy/test-world.mjs`.
     null-prototype one.
   - **Never exposed:** the secret is never in blueprint props, entity state, snapshots, `/env.js`, any packet or any
     log.
+- `0004-hide-dcl-colliders.patch`: skips Decentraland-convention `*_collider` meshes/groups during `glbToNodes` so
+  collision-only geometry never renders as grey blocks on models uploaded to Virvi-hosted Hyperfy worlds (leaving
+  native Hyperfy physics colliders with `props.node === 'collider'` untouched).
 
 ## Testing and building
 

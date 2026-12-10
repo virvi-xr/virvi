@@ -23,6 +23,7 @@ import { MODEL_TURN, toHyperfyTransform, toVirviPosition, worldToLocal, type Hyp
 import type { VirviTransform } from './virvi-api.js'
 import { VisitRecorder } from './visits.js'
 import { CaptionChoice, CaptionFiles, captionLayout, captionLine, captionTracksOf, ccLayout, ccText } from './captions.js'
+import { stripColliders } from './colliders.js'
 import { BEAT_CARD, BeatPoller, BeatPresence, type BeatCard } from './beats.js'
 import { BeatCardView } from './beat-card-view.js'
 import type { UiNode } from './hud/view.js'
@@ -276,6 +277,7 @@ function runClient(): ClientEditHooks {
         .then((model) => {
           if (shown.get(item.key) !== entry) return // removed or replaced while loading
           // The group carries the Virvi transform; the model turns inside it to face the way Decentraland shows it.
+          stripColliders(model)
           const group = app.create('group')
           place(group, item, shownTransform(item))
           setClick(group, item)

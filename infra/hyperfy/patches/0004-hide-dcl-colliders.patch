@@ -1,0 +1,33 @@
+From 76ffbd75e17a79fdd7895eb45806778acf137b16 Mon Sep 17 00:00:00 2001
+From: Virvi <noreply@virvi.io>
+Date: Wed, 9 Dec 2026 23:11:01 -0500
+Subject: [PATCH] fix(core): skip Decentraland _collider meshes when converting
+ GLBs to nodes
+
+---
+ src/core/extras/glbToNodes.js | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/core/extras/glbToNodes.js b/src/core/extras/glbToNodes.js
+index f8c649e..507d213 100644
+--- a/src/core/extras/glbToNodes.js
++++ b/src/core/extras/glbToNodes.js
+@@ -12,6 +12,15 @@ export function glbToNodes(glb, world) {
+   function parse(object3ds, parentNode) {
+     for (const object3d of object3ds) {
+       const props = object3d.userData || {}
++      // Virvi: Decentraland-convention *_collider meshes/groups are collision-only and never drawn.
++      // Leave native Hyperfy physics colliders (props.node === 'collider') intact.
++      if (props.node !== 'collider') {
++        const nodeName = typeof object3d.name === 'string' ? object3d.name.toLowerCase() : ''
++        const geomName = typeof object3d.geometry?.name === 'string' ? object3d.geometry.name.toLowerCase() : ''
++        if (nodeName.includes('_collider') || geomName.includes('_collider')) {
++          continue
++        }
++      }
+       const isSkinnedMeshRoot = !!object3d.children.find(c => c.isSkinnedMesh)
+       // SkinnedMesh (root)
+       if (isSkinnedMeshRoot) {
+-- 
+2.41.0
+
