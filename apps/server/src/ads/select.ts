@@ -11,8 +11,7 @@ export type Space = { shape: AdShape; formats: AdFormats }
 export function spaceFor(el: { type: string; properties: unknown }): Space | null {
   const p = (el.properties ?? {}) as Record<string, unknown>
   if (el.type === 'ad_space') {
-    const shape = AD_SHAPES.includes(p.shape as AdShape) ? (p.shape as AdShape) : null
-    if (!shape) return null
+    const shape = AD_SHAPES.includes(p.shape as AdShape) ? (p.shape as AdShape) : '16:9'
     const formats: AdFormats = p.formats === 'image' || p.formats === 'video' ? p.formats : 'both'
     return { shape, formats }
   }

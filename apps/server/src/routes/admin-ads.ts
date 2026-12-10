@@ -160,7 +160,7 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
       const raw = r.type === 'ad_space' ? p.shape : p.adShape
       return {
         elementId: r.id, sceneId: r.sceneId, sceneName: r.sceneName, presetName: r.presetName, activePreset: r.presetId === r.activePresetId,
-        name: r.name, type: r.type as AdminAdSpace['type'], shape: isShape(raw) ? raw : r.type === 'video' ? '16:9' : null,
+        name: r.name, type: r.type as AdminAdSpace['type'], shape: isShape(raw) ? raw : '16:9',
         content: contentById.get(r.id) ?? 'family',
       }
     })

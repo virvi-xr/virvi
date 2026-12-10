@@ -44,7 +44,7 @@ describe('owner ad space API', () => {
     const { owner, el } = await seed()
     const get = await call(owner, 'GET', `/api/ad-spaces/${el.id}`)
     expect(get.statusCode).toBe(200)
-    expect(get.json().space).toEqual({ elementId: el.id, content: 'family', ads: [] })
+    expect(get.json().space).toEqual({ elementId: el.id, content: 'family', allowHouseAds: true, ads: [] })
     const put = await call(owner, 'PUT', `/api/ad-spaces/${el.id}/content`, { content: 'approve' })
     expect(put.statusCode).toBe(200)
     expect(put.json().space.content).toBe('approve')
@@ -262,5 +262,19 @@ describe('owner ad space API', () => {
       const putRes = await call(owner, 'PUT', `/api/ad-spaces/${el.id}/content`, { content: 'all' }, extra)
       expect(putRes.statusCode).toBe(403)
     }
+  })
+
+  it('defaults ad_space elements with unset shape to 16:9 instead of returning not_an_ad_space', async () => {
+    const owner = await createUser()
+    const { preset } = await createScene(owner)
+    const legacy = await createElement(preset.id, { type: 'ad_space', name: 'Bar Ad Spaces', properties: {} })
+    const wide = await mkAd('house', [{ shape: '16:9', kind: 'image' }])
+    const res = await call(owner, 'GET', `/api/ad-spaces/${legacy.id}`)
+    expect(res.statusCode).toBe(200)
+    expect(res.json().space.ads.map((a: any) => a.adId)).toEqual([wide.ad.id])
+
+    const created = await call(owner, 'POST', `/api/presets/${preset.id}/elements`, { type: 'ad_space', name: 'API Ad Space' })
+    expect(created.statusCode).toBe(201)
+    expect(created.json().element.properties).toEqual({ shape: '16:9', formats: 'both' })
   })
 })

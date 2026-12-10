@@ -777,14 +777,27 @@ export default async function sceneRoutes(app: FastifyInstance) {
           })
           .returning()
 
+      const rawProps =
+        properties && typeof properties === 'object' && !Array.isArray(properties)
+          ? (properties as Record<string, unknown>)
+          : {}
+      const normalizedProperties =
+        type === 'ad_space'
+          ? {
+              ...rawProps,
+              shape: rawProps.shape || '16:9',
+              formats: rawProps.formats || 'both',
+            }
+          : properties
+
       const room = prepared
       const { element, roomSetId } = room
         ? await commitRoomSet(room, async (tx) => {
-            const [el] = await insertElement(tx, { ...(properties as Record<string, unknown>), modelSrc: room.glbUrl })
+            const [el] = await insertElement(tx, { ...(normalizedProperties as Record<string, unknown>), modelSrc: room.glbUrl })
             const set = await insertRoomSet(room, { sceneElementId: el.id }, tx)
             return { element: el, roomSetId: set.id as string | null }
           })
-        : { element: (await insertElement(db, properties))[0], roomSetId: null }
+        : { element: (await insertElement(db, normalizedProperties))[0], roomSetId: null }
 
       await elementChanged({
         sceneId: preset.sceneId,

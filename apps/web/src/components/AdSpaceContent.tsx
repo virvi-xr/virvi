@@ -34,7 +34,7 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
       (e: any) => {
         if (!live) return
         if (e?.status === 403) setHidden(true)
-        else setError(e?.message ?? t('sceneEd.ad.errLoad'))
+        else setError(adSpaceErrorText(e))
       },
     )
     return () => { live = false }
