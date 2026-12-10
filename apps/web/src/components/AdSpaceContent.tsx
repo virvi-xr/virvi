@@ -1,11 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import type { AdContent, OwnerAdSpace } from '@virvixr/shared'
+import type { AdContent, OwnerAdCandidate, OwnerAdSpace } from '@virvixr/shared'
 import type { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
-import { candidateBadges, adSpaceErrorText } from '@/lib/ads'
 import { safeHttpUrl } from '@/lib/safe-url'
 import AdSpaceDelivery from './AdSpaceDelivery'
 
@@ -15,6 +14,11 @@ const CONTENT_KEYS: Record<AdContent, MessageKey> = {
   all: 'sceneEd.ad.content.all',
   approve: 'sceneEd.ad.content.approve',
 }
+const ERROR_KEYS: Record<string, MessageKey> = {
+  not_an_ad_space: 'sceneEd.ad.errNotAdSpace',
+  ad_not_a_candidate: 'sceneEd.ad.errNotCandidate',
+  content_must_be_family_all_or_approve: 'sceneEd.ad.errChooseSetting',
+}
 
 /** The owner's setting for who can advertise on an ad space, plus per-ad approvals. Renders nothing for callers without full access (403). */
 export default function AdSpaceContent({ elementId, refreshKey, api }: { elementId: string; refreshKey: string; api: ReturnType<typeof useApi> }) {
@@ -23,6 +27,16 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
   const [hidden, setHidden] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const errorFor = (e: { message?: string } | null | undefined, fallback: MessageKey = 'sceneEd.ad.errGeneric') =>
+    t(ERROR_KEYS[e?.message ?? ''] ?? fallback)
+
+  const badgesFor = (ad: Pick<OwnerAdCandidate, 'house' | 'audience'>): string[] => {
+    const out = [t(ad.house ? 'sceneEd.ad.badgeHouse' : 'sceneEd.ad.badgePartner')]
+    if (ad.audience === 'family') out.push(t('sceneEd.ad.badgeFamily'))
+    else if (ad.audience === 'mature') out.push(t('sceneEd.ad.badgeMature'))
+    return out
+  }
 
   useEffect(() => {
     let live = true
@@ -34,7 +48,7 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
       (e: any) => {
         if (!live) return
         if (e?.status === 403) setHidden(true)
-        else setError(adSpaceErrorText(e))
+        else setError(errorFor(e, 'sceneEd.ad.errLoad'))
       },
     )
     return () => { live = false }
@@ -49,7 +63,7 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
     try {
       setSpace((await fn()).space)
     } catch (e: any) {
-      setError(adSpaceErrorText(e))
+      setError(errorFor(e))
     } finally {
       setBusy(false)
     }
@@ -102,7 +116,7 @@ export default function AdSpaceContent({ elementId, refreshKey, api }: { element
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{ad.name}</p>
                     <div className="flex gap-1">
-                      {candidateBadges(ad).map((b) => <span key={b} className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{b}</span>)}
+                      {badgesFor(ad).map((b) => <span key={b} className="rounded bg-gray-800 px-2 py-0.5 text-xs text-gray-400">{b}</span>)}
                     </div>
                     {(() => {
                       const clickHref = safeHttpUrl(ad.clickUrl)

@@ -663,6 +663,11 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
 
   it('calls xAI Grok Imagine image generation/edits (JSON) and async video polling endpoints cleanly', async () => {
     const png = await makePng(32, 32, 90, 200, 140)
+    const jpeg = await sharp({
+      create: { width: 32, height: 32, channels: 3, background: { r: 90, g: 200, b: 140 } },
+    })
+      .jpeg()
+      .toBuffer()
     const requests: Array<{ url: string; method: string; body: any }> = []
     let videoPolls = 0
     const origFetch = globalThis.fetch
@@ -673,7 +678,13 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
       requests.push({ url, method, body })
 
-      if (url.endsWith('/images/generations') || url.endsWith('/images/edits')) {
+      if (url.endsWith('/images/generations')) {
+        return new Response(
+          JSON.stringify({ data: [{ b64_json: jpeg.toString('base64'), revised_prompt: 'refined' }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/images/edits')) {
         return new Response(
           JSON.stringify({ data: [{ b64_json: png.toString('base64'), revised_prompt: 'refined' }] }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -713,6 +724,7 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
         count: 1,
       })
       expect(genOut).toHaveLength(1)
+      expect(genOut[0].contentType).toBe('image/jpeg')
       expect(requests[0].url).toBe('https://api.x.ai/v1/images/generations')
       expect(requests[0].body.model).toBe('grok-imagine-image-2.0')
       expect(requests[0].body.aspect_ratio).toBe('16:9')
@@ -724,6 +736,7 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
         referenceImage: { data: png, contentType: 'image/png', filename: 'base.png' },
       })
       expect(editOut).toHaveLength(1)
+      expect(editOut[0].contentType).toBe('image/png')
       expect(requests[1].url).toBe('https://api.x.ai/v1/images/edits')
       expect(requests[1].body.image.type).toBe('image_url')
       expect(requests[1].body.image.url).toMatch(/^data:image\/png;base64,/)

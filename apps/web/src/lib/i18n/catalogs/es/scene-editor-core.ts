@@ -199,6 +199,14 @@ export const SCENE_EDITOR_CORE_ES_MESSAGES = {
 
   // ── AdSpaceContent & AdSpaceDelivery ────────────────────────────────────────
   'sceneEd.ad.errLoad': 'No se pudieron cargar los ajustes de anuncios',
+  'sceneEd.ad.errNotAdSpace': 'Este elemento no es un espacio publicitario.',
+  'sceneEd.ad.errNotCandidate': 'Ese anuncio ya no puede mostrarse en este espacio. Recarga e inténtalo de nuevo.',
+  'sceneEd.ad.errChooseSetting': 'Elige una de las tres opciones.',
+  'sceneEd.ad.errGeneric': 'Algo salió mal. Inténtalo de nuevo.',
+  'sceneEd.ad.badgeHouse': 'Propio',
+  'sceneEd.ad.badgePartner': 'Asociado',
+  'sceneEd.ad.badgeFamily': 'Apto para toda la familia',
+  'sceneEd.ad.badgeMature': 'Adultos',
   'sceneEd.ad.whoAdvertise': 'Quién puede anunciarse aquí',
   'sceneEd.ad.content.family': 'Solo apto para toda la familia',
   'sceneEd.ad.content.all': 'Permitir todos (incluye anuncios para adultos como alcohol)',

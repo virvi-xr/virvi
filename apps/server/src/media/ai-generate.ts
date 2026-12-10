@@ -606,7 +606,14 @@ export async function saveAiMediaCandidates(
   const savedAssets: Array<typeof mediaAssets.$inferSelect> = []
   for (let i = 0; i < wanted.length; i++) {
     const c = wanted[i]
-    const ext = c.contentType === 'video/mp4' ? 'mp4' : c.contentType === 'image/jpeg' ? 'jpg' : 'png'
+    const ext =
+      c.contentType === 'video/mp4'
+        ? 'mp4'
+        : c.contentType === 'image/jpeg'
+          ? 'jpg'
+          : c.contentType === 'image/webp'
+            ? 'webp'
+            : 'png'
     const filename = makeSlugFilename(entry.prompt, entry.kind, ext, i)
     const altText = `AI generated (${entry.model}): ${entry.prompt}`.slice(0, 400)
     try {

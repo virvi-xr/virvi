@@ -197,6 +197,14 @@ export const SCENE_EDITOR_CORE_EN_MESSAGES = {
 
   // ── AdSpaceContent & AdSpaceDelivery ────────────────────────────────────────
   'sceneEd.ad.errLoad': 'Could not load ad settings',
+  'sceneEd.ad.errNotAdSpace': "This element isn't an ad space.",
+  'sceneEd.ad.errNotCandidate': "That ad can't show in this space any more. Refresh and try again.",
+  'sceneEd.ad.errChooseSetting': 'Choose one of the three settings.',
+  'sceneEd.ad.errGeneric': 'Something went wrong. Try again.',
+  'sceneEd.ad.badgeHouse': 'House',
+  'sceneEd.ad.badgePartner': 'Partner',
+  'sceneEd.ad.badgeFamily': 'Family-friendly',
+  'sceneEd.ad.badgeMature': 'Mature',
   'sceneEd.ad.whoAdvertise': 'Who can advertise here',
   'sceneEd.ad.content.family': 'Family-friendly only',
   'sceneEd.ad.content.all': 'Allow all (includes mature ads such as alcohol)',
