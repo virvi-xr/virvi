@@ -91,6 +91,7 @@ export default async function mediaRoutes(app: FastifyInstance) {
             preset: b.preset,
             style: b.style,
             count: b.count,
+            provider: b.provider,
             referenceAssetId: b.referenceAssetId,
             autoSave: b.autoSave,
           },

@@ -10,9 +10,16 @@ import { issueApiKey } from '../src/oauth/keys.js'
 import {
   AiModerationRefusalError,
   AiProviderError,
+  XaiImageProvider,
+  XaiVideoProvider,
   assertSafeExternalMediaUrl,
+  getAiMediaPreset,
+  listAiImageProviders,
+  listAiVideoProviders,
   setAiImageProviderForTest,
+  setAiImageProvidersForTest,
   setAiVideoProviderForTest,
+  setAiVideoProvidersForTest,
 } from '../src/media/ai-providers.js'
 import { clearAiCandidateCacheForTest } from '../src/media/ai-generate.js'
 import { readBoundedResponseBytes } from '../src/net/public-agent.js'
@@ -541,5 +548,205 @@ describe('LIV-187: AI Image & Video Generation Studio', () => {
 
     // 4. Empty body returns null
     expect(await readBoundedResponseBytes(new Response(new Uint8Array(0)), 64)).toBeNull()
+  })
+
+  it('prefers OpenAI for images and Grok (xAI) for video by default, and lets users choose between configured providers', async () => {
+    const savedEnv = {
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+      XAI_API_KEY: process.env.XAI_API_KEY,
+      FAL_KEY: process.env.FAL_KEY,
+      AI_IMAGE_PROVIDER: process.env.AI_IMAGE_PROVIDER,
+      AI_VIDEO_PROVIDER: process.env.AI_VIDEO_PROVIDER,
+    }
+    try {
+      setAiImageProviderForTest(undefined)
+      setAiVideoProviderForTest(undefined)
+      delete process.env.AI_IMAGE_PROVIDER
+      delete process.env.AI_VIDEO_PROVIDER
+      process.env.OPENAI_API_KEY = 'sk-openai-test'
+      process.env.XAI_API_KEY = 'xai-test-key'
+      process.env.FAL_KEY = 'fal-test-key'
+
+      const imgList = listAiImageProviders()
+      expect(imgList.map((p) => p.id)).toEqual(['openai', 'xai'])
+      expect(imgList[0].model).toBe('gpt-image-1')
+      expect(imgList[1].model).toBe('grok-imagine-image-2.0')
+
+      const vidList = listAiVideoProviders()
+      expect(vidList.map((p) => p.id)).toEqual(['xai', 'fal'])
+      expect(vidList[0].model).toBe('grok-imagine-video-1.5')
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+
+    // Route-level provider selection: OpenAI default, user explicitly selects xAI (Grok), invalid provider -> 400
+    const pngOpenAi = await makePng(64, 64, 10, 120, 240)
+    const pngXai = await makePng(64, 64, 240, 120, 10)
+    const called: string[] = []
+    setAiImageProvidersForTest([
+      {
+        id: 'openai',
+        label: 'OpenAI',
+        model: 'gpt-image-1',
+        async generateImages(req) {
+          called.push('openai')
+          return [{ data: pngOpenAi, contentType: 'image/png', width: req.preset.width, height: req.preset.height }]
+        },
+      },
+      {
+        id: 'xai',
+        label: 'Grok (xAI)',
+        model: 'grok-imagine-image-2.0',
+        async generateImages(req) {
+          called.push('xai')
+          return [{ data: pngXai, contentType: 'image/png', width: req.preset.width, height: req.preset.height }]
+        },
+      },
+    ])
+    setAiVideoProvidersForTest([
+      {
+        id: 'xai',
+        label: 'Grok (xAI)',
+        model: 'grok-imagine-video-1.5',
+        async generateVideo(req) {
+          called.push('xai-video')
+          return { data: FAKE_MP4, contentType: 'video/mp4', width: req.preset.width, height: req.preset.height }
+        },
+      },
+    ])
+
+    const user = await createUser({ displayName: 'Chooser Sam' })
+    await addCredit(db, user.id, 200, 'spend', 'test-topup', new Date())
+
+    const cfgRes = await app.inject({ method: 'GET', url: '/api/media/generate/config', headers: as(user) })
+    expect(cfgRes.statusCode).toBe(200)
+    expect(cfgRes.json().imageProvider).toBe('openai')
+    expect(cfgRes.json().imageProviders.map((p: any) => p.id)).toEqual(['openai', 'xai'])
+    expect(cfgRes.json().videoProvider).toBe('xai')
+    expect(cfgRes.json().videoProviders.map((p: any) => p.id)).toEqual(['xai'])
+
+    // Default image uses OpenAI
+    const genDefault = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', prompt: 'Neon rooftop lounge', preset: 'screen', count: 1 },
+    })
+    expect(genDefault.statusCode).toBe(201)
+    expect(genDefault.json().generation.provider).toBe('openai')
+
+    // Explicitly choosing Grok (xAI) for images routes to xAI
+    const genXai = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', provider: 'xai', prompt: 'Neon rooftop lounge', preset: 'screen', count: 1 },
+    })
+    expect(genXai.statusCode).toBe(201)
+    expect(genXai.json().generation.provider).toBe('xai')
+    expect(genXai.json().generation.model).toBe('grok-imagine-image-2.0')
+
+    // Requesting an unconfigured/invalid provider fails with 400 invalid_provider without charging credits
+    const genBad = await app.inject({
+      method: 'POST',
+      url: '/api/media/generate',
+      headers: as(user),
+      payload: { kind: 'image', provider: 'gemini', prompt: 'Neon rooftop lounge', preset: 'screen', count: 1 },
+    })
+    expect(genBad.statusCode).toBe(400)
+    expect(genBad.json().error).toBe('invalid_provider')
+    expect(called).toEqual(['openai', 'xai'])
+  })
+
+  it('calls xAI Grok Imagine image generation/edits (JSON) and async video polling endpoints cleanly', async () => {
+    const png = await makePng(32, 32, 90, 200, 140)
+    const requests: Array<{ url: string; method: string; body: any }> = []
+    let videoPolls = 0
+    const origFetch = globalThis.fetch
+
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null
+      requests.push({ url, method, body })
+
+      if (url.endsWith('/images/generations') || url.endsWith('/images/edits')) {
+        return new Response(
+          JSON.stringify({ data: [{ b64_json: png.toString('base64'), revised_prompt: 'refined' }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/videos/generations')) {
+        return new Response(JSON.stringify({ request_id: 'vid_req_123' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (url.endsWith('/videos/vid_req_123')) {
+        videoPolls++
+        if (videoPolls === 1) {
+          return new Response(JSON.stringify({ request_id: 'vid_req_123', status: 'pending', progress: 40 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            request_id: 'vid_req_123',
+            status: 'done',
+            video: { url: 'https://vidgen.x.ai/tmp/clip.mp4', duration: 5 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('not found', { status: 404 })
+    }) as typeof fetch
+
+    try {
+      const imgProvider = new XaiImageProvider('xai-key-123')
+      const genOut = await imgProvider.generateImages({
+        prompt: 'Cyberpunk stage backdrop',
+        preset: getAiMediaPreset('screen'),
+        count: 1,
+      })
+      expect(genOut).toHaveLength(1)
+      expect(requests[0].url).toBe('https://api.x.ai/v1/images/generations')
+      expect(requests[0].body.model).toBe('grok-imagine-image-2.0')
+      expect(requests[0].body.aspect_ratio).toBe('16:9')
+
+      const editOut = await imgProvider.generateImages({
+        prompt: 'Add neon rain',
+        preset: getAiMediaPreset('screen'),
+        count: 1,
+        referenceImage: { data: png, contentType: 'image/png', filename: 'base.png' },
+      })
+      expect(editOut).toHaveLength(1)
+      expect(requests[1].url).toBe('https://api.x.ai/v1/images/edits')
+      expect(requests[1].body.image.type).toBe('image_url')
+      expect(requests[1].body.image.url).toMatch(/^data:image\/png;base64,/)
+
+      let downloadedUrl = ''
+      const vidProvider = new XaiVideoProvider('xai-key-123', 'grok-imagine-video-1.5', {
+        pollIntervalMs: 1,
+        downloadMedia: async (url) => {
+          downloadedUrl = url
+          return FAKE_MP4
+        },
+      })
+      const vidOut = await vidProvider.generateVideo({
+        prompt: 'Looping holographic concert lights',
+        preset: getAiMediaPreset('screen'),
+        durationSeconds: 5,
+      })
+      expect(vidOut.contentType).toBe('video/mp4')
+      expect(vidOut.data).toEqual(FAKE_MP4)
+      expect(videoPolls).toBe(2)
+      expect(downloadedUrl).toBe('https://vidgen.x.ai/tmp/clip.mp4')
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

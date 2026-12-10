@@ -1,11 +1,13 @@
 /**
  * Swappable AI image & short-video provider abstraction for Media Library and Design Studio (LIV-187).
  *
- * Image providers (auto-selected from env or explicit `AI_IMAGE_PROVIDER`):
- *   - `openai`  (OPENAI_API_KEY, default model `gpt-image-1` — commercial use, built-in moderation, reference-image editing)
+ * Image providers (auto-selected from env or chosen by the user):
+ *   - `openai`  (OPENAI_API_KEY, default model `gpt-image-1` — preferred default for images, reference-image editing)
+ *   - `xai`     (XAI_API_KEY, default model `grok-imagine-image-2.0` — Grok Imagine image generation & JSON edits)
  *   - `gemini`  (GEMINI_API_KEY, default model `imagen-3.0-generate-002` — Imagen 3 REST API)
  *
- * Video providers (auto-selected from env or explicit `AI_VIDEO_PROVIDER`):
+ * Video providers (auto-selected from env or chosen by the user):
+ *   - `xai`       (XAI_API_KEY, default model `grok-imagine-video-1.5` — preferred default for short video, async polling)
  *   - `fal`       (FAL_KEY, default model `fal-ai/kling-video/v1.6/standard/text-to-video`)
  *   - `replicate` (REPLICATE_API_TOKEN, default model `minimax/video-01`)
  *
@@ -69,14 +71,22 @@ export interface AiVideoRequest {
   referenceImageUrl?: string | null
 }
 
+export interface AiProviderOption {
+  id: string
+  label: string
+  model: string
+}
+
 export interface AiImageProvider {
   readonly id: string
+  readonly label?: string
   readonly model: string
   generateImages(req: AiImageRequest): Promise<AiGeneratedBuffer[]>
 }
 
 export interface AiVideoProvider {
   readonly id: string
+  readonly label?: string
   readonly model: string
   generateVideo(req: AiVideoRequest): Promise<AiGeneratedBuffer>
 }
@@ -202,6 +212,7 @@ async function downloadBoundedBytes(url: string, maxBytes: number, timeoutMs: nu
 
 export class OpenAiImageProvider implements AiImageProvider {
   readonly id = 'openai'
+  readonly label = 'OpenAI'
   readonly model: string
   private readonly apiKey: string
   private readonly baseUrl: string
@@ -301,6 +312,7 @@ export class OpenAiImageProvider implements AiImageProvider {
 
 export class GeminiImageProvider implements AiImageProvider {
   readonly id = 'gemini'
+  readonly label = 'Google Imagen'
   readonly model: string
   private readonly apiKey: string
 
@@ -367,6 +379,7 @@ export class GeminiImageProvider implements AiImageProvider {
 
 export class FalVideoProvider implements AiVideoProvider {
   readonly id = 'fal'
+  readonly label = 'Fal'
   readonly model: string
   private readonly apiKey: string
 
@@ -421,6 +434,7 @@ export class FalVideoProvider implements AiVideoProvider {
 
 export class ReplicateVideoProvider implements AiVideoProvider {
   readonly id = 'replicate'
+  readonly label = 'Replicate'
   readonly model: string
   private readonly apiToken: string
 
@@ -472,43 +486,347 @@ export class ReplicateVideoProvider implements AiVideoProvider {
   }
 }
 
+// ── xAI Grok Imagine Image Provider (grok-imagine-image-2.0) ────────────────
+
+export class XaiImageProvider implements AiImageProvider {
+  readonly id = 'xai'
+  readonly label = 'Grok (xAI)'
+  readonly model: string
+  private readonly apiKey: string
+  private readonly baseUrl: string
+
+  constructor(
+    apiKey: string,
+    model = process.env.XAI_IMAGE_MODEL?.trim() || 'grok-imagine-image-2.0',
+    baseUrl = process.env.XAI_BASE_URL?.trim() || 'https://api.x.ai/v1',
+  ) {
+    this.apiKey = apiKey
+    this.model = model
+    this.baseUrl = baseUrl.replace(/\/+$/, '')
+  }
+
+  async generateImages(req: AiImageRequest): Promise<AiGeneratedBuffer[]> {
+    const prompt = buildProviderPrompt(req.prompt, req.preset, req.style)
+    const isEdit = Boolean(req.referenceImage)
+    const endpoint = isEdit ? `${this.baseUrl}/images/edits` : `${this.baseUrl}/images/generations`
+
+    const payload: Record<string, unknown> = {
+      model: this.model,
+      prompt,
+      aspect_ratio: req.preset.aspectRatio,
+      n: req.count,
+      response_format: 'b64_json',
+    }
+    if (req.referenceImage) {
+      const mime = req.referenceImage.contentType || 'image/png'
+      payload.image = {
+        url: `data:${mime};base64,${req.referenceImage.data.toString('base64')}`,
+        type: 'image_url',
+      }
+    }
+
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+      PROVIDER_TIMEOUT_MS,
+    )
+
+    const body = (await res.json().catch(() => null)) as {
+      data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>
+      error?: { code?: string; message?: string } | string
+    } | null
+
+    if (!res.ok) {
+      const errObj = typeof body?.error === 'object' ? body.error : null
+      const code = errObj?.code ?? ''
+      const msg = typeof body?.error === 'string' ? body.error : (errObj?.message ?? '')
+      if (
+        code === 'content_policy_violation' ||
+        code === 'moderation_blocked' ||
+        /safety|policy|moderat|nsfw|blocked/i.test(msg)
+      ) {
+        throw new AiModerationRefusalError('Your prompt was rejected by the AI provider safety filter.')
+      }
+      throw new AiProviderError(msg || `Grok image generation failed (${res.status}).`, 502)
+    }
+
+    const items = body?.data ?? []
+    if (items.length === 0) throw new AiProviderError('AI provider returned no images.', 502)
+
+    const out: AiGeneratedBuffer[] = []
+    for (const item of items) {
+      let data: Buffer
+      if (item.b64_json) {
+        data = Buffer.from(item.b64_json, 'base64')
+      } else if (item.url) {
+        data = await downloadBoundedBytes(item.url, 20 * 1024 * 1024, PROVIDER_TIMEOUT_MS)
+      } else {
+        continue
+      }
+      out.push({
+        data,
+        contentType: 'image/png',
+        width: req.preset.width,
+        height: req.preset.height,
+        revisedPrompt: item.revised_prompt,
+      })
+    }
+    if (out.length === 0) throw new AiProviderError('AI provider returned no image data.', 502)
+    return out
+  }
+}
+
+// ── xAI Grok Imagine Short-Video Provider (grok-imagine-video-1.5) ──────────
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export class XaiVideoProvider implements AiVideoProvider {
+  readonly id = 'xai'
+  readonly label = 'Grok (xAI)'
+  readonly model: string
+  private readonly apiKey: string
+  private readonly baseUrl: string
+  private readonly pollIntervalMs: number
+  private readonly downloadMedia: (url: string, maxBytes: number, timeoutMs: number) => Promise<Buffer>
+
+  constructor(
+    apiKey: string,
+    model = process.env.XAI_VIDEO_MODEL?.trim() || 'grok-imagine-video-1.5',
+    opts: {
+      baseUrl?: string
+      pollIntervalMs?: number
+      downloadMedia?: (url: string, maxBytes: number, timeoutMs: number) => Promise<Buffer>
+    } = {},
+  ) {
+    this.apiKey = apiKey
+    this.model = model
+    this.baseUrl = (opts.baseUrl || process.env.XAI_BASE_URL?.trim() || 'https://api.x.ai/v1').replace(/\/+$/, '')
+    this.pollIntervalMs = opts.pollIntervalMs ?? 4_000
+    this.downloadMedia = opts.downloadMedia ?? downloadBoundedBytes
+  }
+
+  async generateVideo(req: AiVideoRequest): Promise<AiGeneratedBuffer> {
+    const prompt = buildProviderPrompt(req.prompt, req.preset, req.style)
+    const payload: Record<string, unknown> = {
+      model: this.model,
+      prompt,
+      duration: Math.max(1, Math.min(15, Math.round(req.durationSeconds ?? 5))),
+      aspect_ratio: req.preset.aspectRatio,
+      resolution: '720p',
+    }
+    if (req.referenceImageUrl) {
+      payload.image = { url: req.referenceImageUrl }
+    }
+
+    const startRes = await fetchWithTimeout(
+      `${this.baseUrl}/videos/generations`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+      PROVIDER_TIMEOUT_MS,
+    )
+
+    const startBody = (await startRes.json().catch(() => null)) as {
+      request_id?: string
+      id?: string
+      error?: { message?: string; code?: string } | string
+    } | null
+
+    if (!startRes.ok) {
+      const msg = typeof startBody?.error === 'string' ? startBody.error : (startBody?.error?.message ?? '')
+      if (/safety|policy|moderat|nsfw|blocked/i.test(msg)) {
+        throw new AiModerationRefusalError('Your video prompt was rejected by the AI provider safety filter.')
+      }
+      throw new AiProviderError(msg || `Grok video generation failed (${startRes.status}).`, 502)
+    }
+
+    const requestId = startBody?.request_id || startBody?.id
+    if (!requestId) {
+      throw new AiProviderError('Grok video provider did not return a request_id.', 502)
+    }
+
+    const deadline = Date.now() + VIDEO_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      const remainingMs = Math.max(2_000, deadline - Date.now())
+      const pollRes = await fetchWithTimeout(
+        `${this.baseUrl}/videos/${encodeURIComponent(requestId)}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${this.apiKey}` },
+        },
+        Math.min(30_000, remainingMs),
+      )
+
+      const pollBody = (await pollRes.json().catch(() => null)) as {
+        status?: string
+        video?: { url?: string }
+        error?: { message?: string; code?: string } | string
+      } | null
+
+      if (!pollRes.ok) {
+        const msg = typeof pollBody?.error === 'string' ? pollBody.error : (pollBody?.error?.message ?? '')
+        if (/safety|policy|moderat|nsfw|blocked/i.test(msg)) {
+          throw new AiModerationRefusalError('Your video prompt was rejected by the AI provider safety filter.')
+        }
+        throw new AiProviderError(msg || `Grok video status check failed (${pollRes.status}).`, 502)
+      }
+
+      const status = (pollBody?.status ?? '').toLowerCase()
+      if (status === 'done' || status === 'completed' || pollBody?.video?.url) {
+        const videoUrl = pollBody?.video?.url
+        if (!videoUrl) {
+          throw new AiProviderError('Grok video provider completed without a video URL.', 502)
+        }
+        const data = await this.downloadMedia(videoUrl, VIDEO_MAX_BYTES, Math.min(60_000, Math.max(10_000, deadline - Date.now())))
+        return { data, contentType: 'video/mp4', width: req.preset.width, height: req.preset.height }
+      }
+
+      if (status === 'failed' || status === 'expired' || status === 'canceled') {
+        const msg = typeof pollBody?.error === 'string' ? pollBody.error : (pollBody?.error?.message ?? '')
+        if (/safety|policy|moderat|nsfw|blocked/i.test(msg)) {
+          throw new AiModerationRefusalError('Your video prompt was rejected by the AI provider safety filter.')
+        }
+        throw new AiProviderError(msg || `Grok video generation ${status}.`, 502)
+      }
+
+      await sleepMs(Math.min(this.pollIntervalMs, Math.max(0, deadline - Date.now())))
+    }
+
+    throw new AiProviderError('Grok video generation timed out. Your credits have been refunded.', 504)
+  }
+}
+
 // ── Provider Resolution & Test Overrides ────────────────────────────────────
+
+const PROVIDER_LABELS: Record<string, string> = {
+  openai: 'OpenAI',
+  xai: 'Grok (xAI)',
+  gemini: 'Google Imagen',
+  fal: 'Fal',
+  replicate: 'Replicate',
+}
+
+function labelFor(p: { id: string; label?: string }): string {
+  return p.label || PROVIDER_LABELS[p.id] || p.id
+}
 
 let testImageProvider: AiImageProvider | null | undefined = undefined
 let testVideoProvider: AiVideoProvider | null | undefined = undefined
+let testImageProviders: AiImageProvider[] | undefined = undefined
+let testVideoProviders: AiVideoProvider[] | undefined = undefined
 
 /** Tests only: override the active AI image provider (`null` disables, `undefined` restores env resolution). */
 export function setAiImageProviderForTest(provider: AiImageProvider | null | undefined): void {
   testImageProvider = provider
+  testImageProviders = undefined
 }
 
 /** Tests only: override the active AI video provider (`null` disables, `undefined` restores env resolution). */
 export function setAiVideoProviderForTest(provider: AiVideoProvider | null | undefined): void {
   testVideoProvider = provider
+  testVideoProviders = undefined
 }
 
-export function resolveAiImageProvider(): AiImageProvider | null {
-  if (testImageProvider !== undefined) return testImageProvider
-  const forced = process.env.AI_IMAGE_PROVIDER?.trim().toLowerCase()
+/** Tests only: override the list of configured AI image providers (first entry is default). */
+export function setAiImageProvidersForTest(providers: AiImageProvider[] | undefined): void {
+  testImageProviders = providers
+  testImageProvider = undefined
+}
+
+/** Tests only: override the list of configured AI video providers (first entry is default). */
+export function setAiVideoProvidersForTest(providers: AiVideoProvider[] | undefined): void {
+  testVideoProviders = providers
+  testVideoProvider = undefined
+}
+
+function configuredImageProviders(): AiImageProvider[] {
+  if (testImageProviders !== undefined) return testImageProviders
+  if (testImageProvider !== undefined) return testImageProvider ? [testImageProvider] : []
+
   const openaiKey = process.env.OPENAI_API_KEY?.trim()
+  const xaiKey = process.env.XAI_API_KEY?.trim()
   const geminiKey = process.env.GEMINI_API_KEY?.trim()
+  const forced = process.env.AI_IMAGE_PROVIDER?.trim().toLowerCase()
 
-  if (forced === 'openai') return openaiKey ? new OpenAiImageProvider(openaiKey) : null
-  if (forced === 'gemini') return geminiKey ? new GeminiImageProvider(geminiKey) : null
-  if (openaiKey) return new OpenAiImageProvider(openaiKey)
-  if (geminiKey) return new GeminiImageProvider(geminiKey)
-  return null
+  const list: AiImageProvider[] = []
+  if (openaiKey) list.push(new OpenAiImageProvider(openaiKey))
+  if (xaiKey) list.push(new XaiImageProvider(xaiKey))
+  if (geminiKey) list.push(new GeminiImageProvider(geminiKey))
+
+  if (forced) {
+    const idx = list.findIndex((p) => p.id === forced)
+    if (idx > 0) {
+      const [preferred] = list.splice(idx, 1)
+      list.unshift(preferred)
+    } else if (idx === -1) {
+      return []
+    }
+  }
+  return list
 }
 
-export function resolveAiVideoProvider(): AiVideoProvider | null {
-  if (testVideoProvider !== undefined) return testVideoProvider
-  const forced = process.env.AI_VIDEO_PROVIDER?.trim().toLowerCase()
+function configuredVideoProviders(): AiVideoProvider[] {
+  if (testVideoProviders !== undefined) return testVideoProviders
+  if (testVideoProvider !== undefined) return testVideoProvider ? [testVideoProvider] : []
+
+  const xaiKey = process.env.XAI_API_KEY?.trim()
   const falKey = process.env.FAL_KEY?.trim()
   const replicateToken = process.env.REPLICATE_API_TOKEN?.trim()
+  const forced = process.env.AI_VIDEO_PROVIDER?.trim().toLowerCase()
 
-  if (forced === 'fal') return falKey ? new FalVideoProvider(falKey) : null
-  if (forced === 'replicate') return replicateToken ? new ReplicateVideoProvider(replicateToken) : null
-  if (falKey) return new FalVideoProvider(falKey)
-  if (replicateToken) return new ReplicateVideoProvider(replicateToken)
-  return null
+  const list: AiVideoProvider[] = []
+  if (xaiKey) list.push(new XaiVideoProvider(xaiKey))
+  if (falKey) list.push(new FalVideoProvider(falKey))
+  if (replicateToken) list.push(new ReplicateVideoProvider(replicateToken))
+
+  if (forced) {
+    const idx = list.findIndex((p) => p.id === forced)
+    if (idx > 0) {
+      const [preferred] = list.splice(idx, 1)
+      list.unshift(preferred)
+    } else if (idx === -1) {
+      return []
+    }
+  }
+  return list
+}
+
+export function listAiImageProviders(): AiProviderOption[] {
+  return configuredImageProviders().map((p) => ({ id: p.id, label: labelFor(p), model: p.model }))
+}
+
+export function listAiVideoProviders(): AiProviderOption[] {
+  return configuredVideoProviders().map((p) => ({ id: p.id, label: labelFor(p), model: p.model }))
+}
+
+export function resolveAiImageProvider(requestedId?: string | null): AiImageProvider | null {
+  const list = configuredImageProviders()
+  if (requestedId) {
+    const clean = requestedId.trim().toLowerCase()
+    return list.find((p) => p.id === clean) ?? null
+  }
+  return list[0] ?? null
+}
+
+export function resolveAiVideoProvider(requestedId?: string | null): AiVideoProvider | null {
+  const list = configuredVideoProviders()
+  if (requestedId) {
+    const clean = requestedId.trim().toLowerCase()
+    return list.find((p) => p.id === clean) ?? null
+  }
+  return list[0] ?? null
 }

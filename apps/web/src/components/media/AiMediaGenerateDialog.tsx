@@ -10,6 +10,12 @@ import { CheckIcon, SparkleIcon, XSmallIcon } from '@/components/icons'
 
 export type AiMediaPresetId = 'screen' | 'billboard' | 'beat' | 'vertical' | 'texture'
 
+interface AiProviderOption {
+  id: string
+  label: string
+  model: string
+}
+
 interface AiConfig {
   imageEnabled: boolean
   videoEnabled: boolean
@@ -17,6 +23,8 @@ interface AiConfig {
   imageModel: string | null
   videoProvider: string | null
   videoModel: string | null
+  imageProviders?: AiProviderOption[]
+  videoProviders?: AiProviderOption[]
   presets: Array<{ id: AiMediaPresetId; aspectRatio: string; width: number; height: number; supportsVideo: boolean }>
   pricing: { imageCents: number; videoCents: number; maxVariants: number; trialVideoAllowed: boolean }
   account: { trial: boolean; isAdmin: boolean; creditCents: number; used: number; limit: number; remaining: number }
@@ -102,6 +110,7 @@ export function AiMediaGenerateDialog({
   const [style, setStyle] = useState('')
   const [referenceAssetId, setReferenceAssetId] = useState('')
   const [count, setCount] = useState(2)
+  const [providerByKind, setProviderByKind] = useState<{ image: string; video: string }>({ image: '', video: '' })
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -138,8 +147,11 @@ export function AiMediaGenerateDialog({
   const unitCents = kind === 'video' ? (cfg?.pricing.videoCents ?? 45) : (cfg?.pricing.imageCents ?? 8)
   const totalCents = unitCents * effectiveCount
   const priceLabel = formatCents(totalCents, t('aiMedia.priceFree'))
+  const availableProviders = kind === 'video' ? (cfg?.videoProviders ?? []) : (cfg?.imageProviders ?? [])
+  const selectedProviderId = providerByKind[kind] || availableProviders[0]?.id || ''
+  const selectedProvider = availableProviders.find((p) => p.id === selectedProviderId) ?? availableProviders[0] ?? null
   const providerReady = kind === 'video' ? Boolean(cfg?.videoEnabled) : Boolean(cfg?.imageEnabled)
-  const activeModel = kind === 'video' ? cfg?.videoModel : cfg?.imageModel
+  const activeModel = selectedProvider?.model ?? (kind === 'video' ? cfg?.videoModel : cfg?.imageModel)
   const insufficientCredits = Boolean(cfg && totalCents > 0 && cfg.account.creditCents < totalCents)
   const capExhausted = Boolean(cfg && cfg.account.remaining <= 0)
   const canGenerate = Boolean(
@@ -163,6 +175,7 @@ export function AiMediaGenerateDialog({
         preset,
         style: style || undefined,
         count: effectiveCount,
+        provider: selectedProvider?.id || undefined,
         referenceAssetId: referenceAssetId || undefined,
       })
       setGeneration({
@@ -356,8 +369,25 @@ export function AiMediaGenerateDialog({
               </div>
             </div>
 
-            {/* Style, Reference image, Variant count */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {/* Style, Reference image, Variant count & Provider selector */}
+            <div className={`grid grid-cols-1 gap-3 ${availableProviders.length > 1 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+              {availableProviders.length > 1 && (
+                <label className="block text-xs text-gray-300">
+                  {t('aiMedia.providerLabel')}
+                  <select
+                    value={selectedProviderId}
+                    onChange={(e) => setProviderByKind((prev) => ({ ...prev, [kind]: e.target.value }))}
+                    className="mt-1 w-full rounded-md border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-xs text-white"
+                  >
+                    {availableProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label} ({p.model})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <label className="block text-xs text-gray-300">
                 {t('aiMedia.styleLabel')}
                 <select

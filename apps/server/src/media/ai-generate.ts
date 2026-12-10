@@ -26,6 +26,8 @@ import {
   AiProviderError,
   getAiMediaPreset,
   isAiMediaPreset,
+  listAiImageProviders,
+  listAiVideoProviders,
   resolveAiImageProvider,
   resolveAiVideoProvider,
   type AiMediaKind,
@@ -131,8 +133,10 @@ async function countUsedGenerations(userId: string, trial: boolean, now: Date): 
 
 export async function getAiMediaConfig(userId: string, opts: { isAdmin?: boolean; now?: Date } = {}) {
   const now = opts.now ?? new Date()
-  const imageProvider = resolveAiImageProvider()
-  const videoProvider = resolveAiVideoProvider()
+  const imageProviders = listAiImageProviders()
+  const videoProviders = listAiVideoProviders()
+  const imageProvider = imageProviders[0] ?? null
+  const videoProvider = videoProviders[0] ?? null
   const pricing = aiMediaPricing()
   const trial = await isTrialUser(userId)
   const used = await countUsedGenerations(userId, trial, now)
@@ -141,12 +145,14 @@ export async function getAiMediaConfig(userId: string, opts: { isAdmin?: boolean
   const adminFree = Boolean(opts.isAdmin)
 
   return {
-    imageEnabled: Boolean(imageProvider),
-    videoEnabled: Boolean(videoProvider),
+    imageEnabled: imageProviders.length > 0,
+    videoEnabled: videoProviders.length > 0,
     imageProvider: imageProvider?.id ?? null,
     imageModel: imageProvider?.model ?? null,
     videoProvider: videoProvider?.id ?? null,
     videoModel: videoProvider?.model ?? null,
+    imageProviders,
+    videoProviders,
     presets: AI_MEDIA_PRESETS.map((p) => ({
       id: p.id,
       aspectRatio: p.aspectRatio,
@@ -249,6 +255,7 @@ export interface GenerateAiMediaInput {
   preset?: unknown
   style?: unknown
   count?: unknown
+  provider?: unknown
   referenceAssetId?: unknown
   autoSave?: unknown
 }
@@ -303,10 +310,16 @@ export async function generateAiMedia(
   }
   const count = rawCount
 
-  const imageProvider = kind === 'image' ? resolveAiImageProvider() : null
-  const videoProvider = kind === 'video' ? resolveAiVideoProvider() : null
-  const activeProvider = kind === 'image' ? imageProvider : videoProvider
-  if (!activeProvider) {
+  let requestedProvider: string | null = null
+  if (input.provider !== undefined && input.provider !== null && input.provider !== '') {
+    if (typeof input.provider !== 'string' || !/^[a-z0-9_-]{1,32}$/i.test(input.provider.trim())) {
+      throw new AiMediaError(400, 'invalid_provider', 'Invalid AI provider.')
+    }
+    requestedProvider = input.provider.trim().toLowerCase()
+  }
+
+  const defaultProvider = kind === 'image' ? resolveAiImageProvider() : resolveAiVideoProvider()
+  if (!defaultProvider) {
     throw new AiMediaError(
       503,
       'provider_not_configured',
@@ -314,6 +327,12 @@ export async function generateAiMedia(
         ? 'AI image generation is not configured on this server yet.'
         : 'AI video generation is not configured on this server yet.',
     )
+  }
+  const imageProvider = kind === 'image' ? resolveAiImageProvider(requestedProvider) : null
+  const videoProvider = kind === 'video' ? resolveAiVideoProvider(requestedProvider) : null
+  const activeProvider = kind === 'image' ? imageProvider : videoProvider
+  if (!activeProvider) {
+    throw new AiMediaError(400, 'invalid_provider', 'Selected AI provider is not available for this media type.')
   }
 
   // Reference image ownership verification (prevents cross-account IDOR)

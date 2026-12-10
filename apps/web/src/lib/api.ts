@@ -869,6 +869,8 @@ function useRealApi() {
         imageModel: string | null
         videoProvider: string | null
         videoModel: string | null
+        imageProviders?: Array<{ id: string; label: string; model: string }>
+        videoProviders?: Array<{ id: string; label: string; model: string }>
         presets: Array<{ id: 'screen' | 'billboard' | 'beat' | 'vertical' | 'texture'; aspectRatio: string; width: number; height: number; supportsVideo: boolean }>
         pricing: { imageCents: number; videoCents: number; maxVariants: number; trialVideoAllowed: boolean }
         account: { trial: boolean; isAdmin: boolean; creditCents: number; used: number; limit: number; remaining: number }
@@ -879,6 +881,7 @@ function useRealApi() {
       preset?: 'screen' | 'billboard' | 'beat' | 'vertical' | 'texture'
       style?: string
       count?: number
+      provider?: string
       referenceAssetId?: string
       autoSave?: boolean
     }) =>
