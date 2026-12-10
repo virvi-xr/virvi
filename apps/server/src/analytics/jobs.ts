@@ -24,7 +24,7 @@ import { expireStaleUploads } from '../library/scene-library.js'
 import { scrubEndedRaffles } from '../raffles/sweeps.js'
 import { scrubBeats } from '../beats/retention.js'
 import { purgeOldAdViews, summarizeAdDays } from '../ads/summaries.js'
-import { settleHouseEarningsForDay } from '../ads/house-earnings.js'
+import { settleHouseEarningsForDay, settlePartnerAdEarningsForDay } from '../ads/house-earnings.js'
 import { sendNotificationDigests } from '../notifications/email.js'
 
 const HOUR = 3_600_000
@@ -383,9 +383,11 @@ registerDailyJob('stale-upload-expire', (now) => expireStaleUploads(now))
 registerDailyJob('raffle-retention', (now) => scrubEndedRaffles(now))
 registerDailyJob('beat-retention', (now) => scrubBeats(now))
 registerDailyJob('ad-summaries', (now) => summarizeAdDays(now))
-registerDailyJob('ad-house-earnings', (now) => {
+registerDailyJob('ad-house-earnings', async (now) => {
   const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  return settleHouseEarningsForDay(yesterday, now)
+  const house = await settleHouseEarningsForDay(yesterday, now)
+  const partner = await settlePartnerAdEarningsForDay(yesterday, now)
+  return { house, partner }
 })
 registerDailyJob('ad-retention', (now) => purgeOldAdViews(now))
 registerDailyJob('notification-email-digest', (now) => sendNotificationDigests(now))

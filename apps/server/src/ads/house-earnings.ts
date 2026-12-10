@@ -30,10 +30,12 @@ import {
   adEvents,
   adHouseEarnings,
   adSpaceSettings,
+  ads,
   sceneElements,
   scenes,
 } from '../db/schema.js'
 import { computeAdPricingOverview, getAdPricingConfig } from './pricing.js'
+import { recordCreatorEarning } from '../payouts/service.js'
 
 /** Pure calculation of the active house-ad owner CPM (strictly below the paid owner rate). */
 export function computeEffectiveHouseRate(
@@ -256,7 +258,7 @@ export async function settleHouseEarningsForDay(day: string, now = new Date()): 
       }
     }
 
-    await db
+    const [inserted] = await db
       .insert(adHouseEarnings)
       .values({
         day,
@@ -273,12 +275,36 @@ export async function settleHouseEarningsForDay(day: string, now = new Date()): 
         flagReason,
       })
       .onConflictDoNothing()
+      .returning()
 
     settledRows++
     if (status === 'accrued') {
       networkSpent += earnedCents
       sceneSpent.set(item.sceneId, (sceneSpent.get(item.sceneId) ?? 0) + earnedCents)
       accruedCents += earnedCents
+      if (inserted && earnedCents > 0 && inserted.ownerUserId) {
+        const availableAt = new Date(now.getTime() + config.payoutHoldDays * 86_400_000)
+        await recordCreatorEarning(
+          {
+            userId: inserted.ownerUserId,
+            source: 'house_ad',
+            referenceType: 'ad_house_earning',
+            referenceId: String(inserted.id),
+            grossCents: earnedCents,
+            feeBps: 0, // House-ad CPM is already the owner's net rate
+            description: `House-ad earnings (${day}, ${item.verifiedOnScreenViews} verified views)`,
+            availableAt,
+            metadata: {
+              day,
+              sceneId: item.sceneId,
+              elementId: item.elementId,
+              views: item.verifiedOnScreenViews,
+              rateCpmCents,
+            },
+          },
+          now,
+        )
+      }
     } else if (status === 'held_review') {
       heldCents += earnedCents
     } else if (status === 'budget_exhausted') {
@@ -287,6 +313,104 @@ export async function settleHouseEarningsForDay(day: string, now = new Date()): 
   }
 
   return { day, rateCpmCents, rateSource, settledRows, accruedCents, heldCents, budgetExhaustedRows }
+}
+
+export interface PartnerSettlementResult {
+  day: string
+  settledRows: number
+  grossCents: number
+  ownerNetCents: number
+}
+
+/**
+ * Turns one closed UTC day's verified paid partner-ad impressions into idempotent creator ledger rows
+ * (90/10 split by default, respecting `payoutHoldDays` clearing window, LIV-25 + LIV-31).
+ */
+export async function settlePartnerAdEarningsForDay(
+  day: string,
+  now = new Date(),
+): Promise<PartnerSettlementResult> {
+  const config = await getAdPricingConfig()
+  const rows = await db
+    .select({
+      adId: adEvents.adId,
+      sceneId: adEvents.sceneId,
+      elementId: adEvents.elementId,
+      verifiedOnScreenViews: sql<number>`count(*)::int`,
+    })
+    .from(adEvents)
+    .where(
+      and(
+        eq(adEvents.day, day),
+        eq(adEvents.level, 'on_screen'),
+        eq(adEvents.verified, true),
+        eq(adEvents.house, false),
+      ),
+    )
+    .groupBy(adEvents.adId, adEvents.sceneId, adEvents.elementId)
+
+  if (!rows.length) {
+    return { day, settledRows: 0, grossCents: 0, ownerNetCents: 0 }
+  }
+
+  const adIds = [...new Set(rows.map((r) => r.adId))]
+  const sceneIds = [...new Set(rows.map((r) => r.sceneId))]
+  const elementIds = [...new Set(rows.map((r) => r.elementId))]
+
+  const [adRows, sceneRows, elementRows] = await Promise.all([
+    db.select({ id: ads.id, name: ads.name, kind: ads.kind, cpmCents: ads.cpmCents }).from(ads).where(inArray(ads.id, adIds)),
+    db.select({ id: scenes.id, ownerId: scenes.ownerId, deletedAt: scenes.deletedAt }).from(scenes).where(inArray(scenes.id, sceneIds)),
+    db.select({ id: sceneElements.id, enabled: sceneElements.enabled }).from(sceneElements).where(inArray(sceneElements.id, elementIds)),
+  ])
+
+  const adMap = new Map(adRows.map((a) => [a.id, a]))
+  const sceneMap = new Map(sceneRows.map((s) => [s.id, s]))
+  const elMap = new Map(elementRows.map((e) => [e.id, e]))
+
+  const availableAt = new Date(now.getTime() + config.payoutHoldDays * 86_400_000)
+  let settledRows = 0
+  let grossCents = 0
+  let ownerNetCents = 0
+
+  for (const r of rows) {
+    const ad = adMap.get(r.adId)
+    const scene = sceneMap.get(r.sceneId)
+    const el = elMap.get(r.elementId)
+    if (!ad || ad.kind !== 'partner' || !ad.cpmCents || ad.cpmCents <= 0) continue
+    if (!scene || scene.deletedAt || !scene.ownerId || !el || !el.enabled) continue
+
+    const views = Number(r.verifiedOnScreenViews)
+    const rowGross = Math.floor((views * ad.cpmCents) / 1000)
+    if (rowGross <= 0) continue
+
+    const { entry, created } = await recordCreatorEarning(
+      {
+        userId: scene.ownerId,
+        source: 'ad_revenue',
+        referenceType: 'ad_partner_day',
+        referenceId: `${day}:${ad.id}:${r.elementId}`,
+        grossCents: rowGross,
+        description: `Partner ad revenue: ${ad.name} (${day}, ${views} verified views)`,
+        availableAt,
+        metadata: {
+          day,
+          adId: ad.id,
+          sceneId: r.sceneId,
+          elementId: r.elementId,
+          views,
+          cpmCents: ad.cpmCents,
+        },
+      },
+      now,
+    )
+    if (created) {
+      settledRows++
+      grossCents += entry.grossCents
+      ownerNetCents += entry.netCents
+    }
+  }
+
+  return { day, settledRows, grossCents, ownerNetCents }
 }
 
 async function currentHouseRateInfo(now = new Date()): Promise<HouseAdRateInfo> {
@@ -442,6 +566,7 @@ export async function reviewFlaggedHouseEarning(
 ): Promise<HouseEarningRow | null> {
   const [existing] = await db.select().from(adHouseEarnings).where(eq(adHouseEarnings.id, id)).limit(1)
   if (!existing) return null
+  const now = new Date()
   const [updated] = await db
     .update(adHouseEarnings)
     .set({
@@ -449,9 +574,35 @@ export async function reviewFlaggedHouseEarning(
       earnedCents: decision === 'approve' ? existing.earnedCents : 0,
       flagReason: decision === 'approve' ? null : `rejected_review:${existing.flagReason ?? 'abuse'}`,
       reviewedBy: reviewerId,
-      reviewedAt: new Date(),
+      reviewedAt: now,
     })
     .where(eq(adHouseEarnings.id, id))
     .returning()
+
+  if (updated && decision === 'approve' && updated.earnedCents > 0 && updated.ownerUserId) {
+    const config = await getAdPricingConfig()
+    const availableAt = new Date(now.getTime() + config.payoutHoldDays * 86_400_000)
+    await recordCreatorEarning(
+      {
+        userId: updated.ownerUserId,
+        source: 'house_ad',
+        referenceType: 'ad_house_earning',
+        referenceId: String(updated.id),
+        grossCents: updated.earnedCents,
+        feeBps: 0,
+        description: `House-ad earnings approved (${updated.day}, ${updated.verifiedOnScreenViews} verified views)`,
+        availableAt,
+        metadata: {
+          day: updated.day,
+          sceneId: updated.sceneId,
+          elementId: updated.elementId,
+          views: updated.verifiedOnScreenViews,
+          reviewedBy: reviewerId,
+        },
+      },
+      now,
+    )
+  }
+
   return updated ? (await hydrateRows([updated]))[0] : null
 }

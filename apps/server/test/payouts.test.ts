@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { assetLibraryItems, assetPurchases, creatorLedgerEntries, creatorPayoutAccounts, creatorPayouts, users } from '../src/db/schema.js'
+import { adEvents, ads, assetLibraryItems, assetPurchases, creatorLedgerEntries, creatorPayoutAccounts, creatorPayouts, sceneElements, users } from '../src/db/schema.js'
 import { handleWebhookEvent, setStripe } from '../src/integrations/stripe.js'
+import { settlePartnerAdEarningsForDay } from '../src/ads/house-earnings.js'
 import {
   computeRevenueSplit,
   recordCreatorEarning,
@@ -468,5 +469,73 @@ describe('Unified Creator Payouts, Ledger & Stripe Connect (LIV-31)', () => {
     const [pRow] = await db.select().from(assetPurchases).where(eq(assetPurchases.id, purchaseId))
     expect(pRow.status).toBe('completed')
     expect(pRow.receiptNumber).toBe(sellerSummary.json().ledger[0].receiptNumber)
+  })
+
+  it('settles verified partner ad impressions into the creator payouts ledger with 90/10 split and idempotency (LIV-25 + LIV-31)', async () => {
+    const ownerRow = await createUser({ email: 'landowner@virvi.test', displayName: 'Venue Owner' })
+    const ownerToken = tokenFor(ownerRow)
+    const { scene, preset } = await createScene(ownerRow, 'Neon Venue')
+
+    const [screen] = await db
+      .insert(sceneElements)
+      .values({
+        presetId: preset.id,
+        type: 'ad_space',
+        name: 'Main Stage Screen',
+        enabled: true,
+        properties: {},
+      })
+      .returning()
+
+    // Paid partner campaign at $20.00 CPM (2000 cents per 1,000 verified on-screen views)
+    const [partnerAd] = await db
+      .insert(ads)
+      .values({
+        name: 'Synthwave Festival',
+        kind: 'partner',
+        clickUrl: 'https://festival.example',
+        status: 'active',
+        reviewStatus: 'approved',
+        cpmCents: 2000,
+      })
+      .returning()
+
+    // 500 verified on-screen views -> $10.00 gross -> $9.00 creator net / $1.00 Virvi fee
+    const day = '2026-12-08'
+    const now = new Date('2026-12-09T12:00:00.000Z')
+    const eventsToInsert = Array.from({ length: 500 }, (_, i) => ({
+      adId: partnerAd.id,
+      elementId: screen.id,
+      sceneId: scene.id,
+      level: 'on_screen',
+      day,
+      viewerKey: `h:viewer-${i}`,
+      verified: true,
+      house: false,
+      occurredAt: new Date('2026-12-08T18:00:00.000Z'),
+    }))
+    await db.insert(adEvents).values(eventsToInsert)
+
+    const res1 = await settlePartnerAdEarningsForDay(day, now)
+    expect(res1.settledRows).toBe(1)
+    expect(res1.grossCents).toBe(1000)
+    expect(res1.ownerNetCents).toBe(900)
+
+    // Re-running settlement for the same day must be 100% idempotent
+    const res2 = await settlePartnerAdEarningsForDay(day, now)
+    expect(res2.settledRows).toBe(0)
+
+    const summary = await app.inject({
+      method: 'GET',
+      url: '/api/payouts/summary',
+      headers: { authorization: `Bearer ${ownerToken}` },
+    })
+    expect(summary.statusCode).toBe(200)
+    // Subject to payoutHoldDays clearing window -> sits in pending until cleared, lifetime net = $9.00
+    expect(summary.json().balance.lifetimeGrossCents).toBe(1000)
+    expect(summary.json().balance.lifetimePlatformFeeCents).toBe(100)
+    expect(summary.json().balance.lifetimeNetCents).toBe(900)
+    expect(summary.json().ledger).toHaveLength(1)
+    expect(summary.json().ledger[0].source).toBe('ad_revenue')
   })
 })

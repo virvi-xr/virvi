@@ -10,7 +10,7 @@ import { adReport } from '../ads/report.js'
 import { recordReview, resetReview } from '../ads/review.js'
 import { spaceContentFor } from '../ads/content.js'
 import { computeAdPricingOverview, recordAdPricingSnapshot, saveAdPricingConfig } from '../ads/pricing.js'
-import { getAdminHouseEarnings, reviewFlaggedHouseEarning, settleHouseEarningsForDay } from '../ads/house-earnings.js'
+import { getAdminHouseEarnings, reviewFlaggedHouseEarning, settleHouseEarningsForDay, settlePartnerAdEarningsForDay } from '../ads/house-earnings.js'
 
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -119,7 +119,8 @@ export default async function adminAdsRoutes(app: FastifyInstance) {
         ? rawDay
         : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
     const settlement = await settleHouseEarningsForDay(day)
-    return reply.send({ settlement, house: await getAdminHouseEarnings() })
+    const partnerSettlement = await settlePartnerAdEarningsForDay(day)
+    return reply.send({ settlement, partnerSettlement, house: await getAdminHouseEarnings() })
   })
 
   app.post<{ Params: { id: string }; Body: { decision?: unknown } }>('/api/admin/ads/house-earnings/:id/review', async (request, reply) => {
