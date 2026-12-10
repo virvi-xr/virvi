@@ -27,6 +27,7 @@ import { useInstance } from '@/lib/instance'
 import { canManageBranding } from '@/lib/branding'
 import { BrandingSettings } from './BrandingSettings'
 import { BillingSection } from './BillingSection'
+import { CreatorPayoutsSection } from '@/components/settings/CreatorPayoutsSection'
 import { Webhooks } from './Webhooks'
 import { LanguageSetting } from './LanguageSetting'
 import { useI18n } from '@/lib/i18n/context'
@@ -48,8 +49,10 @@ export default function SettingsPage() {
   const settingsTabs = SETTINGS_TAB_KEYS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }))
   const [activeTab, setActiveTab] = useState<SettingsTab>('account')
   useEffect(() => {
-    const raw = new URLSearchParams(window.location.search).get('tab') as SettingsTab | null
+    const params = new URLSearchParams(window.location.search)
+    const raw = params.get('tab') as SettingsTab | null
     if (raw && SETTINGS_TAB_KEYS.some((tab) => tab.id === raw)) setActiveTab(raw)
+    else if (params.get('payouts')) setActiveTab('billing')
   }, [])
   const chooseTab = (next: SettingsTab) => {
     setActiveTab(next)
@@ -504,6 +507,7 @@ export default function SettingsPage() {
       {activeTab === 'billing' && (
         <div className="space-y-8">
           <BillingSection />
+          <CreatorPayoutsSection />
 
           {/* Your Organizations */}
           <section>

@@ -389,6 +389,12 @@ export async function handleWebhookEvent(event: any): Promise<void> {
       if (subId) await markPaymentSucceeded(subId)
       break
     }
+
+    case 'account.updated': {
+      const { syncConnectAccountFromStripeEvent } = await import('../payouts/service.js')
+      await syncConnectAccountFromStripeEvent(event.data.object)
+      break
+    }
   }
 }
 

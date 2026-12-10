@@ -346,6 +346,37 @@ export const DASHBOARD_ADMIN_EN_MESSAGES = {
   'admin.summitColInPersonSr': 'In-person place',
   'admin.summitConfirm': 'Confirm',
   'admin.summitDecline': 'Decline',
+
+  // Admin Payouts (LIV-31)
+  'admin.linkPayouts': 'Creator Payouts',
+  'admin.payoutsTitle': 'Creator Payouts & Ledger',
+  'admin.payoutsSubtitle':
+    'Process Stripe Connect transfers, manage payout holds, and record refunds or disputes across Ads and Marketplace.',
+  'admin.payoutsSplitBadge': 'Split: {share}% creator / {fee}% Virvi · Min payout {min}',
+  'admin.payoutsRequestsHeading': 'Payout Requests',
+  'admin.payoutsRequestsEmpty': 'No payout requests yet.',
+  'admin.payoutsAccountsHeading': 'Connected Creator Accounts',
+  'admin.payoutsAccountsEmpty': 'No creator payout accounts yet.',
+  'admin.payoutsLedgerHeading': 'Recent Ledger Transactions',
+  'admin.payoutsLedgerEmpty': 'No ledger entries yet.',
+  'admin.payoutsProcessBtn': 'Send transfer',
+  'admin.payoutsProcessConfirm': 'Send {amount} via Stripe Connect to {name}?',
+  'admin.payoutsCancelBtn': 'Cancel & refund balance',
+  'admin.payoutsCancelConfirm': 'Cancel payout {receipt} and return {amount} to creator balance?',
+  'admin.payoutsHoldBtn': 'Place hold',
+  'admin.payoutsLiftHoldBtn': 'Lift hold',
+  'admin.payoutsRefundBtn': 'Refund',
+  'admin.payoutsDisputeBtn': 'Dispute',
+  'admin.payoutsReverseConfirm': 'Record {kind} for receipt {receipt} and deduct from creator balance?',
+  'admin.payoutsColCreator': 'Creator',
+  'admin.payoutsColReceipt': 'Receipt',
+  'admin.payoutsColAmount': 'Amount',
+  'admin.payoutsColStatus': 'Status',
+  'admin.payoutsColTax': 'KYC / Tax',
+  'admin.payoutsColHold': 'Hold',
+  'admin.payoutsColSource': 'Source',
+  'admin.payoutsColActions': 'Actions',
+  'admin.payoutsLoadErr': 'Failed to load payouts overview.',
 } as const
 
 export type DashboardAdminMessageKey = keyof typeof DASHBOARD_ADMIN_EN_MESSAGES

@@ -942,6 +942,11 @@ const CASES: Case[] = [
   // Account passkeys (LIV-293): scoped strictly to eq(userPasskeys.userId, request.user.id)
   { route: 'PATCH /api/auth/passkeys/:id', url: (f) => `/api/auth/passkeys/${f.bPasskey.id}`, body: () => ({ label: 'pwned' }) },
   { route: 'DELETE /api/auth/passkeys/:id', url: (f) => `/api/auth/passkeys/${f.bPasskey.id}` },
+  // Unified Creator Payouts (LIV-31): admin-only payout processing, holds, and refund/dispute reversals
+  { route: 'POST /api/admin/payouts/:payoutId/process', url: () => `/api/admin/payouts/${AD_ID}/process`, body: () => ({}) },
+  { route: 'POST /api/admin/payouts/:payoutId/cancel', url: () => `/api/admin/payouts/${AD_ID}/cancel`, body: () => ({ reason: 'pwned' }) },
+  { route: 'POST /api/admin/payouts/accounts/:userId/hold', url: (f) => `/api/admin/payouts/accounts/${f.b.id}/hold`, body: () => ({ hold: true, reason: 'pwned' }) },
+  { route: 'POST /api/admin/payouts/ledger/:entryId/reverse', url: () => `/api/admin/payouts/ledger/${AD_ID}/reverse`, body: () => ({ kind: 'refund', reason: 'pwned' }) },
 ]
 
 // Collected routes with a `:param` (or a body id) that are not another account's resource, each with its reason.

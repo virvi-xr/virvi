@@ -5336,3 +5336,100 @@ export const aiMediaGenerations = pgTable('ai_media_generations', {
 }, (t) => ({
   userCreatedIdx: index('ai_media_generations_user_created_idx').on(t.userId, t.createdAt),
 }))
+
+// ── Unified Creator Payouts, Ledger & Stripe Connect (LIV-31) ───────────────
+
+/**
+ * Creator/landowner payout account (shared across Ad Platform & Asset Marketplace, LIV-31).
+ * Uses Stripe Connect Express so KYC and W-9/W-8 tax collection are handled directly by Stripe.
+ */
+export const creatorPayoutAccounts = pgTable('creator_payout_accounts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().unique().references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').$type<'stripe_connect'>().notNull().default('stripe_connect'),
+  stripeAccountId: text('stripe_account_id').unique(),
+  country: text('country').notNull().default('US'),
+  currency: text('currency').notNull().default('usd'),
+  onboardingStatus: text('onboarding_status')
+    .$type<'not_started' | 'pending' | 'complete' | 'restricted'>()
+    .notNull()
+    .default('not_started'),
+  chargesEnabled: boolean('charges_enabled').notNull().default(false),
+  payoutsEnabled: boolean('payouts_enabled').notNull().default(false),
+  detailsSubmitted: boolean('details_submitted').notNull().default(false),
+  taxFormStatus: text('tax_form_status')
+    .$type<'unsubmitted' | 'pending' | 'verified'>()
+    .notNull()
+    .default('unsubmitted'),
+  requirementsDue: jsonb('requirements_due').$type<string[]>().notNull().default([]),
+  payoutHold: boolean('payout_hold').notNull().default(false),
+  payoutHoldReason: text('payout_hold_reason'),
+  payoutHoldSetBy: uuid('payout_hold_set_by').references(() => users.id, { onDelete: 'set null' }),
+  payoutHoldSetAt: timestamp('payout_hold_set_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  onboardingIdx: index('creator_payout_accounts_status_idx').on(t.onboardingStatus, t.payoutHold),
+}))
+
+/**
+ * Immutable earnings, split, payout, refund & dispute ledger (LIV-31).
+ * Every transaction receives a unique receipt number (`VRV-...`) and stores the exact gross amount,
+ * Virvi platform fee split, and signed creator net cents so historical balances are never retroactively altered.
+ */
+export const creatorLedgerEntries = pgTable('creator_ledger_entries', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  source: text('source')
+    .$type<'ad_revenue' | 'house_ad' | 'marketplace_sale' | 'payout' | 'refund' | 'dispute' | 'adjustment'>()
+    .notNull(),
+  referenceType: text('reference_type').notNull(),
+  referenceId: text('reference_id'),
+  grossCents: integer('gross_cents').notNull().default(0),
+  platformFeeBps: integer('platform_fee_bps').notNull().default(1000),
+  platformFeeCents: integer('platform_fee_cents').notNull().default(0),
+  /** Signed delta to creator balance: positive for earnings/credits, negative for payouts/refunds/disputes. */
+  netCents: integer('net_cents').notNull(),
+  currency: text('currency').notNull().default('usd'),
+  status: text('status')
+    .$type<'pending' | 'available' | 'paid' | 'reversed'>()
+    .notNull()
+    .default('available'),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  receiptNumber: text('receipt_number').notNull().unique(),
+  description: text('description').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  userCreatedIdx: index('creator_ledger_entries_user_created_idx').on(t.userId, t.createdAt),
+  userStatusIdx: index('creator_ledger_entries_user_status_idx').on(t.userId, t.status),
+  refIdempotentUq: uniqueIndex('creator_ledger_entries_ref_uq').on(t.source, t.referenceType, t.referenceId),
+}))
+
+/**
+ * Creator payout requests and Stripe Connect transfers (LIV-31).
+ */
+export const creatorPayouts = pgTable('creator_payouts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  payoutAccountId: uuid('payout_account_id').references(() => creatorPayoutAccounts.id, { onDelete: 'set null' }),
+  amountCents: integer('amount_cents').notNull(),
+  currency: text('currency').notNull().default('usd'),
+  status: text('status')
+    .$type<'requested' | 'processing' | 'paid' | 'failed' | 'cancelled'>()
+    .notNull()
+    .default('requested'),
+  stripeTransferId: text('stripe_transfer_id').unique(),
+  failureReason: text('failure_reason'),
+  receiptNumber: text('receipt_number').notNull().unique(),
+  ledgerEntryId: uuid('ledger_entry_id').references(() => creatorLedgerEntries.id, { onDelete: 'set null' }),
+  processedBy: uuid('processed_by').references(() => users.id, { onDelete: 'set null' }),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+  processedAt: timestamp('processed_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  userCreatedIdx: index('creator_payouts_user_created_idx').on(t.userId, t.createdAt),
+  statusIdx: index('creator_payouts_status_idx').on(t.status, t.requestedAt),
+}))

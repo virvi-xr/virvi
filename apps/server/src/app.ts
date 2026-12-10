@@ -53,6 +53,7 @@ import { buildProofProfileCacheVersion, loadProofOgCardInput, withProofProfileMe
 import sceneCodeRoutes from './routes/scene-code.js'
 import sceneCodeBuildRoutes from './routes/scene-code-build.js'
 import billingRoutes from './routes/billing.js'
+import payoutRoutes from './routes/payouts.js'
 import companionUploadRoutes from './routes/companion-upload.js'
 import organizationRoutes from './routes/organizations.js'
 import apiKeyRoutes from './routes/api-keys.js'
@@ -396,6 +397,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     withRawJson(scope)
     await scope.register(billingRoutes)
   })
+  await app.register(payoutRoutes)
   await app.register(companionUploadRoutes)
   await app.register(organizationRoutes)
   await app.register(apiKeyRoutes)

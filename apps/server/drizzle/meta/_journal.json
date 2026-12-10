@@ -127,6 +127,13 @@
       "when": 1796859868542,
       "tag": "0017_new_lila_cheney",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796864375336,
+      "tag": "0018_clean_paper_doll",
+      "breakpoints": true
     }
   ]
 }

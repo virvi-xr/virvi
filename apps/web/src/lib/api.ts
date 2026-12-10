@@ -2392,5 +2392,175 @@ function useRealApi() {
         method: 'DELETE',
         userAction: true,
       }),
+
+    // ── Unified Creator Payouts & Stripe Connect (LIV-31) ────────────────────
+    getPayoutSummary: () =>
+      apiFetch<{
+        connectConfigured: boolean
+        account: {
+          id: string
+          provider: 'stripe_connect'
+          connected: boolean
+          country: string
+          currency: string
+          onboardingStatus: 'not_started' | 'pending' | 'complete' | 'restricted'
+          chargesEnabled: boolean
+          payoutsEnabled: boolean
+          detailsSubmitted: boolean
+          taxFormStatus: 'unsubmitted' | 'pending' | 'verified'
+          requirementsDue: string[]
+          payoutHold: boolean
+          payoutHoldReason: string | null
+        } | null
+        balance: {
+          availableCents: number
+          pendingCents: number
+          paidOutCents: number
+          lifetimeGrossCents: number
+          lifetimePlatformFeeCents: number
+          lifetimeNetCents: number
+          currency: string
+          platformFeeBps: number
+          creatorSharePct: number
+          minPayoutCents: number
+          canRequestPayout: boolean
+          blockedReason: string | null
+        }
+        ledger: Array<{
+          id: string
+          source: string
+          referenceType: string
+          referenceId: string | null
+          grossCents: number
+          platformFeeBps: number
+          platformFeeCents: number
+          netCents: number
+          currency: string
+          status: string
+          availableAt: string
+          receiptNumber: string
+          description: string
+          createdAt: string
+        }>
+        payouts: Array<{
+          id: string
+          amountCents: number
+          currency: string
+          status: string
+          stripeTransferId: string | null
+          failureReason: string | null
+          receiptNumber: string
+          requestedAt: string
+          processedAt: string | null
+          completedAt: string | null
+        }>
+      }>('/api/payouts/summary'),
+    startConnectOnboarding: (country?: string) =>
+      apiFetch<{ url: string; onboardingStatus: string }>('/api/payouts/connect/onboard', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(country ? { country } : {}),
+      }),
+    refreshConnectStatus: () =>
+      apiFetch<{
+        onboardingStatus: string
+        chargesEnabled: boolean
+        payoutsEnabled: boolean
+        detailsSubmitted: boolean
+        taxFormStatus: string
+        requirementsDue: string[]
+      }>('/api/payouts/connect/refresh', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    openConnectDashboard: () =>
+      apiFetch<{ url: string }>('/api/payouts/connect/dashboard', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    requestCreatorPayout: (amountCents?: number) =>
+      apiFetch<{
+        payout: { id: string; amountCents: number; currency: string; status: string; receiptNumber: string; requestedAt: string }
+        remainingAvailableCents: number
+      }>('/api/payouts/request', {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(amountCents !== undefined ? { amountCents } : {}),
+      }),
+    getAdminPayouts: () =>
+      apiFetch<{
+        config: { connectConfigured: boolean; platformFeeBps: number; creatorSharePct: number; minPayoutCents: number }
+        payouts: Array<{
+          id: string
+          userId: string
+          displayName: string
+          email: string | null
+          amountCents: number
+          currency: string
+          status: string
+          stripeTransferId: string | null
+          failureReason: string | null
+          receiptNumber: string
+          requestedAt: string
+          processedAt: string | null
+          completedAt: string | null
+        }>
+        accounts: Array<{
+          id: string
+          userId: string
+          displayName: string
+          email: string | null
+          connected: boolean
+          country: string
+          currency: string
+          onboardingStatus: string
+          payoutsEnabled: boolean
+          taxFormStatus: string
+          payoutHold: boolean
+          payoutHoldReason: string | null
+          updatedAt: string
+        }>
+        ledger: Array<{
+          id: string
+          userId: string
+          displayName: string
+          email: string | null
+          source: string
+          grossCents: number
+          platformFeeCents: number
+          netCents: number
+          currency: string
+          status: string
+          receiptNumber: string
+          description: string
+          createdAt: string
+        }>
+      }>('/api/admin/payouts'),
+    processAdminPayout: (payoutId: string) =>
+      apiFetch<{ payout: any }>(`/api/admin/payouts/${encodeURIComponent(payoutId)}/process`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({}),
+      }),
+    cancelAdminPayout: (payoutId: string, reason?: string) =>
+      apiFetch<{ payout: any }>(`/api/admin/payouts/${encodeURIComponent(payoutId)}/cancel`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ reason }),
+      }),
+    setAdminPayoutHold: (userId: string, hold: boolean, reason?: string) =>
+      apiFetch<{ account: any }>(`/api/admin/payouts/accounts/${encodeURIComponent(userId)}/hold`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ hold, reason }),
+      }),
+    reverseAdminLedgerEntry: (entryId: string, kind: 'refund' | 'dispute', reason?: string) =>
+      apiFetch<{ reversal: any }>(`/api/admin/payouts/ledger/${encodeURIComponent(entryId)}/reverse`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify({ kind, reason }),
+      }),
   }), [apiFetch, downloadBlob, token, user?.trial, dropDeadSession, renew, swapToStoredAccount])
 }
