@@ -1,40 +1,32 @@
 ---
-title: Instalación en Hyperfy
-description: Muestra una escena de Virvi en tu propio mundo de Hyperfy con la app de Virvi.
+title: Configuración de Hyperfy
+description: Muestra una escena de Virvi en tu propio mundo de Hyperfy o crea un mundo alojado con «Iniciar sesión con Virvi».
 ---
 
-La **app de Virvi** (`virvi.hyp`) muestra una de tus escenas de Virvi dentro de un mundo de Hyperfy administrado por ti y refleja tus cambios del panel en tiempo real.
+La **app de Virvi** (`virvi.hyp`) es una pequeña app para Hyperfy que muestra tu escena de Virvi dentro de cualquier mundo de Hyperfy y sincroniza tus cambios en vivo desde el panel.
 
-## Conectar un mundo
+## Conectar un mundo propio
 
-1. En el panel de Virvi, abre **Sincronizar** y elige la escena.
-2. En **Tus mundos de Hyperfy**, elige **Conectar un mundo** y ponle nombre.
-3. Copia la **clave del mundo (world key)** que se muestra una sola vez y descarga `virvi.hyp` (también disponible en [virvi.io/downloads](https://virvi.io/downloads/)).
-
-## Instalar la app
-
-1. Arrastra `virvi.hyp` dentro de tu mundo de Hyperfy.
-2. Abre los ajustes de la app y pega tu clave en **Virvi world key**.
-3. Deja **Virvi feed URL** como `https://api.virvi.io` (o tu `PUBLIC_URL` si autoalojas Virvi).
-
-La escena aparece en pocos segundos y las ediciones posteriores se actualizan en ~1 segundo.
+1. En el panel de Virvi, abre **Sincronización (Sync)** y selecciona tu escena.
+2. En **Tus mundos de Hyperfy**, elige **Conectar un mundo** y asígnale un nombre.
+3. Copia la **clave del mundo** (se muestra una sola vez) y descarga `virvi.hyp` (también disponible en [virvi.io/downloads](https://virvi.io/downloads/)).
+4. Arrastra `virvi.hyp` a tu mundo de Hyperfy, pega la clave en **Virvi world key** y deja **Virvi feed URL** como `https://api.virvi.io` (o el `PUBLIC_URL` de tu servidor propio).
 
 ## Qué se renderiza
 
-- **Pantallas de video:** transmisión HLS en vivo o lista de reproducción / imagen en espera, con subtítulos (**CC**).
-- **Imágenes, modelos 3D y sonidos.**
-- **Enlaces externos** y **BEATs** (con tarjeta y código de reclamo en virvi.io).
-- **Widgets y reglas** emitidos como eventos del mundo.
+- **Pantallas de video** (streams en vivo, listas de reproducción, subtítulos CC y funciones programadas), **imágenes**, **modelos 3D** (con colliders de Decentraland ocultos automáticamente desde la versión `1.10.0`), **sonidos**, **enlaces externos**, **BEATs** y **widgets/reglas**.
 
 ## Editar desde dentro de Hyperfy
 
-Los administradores y constructores del mundo ven una barra superior de Virvi:
+Los administradores y constructores del mundo ven la barra superior de Virvi para editar sin salir del mundo:
 
-1. Pulsa **Link to Virvi** y aprueba el código de emparejamiento en `virvi.io/pair/<código>`.
-2. Activa **Editar** para mover, rotar y escalar objetos con el gizmo (pulsa **L** para fijar eje X/Y/Z; `` ` `` o **Esc** para soltar el puntero).
-3. Cambia presets, enciende o apaga transmisiones en vivo, asigna acciones al hacer clic o coloca modelos 3D (`/virvi <URL-GLB>` en el chat).
-4. Puedes revocar cualquier sesión desde **Configuración → Wallets y dispositivos → Sesiones de Hyperfy vinculadas**.
+1. Presiona **Link to Virvi** en la barra superior y aprueba el código en `virvi.io/pair/<code>` (o entra directamente con **Iniciar sesión con Virvi** en mundos alojados).
+2. Usa **Edit** para mover, rotar y escalar objetos (tecla **L** para bloquear ejes), cambiar presets en **Scene layout**, controlar streams en **Streams**, colocar modelos en **3D Models** o dirigir sesiones en **Open Mic**.
+3. Presiona `` ` `` o **Esc** para liberar el puntero y hacer clic en los paneles. Puedes revocar cualquier sesión desde **Ajustes → Cuenta → Sesiones de Hyperfy vinculadas**.
 
-## Mundos alojados por Virvi
+## Mundos alojados e «Iniciar sesión con Virvi»
 
-Si no quieres operar tu propio servidor de Hyperfy, en **Sincronizar → Crear un mundo alojado** Virvi aprovisiona un mundo listo para usar con la app de Virvi ya instalada.
+Si no quieres operar Hyperfy por tu cuenta, Virvi puede alojar mundos por ti desde **Sincronización → Crear un mundo alojado** (1 mundo en Creator, 3 en Pro, 10 en Studio, ilimitados en Enterprise):
+
+- **Identidad persistente y roles automáticos:** con **Iniciar sesión con Virvi** (passkey, wallet o correo), quienes regresan conservan su identidad y nombre de Virvi entre dispositivos. Los propietarios y administradores reciben permisos de **Admin** automáticamente, los co-anfitriones/editores reciben permisos de **Builder** y el HUD de Virvi se desbloquea sin códigos de emparejamiento manuales.
+- **Política de acceso:** en **Sincronización**, elige entre **Invitados + Inicio de sesión con Virvi** (predeterminado) o **Requerir inicio de sesión con Virvi** para limitar el acceso a cuentas registradas.
