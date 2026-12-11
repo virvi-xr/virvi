@@ -1,0 +1,34 @@
+{
+  "description": "Profile C (LIV-325): Free creator/giveaway airdrop wearable with zero /v1/sales rows and mixed claimed, unclaimed, and unprofiled cold wallets (including a formula-injection test name).",
+  "item": {
+    "network": "MATIC",
+    "contractAddress": "0x3333333333333333333333333333333333333333",
+    "itemId": "0",
+    "name": "Community Event Badge",
+    "category": "wearable",
+    "rarity": "uncommon",
+    "maxSupply": 10000,
+    "available": 9996,
+    "creator": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "managers": [],
+    "thumbnail": "https://peer.decentraland.org/lambdas/collections/contents/urn:decentraland:matic:collections-v2:0x3333333333333333333333333333333333333333:0/thumbnail"
+  },
+  "subgraphNfts": [
+    { "tokenId": "1", "issuedId": "1", "owner": { "address": "0xd000000000000000000000000000000000000001" }, "createdAt": "1795000100", "soldAt": null, "transferredAt": "1795000100" },
+    { "tokenId": "2", "issuedId": "2", "owner": { "address": "0xd000000000000000000000000000000000000002" }, "createdAt": "1795000200", "soldAt": null, "transferredAt": "1795000200" },
+    { "tokenId": "3", "issuedId": "3", "owner": { "address": "0xd000000000000000000000000000000000000003" }, "createdAt": "1795000300", "soldAt": null, "transferredAt": "1795000300" },
+    { "tokenId": "4", "issuedId": "4", "owner": { "address": "0xd000000000000000000000000000000000000004" }, "createdAt": "1795000400", "soldAt": null, "transferredAt": "1795000400" }
+  ],
+  "subgraphMints": [
+    { "searchTokenId": "1", "searchIssuedId": "1", "beneficiary": "0xd000000000000000000000000000000000000001", "minter": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "timestamp": "1795000100", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "2", "searchIssuedId": "2", "beneficiary": "0xd000000000000000000000000000000000000002", "minter": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "timestamp": "1795000200", "searchPrimarySalePrice": "0", "searchIsStoreMinter": false },
+    { "searchTokenId": "3", "searchIssuedId": "3", "beneficiary": "0xd000000000000000000000000000000000000003", "minter": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "timestamp": "1795000300", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "4", "searchIssuedId": "4", "beneficiary": "0xd000000000000000000000000000000000000004", "minter": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "timestamp": "1795000400", "searchPrimarySalePrice": null, "searchIsStoreMinter": false }
+  ],
+  "marketplaceSales": [],
+  "catalystProfiles": [
+    { "avatars": [{ "ethAddress": "0xd000000000000000000000000000000000000001", "name": "ClaimedWinner", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xd000000000000000000000000000000000000002", "name": "", "hasClaimedName": false, "unclaimedName": "UnclaimedFan" }] },
+    { "avatars": [{ "ethAddress": "0xd000000000000000000000000000000000000004", "name": "=CMD|' /C calc'!A0", "hasClaimedName": false, "unclaimedName": "=CMD|' /C calc'!A0" }] }
+  ]
+}

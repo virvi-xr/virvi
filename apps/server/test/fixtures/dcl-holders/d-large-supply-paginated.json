@@ -1,0 +1,55 @@
+{
+  "description": "Profile D (LIV-325): Large-supply (>2,000 minted) Common wearable with itemId=5 (66-digit 256-bit ERC721CollectionV2 tokenIds) demonstrating cursor pagination (issuedId_gt) across 3 pages.",
+  "item": {
+    "network": "MATIC",
+    "contractAddress": "0x4444444444444444444444444444444444444444",
+    "itemId": "5",
+    "name": "Festival Hoodie",
+    "category": "wearable",
+    "rarity": "common",
+    "maxSupply": 100000,
+    "available": 97490,
+    "totalSupply": 2510,
+    "creator": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "managers": [],
+    "thumbnail": "https://peer.decentraland.org/lambdas/collections/contents/urn:decentraland:matic:collections-v2:0x4444444444444444444444444444444444444444:5/thumbnail"
+  },
+  "paginationBenchmark": {
+    "measuredOn": "2026-12-10",
+    "pageSize": 1000,
+    "pagesMeasured": [
+      { "issuedIdGt": "0", "rows": 1000, "bytes": 167893, "latencyMs": 4184, "firstIssuedId": "1", "lastIssuedId": "1000" },
+      { "issuedIdGt": "1000", "rows": 1000, "bytes": 170131, "latencyMs": 3879, "firstIssuedId": "1001", "lastIssuedId": "2000" },
+      { "issuedIdGt": "2000", "rows": 1000, "bytes": 170067, "latencyMs": 3776, "firstIssuedId": "2001", "lastIssuedId": "3000" }
+    ]
+  },
+  "subgraphPages": [
+    {
+      "issuedIdGt": "0",
+      "nfts": [
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554887681", "issuedId": "1", "owner": { "address": "0xe000000000000000000000000000000000000001" }, "createdAt": "1760000001", "soldAt": null, "transferredAt": "1760000001" },
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554888680", "issuedId": "1000", "owner": { "address": "0xe000000000000000000000000000000000001000" }, "createdAt": "1760100000", "soldAt": null, "transferredAt": "1760100000" }
+      ]
+    },
+    {
+      "issuedIdGt": "1000",
+      "nfts": [
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554888681", "issuedId": "1001", "owner": { "address": "0xe000000000000000000000000000000000001001" }, "createdAt": "1760100100", "soldAt": null, "transferredAt": "1760100100" },
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554889680", "issuedId": "2000", "owner": { "address": "0xe000000000000000000000000000000000002000" }, "createdAt": "1760200000", "soldAt": null, "transferredAt": "1760200000" }
+      ]
+    },
+    {
+      "issuedIdGt": "2000",
+      "nfts": [
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554889681", "issuedId": "2001", "owner": { "address": "0xe000000000000000000000000000000000002001" }, "createdAt": "1760200100", "soldAt": null, "transferredAt": "1760200100" },
+        { "tokenId": "526561458342785933489590138418352161594475477002745556271554890190", "issuedId": "2510", "owner": { "address": "0xe000000000000000000000000000000000002510" }, "createdAt": "1760251000", "soldAt": null, "transferredAt": "1760251000" }
+      ]
+    }
+  ],
+  "marketplaceSales": [
+    { "id": "55001-POLYGON", "itemId": "5", "contractAddress": "0x4444444444444444444444444444444444444444", "buyer": "0xe000000000000000000000000000000000002001", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "25000000000000000000", "timestamp": 1760200100000, "tokenId": "526561458342785933489590138418352161594475477002745556271554889681", "txHash": "0x0000000000000000000000000000000000000000000000000000000000055001", "type": "order", "network": "MATIC" }
+  ],
+  "catalystProfiles": [
+    { "avatars": [{ "ethAddress": "0xe000000000000000000000000000000000000001", "name": "EarlyAttendee", "hasClaimedName": true, "unclaimedName": "" }] }
+  ]
+}

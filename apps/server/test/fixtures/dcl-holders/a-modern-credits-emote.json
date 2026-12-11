@@ -1,0 +1,45 @@
+{
+  "description": "Profile A (LIV-325): Small Polygon v2 emote with creator self-mint (#1) and 5 modern MarketplaceV5/Credits paid primary sales (#2-#6) where subgraph sales[] is empty and /v1/sales provides exact wei MANA prices.",
+  "item": {
+    "network": "MATIC",
+    "contractAddress": "0x1111111111111111111111111111111111111111",
+    "itemId": "0",
+    "name": "Storybook Reading",
+    "category": "emote",
+    "rarity": "legendary",
+    "maxSupply": 100,
+    "available": 94,
+    "creator": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "managers": [],
+    "thumbnail": "https://peer.decentraland.org/lambdas/collections/contents/urn:decentraland:matic:collections-v2:0x1111111111111111111111111111111111111111:0/thumbnail"
+  },
+  "subgraphNfts": [
+    { "tokenId": "1", "issuedId": "1", "owner": { "address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, "createdAt": "1796651380", "soldAt": null, "transferredAt": "1796651380" },
+    { "tokenId": "2", "issuedId": "2", "owner": { "address": "0xb000000000000000000000000000000000000001" }, "createdAt": "1796665640", "soldAt": null, "transferredAt": "1796665640" },
+    { "tokenId": "3", "issuedId": "3", "owner": { "address": "0xb000000000000000000000000000000000000002" }, "createdAt": "1796755102", "soldAt": null, "transferredAt": "1796755102" },
+    { "tokenId": "4", "issuedId": "4", "owner": { "address": "0xb000000000000000000000000000000000000003" }, "createdAt": "1796819395", "soldAt": null, "transferredAt": "1796819395" },
+    { "tokenId": "5", "issuedId": "5", "owner": { "address": "0xb000000000000000000000000000000000000004" }, "createdAt": "1796921162", "soldAt": null, "transferredAt": "1796921162" },
+    { "tokenId": "6", "issuedId": "6", "owner": { "address": "0xb000000000000000000000000000000000000005" }, "createdAt": "1796921585", "soldAt": null, "transferredAt": "1796921585" }
+  ],
+  "subgraphMints": [
+    { "searchTokenId": "1", "searchIssuedId": "1", "beneficiary": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "minter": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "timestamp": "1796651380", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "2", "searchIssuedId": "2", "beneficiary": "0xb000000000000000000000000000000000000001", "minter": "0xe38ef22abe871513555cba89adfe45ab4f548ada", "timestamp": "1796665640", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "3", "searchIssuedId": "3", "beneficiary": "0xb000000000000000000000000000000000000002", "minter": "0xe38ef22abe871513555cba89adfe45ab4f548ada", "timestamp": "1796755102", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "4", "searchIssuedId": "4", "beneficiary": "0xb000000000000000000000000000000000000003", "minter": "0xe38ef22abe871513555cba89adfe45ab4f548ada", "timestamp": "1796819395", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "5", "searchIssuedId": "5", "beneficiary": "0xb000000000000000000000000000000000000004", "minter": "0xe38ef22abe871513555cba89adfe45ab4f548ada", "timestamp": "1796921162", "searchPrimarySalePrice": null, "searchIsStoreMinter": false },
+    { "searchTokenId": "6", "searchIssuedId": "6", "beneficiary": "0xb000000000000000000000000000000000000005", "minter": "0xe38ef22abe871513555cba89adfe45ab4f548ada", "timestamp": "1796921585", "searchPrimarySalePrice": null, "searchIsStoreMinter": false }
+  ],
+  "marketplaceSales": [
+    { "id": "280955-POLYGON", "itemId": "0", "contractAddress": "0x1111111111111111111111111111111111111111", "buyer": "0xb000000000000000000000000000000000000001", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "39277297721916732128", "timestamp": 1796665640000, "tokenId": "2", "txHash": "0x0000000000000000000000000000000000000000000000000000000000000002", "type": "mint", "network": "MATIC" },
+    { "id": "281007-POLYGON", "itemId": "0", "contractAddress": "0x1111111111111111111111111111111111111111", "buyer": "0xb000000000000000000000000000000000000002", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "38738668939335244441", "timestamp": 1796755102000, "tokenId": "3", "txHash": "0x0000000000000000000000000000000000000000000000000000000000000003", "type": "mint", "network": "MATIC" },
+    { "id": "281041-POLYGON", "itemId": "0", "contractAddress": "0x1111111111111111111111111111111111111111", "buyer": "0xb000000000000000000000000000000000000003", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "39776242724179401196", "timestamp": 1796819395000, "tokenId": "4", "txHash": "0x0000000000000000000000000000000000000000000000000000000000000004", "type": "mint", "network": "MATIC" },
+    { "id": "281092-POLYGON", "itemId": "0", "contractAddress": "0x1111111111111111111111111111111111111111", "buyer": "0xb000000000000000000000000000000000000004", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "39753259469127022397", "timestamp": 1796921162000, "tokenId": "5", "txHash": "0x0000000000000000000000000000000000000000000000000000000000000005", "type": "mint", "network": "MATIC" },
+    { "id": "281093-POLYGON", "itemId": "0", "contractAddress": "0x1111111111111111111111111111111111111111", "buyer": "0xb000000000000000000000000000000000000005", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "39735630900492841030", "timestamp": 1796921585000, "tokenId": "6", "txHash": "0x0000000000000000000000000000000000000000000000000000000000000006", "type": "mint", "network": "MATIC" }
+  ],
+  "catalystProfiles": [
+    { "avatars": [{ "ethAddress": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "CreatorAlice", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xb000000000000000000000000000000000000001", "name": "BuyerOne", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xb000000000000000000000000000000000000002", "name": "GuestTwo#4a12", "hasClaimedName": false, "unclaimedName": "GuestTwo" }] },
+    { "avatars": [{ "ethAddress": "0xb000000000000000000000000000000000000005", "name": "BuyerFive", "hasClaimedName": true, "unclaimedName": "" }] }
+  ]
+}

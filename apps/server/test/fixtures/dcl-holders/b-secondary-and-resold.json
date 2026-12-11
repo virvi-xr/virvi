@@ -1,0 +1,44 @@
+{
+  "description": "Profile B (LIV-325): Polygon v2 wearable with legacy CollectionStore primary sales, multi-copy buyer, secondary order sale, post-sale P2P transfer, and a burned token (0x000...dead).",
+  "item": {
+    "network": "MATIC",
+    "contractAddress": "0x2222222222222222222222222222222222222222",
+    "itemId": "0",
+    "name": "Candy Glasses",
+    "category": "wearable",
+    "rarity": "epic",
+    "maxSupply": 1000,
+    "available": 995,
+    "creator": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "managers": ["0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"],
+    "thumbnail": "https://peer.decentraland.org/lambdas/collections/contents/urn:decentraland:matic:collections-v2:0x2222222222222222222222222222222222222222:0/thumbnail"
+  },
+  "subgraphNfts": [
+    { "tokenId": "1", "issuedId": "1", "owner": { "address": "0xc000000000000000000000000000000000000099" }, "createdAt": "1776216434", "soldAt": "1776216434", "transferredAt": "1796945764" },
+    { "tokenId": "2", "issuedId": "2", "owner": { "address": "0xc000000000000000000000000000000000000002" }, "createdAt": "1777495500", "soldAt": "1777495500", "transferredAt": "1777495500" },
+    { "tokenId": "3", "issuedId": "3", "owner": { "address": "0xc000000000000000000000000000000000000002" }, "createdAt": "1777499624", "soldAt": "1777499624", "transferredAt": "1777499624" },
+    { "tokenId": "4", "issuedId": "4", "owner": { "address": "0x000000000000000000000000000000000000dead" }, "createdAt": "1777529354", "soldAt": "1777529354", "transferredAt": "1780000000" },
+    { "tokenId": "5", "issuedId": "5", "owner": { "address": "0xc000000000000000000000000000000000000004" }, "createdAt": "1777529500", "soldAt": "1777529500", "transferredAt": "1777529500" }
+  ],
+  "subgraphMints": [
+    { "searchTokenId": "1", "searchIssuedId": "1", "beneficiary": "0xc000000000000000000000000000000000000001", "minter": "0x214ffc0f0103735728dc66b61a22e4f163e275ae", "timestamp": "1776216434", "searchPrimarySalePrice": "20000000000000000000", "searchIsStoreMinter": true },
+    { "searchTokenId": "2", "searchIssuedId": "2", "beneficiary": "0xc000000000000000000000000000000000000002", "minter": "0x214ffc0f0103735728dc66b61a22e4f163e275ae", "timestamp": "1777495500", "searchPrimarySalePrice": "20000000000000000000", "searchIsStoreMinter": true },
+    { "searchTokenId": "3", "searchIssuedId": "3", "beneficiary": "0xc000000000000000000000000000000000000002", "minter": "0x214ffc0f0103735728dc66b61a22e4f163e275ae", "timestamp": "1777499624", "searchPrimarySalePrice": "20000000000000000000", "searchIsStoreMinter": true },
+    { "searchTokenId": "4", "searchIssuedId": "4", "beneficiary": "0xc000000000000000000000000000000000000003", "minter": "0x214ffc0f0103735728dc66b61a22e4f163e275ae", "timestamp": "1777529354", "searchPrimarySalePrice": "20000000000000000000", "searchIsStoreMinter": true },
+    { "searchTokenId": "5", "searchIssuedId": "5", "beneficiary": "0xc000000000000000000000000000000000000004", "minter": "0x214ffc0f0103735728dc66b61a22e4f163e275ae", "timestamp": "1777529500", "searchPrimarySalePrice": "20000000000000000000", "searchIsStoreMinter": true }
+  ],
+  "marketplaceSales": [
+    { "id": "1001-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000001", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "20000000000000000000", "timestamp": 1776216434000, "tokenId": "1", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001001", "type": "mint", "network": "MATIC" },
+    { "id": "1002-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000002", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "20000000000000000000", "timestamp": 1777495500000, "tokenId": "2", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001002", "type": "mint", "network": "MATIC" },
+    { "id": "1003-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000002", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "20000000000000000000", "timestamp": 1777499624000, "tokenId": "3", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001003", "type": "mint", "network": "MATIC" },
+    { "id": "1004-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000003", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "20000000000000000000", "timestamp": 1777529354000, "tokenId": "4", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001004", "type": "mint", "network": "MATIC" },
+    { "id": "1005-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000004", "seller": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "price": "20000000000000000000", "timestamp": 1777529500000, "tokenId": "5", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001005", "type": "mint", "network": "MATIC" },
+    { "id": "1092-POLYGON", "itemId": "0", "contractAddress": "0x2222222222222222222222222222222222222222", "buyer": "0xc000000000000000000000000000000000000088", "seller": "0xc000000000000000000000000000000000000001", "price": "30000000000000000000", "timestamp": 1796945532000, "tokenId": "1", "txHash": "0x0000000000000000000000000000000000000000000000000000000000001092", "type": "order", "network": "MATIC" }
+  ],
+  "catalystProfiles": [
+    { "avatars": [{ "ethAddress": "0xc000000000000000000000000000000000000001", "name": "OriginalFlipper", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xc000000000000000000000000000000000000002", "name": "DoubleCollector", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xc000000000000000000000000000000000000088", "name": "SecondaryTrader", "hasClaimedName": true, "unclaimedName": "" }] },
+    { "avatars": [{ "ethAddress": "0xc000000000000000000000000000000000000099", "name": "FinalRecipient", "hasClaimedName": false, "unclaimedName": "FinalRecipient" }] }
+  ]
+}
