@@ -5681,3 +5681,81 @@ export const cityTenantArchives = pgTable('city_tenant_archives', {
 }, (t) => ({
   tenantCreatedIdx: index('city_tenant_archives_tenant_created_idx').on(t.tenantUserId, t.createdAt),
 }))
+
+// ── Decentraland Item Holders Lookup (LIV-324 / LIV-326) ─────────────────────
+
+export const dclItemHolderSyncs = pgTable('dcl_item_holder_syncs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  network: text('network').notNull().default('MATIC'),
+  contractAddress: text('contract_address').notNull(),
+  itemId: text('item_id').notNull(),
+  collectionName: text('collection_name'),
+  itemName: text('item_name'),
+  category: text('category'),
+  rarity: text('rarity'),
+  thumbnail: text('thumbnail'),
+  creator: text('creator'),
+  managers: jsonb('managers').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  maxSupply: integer('max_supply'),
+  totalMinted: integer('total_minted').notNull().default(0),
+  burnedCount: integer('burned_count').notNull().default(0),
+  status: text('status').notNull().default('idle'),
+  profilesUnavailable: boolean('profiles_unavailable').notNull().default(false),
+  salesUnavailable: boolean('sales_unavailable').notNull().default(false),
+  lastIssuedId: integer('last_issued_id').notNull().default(0),
+  syncedAt: timestamp('synced_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  lastRefreshRequestedAt: timestamp('last_refresh_requested_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  itemUq: uniqueIndex('dcl_item_holder_syncs_item_uq').on(t.network, t.contractAddress, t.itemId),
+  creatorIdx: index('dcl_item_holder_syncs_creator_idx').on(t.creator),
+}))
+
+export const dclItemTokens = pgTable('dcl_item_tokens', {
+  syncId: uuid('sync_id').notNull().references(() => dclItemHolderSyncs.id, { onDelete: 'cascade' }),
+  /** 256-bit ERC721CollectionV2 tokenId stored as exact decimal string (exceeds BIGINT for itemId >= 1). */
+  tokenId: text('token_id').notNull(),
+  issuedId: integer('issued_id').notNull(),
+  currentOwner: text('current_owner').notNull(),
+  isBurned: boolean('is_burned').notNull().default(false),
+  mintedAt: timestamp('minted_at', { withTimezone: true }),
+  transferredAt: timestamp('transferred_at', { withTimezone: true }),
+  soldAt: timestamp('sold_at', { withTimezone: true }),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.syncId, t.tokenId] }),
+  ownerIdx: index('dcl_item_tokens_sync_owner_idx').on(t.syncId, t.currentOwner),
+  issuedIdx: index('dcl_item_tokens_sync_issued_idx').on(t.syncId, t.issuedId),
+}))
+
+export const dclItemEvents = pgTable('dcl_item_events', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  syncId: uuid('sync_id').notNull().references(() => dclItemHolderSyncs.id, { onDelete: 'cascade' }),
+  /** Deterministic key per sync (`mint:<tokenId>` or `sale:<saleId>`) for idempotent upserts. */
+  eventKey: text('event_key').notNull(),
+  tokenId: text('token_id').notNull(),
+  issuedId: integer('issued_id').notNull(),
+  /** 'primary_sale' | 'creator_mint' | 'airdrop_mint' | 'secondary_sale' */
+  eventType: text('event_type').notNull(),
+  buyerOrRecipient: text('buyer_or_recipient').notNull(),
+  sellerOrMinter: text('seller_or_minter'),
+  /** Exact wei MANA decimal string; null for free mints. */
+  priceWeiMana: text('price_wei_mana'),
+  txHash: text('tx_hash'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  /** 'marketplace_api' | 'subgraph' */
+  source: text('source').notNull(),
+}, (t) => ({
+  eventUq: uniqueIndex('dcl_item_events_sync_key_uq').on(t.syncId, t.eventKey),
+  chronologicalIdx: index('dcl_item_events_sync_occurred_idx').on(t.syncId, t.occurredAt, t.issuedId),
+  buyerIdx: index('dcl_item_events_sync_buyer_idx').on(t.syncId, t.buyerOrRecipient),
+}))
+
+export const dclProfileCache = pgTable('dcl_profile_cache', {
+  wallet: text('wallet').primaryKey(),
+  dclName: text('dcl_name'),
+  hasClaimedName: boolean('has_claimed_name').notNull().default(false),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})
