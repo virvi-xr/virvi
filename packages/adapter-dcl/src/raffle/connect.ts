@@ -27,14 +27,15 @@ export function startSceneRaffles(virvi: Virvi, systems: Systems, opts: { guest:
   // The draw result for me waits until the wheel has landed, so the card doesn't give it away
   let pendingWon: boolean | null = null
 
-  /** GET …/raffle/current, or null; a refused pass (scene_pass_not_allowed …) means I can't enter from here. */
+  /** GET …/raffle/current, or null; a refused pass (scene_pass_not_allowed, preview_pass_not_allowed …) means I can't enter from here. */
   const readMine = async () => {
     if (opts.guest) return null
     try {
       return await virvi.getCurrentRaffle()
     } catch (err) {
       const code = errorCodeOf(err)
-      if (code?.startsWith('scene_pass_')) dispatch({ type: 'eligibility', canEnter: false, reason: code })
+      // An approved local preview's pass is refused the raffle routes too (preview_pass_not_allowed)
+      if (code?.startsWith('scene_pass_') || code === 'preview_pass_not_allowed') dispatch({ type: 'eligibility', canEnter: false, reason: code })
       return null // the card still works from the room's messages
     }
   }

@@ -568,7 +568,8 @@ export default async function authRoutes(app: FastifyInstance) {
           refreshToken: null,
           verified: false,
           guest: true,
-          ...(guestInPreview && wantedSceneId ? { editing: { state: 'off', reason: 'guest', preview: true } satisfies EditingStatus } : {}),
+          // A guest can't edit: in preview the HUD says so; anywhere else (deployed, or a realm we can't tell) it shows nothing
+          ...(wantedSceneId ? { editing: { state: 'off', reason: 'guest', preview: guestInPreview } satisfies EditingStatus } : {}),
         })
       }
 

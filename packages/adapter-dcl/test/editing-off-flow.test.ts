@@ -17,7 +17,7 @@ function harness(start: EditingStatus) {
     signInAgain: vi.fn(async () => {}),
     requestApproval: vi.fn(async () => ({ approveUrl: 'https://virvi.io/pair/preview/ABC' })),
     openUrl: vi.fn(),
-    publishUrl: 'https://virvi.io/sync?scene=s1',
+    syncUrl: 'https://virvi.io/sync?scene=s1',
     showFull: vi.fn(() => { shown.push('full') }),
     showPanel: vi.fn((p) => { shown.push(p.heading) }),
     showNone: vi.fn(() => { shown.push('none') }),
@@ -116,11 +116,14 @@ describe('editing-off flow', () => {
     expect(approvalRequestError(new Error('HTTP 403: {"error":"guest"}'))).toBe("Couldn't ask for approval. Try again.")
   })
 
-  it('Open Publish tab opens the scene\'s link page; Check again signs in again and re-plans', async () => {
+  it('Open Sync & Worlds opens the scene\'s link page; Check again signs in again and re-plans', async () => {
     const h = harness({ state: 'off', reason: 'directory_down', preview: false })
     h.flow.apply(h.d.plan())
-    await h.flow.onAction('open_publish')
+    await h.flow.onAction('open_sync')
     expect(h.d.openUrl).toHaveBeenCalledWith('https://virvi.io/sync?scene=s1')
+    // The connected handler's open_publish (a placed model's World publish link) is not a panel action
+    await h.flow.onAction('open_publish')
+    expect(h.d.openUrl).toHaveBeenCalledTimes(1)
     h.set({ state: 'on', role: 'editor', editAreas: null })
     await h.flow.onAction('editing_recheck')
     expect(h.d.signInAgain).toHaveBeenCalledTimes(1)

@@ -6,14 +6,15 @@ import type { EditingOffReason, EditingStatus } from '@virvixr/shared'
  * The in-world panel is English only (the HUD has no Spanish catalog).
  */
 
-export type OffPanelAction = 'preview_allow' | 'preview_reopen' | 'open_publish' | 'editing_recheck'
+export type OffPanelAction = 'preview_allow' | 'preview_reopen' | 'open_sync' | 'editing_recheck'
 export type OffPanel = { heading: string; body: string; button: { label: string; action: OffPanelAction } | null }
 export type HudKind = 'full' | 'off-panel' | 'none' | 'legacy'
 export type HudPlan = { hud: HudKind; panel: OffPanel | null; hideRoles: boolean }
 
 const OFF_HERE = 'Editing is off here'
 const OFF_PREVIEW = 'Editing is off in this preview'
-const PUBLISH = { label: 'Open Publish tab', action: 'open_publish' } as const
+// Its own action id: the connected handler's `open_publish` opens a placed model's World publish link instead
+const SYNC = { label: 'Open Sync & Worlds', action: 'open_sync' } as const
 
 const PANELS: Record<Exclude<EditingOffReason, 'no_role'>, OffPanel> = {
   preview_unapproved: {
@@ -23,18 +24,18 @@ const PANELS: Record<Exclude<EditingOffReason, 'no_role'>, OffPanel> = {
   },
   not_linked: {
     heading: OFF_HERE,
-    body: "This place isn't linked to the scene in Virvi yet. Link it on the scene's Publish tab, then come back.",
-    button: PUBLISH,
+    body: "This place isn't linked to the scene in Virvi yet. Link it on the Sync & Worlds page of your dashboard, then come back.",
+    button: SYNC,
   },
   linked_elsewhere: {
     heading: OFF_HERE,
-    body: "This place is linked to a different Virvi scene. Link it to this one on the scene's Publish tab.",
-    button: PUBLISH,
+    body: "This place is linked to a different Virvi scene. Link it to this one on the Sync & Worlds page of your dashboard.",
+    button: SYNC,
   },
   deployment_unrecognised: {
     heading: OFF_HERE,
     body: "This isn't the version Virvi last saw published here. Publish it again from Virvi, or redeploy.",
-    button: PUBLISH,
+    button: SYNC,
   },
   scene_deleted: {
     heading: OFF_HERE,
@@ -91,11 +92,11 @@ export function hudPlan(editing: EditingStatus | null, bound: boolean): HudPlan 
 
 /** The console line (and the developer's fix) while the panel shows. */
 export function editingOffLine(panel: OffPanel): string {
-  return `[Virvi] Editing is off here: ${panel.body} To edit in-world at a deployed place, link it in Virvi and call createVirvi() without sceneId.`
+  return `[Virvi] Editing is off here: ${panel.body} To edit in-world at a deployed place, link it on the Sync & Worlds page in Virvi and call createVirvi() without sceneId.`
 }
 
-/** "Open Publish tab": the dashboard page where a scene's World or parcels are linked (Sync & Worlds, `/sync?scene=`). */
-export function publishUrlFor(dashboardOrigin: string, sceneId: string): string {
+/** "Open Sync & Worlds": the dashboard page where a scene's World or parcels are linked (Sync & Worlds, `/sync?scene=`). */
+export function syncUrlFor(dashboardOrigin: string, sceneId: string): string {
   return `${dashboardOrigin}/sync?scene=${encodeURIComponent(sceneId)}`
 }
 

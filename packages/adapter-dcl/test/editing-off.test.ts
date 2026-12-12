@@ -6,7 +6,7 @@ import {
   offPanel,
   editingOffLine,
   previewRefused,
-  publishUrlFor,
+  syncUrlFor,
   sceneIdSetup,
   passEnded,
   PREVIEW_POLL_MS,
@@ -78,16 +78,16 @@ describe('offPanel copy (verbatim from the spec)', () => {
   it('not_linked', () => {
     expect(offPanel('not_linked', false)).toEqual({
       heading: 'Editing is off here',
-      body: "This place isn't linked to the scene in Virvi yet. Link it on the scene's Publish tab, then come back.",
-      button: { label: 'Open Publish tab', action: 'open_publish' },
+      body: "This place isn't linked to the scene in Virvi yet. Link it on the Sync & Worlds page of your dashboard, then come back.",
+      button: { label: 'Open Sync & Worlds', action: 'open_sync' },
     })
   })
 
   it('linked_elsewhere', () => {
     expect(offPanel('linked_elsewhere', false)).toEqual({
       heading: 'Editing is off here',
-      body: 'This place is linked to a different Virvi scene. Link it to this one on the scene\'s Publish tab.',
-      button: { label: 'Open Publish tab', action: 'open_publish' },
+      body: 'This place is linked to a different Virvi scene. Link it to this one on the Sync & Worlds page of your dashboard.',
+      button: { label: 'Open Sync & Worlds', action: 'open_sync' },
     })
   })
 
@@ -95,7 +95,7 @@ describe('offPanel copy (verbatim from the spec)', () => {
     expect(offPanel('deployment_unrecognised', false)).toEqual({
       heading: 'Editing is off here',
       body: "This isn't the version Virvi last saw published here. Publish it again from Virvi, or redeploy.",
-      button: { label: 'Open Publish tab', action: 'open_publish' },
+      button: { label: 'Open Sync & Worlds', action: 'open_sync' },
     })
   })
 
@@ -128,6 +128,11 @@ describe('offPanel copy (verbatim from the spec)', () => {
     expect(offPanel('no_role', true)).toEqual(offPanel('preview_unapproved', true))
   })
 
+  it('no panel button uses open_publish (the placed-model button that opens a World publish link)', () => {
+    const reasons: EditingOffReason[] = ['preview_unapproved', 'guest', 'no_role', 'not_linked', 'linked_elsewhere', 'deployment_unrecognised', 'scene_deleted', 'directory_down']
+    for (const r of reasons) for (const w of [false, true]) expect(offPanel(r, w).button?.action).not.toBe('open_publish')
+  })
+
   it('waiting only changes the preview_unapproved panel', () => {
     expect(offPanel('not_linked', true)).toEqual(offPanel('not_linked', false))
   })
@@ -146,12 +151,12 @@ describe('offPanel copy (verbatim from the spec)', () => {
 describe('the console line and the dashboard link', () => {
   it('names the panel body and the developer fix', () => {
     expect(editingOffLine(offPanel('not_linked', false))).toBe(
-      "[Virvi] Editing is off here: This place isn't linked to the scene in Virvi yet. Link it on the scene's Publish tab, then come back. To edit in-world at a deployed place, link it in Virvi and call createVirvi() without sceneId.",
+      "[Virvi] Editing is off here: This place isn't linked to the scene in Virvi yet. Link it on the Sync & Worlds page of your dashboard, then come back. To edit in-world at a deployed place, link it on the Sync & Worlds page in Virvi and call createVirvi() without sceneId.",
     )
   })
 
   it('the Publish link is the scene\'s Sync & Worlds page, where a World or parcels are linked', () => {
-    expect(publishUrlFor('https://virvi.io', 'a b')).toBe('https://virvi.io/sync?scene=a%20b')
+    expect(syncUrlFor('https://virvi.io', 'a b')).toBe('https://virvi.io/sync?scene=a%20b')
   })
 })
 

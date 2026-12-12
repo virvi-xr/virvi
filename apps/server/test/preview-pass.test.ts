@@ -261,6 +261,18 @@ describe('sign-in editing state and the preview pass', () => {
       expect(answer.editing).toEqual({ state: 'off', reason: 'guest', preview: true })
     })
 
+    it('a signed guest at a deployed realm: editing off as guest, not in preview (the HUD shows nothing)', async () => {
+      const owner = await createUser({ wallet: walletA })
+      const { scene } = await createScene(owner)
+      const answer = await deployedSignIn(scene.id, 'a', { isGuest: true })
+      expect(answer.guest).toBe(true)
+      expect(answer.editing).toEqual({ state: 'off', reason: 'guest', preview: false })
+      // An old package (no scene id in the body) still gets no editing key
+      const old = await deployedSignIn(undefined, 'a', { isGuest: true })
+      expect(old.guest).toBe(true)
+      expect(old.editing).toBeUndefined()
+    })
+
     it('stamps last seen on use, at most once a minute', async () => {
       const { approval, scene, h } = await approvedFixture()
       await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}`, headers: h })

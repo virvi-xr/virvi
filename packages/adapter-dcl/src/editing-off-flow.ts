@@ -13,7 +13,7 @@ export type EditingFlowDeps = {
   requestApproval: () => Promise<{ approveUrl: string }>
   openUrl: (url: string) => void
   /** The dashboard page where this scene's World or parcels are linked. */
-  publishUrl: string
+  syncUrl: string
   showFull: (plan: HudPlan) => void
   showPanel: (panel: OffPanel) => void
   showNone: () => void
@@ -131,8 +131,8 @@ export function createEditingFlow(d: EditingFlowDeps): EditingFlow {
       if (approveUrl) d.openUrl(approveUrl)
       return
     }
-    if (action === 'open_publish') {
-      d.openUrl(d.publishUrl)
+    if (action === 'open_sync') {
+      d.openUrl(d.syncUrl)
       return
     }
     if (action === 'editing_recheck') await recheck()

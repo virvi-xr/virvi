@@ -56,7 +56,7 @@ import {
 } from './open-mic/host.js'
 import { locationKeyFor } from '@virvixr/shared'
 import { hudUpdateNotice } from './hud/update-notice.js'
-import { editingOffLine, hudPlan, passEnded, previewRefused, publishUrlFor, sceneIdSetup, type HudPlan } from './editing-off.js'
+import { editingOffLine, hudPlan, passEnded, previewRefused, syncUrlFor, sceneIdSetup, type HudPlan } from './editing-off.js'
 import { createEditingFlow, type EditingFlow } from './editing-off-flow.js'
 import type { EditArea, OpenMicConsoleSnapshot, VirviInitConfig, VirviStorage } from '@virvixr/shared'
 
@@ -1121,7 +1121,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       signInAgain,
       requestApproval: () => virvi.httpClient.requestPreviewApproval(configuredSceneId, adapter),
       openUrl: openPlain,
-      publishUrl: publishUrlFor(dashboardUrlFor(resolveApiUrl(config ?? {})), configuredSceneId),
+      syncUrl: syncUrlFor(dashboardUrlFor(resolveApiUrl(config ?? {})), configuredSceneId),
       showFull: (plan) => {
         const e = virvi.editingStatus
         if (e?.state !== 'on') return

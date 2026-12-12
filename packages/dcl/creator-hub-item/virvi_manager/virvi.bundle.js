@@ -20374,6 +20374,7 @@ var ENTRY_ERRORS = {
   wallet_required: "Sign in with a wallet to enter.",
   scene_pass_required: ENTRY_UNAVAILABLE,
   scene_pass_not_allowed: ENTRY_UNAVAILABLE,
+  preview_pass_not_allowed: ENTRY_UNAVAILABLE,
   consent_required: "Agree to the raffle terms to enter.",
   not_entered: "You're not in this raffle.",
   raffle_not_found: "This raffle has ended."
@@ -24311,7 +24312,7 @@ function startSceneRaffles(virvi, systems, opts) {
       return await virvi.getCurrentRaffle();
     } catch (err) {
       const code = errorCodeOf(err);
-      if (code?.startsWith("scene_pass_"))
+      if (code?.startsWith("scene_pass_") || code === "preview_pass_not_allowed")
         dispatch({ type: "eligibility", canEnter: false, reason: code });
       return null;
     }
@@ -26460,7 +26461,7 @@ function hudUpdateNotice(status, current = import_shared33.DCL_HUD_VERSION, dist
 // ../adapter-dcl/dist/editing-off.js
 var OFF_HERE = "Editing is off here";
 var OFF_PREVIEW = "Editing is off in this preview";
-var PUBLISH = { label: "Open Publish tab", action: "open_publish" };
+var SYNC = { label: "Open Sync & Worlds", action: "open_sync" };
 var PANELS = {
   preview_unapproved: {
     heading: OFF_PREVIEW,
@@ -26469,18 +26470,18 @@ var PANELS = {
   },
   not_linked: {
     heading: OFF_HERE,
-    body: "This place isn't linked to the scene in Virvi yet. Link it on the scene's Publish tab, then come back.",
-    button: PUBLISH
+    body: "This place isn't linked to the scene in Virvi yet. Link it on the Sync & Worlds page of your dashboard, then come back.",
+    button: SYNC
   },
   linked_elsewhere: {
     heading: OFF_HERE,
-    body: "This place is linked to a different Virvi scene. Link it to this one on the scene's Publish tab.",
-    button: PUBLISH
+    body: "This place is linked to a different Virvi scene. Link it to this one on the Sync & Worlds page of your dashboard.",
+    button: SYNC
   },
   deployment_unrecognised: {
     heading: OFF_HERE,
     body: "This isn't the version Virvi last saw published here. Publish it again from Virvi, or redeploy.",
-    button: PUBLISH
+    button: SYNC
   },
   scene_deleted: {
     heading: OFF_HERE,
@@ -26523,9 +26524,9 @@ function hudPlan(editing, bound) {
   return { hud: "off-panel", panel: offPanel(editing.reason, false), hideRoles: false };
 }
 function editingOffLine(panel) {
-  return `[Virvi] Editing is off here: ${panel.body} To edit in-world at a deployed place, link it in Virvi and call createVirvi() without sceneId.`;
+  return `[Virvi] Editing is off here: ${panel.body} To edit in-world at a deployed place, link it on the Sync & Worlds page in Virvi and call createVirvi() without sceneId.`;
 }
-function publishUrlFor(dashboardOrigin, sceneId) {
+function syncUrlFor(dashboardOrigin, sceneId) {
   return `${dashboardOrigin}/sync?scene=${encodeURIComponent(sceneId)}`;
 }
 function previewRefused(action) {
@@ -26646,8 +26647,8 @@ function createEditingFlow(d) {
         d.openUrl(approveUrl);
       return;
     }
-    if (action === "open_publish") {
-      d.openUrl(d.publishUrl);
+    if (action === "open_sync") {
+      d.openUrl(d.syncUrl);
       return;
     }
     if (action === "editing_recheck")
@@ -27744,7 +27745,7 @@ async function startVirvi(config) {
       signInAgain,
       requestApproval: () => virvi.httpClient.requestPreviewApproval(configuredSceneId, adapter),
       openUrl: openPlain,
-      publishUrl: publishUrlFor((0, import_core3.dashboardUrlFor)((0, import_core3.resolveApiUrl)(config ?? {})), configuredSceneId),
+      syncUrl: syncUrlFor((0, import_core3.dashboardUrlFor)((0, import_core3.resolveApiUrl)(config ?? {})), configuredSceneId),
       showFull: (plan) => {
         const e = virvi.editingStatus;
         if (e?.state !== "on")

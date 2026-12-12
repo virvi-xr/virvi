@@ -170,6 +170,7 @@ const ENTRY_ERRORS: Record<string, string> = {
   wallet_required: 'Sign in with a wallet to enter.',
   scene_pass_required: ENTRY_UNAVAILABLE,
   scene_pass_not_allowed: ENTRY_UNAVAILABLE,
+  preview_pass_not_allowed: ENTRY_UNAVAILABLE,
   consent_required: 'Agree to the raffle terms to enter.',
   not_entered: "You're not in this raffle.",
   raffle_not_found: 'This raffle has ended.',

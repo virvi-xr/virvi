@@ -80,6 +80,15 @@ describe('startSceneRaffles', () => {
     expect(overlay.card!.entryBlocked).toBeNull()
   })
 
+  it('an approved local preview (its pass is refused the raffle routes) sees no Enter button, not an error on press', async () => {
+    const t = setup()
+    t.virvi.getCurrentRaffle.mockRejectedValue(httpError(403, 'preview_pass_not_allowed'))
+    t.emit('changed', raffle())
+    t.emit('state', 'connected')
+    await flush()
+    expect(overlay.card).toMatchObject({ entered: false, entryBlocked: "Raffle entry isn't available in this scene right now." })
+  })
+
   it('withdrawing after the raffle ended says so', async () => {
     const t = setup()
     t.emit('changed', raffle())
