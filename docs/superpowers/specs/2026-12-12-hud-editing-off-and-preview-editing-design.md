@@ -179,12 +179,13 @@ Decentraland install page: the three cases, what each needs, and how preview app
   everywhere a Decentraland HUD pass is refused and checks the approval on every request.
 - Panel layout inside the HUD's existing components.
 
-## To prove first
+## Preview identity (checked 12 December)
 
-The preview key rests on the scene entity id Decentraland signs in preview staying the same for a project
-across restarts, rebuilds, and the CLI versus Creator Hub. Two sign-ins on 12 December carried the same id,
-but it decoded to a folder name the project no longer has, so what it is derived from is not known. The first
-build step tests this. If it is not stable, stop and ask the owner: the fallback key is a security decision.
+In preview, `@dcl/sdk-commands` makes the scene entity id as `b64-` plus base64 of the project's absolute path,
+a hyphen, and the machine's hostname (`logic/project-files.js`, `b64HashingFunction`). So it is the same across
+restarts and rebuilds for a project that stays in its folder on one machine, and moving or renaming the folder
+needs a new approval. It is also guessable by anyone who knows the path and hostname, which is the known limit
+below.
 
 ## Known limit
 
