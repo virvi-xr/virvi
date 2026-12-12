@@ -7,9 +7,13 @@ Virvi dibuja automáticamente cada imagen, pantalla de video, modelo y sonido de
 
 ## Qué se delega a tu código
 
-- **Un elemento:** configura `customRendering: true` mediante `PUT /api/elements/:elementId`. Virvi deja de dibujar ese elemento y todas sus instancias.
-- **Una copia colocada:** configura `customRendering: true` en la instancia mediante `PUT /api/instances/:instanceId`. Virvi sigue dibujando las demás copias.
+- **Un elemento:** abre la escena en el panel, elige la imagen, pantalla, modelo o sonido, abre **Código de la escena** debajo de su nombre y activa **Renderizado personalizado**. Virvi deja de dibujar ese elemento y todas sus copias.
+- **Una copia colocada:** abre **Código de la escena** en esa copia y activa **Renderizado personalizado** ahí. Virvi sigue dibujando las demás copias.
 - **Todo:** `createVirvi({ customRendering: true })`. Virvi no dibuja ninguna imagen, pantalla, modelo ni sonido.
+
+**Código de la escena** también tiene el campo **ID personalizado**: un nombre con el que tu código puede encontrar el elemento o la copia. Llega como `customId`.
+
+Un agente conectado a Virvi puede configurar ambos con `update_element` y `update_instance`. Por la API, envía `{ "customRendering": true }` o `{ "customId": "main-screen" }` a `PUT /api/elements/:elementId` o `PUT /api/instances/:instanceId`.
 
 Solo estos cuatro tipos admiten renderizado personalizado (widgets, espacios publicitarios y kioscos de recompensas siguen funcionando igual). Desactivar `customRendering` devuelve el elemento a Virvi automáticamente.
 

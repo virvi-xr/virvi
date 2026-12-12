@@ -2,6 +2,7 @@
 import { SceneCode } from '@/components/scenes/SceneCode'
 import { dclKeyLine, dclStreamLine, type DclStreamState } from '@/lib/dcl-stream'
 import { tenantNote, type EditArea } from '@/lib/edit-areas'
+import { cleanCustomId, supportsCustomRendering } from '@/lib/custom-rendering'
 import Link from 'next/link'
 import { useApi, fileToBase64, mediaContentType, uploadErrorMessage } from '@/lib/api'
 import { ASSET_LIBRARY, MEDIA_LIBRARY } from '@/lib/libraries'
@@ -76,6 +77,10 @@ interface Instance {
   enabled: boolean
   /** This copy's own click action (LIV-126); null uses the item's. */
   clickEvent?: ClickEvent | null
+  /** The name scene code finds this copy by (LIV-350). */
+  customId?: string | null
+  /** Scene code draws this copy itself; Virvi doesn't (LIV-350). */
+  customRendering?: boolean
 }
 
 /** `rethrow`: the caller shows the failure (the click action editor shows the server's reason). */
@@ -90,6 +95,10 @@ interface Element {
   instances: Instance[]
   /** What clicking the item does in-world (LIV-126). */
   clickEvent?: ClickEvent | null
+  /** The name scene code finds this item by (LIV-350). */
+  customId?: string | null
+  /** Scene code draws this item and all its copies itself; Virvi doesn't (LIV-350). */
+  customRendering?: boolean
   /** Model elements: the room set behind this model, null for an ordinary model. */
   roomSetId?: string | null
 }
@@ -299,6 +308,49 @@ function TextInput({ value, onChange, label, readOnly }: { value: string; onChan
 // Instance Editor
 // ---------------------------------------------------------------------------
 
+/**
+ * What the scene's own code reads (LIV-350): the custom ID it finds an item or a placed copy by, and, for the kinds
+ * code can draw, the switch that hands it over so Virvi stops drawing it. `byItem`: a copy whose item is already handed over.
+ */
+function SceneCodeFields({ customId, customRendering, canRender, byItem, copy, onCustomId, onCustomRendering }: {
+  customId: string | null | undefined
+  customRendering: boolean
+  canRender: boolean
+  byItem?: boolean
+  copy?: boolean
+  onCustomId: (id: string | null) => void
+  onCustomRendering: (on: boolean) => void
+}) {
+  const { t } = useI18n()
+  const on = customRendering || !!byItem
+  return (
+    <details className="rounded-md border border-gray-800 bg-gray-950/40 px-3 py-2" open={on || !!customId}>
+      <summary className="cursor-pointer text-xs text-gray-400">
+        {t('sceneEd.core.codeTitle')}
+        {on && <span className="ml-2 rounded bg-amber-900/40 px-1.5 py-0.5 text-[11px] text-amber-200">{t('sceneEd.core.customRenderingOn')}</span>}
+      </summary>
+      <div className="mt-2 space-y-2">
+        <TextInput label={t('sceneEd.core.customId')} value={customId ?? ''} onChange={v => onCustomId(cleanCustomId(v))} />
+        <p className="text-xs text-gray-500">{t('sceneEd.core.customIdHint')}</p>
+        {canRender && (
+          <>
+            <label className="flex items-center gap-2 text-sm text-gray-300">
+              <input type="checkbox" checked={on} disabled={!!byItem}
+                onChange={e => onCustomRendering(e.target.checked)}
+                className="accent-blue-500" />
+              {t('sceneEd.core.customRendering')}
+            </label>
+            <p className="text-xs text-gray-500">
+              {byItem ? t('sceneEd.core.customRenderingByItem') : copy ? t('sceneEd.core.customRenderingCopyHint') : t('sceneEd.core.customRenderingHint')}{' '}
+              <a href="/docs/custom-features/custom-rendering/" className="text-blue-400 hover:text-blue-300">{t('sceneEd.core.howItWorks')}</a>
+            </p>
+          </>
+        )}
+      </div>
+    </details>
+  )
+}
+
 /** An element's name and Enabled, with Delete (after a confirmation: its instances go with it). */
 function ElementHeader({ element, onUpdateElement, onDelete }: {
   element: Element
@@ -329,6 +381,10 @@ function ElementHeader({ element, onUpdateElement, onDelete }: {
           <button type="button" onClick={() => setConfirming(false)} className="rounded bg-gray-800 px-3 py-1 text-xs text-gray-200 hover:bg-gray-700">{t('sceneEd.cancel')}</button>
         </div>
       )}
+      <SceneCodeFields customId={element.customId} customRendering={element.customRendering === true}
+        canRender={supportsCustomRendering(element.type)}
+        onCustomId={customId => onUpdateElement(element.id, { customId })}
+        onCustomRendering={on => onUpdateElement(element.id, { customRendering: on })} />
     </div>
   )
 }
@@ -361,12 +417,14 @@ function InstancesHeader({ count, onAdd, onDeleteAll }: { count: number; onAdd: 
   )
 }
 
-function InstanceEditor({ instance, onUpdate, onDelete, click }: {
+function InstanceEditor({ instance, onUpdate, onDelete, click, item }: {
   instance: Instance
   onUpdate: (data: Partial<Instance>, opts?: SaveOpts) => void | Promise<void>
   onDelete: () => void
   /** Items with click actions: the item's own (the copy uses it unless it has one), for the copy's override. */
   click?: { inherited: ClickEvent | null | undefined; api: ReturnType<typeof import('@/lib/api').useApi> }
+  /** Kinds scene code can draw: the copy's item, so the copy gets its own custom ID and custom rendering switch (LIV-350). */
+  item?: Element
 }) {
   const { t } = useI18n()
   const updatePos = (axis: 'x' | 'y' | 'z', v: number) => {
@@ -424,6 +482,13 @@ function InstanceEditor({ instance, onUpdate, onDelete, click }: {
       {click && (
         <ClickActionField value={instance.clickEvent} inherited={click.inherited ?? null} api={click.api} MediaPicker={MediaPicker}
           onSave={(clickEvent) => onUpdate({ clickEvent }, { rethrow: true })} />
+      )}
+
+      {item && (
+        <SceneCodeFields copy customId={instance.customId} customRendering={instance.customRendering === true}
+          canRender={supportsCustomRendering(item.type)} byItem={item.customRendering === true}
+          onCustomId={customId => onUpdate({ customId })}
+          onCustomRendering={on => onUpdate({ customRendering: on })} />
       )}
     </div>
   )
@@ -671,7 +736,7 @@ function VideoElementEditor({ element, sceneId, screens, onUpdateElement, onUpda
       <div className="space-y-2">
         <InstancesHeader count={element.instances.length} onAdd={() => onAddInstance(element.id)} onDeleteAll={() => onDeleteAllInstances(element.id)} />
         {element.instances.map(inst => (
-          <InstanceEditor key={inst.id} instance={inst}
+          <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={(data, opts) => onUpdateInstance(inst.id, data, opts)}
             click={{ inherited: element.clickEvent, api }}
             onDelete={() => onDeleteInstance(inst.id)} />
@@ -900,7 +965,7 @@ function ImageElementEditor({ element, sceneId, onUpdateElement, onUpdateInstanc
       <div className="space-y-2">
         <InstancesHeader count={element.instances.length} onAdd={() => onAddInstance(element.id)} onDeleteAll={() => onDeleteAllInstances(element.id)} />
         {element.instances.map(inst => (
-          <InstanceEditor key={inst.id} instance={inst}
+          <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={(data, opts) => onUpdateInstance(inst.id, data, opts)}
             click={{ inherited: element.clickEvent, api }}
             onDelete={() => onDeleteInstance(inst.id)} />
@@ -1015,7 +1080,7 @@ function ModelElementEditor({ element, onUpdateElement, onRoomSetSaved, onUpdate
       <div className="space-y-2">
         <InstancesHeader count={element.instances.length} onAdd={() => onAddInstance(element.id)} onDeleteAll={() => onDeleteAllInstances(element.id)} />
         {element.instances.map(inst => (
-          <InstanceEditor key={inst.id} instance={inst}
+          <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={(data, opts) => onUpdateInstance(inst.id, data, opts)}
             click={{ inherited: element.clickEvent, api }}
             onDelete={() => onDeleteInstance(inst.id)} />
@@ -1268,7 +1333,7 @@ function SoundElementEditor({ element, onUpdateElement, onUpdateInstance, onDele
       <div className="space-y-2">
         <InstancesHeader count={element.instances.length} onAdd={() => onAddInstance(element.id)} onDeleteAll={() => onDeleteAllInstances(element.id)} />
         {element.instances.map(inst => (
-          <InstanceEditor key={inst.id} instance={inst}
+          <InstanceEditor key={inst.id} instance={inst} item={element}
             onUpdate={data => onUpdateInstance(inst.id, data)}
             onDelete={() => onDeleteInstance(inst.id)} />
         ))}

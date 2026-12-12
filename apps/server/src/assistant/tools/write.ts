@@ -90,7 +90,12 @@ const scheduleFields = {
 
 const SHOWING_FIELDS = ['id', 'title', 'description', 'posterUrl', 'items', 'enabled', 'eventId', 'recurrence', 'startDate', 'startTime', 'weekdays', 'timezone'] as const
 const ELEMENT_TYPES = ['image', 'video', 'nft', 'sound', 'widget', 'model', 'custom', 'ad_space', 'claim_point'] as const
-const INSTANCE_FIELDS = ['position', 'rotation', 'scale', 'enabled'] as const
+const INSTANCE_FIELDS = ['position', 'rotation', 'scale', 'enabled', 'customId', 'customRendering'] as const
+/** What scene code reads (LIV-350): the name it finds an item by, and whether it draws the item itself. */
+const code = {
+  customId: z.string().trim().max(128).nullable().optional().describe("A name the scene's own code finds this by. null clears it."),
+  customRendering: z.boolean().optional().describe("true hands this to the scene's own code to draw (images, video screens, models and sounds): Virvi stops drawing it. false gives it back."),
+}
 
 export const WRITE_TOOLS: ToolDef<any>[] = [
   write({
@@ -163,26 +168,26 @@ export const WRITE_TOOLS: ToolDef<any>[] = [
   write({
     name: 'create_element',
     description: "Add an element (a video screen, image, sound, 3D model, widget…) to one of a scene's presets. It has no placement until add_instance.",
-    input: z.object({ sceneId: id(), presetId: id(), type: z.enum(ELEMENT_TYPES), name: name(200), enabled: z.boolean().optional(), properties: props.optional() }),
-    call: (a) => ({ method: 'POST', url: `/api/presets/${a.presetId}/elements`, body: pick(a, ['type', 'name', 'enabled', 'properties']) }),
+    input: z.object({ sceneId: id(), presetId: id(), type: z.enum(ELEMENT_TYPES), name: name(200), enabled: z.boolean().optional(), ...code, properties: props.optional() }),
+    call: (a) => ({ method: 'POST', url: `/api/presets/${a.presetId}/elements`, body: pick(a, ['type', 'name', 'enabled', 'customId', 'customRendering', 'properties']) }),
     before: async (a, ctx) => {
       const { scene, orgName } = await sceneState(ctx, a.sceneId)
       presetIn(scene, a.presetId)
       return {
         undo: (res) => ({ method: 'DELETE', url: `/api/elements/${created(res, 'element').id}` }),
-        after: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'properties']),
+        after: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'customId', 'customRendering', 'properties']),
         orgName,
       }
     },
     currentOf: async (after, a, ctx) => createdNow(elementsOf((await sceneState(ctx, a.sceneId)).scene), after),
     label: (a) => `Add ${a.type.replace('_', ' ')} "${a.name}"`,
-    summarize: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'properties']),
+    summarize: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'customId', 'customRendering', 'properties']),
   }),
   write({
     name: 'update_element',
     description:
-      "Change an element: its name, whether it shows (enabled), or some of its properties. `properties` is merged into the element's current properties, so send only the ones that change (a screen's liveSrc, playlist, offImageSrc; an image's textureSrc…).",
-    input: z.object({ sceneId: id(), elementId: id(), name: name(200).optional(), enabled: z.boolean().optional(), properties: props.optional() }).refine(atLeastOne(['sceneId', 'elementId']), 'Give something to change.'),
+      "Change an element: its name, whether it shows (enabled), its customId, whether the scene's own code draws it (customRendering), or some of its properties. `properties` is merged into the element's current properties, so send only the ones that change (a screen's liveSrc, playlist, offImageSrc; an image's textureSrc…).",
+    input: z.object({ sceneId: id(), elementId: id(), name: name(200).optional(), enabled: z.boolean().optional(), ...code, properties: props.optional() }).refine(atLeastOne(['sceneId', 'elementId']), 'Give something to change.'),
     // The PUT replaces properties whole: the partial ones go over the element's current ones
     call: async (a, ctx) => {
       const body: Obj = pick(a, setKeys(a, ['sceneId', 'elementId', 'properties']))
@@ -203,10 +208,11 @@ export const WRITE_TOOLS: ToolDef<any>[] = [
     },
     label: (a) => {
       if (a.name !== undefined) return `Rename element to "${a.name}"`
-      if (a.properties === undefined) return a.enabled ? 'Show the element' : 'Hide the element'
+      if (a.customRendering !== undefined) return a.customRendering ? 'Hand the element to scene code' : 'Let Virvi draw the element'
+      if (a.properties === undefined && a.enabled !== undefined) return a.enabled ? 'Show the element' : 'Hide the element'
       return 'Update the element'
     },
-    summarize: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'properties']),
+    summarize: (res) => fields(created(res, 'element'), ['id', 'type', 'name', 'enabled', 'customId', 'customRendering', 'properties']),
   }),
   write({
     name: 'set_element_live',
@@ -229,7 +235,7 @@ export const WRITE_TOOLS: ToolDef<any>[] = [
   write({
     name: 'add_instance',
     description: 'Place an element in the scene (an instance), at a position, rotation and scale in metres and degrees.',
-    input: z.object({ sceneId: id(), elementId: id(), position: vec.optional(), rotation: vec.optional(), scale: vec.optional(), enabled: z.boolean().optional() }),
+    input: z.object({ sceneId: id(), elementId: id(), position: vec.optional(), rotation: vec.optional(), scale: vec.optional(), enabled: z.boolean().optional(), ...code }),
     call: (a) => ({ method: 'POST', url: `/api/elements/${a.elementId}/instances`, body: pick(a, INSTANCE_FIELDS) }),
     before: async (a, ctx) => {
       const { scene, orgName } = await sceneState(ctx, a.sceneId)
@@ -247,7 +253,7 @@ export const WRITE_TOOLS: ToolDef<any>[] = [
   write({
     name: 'update_instance',
     description: "Move, turn, resize, show or hide one placement (instance) of an element.",
-    input: z.object({ sceneId: id(), instanceId: id(), position: vec.optional(), rotation: vec.optional(), scale: vec.optional(), enabled: z.boolean().optional() }).refine(atLeastOne(['sceneId', 'instanceId']), 'Give something to change.'),
+    input: z.object({ sceneId: id(), instanceId: id(), position: vec.optional(), rotation: vec.optional(), scale: vec.optional(), enabled: z.boolean().optional(), ...code }).refine(atLeastOne(['sceneId', 'instanceId']), 'Give something to change.'),
     call: (a) => ({ method: 'PUT', url: `/api/instances/${a.instanceId}`, body: pick(a, INSTANCE_FIELDS) }),
     before: async (a, ctx) => {
       const { scene, orgName } = await sceneState(ctx, a.sceneId)

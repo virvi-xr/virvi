@@ -67,6 +67,9 @@ describe('MCP server', () => {
     expect((await tool(key, 'update_instance', { sceneId: scene.id, instanceId: inst.id, position: { x: 5, y: 1, z: 6 } })).isError).toBe(false)
     expect((await db.select().from(sceneElementInstances).where(eq(sceneElementInstances.id, inst.id)))[0].position).toEqual({ x: 5, y: 1, z: 6 })
     expect((await tool(key, 'update_element', { sceneId: scene.id, elementId: el.id, name: 'Gig poster' })).isError).toBe(false)
+    // LIV-350: an agent can hand one placed copy to scene code
+    expect((await tool(key, 'update_instance', { sceneId: scene.id, instanceId: inst.id, customRendering: true, customId: 'left' })).isError).toBe(false)
+    expect((await db.select().from(sceneElementInstances).where(eq(sceneElementInstances.id, inst.id)))[0]).toMatchObject({ customRendering: true, customId: 'left', position: { x: 5, y: 1, z: 6 } })
     expect((await tool(key, 'get_scene_performance', { sceneId: scene.id })).isError).toBe(false)
     expect((await tool(key, 'remove_instance', { instanceId: inst.id })).isError).toBe(false)
     expect(await db.select().from(sceneElementInstances).where(eq(sceneElementInstances.id, inst.id))).toHaveLength(0)

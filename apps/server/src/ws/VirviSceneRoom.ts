@@ -1447,6 +1447,8 @@ export class VirviSceneRoom extends Room {
         if (elementData.name !== undefined) updates.name = elementData.name
         if (elementData.enabled !== undefined) updates.enabled = elementData.enabled
         if (elementData.customId !== undefined) updates.customId = elementData.customId
+        // Handing an item to scene code, or taking it back (LIV-350): the broadcast already carried it, so it must persist
+        if (typeof elementData.customRendering === 'boolean') updates.customRendering = elementData.customRendering
         if (elementData.clickEvent !== undefined) updates.clickEvent = elementData.clickEvent
         if (Object.keys(propertiesOf(elementData)).length > 0) {
           const row = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, elementId) })
@@ -1468,6 +1470,9 @@ export class VirviSceneRoom extends Room {
         if (instanceData.rotation !== undefined) updates.rotation = instanceData.rotation
         if (instanceData.scale !== undefined) updates.scale = instanceData.scale
         if (instanceData.enabled !== undefined) updates.enabled = instanceData.enabled
+        if (typeof instanceData.customId === 'string') updates.customId = instanceData.customId.slice(0, 128) || null
+        else if (instanceData.customId === null) updates.customId = null
+        if (typeof instanceData.customRendering === 'boolean') updates.customRendering = instanceData.customRendering
         if (instanceData.clickEvent !== undefined) updates.clickEvent = instanceData.clickEvent
         if (instanceData.withCollisions !== undefined) updates.withCollisions = instanceData.withCollisions
         const extracted = this.extractProperties(instanceData, null)

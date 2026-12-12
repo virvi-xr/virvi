@@ -7,9 +7,13 @@ Virvi draws every image, video screen, model and sound in the live preset for yo
 
 ## What gets handed over
 
-- **One element:** set its `customRendering` to `true`, with `PUT /api/elements/:elementId` and `{ "customRendering": true }`. Virvi stops drawing it and all its placed copies.
-- **One placed copy:** set the instance's `customRendering` to `true` with `PUT /api/instances/:instanceId`. Virvi still draws the element's other copies.
+- **One element:** open the scene in the dashboard, pick the image, screen, model or sound, open **Scene code** under its name and turn on **Custom rendering**. Virvi stops drawing it and all its placed copies.
+- **One placed copy:** open **Scene code** on that copy and turn on **Custom rendering** there. Virvi still draws the element's other copies.
 - **Everything:** `createVirvi({ customRendering: true })`. Virvi draws no images, screens, models or sounds at all.
+
+**Scene code** also has a **Custom ID** field: a name your code can find the element or copy by. It arrives as `customId`.
+
+An agent connected to Virvi can set both with `update_element` and `update_instance`. Over the API, send `{ "customRendering": true }` or `{ "customId": "main-screen" }` to `PUT /api/elements/:elementId` or `PUT /api/instances/:instanceId`.
 
 Only those four types are handed over. Widgets, ad spaces and reward kiosks behave as before.
 
