@@ -569,6 +569,26 @@ export function useDemoPrefix(): '' | '/demo' {
 /** The api `useApi()` returns: the real one's shape, which a demo keeps. */
 export type Api = ReturnType<typeof useRealApi>
 
+/** What the approval page shows about a local preview's request. `label` is text the preview reported: show it as plain text only. */
+export interface PreviewRequestInfo {
+  scene: { id: string; name: string }
+  label: string
+  wallet: string
+  canApprove: boolean
+  reason: null | 'no_access' | 'wallet_not_linked'
+  hours: number
+}
+
+export interface PreviewApproval {
+  id: string
+  label: string
+  wallet: string
+  role: string
+  approvedAt: string
+  expiresAt: string
+  lastSeenAt: string | null
+}
+
 export function useApi(): Api {
   const real = useRealApi()
   const demo = useContext(DemoApiContext)
@@ -1936,6 +1956,21 @@ function useRealApi() {
       }>('/api/sl/pairings'),
     revokeSlPairing: (id: string) =>
       apiFetch<{ revoked: boolean }>(`/api/sl/pairings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    // Local preview editing: a preview asks in-world, the signed-in scene owner approves for 24 hours
+    preview: {
+      request: (code: string) =>
+        apiFetch<PreviewRequestInfo>(`/api/preview/requests/${encodeURIComponent(code)}`),
+      approve: (code: string) =>
+        apiFetch<{ approval: { id: string; expiresAt: string } }>(`/api/preview/requests/${encodeURIComponent(code)}/approve`, {
+          method: 'POST',
+          userAction: true,
+          body: JSON.stringify({}),
+        }),
+      list: (sceneId: string) =>
+        apiFetch<{ approvals: PreviewApproval[] }>(`/api/scenes/${encodeURIComponent(sceneId)}/preview-approvals`),
+      revoke: (sceneId: string, id: string) =>
+        apiFetch<void>(`/api/scenes/${encodeURIComponent(sceneId)}/preview-approvals/${encodeURIComponent(id)}`, { method: 'DELETE', userAction: true }),
+    },
     // Unified Content Reports (LIV-34: scenes, ads, automated upload flags)
     reportScene: (sceneId: string, body: { reason: string; details?: string }) =>
       apiFetch<{ reported: boolean; duplicate?: boolean }>(`/api/scenes/${encodeURIComponent(sceneId)}/report`, { method: 'POST', userAction: true, body: JSON.stringify(body) }),

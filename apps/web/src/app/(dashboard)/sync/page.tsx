@@ -17,6 +17,7 @@ import { AddDclDestinationPanel } from '@/components/dcl/AddDclDestinationPanel'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { canDisconnectScene } from '@/lib/world-disconnect'
 import { appMissingNote, HYPERFY_CHANGELOG_URL } from '@/lib/hyperfy-changelog'
+import { PreviewApprovals } from './PreviewApprovals'
 import { ResoniteWorldsCard } from '@/components/resonite/ResoniteWorldsCard'
 
 export default function DeployPage() {
@@ -663,6 +664,7 @@ function DeployContent() {
 
       {selectedSceneId && <HyperfyWorlds sceneId={selectedSceneId} />}
       {selectedSceneId && <ResoniteWorldsCard sceneId={selectedSceneId} />}
+      {selectedSceneId && <PreviewApprovals sceneId={selectedSceneId} />}
 
     </div>
   )

@@ -172,6 +172,8 @@ describe('global HTTP security headers', () => {
     expect(redactPairingCode('/api/v1/sl/pair/ABC234/claim')).toBe('/api/v1/sl/pair/:code/claim')
     expect(redactPairingCode('/pair/sl/ABC234')).toBe('/pair/sl/:code')
     expect(redactPairingCode('/pair/sl/ABC234/')).toBe('/pair/sl/:code/')
+    expect(redactPairingCode('/pair/preview/ABC234')).toBe('/pair/preview/:code')
+    expect(redactPairingCode('/api/preview/requests/ABC234/approve')).toBe('/api/preview/requests/:code/approve')
     expect(redactPairingCode('/auth/verify-email?token=verTok789')).toBe('/auth/verify-email?token=:token')
     expect(redactPairingCode('/auth/reset-password/?x=1&token=resetTok456')).toBe('/auth/reset-password/?x=1&token=:token')
     expect(redactPairingCode('/auth/invite?token=orgInviteTok123')).toBe('/auth/invite?token=:token')

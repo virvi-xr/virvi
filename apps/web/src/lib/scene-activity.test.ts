@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { activityActor, describeActivity, nextCursor, type SceneActivityEntry } from './scene-activity'
+import { activityActor, describeActivity, nextCursor, VIA_LABEL, type SceneActivityEntry } from './scene-activity'
 
 const entry = (over: Partial<SceneActivityEntry>): SceneActivityEntry => ({
   id: 'a1', action: 'element.created', via: 'dashboard', subject: { type: 'image', id: 'e1', name: 'Poster' }, detail: null, count: 1,
@@ -18,6 +18,9 @@ describe('scene activity lines (LIV-32)', () => {
       .toBe('made 0x1234…5678 co-host (was editor)')
     expect(describeActivity(entry({ action: 'collaborator.removed', subject: { type: 'user', id: 'u', name: 'Pal' }, detail: { role: 'viewer', left: true } }))).toBe('left the scene')
     expect(describeActivity(entry({ action: 'deploy.started', subject: { type: 'destination', id: 'd', name: 'club.dcl.eth' }, detail: { signed: false } }))).toBe('deployed to club.dcl.eth')
+    expect(describeActivity(entry({ action: 'preview.approved', subject: { type: 'preview', id: 'p', name: 'my-scene' } }))).toBe('allowed a local preview to edit')
+    expect(describeActivity(entry({ action: 'preview.revoked', subject: { type: 'preview', id: 'p', name: 'my-scene' } }))).toBe('turned off preview editing')
+    expect(VIA_LABEL.preview).toBe('Local preview')
     expect(describeActivity(entry({ action: 'something.new' }))).toBe('made a change')
   })
 

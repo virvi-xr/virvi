@@ -12,6 +12,12 @@ const VIA_KEYS: Record<string, MessageKey> = {
   in_world: 'sceneEd.via.in_world',
   api: 'sceneEd.via.api',
   rule: 'sceneEd.via.rule',
+  preview: 'sceneEd.via.preview',
+}
+
+const ACTION_KEYS: Record<string, MessageKey> = {
+  'preview.approved': 'sceneEd.activity.previewApproved',
+  'preview.revoked': 'sceneEd.activity.previewRevoked',
 }
 
 /** Who changed what in this scene, and when (LIV-32). Host and co-hosts only. */
@@ -59,7 +65,7 @@ export function SceneActivity({ sceneId }: { sceneId: string }) {
           {entries.map((e) => (
             <li key={e.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 text-sm">
               <span className="text-gray-200">
-                <span className="font-medium text-white" title={e.actor.wallet ?? undefined}>{activityActor(e)}</span> {describeActivity(e)}
+                <span className="font-medium text-white" title={e.actor.wallet ?? undefined}>{activityActor(e)}</span> {ACTION_KEYS[e.action] ? t(ACTION_KEYS[e.action]) : describeActivity(e)}
               </span>
               <span className="flex items-baseline gap-2 text-xs text-gray-400">
                 <span>{VIA_KEYS[e.via] ? t(VIA_KEYS[e.via]) : (VIA_LABEL[e.via] ?? e.via)}</span>

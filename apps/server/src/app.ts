@@ -148,7 +148,7 @@ export function apiV1Rewrite(url: string): string {
  * loads the web page /pair/<code>): log the route shape, never the code.
  */
 export const redactPairingCode = (url: string) =>
-  url.replace(/^(\/api\/(?:v1\/)?(?:hyperfy|ar|sl)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:(?:headset|sl)\/)?|s\/))[^/?#]+/, '$1:code')
+  url.replace(/^(\/api\/(?:v1\/)?(?:hyperfy|ar|sl)\/pair\/)[^/?#]+/, '$1:code').replace(/^(\/api\/(?:v1\/)?preview\/requests\/)[^/?#]+/, '$1:code').replace(/^(\/(?:pair\/(?:(?:headset|sl|preview)\/)?|s\/))[^/?#]+/, '$1:code')
     // Hyperfy signed BEAT QR code query param
     .replace(/^(\/api\/(?:v1\/)?hyperfy\/beat-qr\.png\?(?:[^#]*&)?c=)[^&#]*/, '$1:code')
     // a Design Studio invite link's token is its credential (LIV-159), the page's and the API's
@@ -709,6 +709,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     // Second Life HUD pairing approval links (/pair/sl/<code>): own page at pair/sl/_/
     app.get('/pair/sl/:code', (_request, reply) => reply.sendFile('pair/sl/_/index.html'))
     app.get('/pair/sl/:code/', (_request, reply) => reply.sendFile('pair/sl/_/index.html'))
+    // Local preview editing approval links (/pair/preview/<code>): own page at pair/preview/_/
+    app.get('/pair/preview/:code', (_request, reply) => reply.sendFile('pair/preview/_/index.html'))
+    app.get('/pair/preview/:code/', (_request, reply) => reply.sendFile('pair/preview/_/index.html'))
     // Hyperfy pairing approval links (/pair/<code>): same single page, at pair/_/ (the API lives under /api/hyperfy/pair)
     app.get('/pair/:code', (_request, reply) => reply.sendFile('pair/_/index.html'))
     app.get('/pair/:code/', (_request, reply) => reply.sendFile('pair/_/index.html'))

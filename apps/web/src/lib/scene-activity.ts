@@ -65,11 +65,13 @@ export function describeActivity(e: SceneActivityEntry): string {
     case 'rule.updated': return `changed the rule ${name || 'without a name'}${times}`
     case 'rule.deleted': return `deleted the rule ${name || 'without a name'}`
     case 'deploy.started': return `${d.signed ? 'prepared a deploy to' : 'deployed to'} ${e.subject.name ?? 'Decentraland'}`
+    case 'preview.approved': return 'allowed a local preview to edit'
+    case 'preview.revoked': return 'turned off preview editing'
     default: return 'made a change'
   }
 }
 
-export const VIA_LABEL: Record<string, string> = { dashboard: 'Dashboard', in_world: 'In-world', api: 'API', rule: 'Timed rule' }
+export const VIA_LABEL: Record<string, string> = { dashboard: 'Dashboard', in_world: 'In-world', api: 'API', rule: 'Timed rule', preview: 'Local preview' }
 
 /** The cursor for the page after this one. */
 export const nextCursor = (entries: SceneActivityEntry[]) => {

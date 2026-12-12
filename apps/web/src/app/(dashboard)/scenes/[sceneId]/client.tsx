@@ -27,6 +27,7 @@ import {
 } from '@/lib/kiosk'
 import { SceneRoles } from './SceneRoles'
 import { SceneActivity } from './SceneActivity'
+import { FinishSetupCard } from './FinishSetupCard'
 import { SceneStatePanel } from './SceneStatePanel'
 import { parseSelectorOptions, selectorChoice, selectorOptions } from '@virvixr/shared'
 import { SceneRules } from './SceneRules'
@@ -2222,6 +2223,8 @@ export default function SceneEditorPage() {
           {hudRedeployHere(scene.dclHud) && <Link href={`/sync?scene=${sceneId}`} className="shrink-0 rounded-md bg-amber-500/20 px-3 py-1.5 font-medium text-amber-50 hover:bg-amber-500/30">{t('sceneEd.core.redeploy')}</Link>}
         </div>
       )}
+
+      {!trial && <FinishSetupCard sceneId={sceneId} />}
 
       {namePanel && linked && hasConnected(linked) && (
         <UseNameEverywhere key={`${scene.name}:${renamedFrom ?? ''}`} sceneName={scene.name} oldName={renamedFrom} connected={linked}
