@@ -1,4 +1,4 @@
-import type { EntityHandle, PublicDraw, PublicRaffle, SceneLibraryChangeData, TransformData, TransformDraftData, VirviPlatformAdapter, VirviInitConfig, VirviStorage as VirviStorageType, HUDRenderer, BudgetLimits, Scene } from '@virvixr/shared'
+import type { EntityHandle, PublicDraw, PublicRaffle, SceneLibraryChangeData, TransformData, TransformDraftData, VirviPlatformAdapter, VirviInitConfig, VirviStorage as VirviStorageType, HUDRenderer, BudgetLimits, Scene, EditingStatus } from '@virvixr/shared'
 import { SceneState } from './state/SceneState.js'
 import { WidgetManager, type WidgetState } from './managers/WidgetManager.js'
 import { BEAT_CONSENT_VERSION, GIVEAWAY_CONSENT_VERSION, type AvailableBeat, type AvailableGiveaway, HUD_PROTOCOL_HEADER, HUD_VERSION_HEADER, RAFFLE_CONSENT_VERSION } from '@virvixr/shared'
@@ -123,6 +123,11 @@ export class Virvi {
   }
 
   private _binding: { sceneId: string | null; locationId: string | null } | null = null
+  private _editingStatus: EditingStatus | null = null
+  /** What the last sign-in used, so `signInAgain()` repeats it and a changed binding reconnects the same way. */
+  private signInConfig: VirviInitConfig | null = null
+  private connectOpts: { source?: 'scene' | 'wearable'; hud?: boolean; renderContent?: boolean } | undefined
+  private signInAgainInFlight: Promise<void> | null = null
   private analytics: import('./analytics/collector.js').Collector | null = null
   /** LIV-192: false for content-free remote clients (smart wearable) that manage a scene without rendering it. */
   private renderContent = true
@@ -157,6 +162,9 @@ export class Virvi {
   get httpClient(): VirviHttpClient { return this.http }
   /** The scene the server bound this sign-in to (in-world scene pass), or null when unbound / not signed in. */
   get binding(): { sceneId: string | null; locationId: string | null } | null { return this._binding }
+  /** The server's editing status from the last sign-in: null until signed in, or when the server sent none.
+   * (`editing` is the transform-editing API.) */
+  get editingStatus(): EditingStatus | null { return this._editingStatus }
 
   onStateChange(listener: VirviStateListener): () => void {
     this.stateListeners.add(listener)
@@ -227,7 +235,7 @@ export class Virvi {
     this.roomRenewSystem = null
   }
 
-  private async signInWithPlatform(http: VirviHttpClient, config: VirviInitConfig, renew = false): Promise<void> {
+  private async signInWithPlatform(http: VirviHttpClient, config: VirviInitConfig, renew = false, rebind = false): Promise<void> {
     const [platformUser, sceneInfo, environment] = await Promise.all([
       this.adapter.getPlatformUser(),
       this.adapter.getSceneInfo(),
@@ -241,13 +249,14 @@ export class Virvi {
       world: this.adapter.capabilities.platformName,
       location: sceneInfo as unknown as Record<string, unknown>,
       environment: environment as unknown as Record<string, unknown>,
-    }, this.adapter, renew ? { signedOnly: true, keepSceneId: this._binding?.sceneId ?? undefined } : {})
+    }, this.adapter, rebind ? { signedOnly: true } : renew ? { signedOnly: true, keepSceneId: this._binding?.sceneId ?? undefined } : {})
 
     // A sign-in on a replaced client (authenticate() ran again) must not overwrite the newer one.
     if (http !== this.http) return
     this._user = authResponse.user as any
     this._binding = authResponse.scene ?? null
-    if (!renew) return
+    this._editingStatus = authResponse.editing ?? null
+    if (!renew && !rebind) return
     // The room checks the pass's expiry too: hand it the new one.
     try {
       if (this.colyseus.getRoom()) this.colyseus.send('auth_renew', { sessionToken: http.auth.token })
@@ -257,6 +266,35 @@ export class Virvi {
   /** Re-sign the pass: signed request only, and only a pass for the same scene replaces it (see the HTTP client's keepSceneId). */
   private renewPass(http: VirviHttpClient, config: VirviInitConfig): Promise<void> {
     return this.signInWithPlatform(http, config, true)
+  }
+
+  /**
+   * Sign in again with the same config (the HUD calls this after the owner approves a local preview).
+   * Replaces `binding` and `editingStatus` with a fresh server answer; when the bound scene changed, the room is
+   * left and, if a scene is still bound, re-established for it. An unchanged scene keeps its connection.
+   * Overlapping calls share one sign-in. A failure rejects and leaves the previous state untouched.
+   */
+  signInAgain(): Promise<void> {
+    this.signInAgainInFlight ??= this.runSignInAgain().finally(() => { this.signInAgainInFlight = null })
+    return this.signInAgainInFlight
+  }
+
+  private async runSignInAgain(): Promise<void> {
+    const http = this.http
+    const config = this.signInConfig
+    if (!http || !config) throw new Error('Not signed in')
+    const before = this._binding?.sceneId ?? null
+    await this.signInWithPlatform(http, config, true, true)
+    if (http !== this.http) return
+    const after = this._binding?.sceneId ?? null
+    if (after === before) return
+    this.colyseus.leaveRoom()
+    if (after) {
+      if (!before) this.scheduleRenewal(http, config)
+      await this.connectToScene(after, this.connectOpts)
+    } else {
+      this.stopRenewal()
+    }
   }
 
   private scheduleRenewal(http: VirviHttpClient, config: VirviInitConfig): void {
@@ -298,6 +336,8 @@ export class Virvi {
     if (this.adapter.hudVersion !== undefined) this.http.defaultHeaders[HUD_VERSION_HEADER] = this.adapter.hudVersion
     // A previous sign-in's binding must never outlive a new attempt (failed or not).
     this._binding = null
+    this._editingStatus = null
+    this.signInConfig = config
 
     this.setState('authenticating')
 
@@ -354,6 +394,7 @@ export class Virvi {
     opts?: { source?: 'scene' | 'wearable'; hud?: boolean; renderContent?: boolean },
   ): Promise<VirviStorageType> {
     this._sceneId = sceneId
+    this.connectOpts = opts
     this.renderContent = opts?.renderContent !== false
     this.setState('connecting', { sceneId })
 
