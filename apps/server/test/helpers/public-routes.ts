@@ -112,6 +112,7 @@ export const PUBLIC_EXACT = [
   'GET /api/sponsorships/public', // public: public sponsorship marketplace listings
   'GET /api/public/venues', // public: public venue directory
   'GET /api/public/venues/:venueId/availability', // public: public venue availability slots
+  'GET /api/public/venues/by-slug/:slug', // public: one listed venue by its booking-page slug; never reads a bearer
   'GET /api/public/platforms', // public: the platform registry for What's on; never reads the request
   'GET /api/ads/pricing', // public: ad network pricing for the landing page; never reads the request
   'GET /api/ads/inventory', // public: ad network inventory totals; never reads the request
