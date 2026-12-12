@@ -82,8 +82,9 @@ describe('POST /api/billing/webhook', () => {
   })
 
   it('ignores subscription checkouts missing valid metadata without crashing and keeps getTierLimits prototype-safe', async () => {
-    expect(getTierLimits('toString')).toBe(TIER_LIMITS.free)
-    expect(getTierLimits('constructor')).toBe(TIER_LIMITS.free)
+    // Equal, not the same object: the limits are worked out afresh on each call
+    expect(getTierLimits('toString')).toEqual(TIER_LIMITS.free)
+    expect(getTierLimits('constructor')).toEqual(TIER_LIMITS.free)
     await expect(
       handleWebhookEvent({
         type: 'checkout.session.completed',

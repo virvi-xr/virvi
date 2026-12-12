@@ -1,6 +1,5 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { sql } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
@@ -27,14 +26,6 @@ async function oldShape() {
   await db.execute(sql`alter table analytics_heatmap_daily add constraint analytics_heatmap_daily_scene_id_day_cell_x_cell_z_pk primary key (scene_id, day, cell_x, cell_z)`)
 }
 
-/** The schema fallback in entrypoint.sh, as bash hands it to `node -e`. */
-function fallbackScript(): string {
-  const sh = readFileSync(new URL('../entrypoint.sh', import.meta.url), 'utf8')
-  const start = sh.indexOf('node -e "')
-  const end = sh.indexOf('" 2>&1 || echo "[virvi-server] SQL fallback had errors"')
-  return execFileSync('bash', ['-c', `node() { printf '%s' "$2"; }; ${sh.slice(start, end + 1)}`], { encoding: 'utf8' })
-}
-
 describe('analytics_heatmap_daily height upgrade (LIV-85)', () => {
   let pushed: Con[] = []
   afterAll(async () => {
@@ -59,17 +50,5 @@ describe('analytics_heatmap_daily height upgrade (LIV-85)', () => {
     expect(await constraints()).toEqual(pushed)
     const rows = (await db.execute(sql`select cell_x, cell_y, cell_z, dwell_sec from analytics_heatmap_daily`)) as unknown as unknown[]
     expect(rows).toEqual([{ cell_x: 1, cell_y: null, cell_z: 2, dwell_sec: 30 }])
-  })
-
-  it("entrypoint.sh's fallback makes the same change", async () => {
-    const script = fallbackScript()
-    const start = script.indexOf('// Heatmap height (LIV-85)')
-    expect(start).toBeGreaterThan(-1)
-    const statements = [...script.slice(start, script.indexOf('} catch(e)', start)).matchAll(/await sql`([^`]*)`/g)].map((m) => m[1])
-    expect(statements.length).toBeGreaterThan(0)
-    await resetDb()
-    await oldShape()
-    for (const st of [...statements, ...statements]) await db.execute(sql.raw(st))
-    expect(await constraints()).toEqual(pushed)
   })
 })

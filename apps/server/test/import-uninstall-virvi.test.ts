@@ -7,7 +7,7 @@ import { memoryPrivateStore, setImportStore } from '../src/storage/private-store
 import { resetDb } from './helpers/db.js'
 import { createScene, createUser } from './helpers/factories.js'
 import { strToU8, strFromU8 } from 'fflate'
-import { installVirvi } from '../src/services/import/install-virvi.js'
+import { installVirvi, VIRVI_DCL_RANGE } from '../src/services/import/install-virvi.js'
 import { sceneSourceFor, uninstallVirvi } from '../src/services/import/uninstall-virvi.js'
 import type { SceneFolder } from '../src/services/import/scene-zip.js'
 
@@ -70,7 +70,7 @@ describe('uninstallVirvi', () => {
     const f = folder({ 'package.json': pkg({ '@virvixr/dcl': '^2.4.0' }), 'src/index.ts': MAIN, 'src/own.ts': own })
     const back = uninstallVirvi((await installVirvi(f)).files)
     expect(back.leftovers).toEqual(['src/own.ts'])
-    expect(JSON.parse(strFromU8(back.files.get('package.json')!)).dependencies['@virvixr/dcl']).toBe('^2.25.0')
+    expect(JSON.parse(strFromU8(back.files.get('package.json')!)).dependencies['@virvixr/dcl']).toBe(VIRVI_DCL_RANGE)
     expect(strFromU8(back.files.get('src/own.ts')!)).toBe(own)
   })
 
