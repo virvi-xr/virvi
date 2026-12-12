@@ -55,14 +55,18 @@ describe('@virvixr/sdk against the API', () => {
   })
 
   it("verifyWebhook accepts exactly what the server signs", async () => {
-    const { v } = await client()
-    const { webhook, secret } = await v.webhooks.create('https://example.com/hook', ['deployment.finished'])
+    const { u, v } = await client()
+    // Webhooks are managed from a dashboard session only: an API key is refused
+    await expect(v.webhooks.create('https://example.com/hook', ['deployment.finished'])).rejects.toMatchObject({ status: 403, code: 'account_required' })
+    const session = { authorization: `Bearer ${tokenFor(u)}` }
+    const made = await app.inject({ method: 'POST', url: '/api/webhooks', headers: session, payload: { url: 'https://example.com/hook', events: ['deployment.finished'] } })
+    expect(made.statusCode).toBeLessThan(300)
+    const { webhook, secret } = made.json()
     const row = await db.query.webhooks.findFirst({ where: eq(webhooks.id, webhook.id) })
     expect(secret).toBe(webhookSecret(webhook.id, row!.salt))
     const body = JSON.stringify({ id: 'd1', type: 'deployment.finished', createdAt: new Date().toISOString(), data: { status: 'deployed' } })
     const header = signature(secret, body, new Date())
     expect((await verifyWebhook(body, header, secret))?.data).toEqual({ status: 'deployed' })
     expect(await verifyWebhook(body, header, 'whsec_wrong')).toBeNull()
-    expect((await v.webhooks.list()).map((w) => w.id)).toEqual([webhook.id])
   })
 })

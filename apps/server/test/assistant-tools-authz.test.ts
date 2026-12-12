@@ -111,6 +111,9 @@ function ctxFor(app: FastifyInstance, user: TestUser): ToolCtx {
   return { app, request, user: { id: user.id, email: user.email, role: user.role, orgId: null }, self: { email: user.email, wallets: [] }, walletRefs: ['0x00000000000000000000000000000000000000aa'] }
 }
 
+/** Preview mesh URLs are signed afresh on every read (their expiry is in the token), so two reads never match: drop the token. */
+const unsigned = <T,>(body: T): T => JSON.parse(JSON.stringify(body).replace(/(\/api\/studio\/preview-meshes\/)[^/"]+/g, '$1[signed]'))
+
 /** Everything B can see about the scene, read as B. */
 async function snapshot(app: FastifyInstance, f: Fixtures) {
   const headers = { authorization: `Bearer ${tokenFor(f.b)}` }
@@ -126,7 +129,7 @@ async function snapshot(app: FastifyInstance, f: Fixtures) {
     schedules,
     library: await get(`/api/scenes/${f.scene.id}/library`),
     showings: (await get(`/api/elements/${f.element.id}/showings`)).showings.map((s: any) => ({ id: s.id, title: s.title, startTime: s.startTime })),
-    design: await get(`/api/studio/designs/${f.design.id}`),
+    design: unsigned(await get(`/api/studio/designs/${f.design.id}`)),
     event: await get(`/api/events/${f.event.id}`),
     raffle: await get(`/api/raffles/${f.raffle.id}`),
     beat: await get(`/api/beats/${f.beat.id}`),

@@ -26,6 +26,7 @@ import { retireIdea } from './prompt-ideas.js'
 import { recordMachine, typicalFirstReplySec } from './timings.js'
 import { memberCount } from './members.js'
 import { inBackground, notifyPrompt, notifySupportNote } from '../notifications/notifications.js'
+import { uniqueViolation } from '../beats/errors.js'
 
 /** What the dashboard's studio routes share: limits, view keys, the design detail, and queuing prompts and renders. */
 
@@ -620,8 +621,9 @@ export async function queuePrompt(
       if (err.r.body.error === 'account_required') recordTrialBlocked(senderId, String(err.r.body.action ?? 'more_prompts'))
       return { ok: false, ...err.r }
     }
-    if ((err as { code?: string }).code === '23505') {
-      if ((err as { constraint_name?: string }).constraint_name === 'studio_jobs_feedback_for_uq') return { ok: false, status: 409, body: { error: 'already_tried', code: 'already_tried' } }
+    const unique = uniqueViolation(err)
+    if (unique !== null) {
+      if (unique === 'studio_jobs_feedback_for_uq') return { ok: false, status: 409, body: { error: 'already_tried', code: 'already_tried' } }
       return { ok: false, status: 409, body: { error: 'busy', code: 'busy' } }
     }
     throw err
@@ -704,7 +706,7 @@ export async function queueVertexEdit(
     })
   } catch (err) {
     if (err instanceof Refused) return { ok: false, ...err.r }
-    if ((err as { code?: string }).code === '23505') return { ok: false, status: 409, body: { error: 'busy', code: 'busy' } }
+    if (uniqueViolation(err) !== null) return { ok: false, status: 409, body: { error: 'busy', code: 'busy' } }
     throw err
   }
   await publishStudio(design.id, { type: 'job', jobId, status: 'queued', senderName })

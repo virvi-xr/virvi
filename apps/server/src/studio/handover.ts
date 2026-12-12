@@ -3,6 +3,7 @@ import { studioDesignInvites, studioDesignMembers, studioDesigns, studioJobs, st
 import { notify } from '../notifications/notifications.js'
 import { dropUserPoolOnAccountDelete } from './pool.js'
 import type { Exec } from './quota.js'
+import { errorText } from '../db/errors.js'
 
 /**
  * An owner's account is being deleted (LIV-159): each design they share passes to its longest-standing collaborator,
@@ -37,7 +38,7 @@ export async function handOverDesigns(tx: Exec, userId: string, now: Date): Prom
       .where(and(eq(studioDesignInvites.designId, d.id), eq(studioDesignInvites.invitedBy, userId)))
     // In a savepoint, so a failed notification never fails the account deletion
     await tx.transaction((sp) => notify(heir.userId, 'studio_owner', { designId: d.id, designName: d.name }, {}, sp))
-      .catch((err) => console.error('[notifications] owner failed:', err instanceof Error ? err.message : err))
+      .catch((err) => console.error('[notifications] owner failed:', errorText(err)))
     handed++
   }
   // The old owner's unspent pool contributions are dropped (returned to nobody, as the account is gone).

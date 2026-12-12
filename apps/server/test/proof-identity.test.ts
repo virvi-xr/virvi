@@ -506,9 +506,9 @@ describe('Virvi Proof PR-1: WebAuthn identity lifecycle, step-up enforcement & p
     })
     expect([400, 415]).toContain(svgReject.statusCode)
 
-    // Tiny valid 1x1 PNG
+    // Tiny valid 1x1 PNG (the checksums must be right: the upload decodes strictly and refuses a damaged file)
     const tinyPngBase64 =
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0ioAAAAASUVORK5CYII='
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='
     const avatarUpload = await app.inject({
       method: 'POST',
       url: `/api/proof/identities/${created.identity.id}/media`,

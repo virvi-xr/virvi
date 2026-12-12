@@ -10,7 +10,7 @@ import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { arDevices, arSpaces, hyperfyPairings, hyperfyWorlds, raffles, beats, beatScenes, screenShowings } from '../src/db/schema.js'
 import { VideoSourceType } from '@virvixr/shared'
-import { PUBLIC_EXACT, IGNORES_SCENE_PASS, isPublic } from './helpers/public-routes.js'
+import { PUBLIC_EXACT, IGNORES_SCENE_PASS, OWN_PASS, isPublic } from './helpers/public-routes.js'
 
 const pass = (u: any, sceneId: string | null, locationId: string | null = null) => tokenFor(u, { kind: 'scene', sceneId, locationId, orgId: null })
 
@@ -41,14 +41,14 @@ describe('scene pass guard', () => {
       const res = await app.inject({ method: r.method as any, url, headers: { authorization: `Bearer ${t}` }, payload: {} })
       let error: unknown
       try { error = res.json().error } catch { error = undefined }
-      if (res.statusCode !== 403 || error !== 'scene_pass_not_allowed') offenders.push(`${r.method} ${r.url} → ${res.statusCode}`)
+      if (res.statusCode !== 403 || error !== (OWN_PASS[`${r.method} ${r.url}`] ?? 'scene_pass_not_allowed')) offenders.push(`${r.method} ${r.url} → ${res.statusCode}`)
     }
     expect(offenders).toEqual([])
   })
 
   it('every PUBLIC_EXACT entry is a registered route (no stale entries)', async () => {
     const keys = new Set(((app as any).registeredRoutes as Array<{ method: string; url: string }>).map((r) => `${r.method} ${r.url}`))
-    const missing = [...PUBLIC_EXACT, ...IGNORES_SCENE_PASS].filter((k) => !keys.has(k) && k !== 'GET /' && k !== 'GET /*' && k !== 'GET /metrics')
+    const missing = [...PUBLIC_EXACT, ...IGNORES_SCENE_PASS, ...Object.keys(OWN_PASS)].filter((k) => !keys.has(k) && k !== 'GET /' && k !== 'GET /*' && k !== 'GET /metrics')
     expect(missing).toEqual([])
   })
 
@@ -255,6 +255,24 @@ describe('scene pass guard', () => {
       'POST /api/showings/:showingId/delay',
       'POST /api/showings/:showingId/end',
       'POST /api/showings/:showingId/play-now',
+      // Open Mic in the HUD (LIV-288): held to the pass's own scene, then to the caller's role in it
+      'GET /api/scenes/:sceneId/open-mic',
+      'POST /api/scenes/:sceneId/open-mic/series',
+      'PATCH /api/open-mic/series/:seriesId',
+      'DELETE /api/open-mic/series/:seriesId',
+      'POST /api/open-mic/sessions/:sessionId/signup',
+      'DELETE /api/open-mic/sessions/:sessionId/my-slot',
+      'POST /api/open-mic/sessions/:sessionId/my-slot/start',
+      'POST /api/open-mic/sessions/:sessionId/my-slot/end',
+      'GET /api/open-mic/sessions/:sessionId/backstage',
+      'POST /api/open-mic/sessions/:sessionId/messages',
+      'GET /api/open-mic/sessions/:sessionId/console',
+      'POST /api/open-mic/sessions/:sessionId/status',
+      'POST /api/open-mic/sessions/:sessionId/slots/:slotId/status',
+      'POST /api/open-mic/sessions/:sessionId/slots/:slotId/soundcheck',
+      'POST /api/open-mic/sessions/:sessionId/slots/:slotId/go-live',
+      'POST /api/open-mic/sessions/:sessionId/reorder',
+      'POST /api/open-mic/sessions/:sessionId/timer',
     ].sort()
 
     /** A live Hyperfy pass for the owner's own scene, plus ids under that scene for the walk. */
@@ -449,7 +467,7 @@ describe('scene pass guard', () => {
         const res = await app.inject({ method: r.method as any, url: f.url(r.url), headers: { authorization: `Bearer ${f.ap}` }, payload: { sceneId: f.scene.id, wallet: '0x00000000000000000000000000000000000000b5', role: 'cohost' } })
         let error: unknown
         try { error = res.json().error } catch { error = undefined }
-        if (res.statusCode !== 403 || error !== 'ar_pass_not_allowed') offenders.push(`${r.method} ${r.url} → ${res.statusCode} ${String(error)}`)
+        if (res.statusCode !== 403 || error !== (OWN_PASS[`${r.method} ${r.url}`] ?? 'ar_pass_not_allowed')) offenders.push(`${r.method} ${r.url} → ${res.statusCode} ${String(error)}`)
       }
       expect(offenders).toEqual([])
     })

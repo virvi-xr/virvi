@@ -174,6 +174,8 @@ describe('hosted Hyperfy worlds', () => {
       PUBLIC_SCRIPT_WEBSOCKET_ORIGINS: 'wss://api.staging.virvi.io',
       PUBLIC_MAX_UPLOAD_SIZE: '12',
       VIRVI_FEED_URL: 'https://api.staging.virvi.io',
+      VIRVI_WEB_URL: config.webAppUrl, // where the world sends a player to sign in with Virvi
+      VIRVI_WORLD_SLUG: 'moon-base',
       VIRVI_WORLD_KEY: expect.stringMatching(/^virviw_[0-9a-f]{64}$/),
       VIRVI_WORLD_SECRET: expect.stringMatching(/^[0-9a-f]{64}$/),
     })

@@ -47,7 +47,7 @@ describe('venue schema', () => {
     const s2 = new Date(t0.getTime() + 2 * H + 20 * 60_000)
     await expect(
       db.insert(bookings).values(bookingValues(venue.id, owner.id, s2, new Date(s2.getTime() + H))),
-    ).rejects.toMatchObject({ code: '23P01' })
+    ).rejects.toMatchObject({ cause: { code: '23P01' } })
   })
 
   it('allows bookings separated by more than both buffers', async () => {
@@ -78,6 +78,6 @@ describe('venue schema', () => {
         validFrom: new Date(),
         validUntil: t0,
       }),
-    ).rejects.toMatchObject({ code: '23514' })
+    ).rejects.toMatchObject({ cause: { code: '23514' } })
   })
 })

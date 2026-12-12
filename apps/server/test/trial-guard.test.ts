@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser } from './helpers/factories.js'
-import { isPublic } from './helpers/public-routes.js'
+import { isPublic, OWN_PASS } from './helpers/public-routes.js'
 import { db } from '../src/db/connection.js'
 import { users, studioDesigns } from '../src/db/schema.js'
 import { config } from '../src/config.js'
@@ -26,6 +26,7 @@ const ALLOWED = [
   'POST /api/studio/designs/:id/uploads',
   'GET /api/studio/designs/:id/uploads/:uploadId',
   'DELETE /api/studio/designs/:id/uploads/:uploadId',
+  'POST /api/studio/designs/:id/vertex-edits', // manual vertex edit on the trial's own design (LIV-179): free, no model call
   'POST /api/studio/designs/:id/renders',
   'POST /api/studio/designs/:id/set-renders',
   'POST /api/studio/designs/:id/emote-checks',
@@ -69,6 +70,10 @@ const ALLOWED = [
   'GET /api/assets',
   'GET /api/assets/:id',
   'GET /api/assets/categories',
+  'GET /api/assets/:id/reviews', // public reviews; a trial reads them signed out, as it browses assets
+  'GET /api/media/generate/config', // AI media (LIV-187): open to a guest trial session, within its own quota
+  'POST /api/media/generate',
+  'POST /api/media/generate/:generationId/save',
   'POST /api/imports',
   'GET /api/imports',
   'GET /api/imports/:id',
@@ -81,7 +86,7 @@ const ALLOWED = [
 
 // Routes that are not public but never call `authenticate`: they check their own credential, so a trial bearer
 // cannot answer account_required. For these the walk only asserts a trial bearer never gets a 2xx.
-const OWN_AUTH: Record<string, string> = {}
+const OWN_AUTH: Record<string, string> = { ...OWN_PASS }
 
 async function makeTrial(app: Awaited<ReturnType<typeof testApp>>) {
   const u = await createUser({ email: null })
