@@ -19,11 +19,12 @@ export const SCENE_ACTIVITY_ACTIONS = [
   'role.granted', 'role.revoked', 'host.transferred',
   'deploy.started',
   'rule.created', 'rule.updated', 'rule.deleted',
+  'preview.approved', 'preview.revoked',
 ] as const
 export type SceneActivityAction = (typeof SCENE_ACTIVITY_ACTIONS)[number]
 
-/** 'rule': a timed scene rule (LIV-196) ran on its own, with no one behind it. */
-export type ActivityVia = 'dashboard' | 'in_world' | 'api' | 'rule'
+/** 'rule': a timed scene rule (LIV-196) ran on its own, with no one behind it. 'preview': a Decentraland local preview approved from the dashboard. */
+export type ActivityVia = 'dashboard' | 'in_world' | 'api' | 'rule' | 'preview'
 
 export interface ActivityActor {
   userId: string | null

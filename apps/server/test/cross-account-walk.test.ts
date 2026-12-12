@@ -464,6 +464,8 @@ const CASES: Case[] = [
   // scenes
   { route: 'GET /api/scenes/:sceneId', url: (f) => `/api/scenes/${f.scene.id}` },
   { route: 'GET /api/scenes/:sceneId/errors', url: (f) => `/api/scenes/${f.scene.id}/errors` },
+  { route: 'GET /api/scenes/:sceneId/preview-approvals', url: (f) => `/api/scenes/${f.scene.id}/preview-approvals` },
+  { route: 'DELETE /api/scenes/:sceneId/preview-approvals/:id', url: (f) => `/api/scenes/${f.scene.id}/preview-approvals/00000000-0000-4000-8000-000000000001` },
   { route: 'GET /api/scenes/:sceneId/state', url: (f) => `/api/scenes/${f.scene.id}/state` },
   { route: 'PUT /api/scenes/:sceneId/state/:key', url: (f) => `/api/scenes/${f.scene.id}/state/pwned`, body: () => ({ value: 1 }) },
   { route: 'DELETE /api/scenes/:sceneId/state/:key', url: (f) => `/api/scenes/${f.scene.id}/state/pwned` },
@@ -1046,6 +1048,8 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /api/sl/pair/:code': 'pairing code itself is the bearer capability; approval still checks scene edit access (LIV-199)',
   'POST /api/sl/pair/:code/approve': 'pairing code is approved only if the signed-in caller has edit access to the target scene (LIV-199)',
   'POST /api/sl/pair/:code/claim': 'requires matching per-HUD secretHash created by the LSL script (LIV-199)',
+  'GET /api/preview/requests/:code': 'the preview code is the bearer capability; the page shows what A may approve (no_access / wallet_not_linked for others), nothing changes',
+  'POST /api/preview/requests/:code/approve': 'the code is approved only if the signed-in caller has edit access to the target scene and owns the previewing wallet (403 otherwise, request left pending)',
   'POST /api/sl/pairings/:id/renew': 'requires matching per-HUD secretHash created by the LSL script (LIV-199)',
   'DELETE /api/sl/pairings/:id': 'scoped strictly to eq(secondLifePairings.userId, request.user.id) (LIV-199)',
   'GET /api/proof/profiles/:handleOrUrn': 'public by design: Virvi Proof public cryptographic identity profile (no private user data, LIV-268)',

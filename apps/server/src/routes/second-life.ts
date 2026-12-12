@@ -51,7 +51,7 @@ function newCode(): string {
   return code
 }
 
-function roleForAccess(a: SceneAccess): 'host' | 'cohost' | 'editor' | null {
+export function roleForAccess(a: SceneAccess): 'host' | 'cohost' | 'editor' | null {
   if (a.level === 'admin' || a.level === 'owner') return 'host'
   if (a.level === 'cohost') return 'cohost'
   if (a.level === 'editor') return 'editor'
@@ -133,7 +133,7 @@ async function requireSlPass(request: FastifyRequest, reply: FastifyReply): Prom
   return { ...(u as SlPassClaims), role: liveRole }
 }
 
-async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
+export async function requireAccountSession(request: FastifyRequest, reply: FastifyReply) {
   const u = request.user as { id?: string; guest?: boolean; trial?: boolean; kind?: string; viaApiKey?: boolean; readOnlyKey?: boolean; via?: string }
   if (!u?.id || u.guest || u.trial || u.kind === 'scene' || u.viaApiKey || u.readOnlyKey || u.via) {
     return reply.status(403).send({ error: 'Forbidden' })

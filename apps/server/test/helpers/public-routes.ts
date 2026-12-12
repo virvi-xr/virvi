@@ -129,6 +129,7 @@ export const PUBLIC_EXACT = [
   'POST /api/sl/pair', // public: a Second Life HUD starts a pairing with the hash of its secret
   'POST /api/sl/pair/:code/claim', // the code plus the HUD secret is the auth
   'POST /api/sl/pairings/:id/renew', // the pairing's HUD secret is the auth
+  'POST /api/preview/requests', // DCL signed fetch (a local preview asks for approval)
   'GET /api/resonite/world/state', // world-key auth (a session token is not a world key: 401)
   'GET /api/resonite/beat-qr.png', // public: the QR of a fresh, signed Resonite code shown in-world
   'POST /api/auth/passkey/register/options', // email + display name; no bearer (an expired trial token gets 401 trial_expired, as sign-up does)

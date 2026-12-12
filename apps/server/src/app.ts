@@ -120,6 +120,7 @@ import accountBackupRoutes from './routes/account-backups.js'
 import listingReportRoutes from './routes/listing-reports.js'
 import contentReportRoutes from './routes/content-reports.js'
 import secondLifeRoutes from './routes/second-life.js'
+import previewApprovalRoutes from './routes/preview-approvals.js'
 import resoniteRoutes from './routes/resonite.js'
 import interactivePackRoutes from './routes/interactive-packs.js'
 import passkeyAuthRoutes from './routes/passkey-auth.js'
@@ -460,6 +461,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   await app.register(listingReportRoutes)
   await app.register(contentReportRoutes)
   await app.register(secondLifeRoutes)
+  await app.register(previewApprovalRoutes)
   await app.register(resoniteRoutes)
   await app.register(interactivePackRoutes)
   await app.register(passkeyAuthRoutes)
