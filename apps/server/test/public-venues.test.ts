@@ -58,6 +58,119 @@ describe('Public Virvi City venues & self-serve booking (IA-6 / LIV-265)', () =>
     return { admin, scene, venue: res.json().venue }
   }
 
+  it('serves a listed venue by its link name, and hides unlisted or unknown ones', async () => {
+    const listed = await createListedVenue(true)
+    const unlisted = await createListedVenue(false)
+
+    const ok = await app.inject({ method: 'GET', url: `/api/public/venues/by-slug/${listed.venue.slug}` })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().venue.id).toBe(listed.venue.id)
+    expect(ok.json().venue.slug).toBe(listed.venue.slug)
+    expect(ok.json().venue.places).toHaveLength(2)
+    expect(ok.json().venue.upcomingBooked).toEqual([])
+
+    // Link names are stored lowercase; a shared link typed in capitals still finds the venue
+    const upper = await app.inject({ method: 'GET', url: `/api/public/venues/by-slug/${listed.venue.slug.toUpperCase()}` })
+    expect(upper.statusCode).toBe(200)
+
+    for (const slug of [unlisted.venue.slug, 'no-such-venue', 'not%20a%20slug']) {
+      const res = await app.inject({ method: 'GET', url: `/api/public/venues/by-slug/${slug}` })
+      expect(res.statusCode, slug).toBe(404)
+    }
+  })
+
+  it("lets the venue's owner cancel a booking at their venue, and still refuses a stranger (LIV-335)", async () => {
+    const owner = await createUser()
+    const stranger = await createUser()
+    const { scene } = await createScene(owner, 'Owner Hall')
+    const made = await app.inject({
+      method: 'POST',
+      url: '/api/venues',
+      headers: as(owner),
+      payload: { sceneId: scene.id, name: 'Owner Hall', slug: `owner-hall-${Math.random().toString(36).slice(2, 7)}` },
+    })
+    expect(made.statusCode).toBe(201)
+    const renter = await createUser()
+    const { booking } = await createBooking({
+      venueId: made.json().venue.id,
+      renterUserId: renter.id,
+      title: 'Somebody Else\'s Show',
+      startsAt: new Date(Date.now() + 24 * H).toISOString(),
+      endsAt: new Date(Date.now() + 26 * H).toISOString(),
+      createdByUserId: renter.id,
+    })
+
+    const refused = await app.inject({ method: 'POST', url: `/api/venues/bookings/${booking.id}/cancel`, headers: as(stranger) })
+    expect(refused.statusCode).toBe(403)
+
+    const canceled = await app.inject({ method: 'POST', url: `/api/venues/bookings/${booking.id}/cancel`, headers: as(owner) })
+    expect(canceled.statusCode).toBe(200)
+    expect(canceled.json().booking.status).toBe('canceled')
+  })
+
+  it('lets the host of a booking made for a wallet cancel it (LIV-338)', async () => {
+    const { admin, venue } = await createListedVenue(true)
+    const wallet = '0x00000000000000000000000000000000000000b7'
+    const host = await createUser({ wallet })
+    const { booking } = await createBooking({
+      venueId: venue.id,
+      renterWallet: wallet,
+      title: 'Wallet Booking',
+      startsAt: new Date(Date.now() + 24 * H).toISOString(),
+      endsAt: new Date(Date.now() + 26 * H).toISOString(),
+      createdByUserId: admin.id,
+    })
+    expect(booking.renterUserId).toBeNull()
+
+    const canceled = await app.inject({ method: 'POST', url: `/api/venues/bookings/${booking.id}/cancel`, headers: as(host) })
+    expect(canceled.statusCode).toBe(200)
+    expect(canceled.json().booking.status).toBe('canceled')
+  })
+
+  it('refuses a self-serve booking that has already started (LIV-337)', async () => {
+    const { venue } = await createListedVenue(true)
+    const creator = await createUser()
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(creator),
+      payload: {
+        title: 'Already Started',
+        startsAt: new Date(Date.now() - 1 * H).toISOString(),
+        endsAt: new Date(Date.now() + 2 * H).toISOString(),
+      },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error).toBe('Booking must start in the future')
+  })
+
+  it('refuses a time zone that is not a real one, for a venue and for a booking (LIV-339)', async () => {
+    const { admin, venue } = await createListedVenue(true)
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/venues/${venue.id}`,
+      headers: as(admin),
+      payload: { timezone: 'Mars/Olympus_Mons' },
+    })
+    expect(patched.statusCode).toBe(400)
+    const ok = await app.inject({ method: 'PATCH', url: `/api/venues/${venue.id}`, headers: as(admin), payload: { timezone: 'Europe/Madrid' } })
+    expect(ok.statusCode).toBe(200)
+
+    const creator = await createUser()
+    const booked = await app.inject({
+      method: 'POST',
+      url: `/api/venues/${venue.id}/book`,
+      headers: as(creator),
+      payload: {
+        title: 'Bad Zone',
+        startsAt: new Date(Date.now() + 24 * H).toISOString(),
+        endsAt: new Date(Date.now() + 26 * H).toISOString(),
+        timezone: 'Mars/Olympus_Mons',
+      },
+    })
+    expect(booked.statusCode).toBe(400)
+  })
+
   it('serves only listed venues publicly with live places, platforms, and anonymized booked slots', async () => {
     const listed = await createListedVenue(true)
     await createListedVenue(false)

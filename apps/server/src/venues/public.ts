@@ -111,3 +111,15 @@ export async function getPublicVenueAvailability(venueId: string, now = new Date
   const all = await listPublicVenues(now)
   return all.find((v) => v.id === venueId) ?? null
 }
+
+const PUBLIC_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/
+
+/** One publicly listed venue by its link name (slug), for its booking page at /venues/<slug>. */
+export async function getPublicVenueBySlug(rawSlug: string, now = new Date()): Promise<PublicVenue | null> {
+  const slug = rawSlug.trim().toLowerCase()
+  if (!PUBLIC_SLUG_RE.test(slug)) return null
+  const venue = await db.query.venues.findFirst({ where: eq(venues.slug, slug) })
+  if (!venue || !venue.isListed || (await isSceneDeleted(venue.sceneId))) return null
+  const all = await listPublicVenues(now)
+  return all.find((v) => v.id === venue.id) ?? null
+}

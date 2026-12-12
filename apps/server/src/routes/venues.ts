@@ -21,6 +21,7 @@ import {
   getBookingWithVenue,
   getGrant,
   getSceneVenueOverview,
+  isValidTimeZone,
   listGrants,
   revokeGrant,
   updateGrant,
@@ -187,7 +188,7 @@ export default async function venueRoutes(app: FastifyInstance) {
         }
         const description = rawDescription.trim().slice(0, 500) || null
         const rawTz = typeof request.body?.timezone === 'string' ? request.body.timezone : ''
-        if (/[\x00-\x1f\x7f]/.test(rawTz) || rawTz.trim().length > 100) {
+        if (/[\x00-\x1f\x7f]/.test(rawTz) || rawTz.trim().length > 100 || (rawTz.trim() && !isValidTimeZone(rawTz.trim()))) {
           return reply.status(400).send({ error: 'timezone must be a valid timezone name' })
         }
         const timezone = rawTz.trim() || venue.timezone
@@ -198,6 +199,7 @@ export default async function venueRoutes(app: FastifyInstance) {
           startsAt: request.body?.startsAt,
           endsAt: request.body?.endsAt,
           createdByUserId: actor.userId,
+          requireFutureStart: true,
         })
 
         let linkedEvent: typeof events.$inferSelect | null = null
@@ -231,8 +233,15 @@ export default async function venueRoutes(app: FastifyInstance) {
     if (!isUuid(request.params.bookingId)) return reply.status(404).send({ error: 'Booking not found' })
     try {
       const existing = await getBookingWithVenue(request.params.bookingId)
+      // Who may cancel: an admin, the renter, the venue's owner (LIV-335), or whoever holds the booking's host role,
+      // which covers a booking an admin made for a wallet with no account on it (LIV-338).
       const isRenter = existing.renterUserId === actor.userId
-      if (!(await isAdminRequest(request)) && !isRenter) return reply.status(403).send({ error: 'Forbidden' })
+      const allowed =
+        isRenter ||
+        (await isAdminRequest(request)) ||
+        (await canManageScene(request, existing.venue.sceneId)) ||
+        (await getBookingGrant(actor, existing.id))?.role === 'host'
+      if (!allowed) return reply.status(403).send({ error: 'Forbidden' })
       return reply.send({ booking: await cancelBooking(request.params.bookingId) })
     } catch (err) {
       return fail(reply, err)

@@ -1,4 +1,5 @@
 'use client'
+import { venueErrorText } from '@/lib/venue-errors'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { DEFAULT_VENUE_RULES, type VenueRules } from '@virvixr/shared'
@@ -6,14 +7,16 @@ import { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
 import type { MessageKey } from '@/lib/i18n/messages'
 import {
+  bookingStatusKey,
   formatSlotRange,
   slugifyVenueName,
+  venuePageHref,
   type SceneLivePlace,
   type ScenePlaceKind,
   type SceneVenueOverview,
 } from '@/lib/virvi-city'
-import { ArrowUpRightIcon, CheckIcon } from '@/components/icons'
-import { Badge } from '@/components/ui'
+import { ArrowUpRightIcon, CheckIcon, CopyIcon } from '@/components/icons'
+import { Badge, ConfirmAction } from '@/components/ui'
 import { SceneCityBuildingsPanel } from '@/components/cities/SceneCityBuildingsPanel'
 
 const INPUT =
@@ -57,6 +60,8 @@ export function SceneVenueTab({
   const api = useApi()
   const [overview, setOverview] = useState<SceneVenueOverview | null>(null)
   const [loading, setLoading] = useState(true)
+  const [linkCopied, setLinkCopied] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [name, setName] = useState('')
@@ -96,6 +101,22 @@ export function SceneVenueTab({
     },
     [sceneName],
   )
+
+  const statusLabel = (status: string) => {
+    const key = bookingStatusKey(status)
+    return key ? t(key) : status
+  }
+
+  /** The owner cancels a booking at their venue (LIV-335): the renter's access ends and the venue goes back to its default preset. */
+  const cancelBooking = async (bookingId: string) => {
+    setCancelError(null)
+    try {
+      await api.cancelVenueBooking(bookingId)
+      setOverview(await api.getSceneVenue(sceneId))
+    } catch (err: any) {
+      setCancelError(venueErrorText(err, t, 'sceneEd.venueCancelError'))
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -221,11 +242,27 @@ export function SceneVenueTab({
                 {t('sceneEd.venuePublicCity')} <ArrowUpRightIcon size={12} />
               </Link>
               <Link
-                href={`/virvi-cities?venue=${encodeURIComponent(venue.id)}`}
+                href={venuePageHref(venue.slug)}
                 className="inline-flex items-center gap-1 rounded-md bg-accent/15 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/25"
               >
                 {t('sceneEd.venueBookingLink')} <ArrowUpRightIcon size={12} />
               </Link>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(`${window.location.origin}${venuePageHref(venue.slug)}`)
+                    setLinkCopied(true)
+                    setTimeout(() => setLinkCopied(false), 2000)
+                  } catch {
+                    // Clipboard blocked: the booking link above still opens the page to copy from
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-gray-700 px-3 py-1.5 text-xs font-medium text-gray-200 hover:border-gray-500 hover:text-white"
+              >
+                {linkCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                <span aria-live="polite">{linkCopied ? t('sceneEd.venueBookingLinkCopied') : t('sceneEd.venueCopyBookingLink')}</span>
+              </button>
             </div>
           )}
         </div>
@@ -508,6 +545,7 @@ export function SceneVenueTab({
       {venue && (
         <section className="rounded-lg border border-gray-800 bg-gray-900 p-5">
           <h2 className="text-base font-semibold text-white">{t('sceneEd.venueUpcomingHeading')}</h2>
+          {cancelError && <p role="alert" className="mt-2 text-sm text-amber-300">{cancelError}</p>}
           {upcomingBookings.length === 0 ? (
             <p className="mt-2 text-xs text-gray-400">{t('sceneEd.venueUpcomingEmpty')}</p>
           ) : (
@@ -520,9 +558,19 @@ export function SceneVenueTab({
                       {formatSlotRange(b.startsAt, b.endsAt, venue.timezone)}
                     </p>
                   </div>
-                  <Badge tone={b.status === 'live' ? 'warning' : 'success'}>
-                    {b.status === 'live' ? t('sceneEd.venueLiveNow') : b.status}
-                  </Badge>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={b.status === 'live' ? 'warning' : 'success'}>
+                      {b.status === 'live' ? t('sceneEd.venueLiveNow') : statusLabel(b.status)}
+                    </Badge>
+                    <ConfirmAction
+                      prompt={t('sceneEd.venueCancelPrompt', { title: b.title })}
+                      confirmLabel={t('sceneEd.venueCancelConfirm')}
+                      onConfirm={() => cancelBooking(b.id)}
+                      className="rounded-md bg-red-900/30 px-3 py-1.5 text-xs text-red-300 hover:bg-red-900/50"
+                    >
+                      {t('sceneEd.venueCancelBooking')}
+                    </ConfirmAction>
+                  </div>
                 </li>
               ))}
             </ul>

@@ -89,6 +89,8 @@ export interface MyVenueBooking {
   status: string
   role: string
   scopes: string[]
+  /** The signed-in person's own grant on this booking. */
+  grantId?: string
   venue?: {
     id: string
     sceneId: string
@@ -114,6 +116,38 @@ export function parseCityQuery(params: Pick<URLSearchParams, 'get'>): {
     showcaseName: (params.get('showcase') ?? '').trim().slice(0, 100),
     venueId: (params.get('venue') ?? '').trim(),
   }
+}
+
+const BOOKING_STATUS_KEYS = {
+  pending: 'cities.statusPending',
+  confirmed: 'cities.statusConfirmed',
+  live: 'cities.statusLive',
+  ended: 'cities.statusEnded',
+  canceled: 'cities.statusCanceled',
+} as const
+
+/** The message key for a booking status's label; null for a status this build doesn't know (show it as it is). */
+export function bookingStatusKey(status: string): (typeof BOOKING_STATUS_KEYS)[keyof typeof BOOKING_STATUS_KEYS] | null {
+  return Object.hasOwn(BOOKING_STATUS_KEYS, status) ? BOOKING_STATUS_KEYS[status as keyof typeof BOOKING_STATUS_KEYS] : null
+}
+
+/** A venue's public booking page: `/venues/<link name>/`. */
+export function venuePageHref(slug: string): string {
+  return `/venues/${encodeURIComponent(slug)}/`
+}
+
+/** The venue link name in a `/venues/<link name>/` path, lowercased; '' when there is none (or it is the export's `_` placeholder). */
+export function venueSlugFromPath(pathname: string): string {
+  const match = /^\/venues\/([^/]+)\/?$/.exec(pathname)
+  if (!match) return ''
+  let slug = match[1]
+  try {
+    slug = decodeURIComponent(slug)
+  } catch {
+    return ''
+  }
+  slug = slug.trim().toLowerCase()
+  return /^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/.test(slug) ? slug : ''
 }
 
 /** Format a Date as a local `YYYY-MM-DDTHH:MM` string for `<input type="datetime-local">`. */
@@ -151,6 +185,7 @@ export function validateBookingWindow(input: {
   if (endMs <= startMs) return 'End time must be after start time.'
   const nowMs = (input.now ?? new Date()).getTime()
   if (endMs <= nowMs) return 'That time slot has already ended.'
+  if (startMs <= nowMs) return 'That start time has already passed.'
 
   const hours = (endMs - startMs) / 3_600_000
   if (hours < input.rules.minHours || hours > input.rules.maxHours) {

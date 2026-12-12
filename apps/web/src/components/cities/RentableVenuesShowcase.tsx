@@ -1,4 +1,5 @@
 'use client'
+import { venueErrorText } from '@/lib/venue-errors'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useApi } from '@/lib/api'
@@ -8,6 +9,7 @@ import {
   defaultBookingWindow,
   formatSlotRange,
   validateBookingWindow,
+  venuePageHref,
   type PublicVenue,
   type SceneLivePlace,
   type ScenePlaceKind,
@@ -30,7 +32,7 @@ function browserTimeZone(): string {
 /**
  * Live multi-platform rentable venue showcase backed by `/api/public/venues` and
  * `/api/venues/:venueId/book` (IA-6 / LIV-265).
- *  - `mode="public"` (on `/cities`): shows live venues, platforms, upcoming availability, and "Book this space" -> `/virvi-cities?venue=...`.
+ *  - `mode="public"` (on `/cities`): shows live venues, platforms, upcoming availability, and "Book this space" -> the venue's own page, `/venues/<link name>/`.
  *  - `mode="dashboard"` (on `/virvi-cities`): adds inline timezone-aware booking flow with Design Studio showcase prefill.
  */
 export function RentableVenuesShowcase({
@@ -57,7 +59,9 @@ export function RentableVenuesShowcase({
   )
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
+  // The event's time zone. The start and end fields are always read in the browser's own zone (`zone`), and say so.
   const [timezone, setTimezone] = useState(browserTimeZone)
+  const [zone] = useState(browserTimeZone)
   const [createEvent, setCreateEvent] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -79,10 +83,11 @@ export function RentableVenuesShowcase({
     }
   }
 
-  const loadVenues = useCallback(async () => {
+  // `fresh` skips the browser's one-minute copy of the list, so a booking just made shows as reserved
+  const loadVenues = useCallback(async (fresh = false) => {
     setError(null)
     try {
-      const res = await fetch(`${API_URL}/api/public/venues`)
+      const res = await fetch(`${API_URL}/api/public/venues`, fresh ? { cache: 'reload' } : undefined)
       if (!res.ok) throw new Error('Failed to load venues')
       const data = await res.json()
       const list: PublicVenue[] = data.venues ?? []
@@ -139,6 +144,7 @@ export function RentableVenuesShowcase({
       else if (localErr.startsWith('Choose a valid')) setFormError(t('cities.valInvalidTimes'))
       else if (localErr.startsWith('End time')) setFormError(t('cities.valEndBeforeStart'))
       else if (localErr.startsWith('That time slot')) setFormError(t('cities.valEnded'))
+      else if (localErr.startsWith('That start time')) setFormError(t('cities.valStartPast'))
       else if (localErr.startsWith('Bookings here')) setFormError(t('cities.valDuration', { min: activeVenue.rules.minHours, max: activeVenue.rules.maxHours }))
       else if (localErr.startsWith('That window overlaps')) setFormError(t('cities.valOverlap'))
       else setFormError(localErr)
@@ -162,10 +168,10 @@ export function RentableVenuesShowcase({
         endsAt: res.booking.endsAt,
         eventId: res.event?.id ?? null,
       })
-      await loadVenues()
+      await loadVenues(true)
       onBooked?.()
     } catch (err: any) {
-      setFormError(err?.body?.error || err?.message || t('cities.bookingErrorFallback'))
+      setFormError(venueErrorText(err, t, 'cities.bookingErrorFallback'))
     } finally {
       setSubmitting(false)
     }
@@ -222,7 +228,7 @@ export function RentableVenuesShowcase({
                   )}
                   <div className="space-y-3 p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base font-semibold text-white">{v.name}</h3>
+                      <h3 className="text-base font-semibold text-white"><Link href={venuePageHref(v.slug)} className="hover:underline">{v.name}</Link></h3>
                       <Badge tone={v.upcomingBooked.some((b) => b.status === 'live') ? 'warning' : 'success'}>
                         {v.upcomingBooked.some((b) => b.status === 'live') ? t('cities.inUseNow') : t('cities.available')}
                       </Badge>
@@ -282,7 +288,7 @@ export function RentableVenuesShowcase({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {mode === 'public' ? (
                       <Link
-                        href={`/virvi-cities?venue=${encodeURIComponent(v.id)}`}
+                        href={venuePageHref(v.slug)}
                         className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover"
                       >
                         <CalendarIcon size={14} /> {t('cities.bookSpace')}
@@ -316,7 +322,7 @@ export function RentableVenuesShowcase({
             <CheckIcon size={16} /> {t('cities.bookedTitle', { venue: confirmed.venueName, title: confirmed.bookingTitle })}
           </div>
           <p className="mt-1 text-xs text-emerald-100/80">
-            {t('cities.bookedSummary', { range: formatSlotRange(confirmed.startsAt, confirmed.endsAt, timezone) })}
+            {t('cities.bookedSummary', { range: formatSlotRange(confirmed.startsAt, confirmed.endsAt, zone) })}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             {confirmed.eventId && (
@@ -379,11 +385,11 @@ export function RentableVenuesShowcase({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldStart', { tz: timezone })}</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldStart', { tz: zone })}</span>
               <input type="datetime-local" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} className={INPUT} />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldEnd', { tz: timezone })}</span>
+              <span className="mb-1 block text-xs text-gray-400">{t('cities.fieldEnd', { tz: zone })}</span>
               <input type="datetime-local" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} className={INPUT} />
             </label>
             <label className="block">

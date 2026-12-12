@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_VENUE_RULES } from '@virvixr/shared'
+import { translate } from '@/lib/i18n/messages'
 import {
+  bookingStatusKey,
   defaultBookingWindow,
   formatSlotRange,
   parseCityQuery,
   showcaseCityHref,
   validateBookingWindow,
+  venuePageHref,
+  venueSlugFromPath,
 } from './virvi-city'
 
 const now = new Date('2026-12-02T12:00:00Z')
@@ -93,5 +97,42 @@ describe('Virvi City showcase & booking helpers (IA-6 / LIV-265)', () => {
   it('formats slot ranges with an explicit timezone', () => {
     const label = formatSlotRange('2026-12-03T18:00:00Z', '2026-12-03T20:00:00Z', 'UTC')
     expect(label).toContain('–')
+  })
+})
+
+describe("a venue's public booking page link", () => {
+  it('builds /venues/<link name>/ and reads the link name back', () => {
+    expect(venuePageHref('neon-hall')).toBe('/venues/neon-hall/')
+    expect(venueSlugFromPath(venuePageHref('neon-hall'))).toBe('neon-hall')
+    expect(venueSlugFromPath('/venues/neon-hall')).toBe('neon-hall')
+  })
+  it('lowercases a link name typed in capitals', () => {
+    expect(venueSlugFromPath('/venues/Neon-Hall/')).toBe('neon-hall')
+  })
+  it('finds no link name in the exported placeholder page, other paths or bad names', () => {
+    for (const path of ['/venues/_/', '/venues/', '/venues', '/cities/', '/venues/a/b/', '/venues/-bad-/', '/venues/has%20space/', '/venues/%E0%A4%A/']) {
+      expect(venueSlugFromPath(path), path).toBe('')
+    }
+  })
+})
+
+describe('booking fixes', () => {
+  it('refuses a booking that has already started but not ended (LIV-337)', () => {
+    expect(validateBookingWindow({
+      title: 'Late',
+      startsAtIso: new Date(now.getTime() - H).toISOString(),
+      endsAtIso: new Date(now.getTime() + 2 * H).toISOString(),
+      rules: DEFAULT_VENUE_RULES,
+      bookedSlots: [],
+      now,
+    })).toBe('That start time has already passed.')
+  })
+  it('gives every booking status a label key, and none for an unknown status (LIV-340)', () => {
+    for (const status of ['pending', 'confirmed', 'live', 'ended', 'canceled']) {
+      expect(translate('en', bookingStatusKey(status)!), status).not.toBe('')
+    }
+    expect(translate('en', bookingStatusKey('canceled')!)).toBe('Canceled')
+    expect(bookingStatusKey('toString')).toBeNull()
+    expect(bookingStatusKey('archived')).toBeNull()
   })
 })

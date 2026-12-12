@@ -118,9 +118,19 @@ function cleanVenueDescription(raw: unknown): string | null {
   return trimmed || null
 }
 
+/** True for a time zone name the runtime knows (an IANA name such as America/New_York, or UTC). */
+export function isValidTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function cleanVenueTimezone(raw: unknown): string {
   if (raw === undefined || raw === null || raw === '') return 'UTC'
-  if (typeof raw !== 'string' || raw.trim().length > 100 || /[\x00-\x1f\x7f]/.test(raw)) {
+  if (typeof raw !== 'string' || raw.trim().length > 100 || /[\x00-\x1f\x7f]/.test(raw) || !isValidTimeZone(raw.trim())) {
     throw new VenueError(400, 'timezone must be a valid timezone name')
   }
   return raw.trim()
@@ -412,6 +422,8 @@ export interface CreateBookingInput {
   startsAt: unknown
   endsAt: unknown
   createdByUserId: string
+  /** Self-serve bookings must start in the future (LIV-337); an admin may book a show that is already under way. */
+  requireFutureStart?: boolean
 }
 
 /** Only wallets proven by a verified signed fetch count; legacy and preview rows are ignored. */
@@ -437,6 +449,7 @@ export async function createBooking(input: CreateBookingInput, now = new Date())
   const endsAt = parseDate(input.endsAt, 'endsAt')
   if (endsAt <= startsAt) throw new VenueError(400, 'endsAt must be after startsAt')
   if (endsAt <= now) throw new VenueError(400, 'Booking has already ended')
+  if (input.requireFutureStart && startsAt <= now) throw new VenueError(400, 'Booking must start in the future')
   const hours = (endsAt.getTime() - startsAt.getTime()) / 3_600_000
   if (hours < venue.rules.minHours || hours > venue.rules.maxHours) {
     throw new VenueError(400, `Bookings at this venue must be ${venue.rules.minHours}–${venue.rules.maxHours} hours`)
