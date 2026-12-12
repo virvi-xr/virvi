@@ -113,6 +113,26 @@ describe('Virvi.signInAgain', () => {
     expect(leave).toHaveBeenCalledTimes(1)
     expect(connect).not.toHaveBeenCalled()
     expect(systems.size).toBe(0)
+    expect(virvi.sceneId).toBeNull()
+    expect(virvi.connectionState).toBe('authenticated')
+  })
+
+  it('moves from one scene to another: leaves once and connects the new scene', async () => {
+    const { virvi, leave, connect } = setup([answer('s1', on), answer('s2', on)])
+    await virvi.authenticate(cfg)
+    await virvi.signInAgain()
+    expect(virvi.binding?.sceneId).toBe('s2')
+    expect(leave).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledTimes(1)
+    expect(connect).toHaveBeenCalledWith('s2', undefined)
+  })
+
+  it('repeats the options of the first connect when it reconnects', async () => {
+    const { virvi, connect } = setup([answer('s1', on), answer('s2', on)])
+    await virvi.authenticate(cfg)
+    ;(virvi as any).connectOpts = { hud: true }
+    await virvi.signInAgain()
+    expect(connect).toHaveBeenCalledWith('s2', { hud: true })
   })
 
   it('rejects and keeps the previous state when the sign-in fails', async () => {
@@ -130,5 +150,27 @@ describe('Virvi.signInAgain', () => {
     await virvi.authenticate(cfg)
     await Promise.all([virvi.signInAgain(), virvi.signInAgain()])
     expect(signedRequest).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Virvi.connectToScene listeners', () => {
+  it('reconnecting twice runs the scene_initialized effects once per event, for the current scene', async () => {
+    const { adapter: a } = signedAdapter([answer('s1', on)])
+    const virvi = new Virvi(a)
+    await virvi.authenticate(cfg)
+    const colyseus = (virvi as any).colyseus
+    vi.spyOn(colyseus, 'connect').mockImplementation(() => {})
+    vi.spyOn(colyseus, 'joinSceneRoom').mockResolvedValue({} as any)
+    const start = vi.spyOn((virvi as any).ads, 'start').mockResolvedValue(undefined as any)
+    const seen: unknown[] = []
+    virvi.onStateChange((st: string, d: any) => { if (st === 'connected') seen.push(d.sceneId) })
+    for (const id of ['s1', 's2', 's3']) {
+      const p = virvi.connectToScene(id)
+      await vi.waitFor(() => expect((colyseus.joinSceneRoom as any)).toHaveBeenCalledTimes(['s1', 's2', 's3'].indexOf(id) + 1))
+      ;(virvi as any).events.emit('scene_initialized')
+      await p
+    }
+    expect(seen).toEqual(['s1', 's2', 's3'])
+    expect(start).toHaveBeenCalledTimes(3)
   })
 })

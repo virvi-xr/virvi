@@ -288,13 +288,25 @@ export class Virvi {
     if (http !== this.http) return
     const after = this._binding?.sceneId ?? null
     if (after === before) return
-    this.colyseus.leaveRoom()
+    this.leaveBoundRoom()
     if (after) {
       if (!before) this.scheduleRenewal(http, config)
       await this.connectToScene(after, this.connectOpts)
     } else {
       this.stopRenewal()
+      this._sceneId = null
+      this.setState('authenticated', { user: this._user as any })
     }
+  }
+
+  /** Leave the room for a scene that is no longer bound: what a dropped room and destroy() do for it. */
+  private leaveBoundRoom(): void {
+    this.ads.stop()
+    this.stopRoomRenewRetry()
+    this.roomRenewAttempts = 0
+    this.failSaves('not_connected')
+    this.state.failAll('not_connected')
+    this.colyseus.leaveRoom()
   }
 
   private scheduleRenewal(http: VirviHttpClient, config: VirviInitConfig): void {
@@ -409,12 +421,16 @@ export class Virvi {
     }
 
     return new Promise<VirviStorageType>(async (resolve, reject) => {
+      let onInitialized: (() => void) | null = null
       try {
-        this.events.on('scene_initialized', () => {
+        // One-shot: a reconnect must not leave this attempt's listener behind for the next scene_initialized.
+        onInitialized = () => {
+          this.events.off('scene_initialized', onInitialized!)
           if (this.renderContent) void this.ads.start()
           this.setState('connected', { sceneId })
           resolve(this.storage)
-        })
+        }
+        this.events.on('scene_initialized', onInitialized)
 
         const platformUser = await this.adapter.getPlatformUser()
 
@@ -435,6 +451,7 @@ export class Virvi {
           try { this.colyseus.send('auth_renew', { sessionToken: this.http.auth.token }) } catch {}
         }
       } catch (err) {
+        if (onInitialized) this.events.off('scene_initialized', onInitialized)
         this.setState('error', { error: String(err) })
         reject(err)
       }
