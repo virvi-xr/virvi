@@ -253,10 +253,14 @@ export class Virvi {
 
     // A sign-in on a replaced client (authenticate() ran again) must not overwrite the newer one.
     if (http !== this.http) return
+    const before = this._binding?.sceneId ?? null
     this._user = authResponse.user as any
     this._binding = authResponse.scene ?? null
     this._editingStatus = authResponse.editing ?? null
     if (!renew && !rebind) return
+    // A rebind that isn't a pass for the same scene (the waiting poll's visitor pass, or a scene that changed, whose
+    // room runSignInAgain leaves): the room would refuse it, so it isn't sent
+    if (rebind && (before === null || this._binding?.sceneId !== before)) return
     // The room checks the pass's expiry too: hand it the new one.
     try {
       if (this.colyseus.getRoom()) this.colyseus.send('auth_renew', { sessionToken: http.auth.token })

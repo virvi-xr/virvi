@@ -571,7 +571,8 @@ export type Api = ReturnType<typeof useRealApi>
 
 /** What the approval page shows about a local preview's request. `label` is text the preview reported: show it as plain text only. */
 export interface PreviewRequestInfo {
-  scene: { id: string; name: string }
+  /** `name` is null for an account that can't edit the scene (`reason: 'no_access'`) */
+  scene: { id: string; name: string | null }
   label: string
   wallet: string
   canApprove: boolean
@@ -1377,7 +1378,8 @@ function useRealApi() {
       apiFetch<{ destination: DclDestination; replaces?: { parcels: string[] } }>('/api/dcl/destinations', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
     /** The scene's World destinations, and Worlds set up in-world for it (Creator Hub `@virvixr/dcl` scenes) it can adopt. */
     getSceneDclDestinations: (sceneId: string) =>
-      apiFetch<{ destinations: DclDestination[]; adoptable: Array<{ world: string }> }>(`/api/scenes/${sceneId}/dcl/destinations`),
+      // otherPlatforms: the other platforms the scene is linked to (absent from servers that predate it)
+      apiFetch<{ destinations: DclDestination[]; adoptable: Array<{ world: string }>; otherPlatforms?: Array<'hyperfy' | 'second_life' | 'ar'> }>(`/api/scenes/${sceneId}/dcl/destinations`),
     /**
      * Disconnects the World from its scene: nothing changes in Decentraland. `grantKept`: Virvi still holds the owner's
      * deploy permission there (`message` says how to remove it). 409 `deploy_in_progress`, 409 `not_a_world`, 403 without full access.

@@ -70,12 +70,18 @@ async function previewGrant(wallet: string, signedSceneId: string, sceneId: stri
   return { user, role, approval: { id: approval.id, sceneId: approval.sceneId, expiresAt: approval.expiresAt } }
 }
 
-/** Sign-in rules 2 and 3: a deployed (or self-hosted preview) request, bound to the scene it named or not. */
+/**
+ * Sign-in rules 2 and 3: a deployed (or self-hosted preview) request, bound to the scene it named or not.
+ * A wallet with no role on the scene at a deployed place is `no_role` whatever the binding (the HUD shows nothing):
+ * why the place isn't bound is only told to wallets with a role. A self-hosted preview keeps the reason for anyone.
+ */
 async function deployedEditing(ctx: SceneRequestContext, wallet: string, wantedSceneId: string, binding: SceneBinding | null, preview: boolean): Promise<EditingStatus> {
-  if (binding?.sceneId === wantedSceneId) {
+  const bound = binding?.sceneId === wantedSceneId
+  if (bound || !preview) {
     // What POST /api/setup/status computes for a member
     const { role, editAreas } = await walletSceneRole(wantedSceneId, wallet)
-    return role ? { state: 'on', role, editAreas: editAreas ?? null } : { state: 'off', reason: 'no_role', preview: false }
+    if (!role) return { state: 'off', reason: 'no_role', preview: false }
+    if (bound) return { state: 'on', role, editAreas: editAreas ?? null }
   }
   // null would mean nothing stands in the way, yet the binding failed (a race, or an error binding swallowed): try again
   const reason = (await explainBinding(ctx, wallet, wantedSceneId, { preview })) ?? 'directory_down'
@@ -494,7 +500,8 @@ export default async function authRoutes(app: FastifyInstance) {
       let verifiedWallet: string | null = null
       let binding: SceneBinding | null = null
       let studio = false
-      // The scene the HUD named (packages that predate `editing` send none, and get today's answer unchanged)
+      // The scene the HUD named. Packages that predate `editing` may send one too (old cores send `config.sceneId ||
+      // sceneInfo.sceneId`): they read only the fields they know, which this answer leaves as they were, and ignore `editing`
       const wantedSceneId = isUuid(sceneId) ? sceneId : null
       let signedScene: SceneRequestContext | null = null
       let localPreview = false
@@ -621,8 +628,10 @@ export default async function authRoutes(app: FastifyInstance) {
         try {
           grant = await previewGrant(verifiedWallet, signedScene.sceneId, wantedSceneId)
         } catch (err) {
-          // Fails closed: trouble checking the approval is a visitor pass, never a preview pass
-          request.log.warn({ err: (err as Error).message }, 'preview approval check failed; issuing visitor pass')
+          // Fails closed, as a retry: never a preview pass, and not a visitor pass either, which would end a working
+          // preview's editing on a database blip. No approval (none, revoked, expired, approver lost access) is null, not a throw.
+          request.log.warn({ err: (err as Error).message }, 'preview approval check failed')
+          return reply.status(503).send({ error: 'auth_unavailable', message: 'Try again in a moment.' })
         }
         if (grant) {
           const { approval, user, role } = grant

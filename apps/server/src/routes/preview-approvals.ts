@@ -96,7 +96,8 @@ export default async function previewApprovalRoutes(app: FastifyInstance) {
     const linked = role ? (await verifiedWalletsOf(request.user.id)).includes(row.wallet.toLowerCase()) : false
     const reason = !role ? 'no_access' : !linked ? 'wallet_not_linked' : null
     return reply.send({
-      scene: { id: scene.id, name: scene.name },
+      // Anyone signed in with the code reaches this: the scene's name only for an account that can edit it
+      scene: { id: scene.id, name: reason === 'no_access' ? null : scene.name },
       label: row.label,
       wallet: row.wallet,
       canApprove: reason === null,

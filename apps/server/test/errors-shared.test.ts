@@ -16,6 +16,10 @@ describe('routeTemplate', () => {
     expect(routeTemplate('/pair/headset/QWERTY')).toBe('/pair/headset/:code')
     expect(routeTemplate('/u/abcdef')).toBe('/u/:code')
     expect(routeTemplate('/s/k3y9')).toBe('/s/:code')
+    expect(routeTemplate('/pair/preview/K7QX2M')).toBe('/pair/preview/:code')
+    expect(routeTemplate('/api/preview/requests/K7QX2M')).toBe('/api/preview/requests/:code')
+    expect(routeTemplate('/pair/sl/K7QX2M')).toBe('/pair/sl/:code')
+    expect(routeTemplate('/api/sl/pair/K7QX2M')).toBe('/api/sl/pair/:code')
   })
   it('drops the query string and the hash', () => {
     expect(routeTemplate('/api/scenes?q=me@x.com&token=abc#top')).toBe('/api/scenes')
@@ -130,6 +134,16 @@ describe('redaction (fixtures)', () => {
     // a Design Studio invite token, even one with no digit for the opaque rule to catch (LIV-159)
     expect(redactUrl('https://virvi.io/studio/invite/AbCdEfGhIjKlMnOpQrStUvWxYz_-AbCdEfGh/')).toBe('https://virvi.io/studio/invite/:code/')
     expect(redactUrl('/api/studio/invite-links/AbCdEfGhIjKlMnOpQrStUvWxYz_-AbCdEfGh/accept')).toBe('/api/studio/invite-links/:code/accept')
+    // Preview approval and Second Life pairing codes: the page keeps its name, the code goes
+    expect(redactUrl('https://virvi.io/pair/preview/K7QX2M?x=1')).toBe('https://virvi.io/pair/preview/:code')
+    expect(redactUrl('https://virvi.io/pair/sl/K7QX2M')).toBe('https://virvi.io/pair/sl/:code')
+    expect(redactUrl('https://api.virvi.io/api/preview/requests/K7QX2M/approve')).toBe('https://api.virvi.io/api/preview/requests/:code/approve')
+    expect(redactUrl('/api/sl/pair/K7QX2M/claim')).toBe('/api/sl/pair/:code/claim')
+    // The bare pages and list routes have no code to redact
+    expect(redactUrl('/pair/preview')).toBe('/pair/preview')
+    expect(redactUrl('/pair/sl/')).toBe('/pair/sl/')
+    expect(redactUrl('/api/preview/requests')).toBe('/api/preview/requests')
+    expect(redactUrl('/api/sl/pairings')).toBe('/api/sl/pairings')
   })
 
   it('redactValue drops secret-looking keys and redacts strings in an error body', () => {

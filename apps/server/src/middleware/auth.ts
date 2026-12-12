@@ -265,9 +265,16 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     // A preview pass (an approved Decentraland local preview) lives only while its approval is live and its approver
     // can still edit the scene, and opens exactly the Hyperfy HUD's routes (`hyperfy: true`); then the scene check below.
     if (decoded.via === 'preview') {
-      if (decoded.kind !== 'scene' || !(await previewPassLive(decoded.approvalId, actorFromClaims(request.user), decoded.sceneId))) {
-        return reply.status(401).send({ error: 'preview_approval_ended' })
+      let live = false
+      if (decoded.kind === 'scene') {
+        try {
+          live = await previewPassLive(decoded.approvalId, actorFromClaims(request.user), decoded.sceneId)
+        } catch {
+          // Fails closed, but as a retry: a database blip must not end the preview's editing session
+          return reply.status(503).send({ error: 'auth_unavailable', message: 'Try again in a moment.' })
+        }
       }
+      if (!live) return reply.status(401).send({ error: 'preview_approval_ended' })
       if (!request.routeOptions.config?.scenePass?.hyperfy) {
         return reply.status(403).send({ error: 'preview_pass_not_allowed' })
       }

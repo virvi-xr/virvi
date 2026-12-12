@@ -147,6 +147,40 @@ describe('Virvi.signInAgain', () => {
     expect(connect).not.toHaveBeenCalled()
   })
 
+  it('hands the room the new pass only when the same scene stays bound (no auth_renew with a visitor pass)', async () => {
+    // The waiting poll: a preview not yet approved stays unbound, sign-in after sign-in
+    const { virvi } = setup([answer(null, off)])
+    await virvi.authenticate(cfg)
+    const colyseus = (virvi as any).colyseus
+    vi.spyOn(colyseus, 'getRoom').mockReturnValue({})
+    const send = vi.spyOn(colyseus, 'send').mockImplementation(() => {})
+    await virvi.signInAgain()
+    await virvi.signInAgain()
+    expect(send.mock.calls.filter(([type]) => type === 'auth_renew')).toHaveLength(0)
+  })
+
+  it('still hands the room the new pass when the same scene stays bound', async () => {
+    const { virvi } = setup([answer('s1', on)])
+    await virvi.authenticate(cfg)
+    const colyseus = (virvi as any).colyseus
+    vi.spyOn(colyseus, 'getRoom').mockReturnValue({})
+    const send = vi.spyOn(colyseus, 'send').mockImplementation(() => {})
+    await virvi.signInAgain()
+    expect(send.mock.calls.filter(([type]) => type === 'auth_renew')).toHaveLength(1)
+  })
+
+  it('a scene to null, or one scene to another: no auth_renew to the room being left', async () => {
+    for (const next of [answer(null, off), answer('s2', on)]) {
+      const { virvi } = setup([answer('s1', on), next])
+      await virvi.authenticate(cfg)
+      const colyseus = (virvi as any).colyseus
+      vi.spyOn(colyseus, 'getRoom').mockReturnValue({})
+      const send = vi.spyOn(colyseus, 'send').mockImplementation(() => {})
+      await virvi.signInAgain()
+      expect(send.mock.calls.filter(([type]) => type === 'auth_renew')).toHaveLength(0)
+    }
+  })
+
   it('shares one sign-in between overlapping calls', async () => {
     const { virvi, signedRequest } = setup([answer('s1', off)])
     await virvi.authenticate(cfg)

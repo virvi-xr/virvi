@@ -106,11 +106,13 @@ describe('preview approval routes', () => {
       const code = await request()
       const b = await app.inject({ method: 'GET', url: `/api/preview/requests/${code}`, headers: as(stranger) })
       expect(b.json()).toMatchObject({ canApprove: false, reason: 'no_access' })
+      // A code is not a way to read a scene's name: an account that can't edit it doesn't get one
+      expect(b.json().scene).toEqual({ id: sceneId, name: null })
 
       const editor = await createUser({ name: 'Editor', wallet: randomWallet() })
       await db.insert(sceneCollaborators).values({ sceneId, userId: editor.id, role: 'editor' })
       const e = await app.inject({ method: 'GET', url: `/api/preview/requests/${code}`, headers: as(editor) })
-      expect(e.json()).toMatchObject({ canApprove: false, reason: 'wallet_not_linked' })
+      expect(e.json()).toMatchObject({ canApprove: false, reason: 'wallet_not_linked', scene: { id: sceneId, name: 'Preview Scene' } })
     })
 
     it('404 for an unknown or expired code', async () => {

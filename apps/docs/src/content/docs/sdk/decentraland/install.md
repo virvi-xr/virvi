@@ -115,7 +115,7 @@ Import both functions from `@virvixr/dcl`, and `await` the first before calling 
 | `env` | `'prod'` | `'prod'` (`https://api.virvi.io`), `'staging'` or `'dev'` (`http://localhost:3010`) |
 | `apiUrl` | from `env` | Your server's HTTP address. For self-hosted Virvi |
 | `wssUrl` | from `env` | Your server's WebSocket address. Set it whenever you set `apiUrl` |
-| `sceneId` | none | The Virvi scene to show, as content only (see below). Without it, Virvi asks the server what the player gets at this location |
+| `sceneId` | none | The Virvi scene this code is for (see below). Usually left out: without it, Virvi asks the server what the player gets at this location |
 | `enableHud` | `true` | `false` hides the management HUD |
 | `analytics` | `true` | `false` turns automatic analytics off |
 | `debug` | off | `true`, or a list of areas, for debug logging |
@@ -128,9 +128,15 @@ const virvi = await createVirvi({
 })
 ```
 
-**Leave `sceneId` out unless you only want to show content.** With a `sceneId`, the scene shows that Virvi scene's content anywhere, and its team gets the HUD's Stats tab, but never in-world editing, roles or media tools. Where the scene isn't set up at that parcel or World, the HUD also says "Set up Virvi at this location to edit". To edit in-world, leave `sceneId` out and set Virvi up at the location from the HUD.
+**Call `createVirvi()` without `sceneId`: that is the default to use.** Virvi then asks the server which scene is linked to the place the player is in, and gives each player what they get there.
 
-If the HUD opens but says editing is off, see [The HUD opens but I can't edit](/docs/sdk/decentraland/cant-edit/).
+With a `sceneId`, the scene shows that Virvi scene's content anywhere. Since package 2.26.0, the HUD depends on who is looking:
+
+- **A host, co-host or editor at a place linked to the scene** (on the dashboard's **Sync & Worlds** page) gets the full HUD and can edit, as without `sceneId`.
+- **A visitor with no role gets no HUD,** only the content, as without `sceneId`.
+- **Anyone else** (a member where editing is still off, or anyone in a local preview) sees an **Editing is off** panel in the HUD that says why and what to do: link the place on Sync & Worlds, or, in a local preview, press **Allow editing**.
+
+See [The HUD opens but I can't edit](/docs/sdk/decentraland/cant-edit/) for each case. Packages older than 2.26.0 show content only with a `sceneId`, and give its team the Stats tab but no editing.
 
 **One Virvi per scene.** Call `createVirvi` once. A Virvi Manager added in Creator Hub to a scene whose code already calls `createVirvi` doesn't start a second one.
 
@@ -179,7 +185,7 @@ Fill in the fields, or leave them:
 
 | Field | Default | Meaning |
 |---|---|---|
-| sceneId | blank | Blank: set the scene up from the in-world HUD (needed for in-world editing). A Virvi scene ID shows that scene's content only (see [Configuration](#configuration)) |
+| sceneId | blank | Leave it blank (recommended): Virvi asks the server which scene is linked to the place. A Virvi scene ID shows that scene's content anywhere, and its team edits only at a place linked to it (see [Configuration](#configuration)) |
 | env | `prod` | `prod`, `staging` or `dev`. Anything else runs against `prod` and logs a warning |
 | serverUrl | blank | Only for self-hosted Virvi |
 | wssUrl | blank | Only for self-hosted Virvi whose WebSocket is on another host |

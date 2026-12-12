@@ -836,11 +836,24 @@ describe('World destination routes', () => {
   })
 
   describe('GET /api/scenes/:sceneId/dcl/destinations', () => {
+    it('names the other platforms the scene is linked to (the Finish setup card and the MCP note stay quiet for them)', async () => {
+      const { arSpaces, hyperfyWorlds, secondLifePairings } = await import('../src/db/schema.js')
+      const { scene } = await createScene(user)
+      await db.insert(hyperfyWorlds).values({ sceneId: scene.id, ownerId: user.id, name: 'W', keyHash: crypto.randomUUID(), keyPrefix: 'virviw_x' })
+      expect((await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)).json().otherPlatforms).toEqual(['hyperfy'])
+      await db.insert(secondLifePairings).values({ sceneId: scene.id, userId: user.id, avatarKey: 'k', avatarName: 'A', codeHash: crypto.randomUUID(), secretHash: 's', expiresAt: new Date(Date.now() + 3_600_000), approvedAt: new Date() })
+      await db.insert(arSpaces).values({ sceneId: scene.id, name: 'Hall' })
+      expect((await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)).json().otherPlatforms).toEqual(['hyperfy', 'second_life', 'ar'])
+      // An ended hosted world is no longer a link
+      await db.update(hyperfyWorlds).set({ endedAt: new Date(), status: 'ended' })
+      expect((await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)).json().otherPlatforms).toEqual(['second_life', 'ar'])
+    })
+
     it("lists the scene's destinations and the set-up Worlds it could adopt", async () => {
       const { scene } = await createScene(user)
       const empty = await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)
       expect(empty.statusCode).toBe(200)
-      expect(empty.json()).toEqual({ destinations: [], adoptable: [] })
+      expect(empty.json()).toEqual({ destinations: [], adoptable: [], otherPlatforms: [] })
 
       // A Creator Hub scene set up for this Virvi scene, one set up for another scene, and an ended setup
       const { scene: other } = await createScene(user, 'Other')

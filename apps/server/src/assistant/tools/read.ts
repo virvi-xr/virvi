@@ -25,8 +25,12 @@ export const UNLINKED_NEXT_STEPS: readonly string[] = [
   'Link this scene to its World or parcels on the Sync & Worlds page of the Virvi dashboard. These tools cannot do that.',
   "In the scene's code call createVirvi() with no sceneId. Passing sceneId shows content only: the in-world HUD will not edit.",
 ]
-/** Spread into a summary: `nextSteps` while the scene has no linked destination, nothing once it has one. */
-export const unlinkedSteps = (destinations: readonly unknown[]): { nextSteps?: string[] } => (destinations.length ? {} : { nextSteps: [...UNLINKED_NEXT_STEPS] })
+/**
+ * Spread into a summary: `nextSteps` while the scene has no linked destination, nothing once it has one, nor for a
+ * scene evidently for another platform (`otherPlatforms` from the destinations route: a Hyperfy world, Second Life, AR).
+ */
+export const unlinkedSteps = (destinations: readonly unknown[], otherPlatforms: readonly unknown[] = []): { nextSteps?: string[] } =>
+  (destinations.length || otherPlatforms.length ? {} : { nextSteps: [...UNLINKED_NEXT_STEPS] })
 
 const sceneArgs = z.object({ sceneId: id() })
 const none = z.object({})
@@ -81,7 +85,7 @@ export const READ_TOOLS: ToolDef<any>[] = [
       const s = ((sceneRes.json?.scene ?? {}) as Obj)
       const dests = destRes && destRes.status < 400 ? list(destRes.json?.destinations) : null
       return {
-        ...(dests ? unlinkedSteps(dests) : {}),
+        ...(dests ? unlinkedSteps(dests, list(destRes.json?.otherPlatforms)) : {}),
         ...pick(s, ['id', 'name', 'description', 'orgId', 'activePresetId', 'thumbnailUrl', 'updatedAt']),
         presets: list<Obj>(s.presets).map((p) => ({
           ...pick(p, ['id', 'name']),
@@ -103,7 +107,7 @@ export const READ_TOOLS: ToolDef<any>[] = [
     summarize: (res) => {
       const [dest, status, deploys] = res as [Obj, Obj, Obj]
       return {
-        ...unlinkedSteps(list(dest?.destinations)),
+        ...unlinkedSteps(list(dest?.destinations), list(dest?.otherPlatforms)),
         destinations: list<Obj>(dest?.destinations).map((d) => pick(d, ['id', 'kind', 'worldName', 'base', 'parcels', 'mode', 'status', 'statusDetail', 'createdAt'])),
         adoptable: list(dest?.adoptable),
         publishStatus: status?.destination ? pick(status.destination, ['id', 'world', 'mode', 'status', 'granted', 'pending']) : null,

@@ -10,6 +10,7 @@ import { endDeviceSession, revokeDevice } from '../src/ar/devices.js'
 import { sha256 } from '../src/auth/hash.js'
 import { eq } from 'drizzle-orm'
 import { startGameServer, joinScene, serverRoom } from './helpers/game-server.js'
+import { roomsForScene } from '../src/ws/VirviSceneRoom.js'
 
 const actorsIn = (roomId: string) => serverRoom(roomId).clients.map((c: any) => c.auth)
 const screenUpdate = (id: string) => ({ action: 'update', element: 'video', elementData: { sk: id, liveSrc: 'https://x/live.m3u8' } })
@@ -192,9 +193,13 @@ describe('scene pass in rooms', () => {
       await editsStopAfterRevoke(gs.url, scene, pass(), () => revokePreviewApproval(approval.id, scene.id))
     })
 
-    it('a joined session stops editing once its approver loses edit access', async () => {
+    it('a joined session stops editing once its approver loses edit access (within the room\'s 10 s access cache)', async () => {
       const { editor, scene, pass } = await previewJoin()
-      await editsStopAfterRevoke(gs.url, scene, pass(), () => db.delete(sceneCollaborators).where(eq(sceneCollaborators.userId, editor.id)))
+      await editsStopAfterRevoke(gs.url, scene, pass(), async () => {
+        await db.delete(sceneCollaborators).where(eq(sceneCollaborators.userId, editor.id))
+        // The cache lapses (scene-pass-room-preview-access.test.ts proves edits go on inside it, without a lookup per message)
+        for (const room of roomsForScene(scene.id) as any[]) for (const v of room.accessCache.values()) v.at -= 10_001
+      })
     })
 
     it('auth_renew refuses a revoked preview pass', async () => {

@@ -335,6 +335,33 @@ describe('assistant tools, run as the owner', () => {
       expect(pub.summary).not.toHaveProperty('nextSteps')
     })
 
+    it('are left out for a scene evidently for another platform (a Hyperfy world, a Second Life pairing, an AR space)', async () => {
+      const { arSpaces, hyperfyWorlds, secondLifePairings } = await import('../src/db/schema.js')
+      const links: Array<(id: string) => Promise<unknown>> = [
+        (id) => db.insert(hyperfyWorlds).values({ sceneId: id, ownerId: owner.id, name: 'W', keyHash: crypto.randomUUID(), keyPrefix: 'virviw_x' }),
+        (id) => db.insert(secondLifePairings).values({ sceneId: id, userId: owner.id, avatarKey: 'k', avatarName: 'A', codeHash: crypto.randomUUID(), secretHash: 's', expiresAt: new Date(Date.now() + 3_600_000), approvedAt: new Date() }),
+        (id) => db.insert(arSpaces).values({ sceneId: id, name: 'Hall' }),
+      ]
+      for (const linkTo of links) {
+        const { scene } = await createScene(owner, 'Elsewhere')
+        await linkTo(scene.id)
+        const got = await runTool(ctx, 'get_scene', { sceneId: scene.id })
+        if (!got.ok) throw new Error('failed')
+        expect(got.summary).not.toHaveProperty('nextSteps')
+        const pub = await runTool(ctx, 'get_scene_publishing', { sceneId: scene.id })
+        if (!pub.ok) throw new Error('failed')
+        expect(pub.summary).not.toHaveProperty('nextSteps')
+      }
+      // A Second Life pairing that was never approved, or was revoked, links nothing
+      for (const extra of [{ approvedAt: null }, { approvedAt: new Date(), revokedAt: new Date() }]) {
+        const { scene } = await createScene(owner, 'Pending')
+        await db.insert(secondLifePairings).values({ sceneId: scene.id, userId: owner.id, avatarKey: 'k', avatarName: 'A', codeHash: crypto.randomUUID(), secretHash: 's', expiresAt: new Date(Date.now() + 3_600_000), ...extra })
+        const got = await runTool(ctx, 'get_scene', { sceneId: scene.id })
+        if (!got.ok) throw new Error('failed')
+        expect((got.summary as any).nextSteps).toEqual(STEPS)
+      }
+    })
+
     it('get_scene still reads for someone who cannot see destinations, and says nothing about them', async () => {
       const viewer = await createUser()
       await db.insert(sceneRoles).values({ sceneId, walletAddress: '0x' + 'b'.repeat(40), userId: viewer.id, role: 'viewer', grantedByUserId: owner.id })

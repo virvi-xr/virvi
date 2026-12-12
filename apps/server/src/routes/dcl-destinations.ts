@@ -92,6 +92,7 @@ import { GRANT_COST_NOTE, grantMissing, grantTransactions, heldAsUpdateOperator,
 import { CatalystError, contentServerFor } from '../services/dcl/catalyst-client.js'
 import { DCL_RUNTIME_VERSION } from '../services/dcl/runtime.js'
 import { recordSceneActivity, requestActor } from '../scenes/activity.js'
+import { otherPlatformsOf } from '../scenes/other-platforms.js'
 
 /** Signed-fetch metadata Virvi sends on permission calls (see the header comment). */
 const PERMISSION_METADATA = '{}'
@@ -972,6 +973,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
 
   // `adoptable`: Worlds whose active location setup is this scene (a Creator Hub `@virvixr/dcl` scene) and that no
   // destination uses yet. Adopting one is POST /api/dcl/destinations without a plot.
+  // `otherPlatforms`: the other platforms the scene is linked to (scenes/other-platforms.ts), for the setup guidance.
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/dcl/destinations', async (request, reply) => handle(reply, async () => {
     const { sceneId } = request.params
     if (!isUuid(sceneId) || !hasScope(await getSceneAccess(actorFromClaims(request.user), sceneId), 'scene.edit')) {
@@ -997,7 +999,7 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
       const row = setUp.find((r) => r.world?.toLowerCase() === world)!
       if ((await setupBuiltByVirvi(world, row.entityId, row.baseParcel)) === false) adoptable.push({ world })
     }
-    return reply.send({ destinations, adoptable })
+    return reply.send({ destinations, adoptable, otherPlatforms: await otherPlatformsOf(sceneId) })
   }))
 
   app.get<{ Params: { sceneId: string } }>(

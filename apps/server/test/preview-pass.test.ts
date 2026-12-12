@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { and, eq } from 'drizzle-orm'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
-import { locationSetups, previewApprovals, sceneCollaborators, scenes } from '../src/db/schema.js'
+import { locationSetups, previewApprovals, sceneCollaborators, sceneRoles, scenes } from '../src/db/schema.js'
 import { verifySessionToken } from '../src/auth/tokens.js'
 import { setDclDirectory } from '../src/analytics/dcl-directory.js'
 import { approvePreview, revokePreviewApproval, startPreviewRequest } from '../src/preview/approvals.js'
@@ -12,6 +12,17 @@ import { createAnalyticsScene } from './helpers/analytics.js'
 import { createSetup } from './helpers/setups.js'
 import { FakeDclDirectory } from './helpers/fake-dcl.js'
 import { SCENE_META, signedSceneHeaders } from './helpers/dcl-sign.js'
+
+// A database error inside the approval checks (sign-in's liveApproval, authenticate's previewPassLive), switched on per test
+const failing = vi.hoisted(() => ({ on: false }))
+vi.mock('../src/preview/approvals.js', async (orig) => {
+  const m = await orig<typeof import('../src/preview/approvals.js')>()
+  const fail = <A extends unknown[], R>(fn: (...a: A) => Promise<R>) => async (...a: A): Promise<R> => {
+    if (failing.on) throw new Error('db down')
+    return fn(...a)
+  }
+  return { ...m, liveApproval: fail(m.liveApproval), previewPassLive: fail(m.previewPassLive) }
+})
 
 // Sign-in names the editing state, and an approved local preview gets a preview pass held to the HUD's routes.
 // Every sign-in here is a REAL Decentraland signed fetch (no verifier mock).
@@ -41,6 +52,7 @@ describe('sign-in editing state and the preview pass', () => {
   })
   afterEach(async () => {
     vi.useRealTimers()
+    failing.on = false
     await app.close()
   })
 
@@ -273,6 +285,27 @@ describe('sign-in editing state and the preview pass', () => {
       expect(old.editing).toBeUndefined()
     })
 
+    it('a database error checking the pass on a request is 503 auth_unavailable (a retry), not 401', async () => {
+      const { instance, h } = await approvedFixture()
+      failing.on = true
+      const res = await app.inject({ method: 'PUT', url: `/api/instances/${instance.id}`, headers: h, payload: move })
+      expect([res.statusCode, res.json().error]).toEqual([503, 'auth_unavailable'])
+      failing.on = false
+      expect((await app.inject({ method: 'PUT', url: `/api/instances/${instance.id}`, headers: h, payload: move })).statusCode).toBe(200)
+    })
+
+    it('a database error checking the approval at sign-in is 503 auth_unavailable, not a visitor pass', async () => {
+      const { scene } = await approvedFixture()
+      failing.on = true
+      const body = JSON.stringify({ sceneId: scene.id, user: { displayName: 'Me' } })
+      const { headers } = await signedSceneHeaders({ method: 'POST', path: PATH, body, metadata: { realm: LOCALHOST, sceneId: PREVIEW_ID } })
+      const res = await app.inject({ method: 'POST', url: PATH, headers: { ...headers, 'content-type': 'application/json' }, payload: body })
+      expect([res.statusCode, res.json().error]).toEqual([503, 'auth_unavailable'])
+      expect(res.json().accessToken).toBeUndefined()
+      failing.on = false
+      expect((await previewSignIn(scene.id)).editing).toMatchObject({ state: 'on' })
+    })
+
     it('stamps last seen on use, at most once a minute', async () => {
       const { approval, scene, h } = await approvedFixture()
       await app.inject({ method: 'GET', url: `/api/scenes/${scene.id}`, headers: h })
@@ -310,8 +343,44 @@ describe('sign-in editing state and the preview pass', () => {
     })
   })
 
-  describe('old packages (no scene id in the body)', () => {
-    it('no editing key at all, in preview or deployed', async () => {
+  describe('old packages', () => {
+    // An old core sends `config.sceneId || sceneInfo.sceneId` (scene.json), so a UUID can arrive from a package that
+    // predates `editing`. It reads user, accessToken, refreshToken, verified, scene and guest; the added `editing` key is
+    // ignored. Those fields must be what the same sign-in gets with no scene id at all.
+    const oldBody = (sceneId?: string) => ({
+      ...(sceneId ? { sceneId } : {}),
+      user: { displayName: 'Me', userId: 'x', isGuest: false },
+      world: 'decentraland',
+      location: { sceneId: sceneId ?? null, parcel: '10,20' },
+      environment: { platform: 'decentraland' },
+    })
+    const oldFields = (a: any) => {
+      const { iat: _i, exp: _e, ...claims } = verifySessionToken(a.accessToken)! as any
+      return { user: a.user, refreshToken: a.refreshToken, verified: a.verified, scene: a.scene, guest: a.guest, claims }
+    }
+
+    it('a UUID scene id with an old-style body: the fields an old client reads are unchanged', async () => {
+      const owner = await createUser({ wallet: walletA })
+      const { scene } = await createScene(owner)
+      // Preview (cloud mode), no approval
+      const previewWith = await signIn({ body: oldBody(scene.id), metadata: { realm: LOCALHOST, sceneId: PREVIEW_ID } })
+      const previewWithout = await signIn({ body: oldBody(), metadata: { realm: LOCALHOST, sceneId: PREVIEW_ID } })
+      expect(oldFields(previewWith)).toEqual(oldFields(previewWithout))
+      expect(previewWith.scene).toEqual({ sceneId: null, locationId: null })
+      // Deployed, unlinked
+      expect(oldFields(await signIn({ body: oldBody(scene.id) }))).toEqual(oldFields(await signIn({ body: oldBody() })))
+      // Deployed, linked: the same binding as a sign-in that names no scene
+      const loc = await createAnalyticsScene({ locationKey: 'gc:10,20', baseParcel: '10,20', parcels: ['10,20'], activeEntityId: SCENE_META.sceneId } as any)
+      const setup = await createSetup(loc.id, scene.id)
+      await db.update(locationSetups).set({ deploymentEntityId: SCENE_META.sceneId }).where(eq(locationSetups.id, setup.id))
+      const linkedWith = await signIn({ body: oldBody(scene.id) })
+      expect(oldFields(linkedWith)).toEqual(oldFields(await signIn({ body: oldBody() })))
+      expect(linkedWith.scene.sceneId).toBe(scene.id)
+      // A stranger there too
+      expect(oldFields(await signIn({ body: oldBody(scene.id), wallet: 'b' }))).toEqual(oldFields(await signIn({ body: oldBody(), wallet: 'b' })))
+    })
+
+    it('no scene id in the body: no editing key at all, in preview or deployed', async () => {
       const owner = await createUser({ wallet: walletA })
       const { scene } = await createScene(owner)
       await approve(scene.id, owner.id, 'host')
@@ -385,6 +454,61 @@ describe('sign-in editing state and the preview pass', () => {
       const { scene } = await linked()
       await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
       expect((await deployedSignIn(scene.id)).editing).toEqual({ state: 'off', reason: 'scene_deleted', preview: false })
+    })
+
+    // A wallet with no role gets no HUD at a deployed place, whatever the binding (spec, "Who sees the HUD"): the
+    // reason the place isn't bound is only for wallets with a role
+    describe('a stranger at a place that is not bound to the scene: no_role; the owner there: the real reason', () => {
+      const NO_ROLE = { state: 'off', reason: 'no_role', preview: false }
+
+      it('an unlinked place', async () => {
+        const owner = await createUser({ wallet: walletA })
+        const { scene } = await createScene(owner)
+        expect((await deployedSignIn(scene.id, 'b')).editing).toEqual(NO_ROLE)
+        expect((await deployedSignIn(scene.id, 'a')).editing).toEqual({ state: 'off', reason: 'not_linked', preview: false })
+      })
+
+      it('a place linked to another scene', async () => {
+        const { owner } = await linked()
+        const mine = await createScene(owner, 'Mine')
+        expect((await deployedSignIn(mine.scene.id, 'b')).editing).toEqual(NO_ROLE)
+        expect((await deployedSignIn(mine.scene.id, 'a')).editing).toEqual({ state: 'off', reason: 'linked_elsewhere', preview: false })
+      })
+
+      it('a deployment Virvi did not record, and the directory down', async () => {
+        const { scene } = await linked()
+        await db.update(locationSetups).set({ deploymentEntityId: 'bafyrecordedbefore' })
+        const dir = new FakeDclDirectory()
+        dir.addScene({ entityId: SCENE_META.sceneId, base: '10,20', parcels: ['10,20'] } as any)
+        setDclDirectory(dir)
+        expect((await deployedSignIn(scene.id, 'b')).editing).toEqual(NO_ROLE)
+        expect((await deployedSignIn(scene.id, 'a')).editing).toEqual({ state: 'off', reason: 'deployment_unrecognised', preview: false })
+        dir.down = true
+        expect((await deployedSignIn(scene.id, 'b')).editing).toEqual(NO_ROLE)
+        expect((await deployedSignIn(scene.id, 'a')).editing).toEqual({ state: 'off', reason: 'directory_down', preview: false })
+      })
+
+      it('a deleted scene', async () => {
+        const { scene } = await linked()
+        await db.update(scenes).set({ deletedAt: new Date() }).where(eq(scenes.id, scene.id))
+        expect((await deployedSignIn(scene.id, 'b')).editing).toEqual(NO_ROLE)
+        expect((await deployedSignIn(scene.id, 'a')).editing).toEqual({ state: 'off', reason: 'scene_deleted', preview: false })
+      })
+
+      it('a realm Virvi does not recognise', async () => {
+        const owner = await createUser({ wallet: walletA })
+        const { scene } = await createScene(owner)
+        const realm = { ...LOCALHOST, hostname: 'localhost.evil.example' }
+        expect((await signIn({ body: { sceneId: scene.id }, metadata: { realm, sceneId: PREVIEW_ID }, wallet: 'b' })).editing).toEqual(NO_ROLE)
+        expect((await signIn({ body: { sceneId: scene.id }, metadata: { realm, sceneId: PREVIEW_ID }, wallet: 'a' })).editing).toEqual({ state: 'off', reason: 'deployment_unrecognised', preview: false })
+      })
+
+      it('a wallet with a scene role (an editor) at an unlinked place gets the real reason', async () => {
+        const owner = await createUser({ wallet: '0x00000000000000000000000000000000000000d3' })
+        const { scene } = await createScene(owner)
+        await db.insert(sceneRoles).values({ sceneId: scene.id, walletAddress: walletB, role: 'editor' })
+        expect((await deployedSignIn(scene.id, 'b')).editing).toEqual({ state: 'off', reason: 'not_linked', preview: false })
+      })
     })
   })
 })

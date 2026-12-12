@@ -29,13 +29,13 @@ import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { pairingActive, pairingLive } from '../hyperfy/pairing.js'
 import { deviceActive, deviceLive } from '../ar/devices.js'
 import { ANONYMOUS, actorFromClaims, type Actor } from '../auth/actor.js'
-import { previewPassLive } from '../preview/approvals.js'
+import { approvalLive, previewPassLive } from '../preview/approvals.js'
 import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { runClickRules, withRuleClickElement, withRuleClicks } from '../rules/rules.js'
 import { elementChanged } from '../routes/scenes.js'
 import { checkState, deleteSceneState, getSceneState, setSceneState, stateWritesFor, STATE_ERROR_MESSAGES } from '../scenes/state.js'
-import { getSceneAccess, hasScope, isFullAccess, toVenueAccessMessage, type SceneAccess } from '../auth/permissions.js'
+import { getSceneAccess, hasScope, isFullAccess, roleForAccess, toVenueAccessMessage, type SceneAccess } from '../auth/permissions.js'
 import { authorizeSceneMessage, propertiesOf, type GuardResult, type GuardTarget } from './scene-guard.js'
 import { getSceneLibraryItem } from '../library/scene-library.js'
 import { venueTopic, publishSceneTouched, STREAMS_TOPIC, type VenueEvent, type StreamStatusEvent } from '../realtime/bus.js'
@@ -1025,7 +1025,8 @@ export class VirviSceneRoom extends Room {
     const currentActor = client.auth as Actor | undefined
     if (isSuspended(currentActor?.userId)) return this.lookupAccess(ANONYMOUS)
     // A revoked pairing or headset (or an ended shared session) ends the session's access within the 10 s live cache;
-    // a revoked or ended preview approval within 5 s, and its approver losing edit access at once.
+    // a revoked or ended preview approval within 5 s (at once when revoked on this process), and its approver losing
+    // edit access within this cache's 10 s (below): never more access than the approver has now, and no lookup per message.
     const link = this.linkedPass.get(client.sessionId)
     if (link && !(await this.linkLive(link, currentActor))) return this.lookupAccess(ANONYMOUS)
     const cached = this.accessCache.get(client.sessionId)
@@ -1036,7 +1037,9 @@ export class VirviSceneRoom extends Room {
       actor = { ...actor, role: 'viewer' }
       client.auth = actor
     }
-    const access = await this.lookupAccess(actor)
+    let access = await this.lookupAccess(actor)
+    // A preview pass acts as its approver only while the approver can edit the scene (approverRole's test): else anonymous
+    if (link?.via === 'preview' && roleForAccess(access) === null) access = await this.lookupAccess(ANONYMOUS)
     // A venue event during the lookup may have made this result stale: use it once, don't cache it.
     if (generation === this.accessGeneration) this.accessCache.set(client.sessionId, { access, at: Date.now() })
     return access
@@ -1044,7 +1047,8 @@ export class VirviSceneRoom extends Room {
 
   private linkLive(link: { via: 'hyperfy' | 'ar' | 'preview'; id: string }, actor: Actor | undefined): Promise<boolean> {
     if (link.via === 'ar') return deviceLive(link.id)
-    if (link.via === 'preview') return actor ? previewPassLive(link.id, actor, this.sceneId) : Promise.resolve(false)
+    // The approval only (cached 5 s): the approver's edit access is checked with the session's cached access (getAccess)
+    if (link.via === 'preview') return actor?.userId && isUuid(link.id) ? approvalLive(link.id) : Promise.resolve(false)
     return pairingLive(link.id)
   }
 
