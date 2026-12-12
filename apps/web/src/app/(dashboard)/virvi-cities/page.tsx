@@ -1,15 +1,18 @@
 'use client'
 // Dashboard Virvi City showcase & booking workspace (IA-6 / LIV-265).
+import { roleKey } from '@/lib/venue-crew'
+import { venueErrorText } from '@/lib/venue-errors'
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
-import { formatSlotRange, parseCityQuery, type MyVenueBooking } from '@/lib/virvi-city'
+import { bookingStatusKey, formatSlotRange, parseCityQuery, type MyVenueBooking } from '@/lib/virvi-city'
 import { CityList } from '@/components/cities/CityList'
 import { CityBuildingsShowcase } from '@/components/cities/CityBuildingsShowcase'
 import { RentableVenuesShowcase } from '@/components/cities/RentableVenuesShowcase'
+import { BookingCrewPanel } from '@/components/cities/BookingCrewPanel'
 import { ArrowUpRightIcon } from '@/components/icons'
 import { Badge, ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
 
@@ -29,6 +32,7 @@ function VirviCitiesContent() {
   const { showcaseName, venueId } = parseCityQuery(searchParams)
   const [bookings, setBookings] = useState<MyVenueBooking[] | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [crewOpenFor, setCrewOpenFor] = useState<string | null>(null)
 
   const loadBookings = useCallback(() => {
     if (!token || user?.trial) {
@@ -50,7 +54,7 @@ function VirviCitiesContent() {
       await api.cancelVenueBooking(bookingId)
       loadBookings()
     } catch (err: any) {
-      setCancelError(err?.body?.error || err?.message || t('virviCities.cancelError'))
+      setCancelError(venueErrorText(err, t, 'virviCities.cancelError'))
     }
   }
 
@@ -105,8 +109,8 @@ function VirviCitiesContent() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="truncate text-sm font-medium text-white">{b.title}</p>
-                      <Badge tone={b.status === 'live' ? 'success' : 'info'}>{b.status}</Badge>
-                      <Badge tone="neutral">{b.role}</Badge>
+                      <Badge tone={b.status === 'live' ? 'success' : 'info'}>{bookingStatusKey(b.status) ? t(bookingStatusKey(b.status)!) : b.status}</Badge>
+                      <Badge tone="neutral">{roleKey(b.role) ? t(roleKey(b.role)!) : b.role}</Badge>
                     </div>
                     <p className="mt-0.5 text-xs text-gray-400">
                       {b.venue?.name ? `${b.venue.name} · ` : ''}
@@ -122,6 +126,16 @@ function VirviCitiesContent() {
                         {t('virviCities.openSpace')}
                       </Link>
                     )}
+                    {b.scopes.includes('crew') && (
+                      <button
+                        type="button"
+                        aria-expanded={crewOpenFor === b.id}
+                        onClick={() => setCrewOpenFor(crewOpenFor === b.id ? null : b.id)}
+                        className="rounded-md bg-gray-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
+                      >
+                        {crewOpenFor === b.id ? t('crew.hide') : t('crew.manage')}
+                      </button>
+                    )}
                     {b.role === 'host' && (
                       <ConfirmAction
                         prompt={t('virviCities.cancelPrompt')}
@@ -133,6 +147,9 @@ function VirviCitiesContent() {
                       </ConfirmAction>
                     )}
                   </div>
+                  {crewOpenFor === b.id && (
+                    <BookingCrewPanel bookingId={b.id} caller={{ grantId: b.grantId ?? null, role: b.role, scopes: b.scopes }} />
+                  )}
                 </li>
               ))}
             </ul>

@@ -2052,6 +2052,23 @@ function useRealApi() {
       }),
     cancelVenueBooking: (bookingId: string) =>
       apiFetch<{ booking: any }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/cancel`, { method: 'POST', userAction: true }),
+    // A booking's crew (LIV-341)
+    getBookingCrew: (bookingId: string) =>
+      apiFetch<{ grants: import('./venue-crew').BookingGrant[] }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/grants`),
+    addBookingCrew: (bookingId: string, data: { walletAddress: string; role: string; scopes?: string[] }) =>
+      apiFetch<{ grant: import('./venue-crew').BookingGrant }>(`/api/venues/bookings/${encodeURIComponent(bookingId)}/grants`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    updateBookingCrew: (grantId: string, data: { role?: string; scopes?: string[] }) =>
+      apiFetch<{ grant: import('./venue-crew').BookingGrant }>(`/api/venues/grants/${encodeURIComponent(grantId)}`, {
+        method: 'PATCH',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    removeBookingCrew: (grantId: string) =>
+      apiFetch(`/api/venues/grants/${encodeURIComponent(grantId)}`, { method: 'DELETE', userAction: true }),
     // Open Mic for Venues & Scenes (LIV-288)
     listSceneOpenMic: (sceneId: string) =>
       apiFetch<{ series: any[]; sessions: any[]; videoScreens: Array<{ id: string; name: string }> }>(`/api/scenes/${encodeURIComponent(sceneId)}/open-mic`),

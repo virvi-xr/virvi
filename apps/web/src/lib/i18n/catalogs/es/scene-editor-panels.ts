@@ -258,6 +258,12 @@ export const SCENE_EDITOR_PANELS_ES_MESSAGES = {
     'Un recinto abarca cada lugar donde corre esta escena. Una reserva toma el control de todos ellos juntos porque comparten los presets de la escena.',
   'sceneEd.venuePublicCity': 'Virvi City público',
   'sceneEd.venueBookingLink': 'Enlace de reserva',
+  'sceneEd.venueCopyBookingLink': 'Copiar enlace de reserva',
+  'sceneEd.venueBookingLinkCopied': 'Enlace copiado',
+  'sceneEd.venueCancelBooking': 'Cancelar reserva',
+  'sceneEd.venueCancelPrompt': '¿Cancelar "{title}"? El organizador y su equipo pierden el acceso de inmediato y el espacio vuelve a su preset predeterminado.',
+  'sceneEd.venueCancelConfirm': 'Cancelar reserva',
+  'sceneEd.venueCancelError': 'No se pudo cancelar esa reserva.',
   'sceneEd.venueVisit': 'Visitar',
   'sceneEd.venueNotLiveTitle': 'Esta escena aún no está en vivo en ningún lugar.',
   'sceneEd.venueNotLiveDesc':

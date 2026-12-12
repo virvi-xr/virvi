@@ -256,6 +256,12 @@ export const SCENE_EDITOR_PANELS_EN_MESSAGES = {
     "A venue covers every place this scene runs. A booking takes over all of them together because they share the scene's presets.",
   'sceneEd.venuePublicCity': 'Public Virvi City',
   'sceneEd.venueBookingLink': 'Booking link',
+  'sceneEd.venueCopyBookingLink': 'Copy booking link',
+  'sceneEd.venueBookingLinkCopied': 'Link copied',
+  'sceneEd.venueCancelBooking': 'Cancel booking',
+  'sceneEd.venueCancelPrompt': 'Cancel "{title}"? The renter and their crew lose access at once, and the venue goes back to its default preset.',
+  'sceneEd.venueCancelConfirm': 'Cancel booking',
+  'sceneEd.venueCancelError': "Couldn't cancel that booking.",
   'sceneEd.venueVisit': 'Visit',
   'sceneEd.venueNotLiveTitle': "This scene isn't live anywhere yet.",
   'sceneEd.venueNotLiveDesc':
