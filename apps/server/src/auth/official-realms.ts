@@ -44,6 +44,11 @@ const DNS_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z
 
 export const isWorldRealm = (ctx: SceneRequestContext) => ctx.realm.serverName.toLowerCase().endsWith('.eth')
 
+/** A Decentraland local preview's realm (`npm run start` serves it on localhost). Anchored: `localhost.evil.example` is not one. */
+export const LOCAL_PREVIEW_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/
+
+export const isLocalPreviewRealm = (ctx: SceneRequestContext) => LOCAL_PREVIEW_HOST.test(ctx.realm.hostname)
+
 async function catalystHosts(): Promise<string[]> {
   try {
     return await getDclDirectory().getCatalystHosts()

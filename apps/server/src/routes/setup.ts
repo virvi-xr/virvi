@@ -51,7 +51,7 @@ async function locate(ref: AnalyticsSceneRef, wallet: string) {
  * The wallet's role, and a tenant's areas (LIV-32). A tenant is 'viewer' to HUDs that predate areas (they then show
  * nothing to edit, which the server refuses anyway); a HUD that reads `editAreas` lets them edit inside those.
  */
-async function roleOf(sceneId: string, wallet: string): Promise<{ role: 'host' | 'cohost' | 'editor' | 'viewer' | null; editAreas: EditArea[] | null }> {
+export async function walletSceneRole(sceneId: string, wallet: string): Promise<{ role: 'host' | 'cohost' | 'editor' | 'viewer' | null; editAreas: EditArea[] | null }> {
   const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, sceneId) })
   if (scene && (await verifiedWalletsOf(scene.ownerId)).includes(wallet)) return { role: 'host', editAreas: null }
   // Signed-fetch caller: no user, so match scene roles by wallet only.
@@ -112,7 +112,7 @@ export default async function setupRoutes(app: FastifyInstance) {
       // Set up for a deleted scene or suspended owner: nothing to show or join until restored
       if (setup && (await isSceneUnavailable(setup.virviSceneId))) return reply.send({ state: 'none' })
       if (setup) {
-        const { role, editAreas } = await roleOf(setup.virviSceneId, wallet)
+        const { role, editAreas } = await walletSceneRole(setup.virviSceneId, wallet)
         // LIV-13: the newest published HUD, so the HUD can tell people who work on the scene that it's behind
         if (role) {
           return reply.send({

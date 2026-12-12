@@ -5,7 +5,8 @@ import { testApp, createUser, createScene, createElement, createInstance, tokenF
 import { createAnalyticsScene } from './helpers/analytics.js'
 import { createSetup } from './helpers/setups.js'
 import { verifySessionToken } from '../src/auth/tokens.js'
-import { issueArPass, issueHyperfyPass } from '../src/auth/scene-pass.js'
+import { issueArPass, issueHyperfyPass, issuePreviewPass } from '../src/auth/scene-pass.js'
+import { approvePreview, revokePreviewApproval, startPreviewRequest } from '../src/preview/approvals.js'
 import { config } from '../src/config.js'
 import { db } from '../src/db/connection.js'
 import { arDevices, arSpaces, hyperfyPairings, hyperfyWorlds, raffles, beats, beatScenes, screenShowings } from '../src/db/schema.js'
@@ -378,6 +379,60 @@ describe('scene pass guard', () => {
       const [theirs] = await db.insert(screenShowings).values({ sceneId: other.scene.id, elementId: otherScreen.id, items, recurrence: 'once', startDate: '2040-01-01', startTime: '10:00', timezone: 'UTC' }).returning()
       expect((await app.inject({ method: 'GET', url: `/api/elements/${otherScreen.id}/showings`, headers: h })).statusCode).toBe(403)
       expect((await app.inject({ method: 'POST', url: `/api/showings/${theirs.id}/play-now`, headers: h })).statusCode).toBe(403)
+    })
+  })
+
+  describe('Preview passes (only the Hyperfy HUD routes take one)', () => {
+    /** A live preview pass for the owner's own scene (an approved local preview), plus ids under that scene for the walk. */
+    async function fixture() {
+      const owner = await createUser({ wallet: '0x00000000000000000000000000000000000000a4' })
+      const { scene, preset } = await createScene(owner)
+      const element = await createElement(preset.id)
+      const instance = await createInstance(element.id)
+      const { code } = await startPreviewRequest({ sceneId: scene.id, wallet: owner.wallet!, signedSceneId: 'b64-guard' })
+      const approval = await approvePreview({ code, userId: owner.id, role: 'host' })
+      const pp = issuePreviewPass(app, owner, owner.wallet!, { id: approval.id, sceneId: scene.id, expiresAt: approval.expiresAt! }).accessToken
+      const url = (u: string) =>
+        u.replace(/:sceneId/g, scene.id).replace(/:presetId/g, preset.id).replace(/:elementId/g, element.id).replace(/:instanceId/g, instance.id).replace(/:[A-Za-z]+/g, '00000000-0000-0000-0000-000000000000')
+      return { owner, scene, instance, approval, pp, url }
+    }
+
+    it('every route without the Hyperfy opt-in refuses a preview pass for its own scene (route walk)', async () => {
+      const f = await fixture()
+      const all = (app as any).registeredRoutes as Array<{ method: string; url: string; scenePass: boolean; hyperfy: boolean }>
+      const routes = all.filter((r) => !r.hyperfy && !isPublic(r.method, r.url))
+      expect(routes.length).toBeGreaterThan(50)
+      const offenders: string[] = []
+      for (const r of routes) {
+        const res = await app.inject({ method: r.method as any, url: f.url(r.url), headers: { authorization: `Bearer ${f.pp}` }, payload: { sceneId: f.scene.id, wallet: '0x00000000000000000000000000000000000000b6', role: 'cohost' } })
+        let error: unknown
+        try { error = res.json().error } catch { error = undefined }
+        if (res.statusCode !== 403 || error !== (OWN_PASS[`${r.method} ${r.url}`] ?? 'preview_pass_not_allowed')) offenders.push(`${r.method} ${r.url} → ${res.statusCode} ${String(error)}`)
+      }
+      expect(offenders).toEqual([])
+    })
+
+    it('the HUD routes take it in its own scene; a revoked approval refuses it everywhere', async () => {
+      const f = await fixture()
+      const h = { authorization: `Bearer ${f.pp}` }
+      expect((await app.inject({ method: 'GET', url: `/api/scenes/${f.scene.id}`, headers: h })).statusCode).toBe(200)
+      expect((await app.inject({ method: 'GET', url: `/api/scenes/${f.scene.id}/library`, headers: h })).statusCode).toBe(200)
+      await revokePreviewApproval(f.approval.id, f.scene.id)
+      for (const url of [`/api/scenes/${f.scene.id}`, '/api/keys']) {
+        const res = await app.inject({ method: 'GET', url, headers: h })
+        expect([res.statusCode, res.json().error], url).toEqual([401, 'preview_approval_ended'])
+      }
+    })
+
+    it('a preview pass without an approval id, or naming an unknown one, is refused', async () => {
+      const f = await fixture()
+      for (const approvalId of [undefined, 'not-a-uuid', '00000000-0000-0000-0000-000000000000']) {
+        const t = pass(f.owner, f.scene.id) // a plain scene pass's claims, then marked as a preview pass
+        const claims = { ...(verifySessionToken(t) as any), via: 'preview', approvalId }
+        delete claims.exp; delete claims.iat
+        const res = await app.inject({ method: 'GET', url: `/api/scenes/${f.scene.id}`, headers: { authorization: `Bearer ${app.jwt.sign(claims)}` } })
+        expect([res.statusCode, res.json().error], String(approvalId)).toEqual([401, 'preview_approval_ended'])
+      }
     })
   })
 

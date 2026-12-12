@@ -43,15 +43,16 @@ export const FOLD_MS = 60_000
 /** Only edits fold (a model dragged about, a screen retuned); an add, a delete or a role change is always its own row. */
 const FOLDS = new Set<SceneActivityAction>(['element.updated', 'instance.updated', 'scene.updated', 'preset.renamed'])
 
-/** The actor of a REST request: a scene pass (a HUD in a world) is in-world, an API key is the API. */
+/** The actor of a REST request: a preview pass is the preview, any other scene pass (a HUD in a world) is in-world, an API key is the API. */
 export function requestActor(user: AuthUser): ActivityActor {
-  const via: ActivityVia = user.kind === 'scene' || user.via === 'hyperfy' || user.via === 'ar' ? 'in_world' : user.viaApiKey ? 'api' : 'dashboard'
+  const via: ActivityVia =
+    user.via === 'preview' ? 'preview' : user.kind === 'scene' || user.via === 'hyperfy' || user.via === 'ar' ? 'in_world' : user.viaApiKey ? 'api' : 'dashboard'
   return { userId: user.guest ? null : user.id ?? null, wallet: user.wallet ? user.wallet.toLowerCase() : null, via }
 }
 
-/** The actor of a scene-room message (always in-world). */
-export function roomActor(actor: Actor | undefined | null): ActivityActor {
-  return { userId: actor?.userId ?? null, wallet: actor?.wallet ?? null, via: 'in_world' }
+/** The actor of a scene-room message: in-world, or the preview when the session joined with a preview pass. */
+export function roomActor(actor: Actor | undefined | null, preview = false): ActivityActor {
+  return { userId: actor?.userId ?? null, wallet: actor?.wallet ?? null, via: preview ? 'preview' : 'in_world' }
 }
 
 export async function recordSceneActivity(

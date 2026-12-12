@@ -3,7 +3,8 @@ import { Client } from 'colyseus.js'
 import { resetDb } from './helpers/db.js'
 import { createUser, createScene, createElement, tokenFor } from './helpers/factories.js'
 import { db } from '../src/db/connection.js'
-import { arDevices, hyperfyPairings, hyperfyWorlds } from '../src/db/schema.js'
+import { arDevices, hyperfyPairings, hyperfyWorlds, sceneCollaborators } from '../src/db/schema.js'
+import { approvePreview, revokePreviewApproval, startPreviewRequest } from '../src/preview/approvals.js'
 import { revokePairing } from '../src/hyperfy/pairing.js'
 import { endDeviceSession, revokeDevice } from '../src/ar/devices.js'
 import { sha256 } from '../src/auth/hash.js'
@@ -154,6 +155,55 @@ describe('scene pass in rooms', () => {
       c.room.send('auth_renew', { sessionToken: pass() })
       expect((await c.waitFor('virvi_error')).code).toBe('auth_renew_refused')
       c.room.send('auth_renew', { sessionToken: pass(null as any) })
+      expect((await c.waitFor('virvi_error')).code).toBe('auth_renew_refused')
+      c.room.leave()
+    })
+  })
+
+  describe('Preview passes', () => {
+    const WALLET = '0x00000000000000000000000000000000000000e1'
+    async function previewJoin() {
+      const owner = await createUser({ wallet: '0x00000000000000000000000000000000000000e0' })
+      const editor = await createUser({ wallet: WALLET })
+      const { scene } = await createScene(owner, 'P')
+      await db.insert(sceneCollaborators).values({ sceneId: scene.id, userId: editor.id, role: 'editor' })
+      const { code } = await startPreviewRequest({ sceneId: scene.id, wallet: WALLET, signedSceneId: 'b64-room' })
+      const approval = await approvePreview({ code, userId: editor.id, role: 'editor' })
+      const pass = (approvalId: string | undefined = approval.id) => tokenFor(editor, { kind: 'scene', sceneId: scene.id, orgId: null, via: 'preview', approvalId })
+      return { editor, scene, approval, pass }
+    }
+
+    it('a live preview pass joins as its approver; a revoked one, or one with no approval id, joins as anonymous', async () => {
+      const { editor, scene, approval, pass } = await previewJoin()
+      const live = await joinScene(gs.url, scene.id, pass())
+      expect(actorsIn(live.room.roomId).at(-1).userId).toBe(editor.id)
+      live.room.leave()
+      expect(await revokePreviewApproval(approval.id, scene.id)).toBe(true)
+      const revoked = await joinScene(gs.url, scene.id, pass())
+      expect(actorsIn(revoked.room.roomId).at(-1).userId).toBeNull()
+      revoked.room.leave()
+      const noId = await joinScene(gs.url, scene.id, pass(null as any))
+      expect(actorsIn(noId.room.roomId).at(-1).userId).toBeNull()
+      noId.room.leave()
+    })
+
+    it('a joined session stops editing once its approval is revoked', async () => {
+      const { scene, approval, pass } = await previewJoin()
+      await editsStopAfterRevoke(gs.url, scene, pass(), () => revokePreviewApproval(approval.id, scene.id))
+    })
+
+    it('a joined session stops editing once its approver loses edit access', async () => {
+      const { editor, scene, pass } = await previewJoin()
+      await editsStopAfterRevoke(gs.url, scene, pass(), () => db.delete(sceneCollaborators).where(eq(sceneCollaborators.userId, editor.id)))
+    })
+
+    it('auth_renew refuses a revoked preview pass', async () => {
+      const { scene, approval, pass } = await previewJoin()
+      const c = await joinScene(gs.url, scene.id, pass())
+      c.room.send('auth_renew', { sessionToken: pass() })
+      await c.waitFor('auth_renew_ack')
+      await revokePreviewApproval(approval.id, scene.id)
+      c.room.send('auth_renew', { sessionToken: pass() })
       expect((await c.waitFor('virvi_error')).code).toBe('auth_renew_refused')
       c.room.leave()
     })

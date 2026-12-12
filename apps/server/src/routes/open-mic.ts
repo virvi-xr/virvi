@@ -78,7 +78,8 @@ async function requireOpenMicCaller(request: FastifyRequest, reply: FastifyReply
     })
   }
   const isAccount = u.kind === 'account' && !u.via
-  const isInWorldHudPass = u.kind === 'scene' && (!u.via || u.via === 'hyperfy')
+  // A preview pass is a Decentraland HUD too, held to the Hyperfy HUD's routes (this is one of them)
+  const isInWorldHudPass = u.kind === 'scene' && (!u.via || u.via === 'hyperfy' || u.via === 'preview')
   if (!isAccount && !isInWorldHudPass) {
     return reply.status(403).send({
       error: 'account_session_required',

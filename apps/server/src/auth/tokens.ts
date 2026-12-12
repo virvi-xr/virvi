@@ -16,9 +16,11 @@ export interface SessionClaims {
   kind?: TokenKind
   sceneId?: string | null
   locationId?: string | null
-  /** Set on a Hyperfy HUD pass, Second Life HUD pass, AR pass, or Studio pass; checked on every request. */
-  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'
+  /** Set on a Hyperfy HUD pass, Second Life HUD pass, AR pass, Studio pass, or Decentraland preview pass; checked on every request. */
+  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life' | 'preview'
   pairingId?: string
+  /** On a preview pass: the dashboard approval it lives by (revoked, expired or the approver's access gone → refused). */
+  approvalId?: string
   worldId?: string
   deviceId?: string
   avatarKey?: string

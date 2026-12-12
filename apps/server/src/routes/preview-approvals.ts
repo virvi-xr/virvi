@@ -17,15 +17,14 @@ import { scenes } from '../db/schema.js'
 import { authenticate } from '../middleware/auth.js'
 import { verifyDclSceneRequest } from '../middleware/dcl-auth.js'
 import { actorFromClaims } from '../auth/actor.js'
-import { getSceneAccess } from '../auth/permissions.js'
+import { getSceneAccess, roleForAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
+import { isLocalPreviewRealm } from '../auth/official-realms.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { recordSceneActivity } from '../scenes/activity.js'
 import { approvePreview, listPreviewApprovals, PreviewError, previewRequestByCode, revokePreviewApproval, startPreviewRequest } from '../preview/approvals.js'
-import { requireAccountSession, roleForAccess } from './second-life.js'
+import { requireAccountSession } from './second-life.js'
 import { withRawJson } from '../http/raw-json.js'
-
-const LOCAL_PREVIEW_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/
 
 async function liveScene(sceneId: string) {
   if (!isUuid(sceneId)) return null
@@ -68,7 +67,7 @@ export default async function previewApprovalRoutes(app: FastifyInstance) {
     } catch {
       return reply.status(401).send({ error: 'unauthorized' })
     }
-    if (!LOCAL_PREVIEW_HOST.test(signed.scene.realm.hostname)) return reply.status(403).send({ error: 'preview_only' })
+    if (!isLocalPreviewRealm(signed.scene)) return reply.status(403).send({ error: 'preview_only' })
     if (signed.scene.isGuest) return reply.status(403).send({ error: 'guest' })
 
     // The body's sceneId may be unsigned (web explorer): safe, since the wallet and signed scene id are what the request is bound to,

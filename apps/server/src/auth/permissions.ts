@@ -56,6 +56,15 @@ export function isHostAccess(access: SceneAccess) {
   return access.level === 'admin' || access.level === 'owner'
 }
 
+/** The edit role this access gives (host, co-host or editor), or null for anything less. Pairing and preview approvals use it. */
+export function roleForAccess(a: SceneAccess): 'host' | 'cohost' | 'editor' | null {
+  if (a.level === 'admin' || a.level === 'owner') return 'host'
+  if (a.level === 'cohost') return 'cohost'
+  if (a.level === 'editor') return 'editor'
+  if (a.level === 'grant' && (a.booking?.role === 'host' || a.booking?.role === 'cohost')) return a.booking.role
+  return null
+}
+
 export function hasScope(access: SceneAccess, scope: SceneScope) {
   return access.scopes.has(scope)
 }

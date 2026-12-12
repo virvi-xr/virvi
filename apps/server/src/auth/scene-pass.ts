@@ -56,6 +56,40 @@ export function issueHyperfyPass(
 }
 
 /**
+ * A Decentraland preview pass: a scene pass for the approved scene, acting as the approving user, tied to the dashboard
+ * approval so revoking it (or its end, or the approver losing edit access) refuses the pass at once. Only the routes a
+ * Hyperfy HUD pass may use take it. Lives `config.jwtAccessExpiry`, never past the approval's end. No refresh token:
+ * the HUD signs in again.
+ */
+export function issuePreviewPass(
+  app: FastifyInstance,
+  user: SessionUser,
+  wallet: string,
+  approval: { id: string; sceneId: string; expiresAt: Date },
+  signInName?: string,
+) {
+  const b: SceneBinding = { sceneId: approval.sceneId, locationId: null }
+  const claims: SessionClaims = {
+    ...sceneClaims(user, wallet, b),
+    via: 'preview',
+    approvalId: approval.id,
+    ...(signInName ? { displayName: cleanDisplayName(signInName, wallet) } : {}),
+  }
+  let accessToken = app.jwt.sign(claims, { expiresIn: config.jwtAccessExpiry })
+  const exp = (app.jwt.decode(accessToken) as { exp: number }).exp
+  if (exp * 1000 > approval.expiresAt.getTime()) {
+    // A number here is seconds, rounded down so the pass never outlives the approval.
+    accessToken = app.jwt.sign(claims, { expiresIn: Math.max(1, Math.floor((approval.expiresAt.getTime() - Date.now()) / 1000)) })
+  }
+  return {
+    user: { id: user.id, displayName: user.displayName, email: null, role: user.role },
+    accessToken,
+    refreshToken: null,
+    scene: b,
+  }
+}
+
+/**
  * An AR headset pass: a scene pass for one scene, tied to a paired headset so revoking it (or ending a shared
  * headset's session) kills the pass at once. Lives `config.jwtAccessExpiry`, never past `notAfter` (the headset's own
  * expiry). The wallet is the approving user's verified wallet, or null. No refresh token: the headset mints a new one.

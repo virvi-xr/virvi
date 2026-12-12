@@ -28,7 +28,8 @@ import { freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { claimsWalletBlocked } from '../auth/wallet-blocks.js'
 import { pairingActive, pairingLive } from '../hyperfy/pairing.js'
 import { deviceActive, deviceLive } from '../ar/devices.js'
-import { ANONYMOUS, type Actor } from '../auth/actor.js'
+import { ANONYMOUS, actorFromClaims, type Actor } from '../auth/actor.js'
+import { previewPassLive } from '../preview/approvals.js'
 import { checkedActor, isVirviAdmin } from '../auth/admin.js'
 import { isUuid } from '../auth/scene-from.js'
 import { runClickRules, withRuleClickElement, withRuleClicks } from '../rules/rules.js'
@@ -166,8 +167,8 @@ export class VirviSceneRoom extends Room {
   private static ACCESS_TTL_MS = 10_000
   /** Scene passes only: when the client's pass expires (ms). After that it acts as an anonymous visitor until renewed. */
   private passExpiry: Map<string, number> = new Map()
-  /** Hyperfy and AR passes only: the pairing or headset the session's pass is tied to, re-checked on every access lookup. */
-  private linkedPass: Map<string, { via: 'hyperfy' | 'ar'; id: string }> = new Map()
+  /** Hyperfy, AR and preview passes only: the pairing, headset or approval the session's pass is tied to, re-checked on every access lookup. */
+  private linkedPass: Map<string, { via: 'hyperfy' | 'ar' | 'preview'; id: string }> = new Map()
   /** Recent draft timestamps per session, for the 20-per-second limit. */
   private draftTimes = new Map<string, number[]>()
   /** Every registry key this room has held under and not yet released everywhere, so dispose can release them all. */
@@ -183,19 +184,21 @@ export class VirviSceneRoom extends Room {
   private static DRAFT_WINDOW_MS = 1000
 
   /**
-   * A Hyperfy pass lives only as long as its pairing, an AR pass only as long as its headset; a missing pairing or
-   * device id fails closed.
+   * A Hyperfy pass lives only as long as its pairing, an AR pass only as long as its headset, a preview pass only while
+   * its approval is live and its approver can edit the scene; a missing pairing, device or approval id fails closed.
    */
   private static async linkedPassRevoked(claims: SessionClaims | null): Promise<boolean> {
     if (claims?.via === 'hyperfy') return !(claims.pairingId && (await pairingActive(claims.pairingId)))
     if (claims?.via === 'ar') return !(claims.deviceId && (await deviceActive(claims.deviceId)))
+    if (claims?.via === 'preview') return !(await previewPassLive(claims.approvalId, actorFromClaims(claims), claims.sceneId, new Date()))
     return false
   }
 
-  /** The pairing or headset a Hyperfy or AR pass is tied to; null for any other token. */
-  private static linkOf(claims: SessionClaims | null): { via: 'hyperfy' | 'ar'; id: string } | null {
+  /** The pairing, headset or approval a Hyperfy, AR or preview pass is tied to; null for any other token. */
+  private static linkOf(claims: SessionClaims | null): { via: 'hyperfy' | 'ar' | 'preview'; id: string } | null {
     if (claims?.via === 'hyperfy' && claims.pairingId) return { via: 'hyperfy', id: claims.pairingId }
     if (claims?.via === 'ar' && claims.deviceId) return { via: 'ar', id: claims.deviceId }
+    if (claims?.via === 'preview' && claims.approvalId) return { via: 'preview', id: claims.approvalId }
     return null
   }
 
@@ -299,7 +302,7 @@ export class VirviSceneRoom extends Room {
 
       const activity = await this.presetActivity(message, result.target).catch(() => null)
       await this.persistPresetUpdate(message, result.target)
-      if (activity && this.sceneId) noteSceneActivity(this.sceneId, roomActor(client.auth as Actor), activity.action, activity.subject)
+      if (activity && this.sceneId) noteSceneActivity(this.sceneId, roomActor(client.auth as Actor, this.linkedPass.get(client.sessionId)?.via === 'preview'), activity.action, activity.subject)
       if (result.broadcast && this.sceneId) await publishSceneTouched(this.sceneId)
       client.send('scene_preset_update_ack', { action: message.action, id: message.elementData?.sk || message.id, sk: message.instanceData?.sk })
 
@@ -433,7 +436,7 @@ export class VirviSceneRoom extends Room {
             where: eq(scenePresets.id, presetId),
             with: { elements: { with: { instances: true } } },
           })
-          noteSceneActivity(this.sceneId, roomActor(client.auth as Actor), 'preset.activated', { type: 'preset', id: presetId, name: preset?.name ?? null })
+          noteSceneActivity(this.sceneId, roomActor(client.auth as Actor, this.linkedPass.get(client.sessionId)?.via === 'preview'), 'preset.activated', { type: 'preset', id: presetId, name: preset?.name ?? null })
 
           if (preset) {
             const serialized = await withRuleClicks(await withKioskPreset(await withCaptions(await withStreamFallbacks(await withLiveStatus(serializePreset(preset), this.sceneId), await sceneMaxRating(this.sceneId)))))
@@ -558,7 +561,7 @@ export class VirviSceneRoom extends Room {
         if (!presetId) return
         const el = await db.query.sceneElements.findFirst({ where: and(eq(sceneElements.id, elementId), eq(sceneElements.presetId, presetId)), columns: { id: true } })
         if (!el) return
-        const actor = roomActor(client.auth as Actor)
+        const actor = roomActor(client.auth as Actor, this.linkedPass.get(client.sessionId)?.via === 'preview')
         const { local } = await runClickRules({
           sceneId: this.sceneId, presetId, elementId, actor,
           elementChanged: async (e, name, rule) => {
@@ -1021,9 +1024,10 @@ export class VirviSceneRoom extends Room {
     await freshSuspensions().catch(() => {})
     const currentActor = client.auth as Actor | undefined
     if (isSuspended(currentActor?.userId)) return this.lookupAccess(ANONYMOUS)
-    // A revoked pairing or headset (or an ended shared session) ends the session's access within the 10 s live cache.
+    // A revoked pairing or headset (or an ended shared session) ends the session's access within the 10 s live cache;
+    // a revoked or ended preview approval within 5 s, and its approver losing edit access at once.
     const link = this.linkedPass.get(client.sessionId)
-    if (link && !(await (link.via === 'ar' ? deviceLive(link.id) : pairingLive(link.id)))) return this.lookupAccess(ANONYMOUS)
+    if (link && !(await this.linkLive(link, currentActor))) return this.lookupAccess(ANONYMOUS)
     const cached = this.accessCache.get(client.sessionId)
     if (cached && Date.now() - cached.at < VirviSceneRoom.ACCESS_TTL_MS) return cached.access
     const generation = this.accessGeneration
@@ -1036,6 +1040,12 @@ export class VirviSceneRoom extends Room {
     // A venue event during the lookup may have made this result stale: use it once, don't cache it.
     if (generation === this.accessGeneration) this.accessCache.set(client.sessionId, { access, at: Date.now() })
     return access
+  }
+
+  private linkLive(link: { via: 'hyperfy' | 'ar' | 'preview'; id: string }, actor: Actor | undefined): Promise<boolean> {
+    if (link.via === 'ar') return deviceLive(link.id)
+    if (link.via === 'preview') return actor ? previewPassLive(link.id, actor, this.sceneId) : Promise.resolve(false)
+    return pairingLive(link.id)
   }
 
   /** Uncached access lookup (a seam for tests). */

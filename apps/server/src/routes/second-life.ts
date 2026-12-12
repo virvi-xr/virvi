@@ -32,7 +32,7 @@ import { sceneElements, scenePresets, scenes, secondLifePairings, users } from '
 import { authenticate } from '../middleware/auth.js'
 import { actorFromClaims } from '../auth/actor.js'
 import { sameHash, sha256 } from '../auth/hash.js'
-import { getSceneAccess, type SceneAccess } from '../auth/permissions.js'
+import { getSceneAccess, roleForAccess, type SceneAccess } from '../auth/permissions.js'
 import { isUuid } from '../auth/scene-from.js'
 import { ACCOUNT_SUSPENDED, freshSuspensions, isSuspended } from '../auth/suspensions.js'
 import { dispatchPlatformCallbacks } from '../integrations/platform-hooks.js'
@@ -51,13 +51,8 @@ function newCode(): string {
   return code
 }
 
-export function roleForAccess(a: SceneAccess): 'host' | 'cohost' | 'editor' | null {
-  if (a.level === 'admin' || a.level === 'owner') return 'host'
-  if (a.level === 'cohost') return 'cohost'
-  if (a.level === 'editor') return 'editor'
-  if (a.level === 'grant' && (a.booking?.role === 'host' || a.booking?.role === 'cohost')) return a.booking.role
-  return null
-}
+// Moved to auth/permissions.ts (the auth middleware needs it for preview passes); re-exported for existing callers.
+export { roleForAccess }
 
 function cleanStr(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null

@@ -19,10 +19,14 @@ import { linkWalletGrants } from '../auth/permissions.js'
 import { resolveVerifiedWalletUser } from '../auth/wallet-users.js'
 import { walletBlockedOn, walletSignInBlocked } from '../auth/wallet-blocks.js'
 import { verifyDclSceneRequest, hasDclAuthHeaders } from '../middleware/dcl-auth.js'
-import { bindSceneRequest, type SceneBinding } from '../auth/scene-binding.js'
+import { bindSceneRequest, explainBinding, type SceneBinding } from '../auth/scene-binding.js'
 import type { SessionClaims } from '../auth/tokens.js'
-import { issueScenePass, issueStudioPass, sceneClaims } from '../auth/scene-pass.js'
-import { isOfficialRealm, isWorldRealm } from '../auth/official-realms.js'
+import { issuePreviewPass, issueScenePass, issueStudioPass, sceneClaims } from '../auth/scene-pass.js'
+import { isLocalPreviewRealm, isOfficialRealm, isWorldRealm } from '../auth/official-realms.js'
+import type { SceneRequestContext } from '../middleware/dcl-auth.js'
+import { approverRole, liveApproval } from '../preview/approvals.js'
+import { verifiedWalletsOf } from '../analytics/claims.js'
+import { walletSceneRole } from './setup.js'
 import { trialClaims } from '../auth/trial.js'
 import { issueAccountSession } from '../auth/sessions.js'
 import { createOAuthCode } from './auth-handoff.js'
@@ -37,7 +41,7 @@ import { markVerifiedByReset, sendVerification } from '../auth/email-verificatio
 import { acceptTerms } from '../auth/terms.js'
 import { appleClient, appleConfigured, appleNameFromUserField, verifyAppleIdTokenFresh } from '../auth/apple.js'
 import { parse as parseForm } from 'node:querystring'
-import { TERMS_VERSION, normalizeLocale, SUPPORTED_LOCALES } from '@virvixr/shared'
+import { TERMS_VERSION, normalizeLocale, SUPPORTED_LOCALES, type EditingStatus } from '@virvixr/shared'
 
 /** Precomputed cost-12 bcrypt hash for constant-time unknown-email login rejection. */
 const DUMMY_BCRYPT_HASH = '$2a$12$.ra2KV5b8bbrLnFzOeLvoOdxuR1xKEVtd0qUvu9dwe2BMXt/FZobS'
@@ -49,6 +53,33 @@ const MAX_EMAIL_LEN = 254
 function safeOAuthError(raw: string | undefined): string {
   const cleaned = typeof raw === 'string' ? raw.replace(CONTROL_CHAR_RE, '').trim().slice(0, 80) : ''
   return encodeURIComponent(cleaned || 'missing_code')
+}
+
+/**
+ * Sign-in rule 1: the live dashboard approval for this preview (wallet and signed scene id) on the scene, with the
+ * approving user still able to edit it and the wallet still on their account; null otherwise. The role is recomputed now.
+ */
+async function previewGrant(wallet: string, signedSceneId: string, sceneId: string) {
+  const approval = await liveApproval({ wallet, signedSceneId, sceneId })
+  if (!approval?.userId || !approval.expiresAt) return null
+  const user = await db.query.users.findFirst({ where: eq(users.id, approval.userId) })
+  if (!user || user.suspendedAt) return null
+  if (!(await verifiedWalletsOf(user.id)).includes(wallet)) return null
+  const role = await approverRole({ userId: user.id, role: user.role, wallet, verified: true }, sceneId)
+  if (!role) return null
+  return { user, role, approval: { id: approval.id, sceneId: approval.sceneId, expiresAt: approval.expiresAt } }
+}
+
+/** Sign-in rules 2 and 3: a deployed (or self-hosted preview) request, bound to the scene it named or not. */
+async function deployedEditing(ctx: SceneRequestContext, wallet: string, wantedSceneId: string, binding: SceneBinding | null, preview: boolean): Promise<EditingStatus> {
+  if (binding?.sceneId === wantedSceneId) {
+    // What POST /api/setup/status computes for a member
+    const { role, editAreas } = await walletSceneRole(wantedSceneId, wallet)
+    return role ? { state: 'on', role, editAreas: editAreas ?? null } : { state: 'off', reason: 'no_role', preview: false }
+  }
+  // null would mean nothing stands in the way, yet the binding failed (a race, or an error binding swallowed): try again
+  const reason = (await explainBinding(ctx, wallet, wantedSceneId, { preview })) ?? 'directory_down'
+  return { state: 'off', reason, preview: false }
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -463,6 +494,13 @@ export default async function authRoutes(app: FastifyInstance) {
       let verifiedWallet: string | null = null
       let binding: SceneBinding | null = null
       let studio = false
+      // The scene the HUD named (packages that predate `editing` send none, and get today's answer unchanged)
+      const wantedSceneId = isUuid(sceneId) ? sceneId : null
+      let signedScene: SceneRequestContext | null = null
+      let localPreview = false
+      // Cloud mode, a localhost realm, a scene named: only a dashboard approval can bind it (sign-in rule 1)
+      let approvalPreview = false
+      let guestInPreview = false
       // Postgres text can't hold NUL: a name carrying one would fail the sign-in with a 500
       const suppliedName = String(platformUser?.displayName || platformUser?.name || '').replace(/\u0000/g, '')
       let displayName = suppliedName || 'Guest'
@@ -481,21 +519,25 @@ export default async function authRoutes(app: FastifyInstance) {
             // The web explorer signs the request but not its body; only the display name comes from it
             { allowUnsignedBody: true },
           )
+          if (signed.scene.isGuest) guestInPreview = isLocalPreviewRealm(signed.scene)
           if (!signed.scene.isGuest) {
             verifiedWallet = signed.wallet.toLowerCase()
+            signedScene = signed.scene
             if (!signed.bodySigned) {
               displayName = `${verifiedWallet.slice(0, 6)}…${verifiedWallet.slice(-4)}`
               signInName = null
             }
             request.log.info({ bodySigned: signed.bodySigned }, 'DCL signed fetch verified')
-            const localPreview =
-              (config.mode !== 'cloud' || config.studioLocalPreview) && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(signed.scene.realm.hostname)
+            localPreview = (config.mode !== 'cloud' || config.studioLocalPreview) && isLocalPreviewRealm(signed.scene)
+            approvalPreview = config.mode === 'cloud' && isLocalPreviewRealm(signed.scene) && !!wantedSceneId
             // The studio scene: its Genesis City parcel, on an official realm (a World or a stranger's realm can claim any parcel).
             studio =
               config.studioSceneParcels.includes(signed.scene.parcel) &&
               (localPreview || (!isWorldRealm(signed.scene) && (await isOfficialRealm(signed.scene))))
             if (studio) {
               request.log.info({ ctx: { parcel: signed.scene.parcel, realm: signed.scene.realm } }, 'studio scene sign-in')
+            } else if (approvalPreview) {
+              // No location binding in cloud mode for a preview (it would be a visitor anyway): the approval decides, below
             } else {
               try {
                 binding = await bindSceneRequest(signed.scene, verifiedWallet, { preview: localPreview })
@@ -526,6 +568,7 @@ export default async function authRoutes(app: FastifyInstance) {
           refreshToken: null,
           verified: false,
           guest: true,
+          ...(guestInPreview && wantedSceneId ? { editing: { state: 'off', reason: 'guest', preview: true } satisfies EditingStatus } : {}),
         })
       }
 
@@ -572,11 +615,38 @@ export default async function authRoutes(app: FastifyInstance) {
         return reply.send({ ...issueStudioPass(app, dbUser, verifiedWallet), verified: true, studio: true })
       }
 
-      if (verifiedWallet) {
+      if (verifiedWallet && approvalPreview && signedScene && wantedSceneId) {
+        let grant: Awaited<ReturnType<typeof previewGrant>> = null
+        try {
+          grant = await previewGrant(verifiedWallet, signedScene.sceneId, wantedSceneId)
+        } catch (err) {
+          // Fails closed: trouble checking the approval is a visitor pass, never a preview pass
+          request.log.warn({ err: (err as Error).message }, 'preview approval check failed; issuing visitor pass')
+        }
+        if (grant) {
+          const { approval, user, role } = grant
+          const editing: EditingStatus = { state: 'on', role, editAreas: null, preview: { approvalId: approval.id, expiresAt: approval.expiresAt.toISOString() } }
+          return reply.send({ ...issuePreviewPass(app, user, verifiedWallet, approval, signInName ?? undefined), verified: true, editing })
+        }
+        const editing: EditingStatus = { state: 'off', reason: 'preview_unapproved', preview: true }
         return reply.send({
-          ...issueScenePass(app, dbUser, verifiedWallet, binding ?? { sceneId: null, locationId: null }, undefined, signInName ?? undefined),
+          ...issueScenePass(app, dbUser, verifiedWallet, { sceneId: null, locationId: null }, undefined, signInName ?? undefined),
           verified: true,
+          editing,
         })
+      }
+
+      if (verifiedWallet) {
+        const pass = issueScenePass(app, dbUser, verifiedWallet, binding ?? { sceneId: null, locationId: null }, undefined, signInName ?? undefined)
+        if (!wantedSceneId || !signedScene) return reply.send({ ...pass, verified: true })
+        let editing: EditingStatus
+        try {
+          editing = await deployedEditing(signedScene, verifiedWallet, wantedSceneId, binding, localPreview)
+        } catch (err) {
+          request.log.warn({ err: (err as Error).message }, 'editing state check failed')
+          editing = { state: 'off', reason: 'directory_down', preview: false }
+        }
+        return reply.send({ ...pass, verified: true, editing })
       }
 
       // Local-preview identity (self-declared by design): bind to an existing scene named in the body.

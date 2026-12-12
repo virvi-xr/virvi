@@ -5,6 +5,9 @@ import { db } from '../db/connection.js'
 import { previewApprovals, scenes } from '../db/schema.js'
 import { sha256 } from '../auth/hash.js'
 import { uniqueViolation } from '../beats/errors.js'
+import type { Actor } from '../auth/actor.js'
+import { getSceneAccess, roleForAccess } from '../auth/permissions.js'
+import { isUuid } from '../auth/scene-from.js'
 
 /**
  * Dashboard approval for a Decentraland local preview to edit one scene. The preview asks with its wallet and signed
@@ -199,6 +202,44 @@ export async function approvalLive(id: string, now?: Date): Promise<boolean> {
   const live = await readLive(id, new Date())
   if (generation === revokeGeneration) liveCache.set(id, { live, until: Date.now() + LIVE_CACHE_MS })
   return live
+}
+
+/**
+ * The approving user's edit role on the scene now: host, co-host or editor, or null. The same check the Approve route
+ * makes, so a pass stops working the moment its approver could no longer approve it.
+ */
+export async function approverRole(actor: Actor, sceneId: string): Promise<PreviewRole | null> {
+  if (!actor.userId) return null
+  return roleForAccess(await getSceneAccess(actor, sceneId))
+}
+
+/**
+ * May a preview pass act? Its approval is live (cached 5 s; revoking on this process takes effect at once) and the
+ * approving user, the pass's own `actor`, still has edit access to the pass's scene (not cached).
+ */
+export async function previewPassLive(approvalId: string | undefined, actor: Actor, sceneId: string | null | undefined, now?: Date): Promise<boolean> {
+  if (!approvalId || !isUuid(approvalId) || !sceneId || !isUuid(sceneId)) return false
+  if (!(await approvalLive(approvalId, now))) return false
+  return (await approverRole(actor, sceneId)) !== null
+}
+
+// When this process last stamped each approval's last_seen_at, so a busy HUD writes at most once a minute.
+const SEEN_EVERY_MS = 60_000
+const SEEN_MAX = 10_000
+const lastStamped = new Map<string, number>()
+
+/** Notes a preview pass in use: stamps the approval's last_seen_at at most once a minute, off the caller's way. */
+export function notePreviewSeen(id: string): void {
+  const now = Date.now()
+  const last = lastStamped.get(id)
+  if (last !== undefined && now - last < SEEN_EVERY_MS) return
+  if (lastStamped.size >= SEEN_MAX) {
+    for (const [k, at] of lastStamped) if (now - at >= SEEN_EVERY_MS) lastStamped.delete(k)
+    if (lastStamped.size >= SEEN_MAX) lastStamped.clear()
+  }
+  lastStamped.set(id, now)
+  // Fire-and-forget: stamping never slows or fails the request
+  db.update(previewApprovals).set({ lastSeenAt: new Date(now) }).where(eq(previewApprovals.id, id)).then(() => {}).catch(() => {})
 }
 
 /** The scene's live approvals, newest first. */

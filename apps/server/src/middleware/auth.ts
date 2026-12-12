@@ -8,6 +8,8 @@ import { db } from '../db/connection.js'
 import { apiKeys, users } from '../db/schema.js'
 import { isUuid } from '../auth/scene-from.js' // FastifyContextConfig.scenePass
 import { pairingLive } from '../hyperfy/pairing.js'
+import { notePreviewSeen, previewPassLive } from '../preview/approvals.js'
+import { actorFromClaims } from '../auth/actor.js'
 import { deviceLive, devicePersonal } from '../ar/devices.js'
 import { dclHudNeedsRedeploy } from '../auth/hud-protocol.js'
 import { noteDclHud } from '../scenes/hud-version.js'
@@ -45,8 +47,10 @@ export interface AuthUser {
   trial?: boolean
   sceneId?: string | null
   locationId?: string | null
-  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'
+  via?: 'hyperfy' | 'ar' | 'studio' | 'second_life' | 'preview'
   pairingId?: string
+  /** On a preview pass (via 'preview'): the dashboard approval it lives by. */
+  approvalId?: string
   worldId?: string
   deviceId?: string
   avatarKey?: string
@@ -65,7 +69,7 @@ declare module 'fastify' {
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
-    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio' | 'second_life'; pairingId?: string; worldId?: string; deviceId?: string; avatarKey?: string; avatarName?: string; am?: 'wallet' | 'email' | 'oauth' | 'passkey' | 'unknown' }
+    payload: { id: string; email: string | null; role: string; orgId?: string | null; wallet?: string | null; verified?: boolean; guest?: boolean; refresh?: boolean; kind?: 'account' | 'scene' | 'trial'; sceneId?: string | null; locationId?: string | null; via?: 'hyperfy' | 'ar' | 'studio' | 'second_life' | 'preview'; pairingId?: string; approvalId?: string; worldId?: string; deviceId?: string; avatarKey?: string; avatarName?: string; am?: 'wallet' | 'email' | 'oauth' | 'passkey' | 'unknown' }
     user: AuthUser
   }
 }
@@ -257,6 +261,17 @@ export async function authenticate(request: FastifyRequest, reply: FastifyReply)
     // `ar: 'personal'` routes (the builder's own) take a personal headset's pass only, as room scans do.
     if (decoded.via === 'ar' && request.routeOptions.config?.scenePass?.ar === 'personal' && !(await devicePersonal(decoded.deviceId))) {
       return reply.status(403).send({ error: 'personal_only' })
+    }
+    // A preview pass (an approved Decentraland local preview) lives only while its approval is live and its approver
+    // can still edit the scene, and opens exactly the Hyperfy HUD's routes (`hyperfy: true`); then the scene check below.
+    if (decoded.via === 'preview') {
+      if (decoded.kind !== 'scene' || !(await previewPassLive(decoded.approvalId, actorFromClaims(request.user), decoded.sceneId))) {
+        return reply.status(401).send({ error: 'preview_approval_ended' })
+      }
+      if (!request.routeOptions.config?.scenePass?.hyperfy) {
+        return reply.status(403).send({ error: 'preview_pass_not_allowed' })
+      }
+      notePreviewSeen(decoded.approvalId!)
     }
     // The studio scene's pass opens the studio routes (`studio: true`) and nothing else. It is bound to no scene,
     // so those routes skip the scene check for it; every other route refuses it before the scene check below.
