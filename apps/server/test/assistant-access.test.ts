@@ -80,8 +80,10 @@ describe('assistantAccess', () => {
   const authUser = (u: { id: string; email: string | null; role: string }, extra: object = {}) => ({ id: u.id, email: u.email, role: u.role, orgId: null, kind: 'account' as const, ...extra })
   async function subscribe(userId: string, tier: 'creator' | 'pro' | 'free' | 'studio', over: Partial<typeof subscriptions.$inferInsert> = {}) {
     await db.delete(subscriptions)
+    // A paying subscriber has a Stripe subscription. Without its id the row reads as a complimentary grant, which
+    // getSubscription ends at currentPeriodEnd by the real clock: these fixed 2026 dates then lock every plan.
     await db.insert(subscriptions).values({
-      userId, tier, status: 'active', currentPeriodStart: d('2026-11-05T00:00:00Z'), currentPeriodEnd: d('2026-12-05T00:00:00Z'), ...over,
+      userId, tier, status: 'active', stripeSubscriptionId: 'sub_test', currentPeriodStart: d('2026-11-05T00:00:00Z'), currentPeriodEnd: d('2026-12-05T00:00:00Z'), ...over,
     })
   }
   const use = (userId: string, day: string, cost: number) => recordAssistantUsage(userId, d(`${day}T10:00:00Z`), { input_tokens: 10, output_tokens: 5 }, cost, true)
