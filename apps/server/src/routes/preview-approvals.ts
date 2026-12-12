@@ -71,6 +71,8 @@ export default async function previewApprovalRoutes(app: FastifyInstance) {
     if (!LOCAL_PREVIEW_HOST.test(signed.scene.realm.hostname)) return reply.status(403).send({ error: 'preview_only' })
     if (signed.scene.isGuest) return reply.status(403).send({ error: 'guest' })
 
+    // The body's sceneId may be unsigned (web explorer): safe, since the wallet and signed scene id are what the request is bound to,
+    // and nothing happens until a dashboard Approve shows the owner the scene's name.
     const sceneId = (request.body as { sceneId?: unknown } | null | undefined)?.sceneId
     if (typeof sceneId !== 'string' || !isUuid(sceneId)) return reply.status(400).send({ error: 'invalid_request' })
 

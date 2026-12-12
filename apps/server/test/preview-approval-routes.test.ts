@@ -116,7 +116,7 @@ describe('preview approval routes', () => {
     it('404 for an unknown or expired code', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/preview/requests/ZZZZZZ', headers: as(owner) })).statusCode).toBe(404)
       const code = await request()
-      await db.update(previewApprovals).set({ codeExpiresAt: new Date(Date.now() - 1000) })
+      await db.update(previewApprovals).set({ codeExpiresAt: new Date(Date.now() - 1000) }).where(eq(previewApprovals.sceneId, sceneId))
       expect((await app.inject({ method: 'GET', url: `/api/preview/requests/${code}`, headers: as(owner) })).statusCode).toBe(404)
     })
 
