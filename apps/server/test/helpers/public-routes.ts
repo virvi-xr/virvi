@@ -112,6 +112,33 @@ export const PUBLIC_EXACT = [
   'GET /api/sponsorships/public', // public: public sponsorship marketplace listings
   'GET /api/public/venues', // public: public venue directory
   'GET /api/public/venues/:venueId/availability', // public: public venue availability slots
+  'GET /api/public/platforms', // public: the platform registry for What's on; never reads the request
+  'GET /api/ads/pricing', // public: ad network pricing for the landing page; never reads the request
+  'GET /api/ads/inventory', // public: ad network inventory totals; never reads the request
+  'GET /api/city/buildings', // public: listed Virvi City buildings; reads only the query
+  'GET /api/interactive-packs', // public: the static list of interactive packs; never reads the request
+  'GET /api/proof/welcome-drop/public', // public: whether the welcome drop is on; never reads the request
+  'GET /api/assets/:id/reviews', // public reviews of an asset; an optional account bearer only marks the caller's own review, a pass or trial reads as signed out
+  'POST /api/scenes/:id/report', // public: anyone may report a scene; an optional account bearer only names the reporter, a pass or trial counts as anonymous (LIV-34)
+  'POST /api/ads/:id/report', // public: anyone may report an ad; the same rule as the scene report (LIV-34)
+  'GET /api/studio/preview-meshes/*', // the signed mesh token is the auth (no bearer); it names the member, whose access is checked again (LIV-179)
+  'GET /api/hyperfy/auth/world', // public: a hosted world's name and allowed redirect, for the world sign-in page
+  'POST /api/hyperfy/auth/exchange', // world key + world secret auth; the one-time code plus its PKCE verifier
+  'POST /api/hyperfy/auth/session', // world key + world secret auth; re-checks a signed-in player's role
+  'POST /api/sl/pair', // public: a Second Life HUD starts a pairing with the hash of its secret
+  'POST /api/sl/pair/:code/claim', // the code plus the HUD secret is the auth
+  'POST /api/sl/pairings/:id/renew', // the pairing's HUD secret is the auth
+  'GET /api/resonite/world/state', // world-key auth (a session token is not a world key: 401)
+  'GET /api/resonite/beat-qr.png', // public: the QR of a fresh, signed Resonite code shown in-world
+  'POST /api/auth/passkey/register/options', // email + display name; no bearer (an expired trial token gets 401 trial_expired, as sign-up does)
+  'POST /api/auth/passkey/register/verify', // the passkey attestation is the auth; only a live trial token is read (to convert it), as POST /api/auth/register does
+  'POST /api/auth/passkey/login/options', // starts a passkey sign-in; no bearer
+  'POST /api/auth/passkey/login/verify', // the passkey assertion is the auth
+  'GET /.well-known/openid-configuration', // public: OpenID Connect discovery
+  'GET /.well-known/jwks.json', // public: the keys that sign ID tokens
+  'POST /oauth/revoke', // RFC 7009: the token in the body is the auth (plus the client secret for a confidential app)
+  'GET /oauth/userinfo', // an OIDC access token only (its own prefix); a session token, pass or trial gets 401 invalid_token
+  'POST /oauth/userinfo', // the same
   'GET /api/status', // public status page (LIV-40): component states, uptime and incidents, nothing personal
   'GET /api/transparency', // what this server says it runs (LIV-165): public by design
   'GET /.well-known/security.txt', // security contact (LIV-165)
@@ -148,6 +175,14 @@ export const PUBLIC_PREFIX = [
 export const IGNORES_SCENE_PASS = [
   'POST /api/auth/wallet/verify', // a pass never links a wallet; it signs in as the wallet instead
 ]
+// Take a bearer, but only their own kind of pass, which they check themselves without `authenticate`.
+// Not public: the walks assert that any other bearer gets 403 with the error named here, never a 2xx.
+export const OWN_PASS: Record<string, string> = {
+  'GET /api/sl/hud/state': 'sl_pass_required', // a Second Life HUD pass (via 'second_life') with a live pairing
+  'POST /api/sl/hud/preset': 'sl_pass_required',
+  'POST /api/sl/hud/video': 'sl_pass_required',
+  'POST /api/sl/hud/image': 'sl_pass_required',
+}
 export const isPublic = (method: string, url: string) => {
   const key = `${method} ${url}`
   return PUBLIC_EXACT.includes(key) || PUBLIC_PREFIX.some((p) => key.startsWith(p)) || IGNORES_SCENE_PASS.includes(key)

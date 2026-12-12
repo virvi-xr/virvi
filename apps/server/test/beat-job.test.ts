@@ -883,7 +883,7 @@ describe('BEAT minting job (LIV-11)', () => {
     await claims(b.id, [wallet()])
     const [stale] = await db.insert(beatPayments).values({
       beatId: b.id, kind: 'topup', capFrom: 100, capTo: 200, method: 'card', amountCents: 200, status: 'pending',
-      createdAt: new Date(Date.now() - 10 * H),
+      createdAt: new Date(T0.getTime() - 10 * H), // stale by the tick's clock, not today's: the sweep runs at T0
     }).returning()
     await runBeatTick(T0)
     expect(sweepBeatPayments).toHaveBeenCalledWith(T0)
