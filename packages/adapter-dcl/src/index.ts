@@ -1,4 +1,4 @@
-import { Virvi, resolveApiUrl, analyticsUrlFor, handoffUrlFor, dashboardOriginFor, hudStatus, applyLibraryChange, placedMessage } from '@virvixr/core'
+import { Virvi, resolveApiUrl, analyticsUrlFor, handoffUrlFor, dashboardOriginFor, dashboardUrlFor, hudStatus, applyLibraryChange, placedMessage } from '@virvixr/core'
 
 /**
  * Decentraland's scene runtime provides only `console.log` and `console.error`, while bundled dependencies
@@ -56,6 +56,8 @@ import {
 } from './open-mic/host.js'
 import { locationKeyFor } from '@virvixr/shared'
 import { hudUpdateNotice } from './hud/update-notice.js'
+import { editingOffLine, hudPlan, passEnded, previewRefused, publishUrlFor, sceneIdSetup, type HudPlan } from './editing-off.js'
+import { createEditingFlow, type EditingFlow } from './editing-off-flow.js'
 import type { EditArea, OpenMicConsoleSnapshot, VirviInitConfig, VirviStorage } from '@virvixr/shared'
 
 // Setup-status re-checks while Decentraland's directory is unavailable (~2.5 min).
@@ -231,18 +233,970 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       openPlain,
     )
   }
+  const openPlain = (url: string): void => { void Promise.resolve(adapter.openUrl(url)).catch(() => {}) }
   const openAnalytics = (sceneId: string): void => {
     const apiUrl = resolveApiUrl(config ?? {})
     openDashboardPath(`/analytics/?scene=${encodeURIComponent(sceneId)}`, analyticsUrlFor(apiUrl, sceneId))
   }
 
-  // If sceneId is provided, do the full init in one shot
-  if (config?.sceneId) {
-    ensureRenderer()
+  // Shared by both paths: the scene's role, editing and HUD actions once connected (lookup path: a member of the
+  // setup here; sceneId path: a wallet the server says may edit this scene).
+  type SceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
+  const reconnect = async (sceneId: string) => {
     try {
-      // Before connecting: the room sends the running raffle & open mic on join; each connect re-reads my entry
+      renderer?.updateConnectionState('connecting', { sceneId })
+      await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
+      // A failed first connect never reached initHUD; do it now so the HUD isn't left dead after Retry
+      await ensureHUD()
+    } catch (err) {
+      renderer?.updateConnectionState('error', { error: String(err) })
+    }
+  }
+
+  // In-world transform tools: one edit mode per Virvi, only for members who can edit (HUD actions drive it)
+  let editMode: DclEditMode | null = null
+  // LIV-32: a tenant (an editor limited to an area) comes in as 'viewer' with the areas they may edit inside
+  let editAreas: EditArea[] | null = null
+  // Live library + missing-model subscriptions of the current connected handler (replaced on reinstall)
+  let offLibrary: (() => void)[] = []
+  let openMicTickInstalled = false
+  const ensureOpenMicTick = () => {
+    if (openMicTickInstalled) return
+    openMicTickInstalled = true
+    let elapsed = 0
+    adapter.registerSystem((dt: number) => {
+      elapsed += dt
+      if (elapsed >= 0.5) {
+        elapsed = 0
+        if (renderer?.openMicTabOpen()) renderer.tickOpenMic(Date.now())
+      }
+    })
+  }
+  // The scene room is up: false from a drop until a (re)connect finishes. Edits wait for it.
+  let roomUp = false
+  virvi.onStateChange((state) => {
+    if (state === 'connected') roomUp = true
+    else if (state === 'connecting' || state === 'error' || state === 'idle') roomUp = false
+  })
+  virvi.events.on('connection_lost', () => { roomUp = false })
+
+  // Scene actions once connected: 'retry' for everyone; roles management for host and co-hosts;
+  // placing media and showing / hiding / deleting elements for host, co-hosts and editors
+  // (the server enforces the same; the scene room's upsert/delete broadcast renders the result)
+  // `lookupRole` asks the server for this wallet's role again (null: keep the current one). `previewPass`: an approved
+  // local preview, whose pass opens only the Hyperfy HUD's routes: what those refuse is not offered (editing-off.ts).
+  type RoleAnswer = { role: SceneRole; editAreas: EditArea[] | null }
+  type ConnectedOptions = { lookupRole: (configuredSceneId: string, sceneId: string) => Promise<RoleAnswer | null>; previewPass?: boolean }
+  const installConnectedHandler = (configuredSceneId: string, role: SceneRole, opts: ConnectedOptions) => {
+    // A scene pass is only valid for the scene the server bound it to; prefer that over the configured id
+    const sceneId = virvi.binding?.sceneId ?? configuredSceneId
+    let currentRole: SceneRole = role
+    const previewPass = opts.previewPass === true
+    const managesRoles = () => (currentRole === 'host' || currentRole === 'cohost') && !previewPass
+    const edits = () => currentRole !== 'viewer' || (!!editAreas && editAreas.length > 0)
+    const ensureEditMode = () => {
+      if (edits() && !editMode) editMode = new DclEditMode(virvi, adapter)
+      if (editMode) {
+        const em = editMode
+        em.onChange = () => renderer?.setEditMode(em.state)
+      }
+    }
+    ensureEditMode()
+    let busy = false
+    let media: SceneLibraryItem[] = []
+    let layout: HUDLayoutItem[] = []
+    let presets: HUDPreset[] = []
+    // The next scheduled switch (LIV-86). Best effort: without it the presets still work.
+    const refreshNextSwitch = async () => {
+      // A preview pass is refused the schedules (and sees no presets section)
+      if (previewPass) return
+      const res = await virvi.httpClient.getPresetSchedules(sceneId).catch(() => null)
+      renderer?.setNextSwitch(nextSwitchFrom(res))
+    }
+    const refreshPresets = async () => {
+      const { scene } = await virvi.httpClient.getScene(sceneId)
+      const got = presetsFromScene(scene as any)
+      presets = got.list
+      renderer?.setPresets(presets, got.activeId)
+      renderer?.setPresetsError(null)
+      void refreshNextSwitch()
+    }
+
+    // Raffle tab (LIV-55): the running raffle, else the newest draft, with who checked in within the last minute
+    let hostRaffle: HUDRaffle | null = null
+    const toast = (message: string, type: 'info' | 'error') =>
+      renderer?.showNotification({ id: `virvi-raffle-${Date.now()}`, type, title: 'Raffle', message, timestamp: Date.now() })
+    const refreshRaffle = async () => {
+      try {
+        const r = pickHostRaffle((await virvi.raffleList()).raffles)
+        const running = r?.status === 'open' || r?.status === 'drawn'
+        const present = r && running ? presentNow((await virvi.raffleDetail(r.id)).entries, Date.now()) : 0
+        hostRaffle = r ? { id: r.id, name: r.name, status: r.status, entryCount: r.entryCount, presentNow: present } : null
+      } catch (err) {
+        toast(raffleHostError(err, { connected: connected() }), 'error')
+      }
+      renderer?.setRaffle(hostRaffle)
+    }
+
+    // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
+    ensureOpenMicTick()
+    let openMicSessions: OpenMicSessionSummary[] = []
+    let openMicConsole: OpenMicConsoleSnapshot | null = null
+    let selectedOpenMicSessionId: string | null = null
+    const openMicToast = (message: string, type: 'info' | 'error') =>
+      renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: 'Open Mic', message, timestamp: Date.now() })
+    const refreshOpenMic = async (preferredSessionId?: string) => {
+      try {
+        const { sessions } = await virvi.listOpenMic()
+        openMicSessions = (sessions ?? []).map((sess: any) => ({
+          id: String(sess.id),
+          title: String(sess.title ?? 'Open Mic'),
+          status: String(sess.status ?? 'scheduled'),
+          startsAt: String(sess.startsAt ?? ''),
+          endsAt: String(sess.endsAt ?? ''),
+          queuedCount: Number(sess.queuedCount ?? 0),
+          waitlistCount: Number(sess.waitlistCount ?? 0),
+        }))
+        const targetId =
+          (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ??
+          (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ??
+          pickActiveOpenMicSession(openMicSessions)?.id ??
+          null
+        selectedOpenMicSessionId = targetId
+        let offset = 0
+        if (targetId) {
+          openMicConsole = await virvi.getOpenMicConsole(targetId)
+          offset = serverClockOffset(openMicConsole.serverNow, Date.now())
+        } else {
+          openMicConsole = null
+        }
+        renderer?.setOpenMicError(null)
+        renderer?.setOpenMic(openMicSessions, openMicConsole, offset)
+      } catch (err) {
+        const msg = openMicHostError(err, { connected: connected() })
+        renderer?.setOpenMicError(msg)
+        renderer?.setOpenMic(openMicSessions, openMicConsole, 0)
+      }
+    }
+
+    const refresh = async () => {
+      try {
+        const data = await virvi.httpClient.getSceneRoles(sceneId)
+        renderer?.setRoles({ hostWallets: data.host.wallets, roles: data.roles })
+        renderer?.setRolesError(null)
+      } catch (err) {
+        renderer?.setRolesError(friendlyRoleError(err))
+      }
+    }
+
+    // Ask the server for this wallet's role here again (it may have changed since joining, e.g. promoted to
+    // editor, or across a reconnect). No answer keeps the current role (the server still refuses what it must).
+    const refreshRole = async () => {
+      const got = await opts.lookupRole(configuredSceneId, sceneId)
+      if (!got) return
+      const areas = got.editAreas
+      if (got.role === currentRole && JSON.stringify(areas) === JSON.stringify(editAreas)) return
+      currentRole = got.role
+      editAreas = areas
+      renderer?.setSceneRole(currentRole)
+      renderer?.setEditAreas(editAreas)
+      ensureEditMode()
+      if (managesRoles()) void refresh()
+    }
+
+    // A dropped room rejoins on its own (backoff); the role is fetched again once it's back
+    const reconnector = createReconnector({
+      connect: async () => {
+        await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
+        await ensureHUD()
+      },
+      onReconnected: async () => {
+        renderer?.setEditMessage(null)
+        await refreshRole()
+      },
+      onFailed: () => renderer?.updateConnectionState('error', { error: DISCONNECTED }),
+      schedule: (fn, ms) => {
+        const t = setTimeout(fn, ms)
+        return () => clearTimeout(t)
+      },
+    })
+    const onConnectionLost = () => {
+      renderer?.setEditMessage(DISCONNECTED, true)
+      reconnector.lost()
+    }
+    const connected = () => roomUp
+    const pushMedia = () => renderer?.setMedia(toHUDMedia(media, virvi.missingModelSrcs()))
+    const refreshMedia = async () => {
+      const { items } = await virvi.httpClient.getSceneLibrary(sceneId)
+      media = items
+      pushMedia()
+    }
+    // Uploads (from this computer, a phone, or another editor) arrive live; a model's sync state follows placing and redeploys
+    for (const off of offLibrary) off()
+    offLibrary = [
+      virvi.onLibraryChanged((change) => {
+        if (!edits()) return
+        media = applyLibraryChange(media, change)
+        pushMedia()
+      }),
+      virvi.onModelsMissing(() => { if (edits() && media.length) pushMedia() }),
+      // Presets made, renamed or deleted elsewhere, and the live one switching (dashboard, schedule, booking)
+      virvi.onPresetsChanged((change) => {
+        if (!edits()) return
+        presets = applyPresetsChange(presets, change)
+        renderer?.setPresets(presets)
+      }),
+      virvi.onActivePresetChanged((id) => {
+        renderer?.setActivePreset(id)
+        if (edits() && !presets.some((p) => p.id === id)) void refreshPresets().catch(() => {})
+        else if (edits()) void refreshNextSwitch()
+      }),
+      // Opens, closes and entry counts (debounced by the server) while the Raffle tab is open
+      virvi.onRaffleChanged(() => { if (edits() && renderer?.raffleTabOpen()) void refreshRaffle() }),
+      // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
+      virvi.onOpenMicChanged(() => { if (edits() && renderer?.openMicTabOpen()) void refreshOpenMic() }),
+      // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
+      virvi.onWidgetChange('*', () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
+      ((): () => void => { renderer?.setWidgets(widgetRows(virvi.listWidgets())); return () => {} })(),
+      () => virvi.events.off('connection_lost', onConnectionLost),
+      () => reconnector.stop(),
+    ]
+    virvi.events.on('connection_lost', onConnectionLost)
+    // Upload link: minted on the press, kept only while the Upload view is open
+    let uploadUrl: string | null = null
+    const mintUploadLink = async () => {
+      uploadUrl = null
+      renderer?.setUploadView({ open: true, loading: true, error: null, token: null })
+      try {
+        const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ['image', 'model'] })
+        uploadUrl = token.uploadUrl
+        renderer?.setUploadView({ loading: false, token })
+      } catch {
+        renderer?.setUploadView({ loading: false, error: "Couldn't make an upload link — try again" })
+      }
+    }
+    const activePreset = async () => {
+      const { scene } = await virvi.httpClient.getScene(sceneId)
+      return scene.presets?.find((p) => p.id === scene.activePresetId) ?? null
+    }
+    // Stream panel (LIV-53): the live preset's screens and the streams they can play
+    let streams: HUDStream[] = []
+    const refreshStreams = async () => {
+      // The scene library's images are the off image choices (LIV-54); without them the stream controls still work
+      // Community streams (LIV-163) too: without them the fallback lists just show nothing to add
+      const [preset, got, library, community] = await Promise.all([
+        activePreset(), virvi.httpClient.getSceneStreams(sceneId), virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] })),
+        virvi.httpClient.listCommunityStreams().catch(() => ({ streams: [] })),
+      ])
+      streams = got.streams
+      renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items), community.streams.map((c) => ({ id: c.id, name: c.name, live: c.live })))
+      return preset
+    }
+    const refreshLayout = async () => {
+      const preset = await activePreset()
+      layout = (preset?.elements ?? []).filter((el: any) => LAYOUT_TYPES.has(el.type)).map((el: any) => toLayoutItem(el))
+      renderer?.setLayout(layout)
+    }
+    let publishUrl: string | null = null // the Publish action's target, set when a model is placed
+    const place = async (assetId: string) => {
+      let asset = media.find((a) => a.id === assetId)
+      if (!asset) {
+        await refreshMedia()
+        asset = media.find((a) => a.id === assetId)
+      }
+      const kind = asset ? mediaKind(asset) : null
+      if (!asset || !kind) {
+        renderer?.setEditMessage('That file is no longer in the scene library', true)
+        return
+      }
+      if (asset.status !== 'ready') {
+        renderer?.setEditMessage("That file isn't ready yet", true)
+        return
+      }
+      const scene = (await virvi.httpClient.getScene(sceneId)).scene
+      if (!scene.activePresetId) {
+        renderer?.setEditMessage('This scene has no active preset — pick one on the dashboard', true)
+        return
+      }
+      const where = placementInFrontOfPlayer(kind)
+      const { element } = await virvi.httpClient.createElement(scene.activePresetId, {
+        type: kind,
+        name: asset.name,
+        enabled: true,
+        properties: kind === 'image' ? { textureSrc: asset.url } : { modelSrc: asset.url },
+      })
+      try {
+        await virvi.httpClient.createInstance(element.id, { ...where, enabled: true })
+      } catch (err) {
+        // Don't leave an element with no instance behind (best effort)
+        await virvi.httpClient.deleteElement(element.id).catch(() => {})
+        throw err
+      }
+      layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }]
+      renderer?.setLayout(layout)
+      if (kind === 'image') {
+        renderer?.setEditMessage(`Placed ${asset.name}`)
+        return
+      }
+      // What happens next depends on the scene's World destination; a failed lookup reads as "none"
+      // (a preview pass is refused the publish status: it reads as "none")
+      const destination = previewPass ? null : await virvi.httpClient.getDclPublishStatus(sceneId).then((r) => r.destination, () => null)
+      const next = placedMessage(asset.name, destination)
+      publishUrl = next.publish && destination ? destination.publishUrl : null
+      if (publishUrl) renderer?.setEditMessage(next.text, false, { label: 'Publish', action: 'open_publish' })
+      else renderer?.setEditMessage(next.text)
+    }
+
+    setSceneActionHandler(async (action: string, data?: any) => {
+      // A preview pass can't mint a hand-off code: Stats opens the plain dashboard link
+      if (action === 'open_analytics') return previewPass ? openPlain(analyticsUrlFor(resolveApiUrl(config ?? {}), sceneId)) : openAnalytics(sceneId)
+      // Not offered to a preview pass (their routes refuse it); ignored if one arrives anyway
+      if (previewPass && previewRefused(action)) return
+      if (action === 'open_publish') {
+        if (publishUrl) void Promise.resolve(adapter.openUrl(publishUrl)).catch(() => {})
+        return
+      }
+
+      if (action === 'retry') {
+        // A manual Retry replaces any pending automatic one; the role is fetched again once connected
+        reconnector.stop()
+        await reconnect(sceneId)
+        if (virvi.connectionState === 'connected') await refreshRole().catch(() => {})
+        return
+      }
+
+      if (action.startsWith('edit_')) {
+        if (!edits() || !editMode) return
+        if (action === 'edit_enter') editMode.enter()
+        if (action === 'edit_exit') editMode.exit() // dirty: shows the Save / Revert prompt instead
+        if (action === 'edit_mode' && ['move', 'rotate', 'resize'].includes(data?.mode)) editMode.setMode(data.mode)
+        // Answering the Done prompt completes, then leaves edit mode (DclEditMode.exitAfterPrompt)
+        if (action === 'edit_save') editMode.save()
+        if (action === 'edit_revert') editMode.revert()
+        if (action === 'edit_value' && ['x', 'y', 'z'].includes(data?.axis) && typeof data?.value === 'number') {
+          editMode.setValue(data.axis, data.value)
+        }
+        return
+      }
+
+      // Raffle tab (LIV-55): host, co-hosts and editors (events.run); the server refuses everyone else
+      if (action.startsWith('raffle_')) {
+        if (!edits()) return
+        if (action === 'raffle_refresh') return refreshRaffle()
+        const id = hostRaffle?.id
+        if (!id || busy) return
+        busy = true
+        renderer?.setRaffleBusy(true)
+        try {
+          if (action === 'raffle_open') { await virvi.raffleOpen(id); toast('Raffle open', 'info') }
+          if (action === 'raffle_snapshot') {
+            const { snapshot } = await virvi.raffleSnapshot(id)
+            const n = Array.isArray(snapshot?.entryIds) ? snapshot.entryIds.length : 0
+            toast(`Snapshot taken: ${n} ${n === 1 ? 'entrant qualifies' : 'entrants qualify'}`, 'info')
+          }
+          if (action === 'raffle_draw') { await virvi.raffleDraw(id); toast('Spinning the wheel', 'info') }
+          if (action === 'raffle_close') { await virvi.raffleClose(id); toast('Raffle closed', 'info') }
+        } catch (err) {
+          toast(raffleHostError(err, { connected: connected() }), 'error')
+        } finally {
+          busy = false
+          renderer?.setRaffleBusy(false)
+        }
+        await refreshRaffle()
+        return
+      }
+
+      // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
+      if (action.startsWith('open_mic_')) {
+        if (!edits()) return
+        if (action === 'open_mic_refresh') return refreshOpenMic(str(data?.sessionId))
+        if (action === 'open_mic_select_session') {
+          const nextId = str(data?.sessionId)
+          if (nextId) await refreshOpenMic(nextId)
+          return
+        }
+        if (action === 'open_mic_open_web') {
+          const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`
+          if (previewPass) openPlain(`${publicBaseUrl}${next}`)
+          else openDashboardPath(next, `${publicBaseUrl}${next}`)
+          return
+        }
+        if (busy) return
+        busy = true
+        renderer?.setOpenMicBusy(true)
+        renderer?.setOpenMicError(null)
+        let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? undefined
+        try {
+          if (action === 'open_mic_quick_create') {
+            const title = (str(data?.title) ?? 'Open Mic Night').trim().slice(0, 80) || 'Open Mic Night'
+            const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10))
+            const created = await virvi.createOpenMicSeries({
+              title,
+              frequency: 'once',
+              startsAt: new Date().toISOString(),
+              durationMinutes: 120,
+              maxSetMinutes,
+              minSetMinutes: Math.min(5, maxSetMinutes),
+              defaultSetMinutes: Math.min(10, maxSetMinutes),
+              signupClosesAtStart: false,
+              requireApproval: false,
+              occurrenceCount: 1,
+            })
+            const firstId = created.sessions?.[0]?.id
+            if (firstId) {
+              await virvi.setOpenMicSessionStatus(firstId, 'soundcheck').catch(() => {})
+              refreshTarget = firstId
+            }
+            openMicToast(`Started "${title}"`, 'info')
+          } else {
+            const sid = str(data?.sessionId) ?? selectedOpenMicSessionId
+            if (!sid) return
+            if (action === 'open_mic_session_status') {
+              const status = str(data?.status) as 'scheduled' | 'soundcheck' | 'live' | 'ended' | 'cancelled'
+              if (status) {
+                await virvi.setOpenMicSessionStatus(sid, status)
+                openMicToast(`Open Mic -> ${status}`, 'info')
+              }
+            } else if (action === 'open_mic_soundcheck') {
+              const slotId = str(data?.slotId)
+              if (slotId) await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed })
+            } else if (action === 'open_mic_go_live') {
+              const slotId = str(data?.slotId)
+              if (slotId) {
+                await virvi.openMicGoLive(sid, slotId)
+                openMicToast('Performer cut live on stage', 'info')
+              }
+            } else if (action === 'open_mic_slot_status') {
+              const slotId = str(data?.slotId)
+              const status = str(data?.status)
+              if (slotId && status) await virvi.openMicSlotStatus(sid, slotId, { status })
+            } else if (action === 'open_mic_reorder') {
+              const slotId = str(data?.slotId)
+              const delta = data?.delta === -1 ? -1 : 1
+              if (slotId && openMicConsole) {
+                const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta)
+                if (ordered) await virvi.openMicReorder(sid, ordered)
+              }
+            } else if (action === 'open_mic_timer') {
+              const timerAction = str(data?.action)
+              if (timerAction === 'extend_2m') await virvi.openMicTimer(sid, 'extend', 2)
+              else if (timerAction === 'extend_5m') await virvi.openMicTimer(sid, 'extend', 5)
+              else if (timerAction === 'pause') await virvi.openMicTimer(sid, 'pause')
+              else if (timerAction === 'resume') await virvi.openMicTimer(sid, 'resume')
+              else if (timerAction === 'end_now') await virvi.openMicTimer(sid, 'end_set')
+            } else if (action === 'open_mic_cue') {
+              const cueCode = str(data?.cueCode)
+              if (cueCode) {
+                await virvi.openMicSendMessage(sid, { kind: 'cue', cueCode, slotId: str(data?.slotId) ?? null })
+                openMicToast('Cue sent', 'info')
+              }
+            } else if (action === 'open_mic_chat') {
+              const body = (str(data?.body) ?? '').trim()
+              if (body) {
+                await virvi.openMicSendMessage(sid, { kind: 'chat', body, slotId: str(data?.slotId) ?? null })
+                renderer?.clearOpenMicChatDraft()
+              }
+            }
+          }
+        } catch (err) {
+          const msg = openMicHostError(err, { connected: connected() })
+          renderer?.setOpenMicError(msg)
+          openMicToast(msg, 'error')
+        } finally {
+          busy = false
+          renderer?.setOpenMicBusy(false)
+        }
+        await refreshOpenMic(refreshTarget)
+        return
+      }
+
+      if (action.startsWith('roles_')) {
+        if (!managesRoles() || busy) return
+        busy = true
+        try {
+          if (action === 'roles_refresh') await refresh()
+          if (action === 'roles_add') {
+            await virvi.httpClient.addSceneRole(sceneId, data.wallet, data.role)
+            renderer?.clearRoleDraft()
+            await refresh()
+          }
+          if (action === 'roles_remove') { await virvi.httpClient.removeSceneRole(sceneId, data.wallet); await refresh() }
+          if (action === 'roles_transfer' && currentRole === 'host') {
+            await virvi.httpClient.transferHost(sceneId, data.wallet)
+            currentRole = 'cohost'
+            renderer?.setSceneRole('cohost')
+            await refresh()
+          }
+        } catch (err) {
+          renderer?.setRolesError(friendlyRoleError(err))
+        } finally {
+          busy = false
+        }
+        return
+      }
+
+      if (action.startsWith('media_upload_')) {
+        if (!edits()) return
+        if (action === 'media_upload_open' || action === 'media_upload_new') return mintUploadLink()
+        if (action === 'media_upload_back') {
+          uploadUrl = null
+          return renderer?.setUploadView({ open: false, loading: false, error: null, token: null })
+        }
+        if (action === 'media_upload_computer' && uploadUrl) {
+          void Promise.resolve(adapter.openUrl(uploadUrl)).catch(() => {})
+        }
+        return
+      }
+
+      if (action === 'media_rename') {
+        if (!edits() || busy) return
+        busy = true
+        try {
+          const { item } = await virvi.httpClient.renameSceneLibraryItem(sceneId, String(data?.assetId), String(data?.name ?? ''))
+          media = applyLibraryChange(media, { action: 'upsert', item })
+          pushMedia()
+          renderer?.setRenaming(null)
+        } catch (err) {
+          renderer?.setEditMessage(friendlyRenameError(err, { connected: connected() }), true)
+        } finally {
+          busy = false
+        }
+        return
+      }
+
+      if (action === 'media_dismiss') {
+        if (!edits()) return
+        try {
+          await virvi.httpClient.removeFromSceneLibrary(sceneId, String(data?.assetId))
+          media = media.filter((a) => a.id !== String(data?.assetId))
+          pushMedia()
+        } catch (err) {
+          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
+        }
+        return
+      }
+
+      // Presets (LIV-84): host, co-hosts and editors; the server refuses everyone else (and booking crew)
+      if (action.startsWith('presets_')) {
+        if (!edits()) return
+        if (action === 'presets_refresh') {
+          try { await refreshPresets() } catch (err) { renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() })) }
+          return
+        }
+        if (busy) return
+        busy = true
+        renderer?.setPresetBusy(true)
+        try {
+          if (action === 'presets_activate') {
+            const { activePresetId } = await virvi.httpClient.activatePreset(String(data?.presetId))
+            renderer?.setActivePreset(activePresetId)
+          }
+          if (action === 'presets_create') {
+            const { preset } = await virvi.httpClient.createPreset(sceneId, String(data?.name ?? ''), data?.copyOf ? String(data.copyOf) : undefined)
+            presets = applyPresetsChange(presets, { action: 'upsert', preset })
+            renderer?.setPresets(presets)
+          }
+          if (action === 'presets_skip' || action === 'presets_unskip') {
+            const scheduleId = String(data?.scheduleId)
+            const at = String(data?.at)
+            if (action === 'presets_skip') await virvi.httpClient.skipPresetScheduleRun(scheduleId, at)
+            else await virvi.httpClient.unskipPresetScheduleRun(scheduleId, at)
+            renderer?.setSkipped(action === 'presets_skip' ? { scheduleId, at } : null)
+            await refreshNextSwitch()
+          }
+          if (action === 'presets_rename') {
+            const { preset } = await virvi.httpClient.renamePreset(String(data?.presetId), String(data?.name ?? ''))
+            presets = applyPresetsChange(presets, { action: 'upsert', preset })
+            renderer?.setPresets(presets)
+          }
+          renderer?.presetDone()
+        } catch (err) {
+          renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }))
+        } finally {
+          busy = false
+          renderer?.setPresetBusy(false)
+        }
+        return
+      }
+
+      // Showings on a Schedule-mode screen (LIV-87): the list, and End now / Play now / Delay for the crew
+      if (action === 'showings_open' || action === 'showings_control') {
+        if (!edits()) return
+        if (action === 'showings_open') {
+          const elementId = String(data?.elementId)
+          renderer?.setShowings(elementId, null)
+          try {
+            renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId)))
+          } catch (err) {
+            renderer?.setShowings(elementId, [])
+            renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true)
+          }
+          return
+        }
+        if (busy) return
+        busy = true
+        renderer?.setStreamBusy(true)
+        const control = String(data?.control) as ShowControl
+        try {
+          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
+          if (blocked) return renderer?.setShowingsNote(blocked, true)
+          await virvi.httpClient.controlShowing(String(data?.showingId), control, control === 'delay' ? DELAY_STEP_MINUTES : undefined)
+          renderer?.setShowingsNote(showControlNote(control, String(data?.title ?? '')))
+        } catch (err) {
+          renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true)
+        } finally {
+          busy = false
+          renderer?.setStreamBusy(false)
+        }
+        // Show the new times; the screen itself picks the change up from the scene room
+        const elementId = renderer?.showingsOpenFor()
+        if (elementId) {
+          try { renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId))) } catch { /* keep the list */ }
+        }
+        return
+      }
+
+      // Stream panel (LIV-53): host, co-hosts and editors; the server refuses everyone else
+      // Widgets panel (LIV-158): host, co-hosts and editors set a widget's value; the server refuses everyone else
+      if (action === 'widget_set') {
+        if (!edits() || busy) return
+        busy = true
+        renderer?.setWidgetBusy(true)
+        const elementId = String(data?.elementId)
+        try {
+          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
+          if (blocked) return renderer?.setWidgetsError(blocked)
+          const preset = await activePreset()
+          const element = preset?.elements?.find((el: any) => el.id === elementId)
+          if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
+          await virvi.httpClient.updateElement(elementId, { properties: withWidgetValue(element.properties, data?.value) })
+          renderer?.widgetSaved(elementId)
+        } catch (err) {
+          renderer?.setWidgetsError(friendlyEditError(err, { connected: connected() }))
+        } finally {
+          busy = false
+          renderer?.setWidgetBusy(false)
+        }
+        return
+      }
+
+      if (action.startsWith('dcl_stream_')) {
+        if (!edits()) return
+        const getRealmBaseUrl = async (): Promise<string | undefined> => {
+          try {
+            const { getRealm } = await import('~system/Runtime' as any)
+            const info = (await getRealm({}))?.realmInfo
+            return info?.baseUrl
+          } catch {
+            return undefined
+          }
+        }
+        const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl)
+        if (action === 'dcl_stream_copy') {
+          const kind = str(data?.kind)
+          const access = renderer?.getDclStreamAccess()
+          const cast = renderer?.getDclStreamCast()
+          const value =
+            kind === 'url' ? access?.streamingUrl :
+            kind === 'key' ? access?.streamingKey :
+            kind === 'cast_stream' ? cast?.streamLink :
+            kind === 'cast_watcher' ? cast?.watcherLink : ''
+          if (!value) return
+          const copied = await adapter.copyToClipboard(value)
+          const label =
+            kind === 'url' ? 'RTMP server URL' :
+            kind === 'key' ? 'Stream key' :
+            kind === 'cast_stream' ? 'Speaker Cast link' : 'Viewer Cast link'
+          renderer?.setDclStreamNotice(
+            copied ? `${label} copied to clipboard.` : 'Clipboard unavailable here — tap Show to read.',
+            !copied,
+          )
+          return
+        }
+        renderer?.setDclStreamBusy(true)
+        renderer?.setDclStreamNotice(null)
+        try {
+          if (action === 'dcl_stream_open') {
+            const current = await dclStream.getAccess()
+            renderer?.setDclStreamAccess(current)
+            if (current) virvi.sendToRoom('dcl_stream_key', { createdAt: current.createdAt, endsAt: current.endsAt })
+          }
+          if (action === 'dcl_stream_generate') {
+            const next = await dclStream.generateAccess()
+            renderer?.setDclStreamAccess(next)
+            virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
+            renderer?.setDclStreamNotice('Stream key ready. Copy URL + key into OBS.')
+          }
+          if (action === 'dcl_stream_reset') {
+            const next = await dclStream.resetAccess()
+            renderer?.setDclStreamAccess(next)
+            virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
+            renderer?.setDclStreamNotice('Stream key reset. Update your key in OBS.')
+          }
+          if (action === 'dcl_stream_revoke') {
+            await dclStream.revokeAccess()
+            renderer?.setDclStreamAccess(null)
+            renderer?.setDclStreamNotice('Stream key revoked.')
+          }
+          if (action === 'dcl_stream_cast') {
+            const links = await dclStream.getCastLinks()
+            renderer?.setDclStreamCast(links)
+            renderer?.setDclStreamNotice('Browser Cast links ready.')
+          }
+        } catch (err) {
+          renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true)
+        } finally {
+          renderer?.setDclStreamBusy(false)
+        }
+        return
+      }
+
+      if (action.startsWith('streams_')) {
+        if (!edits()) return
+        if (action === 'streams_refresh') {
+          try { await refreshStreams() } catch (err) { renderer?.setStreamsError(friendlyEditError(err, { connected: connected() })) }
+          return
+        }
+        if (busy) return
+        busy = true
+        renderer?.setStreamBusy(true)
+        try {
+          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
+          if (blocked) return renderer?.setStreamsError(blocked)
+          const elementId = String(data?.elementId)
+          if (action === 'streams_choose') {
+            const src = sourceForChoice(String(data?.streamId), streams)
+            const preset = await activePreset()
+            const element = preset?.elements?.find((el: any) => el.id === elementId)
+            if (!src || !element) throw new Error('HTTP 404: {"error":"Not found"}')
+            await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, src) })
+            renderer?.streamChosen()
+          }
+          if (action === 'streams_off_image') {
+            const url = typeof data?.url === 'string' ? data.url : ''
+            const preset = await activePreset()
+            const element = preset?.elements?.find((el: any) => el.id === elementId)
+            if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
+            await virvi.httpClient.updateElement(elementId, { properties: withOffImage(element.properties, url) })
+            renderer?.streamChosen()
+          }
+          if (action === 'streams_fallbacks') {
+            const preset = await activePreset()
+            const element = preset?.elements?.find((el: any) => el.id === elementId)
+            if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
+            const current = Array.isArray(element.properties?.fallbackStreams) ? element.properties.fallbackStreams.filter((x: unknown): x is string => typeof x === 'string') : []
+            const op = { add: str(data?.add), remove: str(data?.remove), up: str(data?.up), down: str(data?.down) }
+            await virvi.httpClient.updateElement(elementId, { properties: withFallbacks(element.properties, editFallbacks(current, op)) })
+          }
+          if (action === 'streams_live') await virvi.httpClient.setElementLive(elementId, data?.enabled === true)
+          await refreshStreams()
+        } catch (err) {
+          renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }))
+        } finally {
+          busy = false
+          renderer?.setStreamBusy(false)
+        }
+        return
+      }
+
+      // Read-only lists: everyone sees the layout; the scene's library (Scene Library panel) is only fetched for editors.
+      // Refreshes don't take the busy lock, so opening a panel mid-edit still loads it.
+      if (action === 'layout_refresh' || action === 'media_refresh') {
+        if (action === 'media_refresh' && !edits()) return
+        try {
+          if (action === 'layout_refresh') await refreshLayout()
+          else await refreshMedia()
+        } catch (err) {
+          renderer?.setLoadFailed(action === 'layout_refresh' ? 'layout' : 'media')
+          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
+        }
+        return
+      }
+
+      if (action !== 'media_place' && action !== 'layout_toggle' && action !== 'layout_delete' && action !== 'layout_clear' && action !== 'layout_click' && action !== 'layout_frame') return
+      if (busy) return
+      busy = true
+      try {
+        // Disconnected, or a role that still says viewer after fetching it again (never a server answer)
+        const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
+        if (blocked) {
+          renderer?.setEditMessage(blocked, true)
+          return
+        }
+        renderer?.setEditMessage(null)
+        if (action === 'media_place') await place(String(data?.assetId))
+        if (action === 'layout_toggle') {
+          const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled })
+          layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
+          renderer?.setLayout(layout)
+        }
+        if (action === 'layout_delete') {
+          const id = String(data?.elementId)
+          await virvi.httpClient.deleteElement(id)
+          layout = layout.filter((el) => el.id !== id)
+          renderer?.setLayout(layout)
+        }
+        if (action === 'layout_click') {
+          // The item's click action (LIV-126); the server checks it and says why it refuses one
+          try {
+            const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { clickEvent: data?.clickEvent ?? null })
+            layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
+            renderer?.setLayout(layout)
+            renderer?.clickSaved()
+            renderer?.setEditMessage('Click action saved')
+          } catch (err) {
+            renderer?.clickSaved(showControlError(err, { connected: connected() }))
+          }
+        }
+        if (action === 'layout_frame') {
+          // The item's frame (LIV-129): properties are replaced whole, so the frame goes in with the live ones
+          try {
+            const elementId = String(data?.elementId)
+            const preset = await activePreset()
+            const current = preset?.elements?.find((el: any) => el.id === elementId)
+            if (!current) throw new Error('HTTP 404: {"error":"Not found"}')
+            const { element } = await virvi.httpClient.updateElement(elementId, { properties: withFrame(current.properties, data?.frame ?? null) })
+            layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
+            renderer?.setLayout(layout)
+            renderer?.frameSaved()
+            renderer?.setEditMessage('Frame saved')
+          } catch (err) {
+            renderer?.frameSaved(showControlError(err, { connected: connected() }))
+          }
+        }
+        if (action === 'layout_clear') {
+          // Every copy of one element goes; the element stays (the dashboard's Delete all, LIV-12)
+          const id = String(data?.elementId)
+          const { deleted } = await virvi.httpClient.deleteElementInstances(id)
+          const name = layout.find((el) => el.id === id)?.name ?? ''
+          layout = withCopies(layout, id, 0)
+          renderer?.setLayout(layout)
+          renderer?.setEditMessage(clearedMessage(name, deleted))
+        }
+      } catch (err) {
+        renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
+      } finally {
+        busy = false
+      }
+    })
+    if (managesRoles()) void refresh()
+  }
+
+  // The sceneId path's full HUD or "Editing is off" panel (editing-off-flow.ts decides; these are its effects)
+  const startEditingPlan = (configuredSceneId: string, first: HudPlan): EditingFlow => {
+    const currentPlan = () => hudPlan(virvi.editingStatus, virvi.binding?.sceneId === configuredSceneId)
+    // A sign-in that unbinds the scene leaves its room (core): rejoin it for the content, as a visitor
+    const signInAgain = async () => {
+      await virvi.signInAgain()
+      if (!virvi.binding?.sceneId && virvi.connectionState === 'authenticated') {
+        await virvi.connectToScene(configuredSceneId, { source: 'scene', hud: !!renderer })
+          .catch((err) => { renderer?.updateConnectionState('error', { error: String(err) }) })
+      }
+    }
+    const teardownConnected = () => {
+      for (const off of offLibrary) off()
+      offLibrary = []
+      if (editMode?.active) {
+        editMode.revert()
+        editMode.exit()
+      }
+    }
+    // The connected handler's role re-check: a fresh sign-in; editing no longer on re-plans (and answers no role)
+    const roleFromSignIn = async (): Promise<RoleAnswer | null> => {
+      try {
+        await signInAgain()
+      } catch {
+        return null
+      }
+      const plan = currentPlan()
+      const e = virvi.editingStatus
+      if (plan.hud !== 'full' || e?.state !== 'on') {
+        flow.apply(plan)
+        return null
+      }
+      return { role: e.role, editAreas: (e.editAreas as EditArea[] | null) ?? null }
+    }
+    const flow = createEditingFlow({
+      plan: currentPlan,
+      signInAgain,
+      requestApproval: () => virvi.httpClient.requestPreviewApproval(configuredSceneId, adapter),
+      openUrl: openPlain,
+      publishUrl: publishUrlFor(dashboardUrlFor(resolveApiUrl(config ?? {})), configuredSceneId),
+      showFull: (plan) => {
+        const e = virvi.editingStatus
+        if (e?.state !== 'on') return
+        editAreas = (e.editAreas as EditArea[] | null) ?? null
+        renderer?.retire(false)
+        renderer?.setEditingOff(null)
+        renderer?.setRolesHidden(plan.hideRoles)
+        renderer?.setSceneRole(e.role)
+        renderer?.setEditAreas(editAreas)
+        if (renderer) installConnectedHandler(configuredSceneId, e.role, { lookupRole: roleFromSignIn, previewPass: plan.hideRoles })
+      },
+      showPanel: (panel) => {
+        teardownConnected()
+        renderer?.retire(false)
+        renderer?.setRolesHidden(false)
+        renderer?.setEditingOff(panel)
+        setSceneActionHandler((action: string) => {
+          if (action === 'open_analytics') return openAnalytics(configuredSceneId)
+          if (action === 'retry') return void reconnect(configuredSceneId)
+          void flow.onAction(action)
+        })
+      },
+      showNone: () => {
+        teardownConnected()
+        renderer?.setEditingOff(null)
+        renderer?.retire(true)
+        setSceneActionHandler(() => {})
+      },
+      warn: (panel) => {
+        console.log(editingOffLine(panel))
+        renderer?.showNotification({ id: `virvi-editing-off-${Date.now()}`, type: 'warning', title: panel.heading, message: panel.body, timestamp: Date.now() })
+      },
+      notify: (message) => {
+        renderer?.showNotification({ id: `virvi-preview-${Date.now()}`, type: 'error', title: 'Allow editing', message, timestamp: Date.now() })
+      },
+      schedule: (fn, ms) => {
+        const t = setTimeout(fn, ms)
+        return () => clearTimeout(t)
+      },
+      now: () => Date.now(),
+    })
+    // An approval that ends (revoked, expired, approver lost access) fails the pass's re-sign, on a 401
+    // `preview_approval_ended` retry or a timed renewal: sign in again once and re-plan (lands on the panel)
+    const http = virvi.httpClient
+    const renew = http.reauthenticate
+    if (renew) {
+      http.reauthenticate = async () => {
+        try {
+          await renew()
+        } catch (err) {
+          if (passEnded(err)) flow.passEnded()
+          throw err
+        }
+      }
+    }
+    flow.apply(first)
+    return flow
+  }
+
+  // If sceneId is provided: sign in, then show what the server says about editing this scene here (editing-off.ts).
+  // An older server says nothing: today's behaviour ('legacy'). A wallet with no role at a deployed place gets no HUD.
+  if (config?.sceneId) {
+    const configuredSceneId = config.sceneId
+    let planned = false
+    try {
       const platformUser = await adapter.getPlatformUser()
       const isGuest = platformUser.isGuest
+      await virvi.authenticate({ env: 'prod', ...config })
+      const plan = hudPlan(virvi.editingStatus, virvi.binding?.sceneId === configuredSceneId)
+      const setup = sceneIdSetup(plan.hud)
+      planned = true
+      if (setup.createHud) ensureRenderer()
+      // Installed before connecting so the error screen's Retry works even if this first connect fails
+      const flow = setup.handler === 'connected' || setup.handler === 'off-panel' ? startEditingPlan(configuredSceneId, plan) : null
+      // Before connecting: the room sends the running raffle & open mic on join; each connect re-reads my entry
       startSceneRaffles(virvi, adapter, { guest: isGuest, hud: renderer })
       startSceneBoardgames(virvi)
       startSceneOpenMic(virvi, adapter, {
@@ -255,23 +1209,25 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       // The BEAT and giveaway cards read the scene's BEAT and giveaway on every connect
       startSceneBeats(virvi, adapter, { guest: isGuest, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
       startSceneGiveaways(virvi, adapter, { guest: isGuest, wallet: platformUser.walletAddress, hud: renderer, openUrl: (url) => adapter.openUrl(url) })
-      startDclStreamWatch(virvi, adapter, { isStaff: () => false })
+      startDclStreamWatch(virvi, adapter, { isStaff: () => flow?.current === 'full' && virvi.editingStatus?.state === 'on' && virvi.editingStatus.role !== 'viewer' })
       startSceneNotices(virvi, renderer)
-      await virvi.init({ env: 'prod', ...config })
+      await virvi.connectToScene(configuredSceneId, setup.connectAsHud ? { source: 'scene', hud: !!renderer } : undefined)
 
       if (renderer) {
-        renderer.setCurrentScene(config.sceneId, 'Scene')
+        renderer.setCurrentScene(configuredSceneId, 'Scene')
         await ensureHUD()
-        // Only the Stats tab is wired on this path; other actions (roles, media, retry) were never available here
-        setSceneActionHandler((action: string) => {
-          if (action === 'open_analytics') openAnalytics(config.sceneId!)
-        })
+        if (setup.handler === 'stats-only') {
+          // Only the Stats tab is wired on this path; other actions (roles, media, retry) were never available here
+          setSceneActionHandler((action: string) => {
+            if (action === 'open_analytics') openAnalytics(configuredSceneId)
+          })
+        }
       }
 
-      console.log('[Virvi] Connected to scene:', config.sceneId)
+      console.log('[Virvi] Connected to scene:', configuredSceneId)
       // Edit rights come from the setup at this location, not from config.sceneId: say so instead of failing silently.
-      if (virvi.binding?.sceneId !== config.sceneId) {
-        console.log(`[Virvi] Scene ${config.sceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`)
+      if (plan.hud === 'legacy' && virvi.binding?.sceneId !== configuredSceneId) {
+        console.log(`[Virvi] Scene ${configuredSceneId} is not set up at this location, so it shows content only. Set up Virvi at this location to edit it in-world.`)
         renderer?.showNotification({
           id: `virvi-binding-${Date.now()}`,
           type: 'warning',
@@ -282,6 +1238,8 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       }
       return virvi
     } catch (err) {
+      // Failed before the server said who this is: show the error, as before
+      if (!planned) ensureRenderer()
       if (renderer) {
         renderer.updateConnectionState('error', { error: String(err) })
       }
@@ -293,7 +1251,6 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
   // Visitors, role-less wallets and wallets that can't set up here never get any Virvi UI.
   // createVirvi never blocks the creator's scene code: it resolves right after the first status probe,
   // and connecting, setup and directory retries all continue in the background.
-  type SceneRole = 'host' | 'cohost' | 'editor' | 'viewer'
   try {
     const sceneRef = await getAnalyticsSceneRef()
     const user = await adapter.getPlatformUser()
@@ -339,833 +1296,11 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       return virvi
     }
 
-    const reconnect = async (sceneId: string) => {
-      try {
-        renderer?.updateConnectionState('connecting', { sceneId })
-        await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
-        // A failed first connect never reached initHUD; do it now so the HUD isn't left dead after Retry
-        await ensureHUD()
-      } catch (err) {
-        renderer?.updateConnectionState('error', { error: String(err) })
-      }
-    }
-
-    // In-world transform tools: one edit mode per Virvi, only for members who can edit (HUD actions drive it)
-    let editMode: DclEditMode | null = null
-    // LIV-32: a tenant (an editor limited to an area) comes in as 'viewer' with the areas they may edit inside
-    let editAreas: EditArea[] | null = null
-    // Live library + missing-model subscriptions of the current connected handler (replaced on reinstall)
-    let offLibrary: (() => void)[] = []
-    let openMicTickInstalled = false
-    const ensureOpenMicTick = () => {
-      if (openMicTickInstalled) return
-      openMicTickInstalled = true
-      let elapsed = 0
-      adapter.registerSystem((dt: number) => {
-        elapsed += dt
-        if (elapsed >= 0.5) {
-          elapsed = 0
-          if (renderer?.openMicTabOpen()) renderer.tickOpenMic(Date.now())
-        }
-      })
-    }
-    // The scene room is up: false from a drop until a (re)connect finishes. Edits wait for it.
-    let roomUp = false
-    virvi.onStateChange((state) => {
-      if (state === 'connected') roomUp = true
-      else if (state === 'connecting' || state === 'error' || state === 'idle') roomUp = false
-    })
-    virvi.events.on('connection_lost', () => { roomUp = false })
-
-    // Scene actions once connected: 'retry' for everyone; roles management for host and co-hosts;
-    // placing media and showing / hiding / deleting elements for host, co-hosts and editors
-    // (the server enforces the same; the scene room's upsert/delete broadcast renders the result)
-    const installConnectedHandler = (configuredSceneId: string, role: SceneRole) => {
-      // A scene pass is only valid for the scene the server bound it to; prefer that over the configured id
-      const sceneId = virvi.binding?.sceneId ?? configuredSceneId
-      let currentRole: SceneRole = role
-      const managesRoles = () => currentRole === 'host' || currentRole === 'cohost'
-      const edits = () => currentRole !== 'viewer' || (!!editAreas && editAreas.length > 0)
-      const ensureEditMode = () => {
-        if (edits() && !editMode) editMode = new DclEditMode(virvi, adapter)
-        if (editMode) {
-          const em = editMode
-          em.onChange = () => renderer?.setEditMode(em.state)
-        }
-      }
-      ensureEditMode()
-      let busy = false
-      let media: SceneLibraryItem[] = []
-      let layout: HUDLayoutItem[] = []
-      let presets: HUDPreset[] = []
-      // The next scheduled switch (LIV-86). Best effort: without it the presets still work.
-      const refreshNextSwitch = async () => {
-        const res = await virvi.httpClient.getPresetSchedules(sceneId).catch(() => null)
-        renderer?.setNextSwitch(nextSwitchFrom(res))
-      }
-      const refreshPresets = async () => {
-        const { scene } = await virvi.httpClient.getScene(sceneId)
-        const got = presetsFromScene(scene as any)
-        presets = got.list
-        renderer?.setPresets(presets, got.activeId)
-        renderer?.setPresetsError(null)
-        void refreshNextSwitch()
-      }
-
-      // Raffle tab (LIV-55): the running raffle, else the newest draft, with who checked in within the last minute
-      let hostRaffle: HUDRaffle | null = null
-      const toast = (message: string, type: 'info' | 'error') =>
-        renderer?.showNotification({ id: `virvi-raffle-${Date.now()}`, type, title: 'Raffle', message, timestamp: Date.now() })
-      const refreshRaffle = async () => {
-        try {
-          const r = pickHostRaffle((await virvi.raffleList()).raffles)
-          const running = r?.status === 'open' || r?.status === 'drawn'
-          const present = r && running ? presentNow((await virvi.raffleDetail(r.id)).entries, Date.now()) : 0
-          hostRaffle = r ? { id: r.id, name: r.name, status: r.status, entryCount: r.entryCount, presentNow: present } : null
-        } catch (err) {
-          toast(raffleHostError(err, { connected: connected() }), 'error')
-        }
-        renderer?.setRaffle(hostRaffle)
-      }
-
-      // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
-      ensureOpenMicTick()
-      let openMicSessions: OpenMicSessionSummary[] = []
-      let openMicConsole: OpenMicConsoleSnapshot | null = null
-      let selectedOpenMicSessionId: string | null = null
-      const openMicToast = (message: string, type: 'info' | 'error') =>
-        renderer?.showNotification({ id: `virvi-openmic-${Date.now()}`, type, title: 'Open Mic', message, timestamp: Date.now() })
-      const refreshOpenMic = async (preferredSessionId?: string) => {
-        try {
-          const { sessions } = await virvi.listOpenMic()
-          openMicSessions = (sessions ?? []).map((sess: any) => ({
-            id: String(sess.id),
-            title: String(sess.title ?? 'Open Mic'),
-            status: String(sess.status ?? 'scheduled'),
-            startsAt: String(sess.startsAt ?? ''),
-            endsAt: String(sess.endsAt ?? ''),
-            queuedCount: Number(sess.queuedCount ?? 0),
-            waitlistCount: Number(sess.waitlistCount ?? 0),
-          }))
-          const targetId =
-            (preferredSessionId && openMicSessions.some((s) => s.id === preferredSessionId) ? preferredSessionId : null) ??
-            (selectedOpenMicSessionId && openMicSessions.some((s) => s.id === selectedOpenMicSessionId) ? selectedOpenMicSessionId : null) ??
-            pickActiveOpenMicSession(openMicSessions)?.id ??
-            null
-          selectedOpenMicSessionId = targetId
-          let offset = 0
-          if (targetId) {
-            openMicConsole = await virvi.getOpenMicConsole(targetId)
-            offset = serverClockOffset(openMicConsole.serverNow, Date.now())
-          } else {
-            openMicConsole = null
-          }
-          renderer?.setOpenMicError(null)
-          renderer?.setOpenMic(openMicSessions, openMicConsole, offset)
-        } catch (err) {
-          const msg = openMicHostError(err, { connected: connected() })
-          renderer?.setOpenMicError(msg)
-          renderer?.setOpenMic(openMicSessions, openMicConsole, 0)
-        }
-      }
-
-      const refresh = async () => {
-        try {
-          const data = await virvi.httpClient.getSceneRoles(sceneId)
-          renderer?.setRoles({ hostWallets: data.host.wallets, roles: data.roles })
-          renderer?.setRolesError(null)
-        } catch (err) {
-          renderer?.setRolesError(friendlyRoleError(err))
-        }
-      }
-
-      // Ask the server for this wallet's role here again (it may have changed since joining, e.g. promoted to
-      // editor, or across a reconnect). Only a member answer for this scene counts: getSetupStatus reads any
-      // failure as "none", so anything else keeps the current role (the server still refuses what it must).
-      const refreshRole = async () => {
-        const status = await probe.getSetupStatus(sceneRef, adapter)
-        if (status.state !== 'member' || (status.sceneId !== configuredSceneId && status.sceneId !== sceneId)) return
-        const areas = status.editAreas ?? null
-        if (status.role === currentRole && JSON.stringify(areas) === JSON.stringify(editAreas)) return
-        currentRole = status.role
-        editAreas = areas
-        renderer?.setSceneRole(currentRole)
-        renderer?.setEditAreas(editAreas)
-        ensureEditMode()
-        if (managesRoles()) void refresh()
-      }
-
-      // A dropped room rejoins on its own (backoff); the role is fetched again once it's back
-      const reconnector = createReconnector({
-        connect: async () => {
-          await virvi.connectToScene(sceneId, { source: 'scene', hud: !!renderer })
-          await ensureHUD()
-        },
-        onReconnected: async () => {
-          renderer?.setEditMessage(null)
-          await refreshRole()
-        },
-        onFailed: () => renderer?.updateConnectionState('error', { error: DISCONNECTED }),
-        schedule: (fn, ms) => {
-          const t = setTimeout(fn, ms)
-          return () => clearTimeout(t)
-        },
-      })
-      const onConnectionLost = () => {
-        renderer?.setEditMessage(DISCONNECTED, true)
-        reconnector.lost()
-      }
-      const connected = () => roomUp
-      const pushMedia = () => renderer?.setMedia(toHUDMedia(media, virvi.missingModelSrcs()))
-      const refreshMedia = async () => {
-        const { items } = await virvi.httpClient.getSceneLibrary(sceneId)
-        media = items
-        pushMedia()
-      }
-      // Uploads (from this computer, a phone, or another editor) arrive live; a model's sync state follows placing and redeploys
-      for (const off of offLibrary) off()
-      offLibrary = [
-        virvi.onLibraryChanged((change) => {
-          if (!edits()) return
-          media = applyLibraryChange(media, change)
-          pushMedia()
-        }),
-        virvi.onModelsMissing(() => { if (edits() && media.length) pushMedia() }),
-        // Presets made, renamed or deleted elsewhere, and the live one switching (dashboard, schedule, booking)
-        virvi.onPresetsChanged((change) => {
-          if (!edits()) return
-          presets = applyPresetsChange(presets, change)
-          renderer?.setPresets(presets)
-        }),
-        virvi.onActivePresetChanged((id) => {
-          renderer?.setActivePreset(id)
-          if (edits() && !presets.some((p) => p.id === id)) void refreshPresets().catch(() => {})
-          else if (edits()) void refreshNextSwitch()
-        }),
-        // Opens, closes and entry counts (debounced by the server) while the Raffle tab is open
-        virvi.onRaffleChanged(() => { if (edits() && renderer?.raffleTabOpen()) void refreshRaffle() }),
-        // Live Open Mic stage, lineup, cues & soundcheck changes while the Mic tab is open
-        virvi.onOpenMicChanged(() => { if (edits() && renderer?.openMicTabOpen()) void refreshOpenMic() }),
-        // Widgets panel (LIV-158): the live preset's widgets, kept current as they change anywhere
-        virvi.onWidgetChange('*', () => renderer?.setWidgets(widgetRows(virvi.listWidgets()))),
-        ((): () => void => { renderer?.setWidgets(widgetRows(virvi.listWidgets())); return () => {} })(),
-        () => virvi.events.off('connection_lost', onConnectionLost),
-        () => reconnector.stop(),
-      ]
-      virvi.events.on('connection_lost', onConnectionLost)
-      // Upload link: minted on the press, kept only while the Upload view is open
-      let uploadUrl: string | null = null
-      const mintUploadLink = async () => {
-        uploadUrl = null
-        renderer?.setUploadView({ open: true, loading: true, error: null, token: null })
-        try {
-          const { token } = await virvi.httpClient.createUploadToken(sceneId, { kinds: ['image', 'model'] })
-          uploadUrl = token.uploadUrl
-          renderer?.setUploadView({ loading: false, token })
-        } catch {
-          renderer?.setUploadView({ loading: false, error: "Couldn't make an upload link — try again" })
-        }
-      }
-      const activePreset = async () => {
-        const { scene } = await virvi.httpClient.getScene(sceneId)
-        return scene.presets?.find((p) => p.id === scene.activePresetId) ?? null
-      }
-      // Stream panel (LIV-53): the live preset's screens and the streams they can play
-      let streams: HUDStream[] = []
-      const refreshStreams = async () => {
-        // The scene library's images are the off image choices (LIV-54); without them the stream controls still work
-        // Community streams (LIV-163) too: without them the fallback lists just show nothing to add
-        const [preset, got, library, community] = await Promise.all([
-          activePreset(), virvi.httpClient.getSceneStreams(sceneId), virvi.httpClient.getSceneLibrary(sceneId).catch(() => ({ items: [] })),
-          virvi.httpClient.listCommunityStreams().catch(() => ({ streams: [] })),
-        ])
-        streams = got.streams
-        renderer?.setStreams(screensFromPreset(preset), streams, offImageChoices(library.items), community.streams.map((c) => ({ id: c.id, name: c.name, live: c.live })))
-        return preset
-      }
-      const refreshLayout = async () => {
-        const preset = await activePreset()
-        layout = (preset?.elements ?? []).filter((el: any) => LAYOUT_TYPES.has(el.type)).map((el: any) => toLayoutItem(el))
-        renderer?.setLayout(layout)
-      }
-      let publishUrl: string | null = null // the Publish action's target, set when a model is placed
-      const place = async (assetId: string) => {
-        let asset = media.find((a) => a.id === assetId)
-        if (!asset) {
-          await refreshMedia()
-          asset = media.find((a) => a.id === assetId)
-        }
-        const kind = asset ? mediaKind(asset) : null
-        if (!asset || !kind) {
-          renderer?.setEditMessage('That file is no longer in the scene library', true)
-          return
-        }
-        if (asset.status !== 'ready') {
-          renderer?.setEditMessage("That file isn't ready yet", true)
-          return
-        }
-        const scene = (await virvi.httpClient.getScene(sceneId)).scene
-        if (!scene.activePresetId) {
-          renderer?.setEditMessage('This scene has no active preset — pick one on the dashboard', true)
-          return
-        }
-        const where = placementInFrontOfPlayer(kind)
-        const { element } = await virvi.httpClient.createElement(scene.activePresetId, {
-          type: kind,
-          name: asset.name,
-          enabled: true,
-          properties: kind === 'image' ? { textureSrc: asset.url } : { modelSrc: asset.url },
-        })
-        try {
-          await virvi.httpClient.createInstance(element.id, { ...where, enabled: true })
-        } catch (err) {
-          // Don't leave an element with no instance behind (best effort)
-          await virvi.httpClient.deleteElement(element.id).catch(() => {})
-          throw err
-        }
-        layout = [...layout.filter((el) => el.id !== element.id), { ...toLayoutItem(element), copies: 1 }]
-        renderer?.setLayout(layout)
-        if (kind === 'image') {
-          renderer?.setEditMessage(`Placed ${asset.name}`)
-          return
-        }
-        // What happens next depends on the scene's World destination; a failed lookup reads as "none"
-        const destination = await virvi.httpClient.getDclPublishStatus(sceneId).then((r) => r.destination, () => null)
-        const next = placedMessage(asset.name, destination)
-        publishUrl = next.publish && destination ? destination.publishUrl : null
-        if (publishUrl) renderer?.setEditMessage(next.text, false, { label: 'Publish', action: 'open_publish' })
-        else renderer?.setEditMessage(next.text)
-      }
-
-      setSceneActionHandler(async (action: string, data?: any) => {
-        if (action === 'open_analytics') return openAnalytics(sceneId)
-        if (action === 'open_publish') {
-          if (publishUrl) void Promise.resolve(adapter.openUrl(publishUrl)).catch(() => {})
-          return
-        }
-
-        if (action === 'retry') {
-          // A manual Retry replaces any pending automatic one; the role is fetched again once connected
-          reconnector.stop()
-          await reconnect(sceneId)
-          if (virvi.connectionState === 'connected') await refreshRole().catch(() => {})
-          return
-        }
-
-        if (action.startsWith('edit_')) {
-          if (!edits() || !editMode) return
-          if (action === 'edit_enter') editMode.enter()
-          if (action === 'edit_exit') editMode.exit() // dirty: shows the Save / Revert prompt instead
-          if (action === 'edit_mode' && ['move', 'rotate', 'resize'].includes(data?.mode)) editMode.setMode(data.mode)
-          // Answering the Done prompt completes, then leaves edit mode (DclEditMode.exitAfterPrompt)
-          if (action === 'edit_save') editMode.save()
-          if (action === 'edit_revert') editMode.revert()
-          if (action === 'edit_value' && ['x', 'y', 'z'].includes(data?.axis) && typeof data?.value === 'number') {
-            editMode.setValue(data.axis, data.value)
-          }
-          return
-        }
-
-        // Raffle tab (LIV-55): host, co-hosts and editors (events.run); the server refuses everyone else
-        if (action.startsWith('raffle_')) {
-          if (!edits()) return
-          if (action === 'raffle_refresh') return refreshRaffle()
-          const id = hostRaffle?.id
-          if (!id || busy) return
-          busy = true
-          renderer?.setRaffleBusy(true)
-          try {
-            if (action === 'raffle_open') { await virvi.raffleOpen(id); toast('Raffle open', 'info') }
-            if (action === 'raffle_snapshot') {
-              const { snapshot } = await virvi.raffleSnapshot(id)
-              const n = Array.isArray(snapshot?.entryIds) ? snapshot.entryIds.length : 0
-              toast(`Snapshot taken: ${n} ${n === 1 ? 'entrant qualifies' : 'entrants qualify'}`, 'info')
-            }
-            if (action === 'raffle_draw') { await virvi.raffleDraw(id); toast('Spinning the wheel', 'info') }
-            if (action === 'raffle_close') { await virvi.raffleClose(id); toast('Raffle closed', 'info') }
-          } catch (err) {
-            toast(raffleHostError(err, { connected: connected() }), 'error')
-          } finally {
-            busy = false
-            renderer?.setRaffleBusy(false)
-          }
-          await refreshRaffle()
-          return
-        }
-
-        // Open Mic tab (LIV-288): stage crew console for host, co-hosts and editors
-        if (action.startsWith('open_mic_')) {
-          if (!edits()) return
-          if (action === 'open_mic_refresh') return refreshOpenMic(str(data?.sessionId))
-          if (action === 'open_mic_select_session') {
-            const nextId = str(data?.sessionId)
-            if (nextId) await refreshOpenMic(nextId)
-            return
-          }
-          if (action === 'open_mic_open_web') {
-            const next = `/scenes/${encodeURIComponent(sceneId)}/open-mic/`
-            openDashboardPath(next, `${publicBaseUrl}${next}`)
-            return
-          }
-          if (busy) return
-          busy = true
-          renderer?.setOpenMicBusy(true)
-          renderer?.setOpenMicError(null)
-          let refreshTarget = str(data?.sessionId) ?? selectedOpenMicSessionId ?? undefined
-          try {
-            if (action === 'open_mic_quick_create') {
-              const title = (str(data?.title) ?? 'Open Mic Night').trim().slice(0, 80) || 'Open Mic Night'
-              const maxSetMinutes = Math.min(60, Math.max(2, Number(data?.maxSlotMinutes) || 10))
-              const created = await virvi.createOpenMicSeries({
-                title,
-                frequency: 'once',
-                startsAt: new Date().toISOString(),
-                durationMinutes: 120,
-                maxSetMinutes,
-                minSetMinutes: Math.min(5, maxSetMinutes),
-                defaultSetMinutes: Math.min(10, maxSetMinutes),
-                signupClosesAtStart: false,
-                requireApproval: false,
-                occurrenceCount: 1,
-              })
-              const firstId = created.sessions?.[0]?.id
-              if (firstId) {
-                await virvi.setOpenMicSessionStatus(firstId, 'soundcheck').catch(() => {})
-                refreshTarget = firstId
-              }
-              openMicToast(`Started "${title}"`, 'info')
-            } else {
-              const sid = str(data?.sessionId) ?? selectedOpenMicSessionId
-              if (!sid) return
-              if (action === 'open_mic_session_status') {
-                const status = str(data?.status) as 'scheduled' | 'soundcheck' | 'live' | 'ended' | 'cancelled'
-                if (status) {
-                  await virvi.setOpenMicSessionStatus(sid, status)
-                  openMicToast(`Open Mic -> ${status}`, 'info')
-                }
-              } else if (action === 'open_mic_soundcheck') {
-                const slotId = str(data?.slotId)
-                if (slotId) await virvi.openMicSoundcheck(sid, slotId, { passed: !!data?.passed })
-              } else if (action === 'open_mic_go_live') {
-                const slotId = str(data?.slotId)
-                if (slotId) {
-                  await virvi.openMicGoLive(sid, slotId)
-                  openMicToast('Performer cut live on stage', 'info')
-                }
-              } else if (action === 'open_mic_slot_status') {
-                const slotId = str(data?.slotId)
-                const status = str(data?.status)
-                if (slotId && status) await virvi.openMicSlotStatus(sid, slotId, { status })
-              } else if (action === 'open_mic_reorder') {
-                const slotId = str(data?.slotId)
-                const delta = data?.delta === -1 ? -1 : 1
-                if (slotId && openMicConsole) {
-                  const ordered = moveSlotInLineup(openMicConsole.slots, slotId, delta)
-                  if (ordered) await virvi.openMicReorder(sid, ordered)
-                }
-              } else if (action === 'open_mic_timer') {
-                const timerAction = str(data?.action)
-                if (timerAction === 'extend_2m') await virvi.openMicTimer(sid, 'extend', 2)
-                else if (timerAction === 'extend_5m') await virvi.openMicTimer(sid, 'extend', 5)
-                else if (timerAction === 'pause') await virvi.openMicTimer(sid, 'pause')
-                else if (timerAction === 'resume') await virvi.openMicTimer(sid, 'resume')
-                else if (timerAction === 'end_now') await virvi.openMicTimer(sid, 'end_set')
-              } else if (action === 'open_mic_cue') {
-                const cueCode = str(data?.cueCode)
-                if (cueCode) {
-                  await virvi.openMicSendMessage(sid, { kind: 'cue', cueCode, slotId: str(data?.slotId) ?? null })
-                  openMicToast('Cue sent', 'info')
-                }
-              } else if (action === 'open_mic_chat') {
-                const body = (str(data?.body) ?? '').trim()
-                if (body) {
-                  await virvi.openMicSendMessage(sid, { kind: 'chat', body, slotId: str(data?.slotId) ?? null })
-                  renderer?.clearOpenMicChatDraft()
-                }
-              }
-            }
-          } catch (err) {
-            const msg = openMicHostError(err, { connected: connected() })
-            renderer?.setOpenMicError(msg)
-            openMicToast(msg, 'error')
-          } finally {
-            busy = false
-            renderer?.setOpenMicBusy(false)
-          }
-          await refreshOpenMic(refreshTarget)
-          return
-        }
-
-        if (action.startsWith('roles_')) {
-          if (!managesRoles() || busy) return
-          busy = true
-          try {
-            if (action === 'roles_refresh') await refresh()
-            if (action === 'roles_add') {
-              await virvi.httpClient.addSceneRole(sceneId, data.wallet, data.role)
-              renderer?.clearRoleDraft()
-              await refresh()
-            }
-            if (action === 'roles_remove') { await virvi.httpClient.removeSceneRole(sceneId, data.wallet); await refresh() }
-            if (action === 'roles_transfer' && currentRole === 'host') {
-              await virvi.httpClient.transferHost(sceneId, data.wallet)
-              currentRole = 'cohost'
-              renderer?.setSceneRole('cohost')
-              await refresh()
-            }
-          } catch (err) {
-            renderer?.setRolesError(friendlyRoleError(err))
-          } finally {
-            busy = false
-          }
-          return
-        }
-
-        if (action.startsWith('media_upload_')) {
-          if (!edits()) return
-          if (action === 'media_upload_open' || action === 'media_upload_new') return mintUploadLink()
-          if (action === 'media_upload_back') {
-            uploadUrl = null
-            return renderer?.setUploadView({ open: false, loading: false, error: null, token: null })
-          }
-          if (action === 'media_upload_computer' && uploadUrl) {
-            void Promise.resolve(adapter.openUrl(uploadUrl)).catch(() => {})
-          }
-          return
-        }
-
-        if (action === 'media_rename') {
-          if (!edits() || busy) return
-          busy = true
-          try {
-            const { item } = await virvi.httpClient.renameSceneLibraryItem(sceneId, String(data?.assetId), String(data?.name ?? ''))
-            media = applyLibraryChange(media, { action: 'upsert', item })
-            pushMedia()
-            renderer?.setRenaming(null)
-          } catch (err) {
-            renderer?.setEditMessage(friendlyRenameError(err, { connected: connected() }), true)
-          } finally {
-            busy = false
-          }
-          return
-        }
-
-        if (action === 'media_dismiss') {
-          if (!edits()) return
-          try {
-            await virvi.httpClient.removeFromSceneLibrary(sceneId, String(data?.assetId))
-            media = media.filter((a) => a.id !== String(data?.assetId))
-            pushMedia()
-          } catch (err) {
-            renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
-          }
-          return
-        }
-
-        // Presets (LIV-84): host, co-hosts and editors; the server refuses everyone else (and booking crew)
-        if (action.startsWith('presets_')) {
-          if (!edits()) return
-          if (action === 'presets_refresh') {
-            try { await refreshPresets() } catch (err) { renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() })) }
-            return
-          }
-          if (busy) return
-          busy = true
-          renderer?.setPresetBusy(true)
-          try {
-            if (action === 'presets_activate') {
-              const { activePresetId } = await virvi.httpClient.activatePreset(String(data?.presetId))
-              renderer?.setActivePreset(activePresetId)
-            }
-            if (action === 'presets_create') {
-              const { preset } = await virvi.httpClient.createPreset(sceneId, String(data?.name ?? ''), data?.copyOf ? String(data.copyOf) : undefined)
-              presets = applyPresetsChange(presets, { action: 'upsert', preset })
-              renderer?.setPresets(presets)
-            }
-            if (action === 'presets_skip' || action === 'presets_unskip') {
-              const scheduleId = String(data?.scheduleId)
-              const at = String(data?.at)
-              if (action === 'presets_skip') await virvi.httpClient.skipPresetScheduleRun(scheduleId, at)
-              else await virvi.httpClient.unskipPresetScheduleRun(scheduleId, at)
-              renderer?.setSkipped(action === 'presets_skip' ? { scheduleId, at } : null)
-              await refreshNextSwitch()
-            }
-            if (action === 'presets_rename') {
-              const { preset } = await virvi.httpClient.renamePreset(String(data?.presetId), String(data?.name ?? ''))
-              presets = applyPresetsChange(presets, { action: 'upsert', preset })
-              renderer?.setPresets(presets)
-            }
-            renderer?.presetDone()
-          } catch (err) {
-            renderer?.setPresetsError(friendlyPresetError(err, { connected: connected() }))
-          } finally {
-            busy = false
-            renderer?.setPresetBusy(false)
-          }
-          return
-        }
-
-        // Showings on a Schedule-mode screen (LIV-87): the list, and End now / Play now / Delay for the crew
-        if (action === 'showings_open' || action === 'showings_control') {
-          if (!edits()) return
-          if (action === 'showings_open') {
-            const elementId = String(data?.elementId)
-            renderer?.setShowings(elementId, null)
-            try {
-              renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId)))
-            } catch (err) {
-              renderer?.setShowings(elementId, [])
-              renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true)
-            }
-            return
-          }
-          if (busy) return
-          busy = true
-          renderer?.setStreamBusy(true)
-          const control = String(data?.control) as ShowControl
-          try {
-            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
-            if (blocked) return renderer?.setShowingsNote(blocked, true)
-            await virvi.httpClient.controlShowing(String(data?.showingId), control, control === 'delay' ? DELAY_STEP_MINUTES : undefined)
-            renderer?.setShowingsNote(showControlNote(control, String(data?.title ?? '')))
-          } catch (err) {
-            renderer?.setShowingsNote(showControlError(err, { connected: connected() }), true)
-          } finally {
-            busy = false
-            renderer?.setStreamBusy(false)
-          }
-          // Show the new times; the screen itself picks the change up from the scene room
-          const elementId = renderer?.showingsOpenFor()
-          if (elementId) {
-            try { renderer?.setShowings(elementId, showingsFromApi(await virvi.httpClient.listShowings(elementId))) } catch { /* keep the list */ }
-          }
-          return
-        }
-
-        // Stream panel (LIV-53): host, co-hosts and editors; the server refuses everyone else
-        // Widgets panel (LIV-158): host, co-hosts and editors set a widget's value; the server refuses everyone else
-        if (action === 'widget_set') {
-          if (!edits() || busy) return
-          busy = true
-          renderer?.setWidgetBusy(true)
-          const elementId = String(data?.elementId)
-          try {
-            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
-            if (blocked) return renderer?.setWidgetsError(blocked)
-            const preset = await activePreset()
-            const element = preset?.elements?.find((el: any) => el.id === elementId)
-            if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
-            await virvi.httpClient.updateElement(elementId, { properties: withWidgetValue(element.properties, data?.value) })
-            renderer?.widgetSaved(elementId)
-          } catch (err) {
-            renderer?.setWidgetsError(friendlyEditError(err, { connected: connected() }))
-          } finally {
-            busy = false
-            renderer?.setWidgetBusy(false)
-          }
-          return
-        }
-
-        if (action.startsWith('dcl_stream_')) {
-          if (!edits()) return
-          const getRealmBaseUrl = async (): Promise<string | undefined> => {
-            try {
-              const { getRealm } = await import('~system/Runtime' as any)
-              const info = (await getRealm({}))?.realmInfo
-              return info?.baseUrl
-            } catch {
-              return undefined
-            }
-          }
-          const dclStream = createDclStreamAccessClient(adapter, getRealmBaseUrl)
-          if (action === 'dcl_stream_copy') {
-            const kind = str(data?.kind)
-            const access = renderer?.getDclStreamAccess()
-            const cast = renderer?.getDclStreamCast()
-            const value =
-              kind === 'url' ? access?.streamingUrl :
-              kind === 'key' ? access?.streamingKey :
-              kind === 'cast_stream' ? cast?.streamLink :
-              kind === 'cast_watcher' ? cast?.watcherLink : ''
-            if (!value) return
-            const copied = await adapter.copyToClipboard(value)
-            const label =
-              kind === 'url' ? 'RTMP server URL' :
-              kind === 'key' ? 'Stream key' :
-              kind === 'cast_stream' ? 'Speaker Cast link' : 'Viewer Cast link'
-            renderer?.setDclStreamNotice(
-              copied ? `${label} copied to clipboard.` : 'Clipboard unavailable here — tap Show to read.',
-              !copied,
-            )
-            return
-          }
-          renderer?.setDclStreamBusy(true)
-          renderer?.setDclStreamNotice(null)
-          try {
-            if (action === 'dcl_stream_open') {
-              const current = await dclStream.getAccess()
-              renderer?.setDclStreamAccess(current)
-              if (current) virvi.sendToRoom('dcl_stream_key', { createdAt: current.createdAt, endsAt: current.endsAt })
-            }
-            if (action === 'dcl_stream_generate') {
-              const next = await dclStream.generateAccess()
-              renderer?.setDclStreamAccess(next)
-              virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
-              renderer?.setDclStreamNotice('Stream key ready. Copy URL + key into OBS.')
-            }
-            if (action === 'dcl_stream_reset') {
-              const next = await dclStream.resetAccess()
-              renderer?.setDclStreamAccess(next)
-              virvi.sendToRoom('dcl_stream_key', { createdAt: next.createdAt, endsAt: next.endsAt })
-              renderer?.setDclStreamNotice('Stream key reset. Update your key in OBS.')
-            }
-            if (action === 'dcl_stream_revoke') {
-              await dclStream.revokeAccess()
-              renderer?.setDclStreamAccess(null)
-              renderer?.setDclStreamNotice('Stream key revoked.')
-            }
-            if (action === 'dcl_stream_cast') {
-              const links = await dclStream.getCastLinks()
-              renderer?.setDclStreamCast(links)
-              renderer?.setDclStreamNotice('Browser Cast links ready.')
-            }
-          } catch (err) {
-            renderer?.setDclStreamNotice(err instanceof Error ? err.message : String(err), true)
-          } finally {
-            renderer?.setDclStreamBusy(false)
-          }
-          return
-        }
-
-        if (action.startsWith('streams_')) {
-          if (!edits()) return
-          if (action === 'streams_refresh') {
-            try { await refreshStreams() } catch (err) { renderer?.setStreamsError(friendlyEditError(err, { connected: connected() })) }
-            return
-          }
-          if (busy) return
-          busy = true
-          renderer?.setStreamBusy(true)
-          try {
-            const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
-            if (blocked) return renderer?.setStreamsError(blocked)
-            const elementId = String(data?.elementId)
-            if (action === 'streams_choose') {
-              const src = sourceForChoice(String(data?.streamId), streams)
-              const preset = await activePreset()
-              const element = preset?.elements?.find((el: any) => el.id === elementId)
-              if (!src || !element) throw new Error('HTTP 404: {"error":"Not found"}')
-              await virvi.httpClient.updateElement(elementId, { properties: withLiveSource(element.properties, src) })
-              renderer?.streamChosen()
-            }
-            if (action === 'streams_off_image') {
-              const url = typeof data?.url === 'string' ? data.url : ''
-              const preset = await activePreset()
-              const element = preset?.elements?.find((el: any) => el.id === elementId)
-              if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
-              await virvi.httpClient.updateElement(elementId, { properties: withOffImage(element.properties, url) })
-              renderer?.streamChosen()
-            }
-            if (action === 'streams_fallbacks') {
-              const preset = await activePreset()
-              const element = preset?.elements?.find((el: any) => el.id === elementId)
-              if (!element) throw new Error('HTTP 404: {"error":"Not found"}')
-              const current = Array.isArray(element.properties?.fallbackStreams) ? element.properties.fallbackStreams.filter((x: unknown): x is string => typeof x === 'string') : []
-              const op = { add: str(data?.add), remove: str(data?.remove), up: str(data?.up), down: str(data?.down) }
-              await virvi.httpClient.updateElement(elementId, { properties: withFallbacks(element.properties, editFallbacks(current, op)) })
-            }
-            if (action === 'streams_live') await virvi.httpClient.setElementLive(elementId, data?.enabled === true)
-            await refreshStreams()
-          } catch (err) {
-            renderer?.setStreamsError(friendlyEditError(err, { connected: connected() }))
-          } finally {
-            busy = false
-            renderer?.setStreamBusy(false)
-          }
-          return
-        }
-
-        // Read-only lists: everyone sees the layout; the scene's library (Scene Library panel) is only fetched for editors.
-        // Refreshes don't take the busy lock, so opening a panel mid-edit still loads it.
-        if (action === 'layout_refresh' || action === 'media_refresh') {
-          if (action === 'media_refresh' && !edits()) return
-          try {
-            if (action === 'layout_refresh') await refreshLayout()
-            else await refreshMedia()
-          } catch (err) {
-            renderer?.setLoadFailed(action === 'layout_refresh' ? 'layout' : 'media')
-            renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
-          }
-          return
-        }
-
-        if (action !== 'media_place' && action !== 'layout_toggle' && action !== 'layout_delete' && action !== 'layout_clear' && action !== 'layout_click' && action !== 'layout_frame') return
-        if (busy) return
-        busy = true
-        try {
-          // Disconnected, or a role that still says viewer after fetching it again (never a server answer)
-          const blocked = await editBlockedMessage({ connected: connected(), canEdit: edits, refreshRole })
-          if (blocked) {
-            renderer?.setEditMessage(blocked, true)
-            return
-          }
-          renderer?.setEditMessage(null)
-          if (action === 'media_place') await place(String(data?.assetId))
-          if (action === 'layout_toggle') {
-            const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { enabled: !!data?.enabled })
-            layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
-            renderer?.setLayout(layout)
-          }
-          if (action === 'layout_delete') {
-            const id = String(data?.elementId)
-            await virvi.httpClient.deleteElement(id)
-            layout = layout.filter((el) => el.id !== id)
-            renderer?.setLayout(layout)
-          }
-          if (action === 'layout_click') {
-            // The item's click action (LIV-126); the server checks it and says why it refuses one
-            try {
-              const { element } = await virvi.httpClient.updateElement(String(data?.elementId), { clickEvent: data?.clickEvent ?? null })
-              layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
-              renderer?.setLayout(layout)
-              renderer?.clickSaved()
-              renderer?.setEditMessage('Click action saved')
-            } catch (err) {
-              renderer?.clickSaved(showControlError(err, { connected: connected() }))
-            }
-          }
-          if (action === 'layout_frame') {
-            // The item's frame (LIV-129): properties are replaced whole, so the frame goes in with the live ones
-            try {
-              const elementId = String(data?.elementId)
-              const preset = await activePreset()
-              const current = preset?.elements?.find((el: any) => el.id === elementId)
-              if (!current) throw new Error('HTTP 404: {"error":"Not found"}')
-              const { element } = await virvi.httpClient.updateElement(elementId, { properties: withFrame(current.properties, data?.frame ?? null) })
-              layout = layout.map((el) => (el.id === element.id ? toLayoutItem(element, el) : el))
-              renderer?.setLayout(layout)
-              renderer?.frameSaved()
-              renderer?.setEditMessage('Frame saved')
-            } catch (err) {
-              renderer?.frameSaved(showControlError(err, { connected: connected() }))
-            }
-          }
-          if (action === 'layout_clear') {
-            // Every copy of one element goes; the element stays (the dashboard's Delete all, LIV-12)
-            const id = String(data?.elementId)
-            const { deleted } = await virvi.httpClient.deleteElementInstances(id)
-            const name = layout.find((el) => el.id === id)?.name ?? ''
-            layout = withCopies(layout, id, 0)
-            renderer?.setLayout(layout)
-            renderer?.setEditMessage(clearedMessage(name, deleted))
-          }
-        } catch (err) {
-          renderer?.setEditMessage(friendlyEditError(err, { connected: connected() }), true)
-        } finally {
-          busy = false
-        }
-      })
-      if (managesRoles()) void refresh()
+    // Only a member answer for this scene counts: getSetupStatus reads any failure as "none"
+    const roleAtLocation = async (configuredSceneId: string, sceneId: string) => {
+      const status = await probe.getSetupStatus(sceneRef, adapter)
+      if (status.state !== 'member' || (status.sceneId !== configuredSceneId && status.sceneId !== sceneId)) return null
+      return { role: status.role, editAreas: status.editAreas ?? null }
     }
 
     // LIV-13: set from the member's setup status, shown under the HUD's tabs once connected
@@ -1179,7 +1314,7 @@ async function startVirvi(config?: CreateVirviConfig): Promise<Virvi> {
       renderer?.updateConnectionState('connecting', { sceneId })
       renderer?.setCurrentScene(sceneId, sceneRef.title || 'Scene')
       // Installed before connecting so the error screen's Retry works even if this first connect fails
-      if (renderer) installConnectedHandler(sceneId, role)
+      if (renderer) installConnectedHandler(sceneId, role, { lookupRole: roleAtLocation })
       // Also before connecting: the room sends the running raffle & open mic on join
       startSceneRaffles(virvi, adapter, { guest: user.isGuest, hud: renderer })
       startSceneBoardgames(virvi)

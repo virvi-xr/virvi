@@ -33,6 +33,7 @@ import type {
 import { HUDPanelType, WidgetControlType } from '@virvixr/shared'
 import type { EditArea, EntityHandle, WorldStatus } from '@virvixr/shared'
 import { tenantAreaLine } from './tenant-area.js'
+import type { OffPanel } from './editing-off.js'
 import type { VirviConnectionState, HUDMediaStatus } from '@virvixr/core'
 import type { UploadToken } from '@virvixr/client'
 import { nearbyPlayers } from './players.js'
@@ -103,6 +104,12 @@ interface HUDState {
   roleDraftWallet: string
   roleDraftRole: 'cohost' | 'editor' | 'viewer'
   confirmTransfer: string | null
+  /** The `sceneId` path's "Editing is off" panel: while set, only Alerts and Stats show beside it. */
+  editingOff: OffPanel | null
+  /** A preview pass: Roles and every other control whose route refuses a preview pass are not offered. */
+  rolesHidden: boolean
+  /** The `sceneId` path: this wallet no longer gets a HUD (its role went). Launcher and panels go; card overlays stay. */
+  retired: boolean
 
   // The scene's library (the Scene Library panel) + layout editing (host, co-hosts, editors)
   media: HUDMediaItem[]
@@ -249,6 +256,9 @@ const state: HUDState = {
   roleDraftWallet: '',
   roleDraftRole: 'editor',
   confirmTransfer: null,
+  editingOff: null,
+  rolesHidden: false,
+  retired: false,
 
   media: [],
   mediaLoaded: false,
@@ -822,6 +832,25 @@ function ConnectedBanner() {
   )
 }
 
+/** Editing is off (the `sceneId` path): what the server said, and the next step. In place of the edit tabs. */
+function EditingOffPanel() {
+  const p = state.editingOff
+  if (!p) return null
+  return (
+    <UiEntity uiTransform={{ width: '100%', flexDirection: 'column' }}>
+      <PanelHeader title={p.heading} subtitle={state.currentSceneName || undefined} onClose={() => { setHudVisible(false) }} />
+      <UiEntity uiTransform={{ width: '100%', flexDirection: 'column', padding: 12 }}>
+        <Label value={p.body} fontSize={12} color={C.text} textAlign="top-left"
+          uiTransform={{ width: '100%', height: 60, margin: { bottom: 8 } }} />
+        {p.button && (
+          <Button label={p.button.label} color={C.accent} onPress={() => onSceneAction?.(p.button!.action)}
+            width={316} height={36} fontSize={13} />
+        )}
+      </UiEntity>
+    </UiEntity>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Nav Bar (connected state)
 // ---------------------------------------------------------------------------
@@ -839,12 +868,16 @@ function NavBar() {
     { type: HUDPanelType.WORLD_STATUS, label: 'Worlds' },
     { type: HUDPanelType.NOTIFICATIONS, label: 'Alerts' },
   ]
-  // Host and co-hosts manage who else can work on this setup
-  const hasRoles = state.sceneRole === 'host' || state.sceneRole === 'cohost'
-  const tabs: Array<{ type: HUDPanelType | typeof ACTION_STATS; label: string }> = [
+  // Host and co-hosts manage who else can work on this setup (not through a preview pass, nor raffles)
+  const hasRoles = (state.sceneRole === 'host' || state.sceneRole === 'cohost') && !state.rolesHidden
+  // Editing is off: the panel stands in for the edit tabs; Alerts and Stats stay
+  const tabs: Array<{ type: HUDPanelType | typeof ACTION_STATS; label: string }> = state.editingOff ? [
+    { type: HUDPanelType.NOTIFICATIONS, label: 'Alerts' },
+    { type: ACTION_STATS, label: 'Stats' },
+  ] : [
     ...panels,
     ...(hasRoles ? [{ type: HUDPanelType.ROLES, label: 'Roles' }] : []),
-    ...(canEditAll() ? [{ type: HUDPanelType.RAFFLE, label: 'Raffle' }] : []),
+    ...(canEditAll() && !state.rolesHidden ? [{ type: HUDPanelType.RAFFLE, label: 'Raffle' }] : []),
     ...(canEditAll() ? [{ type: HUDPanelType.OPEN_MIC, label: 'Mic' }] : []),
     // Only in scenes that have widgets: most don't
     ...(canEditAll() && state.widgets.length > 0 ? [{ type: HUDPanelType.WIDGETS, label: 'Widgets' }] : []),
@@ -902,7 +935,7 @@ function NavBar() {
             } else if (p.type === HUDPanelType.EVENT_CONTROL) {
               state.presetConfirm = null
               state.presetDraft = null
-              if (opened && canEditAll()) onSceneAction?.('presets_refresh')
+              if (opened && canEditAll() && !state.rolesHidden) onSceneAction?.('presets_refresh')
               onPanelAction?.(p.type, 'open')
             } else {
               onPanelAction?.(p.type, 'open')
@@ -1360,9 +1393,9 @@ function MediaRow({ asset }: { asset: HUDMediaItem; key?: string }) {
       </UiEntity>
       {placeable && (
         <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Button label="Rename" onPress={() => { state.renaming = { id: asset.id, draft: asset.name } }}
-            width={52} height={24} fontSize={10} />
-          <UiEntity uiTransform={{ width: 4 }} />
+          {!state.rolesHidden && <Button label="Rename" onPress={() => { state.renaming = { id: asset.id, draft: asset.name } }}
+            width={52} height={24} fontSize={10} />}
+          {!state.rolesHidden && <UiEntity uiTransform={{ width: 4 }} />}
           {state.hudMode === 'remote' ? (
             <Label value="Place in scene" fontSize={10} color={C.textDim} uiTransform={{ width: 68 }} textAlign="middle-right" />
           ) : (
@@ -1372,7 +1405,7 @@ function MediaRow({ asset }: { asset: HUDMediaItem; key?: string }) {
           )}
         </UiEntity>
       )}
-      {asset.status === 'failed' && (
+      {asset.status === 'failed' && !state.rolesHidden && (
         <Button label="Dismiss"
           onPress={() => onSceneAction?.('media_dismiss', { assetId: asset.id })}
           width={56} height={24} fontSize={10} />
@@ -1415,6 +1448,8 @@ function UploadView() {
 }
 
 function UploadButton() {
+  // A preview pass can't make upload links (POST /api/upload-tokens)
+  if (state.rolesHidden) return null
   return (
     <Button label="Upload" color={C.accent} onPress={() => onSceneAction?.('media_upload_open')}
       width={80} height={24} fontSize={10} />
@@ -1546,7 +1581,7 @@ function EventControlPanel() {
             </UiEntity>
           ))
         )}
-        {canEditAll() && <PresetsSection />}
+        {canEditAll() && !state.rolesHidden && <PresetsSection />}
       </UiEntity>
     </UiEntity>
   )
@@ -2659,9 +2694,9 @@ function VirviHUD() {
     <UiEntity uiTransform={{ width: '100%', height: '100%', positionType: 'absolute' }}>
       {/* The raffle card and wheel and the BEAT card, under the HUD's own panels; shown with the HUD toggled off too */}
       {overlays.map((Overlay, i) => <Overlay key={i} />)}
-      <HUDToggleButton />
+      {!state.retired && <HUDToggleButton />}
 
-      {isHudVisible() && (() => {
+      {isHudVisible() && !state.retired && (() => {
         // Land owner/operator/deployer, not set up yet: the one-press setup card
         if (state.setupOffer) {
           return <SetupOfferScreen />
@@ -2711,16 +2746,17 @@ function VirviHUD() {
                 <NavBar />
                 <UpdateNotice />
                 <SyncNotice />
-                {state.activePanel === HUDPanelType.SCENE_LAYOUT && <SceneLayoutPanel />}
-                {state.activePanel === HUDPanelType.ASSET_BROWSER && <AssetBrowserPanel />}
-                {state.activePanel === HUDPanelType.EVENT_CONTROL && <EventControlPanel />}
-                {state.activePanel === HUDPanelType.STREAM_CONTROL && <StreamControlPanel />}
-                {state.activePanel === HUDPanelType.WORLD_STATUS && <WorldStatusPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.SCENE_LAYOUT && <SceneLayoutPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.ASSET_BROWSER && <AssetBrowserPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.EVENT_CONTROL && <EventControlPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.STREAM_CONTROL && <StreamControlPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.WORLD_STATUS && <WorldStatusPanel />}
                 {state.activePanel === HUDPanelType.NOTIFICATIONS && <NotificationsPanel />}
-                {state.activePanel === HUDPanelType.ROLES && <RolesPanel />}
-                {state.activePanel === HUDPanelType.RAFFLE && canEditAll() && <RafflePanel />}
-                {state.activePanel === HUDPanelType.OPEN_MIC && canEditAll() && <OpenMicPanel />}
-                {state.activePanel === HUDPanelType.WIDGETS && canEditAll() && <WidgetsPanel />}
+                {state.editingOff && state.activePanel !== HUDPanelType.NOTIFICATIONS && <EditingOffPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.ROLES && <RolesPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.RAFFLE && canEditAll() && <RafflePanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.OPEN_MIC && canEditAll() && <OpenMicPanel />}
+                {!state.editingOff && state.activePanel === HUDPanelType.WIDGETS && canEditAll() && <WidgetsPanel />}
               </UiEntity>
             )
           }
@@ -2741,6 +2777,7 @@ function VirviHUD() {
               <NavBar />
               <UpdateNotice />
                 <SyncNotice />
+              {state.editingOff && <EditingOffPanel />}
             </UiEntity>
           )
         }
@@ -2748,9 +2785,9 @@ function VirviHUD() {
         return null
       })()}
 
-      {isHudVisible() && state.connectionState === 'connected' && !state.isNewScene && <NotificationToast />}
+      {isHudVisible() && !state.retired && state.connectionState === 'connected' && !state.isNewScene && <NotificationToast />}
       {/* Stays up when the HUD is toggled off, so Done is always reachable */}
-      {state.connectionState === 'connected' && state.editMode.active && canEdit() && (
+      {state.connectionState === 'connected' && state.editMode.active && canEdit() && !state.editingOff && (
         <EditModeBar s={state.editMode} act={(a, d) => onSceneAction?.(a, d)} />
       )}
       <UpgradePrompt />
@@ -2884,6 +2921,23 @@ export class DclHUDRenderer implements HUDRenderer {
   /** LIV-32: a tenant's areas, from the setup status; null for everyone else. */
   setEditAreas(areas: EditArea[] | null): void {
     state.editAreas = areas && areas.length ? areas : null
+  }
+
+  /** The `sceneId` path's "Editing is off" panel, or null once editing is on. Closes any edit panel that was open. */
+  setEditingOff(panel: OffPanel | null): void {
+    state.editingOff = panel
+    if (panel && state.activePanel !== HUDPanelType.NOTIFICATIONS) state.activePanel = null
+  }
+
+  /** No HUD for this wallet (true), or back again (false). The raffle, BEAT and other card overlays stay either way. */
+  retire(retired: boolean): void {
+    state.retired = retired
+  }
+
+  /** A preview pass: hide Roles, Raffle, presets, upload links and library rename / dismiss (their routes refuse it). */
+  setRolesHidden(hidden: boolean): void {
+    state.rolesHidden = hidden
+    if (hidden && (state.activePanel === HUDPanelType.ROLES || state.activePanel === HUDPanelType.RAFFLE)) state.activePanel = null
   }
 
   setSceneRole(role: SceneRole): void {

@@ -11,6 +11,12 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
+## 2.26.0 — unreleased
+
+- **The HUD says why editing is off:** in a scene that passes `sceneId` to `createVirvi`, when you can't edit at that place the HUD shows one panel that says why and what to do next: link the place on the scene's Publish tab, publish again or redeploy, try again while Decentraland isn't answering, or restore a deleted scene. Stats and Alerts stay. Before, Layout sat on "Loading…" and the other tabs said only hosts, co-hosts and editors could use them. The console line names the fix for developers: once the place is linked, call `createVirvi()` without `sceneId`.
+- **Editing from a local preview:** the HUD in a local preview offers **Allow editing**. It opens a page on your dashboard; approve there and the HUD picks it up by itself, for 24 hours. You can turn it off on the scene's Publish tab. A preview can't manage roles, raffles, presets or upload links; do those on the dashboard.
+- **Visitors no longer see the HUD in scenes that pass `sceneId`:** a wallet with no role on the scene, at a deployed place, now gets no HUD, as in scenes that call `createVirvi()` without `sceneId`. Its content, raffles, BEAT and giveaway cards carry on as before. If your scene relied on visitors seeing the HUD there, note the change.
+
 ## 2.25.1 — 2026-12-07
 
 - **Fix:** in some Decentraland clients the HUD could stop with "Something went wrong: console.warn is not a function", for example on entering a scene that isn't set up for Virvi at that location, or when a signed request fell back to a plain one. Virvi now logs those notes with `console.log`, which every Decentraland client has.

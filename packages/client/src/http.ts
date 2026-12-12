@@ -294,6 +294,19 @@ export class VirviHttpClient {
     }
   }
 
+  /**
+   * A local preview asks its owner to allow editing here (Decentraland signed fetch). Answers the dashboard page that
+   * approves it. Throws `HTTP <status>: <body>` on a refusal (403 preview_only / guest, 404 scene_not_found, 429).
+   */
+  async requestPreviewApproval(sceneId: string, adapter: VirviPlatformAdapter): Promise<{ approveUrl: string; expiresAt: string }> {
+    if (!adapter.signedRequest) throw new Error('signed_request_unavailable')
+    const res = await adapter.signedRequest(`${this.baseUrl}/api/preview/requests`, { method: 'POST', body: JSON.stringify({ sceneId }) })
+    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}: ${res.body}`)
+    const data = JSON.parse(res.body) as { approveUrl?: unknown; expiresAt?: unknown }
+    if (typeof data?.approveUrl !== 'string' || !data.approveUrl) throw new Error('No approve link in the answer')
+    return { approveUrl: data.approveUrl, expiresAt: String(data.expiresAt ?? '') }
+  }
+
   async getSceneRoles(sceneId: string): Promise<{ host: { userId: string; displayName: string | null; wallets: string[] }; roles: SceneRoleEntry[] }> {
     return this._fetch(`/api/scenes/${encodeURIComponent(sceneId)}/roles`)
   }
