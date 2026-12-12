@@ -107,6 +107,8 @@ describe('Virvi.signInAgain', () => {
     const { virvi, systems, leave, connect } = setup([answer('s1', on), answer(null, off)])
     await virvi.authenticate(cfg)
     expect(systems.size).toBe(1)
+    ;(virvi as any)._sceneId = 's1'
+    ;(virvi as any).setState('connected', { sceneId: 's1' })
     await virvi.signInAgain()
     expect(virvi.binding?.sceneId).toBeNull()
     expect(virvi.editingStatus).toEqual(off)
