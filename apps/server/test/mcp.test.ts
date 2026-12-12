@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { db } from '../src/db/connection.js'
-import { mcpCalls, sceneElementInstances, sceneActivity } from '../src/db/schema.js'
+import { mcpCalls, sceneElementInstances, sceneActivity, dclWorldDestinations } from '../src/db/schema.js'
 import { handleWebhookEvent, setStripe } from '../src/integrations/stripe.js'
 import { resetDb } from './helpers/db.js'
 import { testApp, createUser, createScene, createElement, createInstance, tokenFor, type TestUser } from './helpers/factories.js'
@@ -36,6 +36,23 @@ describe('MCP server', () => {
     expect((await rpc(key, 'nope')).json().error.code).toBe(-32601)
     expect((await app.inject({ method: 'POST', url: '/mcp', payload: { jsonrpc: '2.0', id: 1, method: 'ping' } })).statusCode).toBe(401)
     expect((await app.inject({ method: 'GET', url: '/mcp', headers: { authorization: `Bearer ${key}` } })).statusCode).toBe(405)
+  })
+
+  it('tells an agent what to do next for a scene with no linked Decentraland location, and stops once one is linked', async () => {
+    const owner = await createUser()
+    const { scene } = await createScene(owner, 'Club')
+    const key = await keyFor(owner)
+    const first = 'Link this scene to its World or parcels on the Sync & Worlds page of the Virvi dashboard. These tools cannot do that.'
+    const second = "In the scene's code call createVirvi() with no sceneId. Passing sceneId shows content only: the in-world HUD will not edit."
+    for (const [name, args] of [['get_scene', { sceneId: scene.id }], ['get_scene_publishing', { sceneId: scene.id }], ['create_scene', { name: 'Another' }]] as const) {
+      const r = await tool(key, name, args)
+      expect(r.isError, name).toBe(false)
+      expect(r.structuredContent.nextSteps, name).toEqual([first, second])
+    }
+    await db.insert(dclWorldDestinations).values({ sceneId: scene.id, ownerUserId: owner.id, ownerWallet: '0xabc', worldName: null, base: '0,0', parcels: ['0,0'], mode: 'virvi' })
+    for (const name of ['get_scene', 'get_scene_publishing']) {
+      expect((await tool(key, name, { sceneId: scene.id })).structuredContent, name).not.toHaveProperty('nextSteps')
+    }
   })
 
   it('answers a batch in order and refuses one over the cap', async () => {

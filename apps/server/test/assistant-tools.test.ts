@@ -303,7 +303,46 @@ describe('assistant tools, run as the owner', () => {
     const made = await db.query.scenes.findFirst({ where: eq(scenes.name, 'New Club') })
     expect(made).toMatchObject({ ownerId: owner.id, description: 'Upstairs' })
     expect(r.after).toEqual({ id: made!.id, name: 'New Club' })
-    expect(r.summary).toEqual({ sceneId: made!.id, presetId: made!.activePresetId, name: 'New Club' })
+    expect(r.summary).toEqual({ sceneId: made!.id, presetId: made!.activePresetId, name: 'New Club', nextSteps: expect.any(Array) })
+  })
+
+  describe('next steps for a scene with no linked Decentraland location', () => {
+    const STEPS = [
+      'Link this scene to its World or parcels on the Sync & Worlds page of the Virvi dashboard. These tools cannot do that.',
+      "In the scene's code call createVirvi() with no sceneId. Passing sceneId shows content only: the in-world HUD will not edit.",
+    ]
+    const link = () => db.insert(dclWorldDestinations).values({ sceneId, ownerUserId: owner.id, ownerWallet: '0xabc', worldName: null, base: '0,0', parcels: ['0,0'], mode: 'virvi' })
+
+    it('create_scene, get_scene and get_scene_publishing carry both lines', async () => {
+      const made = await runTool(ctx, 'create_scene', { name: 'Fresh' })
+      if (!made.ok) throw new Error('failed')
+      expect((made.summary as any).nextSteps).toEqual(STEPS)
+      const got = await runTool(ctx, 'get_scene', { sceneId })
+      if (!got.ok) throw new Error('failed')
+      expect((got.summary as any).nextSteps).toEqual(STEPS)
+      const pub = await runTool(ctx, 'get_scene_publishing', { sceneId })
+      if (!pub.ok) throw new Error('failed')
+      expect((pub.summary as any).nextSteps).toEqual(STEPS)
+    })
+
+    it('are gone once a destination exists', async () => {
+      await link()
+      const got = await runTool(ctx, 'get_scene', { sceneId })
+      if (!got.ok) throw new Error('failed')
+      expect(got.summary).not.toHaveProperty('nextSteps')
+      const pub = await runTool(ctx, 'get_scene_publishing', { sceneId })
+      if (!pub.ok) throw new Error('failed')
+      expect(pub.summary).not.toHaveProperty('nextSteps')
+    })
+
+    it('get_scene still reads for someone who cannot see destinations, and says nothing about them', async () => {
+      const viewer = await createUser()
+      await db.insert(sceneRoles).values({ sceneId, walletAddress: '0x' + 'b'.repeat(40), userId: viewer.id, role: 'viewer', grantedByUserId: owner.id })
+      const r = await runTool(ctxFor(app, viewer), 'get_scene', { sceneId })
+      expect(r.ok).toBe(true)
+      if (!r.ok) throw new Error('failed')
+      expect(r.summary).not.toHaveProperty('nextSteps')
+    })
   })
 
   it('adding a file already in the library has nothing to undo', async () => {

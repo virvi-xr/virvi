@@ -130,6 +130,8 @@ const virvi = await createVirvi({
 
 **Leave `sceneId` out unless you only want to show content.** With a `sceneId`, the scene shows that Virvi scene's content anywhere, and its team gets the HUD's Stats tab, but never in-world editing, roles or media tools. Where the scene isn't set up at that parcel or World, the HUD also says "Set up Virvi at this location to edit". To edit in-world, leave `sceneId` out and set Virvi up at the location from the HUD.
 
+If the HUD opens but says editing is off, see [The HUD opens but I can't edit](/docs/sdk/decentraland/cant-edit/).
+
 **One Virvi per scene.** Call `createVirvi` once. A Virvi Manager added in Creator Hub to a scene whose code already calls `createVirvi` doesn't start a second one.
 
 ### Scene metadata

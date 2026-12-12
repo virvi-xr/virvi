@@ -1,6 +1,7 @@
 // Read tools: each wraps one GET route (get_plan and get_scene_publishing wrap two and three).
 import { z } from 'zod'
-import type { ToolDef } from './types.js'
+import { routeError } from './http.js'
+import { ToolError, type ToolDef } from './types.js'
 
 /** An id as the routes take it. Anything else could steer the URL, so it never reaches one. */
 export const id = () => z.guid()
@@ -15,6 +16,17 @@ export function pick<T extends Record<string, unknown>>(o: T | null | undefined,
 
 const list = <T = Record<string, unknown>>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 type Obj = Record<string, any>
+
+/**
+ * What to tell an agent while a scene has no linked Decentraland location. A scene set up with a hard-coded sceneId
+ * shows content to its owner but the in-world HUD will not edit, and nothing else says why.
+ */
+export const UNLINKED_NEXT_STEPS: readonly string[] = [
+  'Link this scene to its World or parcels on the Sync & Worlds page of the Virvi dashboard. These tools cannot do that.',
+  "In the scene's code call createVirvi() with no sceneId. Passing sceneId shows content only: the in-world HUD will not edit.",
+]
+/** Spread into a summary: `nextSteps` while the scene has no linked destination, nothing once it has one. */
+export const unlinkedSteps = (destinations: readonly unknown[]): { nextSteps?: string[] } => (destinations.length ? {} : { nextSteps: [...UNLINKED_NEXT_STEPS] })
 
 const sceneArgs = z.object({ sceneId: id() })
 const none = z.object({})
@@ -59,11 +71,17 @@ export const READ_TOOLS: ToolDef<any>[] = [
     name: 'get_scene',
     description: "One scene: its presets (which is live), each preset's elements (screens, images, models, sounds…) with their properties, and each element's instances (placements).",
     input: sceneArgs,
-    call: (a) => ({ method: 'GET', url: `/api/scenes/${a.sceneId}` }),
+    // The destinations call needs edit access: for someone without it that call fails and the scene is read without a note
+    call: (a) => [{ method: 'GET', url: `/api/scenes/${a.sceneId}` }, { method: 'GET', url: `/api/scenes/${a.sceneId}/dcl/destinations` }],
+    keepGoing: true,
     label: () => 'Read the scene',
     summarize: (res) => {
-      const s = ((res as Obj)?.scene ?? {}) as Obj
+      const [sceneRes, destRes] = res as Array<{ status: number; json: Obj }>
+      if (sceneRes.status >= 400) throw new ToolError(sceneRes.status, routeError(sceneRes.status, sceneRes.json))
+      const s = ((sceneRes.json?.scene ?? {}) as Obj)
+      const dests = destRes && destRes.status < 400 ? list(destRes.json?.destinations) : null
       return {
+        ...(dests ? unlinkedSteps(dests) : {}),
         ...pick(s, ['id', 'name', 'description', 'orgId', 'activePresetId', 'thumbnailUrl', 'updatedAt']),
         presets: list<Obj>(s.presets).map((p) => ({
           ...pick(p, ['id', 'name']),
@@ -85,6 +103,7 @@ export const READ_TOOLS: ToolDef<any>[] = [
     summarize: (res) => {
       const [dest, status, deploys] = res as [Obj, Obj, Obj]
       return {
+        ...unlinkedSteps(list(dest?.destinations)),
         destinations: list<Obj>(dest?.destinations).map((d) => pick(d, ['id', 'kind', 'worldName', 'base', 'parcels', 'mode', 'status', 'statusDetail', 'createdAt'])),
         adoptable: list(dest?.adoptable),
         publishStatus: status?.destination ? pick(status.destination, ['id', 'world', 'mode', 'status', 'granted', 'pending']) : null,

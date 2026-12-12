@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../../db/connection.js'
 import { organizations } from '../../db/schema.js'
 import { inject, routeError } from './http.js'
-import { id, pick } from './read.js'
+import { id, pick, unlinkedSteps } from './read.js'
 import { ToolError, type Before, type Call, type ToolCtx, type ToolDef } from './types.js'
 
 type Obj = Record<string, any>
@@ -106,7 +106,8 @@ export const WRITE_TOOLS: ToolDef<any>[] = [
     // Undoing a create would be a delete, which the assistant doesn't do
     before: async () => ({ undo: null, after: (res) => fields(created(res, 'scene'), ['id', 'name']), orgName: null }),
     label: (a) => `Create scene "${a.name}"`,
-    summarize: (res) => ({ sceneId: created(res, 'scene').id, presetId: created(res, 'preset').id, name: created(res, 'scene').name }),
+    // A new scene has no destination yet
+    summarize: (res) => ({ sceneId: created(res, 'scene').id, presetId: created(res, 'preset').id, name: created(res, 'scene').name, ...unlinkedSteps([]) }),
   }),
   write({
     name: 'update_scene',

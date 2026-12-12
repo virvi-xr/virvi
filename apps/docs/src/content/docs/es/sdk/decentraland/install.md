@@ -71,3 +71,5 @@ Configura siempre tanto `apiUrl` como `wssUrl`.
 ## Creator Hub (sin terminal)
 
 Descarga **Virvi Manager** desde [virvi.io/downloads](https://virvi.io/downloads/), descomprímelo en la carpeta Custom Items de Creator Hub, pulsa Refresh y arrástralo a tu escena. Deja `sceneId` en blanco si quieres poder configurar y editar la escena desde el HUD en el mundo.
+
+Si el HUD abre pero dice que la edición está desactivada, mira [El HUD abre pero no puedo editar](/docs/es/sdk/decentraland/cant-edit/).
