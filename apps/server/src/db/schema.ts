@@ -5300,6 +5300,32 @@ export const secondLifePairings = pgTable('second_life_pairings', {
   sceneIdx: index('second_life_pairings_scene_idx').on(t.sceneId),
 }))
 
+/**
+ * A local preview asking to edit one scene (and, once approved on the dashboard, allowed to for 24 hours). Keyed by
+ * the preview's wallet and signed scene id (`previewKey`). Only the sha256 of the pairing code is stored, and it is
+ * cleared on approval; `userId`, `role` and `expiresAt` stay null until a dashboard user approves.
+ */
+export const previewApprovals = pgTable('preview_approvals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  sceneId: uuid('scene_id').notNull().references(() => scenes.id, { onDelete: 'cascade' }),
+  userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  wallet: text('wallet').notNull(),
+  previewKey: text('preview_key').notNull(),
+  label: text('label').notNull(),
+  role: text('role').$type<'host' | 'cohost' | 'editor'>(),
+  codeHash: text('code_hash'),
+  codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),
+  approvedAt: timestamp('approved_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  codeHashUq: uniqueIndex('preview_approvals_code_hash_uq').on(t.codeHash),
+  keyIdx: index('preview_approvals_key_idx').on(t.previewKey, t.sceneId),
+  sceneIdx: index('preview_approvals_scene_idx').on(t.sceneId),
+}))
+
 /** Connected Resonite worlds: ProtoFlux objects poll scene state and rotating BEAT claim codes with a world key (LIV-210). */
 export const resoniteWorlds = pgTable('resonite_worlds', {
   id: uuid('id').primaryKey().defaultRandom(),
