@@ -461,7 +461,7 @@ export async function canSendInstantNotificationEmail(userId: string, now = new 
   return Number(counts?.lastHour ?? 0) < MAX_INSTANT_EMAILS_PER_HOUR && Number(counts?.lastDay ?? 0) < MAX_INSTANT_EMAILS_PER_DAY
 }
 
-/** Sends one localized instant notification email if the recipient has an email and is within rate limits. */
+/** Sends one localized instant notification email if the recipient has a confirmed email and is within rate limits. */
 export async function deliverInstantNotificationEmail(
   userId: string,
   notificationId: string | null,
@@ -471,11 +471,12 @@ export async function deliverInstantNotificationEmail(
   sender: EmailSender = sendEmail,
 ): Promise<'sent' | 'rate_limited' | 'skipped'> {
   const [u] = await db
-    .select({ email: users.email, locale: users.locale })
+    .select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt, locale: users.locale })
     .from(users)
     .where(eq(users.id, userId))
     .limit(1)
-  if (!u?.email) return 'skipped'
+  // Only to a confirmed address (LIV-161): an unconfirmed one may belong to someone else
+  if (!u?.email || !u.emailVerifiedAt) return 'skipped'
 
   if (!(await canSendInstantNotificationEmail(userId, now))) {
     // Leave emailedAt NULL so this notification rolls cleanly into the user's daily digest.
@@ -533,7 +534,7 @@ export async function sendNotificationDigests(
 
   const userIds = [...byUser.keys()]
   const [userRows, settingRows] = await Promise.all([
-    db.select({ id: users.id, email: users.email, locale: users.locale }).from(users).where(inArray(users.id, userIds)),
+    db.select({ id: users.id, email: users.email, emailVerifiedAt: users.emailVerifiedAt, locale: users.locale }).from(users).where(inArray(users.id, userIds)),
     db.select().from(notificationSettings).where(inArray(notificationSettings.userId, userIds)),
   ])
   const userMap = new Map(userRows.map((u) => [u.id, u]))
@@ -544,7 +545,7 @@ export async function sendNotificationDigests(
 
   for (const [userId, items] of byUser) {
     const u = userMap.get(userId)
-    if (!u?.email) continue
+    if (!u?.email || !u.emailVerifiedAt) continue // only to a confirmed address, as the instant emails
     const st = settingMap.get(userId)
     if (st && st.emailDigestEnabled === false) continue
     if (st?.lastDigestSentAt && now.getTime() - st.lastDigestSentAt.getTime() < DIGEST_COOLDOWN_MS) continue

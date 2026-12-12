@@ -12,6 +12,7 @@ import { recordJobFailure } from '../errors/record.js'
 import { finishTimings } from './timings.js'
 import { notifyPackageReady } from '../notifications/notifications.js'
 import { cantSwitchText, isSwitchableKind, switchAndRequeue, switchBlock } from './switch-kind.js'
+import { errorText } from '../db/errors.js'
 
 /** A worker's Result, as apps/studio-worker/CONTRACT.md defines it (only the fields Virvi reads are typed). */
 export type ContractResult = {
@@ -427,7 +428,7 @@ export async function failJobs(
       await settleDesign(job.designId, tx)
       return job
     }).catch((err) => {
-      console.error(`[studio] failing job ${id} failed:`, err instanceof Error ? err.message : err)
+      console.error(`[studio] failing job ${id} failed:`, errorText(err))
       return null
     })
     if (!r) continue
@@ -437,7 +438,7 @@ export async function failJobs(
       await recordStudioFailure(r, error)
       await publishStudio(r.designId, { type: 'job', jobId: r.id, status: 'failed', outcome: 'error', error })
     } catch (err) {
-      console.error(`[studio] after failing job ${id}:`, err instanceof Error ? err.message : err)
+      console.error(`[studio] after failing job ${id}:`, errorText(err))
     }
   }
   return n

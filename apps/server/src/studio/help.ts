@@ -4,6 +4,7 @@ import { notifications, studioDesigns, studioHelpRequests, studioMessages, users
 import { config } from '../config.js'
 import { inBackground, notify } from '../notifications/notifications.js'
 import { publishStudio } from './events.js'
+import { uniqueViolation } from '../beats/errors.js'
 
 /**
  * Help requests: someone on a design presses Help and Virvi support is asked to step in, with a design or with a
@@ -42,7 +43,7 @@ export async function requestHelp(d: Design, userId: string, text: string, now: 
       return r.id
     })
   } catch (err) {
-    if ((err as { code?: string }).code === '23505') {
+    if (uniqueViolation(err) !== null) {
       return { ok: false, status: 409, code: 'help_open', error: 'Virvi support has already been asked about this design and will reply here.' }
     }
     throw err

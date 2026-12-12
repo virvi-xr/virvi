@@ -30,7 +30,8 @@ describe('moderation', () => {
     await settle()
     const [log] = await db.select().from(moderationActions)
     expect(log).toMatchObject({ targetType: 'asset', targetId: m.id, action: 'taken_down', reason: 'Copyright claim', actorId: admin.id, ownerId: owner.id })
-    const [[, subject, html]] = emailsTo(owner.email)
+    // The bell's own email (LIV-30) goes out too: this is the one that says why and how to appeal
+    const [, subject, html] = emailsTo(owner.email).find(([, s]) => String(s).startsWith('Virvi took down'))!
     expect(subject).toBe('Virvi took down your model Chair <b>')
     expect(html).toContain('Chair &lt;b&gt;') // escaped in the body
     expect(html).toContain('Why: Copyright claim')

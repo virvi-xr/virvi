@@ -20,6 +20,7 @@ import { beatClaims, beats, giveawayClaims, giveaways, notificationSettings, not
 import { memberIds } from '../studio/members.js'
 import type { Exec } from '../studio/quota.js'
 import { deliverInstantNotificationEmail } from './email.js'
+import { errorText } from '../db/errors.js'
 
 /**
  * In-app notifications (LIV-159). A row carries names and design titles only, never prompt or chat text. With a
@@ -182,7 +183,7 @@ export async function flushNotifications(): Promise<void> {
 
 /** Never throws: a notification must not fail what it reports. */
 async function quietly(what: string, fn: () => Promise<void>) {
-  try { await fn() } catch (err) { console.error(`[notifications] ${what} failed:`, err instanceof Error ? err.message : err) }
+  try { await fn() } catch (err) { console.error(`[notifications] ${what} failed:`, errorText(err)) }
 }
 
 const nameOf = async (userId: string): Promise<string> =>

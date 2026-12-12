@@ -182,7 +182,8 @@ let storageBase: string | null = null
  * storage (thumbnails, catalog models, room sets) and URLs anywhere else are not.
  */
 export function isUploadUrl(url: string): boolean {
-  storageBase ??= createStorage().getPublicUrl('')
+  // The base is the URL of a one-letter key without that letter: an empty key is refused (LIV-258)
+  storageBase ??= createStorage().getPublicUrl('x').slice(0, -1)
   if (!url.startsWith(storageBase)) return false
   return UPLOAD_KEY.test(url.slice(storageBase.length).split(/[?#]/)[0])
 }

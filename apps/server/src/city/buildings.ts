@@ -33,6 +33,7 @@ import type { SceneAccess } from '../auth/permissions.js'
 import { getStripe, STRIPE_SAAS_TAX_CODE } from '../integrations/stripe.js'
 import { recordCreatorEarning } from '../payouts/service.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
+import { uniqueViolation } from '../beats/errors.js'
 
 export const CITY_ZONES = ['storefront', 'music_venue', 'club', 'gallery', 'studio', 'office'] as const
 export type CityZone = (typeof CITY_ZONES)[number]
@@ -341,7 +342,7 @@ export async function createCityBuilding(sceneId: string, createdBy: string, raw
       .returning()
     return row
   } catch (err: any) {
-    if (err?.code === '23505') {
+    if (uniqueViolation(err) !== null) {
       throw new CityBuildingError(409, 'slug_taken', 'A building with that slug already exists in this city scene.')
     }
     throw err

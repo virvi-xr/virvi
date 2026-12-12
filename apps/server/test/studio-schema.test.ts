@@ -66,13 +66,13 @@ describe('design studio schema', () => {
   it('one piece per category per design', async () => {
     const { d } = await design()
     await db.insert(studioPieces).values({ designId: d.id, category: 'hat', name: 'a' })
-    await expect(db.insert(studioPieces).values({ designId: d.id, category: 'hat', name: 'b' })).rejects.toThrow(/unique|duplicate/i)
+    await expect(db.insert(studioPieces).values({ designId: d.id, category: 'hat', name: 'b' })).rejects.toMatchObject({ cause: { code: '23505' } })
   })
 
   it('one open prompt job per design', async () => {
     const { d } = await design()
     await db.insert(studioJobs).values({ designId: d.id, type: 'prompt', payload: {} })
-    await expect(db.insert(studioJobs).values({ designId: d.id, type: 'prompt', payload: {} })).rejects.toThrow(/unique|duplicate/i)
+    await expect(db.insert(studioJobs).values({ designId: d.id, type: 'prompt', payload: {} })).rejects.toMatchObject({ cause: { code: '23505' } })
     await db.insert(studioJobs).values({ designId: d.id, type: 'render', payload: {} })
     await db.insert(studioJobs).values({ designId: d.id, type: 'prompt', status: 'done', payload: {} })
   })
@@ -98,10 +98,10 @@ describe('design studio schema', () => {
     expect(pay).toMatchObject({ status: 'pending', lines: [], prompts: 0, refundedCents: 0, stripeSessionId: null })
     const ent = { revisionId: rev.id, paymentId: pay.id, userId: user.id, designId: d.id, category: 'hat', kind: 'first', amountCents: 2900, status: 'packaging' }
     const [e] = await db.insert(studioEntitlements).values(ent).returning()
-    await expect(db.insert(studioEntitlements).values(ent)).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioEntitlements).values(ent)).rejects.toMatchObject({ cause: { code: '23505' } })
     const report = { entitlementId: e.id, userId: user.id, text: 'the sleeve clips', refundCents: 0, status: 'waived' }
     await db.insert(studioMistakeReports).values(report)
-    await expect(db.insert(studioMistakeReports).values(report)).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioMistakeReports).values(report)).rejects.toMatchObject({ cause: { code: '23505' } })
     const [c] = await db.insert(studioPromptCredits).values({ userId: user.id }).returning()
     expect(c.balance).toBe(0)
   })
@@ -123,10 +123,10 @@ describe('design studio schema', () => {
     const row = { designId: d.id, revisions: 'a,b', viewKey: 'walk-male-default-run', jobId: job.id, status: 'queued' }
     const [r] = await db.insert(studioSetRenders).values(row).returning()
     expect(r).toMatchObject({ frames: 0, fps: null })
-    await expect(db.insert(studioSetRenders).values(row)).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioSetRenders).values(row)).rejects.toMatchObject({ cause: { code: '23505' } })
     const check = { designId: d.id, revisions: 'a,b', emote: 'run', bodyShape: 'male', state: 'fine' }
     await db.insert(studioEmoteChecks).values(check)
-    await expect(db.insert(studioEmoteChecks).values(check)).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioEmoteChecks).values(check)).rejects.toMatchObject({ cause: { code: '23505' } })
     await db.delete(studioDesigns).where(eq(studioDesigns.id, d.id))
     expect(await db.select().from(studioSetRenders)).toEqual([])
   })
@@ -134,7 +134,7 @@ describe('design studio schema', () => {
     const user = await createUser()
     const row = (status: string) => ({ userId: user.id, kind: 'topup', amountCents: 500, method: 'mana', manaAmountWei: '1234500000000000000', status })
     await db.insert(studioPayments).values(row('pending'))
-    await expect(db.insert(studioPayments).values(row('pending'))).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioPayments).values(row('pending'))).rejects.toMatchObject({ cause: { code: '23505' } })
     await db.insert(studioPayments).values(row('expired'))
     expect(await db.select().from(studioPayments)).toHaveLength(2)
   })
@@ -179,9 +179,9 @@ describe('design studio schema', () => {
     const w = '0x' + 'ab'.repeat(20)
     const [inv] = await db.insert(studioDesignInvites).values({ ...base, wallet: w, token: 'w1' }).returning()
     expect([inv.email, inv.wallet]).toEqual([null, w])
-    await expect(db.insert(studioDesignInvites).values({ ...base, wallet: w, token: 'w2' })).rejects.toMatchObject({ code: '23505' })
-    await expect(db.insert(studioDesignInvites).values({ ...base, token: 'w3' })).rejects.toMatchObject({ code: '23514' })
-    await expect(db.insert(studioDesignInvites).values({ ...base, email: 'a@b.co', wallet: '0x' + 'cd'.repeat(20), token: 'w4' })).rejects.toMatchObject({ code: '23514' })
+    await expect(db.insert(studioDesignInvites).values({ ...base, wallet: w, token: 'w2' })).rejects.toMatchObject({ cause: { code: '23505' } })
+    await expect(db.insert(studioDesignInvites).values({ ...base, token: 'w3' })).rejects.toMatchObject({ cause: { code: '23514' } })
+    await expect(db.insert(studioDesignInvites).values({ ...base, email: 'a@b.co', wallet: '0x' + 'cd'.repeat(20), token: 'w4' })).rejects.toMatchObject({ cause: { code: '23514' } })
     await db.update(studioDesignInvites).set({ cancelledAt: new Date() }).where(eq(studioDesignInvites.id, inv.id))
     await db.insert(studioDesignInvites).values({ ...base, wallet: w, token: 'w5' })
   })
@@ -191,7 +191,7 @@ describe('design studio schema', () => {
     const friend = await createUser()
     const row = { designId: d.id, userId: friend.id, role: 'viewer' }
     await db.insert(studioDesignMembers).values(row)
-    await expect(db.insert(studioDesignMembers).values(row)).rejects.toMatchObject({ code: '23505' })
+    await expect(db.insert(studioDesignMembers).values(row)).rejects.toMatchObject({ cause: { code: '23505' } })
     await db.update(studioDesignMembers).set({ leftAt: new Date() }).where(eq(studioDesignMembers.userId, friend.id))
     await db.insert(studioDesignMembers).values(row)
     expect(await db.select().from(studioDesignMembers)).toHaveLength(2)
