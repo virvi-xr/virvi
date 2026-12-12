@@ -1379,7 +1379,7 @@ function useRealApi() {
     /** The scene's World destinations, and Worlds set up in-world for it (Creator Hub `@virvixr/dcl` scenes) it can adopt. */
     getSceneDclDestinations: (sceneId: string) =>
       // otherPlatforms: the other platforms the scene is linked to (absent from servers that predate it)
-      apiFetch<{ destinations: DclDestination[]; adoptable: Array<{ world: string }>; otherPlatforms?: Array<'hyperfy' | 'second_life' | 'ar'> }>(`/api/scenes/${sceneId}/dcl/destinations`),
+      apiFetch<{ destinations: DclDestination[]; adoptable: Array<{ world: string }>; otherPlatforms?: Array<'hyperfy' | 'second_life'> }>(`/api/scenes/${sceneId}/dcl/destinations`),
     /**
      * Disconnects the World from its scene: nothing changes in Decentraland. `grantKept`: Virvi still holds the owner's
      * deploy permission there (`message` says how to remove it). 409 `deploy_in_progress`, 409 `not_a_world`, 403 without full access.

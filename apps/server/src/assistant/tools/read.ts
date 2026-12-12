@@ -27,7 +27,7 @@ export const UNLINKED_NEXT_STEPS: readonly string[] = [
 ]
 /**
  * Spread into a summary: `nextSteps` while the scene has no linked destination, nothing once it has one, nor for a
- * scene evidently for another platform (`otherPlatforms` from the destinations route: a Hyperfy world, Second Life, AR).
+ * scene evidently for another platform (`otherPlatforms` from the destinations route: a Hyperfy world, Second Life).
  */
 export const unlinkedSteps = (destinations: readonly unknown[], otherPlatforms: readonly unknown[] = []): { nextSteps?: string[] } =>
   (destinations.length || otherPlatforms.length ? {} : { nextSteps: [...UNLINKED_NEXT_STEPS] })

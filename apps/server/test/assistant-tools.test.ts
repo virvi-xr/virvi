@@ -335,12 +335,11 @@ describe('assistant tools, run as the owner', () => {
       expect(pub.summary).not.toHaveProperty('nextSteps')
     })
 
-    it('are left out for a scene evidently for another platform (a Hyperfy world, a Second Life pairing, an AR space)', async () => {
+    it('are left out for a scene evidently for another platform (a Hyperfy world, a Second Life pairing)', async () => {
       const { arSpaces, hyperfyWorlds, secondLifePairings } = await import('../src/db/schema.js')
       const links: Array<(id: string) => Promise<unknown>> = [
         (id) => db.insert(hyperfyWorlds).values({ sceneId: id, ownerId: owner.id, name: 'W', keyHash: crypto.randomUUID(), keyPrefix: 'virviw_x' }),
         (id) => db.insert(secondLifePairings).values({ sceneId: id, userId: owner.id, avatarKey: 'k', avatarName: 'A', codeHash: crypto.randomUUID(), secretHash: 's', expiresAt: new Date(Date.now() + 3_600_000), approvedAt: new Date() }),
-        (id) => db.insert(arSpaces).values({ sceneId: id, name: 'Hall' }),
       ]
       for (const linkTo of links) {
         const { scene } = await createScene(owner, 'Elsewhere')
@@ -351,6 +350,17 @@ describe('assistant tools, run as the owner', () => {
         const pub = await runTool(ctx, 'get_scene_publishing', { sceneId: scene.id })
         if (!pub.ok) throw new Error('failed')
         expect(pub.summary).not.toHaveProperty('nextSteps')
+      }
+      // An AR space alone is not another platform: a Decentraland scene with one still needs the steps
+      {
+        const { scene } = await createScene(owner, 'With AR')
+        await db.insert(arSpaces).values({ sceneId: scene.id, name: 'Hall' })
+        const got = await runTool(ctx, 'get_scene', { sceneId: scene.id })
+        if (!got.ok) throw new Error('failed')
+        expect((got.summary as any).nextSteps).toEqual(STEPS)
+        const pub = await runTool(ctx, 'get_scene_publishing', { sceneId: scene.id })
+        if (!pub.ok) throw new Error('failed')
+        expect((pub.summary as any).nextSteps).toEqual(STEPS)
       }
       // A Second Life pairing that was never approved, or was revoked, links nothing
       for (const extra of [{ approvedAt: null }, { approvedAt: new Date(), revokedAt: new Date() }]) {

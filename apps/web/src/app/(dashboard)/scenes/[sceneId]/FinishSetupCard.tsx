@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth'
 import { useI18n } from '@/lib/i18n/context'
 import { FINISH_SETUP_SNIPPET, needsFinishSetup } from '@/lib/finish-setup'
 
-/** Shown while a scene has no Decentraland destination (and isn't linked to another platform): link a place, then call createVirvi() with no scene id.
+/** Shown while a scene has no Decentraland destination (and isn't linked to Hyperfy or Second Life): link a place, then call createVirvi() with no scene id.
  *  Reads the list itself so that someone who can't see it (or a failed load) gets no card rather than a wrong one. */
 export function FinishSetupCard({ sceneId }: { sceneId: string }) {
   const { t } = useI18n()
