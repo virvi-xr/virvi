@@ -118,6 +118,22 @@ describe('assistant tools, run as the owner', () => {
     expect((await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, el.id) }))!.properties).toEqual(props)
   })
 
+  it('update_element hands an element to scene code and names it, and undo puts both back (LIV-350)', async () => {
+    const el = await createElement(presetId, { properties: {} })
+    const r = await runTool(ctx, 'update_element', { sceneId, elementId: el.id, customRendering: true, customId: 'main-screen' })
+    expect(r.ok).toBe(true)
+    if (!r.ok) throw new Error('failed')
+    expect(r.label).toBe('Hand the element to scene code')
+    const now = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, el.id) })
+    expect(now!.customRendering).toBe(true)
+    expect(now!.customId).toBe('main-screen')
+    expect(r.undo).toEqual({ method: 'PUT', url: `/api/elements/${el.id}`, body: { customRendering: false, customId: null } })
+    expect((await inject(ctx, r.undo!)).status).toBe(200)
+    const back = await db.query.sceneElements.findFirst({ where: eq(sceneElements.id, el.id) })
+    expect(back!.customRendering).toBe(false)
+    expect(back!.customId).toBeNull()
+  })
+
   it('create_element gives an undo that deletes the element', async () => {
     const r = await runTool(ctx, 'create_element', { sceneId, presetId, type: 'image', name: 'Poster', properties: { textureSrc: 'https://cdn.example/p.png' } })
     expect(r.ok).toBe(true)

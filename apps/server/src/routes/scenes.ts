@@ -85,7 +85,7 @@ interface CreateElementBody {
   type: 'image' | 'video' | 'nft' | 'sound' | 'widget' | 'model' | 'custom' | 'ad_space' | 'claim_point'
   name: string
   enabled?: boolean
-  customId?: string
+  customId?: string | null
   customRendering?: boolean
   clickEvent?: unknown
   properties?: unknown
@@ -93,7 +93,7 @@ interface CreateElementBody {
 
 interface CreateInstanceBody {
   enabled?: boolean
-  customId?: string
+  customId?: string | null
   customRendering?: boolean
   position?: unknown
   rotation?: unknown
@@ -106,7 +106,7 @@ interface CreateInstanceBody {
 
 interface UpdateInstanceBody {
   enabled?: boolean
-  customId?: string
+  customId?: string | null
   customRendering?: boolean
   position?: unknown
   rotation?: unknown
@@ -191,6 +191,27 @@ function tidyClick(body: { clickEvent?: unknown } | null | undefined, reply: Fas
     return false
   }
   body.clickEvent = c.value
+  return true
+}
+
+/**
+ * The two fields scene code reads (LIV-350). `customId` is the name the code looks an item up by: text of at most 128
+ * characters, stored trimmed, and empty or null clears it. `customRendering` hands the item to scene code: true or false.
+ */
+function tidyCode(body: { customId?: unknown; customRendering?: unknown } | null | undefined, reply: FastifyReply): boolean {
+  if (!body) return true
+  if (body.customRendering !== undefined && typeof body.customRendering !== 'boolean') {
+    reply.status(400).send({ error: 'bad_custom_rendering', message: 'customRendering must be true or false' })
+    return false
+  }
+  if (body.customId !== undefined && body.customId !== null) {
+    const id = typeof body.customId === 'string' ? body.customId.replace(/[\u0000-\u001f\u007f]/g, '').trim() : null
+    if (id === null || id.length > 128) {
+      reply.status(400).send({ error: 'bad_custom_id', message: 'customId must be text of at most 128 characters' })
+      return false
+    }
+    body.customId = id || null
+  }
   return true
 }
 
@@ -724,6 +745,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!UUID_RE.test(presetId)) return reply.status(404).send({ error: 'Preset not found' })
       const body = (request.body ?? {}) as Partial<CreateElementBody>
       if (!tidyClick(body, reply)) return reply
+      if (!tidyCode(body, reply)) return reply
       const { type, name, enabled, customId, customRendering, clickEvent, properties } = body
 
       if (!type || !name || typeof type !== 'string' || typeof name !== 'string') {
@@ -823,6 +845,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: 'Invalid element type' })
       }
       if (!tidyClick(body, reply)) return reply
+      if (!tidyCode(body, reply)) return reply
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -985,6 +1008,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!UUID_RE.test(elementId)) return reply.status(404).send({ error: 'Element not found' })
       const body = (request.body ?? {}) as CreateInstanceBody
       if (!tidyClick(body, reply)) return reply
+      if (!tidyCode(body, reply)) return reply
 
       const element = await db.query.sceneElements.findFirst({
         where: eq(sceneElements.id, elementId),
@@ -1053,6 +1077,7 @@ export default async function sceneRoutes(app: FastifyInstance) {
       if (!UUID_RE.test(instanceId)) return reply.status(404).send({ error: 'Instance not found' })
       const body = (request.body ?? {}) as UpdateInstanceBody
       if (!tidyClick(body, reply)) return reply
+      if (!tidyCode(body, reply)) return reply
 
       const instance = await db.query.sceneElementInstances.findFirst({
         where: eq(sceneElementInstances.id, instanceId),

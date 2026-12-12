@@ -23,8 +23,8 @@ function read<A>(def: Omit<ToolDef<A>, 'effect'>): ToolDef<A> {
   return { ...def, effect: 'read' }
 }
 
-const ELEMENT_KEYS = ['id', 'type', 'name', 'enabled', 'customId', 'properties', 'roomSetId'] as const
-const INSTANCE_KEYS = ['id', 'enabled', 'customId', 'position', 'rotation', 'scale', 'parentInstanceId', 'withCollisions'] as const
+const ELEMENT_KEYS = ['id', 'type', 'name', 'enabled', 'customId', 'customRendering', 'properties', 'roomSetId'] as const
+const INSTANCE_KEYS = ['id', 'enabled', 'customId', 'customRendering', 'position', 'rotation', 'scale', 'parentInstanceId', 'withCollisions'] as const
 
 export const READ_TOOLS: ToolDef<any>[] = [
   read({
