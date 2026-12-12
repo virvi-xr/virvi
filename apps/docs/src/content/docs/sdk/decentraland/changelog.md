@@ -11,7 +11,7 @@ When a scene is behind, its page in the dashboard says which version it runs, li
 
 No release so far has needed changes to scene code, so none is marked as breaking.
 
-## 2.26.0 — unreleased
+## 2.26.0 — 2026-12-12
 
 - **The HUD says why editing is off:** in a scene that passes `sceneId` to `createVirvi`, when you can't edit at that place the HUD shows one panel that says why and what to do next: link the place on the Sync & Worlds page of your dashboard, publish again or redeploy, try again while Decentraland isn't answering, or restore a deleted scene. Stats and Alerts stay. Before, Layout sat on "Loading…" and the other tabs said only hosts, co-hosts and editors could use them. The console line names the fix for developers: once the place is linked, call `createVirvi()` without `sceneId`.
 - **Editing from a local preview:** the HUD in a local preview offers **Allow editing**. It opens a page on your dashboard; approve there and the HUD picks it up by itself, for 24 hours. You can turn it off from your dashboard. A preview can't manage roles, raffles, presets or upload links; do those on the dashboard. While a preview is approved, raffle entry is unavailable and BEAT and giveaway cards do not appear.
