@@ -1078,6 +1078,7 @@ const NOT_CROSS_ACCOUNT: Record<string, string> = {
   'GET /hook/config': 'public by owner decision: scene content is public in-world',
   'GET /hook/scene': 'public by owner decision: scene content is public in-world',
   'GET /api/public/venues/:venueId/availability': 'public by design: published Virvi City venue availability slots (LIV-265)',
+  'GET /api/public/venues/by-slug/:slug': 'public by design: one listed venue for its booking page; an unlisted or unknown slug is 404',
   'POST /api/venues/:venueId/book': 'self-serve booking on published Virvi City venues; checks venue is published and booking belongs to caller (LIV-265)',
   'GET /api/welcome-back/:code': 'the personal invite code is the auth; hides private email and returns only public greeting/offer',
   'POST /api/welcome-back/:code/redeem': 'the personal single-use invite code is the auth; atomic claim prevents reuse',
