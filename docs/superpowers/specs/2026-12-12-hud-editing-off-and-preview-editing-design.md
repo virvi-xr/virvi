@@ -1,6 +1,8 @@
 # Editing is off here: clear guidance, and editing from local preview
 
-Date: 12 December 2026. Status: awaiting approval.
+Date: 12 December 2026. Status: approved 12 December; built on `feat/hud-editing-off`.
+
+Corrections made while building: the dashboard has no "Publish tab" (locations are linked on Sync & Worlds, and the text below now says so); the client exposes the status as `editingStatus`; a guest at a deployed place also gets no HUD.
 
 ## Why
 
@@ -90,7 +92,7 @@ names the case at sign-in (below), so the HUD does not guess:
 |---|---|---|---|
 | Local preview, approval possible | Editing is off in this preview | This is a local preview, so Virvi can't tell it's your scene. Allow it from your dashboard to edit here for 24 hours. | Allow editing |
 | Local preview, waiting | Waiting for your approval | Approve this preview in the page that just opened. | Open the page again |
-| Deployed, location not linked | Editing is off here | This place isn't linked to the scene in Virvi yet. Link it on the scene's Publish tab, then come back. | Open Publish tab |
+| Deployed, location not linked | Editing is off here | This place isn't linked to the scene in Virvi yet. Link it on the dashboard's Sync & Worlds page, then come back. | Open Sync & Worlds |
 
 The deployed case has a line per reason the server can give, each with its own advice: not linked; linked to
 a different scene; this deployment isn't the one Virvi recorded (redeploy from Virvi, or publish again);
@@ -132,7 +134,7 @@ Routes (names are the builder's to settle):
   the HUD does not guess.
 - **Every request with a preview pass** checks the approval is still live (not revoked, not expired), the way
   a Hyperfy pass checks its pairing.
-- **List and revoke** (dashboard session): the scene's Publish tab shows "Preview editing" with each live
+- **List and revoke** (dashboard session): the dashboard's Sync & Worlds page shows "Preview editing" with each live
   approval (label, wallet, expires) and Revoke.
 
 **What a preview pass opens** (owner's decision: narrow). Exactly the routes a Hyperfy HUD pass opens today
@@ -147,7 +149,7 @@ while the waiting panel is open.
 ### 3. Dashboard: finish setup
 
 A scene with no linked location shows a "Finish setup" card on its page: link a World or parcels on the
-Publish tab, then use `createVirvi()` with no scene id. Copyable snippet. It goes away once a location is
+Sync & Worlds page, then use `createVirvi()` with no scene id. Copyable snippet. It goes away once a location is
 linked. English and Spanish.
 
 ### 4. MCP and assistant tools
