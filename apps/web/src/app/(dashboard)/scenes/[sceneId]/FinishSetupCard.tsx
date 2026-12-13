@@ -17,7 +17,7 @@ export function FinishSetupCard({ sceneId }: { sceneId: string }) {
   useEffect(() => {
     let live = true
     api.getSceneDclDestinations(sceneId)
-      .then((r) => { if (live) setShow(needsFinishSetup(r.destinations, r.otherPlatforms ?? [])) })
+      .then((r) => { if (live) setShow(needsFinishSetup(r.destinations, r.otherPlatforms ?? [], r.linkedLocations ?? [])) })
       .catch(() => { if (live) setShow(false) })
     return () => { live = false }
     // useApi() returns new functions every render; reload when the scene or session changes

@@ -855,7 +855,7 @@ describe('World destination routes', () => {
       const { scene } = await createScene(user)
       const empty = await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)
       expect(empty.statusCode).toBe(200)
-      expect(empty.json()).toEqual({ destinations: [], adoptable: [], otherPlatforms: [] })
+      expect(empty.json()).toEqual({ destinations: [], linkedLocations: [], adoptable: [], otherPlatforms: [] })
 
       // A Creator Hub scene set up for this Virvi scene, one set up for another scene, and an ended setup
       const { scene: other } = await createScene(user, 'Other')
@@ -903,6 +903,100 @@ describe('World destination routes', () => {
       const stranger = await createUser()
       expect((await req('GET', `/api/scenes/${scene.id}/dcl/destinations`, undefined, stranger)).statusCode).toBe(404)
       expect((await req('GET', '/api/scenes/not-a-uuid/dcl/destinations')).statusCode).toBe(404)
+    })
+  })
+
+  describe('POST / DELETE /api/scenes/:sceneId/dcl/linked-locations', () => {
+    it('links a self-deployed World (empty or live) for owner or allowed deployer without creating a Virvi destination, and unlinks cleanly', async () => {
+      const { scene } = await createScene(user)
+      worlds.deployers.set('sdkworld.dcl.eth', { owner: user.wallet!, deployers: [] })
+
+      // Works even before the first SDK deploy (empty World)
+      const linked = await req('POST', `/api/scenes/${scene.id}/dcl/linked-locations`, { kind: 'world', world: 'sdkworld.dcl.eth' })
+      expect(linked.statusCode).toBe(201)
+      expect(linked.json().linkedLocation).toMatchObject({
+        kind: 'world',
+        worldName: 'sdkworld.dcl.eth',
+        locationKey: 'world:sdkworld.dcl.eth',
+        deploymentEntityId: null,
+        adoptable: false,
+      })
+
+      const listed = await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)
+      expect(listed.statusCode).toBe(200)
+      expect(listed.json().destinations).toEqual([])
+      expect(listed.json().linkedLocations).toHaveLength(1)
+      expect(listed.json().linkedLocations[0].worldName).toBe('sdkworld.dcl.eth')
+
+      // Authorized deployer (not owner) can also link a World with a live SDK entity
+      const DEPLOYER = '0x9999999999999999999999999999999999999999'
+      const deployerUser = await createUser({ wallet: DEPLOYER })
+      const { scene: deployerScene } = await createScene(deployerUser, 'Deployer Scene')
+      worlds.deployers.set('team.dcl.eth', { owner: '0x7777777777777777777777777777777777777777', deployers: [DEPLOYER] })
+      worlds.entities.set('team.dcl.eth', [liveEntity('sdk-live-1', ['0,0', '0,1'])])
+
+      const linkedByDeployer = await req('POST', `/api/scenes/${deployerScene.id}/dcl/linked-locations`, { kind: 'world', world: 'team.dcl.eth' }, deployerUser)
+      expect(linkedByDeployer.statusCode).toBe(201)
+      expect(linkedByDeployer.json().linkedLocation).toMatchObject({
+        worldName: 'team.dcl.eth',
+        deploymentEntityId: 'sdk-live-1',
+        adoptable: true,
+      })
+
+      // Unlinking removes it cleanly
+      const setupId = linked.json().linkedLocation.id
+      const del = await req('DELETE', `/api/scenes/${scene.id}/dcl/linked-locations/${setupId}`)
+      expect(del.statusCode).toBe(200)
+      expect(del.json().ok).toBe(true)
+      const after = await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)
+      expect(after.json().linkedLocations).toEqual([])
+    })
+
+    it('rejects non-owners with 403 and refuses to silently steal another scene link unless replace=true by an authorized editor', async () => {
+      const { scene: s1 } = await createScene(user, 'Scene One')
+      const { scene: s2 } = await createScene(user, 'Scene Two')
+      worlds.deployers.set('owned.dcl.eth', { owner: user.wallet!, deployers: [] })
+      worlds.deployers.set('other.dcl.eth', { owner: '0x8888888888888888888888888888888888888888', deployers: [] })
+
+      // Not owner or deployer -> 403
+      const denied = await req('POST', `/api/scenes/${s1.id}/dcl/linked-locations`, { kind: 'world', world: 'other.dcl.eth' })
+      expect(denied.statusCode).toBe(403)
+      expect(denied.json().error).toBe('not_world_owner')
+
+      // Link to s1
+      expect((await req('POST', `/api/scenes/${s1.id}/dcl/linked-locations`, { kind: 'world', world: 'owned.dcl.eth' })).statusCode).toBe(201)
+
+      // Linking to s2 without replace=true -> 409 with canReplace=true
+      const conflict = await req('POST', `/api/scenes/${s2.id}/dcl/linked-locations`, { kind: 'world', world: 'owned.dcl.eth' })
+      expect(conflict.statusCode).toBe(409)
+      expect(conflict.json().error).toBe('world_in_use')
+      expect(conflict.json().canReplace).toBe(true)
+
+      // With replace=true -> moves link cleanly to s2
+      const moved = await req('POST', `/api/scenes/${s2.id}/dcl/linked-locations`, { kind: 'world', world: 'owned.dcl.eth', replace: true })
+      expect(moved.statusCode).toBe(201)
+      expect((await req('GET', `/api/scenes/${s1.id}/dcl/destinations`)).json().linkedLocations).toEqual([])
+      expect((await req('GET', `/api/scenes/${s2.id}/dcl/destinations`)).json().linkedLocations).toHaveLength(1)
+    })
+
+    it('links self-deployed Genesis City parcels when the caller controls them', async () => {
+      const { scene } = await createScene(user)
+      for (const p of ['10,-20', '10,-21']) {
+        dir.rights.set(p, { owner: user.wallet!.toLowerCase(), operator: null, updateOperator: null, updateManagers: [], approvedForAll: [] })
+      }
+
+      const res = await req('POST', `/api/scenes/${scene.id}/dcl/linked-locations`, { kind: 'parcels', parcels: ['10,-20', '10,-21'], base: '10,-20' })
+      expect(res.statusCode).toBe(201)
+      expect(res.json().linkedLocation).toMatchObject({
+        kind: 'parcels',
+        locationKey: 'gc:10,-20',
+        base: '10,-20',
+        parcels: ['10,-20', '10,-21'],
+      })
+
+      const listed = await req('GET', `/api/scenes/${scene.id}/dcl/destinations`)
+      expect(listed.json().linkedLocations).toHaveLength(1)
+      expect(listed.json().linkedLocations[0].locationKey).toBe('gc:10,-20')
     })
   })
 

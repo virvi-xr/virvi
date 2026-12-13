@@ -73,7 +73,7 @@ import { getSceneAccess, hasScope, isFullAccess } from '../auth/permissions.js'
 import { fromParam, isUuid } from '../auth/scene-from.js'
 import { verifiedWalletsOf } from '../analytics/claims.js'
 import { DirectoryUnavailableError, getDclDirectory } from '../analytics/dcl-directory.js'
-import { getActiveSetup } from '../setup/setups.js'
+import { getActiveSetup, linkLocation, unlinkLocationSetup } from '../setup/setups.js'
 import { config } from '../config.js'
 import { builtByVirvi, modelsInScene, pendingModels } from '../services/dcl/assemble.js'
 import { chainSigner, signedFetchPayload, verifyChain, virviParcelSigner, virviSigner, type AuthChain } from '../services/dcl/entity.js'
@@ -235,6 +235,33 @@ export async function ownerFor(userId: string, world: string): Promise<string> {
   const [{ owner }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(userId)])
   if (!owner || !wallets.includes(owner)) throw new RouteError(403, 'not_world_owner')
   return owner
+}
+
+/** Caller's verified wallet that owns or has deploy permission on a World (for self-deployed SDK linking). */
+async function worldControllerFor(userId: string, world: string): Promise<string> {
+  const [{ owner, deployers }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(userId)])
+  if (owner && wallets.includes(owner)) return owner
+  const deployer = deployers.find((d) => wallets.includes(d))
+  if (deployer) return deployer
+  throw new RouteError(403, 'not_world_owner', {
+    message: `None of your linked wallets owns or has deploy permission on ${world}.`,
+  })
+}
+
+/** Scene metadata for an active location setup (without a destinationId), shaped like ConnectedScene. */
+async function connectedSceneForLocation(actor: Actor, otherSceneId: string): Promise<{ connectedScene: ConnectedScene; canReplace: boolean }> {
+  const access = await getSceneAccess(actor, otherSceneId)
+  if (access.level === 'none') {
+    const deleted = await db.query.scenes.findFirst({ where: eq(scenes.id, otherSceneId), columns: { name: true, deletedAt: true, ownerId: true, orgId: true, restorerIds: true } })
+    if (deleted?.deletedAt && (await mayManageDeletion(actor, deleted))) {
+      return { connectedScene: { sceneId: otherSceneId, name: `${deleted.name} (deleted)`, canDisconnect: false }, canReplace: false }
+    }
+    return { connectedScene: { name: null, canDisconnect: false }, canReplace: false }
+  }
+  const scene = await db.query.scenes.findFirst({ where: eq(scenes.id, otherSceneId), columns: { name: true } })
+  if (!scene) return { connectedScene: { name: null, canDisconnect: false }, canReplace: false }
+  const full = isFullAccess(access)
+  return { connectedScene: { sceneId: otherSceneId, name: scene.name, canDisconnect: false }, canReplace: full }
 }
 
 /**
@@ -536,10 +563,12 @@ export default async function dclDestinationRoutes(app: FastifyInstance) {
 
   app.get<{ Params: { world: string } }>('/api/dcl/worlds/:world', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
     const world = worldParam(request.params.world)
-    const [{ owner }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(request.user.id)])
+    const [{ owner, deployers }, wallets] = await Promise.all([read(() => getWorldsClient().getDeployers(world)), verifiedWalletsOf(request.user.id)])
     const storage = owner ? await read(() => getWorldsClient().getWalletStats(owner)) : null
     const connected = (await connectedScenesOf(actorFromClaims(request.user), [world])).get(world) ?? null
-    return reply.send({ ...(await describeWorld(world, storage, connected)), owner: !!owner && wallets.includes(owner) })
+    const isOwner = !!owner && wallets.includes(owner)
+    const canDeploy = isOwner || deployers.some((d) => wallets.includes(d))
+    return reply.send({ ...(await describeWorld(world, storage, connected)), owner: isOwner, canDeploy })
   }))
 
   app.get<{ Querystring: { parcels?: string; base?: string } }>('/api/dcl/parcels', { preHandler: [requireDashboardSession], config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (request, reply) => handle(reply, async () => {
@@ -971,8 +1000,10 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
     return reply.send({ destination: await reload(dest.id) })
   }))
 
-  // `adoptable`: Worlds whose active location setup is this scene (a Creator Hub `@virvixr/dcl` scene) and that no
+  // `adoptable`: Worlds whose active location setup is this scene (a Creator Hub / SDK `@virvixr/dcl` scene) and that no
   // destination uses yet. Adopting one is POST /api/dcl/destinations without a plot.
+  // `linkedLocations`: active self-deployed location setups (Worlds and Genesis City parcels) not covered by a
+  // Virvi-managed destination, excluding Worlds whose live scene was built by Virvi and then disconnected.
   // `otherPlatforms`: the other platforms the scene is linked to (scenes/other-platforms.ts), for the setup guidance.
   app.get<{ Params: { sceneId: string } }>('/api/scenes/:sceneId/dcl/destinations', async (request, reply) => handle(reply, async () => {
     const { sceneId } = request.params
@@ -984,23 +1015,267 @@ async function inspectLiveStatus(dest: Destination): Promise<DclLiveStatus> {
       orderBy: [dclWorldDestinations.createdAt],
     })
     const setUp = await db
-      .select({ world: analyticsScenes.worldName, entityId: locationSetups.deploymentEntityId, baseParcel: analyticsScenes.baseParcel })
+      .select({
+        id: locationSetups.id,
+        kind: analyticsScenes.kind,
+        locationKey: analyticsScenes.locationKey,
+        world: analyticsScenes.worldName,
+        entityId: locationSetups.deploymentEntityId,
+        baseParcel: analyticsScenes.baseParcel,
+        parcels: analyticsScenes.parcels,
+        startedAt: locationSetups.startedAt,
+      })
       .from(locationSetups)
       .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
-      .where(and(eq(locationSetups.virviSceneId, sceneId), isNull(locationSetups.endedAt), eq(analyticsScenes.kind, 'world')))
-    const worlds = unique(setUp.map((r) => r.world?.toLowerCase()).filter((w): w is string => !!w))
-    const taken = worlds.length
-      ? new Set((await db.query.dclWorldDestinations.findMany({ where: inArray(dclWorldDestinations.worldName, worlds), columns: { worldName: true } })).map((d) => d.worldName))
+      .where(and(eq(locationSetups.virviSceneId, sceneId), isNull(locationSetups.endedAt)))
+      .orderBy(locationSetups.startedAt)
+
+    const destWorlds = new Set(destinations.map((d) => d.worldName?.toLowerCase()).filter((w): w is string => !!w))
+    const destParcelSet = new Set(destinations.filter((d) => d.kind === 'parcels').flatMap((d) => [d.base, ...d.parcels]))
+    const worlds = unique(setUp.filter((r) => r.kind === 'world').map((r) => r.world?.toLowerCase()).filter((w): w is string => !!w))
+    const takenWorlds = worlds.length
+      ? new Set((await db.query.dclWorldDestinations.findMany({ where: inArray(dclWorldDestinations.worldName, worlds), columns: { worldName: true } })).map((d) => d.worldName?.toLowerCase()))
       : new Set<string>()
-    // Only Creator Hub scenes are adopted: a Virvi-built scene still set up here is a World disconnected from this scene
-    // (offering it back would undo the disconnect). Left out too when Decentraland can't say right now.
+
     const adoptable: Array<{ world: string }> = []
-    for (const world of worlds.filter((w) => !taken.has(w))) {
-      const row = setUp.find((r) => r.world?.toLowerCase() === world)!
-      if ((await setupBuiltByVirvi(world, row.entityId, row.baseParcel)) === false) adoptable.push({ world })
+    const linkedLocations: Array<{
+      id: string
+      kind: 'world' | 'parcels'
+      locationKey: string
+      worldName: string | null
+      base: string | null
+      parcels: string[]
+      deploymentEntityId: string | null
+      startedAt: string
+      adoptable: boolean
+    }> = []
+
+    for (const row of setUp) {
+      if (row.kind === 'world') {
+        const world = row.world?.toLowerCase() ?? null
+        if (!world || destWorlds.has(world) || takenWorlds.has(world)) continue
+        const built = await setupBuiltByVirvi(world, row.entityId, row.baseParcel)
+        // A Virvi-built scene still set up here is a World disconnected from this scene (don't resurrect it).
+        if (built === true) continue
+        const canAdopt = built === false
+        if (canAdopt) adoptable.push({ world })
+        linkedLocations.push({
+          id: row.id,
+          kind: 'world',
+          locationKey: row.locationKey,
+          worldName: world,
+          base: row.baseParcel,
+          parcels: row.parcels ?? [],
+          deploymentEntityId: row.entityId,
+          startedAt: row.startedAt.toISOString(),
+          adoptable: canAdopt,
+        })
+      } else if (row.kind === 'parcels') {
+        const parcels = row.parcels?.length ? row.parcels : (row.baseParcel ? [row.baseParcel] : [])
+        if (row.baseParcel && destParcelSet.has(row.baseParcel)) continue
+        if (parcels.some((p) => destParcelSet.has(p))) continue
+        linkedLocations.push({
+          id: row.id,
+          kind: 'parcels',
+          locationKey: row.locationKey,
+          worldName: null,
+          base: row.baseParcel,
+          parcels,
+          deploymentEntityId: row.entityId,
+          startedAt: row.startedAt.toISOString(),
+          adoptable: false,
+        })
+      }
     }
-    return reply.send({ destinations, adoptable, otherPlatforms: await otherPlatformsOf(sceneId) })
+    return reply.send({ destinations, linkedLocations, adoptable, otherPlatforms: await otherPlatformsOf(sceneId) })
   }))
+
+  // Link a self-deployed Decentraland World or Genesis City LAND parcels to an existing Virvi scene without deploying
+  // anything from Virvi. The user keeps deploying with the Decentraland SDK / Creator Hub and calls `createVirvi()`.
+  app.post<{
+    Params: { sceneId: string }
+    Body: { kind?: unknown; world?: unknown; parcels?: unknown; base?: unknown; plot?: unknown; replace?: unknown }
+  }>('/api/scenes/:sceneId/dcl/linked-locations', { preHandler: [requireDashboardSession] }, async (request, reply) => handle(reply, async () => {
+    const { sceneId } = request.params
+    const actor = actorFromClaims(request.user)
+    if (!isUuid(sceneId) || !isFullAccess(await getSceneAccess(actor, sceneId))) throw new RouteError(403, 'forbidden')
+    const scene = await db.query.scenes.findFirst({
+      where: and(eq(scenes.id, sceneId), isNull(scenes.deletedAt)),
+      columns: { id: true, name: true, ownerId: true },
+    })
+    if (!scene) throw new RouteError(404, 'not_found')
+
+    const kind = request.body?.kind === 'parcels' ? 'parcels' : 'world'
+    const replace = request.body?.replace === true
+
+    if (kind === 'parcels') {
+      let base: string
+      let parcels: string[]
+      if (request.body?.parcels !== undefined) {
+        ;({ base, parcels } = parseParcelsInput(request.body.parcels, request.body.base))
+      } else if (request.body?.plot !== undefined) {
+        if (!validPlot(request.body.plot)) throw new RouteError(400, 'invalid_plot')
+        parcels = plotParcels(request.body.plot as Plot)
+        base = parcels[0]
+      } else {
+        throw new RouteError(400, 'invalid_parcels', { message: 'Specify at least one parcel.' })
+      }
+
+      const control = await parcelControl(await verifiedWalletsOf(request.user.id), parcels)
+      if (!control.wallet) {
+        throw new RouteError(403, 'not_parcel_controller', {
+          missing: control.missing,
+          message: control.missing
+            ? `None of your linked wallets can deploy to parcel ${control.missing}. Link the wallet that owns or operates these parcels first.`
+            : 'None of your linked wallets can deploy to these parcels.',
+        })
+      }
+
+      const destHit = await overlappingParcelDest(actor, parcels)
+      if (destHit) {
+        if (destHit.sceneId === sceneId) {
+          throw new RouteError(409, 'already_managed_by_virvi', { message: 'These parcels are already connected as a Virvi-managed destination on this scene.' })
+        }
+        throw new RouteError(409, 'parcels_in_use', destHit)
+      }
+
+      const overlap = sql`ARRAY[${sql.join(parcels.map((p) => sql`${p}`), sql`, `)}]::text[]`
+      const otherSetups = await db
+        .select({ virviSceneId: locationSetups.virviSceneId })
+        .from(locationSetups)
+        .innerJoin(analyticsScenes, eq(analyticsScenes.id, locationSetups.analyticsSceneId))
+        .where(and(
+          eq(analyticsScenes.kind, 'parcels'),
+          isNull(locationSetups.endedAt),
+          sql`(${analyticsScenes.parcels} && ${overlap} OR ${analyticsScenes.baseParcel} = ANY(${overlap}))`,
+        ))
+      const conflict = otherSetups.find((r) => r.virviSceneId !== sceneId)
+      if (conflict) {
+        const info = await connectedSceneForLocation(actor, conflict.virviSceneId)
+        if (!info.canReplace || !replace) {
+          throw new RouteError(409, 'parcels_in_use', { sceneId: conflict.virviSceneId, connectedScene: info.connectedScene, canReplace: info.canReplace })
+        }
+      }
+
+      let live: LiveEntity | null = null
+      try {
+        const entities = await contentServerFor({ kind: 'parcels', worldName: null, parcels }).liveEntities({ kind: 'parcels', worldName: null, parcels })
+        live = entities.find((e) => e.pointers.includes(base)) ?? entities[0] ?? null
+      } catch (err) {
+        if (!(err instanceof CatalystError)) throw err
+      }
+
+      const setup = await linkLocation({
+        location: { kind: 'parcels', base, parcels },
+        virviSceneId: scene.id,
+        hostUserId: scene.ownerId,
+        entityId: live?.id ?? null,
+        title: scene.name,
+        base,
+        parcels,
+      })
+      await recordSceneActivity(scene.id, requestActor(request.user), 'scene.updated', { type: 'dcl_location', name: base }, { linked: true, kind: 'parcels', base, parcels })
+      return reply.status(201).send({
+        linkedLocation: {
+          id: setup.id,
+          kind: 'parcels' as const,
+          locationKey: `gc:${base}`,
+          worldName: null,
+          base,
+          parcels,
+          deploymentEntityId: setup.deploymentEntityId,
+          startedAt: setup.startedAt.toISOString(),
+          adoptable: false,
+        },
+      })
+    }
+
+    const world = worldParam(request.body?.world)
+    await worldControllerFor(request.user.id, world)
+
+    const existingDest = await db.query.dclWorldDestinations.findFirst({
+      where: eq(dclWorldDestinations.worldName, world),
+      columns: { id: true, sceneId: true },
+    })
+    if (existingDest) {
+      if (existingDest.sceneId === sceneId) {
+        throw new RouteError(409, 'already_managed_by_virvi', { message: `${world} is already connected as a Virvi-managed destination on this scene.` })
+      }
+      throw new RouteError(409, 'world_in_use', {
+        sceneId: existingDest.sceneId,
+        connectedScene: await connectedSceneOf(actor, existingDest),
+      })
+    }
+
+    const existingLoc = await db.query.analyticsScenes.findFirst({ where: eq(analyticsScenes.locationKey, `world:${world}`) })
+    const existingSetup = existingLoc ? await getActiveSetup(existingLoc.id) : null
+    if (existingSetup && existingSetup.virviSceneId !== sceneId) {
+      const info = await connectedSceneForLocation(actor, existingSetup.virviSceneId)
+      if (!info.canReplace || !replace) {
+        throw new RouteError(409, 'world_in_use', {
+          sceneId: existingSetup.virviSceneId,
+          connectedScene: info.connectedScene,
+          canReplace: info.canReplace,
+        })
+      }
+    }
+
+    let live: LiveEntity | null = null
+    try {
+      const entities = await getWorldsClient().getWorldEntities(world)
+      live = entities[0] ?? null
+    } catch (err) {
+      if (!(err instanceof WorldsError)) throw err
+    }
+
+    const base = live?.metadata?.scene?.base ?? live?.pointers[0]
+    const parcels = live?.metadata?.scene?.parcels ?? live?.pointers
+    const setup = await linkLocation({
+      location: { kind: 'world', world },
+      virviSceneId: scene.id,
+      hostUserId: scene.ownerId,
+      entityId: live?.id ?? null,
+      title: scene.name,
+      base,
+      parcels,
+    })
+    const canAdopt = live ? !builtByVirvi(live.metadata) : false
+    await recordSceneActivity(scene.id, requestActor(request.user), 'scene.updated', { type: 'dcl_location', name: world }, { linked: true, kind: 'world', world })
+    return reply.status(201).send({
+      linkedLocation: {
+        id: setup.id,
+        kind: 'world' as const,
+        locationKey: `world:${world}`,
+        worldName: world,
+        base: base ?? null,
+        parcels: parcels ?? [],
+        deploymentEntityId: setup.deploymentEntityId,
+        startedAt: setup.startedAt.toISOString(),
+        adoptable: canAdopt,
+      },
+    })
+  }))
+
+  app.delete<{ Params: { sceneId: string; setupId: string } }>(
+    '/api/scenes/:sceneId/dcl/linked-locations/:setupId',
+    { preHandler: [requireDashboardSession] },
+    async (request, reply) => handle(reply, async () => {
+      const { sceneId, setupId } = request.params
+      if (!isUuid(sceneId) || !isUuid(setupId)) throw new RouteError(404, 'not_found')
+      const access = await getSceneAccess(actorFromClaims(request.user), sceneId)
+      if (access.level === 'none') throw new RouteError(404, 'not_found')
+      if (!isFullAccess(access)) throw new RouteError(403, 'forbidden')
+      const ended = await unlinkLocationSetup(setupId, sceneId)
+      if (!ended) throw new RouteError(404, 'not_found')
+      await recordSceneActivity(sceneId, requestActor(request.user), 'scene.updated', { type: 'dcl_location', name: ended.worldName ?? ended.baseParcel ?? ended.locationKey }, {
+        unlinked: true,
+        locationKey: ended.locationKey,
+        world: ended.worldName,
+        base: ended.baseParcel,
+      })
+      return reply.send({ ok: true, ...ended })
+    }),
+  )
 
   app.get<{ Params: { sceneId: string } }>(
     '/api/scenes/:sceneId/dcl/publish-status',

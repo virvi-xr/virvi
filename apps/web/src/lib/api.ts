@@ -412,6 +412,18 @@ export type ConnectedScene =
 
 export type DclDestinationMode = 'virvi' | 'sign'
 
+export interface DclLinkedLocation {
+  id: string
+  kind: 'world' | 'parcels'
+  locationKey: string
+  worldName: string | null
+  base: string | null
+  parcels: string[]
+  deploymentEntityId: string | null
+  startedAt: string
+  adoptable: boolean
+}
+
 export interface DclDestination {
   id: string
   /** Absent on older responses: a World. */
@@ -1441,7 +1453,7 @@ function useRealApi() {
 
     // Decentraland Worlds & Genesis City Land
     getDclNames: () => apiFetch<{ wallets: Array<{ address: string; names: DclWorld[] }> }>('/api/dcl/names'),
-    getDclWorld: (world: string) => apiFetch<DclWorld & { owner: boolean }>(`/api/dcl/worlds/${encodeURIComponent(world)}`),
+    getDclWorld: (world: string) => apiFetch<DclWorld & { owner: boolean; canDeploy?: boolean }>(`/api/dcl/worlds/${encodeURIComponent(world)}`),
     checkDclParcels: (parcels: string[], base?: string) => {
       const qs = new URLSearchParams({ parcels: parcels.join(';') })
       if (base) qs.set('base', base)
@@ -1454,10 +1466,32 @@ function useRealApi() {
         | { sceneId: string; kind: 'parcels'; parcels: string[]; base?: string; mode: 'sign'; spawn?: { x: number; z: number } },
     ) =>
       apiFetch<{ destination: DclDestination; replaces?: { parcels: string[] } }>('/api/dcl/destinations', { method: 'POST', userAction: true, body: JSON.stringify(data) }),
-    /** The scene's World destinations, and Worlds set up in-world for it (Creator Hub `@virvixr/dcl` scenes) it can adopt. */
+    /** The scene's World destinations, self-deployed SDK linked locations, and Worlds set up in-world for it it can adopt. */
     getSceneDclDestinations: (sceneId: string) =>
-      // otherPlatforms: the other platforms the scene is linked to (absent from servers that predate it)
-      apiFetch<{ destinations: DclDestination[]; adoptable: Array<{ world: string }>; otherPlatforms?: Array<'hyperfy' | 'second_life'> }>(`/api/scenes/${sceneId}/dcl/destinations`),
+      apiFetch<{
+        destinations: DclDestination[]
+        linkedLocations?: DclLinkedLocation[]
+        adoptable: Array<{ world: string }>
+        otherPlatforms?: Array<'hyperfy' | 'second_life'>
+      }>(`/api/scenes/${sceneId}/dcl/destinations`),
+    /** Link a self-deployed Decentraland World or Genesis City parcels to this scene without Virvi deploying anything. */
+    linkSceneDclLocation: (
+      sceneId: string,
+      data:
+        | { kind: 'world'; world: string; replace?: boolean }
+        | { kind: 'parcels'; parcels: string[]; base?: string; replace?: boolean },
+    ) =>
+      apiFetch<{ linkedLocation: DclLinkedLocation }>(`/api/scenes/${sceneId}/dcl/linked-locations`, {
+        method: 'POST',
+        userAction: true,
+        body: JSON.stringify(data),
+      }),
+    /** Unlink a self-deployed Decentraland World or Genesis City parcels from this scene without touching what is live. */
+    unlinkSceneDclLocation: (sceneId: string, setupId: string) =>
+      apiFetch<{ ok: true; id: string; locationKey: string; worldName: string | null; baseParcel: string | null }>(
+        `/api/scenes/${sceneId}/dcl/linked-locations/${encodeURIComponent(setupId)}`,
+        { method: 'DELETE', userAction: true },
+      ),
     /**
      * Disconnects the World from its scene: nothing changes in Decentraland. `grantKept`: Virvi still holds the owner's
      * deploy permission there (`message` says how to remove it). 409 `deploy_in_progress`, 409 `not_a_world`, 403 without full access.

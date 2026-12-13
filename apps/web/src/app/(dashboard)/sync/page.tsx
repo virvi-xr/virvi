@@ -1,6 +1,6 @@
 'use client'
 import { destinationHistory } from '@/lib/deploy'
-import { useApi, type DclDeployment, type DclDestination } from '@/lib/api'
+import { useApi, type DclDeployment, type DclDestination, type DclLinkedLocation } from '@/lib/api'
 import { API_URL } from '@/lib/config'
 import { safeHttpUrl } from '@/lib/safe-url'
 import { appVersionNote, destroyWorldPrompt, hyperfyErrorMessage, lastSeenLabel, noSlotsLine, removeWorldPrompt, setupSteps, shortDate, slotLine, worldStatusLabel } from '@/lib/hyperfy'
@@ -14,6 +14,8 @@ import { ConfirmAction, PageHeader, Skeleton } from '@/components/ui'
 import { AdoptWorldCard, WorldDestinationCard } from '@/components/dcl/WorldDestinationCard'
 import { ParcelDestinationCard } from '@/components/dcl/ParcelDestinationCard'
 import { AddDclDestinationPanel } from '@/components/dcl/AddDclDestinationPanel'
+import { LinkDclLocationPanel } from '@/components/dcl/LinkDclLocationPanel'
+import { LinkedLocationCard } from '@/components/dcl/LinkedLocationCard'
 import { wizardErrorMessage } from '@/lib/wizard/run'
 import { canDisconnectScene } from '@/lib/world-disconnect'
 import { appMissingNote, HYPERFY_CHANGELOG_URL } from '@/lib/hyperfy-changelog'
@@ -420,6 +422,8 @@ function HyperfyWorlds({ sceneId }: { sceneId: string }) {
 
 interface WorldsState {
   destinations: DclDestination[]
+  /** Self-deployed Decentraland Worlds / LAND parcels linked for SDK / Creator Hub use (not deployed by Virvi). */
+  linkedLocations: DclLinkedLocation[]
   /** Worlds set up in-world for this scene that have no destination yet. */
   adoptable: string[]
   history: DclDeployment[]
@@ -459,6 +463,7 @@ function DeployContent() {
   const [worldsError, setWorldsError] = useState<string | null>(null)
   const [virviDeploys, setVirviDeploys] = useState(false)
   const [showAddDcl, setShowAddDcl] = useState(searchParams.get('deploy') === '1')
+  const [showLinkDcl, setShowLinkDcl] = useState(searchParams.get('link') === '1')
 
   useEffect(() => {
     if (!token) return
@@ -473,11 +478,12 @@ function DeployContent() {
     setWorlds(null)
     setWorldsError(null)
     if (searchParams.get('deploy') !== '1') setShowAddDcl(false)
+    if (searchParams.get('link') !== '1') setShowLinkDcl(false)
     if (!token || !selectedSceneId) return
     let stale = false
     Promise.all([api.getSceneDclDestinations(selectedSceneId), loadHistory(selectedSceneId)])
-      .then(([{ destinations, adoptable }, history]) => {
-        if (!stale) setWorlds({ destinations, adoptable: adoptable.map((a) => a.world), history, offerGrant: new Set() })
+      .then(([{ destinations, linkedLocations = [], adoptable }, history]) => {
+        if (!stale) setWorlds({ destinations, linkedLocations, adoptable: adoptable.map((a) => a.world), history, offerGrant: new Set() })
       })
       .catch((err) => { if (!stale) setWorldsError(wizardErrorMessage(err)) })
     return () => { stale = true }
@@ -495,12 +501,12 @@ function DeployContent() {
     const sceneId = selectedSceneId
     if (!sceneId) return
     try {
-      const [{ destinations, adoptable }, history] = await Promise.all([
+      const [{ destinations, linkedLocations = [], adoptable }, history] = await Promise.all([
         api.getSceneDclDestinations(sceneId),
         loadHistory(sceneId),
       ])
       setWorlds((w) => (currentScene.current === sceneId
-        ? { destinations, adoptable: adoptable.map((a) => a.world), history, offerGrant: w?.offerGrant ?? new Set() }
+        ? { destinations, linkedLocations, adoptable: adoptable.map((a) => a.world), history, offerGrant: w?.offerGrant ?? new Set() }
         : w))
     } catch {
       // keep existing state on background refresh failure
@@ -517,10 +523,34 @@ function DeployContent() {
       return {
         ...w,
         destinations,
+        linkedLocations: dest.worldName
+          ? w.linkedLocations.filter((l) => l.worldName?.toLowerCase() !== dest.worldName?.toLowerCase())
+          : w.linkedLocations,
         adoptable: dest.worldName ? w.adoptable.filter((x) => x !== dest.worldName) : w.adoptable,
       }
     })
     if (deployed) void refreshDestinations()
+  }
+
+  const handleLocationLinked = (loc: DclLinkedLocation) => {
+    setWorlds((w) => {
+      if (!w) return w
+      const exists = w.linkedLocations.some((l) => l.id === loc.id || l.locationKey === loc.locationKey)
+      const linkedLocations = exists
+        ? w.linkedLocations.map((l) => (l.id === loc.id || l.locationKey === loc.locationKey ? loc : l))
+        : [...w.linkedLocations, loc]
+      return { ...w, linkedLocations }
+    })
+    const label = loc.worldName ?? loc.base ?? loc.locationKey
+    setWorldNotice(t('linkDcl.linkedNotice', { place: label }))
+  }
+
+  const handleLocationUnlinked = (id: string, notice: string) => {
+    setWorlds((w) => w && {
+      ...w,
+      linkedLocations: w.linkedLocations.filter((l) => l.id !== id),
+    })
+    setWorldNotice(notice)
   }
 
   const selectedScene = scenes.find((s) => s.id === selectedSceneId)
@@ -530,6 +560,9 @@ function DeployContent() {
     setWorlds((w) => w && {
       ...w,
       destinations: [...w.destinations, dest],
+      linkedLocations: dest.worldName
+        ? w.linkedLocations.filter((l) => l.worldName?.toLowerCase() !== dest.worldName?.toLowerCase())
+        : w.linkedLocations,
       adoptable: w.adoptable.filter((x) => x !== dest.worldName),
       offerGrant: new Set([...w.offerGrant, dest.id]),
     })
@@ -591,16 +624,42 @@ function DeployContent() {
               <p className="text-sm text-gray-500">{t('syncPage.dclSub')}</p>
             </div>
             {canManageSelectedScene && (
-              <button
-                type="button"
-                onClick={() => setShowAddDcl((v) => !v)}
-                className="rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
-              >
-                {showAddDcl ? t('syncPage.hideDeployForm') : t('syncPage.deployToDcl')}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLinkDcl((v) => !v)
+                    setShowAddDcl(false)
+                  }}
+                  className="rounded-md border border-gray-700 bg-gray-800 px-3.5 py-2 text-sm font-medium text-gray-100 hover:bg-gray-700"
+                >
+                  {showLinkDcl ? t('syncPage.hideLinkForm') : t('syncPage.linkSelfDeployed')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddDcl((v) => !v)
+                    setShowLinkDcl(false)
+                  }}
+                  className="rounded-md bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                >
+                  {showAddDcl ? t('syncPage.hideDeployForm') : t('syncPage.deployToDcl')}
+                </button>
+              </div>
             )}
           </div>
           {worldNotice && <p className="rounded-lg border border-blue-900/60 bg-blue-950/40 px-4 py-3 text-sm text-blue-200" role="status">{worldNotice}</p>}
+          {showLinkDcl && canManageSelectedScene && (
+            <LinkDclLocationPanel
+              sceneId={selectedSceneId}
+              existingWorlds={new Set([
+                ...(worlds?.destinations ?? []).map((d) => d.worldName).filter((w): w is string => !!w),
+                ...(worlds?.linkedLocations ?? []).map((l) => l.worldName).filter((w): w is string => !!w),
+              ])}
+              onLinked={handleLocationLinked}
+              onClose={() => setShowLinkDcl(false)}
+            />
+          )}
           {showAddDcl && canManageSelectedScene && (
             <AddDclDestinationPanel
               sceneId={selectedSceneId}
@@ -614,21 +673,28 @@ function DeployContent() {
             <p className="rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-300" role="alert">{worldsError}</p>
           ) : !worlds ? (
             <Skeleton rows={1} className="h-32" />
-          ) : worlds.destinations.length === 0 && worlds.adoptable.length === 0 ? (
-            !showAddDcl && (
+          ) : worlds.destinations.length === 0 && worlds.linkedLocations.length === 0 && worlds.adoptable.length === 0 ? (
+            !showAddDcl && !showLinkDcl && (
               <div className="rounded-lg border border-gray-800 bg-gray-900 px-6 py-8 text-center text-sm text-gray-400">
                 <p className="text-base font-medium text-white">{t('syncPage.dclEmptyTitle')}</p>
                 <p className="mt-1 text-gray-400">
                   {t('syncPage.dclEmptySub')}
                 </p>
                 {canManageSelectedScene && (
-                  <div className="mt-4">
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setShowAddDcl(true)}
+                      onClick={() => { setShowAddDcl(true); setShowLinkDcl(false) }}
                       className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                     >
                       {t('syncPage.deployWorldOrLand')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setShowLinkDcl(true); setShowAddDcl(false) }}
+                      className="rounded-md border border-gray-700 bg-gray-800 px-4 py-2 text-sm font-medium text-gray-100 hover:bg-gray-700"
+                    >
+                      {t('syncPage.linkSelfDeployedEmpty')}
                     </button>
                   </div>
                 )}
@@ -654,9 +720,21 @@ function DeployContent() {
                   canDisconnect={canManageSelectedScene}
                 />
               ))}
-              {worlds.adoptable.map((world) => (
-                <AdoptWorldCard key={world} world={world} sceneId={selectedSceneId} onAdopted={adopted} />
+              {worlds.linkedLocations.map((loc) => (
+                <LinkedLocationCard
+                  key={loc.id}
+                  sceneId={selectedSceneId}
+                  location={loc}
+                  canManage={canManageSelectedScene}
+                  onUnlinked={handleLocationUnlinked}
+                  onAdopted={adopted}
+                />
               ))}
+              {worlds.adoptable
+                .filter((world) => !worlds.linkedLocations.some((l) => l.worldName?.toLowerCase() === world.toLowerCase()))
+                .map((world) => (
+                  <AdoptWorldCard key={world} world={world} sceneId={selectedSceneId} onAdopted={adopted} />
+                ))}
             </div>
           )}
         </div>

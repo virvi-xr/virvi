@@ -106,11 +106,11 @@ export async function linkLocation(input: {
   location: ImportLocation
   virviSceneId: string
   hostUserId: string
-  entityId: string
+  entityId: string | null
   title: string
   base?: string
   parcels?: string[]
-}, now = new Date()): Promise<void> {
+}, now = new Date()): Promise<LocationSetupRow> {
   const loc = input.location
   const world = loc.kind === 'world' ? loc.world.toLowerCase() : null
   const base = input.base ?? (loc.kind === 'parcels' ? loc.base : undefined)
@@ -120,7 +120,7 @@ export async function linkLocation(input: {
   const locationKey = world
     ? locationKeyFor({ realm: world, isWorld: true, isPreview: false, worldName: world }, null)
     : locationKeyFor({ realm, isWorld: false, isPreview: false, baseParcel: base }, null)
-  await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     const [loc] = await tx
       .insert(analyticsScenes)
       .values({
@@ -174,24 +174,64 @@ export async function linkLocation(input: {
       .where(and(eq(locationSetups.analyticsSceneId, loc.id), isNull(locationSetups.endedAt)))
       .for('update')
     if (active?.virviSceneId === input.virviSceneId) {
-      await tx.update(locationSetups).set({ deploymentEntityId: input.entityId }).where(eq(locationSetups.id, active.id))
-      return
+      const [updated] = await tx
+        .update(locationSetups)
+        .set({ deploymentEntityId: input.entityId })
+        .where(eq(locationSetups.id, active.id))
+        .returning()
+      return updated ?? active
     }
     if (active) {
       await tx.update(locationSetups).set({ endedAt: now, endReason: 'replaced' }).where(eq(locationSetups.id, active.id))
     }
-    await tx.insert(locationSetups).values({
-      analyticsSceneId: loc.id, virviSceneId: input.virviSceneId, hostUserId: input.hostUserId, deploymentEntityId: input.entityId, startedAt: now,
-    })
+    const [inserted] = await tx
+      .insert(locationSetups)
+      .values({
+        analyticsSceneId: loc.id, virviSceneId: input.virviSceneId, hostUserId: input.hostUserId, deploymentEntityId: input.entityId, startedAt: now,
+      })
+      .returning()
     // A new host starts with wallet visibility off, as in setUpLocation.
     await tx.update(analyticsScenes).set({ walletVisibility: false }).where(eq(analyticsScenes.id, loc.id))
+    return inserted
   })
 }
 
 /** A World's location: linkLocation for a `world`. */
-export function linkWorldLocation(input: Omit<Parameters<typeof linkLocation>[0], 'location'> & { world: string }, now = new Date()): Promise<void> {
+export function linkWorldLocation(input: Omit<Parameters<typeof linkLocation>[0], 'location'> & { world: string }, now = new Date()): Promise<LocationSetupRow> {
   const { world, ...rest } = input
   return linkLocation({ ...rest, location: { kind: 'world', world } }, now)
+}
+
+/** End a self-deployed location link cleanly without touching what is live on Decentraland. */
+export async function unlinkLocationSetup(
+  setupId: string,
+  virviSceneId: string,
+  now = new Date(),
+): Promise<{ id: string; locationKey: string; worldName: string | null; baseParcel: string | null } | null> {
+  return db.transaction(async (tx) => {
+    const [ended] = await tx
+      .update(locationSetups)
+      .set({ endedAt: now, endReason: 'deleted' })
+      .where(and(eq(locationSetups.id, setupId), eq(locationSetups.virviSceneId, virviSceneId), isNull(locationSetups.endedAt)))
+      .returning({ id: locationSetups.id, analyticsSceneId: locationSetups.analyticsSceneId })
+    if (!ended) return null
+    const [loc] = await tx
+      .update(analyticsScenes)
+      .set({ virviSceneId: null, updatedAt: now })
+      .where(and(eq(analyticsScenes.id, ended.analyticsSceneId), eq(analyticsScenes.virviSceneId, virviSceneId)))
+      .returning({ locationKey: analyticsScenes.locationKey, worldName: analyticsScenes.worldName, baseParcel: analyticsScenes.baseParcel })
+    if (loc) return { id: ended.id, ...loc }
+    const existing = await tx.query.analyticsScenes.findFirst({
+      where: eq(analyticsScenes.id, ended.analyticsSceneId),
+      columns: { locationKey: true, worldName: true, baseParcel: true },
+    })
+    return {
+      id: ended.id,
+      locationKey: existing?.locationKey ?? '',
+      worldName: existing?.worldName ?? null,
+      baseParcel: existing?.baseParcel ?? null,
+    }
+  })
 }
 
 /** Create (or reuse) the wallet's user, a Virvi scene with a default preset, and the active setup. Free: no plan limits. */
