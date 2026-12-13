@@ -209,16 +209,16 @@ export default function LiveChallengeClient() {
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-3xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
+          <a href="/proof/" className="text-sm text-gray-400 hover:text-white">
             {t('proof.nav.back')}
-          </Link>
+          </a>
           {challenge && (
-            <Link
+            <a
               href={`/proof/${encodeURIComponent(challenge.target.handle)}/`}
               className="text-sm text-blue-400 hover:text-blue-300"
             >
               {t('proof.challenge.viewProfile', { handle: challenge.target.handle })}
-            </Link>
+            </a>
           )}
         </div>
 

@@ -17,8 +17,9 @@ describe('Next.js static-export RSC index.txt browser redirect', () => {
     expect(rscBrowserRedirectTarget('/proof/index.txt', { rsc: '1', accept: '*/*' })).toBeNull()
     expect(rscBrowserRedirectTarget('/proof/index.txt', { rsc: '1', ...docHeaders })).toBeNull()
 
-    // Non-document / non-HTML requests and unrelated paths MUST NOT be redirected
-    expect(rscBrowserRedirectTarget('/proof/index.txt', { accept: 'text/plain' })).toBeNull()
+    // Any non-RSC request to */index.txt or */__next.*.txt redirects cleanly; unrelated .txt files stay untouched
+    expect(rscBrowserRedirectTarget('/proof/index.txt', { accept: 'text/plain' })).toBe('/proof/')
+    expect(rscBrowserRedirectTarget('/proof/__next.proof.txt', {})).toBe('/proof/')
     expect(rscBrowserRedirectTarget('/robots.txt', docHeaders)).toBeNull()
     expect(rscBrowserRedirectTarget('/llms.txt', docHeaders)).toBeNull()
     expect(rscBrowserRedirectTarget('/api/proof/index.txt', docHeaders)).toBeNull()
@@ -46,6 +47,8 @@ describe('Next.js static-export RSC index.txt browser redirect', () => {
       })
       expect(res.statusCode).toBe(302)
       expect(res.headers.location).toBe('/proof/')
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect(String(res.headers.vary ?? '')).toContain('RSC')
     })
 
     it('does not redirect RSC flight fetches carrying rsc: 1', async () => {

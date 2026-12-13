@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
-import Link from 'next/link'
 import {
   decodeProofFragment,
   verifyProof,
@@ -258,12 +257,12 @@ export default function ProofVerifyPage() {
     <main className="min-h-screen bg-gray-950 px-4 py-10 text-gray-200 sm:px-6">
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/proof/" className="text-sm text-gray-400 hover:text-white">
+          <a href="/proof/" className="text-sm text-gray-400 hover:text-white">
             {t('proof.nav.back')}
-          </Link>
-          <Link href="/proof/manage/" className="text-sm font-medium text-blue-400 hover:text-blue-300">
+          </a>
+          <a href="/proof/manage/" className="text-sm font-medium text-blue-400 hover:text-blue-300">
             {t('proof.nav.manage')}
-          </Link>
+          </a>
         </div>
 
         <header className="mt-6">

@@ -95,13 +95,13 @@ export function HoldersEligibilityClient() {
     <div className="min-h-screen bg-gray-950 text-gray-100">
       <header className="border-b border-gray-800/80 bg-gray-950/90 px-4 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4">
-          <Link href="/" className="inline-flex items-center gap-2 text-sm font-semibold text-white">
+          <a href="/" className="inline-flex items-center gap-2 text-sm font-semibold text-white">
             <BrandMark />
             <span>{t('itemHolders.publicEyebrow')}</span>
-          </Link>
-          <Link href="/" className="text-xs text-gray-300 underline hover:text-white">
+          </a>
+          <a href="/" className="text-xs text-gray-300 underline hover:text-white">
             {t('itemHolders.publicBackHome')}
-          </Link>
+          </a>
         </div>
       </header>
 

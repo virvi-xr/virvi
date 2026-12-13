@@ -91,15 +91,15 @@ function PublicShareContent() {
             </span>
           </div>
           <div className="flex items-center gap-3 text-xs">
-            <Link href="/contracts" className="text-gray-300 hover:text-white">
+            <a href="/contracts/" className="text-gray-300 hover:text-white">
               {t('contracts.pubShareOpenDashboard')}
-            </Link>
-            <Link
-              href="/signin"
+            </a>
+            <a
+              href="/signin/"
               className="rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-500"
             >
               {t('contracts.pubShareSignIn')}
-            </Link>
+            </a>
           </div>
         </div>
       </header>

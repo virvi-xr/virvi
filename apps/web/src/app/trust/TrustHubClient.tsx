@@ -10,16 +10,16 @@ export function TrustHubClient() {
   return (
     <div className="mx-auto max-w-5xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link href="/" className="text-sm text-gray-400 hover:text-white">
+        <a href="/" className="text-sm text-gray-400 hover:text-white">
           {t('common.backToVirvi')}
-        </Link>
+        </a>
         <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
-          <Link href="/proof/" className="hover:text-white">Virvi Proof</Link>
-          <Link href="/trust/reputation/" className="hover:text-white">{t('trust.nav.reputation')}</Link>
-          <Link href="/contracts/" className="hover:text-white">{t('trust.nav.splitContracts')}</Link>
-          <Link href="/transparency/" className="hover:text-white">{t('landing.transparency')}</Link>
-          <Link href="/continuity/" className="hover:text-white">{t('landing.continuity')}</Link>
-          <Link href="/status/" className="hover:text-white">{t('landing.status')}</Link>
+          <a href="/proof/" className="hover:text-white">Virvi Proof</a>
+          <a href="/trust/reputation/" className="hover:text-white">{t('trust.nav.reputation')}</a>
+          <a href="/contracts/" className="hover:text-white">{t('trust.nav.splitContracts')}</a>
+          <a href="/transparency/" className="hover:text-white">{t('landing.transparency')}</a>
+          <a href="/continuity/" className="hover:text-white">{t('landing.continuity')}</a>
+          <a href="/status/" className="hover:text-white">{t('landing.status')}</a>
         </div>
       </div>
 

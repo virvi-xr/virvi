@@ -294,12 +294,12 @@ export function AdvertiseClient() {
       {/* Top public nav */}
       <header className="border-b border-gray-800/80 bg-gray-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-4 px-4 py-4 sm:px-6">
-          <Link href="/" className="shrink-0">
+          <a href="/" className="shrink-0">
             <img src="/virvi-logo-light.svg" alt="Virvi" className="h-7 w-auto" />
-          </Link>
-          <Link href="/" className="text-sm text-gray-400 hover:text-white">
+          </a>
+          <a href="/" className="text-sm text-gray-400 hover:text-white">
             {t('common.backToVirvi')}
-          </Link>
+          </a>
           <div className="ml-auto flex items-center gap-3">
             <LanguagePicker compact placement="down" align="right" id="advertise-lang-select" />
             <button
@@ -310,19 +310,19 @@ export function AdvertiseClient() {
               {t('advertise.talkToTeam')}
             </button>
             {isFullAccount ? (
-              <Link
-                href="/scenes"
+              <a
+                href="/scenes/"
                 className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-blue-500"
               >
                 {t('advertise.openDashboard')}
-              </Link>
+              </a>
             ) : (
-              <Link
+              <a
                 href={signinPath('/advertise')}
                 className="rounded-lg bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-blue-500"
               >
                 {t('auth.signIn')}
-              </Link>
+              </a>
             )}
           </div>
         </div>

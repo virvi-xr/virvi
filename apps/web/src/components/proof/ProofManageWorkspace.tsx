@@ -667,16 +667,16 @@ export default function ProofManageWorkspace({ embedded = false }: { embedded?: 
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
-              <Link href="/proof/" className="hover:text-white">
+              <a href="/proof/" className="hover:text-white">
                 {t('identity.pmBackProof')}
-              </Link>
-              <Link href="/trust/" className="hover:text-white">
+              </a>
+              <a href="/trust/" className="hover:text-white">
                 {t('identity.pmLinkTrust')}
-              </Link>
+              </a>
             </div>
-            <Link href="/settings/" className="text-sm text-gray-400 hover:text-white">
+            <a href="/settings/" className="text-sm text-gray-400 hover:text-white">
               {t('identity.pmLinkSettings')}
-            </Link>
+            </a>
           </div>
 
           <header className="mt-6">

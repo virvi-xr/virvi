@@ -1,7 +1,6 @@
 'use client'
 
 import { Suspense, useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useApi } from '@/lib/api'
 import { useI18n } from '@/lib/i18n/context'
@@ -61,12 +60,12 @@ function PublicVaultContent() {
               {t('contracts.pubVaultHeaderBadge')}
             </span>
           </div>
-          <Link
-            href="/contracts"
+          <a
+            href="/contracts/"
             className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-xs font-semibold text-gray-200 hover:bg-gray-800"
           >
             {t('contracts.pubVaultOpenVirvi')}
-          </Link>
+          </a>
         </div>
       </header>
 

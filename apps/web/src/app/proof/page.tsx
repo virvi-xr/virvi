@@ -61,26 +61,26 @@ export default function ProofLandingPage() {
       <div className="mx-auto max-w-4xl">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
-            <Link href="/trust/" className="hover:text-white">
+            <a href="/trust/" className="hover:text-white">
               {t('proof.nav.trustBack')}
-            </Link>
-            <Link href="/" className="hover:text-white">
+            </a>
+            <a href="/" className="hover:text-white">
               {t('proof.nav.home')}
-            </Link>
+            </a>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link
+            <a
               href="/proof/verify/"
               className="rounded-lg border border-gray-700 bg-gray-900 px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800"
             >
               {t('proof.nav.verify')}
-            </Link>
-            <Link
+            </a>
+            <a
               href="/proof/manage/"
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500"
             >
               {t('proof.nav.createManage')}
-            </Link>
+            </a>
           </div>
         </div>
 

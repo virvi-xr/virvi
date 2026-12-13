@@ -107,19 +107,19 @@ export default function TrustReputationWorkspace() {
       {/* Top Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-4 text-sm text-gray-400">
-          <Link href="/trust/" className="hover:text-white">
+          <a href="/trust/" className="hover:text-white">
             {t('reputation.navTrust')}
-          </Link>
-          <Link href="/proof/" className="hover:text-white">
+          </a>
+          <a href="/proof/" className="hover:text-white">
             {t('reputation.navProof')}
-          </Link>
+          </a>
         </div>
-        <Link
-          href={user && !user.trial ? '/identity?tab=reputation' : '/proof/manage/'}
+        <a
+          href={user && !user.trial ? '/identity/?tab=reputation' : '/proof/manage/'}
           className="rounded-lg border border-blue-800 bg-blue-950/50 px-3.5 py-1.5 text-xs font-semibold text-blue-200 hover:bg-blue-900/60"
         >
           {user && !user.trial ? t('reputation.openDashboard') : t('reputation.manageProof')}
-        </Link>
+        </a>
       </div>
 
       {/* Hero */}

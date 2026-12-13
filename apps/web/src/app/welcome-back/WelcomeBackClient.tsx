@@ -273,17 +273,17 @@ export function WelcomeBackClient({ defaultKind = 'welcome_back' }: { defaultKin
       </div>
 
       <header className="relative z-10 mx-auto flex max-w-4xl items-center justify-between px-6 py-6">
-        <Link href="/" className="hover:opacity-90">
+        <a href="/" className="hover:opacity-90">
           <BrandMark textClass="text-xl font-bold" />
-        </Link>
+        </a>
         <div className="flex items-center gap-4 text-sm text-gray-400">
-          <Link href="/summit" className="hover:text-white">{t('welcomeBack.navSummit')}</Link>
-          <Link href="/continuity" className="hover:text-white">{t('welcomeBack.navContinuity')}</Link>
-          <Link href="/transparency" className="hover:text-white">{t('welcomeBack.navTransparency')}</Link>
+          <a href="/summit/" className="hover:text-white">{t('welcomeBack.navSummit')}</a>
+          <a href="/continuity/" className="hover:text-white">{t('welcomeBack.navContinuity')}</a>
+          <a href="/transparency/" className="hover:text-white">{t('welcomeBack.navTransparency')}</a>
           {signedInAccount && (
-            <Link href="/scenes" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-1.5 text-gray-200 hover:border-gray-700">
+            <a href="/scenes/" className="rounded-md border border-gray-800 bg-gray-900 px-3 py-1.5 text-gray-200 hover:border-gray-700">
               {t('welcomeBack.navDashboard')}
-            </Link>
+            </a>
           )}
         </div>
       </header>

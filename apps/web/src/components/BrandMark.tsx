@@ -1,5 +1,4 @@
 'use client'
-import Link from 'next/link'
 import { InstanceBadge } from '@/components/InstanceBadge'
 import { useInstance } from '@/lib/instance'
 
@@ -27,7 +26,7 @@ export function BrandMark({
       : <img src="/virvi-logo-light.svg" alt="Virvi" className={logoClass} />
   return (
     <span className={custom ? 'flex flex-col items-start gap-1' : 'flex items-center gap-2'}>
-      {href ? <Link href={href} className="inline-flex items-center">{mark}</Link> : mark}
+      {href ? <a href={href} className="inline-flex items-center">{mark}</a> : mark}
       <InstanceBadge />
     </span>
   )

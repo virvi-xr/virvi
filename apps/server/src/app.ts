@@ -215,17 +215,17 @@ export function rscBrowserRedirectTarget(
   rawUrl: string,
   headers: Record<string, string | string[] | undefined>,
 ): string | null {
+  // Only Next.js's client router sends `RSC: 1`; every other request for `*/index.txt`
+  // or `*/__next.*.txt` (browser navigation, stale-tab MPA fallback, crawler, copy-pasted link)
+  // should land on the clean HTML page route instead of raw RSC flight text.
   if (headers.rsc === '1') return null
-  const dest = typeof headers['sec-fetch-dest'] === 'string' ? headers['sec-fetch-dest'] : ''
-  const accept = typeof headers.accept === 'string' ? headers.accept : ''
-  if (dest !== 'document' && !accept.includes('text/html')) return null
 
   const qIdx = rawUrl.indexOf('?')
   const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx)
   if (pathname.startsWith('/api/') || pathname.startsWith('/docs/')) return null
-  if (!/\/index\.txt\/?$/.test(pathname)) return null
+  if (!/\/(?:index|__next\.[^/]+)\.txt\/?$/.test(pathname)) return null
 
-  const cleanPath = pathname.replace(/\/index\.txt\/?$/, '/')
+  const cleanPath = pathname.replace(/\/(?:index|__next\.[^/]+)\.txt\/?$/, '/')
   if (!cleanPath.startsWith('/') || cleanPath.startsWith('//')) return null
 
   if (qIdx === -1) return cleanPath
@@ -598,7 +598,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   app.addHook('onRequest', async (request, reply) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return
     const target = rscBrowserRedirectTarget(request.url, request.headers)
-    if (target) return reply.redirect(target, 302)
+    if (target) {
+      reply.header('Cache-Control', 'no-store')
+      reply.header('Vary', 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Accept, Sec-Fetch-Dest')
+      return reply.redirect(target, 302)
+    }
   })
 
   // ── Docs (/docs, plus /llms.txt for agents) ───────────────────────────
@@ -614,8 +618,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       root: dashboardPath,
       prefix: '/',
       // The hand-off page URL carries a single-use sign-in code: never leak it via Referer.
+      // Next.js static-export RSC `.txt` payloads must never be cached across `RSC: 1` vs document navigations.
       setHeaders: (reply, path) => {
         if (path.includes('/auth/handoff')) reply.header('Referrer-Policy', 'no-referrer')
+        if (/(?:\/|^)(?:index|__next\.[^/]+)\.txt$/.test(path)) {
+          reply.header('Cache-Control', 'no-store')
+          reply.header('Vary', 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Accept, Sec-Fetch-Dest')
+        }
       },
     })
 
